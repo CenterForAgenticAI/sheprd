@@ -74,7 +74,7 @@ fn every_setting_is_read_from_its_variable() {
             Kind::Flag => "1",
             Kind::Port => "443",
             Kind::Text => match *name {
-                "auto-ban" => "off",
+                "auto-ban" | "share-viewer" => "off",
                 "ban" => "203.0.113.0/24, 2001:db8::/32",
                 "client-ip-header" => "do-connecting-ip",
                 _ => "operator",
@@ -175,4 +175,22 @@ fn a_client_ip_header_is_a_plain_header_name() {
     for bad in ["", "bad header", "x:y", &"a".repeat(65)] {
         assert!(parse(&["--client-ip-header", bad], &[]).is_err(), "{bad:?}");
     }
+}
+
+#[test]
+fn listener_silence_and_auto_ban_are_settings_for_tests_and_private_relays() {
+    let options = parse(&["--listener-silence", "5s", "--auto-ban", "off"], &[])
+        .unwrap()
+        .unwrap();
+    assert_eq!(options.limits.listener_silence, Duration::from_secs(5));
+    assert!(!options.limits.auto_ban);
+    let options = parse(
+        &[],
+        &[("RELAY_LISTENER_SILENCE", "2m"), ("RELAY_AUTO_BAN", "off")],
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(options.limits.listener_silence, Duration::from_secs(120));
+    assert!(!options.limits.auto_ban);
+    assert!(parse(&["--listener-silence", "0s"], &[]).is_err());
 }

@@ -4,7 +4,7 @@ use super::{MAX_CHATS, Route, Surface, Target};
 use crate::state::LiveState;
 use sheprd_chat_protocol::{EndpointId, TOKEN};
 use sheprd_client::{ConnectTarget, protocol::ClientShellSnapshot};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Whether the daemon behind `target` runs on this machine as this user, so
 /// its panes' chat endpoints are this user's own: the trust boundary local Git
@@ -53,8 +53,8 @@ pub(crate) fn endpoint(tokens: &[(String, String)]) -> Option<EndpointId> {
 }
 
 /// The chat panes of a reachable daemon's snapshot, in its order, one per
-/// pane and at most [`MAX_CHATS`], each reached by `route`. A daemon with
-/// no route has none.
+/// pane, each reached by `route`. A daemon with no route has none. The
+/// window bounds them with every other source in [`bounded`].
 pub(crate) fn targets(snapshot: &ClientShellSnapshot, route: Option<&Route>) -> Vec<Target> {
     let Some(route) = route else {
         return Vec::new();
@@ -73,8 +73,93 @@ pub(crate) fn targets(snapshot: &ClientShellSnapshot, route: Option<&Route>) -> 
             })
         })
         .filter(|target| seen.insert(target.pane_id.clone()))
-        .take(MAX_CHATS)
         .collect()
+}
+
+/// At most [`MAX_CHATS`] of `targets`, and on any one route at most as many
+/// as it carries, in their order, those `rank` puts lower first. The window
+/// ranks the focused pane first, then the other panes on screen, then those
+/// holding files for an unsent prompt, then those seen most recently, so the
+/// chat the user is looking at, or just left, attaches however many chats
+/// run elsewhere. An SSH host's limit counts only that host's chats: chats
+/// on this machine never take its slots.
+pub(crate) fn bounded(targets: Vec<Target>, rank: impl Fn(&str) -> u8) -> Vec<Target> {
+    bounded_with(targets, rank, Route::multiplexed)
+}
+
+/// [`bounded`], with `multiplexed` saying, once per route, whether its host's
+/// multiplexer is up. Its chats then share that multiplexer's streams, and
+/// the chats that dial on their own, observed existing agents among them,
+/// share what channels are left ([`Route::max_direct_chats`]), so one the
+/// user focuses displaces a direct chat in the background.
+pub(in crate::chat) fn bounded_with(
+    targets: Vec<Target>,
+    rank: impl Fn(&str) -> u8,
+    multiplexed: impl Fn(&Route) -> bool,
+) -> Vec<Target> {
+    let mut order: Vec<(u8, usize)> = targets
+        .iter()
+        .enumerate()
+        .map(|(index, target)| (rank(&target.pane_id), index))
+        .collect();
+    order.sort_unstable();
+    let mut keep = vec![false; targets.len()];
+    let mut routes: HashMap<&Route, bool> = HashMap::new();
+    // Chats kept per route and lane: on its multiplexer, or direct.
+    let mut per_lane: HashMap<(&Route, bool), usize> = HashMap::new();
+    let mut kept = 0;
+    for (_, index) in order {
+        if kept == MAX_CHATS {
+            break;
+        }
+        let target = &targets[index];
+        let route = &target.route;
+        let up = *routes.entry(route).or_insert_with(|| multiplexed(route));
+        let rides = target.rides_multiplexer(up);
+        let limit = if rides {
+            sheprd_chat_protocol::mux::MAX_STREAMS
+        } else {
+            route.max_direct_chats(up)
+        };
+        let on_lane = per_lane.entry((route, rides)).or_default();
+        if *on_lane >= limit {
+            continue;
+        }
+        *on_lane += 1;
+        keep[index] = true;
+        kept += 1;
+    }
+    let mut index = 0;
+    let mut targets = targets;
+    targets.retain(|_| {
+        index += 1;
+        keep[index - 1]
+    });
+    targets
+}
+
+/// At most `limit` of `items`, in their order, those `rank` puts lower
+/// first and, within a rank, earlier ones.
+pub(crate) fn bound_by<T>(mut items: Vec<T>, limit: usize, rank: impl Fn(&T) -> u8) -> Vec<T> {
+    if items.len() <= limit {
+        return items;
+    }
+    let mut order: Vec<(u8, usize)> = items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| (rank(item), index))
+        .collect();
+    order.sort_unstable();
+    let mut keep = vec![false; items.len()];
+    for (_, index) in order.into_iter().take(limit) {
+        keep[index] = true;
+    }
+    let mut index = 0;
+    items.retain(|_| {
+        index += 1;
+        keep[index - 1]
+    });
+    items
 }
 
 /// Verified CLI bindings add rich views to existing terminals. Real ACP
@@ -143,18 +228,14 @@ pub(crate) fn with_mirrors(
     targets
 }
 
-/// Adds the target `target` makes of each of the first [`MAX_CHATS`]
-/// candidates, until there are [`MAX_CHATS`] targets. A pane keeps the
+/// Adds the target `target` makes of each candidate. A pane keeps the
 /// target it already has, so earlier sources win.
 fn extend<T>(
     targets: &mut Vec<Target>,
     candidates: &[T],
     mut target: impl FnMut(&T) -> Option<Target>,
 ) {
-    for candidate in candidates.iter().take(MAX_CHATS) {
-        if targets.len() >= MAX_CHATS {
-            break;
-        }
+    for candidate in candidates {
         if let Some(target) = target(candidate)
             && !targets.iter().any(|known| known.pane_id == target.pane_id)
         {

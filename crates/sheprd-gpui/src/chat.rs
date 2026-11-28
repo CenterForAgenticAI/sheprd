@@ -35,7 +35,7 @@ pub(crate) mod modes;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;
-mod prepared;
+pub(crate) mod prepared;
 #[cfg(feature = "integration-test")]
 pub(crate) mod preview;
 pub(crate) mod pull_requests;
@@ -44,6 +44,7 @@ mod reader;
 mod remote_route;
 mod restore;
 mod rich;
+pub(crate) mod screen_link;
 mod selection;
 mod session;
 mod shortcuts;
@@ -53,6 +54,7 @@ mod terminal;
 mod text;
 pub(crate) mod turns;
 mod upload;
+mod user_text_file;
 mod view;
 pub(crate) mod visual;
 pub(crate) mod widgets;
@@ -70,6 +72,11 @@ pub(super) fn now_ms() -> u64 {
             u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
         })
 }
+
+/// Milliseconds since `since`, for the timings the log records.
+pub(super) fn millis_since(since: std::time::Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
 pub(crate) use convert::Error as ConvertError;
 pub(crate) use pick::short_text;
 pub(crate) use start::{
@@ -79,8 +86,21 @@ pub(crate) use start::{
 use sheprd_chat_protocol::{ByeReason, EndpointId};
 use std::io;
 
-/// Chat panes attached at once; more are left to their terminal views.
-const MAX_CHATS: usize = 16;
+/// Chat panes attached at once; more rest ([`chats`]) or show their terminal.
+/// A chat off screen costs a socket, two threads, and its transcript: its
+/// list and text are prepared only once it shows, so switching to any of
+/// them is instant.
+const MAX_CHATS: usize = 256;
+/// Chat panes attached at once on an SSH host whose multiplexer is down: as
+/// many as the host's shared stream connections carry
+/// (`sheprd_client::SshLane::Stream`, two of 8). Past it each chat would log
+/// in on its own, and through a relay, which holds each device's key to a
+/// few sessions, those are refused. With the multiplexer up, all of them
+/// share one channel, and the host takes [`sheprd_chat_protocol::mux::MAX_STREAMS`].
+const MAX_SSH_CHATS: usize = 16;
+/// Chat panes attached at once on a cloud machine or WSL distribution, each
+/// of which runs a process of its own through the machine's connector.
+const MAX_REMOTE_CHATS: usize = 16;
 /// Commands waiting for their acknowledgement, per pane.
 const MAX_PENDING: usize = 32;
 /// Messages a worker holds for the window before it gives the connection up
@@ -121,6 +141,10 @@ pub enum Error {
     MirrorConfig,
     #[error("no private directory holds chat sockets")]
     NoEndpointDir,
+    /// A relay host's shared connection is full or not up: a login of the
+    /// chat's own would be another dial the relay counts, so it waits.
+    #[error("waiting for a shared connection to the host")]
+    NoSharedLogin,
     #[error("the chat view is not attached")]
     NotAttached,
     #[error("the chat view fell behind the program")]
@@ -157,9 +181,11 @@ impl Error {
     }
 
     /// Whether the client's copy no longer fits the program's stream, so the
-    /// next connection asks for a whole snapshot.
+    /// next connection asks for a whole snapshot. A view that fell behind,
+    /// as one left in the background does, also starts over from one: a
+    /// replay of every chunk it missed would scroll through them all.
     fn desynced(&self) -> bool {
-        matches!(self, Self::Stream { .. } | Self::Apply(_))
+        matches!(self, Self::Stream { .. } | Self::Apply(_) | Self::Overflow)
     }
 }
 
@@ -192,6 +218,13 @@ pub(crate) enum Surface {
 }
 
 impl Target {
+    /// Whether the chat reaches its program over its host's multiplexer,
+    /// while the host has one up. An observed existing agent runs
+    /// `sheprd-acp observe` there on a channel of its own instead.
+    pub(crate) fn rides_multiplexer(&self, multiplexed: bool) -> bool {
+        multiplexed && self.existing.is_none()
+    }
+
     /// Whether the chat's program runs on this machine, so the paths in its
     /// conversation name files here.
     pub(crate) fn is_local(&self) -> bool {
@@ -238,6 +271,35 @@ const REMOTE_PROGRAM_DIRS: &[&str] = &[
 ];
 
 impl Route {
+    /// Whether this route's chats reach their SSH host over its
+    /// multiplexer now.
+    pub(crate) fn multiplexed(&self) -> bool {
+        matches!(self, Self::Ssh(host) if link::multiplexed(host))
+    }
+
+    /// How many chats attach at once over this route, at most: those on
+    /// the host's multiplexer while it is up, and the direct ones.
+    pub(crate) fn max_chats(&self) -> usize {
+        let multiplexed = self.multiplexed();
+        let streams = if multiplexed {
+            sheprd_chat_protocol::mux::MAX_STREAMS
+        } else {
+            0
+        };
+        streams + self.max_direct_chats(multiplexed)
+    }
+
+    /// How many chats attach at once over this route with a connection of
+    /// their own. On an SSH host each takes a channel of its shared logins,
+    /// and the multiplexer, while `multiplexed`, takes one of them too.
+    pub(crate) fn max_direct_chats(&self, multiplexed: bool) -> usize {
+        match self {
+            Self::Ssh(_) => MAX_SSH_CHATS - usize::from(multiplexed),
+            Self::Remote(_) => MAX_REMOTE_CHATS,
+            Self::Local => MAX_CHATS,
+        }
+    }
+
     pub(super) fn remote_name(&self) -> Option<&str> {
         match self {
             Self::Local => None,

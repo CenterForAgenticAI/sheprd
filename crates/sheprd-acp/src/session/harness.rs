@@ -8,21 +8,31 @@
 //! prompt ([`super::thread`]). A switch waits for a running turn to end.
 
 use sheprd_chat_protocol::{
-    Agent, Change, Cursor, Harnesses, Rejection, ServerMessage, Transcript,
+    Agent, Change, Cursor, Harnesses, Rejection, ServerMessage, Status, Transcript,
 };
 
 use super::{HarnessId, Session, Update};
 use crate::rpc;
 
 impl<R: FnMut(Update)> Session<R> {
+    /// Whether the chat is still waiting for its initial `--load`/`--resume`
+    /// session to finish replaying its history.
+    fn loading_initial(&self) -> bool {
+        !self.ready
+            && self.transcript.status == Status::Starting
+            && self.config.load.is_some()
+            && !self.thread.replaying()
+    }
+
     pub(super) fn set_agent(&mut self, agent: Agent) -> Result<(), Rejection> {
         let harnesses = self
             .transcript
             .harnesses
             .as_ref()
             .ok_or(Rejection::AgentFixed)?;
-        // Mid-turn, the agent still holds work the user started.
-        if self.turn.is_some() {
+        // Mid-turn, or while an initial loaded session is still replaying
+        // history, wait before switching so the conversation is not lost.
+        if self.turn.is_some() || self.loading_initial() {
             return Err(Rejection::AgentFixed);
         }
         if !harnesses.available.contains(&agent) {
@@ -58,6 +68,10 @@ impl<R: FnMut(Update)> Session<R> {
         self.auth_attempted = false;
         self.auth_methods.clear();
         self.can_load_session = false;
+        self.can_steer = false;
+        // Prompts sent to the old agent go to the new one afresh, with the
+        // conversation it is handed.
+        self.steering.clear();
         self.legacy_model_option = false;
         self.pending.clear();
         self.pictures = super::pictures::Pictures::default();
@@ -81,6 +95,18 @@ impl<R: FnMut(Update)> Session<R> {
         transcript.pull_requests = std::mem::take(&mut self.transcript.pull_requests);
         // Prompts typed while the old agent started go to the new one.
         transcript.queued = std::mem::take(&mut self.transcript.queued);
+        for queued in &mut transcript.queued {
+            queued.steered = false;
+        }
+        // Guest prompts still wait for the person, who answers them on the
+        // new transcript.
+        transcript.permissions = self
+            .transcript
+            .permissions
+            .iter()
+            .filter(|permission| self.guests.waits(permission.id))
+            .cloned()
+            .collect();
         transcript.harnesses = Some(Harnesses {
             available,
             current: Some(agent),
@@ -126,7 +152,14 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The agent [`super::Flow::Launch`] asked for started: open the ACP
     /// connection to it.
-    pub(crate) fn launched(&mut self, outbox: rpc::Outbox, pid: u32) {
+    /// `given` is how it gets the server that reads the chat's thread.
+    pub(crate) fn launched(
+        &mut self,
+        outbox: rpc::Outbox,
+        pid: u32,
+        given: crate::thread_mcp::Given,
+    ) {
+        self.config.given = given;
         (self.report)(Update::Started(pid));
         self.outbox = outbox;
         self.start();

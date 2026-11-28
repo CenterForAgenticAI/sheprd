@@ -3,6 +3,7 @@
 
 pub(crate) mod capped;
 
+use crate::ops::{bearer, metrics::CONTENT_TYPE};
 use crate::{
     Error, Options, Result,
     dashboard::{self, auth::Account, lockout::Lockout},
@@ -24,7 +25,6 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use capped::Capped;
 use secrecy::ExposeSecret;
-use sheprd_dashboard::{bearer, metrics::CONTENT_TYPE};
 use std::{
     net::{IpAddr, SocketAddr},
     sync::Arc,
@@ -44,12 +44,16 @@ const MIN_TOKEN: usize = 16;
 pub fn app(options: &Options, quic: Option<QuicInfo>) -> Result<(Router, Arc<Hub>)> {
     let hub = Arc::new(Hub::new(options.limits, access(options)?));
     let shared = Shared {
+        share_viewer: options.share_viewer && options.public_host.is_some() && quic.is_some(),
         hub: Arc::clone(&hub),
         public_host: options.public_host.as_deref().map(Arc::from),
         quic,
         source: source(options),
     };
     let mut router = web::router(shared.clone());
+    if shared.share_viewer {
+        router = router.merge(crate::viewer::router());
+    }
     if let Some(token) = &options.dashboard_token {
         let account = Account::new(token.expose_secret())?;
         router = router.merge(dashboard::router(shared.clone(), account));
@@ -127,7 +131,7 @@ async fn metrics(State(state): State<MetricsState>, request: axum::extract::Requ
     }
     (
         [(header::CONTENT_TYPE, CONTENT_TYPE)],
-        hub.metrics.render() + &banned_now(&hub),
+        crate::metrics::with_neutral_names(&(hub.metrics.render() + &banned_now(&hub))),
     )
         .into_response()
 }
@@ -261,6 +265,11 @@ pub async fn serve(options: Options) -> Result<()> {
     if let Some(file) = options.listen_token_file.clone() {
         tokio::spawn(watch_token_file(Arc::clone(&hub), file));
     }
+    tracing::info!(
+        version = env!("CARGO_PKG_VERSION"),
+        commit = crate::commit().unwrap_or("unknown"),
+        "starting the relay"
+    );
     if !options.limits.auto_ban {
         tracing::info!("automatic bans are off");
     }

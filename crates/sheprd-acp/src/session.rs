@@ -7,13 +7,16 @@
 mod agent;
 mod briefs;
 mod carry;
+mod checkpoint;
 mod commands;
+mod guests;
 mod harness;
 mod keep;
 mod known;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod steer;
 mod thread;
 mod watchdog;
 
@@ -39,6 +42,11 @@ const LOG: usize = 8192;
 /// Bytes of logged changes kept, so a run of pictures cannot pin the log's
 /// memory; a client older than the log gets a snapshot.
 const LOG_BYTES: usize = 32 * 1024 * 1024;
+/// The most logged changes replayed to a reconnecting client. One further
+/// behind, as a window left in the background is, gets a snapshot instead:
+/// it shows the transcript as it is now in one step, rather than scrolling
+/// through every chunk that streamed while it was away.
+const CATCH_UP: u64 = 256;
 /// Commands remembered so a resent one is not run twice.
 const HANDLED: usize = 256;
 /// The most entries a transcript keeps.
@@ -145,6 +153,8 @@ pub(crate) struct Config {
     pub exit_with_agent: bool,
     /// The ACP auth method Gemini tries when `session/new` asks for sign-in.
     pub gemini_auth_method: Option<String>,
+    /// How the agent running gets the server that reads the chat's thread.
+    pub given: crate::thread_mcp::Given,
     /// The built-in agent running, or `None` for a custom command.
     pub harness: Option<Agent>,
     /// The conversation so far, for a continued session whose agent does
@@ -177,7 +187,9 @@ pub(crate) struct Config {
 
 #[derive(Debug)]
 enum Pending {
-    Authenticate { load_session: bool },
+    Authenticate {
+        load_session: bool,
+    },
     Initialize,
     NewSession,
     LoadSession,
@@ -185,6 +197,8 @@ enum Pending {
     SetMode(String),
     SetModel(String),
     SetOption,
+    /// A prompt steered into the running turn.
+    Steer(CommandId),
 }
 
 struct Subscriber {
@@ -211,8 +225,11 @@ pub(crate) struct Session<R: FnMut(Update)> {
     briefs: briefs::Briefs,
     /// Whether this harness advertised `loadSession` in `initialize`.
     can_load_session: bool,
+    /// Whether this harness takes prompts into a running turn.
+    can_steer: bool,
     /// The whole commands of shell calls, which their titles cut short.
     commands: pull_requests::Commands,
+    checkpoint: Option<checkpoint::Checkpoint>,
     config: Config,
     /// What the agent has been told besides the person's words.
     context: Context,
@@ -223,6 +240,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// agent it switches to; `None` until then.
     divider: Option<Option<sheprd_chat_protocol::EntryId>>,
     epoch: Uuid,
+    /// Guest prompts waiting for the person, and the connections relaying them.
+    guests: guests::Guests,
     handled: VecDeque<(CommandId, Option<Rejection>)>,
     /// The agent process heard now.
     harness: HarnessId,
@@ -254,10 +273,15 @@ pub(crate) struct Session<R: FnMut(Update)> {
     replayed_note: Option<String>,
     report: R,
     seq: u64,
+    /// Prompts steered into the running turn, as sent, until the agent
+    /// takes them or they go as the next prompt.
+    steering: HashMap<CommandId, commands::Outgoing>,
     subscribers: Vec<Subscriber>,
     thread: thread::Thread,
     transcript: Transcript,
     turn: Option<i64>,
+    /// The pull requests the running turn created or pushed to.
+    turn_pulls: pull_requests::TurnPulls,
     watchdog: watchdog::Watchdog,
 }
 
@@ -340,18 +364,21 @@ impl<R: FnMut(Update)> Session<R> {
         Self {
             accepts: crate::files::Accepts::default(),
             acp_session: None,
+            checkpoint: None,
             activity: None,
             asked: HashMap::new(),
             auth_attempted: false,
             auth_methods: Vec::new(),
             briefs: briefs::Briefs::default(),
             can_load_session: false,
+            can_steer: false,
             commands: pull_requests::Commands::default(),
             config,
             context,
             deferred: Vec::new(),
             divider: None,
             epoch: Uuid::new_v4(),
+            guests: guests::Guests::default(),
             handled: VecDeque::new(),
             harness: HarnessId::default(),
             keep,
@@ -372,10 +399,12 @@ impl<R: FnMut(Update)> Session<R> {
             replayed_note: None,
             report,
             seq: 0,
+            steering: HashMap::new(),
             subscribers: Vec::new(),
             thread,
             transcript,
             turn: None,
+            turn_pulls: pull_requests::TurnPulls::default(),
             watchdog: watchdog::Watchdog::default(),
         }
     }
@@ -405,6 +434,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     pub(crate) fn handle(&mut self, input: Input) -> Flow {
+        let turning = self.turn.is_some();
         match input {
             Input::Agent(harness, inbound) if harness == self.harness => self.agent(inbound),
             Input::AgentExited {
@@ -428,11 +458,13 @@ impl<R: FnMut(Update)> Session<R> {
                 self.ack(conn, id, Some(Rejection::Unsupported));
             }
             Input::Shutdown => {
+                self.save_history(true);
                 self.keep_entries();
                 self.bye(ByeReason::Exiting);
                 return Flow::Exit;
             }
         }
+        self.save_history(turning != self.turn.is_some());
         match self.launch.take() {
             Some(agent) => Flow::Launch {
                 agent,
@@ -551,6 +583,9 @@ impl<R: FnMut(Update)> Session<R> {
         if let Change::Truncate { before } = &change {
             self.projector.forget_before(*before);
         }
+        if let Some(checkpoint) = &mut self.checkpoint {
+            checkpoint.changed(&change);
+        }
         self.keep_mark(&change);
         self.seq += 1;
         let size = change_size(&change);
@@ -635,6 +670,10 @@ impl<R: FnMut(Update)> Session<R> {
     fn queue_changed(&mut self, queued: Vec<Queued>) {
         self.queued_origins
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
+        // A prompt that left the queue, withdrawn or dropped, keeps nothing
+        // it was prepared with.
+        self.steering
+            .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
         self.emit(Change::Queue { queued });
     }
 
@@ -655,7 +694,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         let first = self.log.front().map_or(self.seq + 1, |(seq, _)| *seq);
         let catch_up = since.filter(|since| {
-            since.epoch == self.epoch && since.seq <= self.seq && since.seq + 1 >= first
+            since.epoch == self.epoch
+                && since.seq <= self.seq
+                && since.seq + 1 >= first
+                && self.seq - since.seq <= CATCH_UP
         });
         let sent = match catch_up {
             Some(since) => {
@@ -697,6 +739,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn detach(&mut self, conn: ConnId) {
+        self.guests.detached(conn);
         let before = self.remote_clients();
         self.subscribers
             .retain(|subscriber| subscriber.conn != conn);
@@ -754,9 +797,11 @@ impl<R: FnMut(Update)> Session<R> {
             message: message.to_owned(),
         });
         self.clear_queue();
+        self.drop_guests(Rejection::NotReady);
     }
 
     fn clear_queue(&mut self) {
+        self.steering.clear();
         if !self.transcript.queued.is_empty() {
             self.queue_changed(Vec::new());
         }

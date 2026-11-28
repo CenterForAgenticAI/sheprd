@@ -14,6 +14,7 @@ workspace = true
 # The daemon itself. Sheprd depends on this crate without it, for the
 # control protocol and `app` alone, so Tokio never reaches the GUI.
 default = ["server"]
+tmux = ["dep:sheprd-tmux"]
 server = [
     "dep:aes-gcm",
     "dep:axum",
@@ -46,6 +47,12 @@ server = [
     "dep:ureq",
     "dep:x509-parser",
 ]
+
+[[example]]
+# A relay and a computer behind it echoing through the end-to-end tunnel,
+# for the iOS app's live relay tests.
+name              = "relay_echo_computer"
+required-features = ["server"]
 
 [[bin]]
 name              = "sheprd-remote-control"
@@ -113,6 +120,7 @@ sheprd-backend = { optional = true, workspace = true }
 sheprd-core-client.workspace = true
 sheprd-session = { optional = true, workspace = true }
 sheprd-terminal = { optional = true, workspace = true }
+sheprd-tmux = { optional = true, workspace = true }
 sheprd-tunnel  = { features = ["tokio"], optional = true, workspace = true }
 socket2        = { optional = true, workspace = true }
 # This computer's CPU and memory, shown above its workspaces on a phone.
@@ -130,6 +138,7 @@ x509-parser    = { optional = true, workspace = true }
 [target.'cfg(unix)'.dependencies]
 
 [dev-dependencies]
+anyhow.workspace            = true
 futures-util.workspace      = true
 # A real relay on loopback, for the daemon's relay tests.
 sheprd-relay                = { features = ["client", "server"], workspace = true }

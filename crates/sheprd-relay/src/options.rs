@@ -16,7 +16,7 @@ use std::{
 };
 
 pub const USAGE: &str = "\
-sheprd-relay: joins end-to-end encrypted streams between Sheprd peers.
+sheprd-relay: joins end-to-end encrypted streams between peers with no direct path.
 
 Usage: sheprd-relay [OPTIONS]
 
@@ -42,6 +42,8 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  proofs are checked against it, never against a
                                  request's Host header; without it the
                                  WebSocket fallback is off. QUIC needs nothing.
+  --share-viewer on|off          Serve browser invitations at /share/ (default off;
+                                 requires --public-host and a QUIC listener for the host)
   --behind-proxy                 Take the caller's address from the last entry
                                  of the last X-Forwarded-For line. Only when
                                  nothing reaches the relay but that proxy, and
@@ -71,6 +73,10 @@ Every option is optional, and each can also be set as a RELAY_* variable
   --idle-timeout DURATION        Close a silent session (default 5m)
   --max-session-duration DURATION  Close any session after (default 24h)
   --accept-timeout DURATION      Wait for a listener to accept (default 10s)
+  --listener-silence DURATION    Drop a listener that sends nothing, not even a
+                                 pong, for this long (default 60s); the relay
+                                 pings it every 25 s or a third of this. For
+                                 tests and private relays.
   --connections-per-minute N     New QUIC connections per address (default 60)
   --dials-per-minute N           Per address (default 120)
   --listens-per-minute N         Per address (default 30)
@@ -88,7 +94,8 @@ Every option is optional, and each can also be set as a RELAY_* variable
   --auto-ban on|off              Ban addresses that misbehave: limits hit,
                                  forged proofs, malformed messages, probing
                                  (default on). Private and loopback addresses
-                                 are never auto-banned.
+                                 are never auto-banned. Off is for tests and
+                                 private relays.
   --max-transfer-per-hour BYTES  Slow an address sending more than this in an
                                  hour through its sessions, and ban one sending
                                  four times it; 0 is no budget (default 20GiB)
@@ -128,6 +135,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("idle-timeout", Kind::Duration),
     ("listen", Kind::Address),
     ("listen-token-file", Kind::File),
+    ("listener-silence", Kind::Duration),
     ("listens-per-minute", Kind::Count),
     ("max-buffer", Kind::Bytes),
     ("max-connections", Kind::Count),
@@ -148,6 +156,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("quic-identity-dir", Kind::Text),
     ("quic-port", Kind::Port),
     ("session-bandwidth", Kind::Bytes),
+    ("share-viewer", Kind::Text),
     ("total-bandwidth", Kind::Bytes),
     // keep-sorted end
 ];
@@ -171,6 +180,7 @@ pub struct Options {
     /// A file of ranges banned by hand, re-read every 30 seconds.
     pub ban_file: Option<PathBuf>,
     pub behind_proxy: bool,
+    pub share_viewer: bool,
     /// The header the proxy in front puts the caller's address in.
     pub client_ip_header: Option<String>,
     /// The dashboard's access token; without one, the dashboard is off.
@@ -201,6 +211,7 @@ impl Default for Options {
             bans: Vec::new(),
             ban_file: None,
             behind_proxy: false,
+            share_viewer: false,
             client_ip_header: None,
             dashboard_token: None,
             limits: Limits::default(),
@@ -311,6 +322,11 @@ impl Options {
             return Ok(());
         }
         let text = text.ok_or_else(invalid)?;
+        let toggle = || match text.trim() {
+            "on" | "1" | "true" => Ok(true),
+            "off" | "0" | "false" => Ok(false),
+            _ => Err(invalid()),
+        };
         let count = || {
             text.parse::<usize>()
                 .ok()
@@ -332,13 +348,8 @@ impl Options {
         let limits = &mut self.limits;
         match name {
             "accept-timeout" => limits.accept_timeout = duration()?,
-            "auto-ban" => {
-                limits.auto_ban = match text.trim() {
-                    "on" | "1" | "true" => true,
-                    "off" | "0" | "false" => false,
-                    _ => return Err(invalid()),
-                }
-            }
+            "auto-ban" => limits.auto_ban = toggle()?,
+            "share-viewer" => self.share_viewer = toggle()?,
             "ban" => {
                 let (ranges, bad) = crate::guard::parse_list(text);
                 if !bad.is_empty() {
@@ -364,6 +375,7 @@ impl Options {
                 self.listen_token = Some(read(name, text)?);
                 self.listen_token_file = Some(PathBuf::from(text));
             }
+            "listener-silence" => limits.listener_silence = duration()?,
             "listens-per-minute" => limits.listens_per_minute = per_minute()?,
             "max-buffer" => limits.max_buffer = bytes()?,
             "max-connections" => limits.max_connections = count()?,

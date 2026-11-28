@@ -1,11 +1,11 @@
-//! Where a relay is: the default ones Sheprd ships or a private one the
-//! user runs. Parsed once at the boundary (a setting, a pairing payload),
+//! Where a relay is: one an app ships with, or a private one its user
+//! runs. Parsed once at the boundary (a setting, a pairing payload),
 //! then used to build the relay's URLs.
 //!
 //! Accepted forms, all normalized to `https://HOST[:PORT][/PREFIX/]`:
 //!
 //! - `relay.example.org` or `relay.example.org:8443` (https implied)
-//! - `https://relay.example.org/sheprd`, behind a proxy that strips the
+//! - `https://relay.example.org/acme`, behind a proxy that strips the
 //!   prefix
 //! - `wss://relay.example.org`, the same as `https://`
 //! - `http://` or `ws://` only for this computer, a private address, or a
@@ -286,6 +286,9 @@ impl<'de> Deserialize<'de> for Endpoint {
 /// saving it, and learn how to reach it over QUIC.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Info {
+    /// This relay serves the same-origin v0 browser guest.
+    #[serde(default)]
+    pub share_viewer: bool,
     /// Whether listeners must present the operator's token. Dialers never
     /// need one.
     pub listen_token: bool,
@@ -312,8 +315,37 @@ pub struct QuicInfo {
     pub port: u16,
 }
 
+/// Reads a QUIC certificate pin as `/v1/info` and the signed relay list
+/// write it: the SHA-256, base64url without padding (43 characters).
+#[must_use]
+pub fn decode_pin(text: &str) -> Option<[u8; 32]> {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
+}
+
+/// Writes a QUIC certificate pin as [`decode_pin`] reads it.
+#[must_use]
+pub fn encode_pin(pin: &[u8; 32]) -> String {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    URL_SAFE_NO_PAD.encode(pin)
+}
+
 /// The relay protocol version this crate speaks.
 pub const PROTOCOL: u8 = 1;
 
 /// On HTTP 403, distinguishes an address ban from a proxy or origin policy.
+/// The relay sends it beside [`NEUTRAL_BAN_HEADER`]; it is the deprecated
+/// alias, kept because existing clients look for it alone.
 pub const BAN_HEADER: &str = "sheprd-relay-banned";
+/// The ban marker new clients look for. Relays older than it send only
+/// [`BAN_HEADER`], so a client checks both ([`is_ban`]).
+pub const NEUTRAL_BAN_HEADER: &str = "relay-banned";
+
+/// Whether an HTTP 403's headers mark an address ban: either header set
+/// to `1`. `header` looks a header up by its lowercase name.
+#[must_use]
+pub fn is_ban<'a>(header: impl Fn(&str) -> Option<&'a str>) -> bool {
+    [NEUTRAL_BAN_HEADER, BAN_HEADER]
+        .into_iter()
+        .any(|name| header(name).is_some_and(|value| value.trim() == "1"))
+}
