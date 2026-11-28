@@ -435,6 +435,16 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                 MenuItem::action(fl!("menus-logs"), ShowLogs),
             ],
         },
+        Menu {
+            name: fl!("menus-help").into(),
+            disabled: false,
+            items: vec![MenuItem::action(
+                fl!("menus-take-the-tour"),
+                RunCommand {
+                    command: Command::TakeTour,
+                },
+            )],
+        },
     ];
     if config.features.qa_menu {
         menus.push(qa_menu());

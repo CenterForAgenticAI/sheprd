@@ -252,6 +252,7 @@ impl SheprdWindow {
         if self.menu.page.is_some() && !self.hosted_picker_open() {
             root.extend([self.render_menu(window, cx).into_any_element()]);
         }
+        root.extend(self.render_tour(window, cx));
     }
 }
 

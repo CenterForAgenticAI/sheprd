@@ -181,6 +181,7 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::Quit
         | Command::Logs
         | Command::About
+        | Command::TakeTour
         | Command::OpenNotificationTarget
         | Command::NewBrowserTab
         | Command::OpenOrchestrator

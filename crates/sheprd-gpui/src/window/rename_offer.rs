@@ -11,7 +11,10 @@ impl SheprdWindow {
     /// Offers the move once, when this is the first window ready to show a
     /// dialog. Runs every tick; asking claims the question app-wide.
     pub(crate) fn offer_app_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ready = self.menu.page.is_none() && self.active && self.live.snapshot.is_some();
+        let ready = self.menu.page.is_none()
+            && self.active
+            && self.live.snapshot.is_some()
+            && !self.tour.is_open();
         if !ready || !AppRename::take_ask(window.window_handle().window_id(), cx) {
             return;
         }

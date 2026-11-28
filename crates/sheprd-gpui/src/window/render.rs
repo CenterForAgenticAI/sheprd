@@ -949,6 +949,7 @@ impl Render for SheprdWindow {
                     .flex_1()
                     .min_h_0()
                     .relative()
+                    .child(crate::tour::probe(&self.tour.anchors.body))
                     .children(sidebar.map(|(sidebar, width)| {
                         let column = match merged {
                             true => self.sidebar_column(sidebar, window, cx).into_any_element(),
@@ -964,6 +965,7 @@ impl Render for SheprdWindow {
                             .min_w_0()
                             .min_h_0()
                             .relative()
+                            .child(crate::tour::probe(&self.tour.anchors.column))
                             .child(content)
                             .children(self.render_notices(cx))
                             .when(!self.hosted, |column| {

@@ -122,7 +122,9 @@ fn qa_menu_shows_only_with_its_feature_flag() {
             .map(|menu| menu.name.to_string())
             .collect()
     };
-    let mut expected = vec!["Sheprd", "File", "Edit", "View", "Terminal", "Window"];
+    let mut expected = vec![
+        "Sheprd", "File", "Edit", "View", "Terminal", "Window", "Help",
+    ];
     assert_eq!(names(&config), expected);
     config.features.qa_menu = true;
     expected.push("QA");

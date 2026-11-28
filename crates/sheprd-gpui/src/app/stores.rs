@@ -22,6 +22,7 @@ pub(crate) struct Stores {
     palette_frecency: crate::palette::Frecency,
     review_viewed: crate::review::Viewed,
     taskbar: crate::taskbar::Taskbar,
+    tour_offer: crate::tour::Offer,
     window_state: Option<crate::window_state::WindowState>,
     worktree_landing: crate::worktree_landing::Remembered,
     worktree_notes: crate::worktree_notes::Notes,
@@ -67,6 +68,7 @@ impl Stores {
             // Whether the launcher is installed is read once here, never
             // while a window opens.
             taskbar: crate::taskbar::Taskbar::load(),
+            tour_offer: read(personal, crate::tour::Offer::load),
             window_state: personal.then(crate::window_state::WindowState::load),
             worktree_landing: read(personal, crate::worktree_landing::Remembered::load),
             worktree_notes: read(personal, crate::worktree_notes::Notes::load),
@@ -98,6 +100,7 @@ impl Stores {
         self.app_rename.install(cx);
         self.keychain_grants.install(cx);
         self.taskbar.install(cx);
+        self.tour_offer.install(cx);
         #[cfg(windows)]
         if let Some(jump_list) = self.jump_list {
             jump_list.install(cx);

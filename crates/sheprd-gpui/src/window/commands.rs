@@ -591,6 +591,10 @@ impl SheprdWindow {
                 self.open_about(window, cx);
                 return;
             }
+            Command::TakeTour => {
+                self.open_tour(crate::tour::Chapter::Welcome, window, cx);
+                return;
+            }
             Command::Find => {
                 // In a review, Find searches its changes.
                 match self.focused_review(window, cx) {

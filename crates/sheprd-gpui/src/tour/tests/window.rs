@@ -1,0 +1,188 @@
+use super::*;
+use crate::{
+    RunCommand, controls::Command, sidebar::layout_tests::fixture_window, window::SheprdWindow,
+};
+use gpui::{Entity, Modifiers, VisualTestContext};
+
+fn window(
+    width: f32,
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<SheprdWindow>, &mut VisualTestContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(size(px(width), px(700.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    (view, cx)
+}
+
+fn draw(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+fn stage(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Option<Stage> {
+    view.read_with(cx, |view, _| {
+        view.tour.stage().filter(|_| view.tour.is_open())
+    })
+}
+
+fn click(selector: &'static str, cx: &mut VisualTestContext) {
+    let bounds = cx.debug_bounds(selector).unwrap();
+    cx.simulate_click(bounds.center(), Modifiers::default());
+    draw(cx);
+}
+
+#[gpui::test]
+fn take_the_tour_opens_the_deck_and_its_buttons_walk_it(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(1000., cx);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.command(Command::TakeTour, window, cx)));
+    draw(cx);
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Welcome)));
+    let deck = cx.debug_bounds("tour-deck").unwrap();
+    for part in ["tour-chapters", "tour-title", "tour-next", "tour-skip"] {
+        let bounds = cx.debug_bounds(part).unwrap();
+        assert!(deck.contains(&bounds.origin), "{part}");
+    }
+    assert!(cx.debug_bounds("tour-back").is_none());
+    click("tour-next", cx);
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Workspaces)));
+    click("tour-back", cx);
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Welcome)));
+    click("tour-chapter-pull-requests", cx);
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::PullRequests)));
+    // The keyboard is the tour's while it shows.
+    cx.simulate_keystrokes("right");
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Machines)));
+    cx.simulate_keystrokes("left enter");
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Machines)));
+    click("tour-skip", cx);
+    assert_eq!(stage(&view, cx), None);
+    cx.update(|window, cx| {
+        view.read_with(cx, |view, _| assert!(view.focus.is_focused(window)));
+    });
+}
+
+#[gpui::test]
+fn show_me_lights_the_sidebar_then_continues(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(1000., cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_tour(Chapter::Workspaces, window, cx)
+        })
+    });
+    draw(cx);
+    click("tour-show-me", cx);
+    assert_eq!(
+        stage(&view, cx),
+        Some(Stage::Spot(Chapter::Workspaces, Spot::Sidebar))
+    );
+    draw(cx);
+    let ring = cx.debug_bounds("tour-ring").unwrap();
+    let sidebar = view
+        .read_with(cx, |view, _| view.tour_chrome())
+        .and_then(|chrome| chrome.area(Spot::Sidebar))
+        .unwrap();
+    assert!(sidebar.contains(&ring.origin) && ring.size.width < sidebar.size.width);
+    let bubble = cx.debug_bounds("tour-bubble").unwrap();
+    assert!(bubble.left() >= sidebar.right(), "{bubble:?} {sidebar:?}");
+    // Escape goes back to the deck, not out of the tour.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Workspaces)));
+    cx.simulate_keystrokes("shift-enter");
+    draw(cx);
+    click("tour-continue", cx);
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Chats)));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(stage(&view, cx), None);
+}
+
+#[gpui::test]
+fn a_narrow_window_keeps_the_deck_inside_it(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(420., cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_tour(Chapter::Welcome, window, cx))
+    });
+    draw(cx);
+    let deck = cx.debug_bounds("tour-deck").unwrap();
+    assert!(
+        deck.left() >= px(0.) && deck.right() <= px(420.),
+        "{deck:?}"
+    );
+    assert!(cx.debug_bounds("tour-chapters").is_none());
+    assert!(cx.debug_bounds("tour-next").unwrap().right() <= deck.right());
+}
+
+#[gpui::test]
+fn the_first_run_offers_the_tour_once_and_saves_it(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tour.json");
+    cx.update(|cx| Offer::unasked(Some(path.clone())).install(cx));
+    let (view, cx) = window(1000., cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.active = true;
+            view.tick_tour(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Welcome)));
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(saved.trim(), r#"{"offered":true}"#);
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.tour.shown();
+            view.tick_tour(window, cx);
+        })
+    });
+    assert_eq!(stage(&view, cx), None);
+}
+
+#[test]
+fn help_offers_the_tour() {
+    let menus = crate::menus(&crate::config::Config::default());
+    let help = menus
+        .iter()
+        .find(|menu| menu.name.as_ref() == "Help")
+        .unwrap();
+    assert!(help.items.iter().any(|item| matches!(
+        item,
+        gpui::MenuItem::Action { action, .. } if action.partial_eq(&RunCommand {
+            command: Command::TakeTour,
+        })
+    )));
+}
+
+#[gpui::test]
+fn the_other_first_run_offers_wait_for_the_tour(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(1000., cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.active = true;
+            view.open_tour(Chapter::Welcome, window, cx);
+            // Neither offer claims the window while the tour shows.
+            view.offer_browser_skill(window, cx);
+            view.offer_app_rename(window, cx);
+            assert_eq!(view.menu.page, None);
+            assert!(view.tour.is_open());
+        })
+    });
+}
+
+#[gpui::test]
+fn opening_the_tour_by_hand_spends_the_first_run_offer(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tour.json");
+    cx.update(|cx| Offer::unasked(Some(path.clone())).install(cx));
+    let (view, cx) = window(1000., cx);
+    cx.update(|window, cx| view.update(cx, |view, cx| view.command(Command::TakeTour, window, cx)));
+    cx.run_until_parked();
+    assert!(path.exists());
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.active = true;
+            view.tour.shown();
+            view.tick_tour(window, cx);
+        })
+    });
+    assert_eq!(stage(&view, cx), None);
+}

@@ -359,6 +359,7 @@ impl SheprdWindow {
             titlebar_width: 0.,
             toast_motion: Default::default(),
             toasts_hidden: false,
+            tour: crate::tour::Tour::new(cx.focus_handle()),
             traces: Default::default(),
             tunnels: Default::default(),
             update_preview: None,

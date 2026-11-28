@@ -97,6 +97,8 @@ pub enum Command {
     Quit,
     Logs,
     About,
+    /// The welcome tour, from its first chapter.
+    TakeTour,
     OpenNotificationTarget,
     NewBrowserTab,
     /// The focused workspace's repository's issues, pull requests, and runs.
@@ -765,6 +767,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         command: Command::About,
         name: "about",
         message: "commands-about",
+    },
+    CommandInfo {
+        command: Command::TakeTour,
+        name: "take_tour",
+        message: "commands-take-tour",
     },
     CommandInfo {
         command: Command::NewBrowserTab,
