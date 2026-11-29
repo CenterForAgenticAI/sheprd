@@ -44,6 +44,21 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  WebSocket fallback is off. QUIC needs nothing.
   --share-viewer on|off          Serve browser invitations at /share/ (default off;
                                  requires --public-host and a QUIC listener for the host)
+  --web-zone ZONE                Offer web shares: browsers reach a listener's
+                                 own HTTPS at SHARE.HOST.ZONE, which this relay
+                                 answers DNS for. Delegate ZONE here with an NS
+                                 record. Off without it.
+  --web-listen ADDRESS           TCP for web shares, routed by TLS server name
+                                 (default 127.0.0.1:8444; clients reach it on 443)
+  --web-fallback ADDRESS         Where TLS for any other name goes, with a PROXY
+                                 protocol v2 header: the relay's own HTTPS, such
+                                 as Caddy (default: closed)
+  --web-dns ADDRESS|off          The zone's DNS, UDP and TCP (default 127.0.0.1:5353;
+                                 clients reach it on 53)
+  --web-address IPS              The addresses names in the zone resolve to,
+                                 comma-separated: this relay's public IPv4 and IPv6
+  --max-web-sessions-per-route N Browsers' connections per listener (default 64)
+  --web-visits-per-minute N      Browsers' connections per address (default 240)
   --behind-proxy                 Take the caller's address from the last entry
                                  of the last X-Forwarded-For line. Only when
                                  nothing reaches the relay but that proxy, and
@@ -149,6 +164,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("max-sessions-per-key", Kind::Count),
     ("max-sessions-per-route", Kind::Count),
     ("max-transfer-per-hour", Kind::Bytes),
+    ("max-web-sessions-per-route", Kind::Count),
     ("metrics", Kind::Address),
     ("metrics-token-file", Kind::File),
     ("public-host", Kind::Text),
@@ -158,6 +174,12 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("session-bandwidth", Kind::Bytes),
     ("share-viewer", Kind::Text),
     ("total-bandwidth", Kind::Bytes),
+    ("web-address", Kind::Text),
+    ("web-dns", Kind::Address),
+    ("web-fallback", Kind::Address),
+    ("web-listen", Kind::Address),
+    ("web-visits-per-minute", Kind::Count),
+    ("web-zone", Kind::Text),
     // keep-sorted end
 ];
 
@@ -203,6 +225,16 @@ pub struct Options {
     pub quic_identity: Option<PathBuf>,
     /// The port clients reach QUIC on, when it differs from `quic`'s.
     pub quic_port: Option<u16>,
+    /// The addresses names in the web zone resolve to.
+    pub web_addresses: Vec<std::net::IpAddr>,
+    /// Where the web zone's DNS answers, or `None` when it is off.
+    pub web_dns: Option<SocketAddr>,
+    /// Where TLS for names outside the web zone goes.
+    pub web_fallback: Option<SocketAddr>,
+    /// Where browsers' TCP arrives.
+    pub web_listen: SocketAddr,
+    /// The zone web shares are reached under; without it, they are off.
+    pub web_zone: Option<crate::web_share::Zone>,
 }
 
 impl Default for Options {
@@ -224,6 +256,11 @@ impl Default for Options {
             quic: Some(SocketAddr::from(([127, 0, 0, 1], 8443))),
             quic_identity: None,
             quic_port: None,
+            web_addresses: Vec::new(),
+            web_dns: Some(SocketAddr::from(([127, 0, 0, 1], 5353))),
+            web_fallback: None,
+            web_listen: SocketAddr::from(([127, 0, 0, 1], 8444)),
+            web_zone: None,
         }
     }
 }
@@ -395,6 +432,7 @@ impl Options {
             "max-sessions-per-key" => limits.max_sessions_per_key = count()?,
             "max-sessions-per-route" => limits.max_sessions_per_route = count()?,
             "max-transfer-per-hour" => limits.max_transfer_per_hour = bytes()?,
+            "max-web-sessions-per-route" => limits.max_web_sessions_per_route = count()?,
             "metrics" if text == "off" => self.metrics = None,
             "metrics" => self.metrics = Some(text.parse().map_err(|_| invalid())?),
             "metrics-token-file" => self.metrics_token = Some(read(name, text)?),
@@ -412,6 +450,21 @@ impl Options {
             }
             "session-bandwidth" => limits.session_bandwidth = bytes()?,
             "total-bandwidth" => limits.total_bandwidth = bytes()?,
+            "web-address" => {
+                self.web_addresses = text
+                    .split(',')
+                    .map(|address| address.trim().parse())
+                    .collect::<std::result::Result<_, _>>()
+                    .map_err(|_| invalid())?;
+            }
+            "web-dns" if text == "off" => self.web_dns = None,
+            "web-dns" => self.web_dns = Some(text.parse().map_err(|_| invalid())?),
+            "web-fallback" => self.web_fallback = Some(text.parse().map_err(|_| invalid())?),
+            "web-listen" => self.web_listen = text.parse().map_err(|_| invalid())?,
+            "web-visits-per-minute" => limits.web_visits_per_minute = per_minute()?,
+            "web-zone" => {
+                self.web_zone = Some(crate::web_share::Zone::parse(text).ok_or_else(invalid)?);
+            }
             _ => return Err(invalid()),
         }
         Ok(())

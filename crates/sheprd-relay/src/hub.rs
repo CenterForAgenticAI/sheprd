@@ -83,6 +83,8 @@ pub struct Hub {
     total: [Option<Throttle>; 2],
     /// Browsers' connections to web shares, per address and wide block.
     visits: PerAddress,
+    /// Questions to the web zone's DNS, per address and wide block.
+    lookups: PerAddress,
     /// The zone web shares are reached under, when the relay offers them.
     web_zone: Option<Zone>,
 }
@@ -278,6 +280,7 @@ impl Hub {
                 Throttle::new(limits.total_bandwidth),
             ],
             visits: PerAddress::new(limits.web_visits_per_minute, origin),
+            lookups: PerAddress::new(web::LOOKUPS_PER_MINUTE, origin),
             web_zone: None,
         }
     }

@@ -15,6 +15,10 @@
 //! labels, names, the ClientHello reader, and the header that opens a web
 //! session on a QUIC listener's stream.
 
+#[cfg(feature = "websocket-server")]
+pub mod dns;
+#[cfg(feature = "websocket-server")]
+pub mod edge;
 pub mod hello;
 
 use crate::RouteId;
@@ -144,7 +148,9 @@ impl Zone {
     #[must_use]
     pub fn labels_under<'a>(&self, name: &'a str) -> Option<Vec<&'a str>> {
         let name = name.strip_suffix('.').unwrap_or(name);
-        if name.len() > MAX_NAME {
+        // Zones are ASCII, so a name that is not cannot be in one, and
+        // cutting it by bytes below could split a character.
+        if name.len() > MAX_NAME || !name.is_ascii() {
             return None;
         }
         if name.eq_ignore_ascii_case(&self.0) {

@@ -304,6 +304,16 @@ pub struct Info {
     /// its own public name.
     #[serde(default)]
     pub websocket: bool,
+    /// Where this relay's web shares are reached, when it offers them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<WebInfo>,
+}
+
+/// The relay's web shares: browsers reach a listener's share at
+/// `SHARE.HOST.ZONE` ([`crate::web_share`]).
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WebInfo {
+    pub zone: String,
 }
 
 /// The relay's QUIC side: the UDP port on the endpoint's host, and the

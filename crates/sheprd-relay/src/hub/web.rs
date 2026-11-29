@@ -24,6 +24,10 @@ use tokio::sync::{mpsc, oneshot};
 /// How long the relay serves a DNS-01 value: long enough for a CA to check
 /// it from several places, short enough that a stale one goes on its own.
 pub const ACME_LIFETIME: Duration = Duration::from_secs(10 * 60);
+/// Questions one address may ask the web zone's DNS a minute. A public
+/// resolver asks for many users, so this is generous; answers are small,
+/// so the server amplifies little.
+pub const LOOKUPS_PER_MINUTE: u32 = 6_000;
 
 impl Hub {
     /// The zone web shares are reached under, when the relay offers them.
@@ -115,6 +119,11 @@ impl Hub {
         let listener = state.listeners.get(route).filter(|listener| listener.web)?;
         let (value, set) = listener.acme?;
         (set.elapsed() < ACME_LIFETIME).then_some(value)
+    }
+
+    /// Whether `address` may ask the web zone's DNS another question now.
+    pub fn allow_lookup(&self, address: std::net::IpAddr) -> Outcome {
+        self.lookups.check(address)
     }
 
     /// Whether `address` may open another connection to a web share now.

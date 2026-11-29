@@ -1,5 +1,6 @@
 //! One side of a session, over either transport: a QUIC stream, or a
-//! WebSocket for networks without UDP. A session may mix them.
+//! WebSocket for networks without UDP. A session may mix them. A web
+//! share's visitor is a plain TCP connection carrying its own TLS.
 
 use crate::metrics::End;
 use axum::{
@@ -12,6 +13,13 @@ use futures_util::{
 };
 #[cfg(feature = "quic-server")]
 use quinn::{RecvStream, SendStream, VarInt};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{
+        TcpStream,
+        tcp::{OwnedReadHalf, OwnedWriteHalf},
+    },
+};
 
 /// A dialer or listener, ready to be spliced.
 #[derive(Debug)]
@@ -21,6 +29,9 @@ pub enum Peer {
     Socket(Box<WebSocket>),
     #[cfg(feature = "quic-server")]
     Stream { recv: RecvStream, send: SendStream },
+    /// A browser reaching a web share, and the bytes the relay already
+    /// read from it to find the share: they go first.
+    Tcp { stream: TcpStream, read: Bytes },
 }
 
 impl Peer {
@@ -33,6 +44,11 @@ impl Peer {
             }
             #[cfg(feature = "quic-server")]
             Self::Stream { recv, send } => (Source::Stream(recv), Sink::Stream(send)),
+            Self::Tcp { stream, read } => {
+                let (source, sink) = stream.into_split();
+                let read = (!read.is_empty()).then_some(read);
+                (Source::Tcp(source, read), Sink::Tcp(sink))
+            }
         }
     }
 }
@@ -53,6 +69,8 @@ pub(crate) enum Source {
     Socket(SplitStream<WebSocket>),
     #[cfg(feature = "quic-server")]
     Stream(RecvStream),
+    /// What is still to come, and what was read before the session.
+    Tcp(OwnedReadHalf, Option<Bytes>),
 }
 
 impl Source {
@@ -72,14 +90,26 @@ impl Source {
                 Ok(Some(chunk)) => Next::Data(chunk.bytes),
                 Ok(None) | Err(_) => Next::End,
             },
+            Self::Tcp(_, read @ Some(_)) => read.take().map_or(Next::End, Next::Data),
+            Self::Tcp(stream, None) => {
+                let mut buffer = Vec::with_capacity(max.min(READ_CHUNK));
+                match stream.read_buf(&mut buffer).await {
+                    Ok(0) | Err(_) => Next::End,
+                    Ok(_) => Next::Data(Bytes::from(buffer)),
+                }
+            }
         }
     }
 }
+
+/// The most a TCP read takes at once: a TLS record and its header.
+const READ_CHUNK: usize = 16 * 1024 + 256;
 
 pub(crate) enum Sink {
     Socket(SplitSink<WebSocket, Message>),
     #[cfg(feature = "quic-server")]
     Stream(SendStream),
+    Tcp(OwnedWriteHalf),
 }
 
 impl Sink {
@@ -89,6 +119,7 @@ impl Sink {
             Self::Socket(socket) => socket.send(Message::Binary(bytes)).await.is_ok(),
             #[cfg(feature = "quic-server")]
             Self::Stream(send) => send.write_chunk(bytes).await.is_ok(),
+            Self::Tcp(stream) => stream.write_all(&bytes).await.is_ok(),
         }
     }
 
@@ -109,6 +140,10 @@ impl Sink {
                     End::Closed => send.finish(),
                     _ => send.reset(VarInt::from_u32(stream_code(end))),
                 };
+            }
+            // TCP says only that it ended; the TLS inside says how.
+            Self::Tcp(stream) => {
+                let _ = stream.shutdown().await;
             }
         }
     }

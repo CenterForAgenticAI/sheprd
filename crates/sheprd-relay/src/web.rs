@@ -143,6 +143,9 @@ async fn info(State(shared): State<Shared>) -> Json<Info> {
         )
         .to_owned(),
         websocket: shared.public_host.is_some(),
+        web: shared.hub.web_zone().map(|zone| crate::endpoint::WebInfo {
+            zone: zone.to_string(),
+        }),
     })
 }
 

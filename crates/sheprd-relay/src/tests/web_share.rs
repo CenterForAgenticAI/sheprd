@@ -60,6 +60,8 @@ fn zone_finds_the_host_of_a_share_name_only() {
         None
     );
     assert_eq!(zone.labels_under("fra1.sheprd-relay.dev"), Some(vec![]));
+    assert_eq!(zone.labels_under("é.fra1.sheprd-relay.dev"), None);
+    assert_eq!(zone.labels_under("ééééééééééééééééééééé.dev"), None);
     assert_eq!(
         zone.wildcard(&host),
         format!("*.{host}.fra1.sheprd-relay.dev")
@@ -104,7 +106,7 @@ fn visitors_round_trip_mapped_and_not() {
 
 /// A ClientHello as a browser sends it, from rustls itself.
 #[cfg(feature = "quic-server")]
-fn rustls_hello(name: &str) -> Vec<u8> {
+pub(crate) fn rustls_hello(name: &str) -> Vec<u8> {
     use std::sync::Arc;
     let config = rustls::ClientConfig::builder_with_provider(crate::pin::provider())
         .with_safe_default_protocol_versions()
