@@ -24,7 +24,7 @@ https://k7q2m9xw.h4x8a2pf.fra1.sheprd-relay.dev
 | Domain | **`sheprd-relay.dev`** (decided 2026-11-28), used only for shares and kept apart from `sheprd.org`, so abuse on a share never marks the official site or its cookies. `.dev` is on the HSTS preload list, so browsers reach shares over HTTPS only. Each relay gets its own zone, `REGION.sheprd-relay.dev`. Self-hosted relays use any zone they can delegate. |
 | Certificates | **A wildcard for each computer and relay**, `*.HOST.REGION.sheprd-relay.dev`, issued from Let's Encrypt by the computer through ACME DNS-01. The relay answers DNS for its zone and lets each listener set only its own `_acme-challenge` record. A certificate per share, through TLS-ALPN-01, would need no DNS server, but would publish every share name in Certificate Transparency logs within minutes and use up Let's Encrypt's limit of 50 new certificates per registered domain per week. |
 | Random names | The share label is random (80 bits, base32) and never reaches CT logs, because only the host's wildcard is logged. A name that is hard to guess is not access control: anything beyond the Sheprd UI sits behind a gate (Access). Readable names such as `myapp.HOST…` can come later as an option. |
-| Where it lives | **Relay:** a `web-share` feature, off by default, still free of other workspace crates. **Listener side:** a `web` client feature of `sheprd-relay` (host label, messages, ACME helper), so other apps reuse it (Other apps). **Sheprd:** a `web_share` module in `sheprd-remote-control`, which already holds the relay listeners and keeps running when the GUI closes. |
+| Where it lives | **Relay:** `sheprd-relay`'s `web_share` module, a runtime opt-in (`--web-zone`), still free of other workspace crates. **Listener side:** the relay's existing `client` feature (`Listener::set_web`, `set_acme`, `Pending::arrival`, and `web_share::HostLabel`), so other apps reuse it (Other apps). **Sheprd:** a `web_share` module in `sheprd-remote-control`, which already holds the relay listeners and keeps running when the GUI closes. |
 | No web shares | Zero-config `IP.sslip.io` relays: their DNS cannot be delegated. |
 
 ## `sheprd-relay.dev`
@@ -74,9 +74,9 @@ keep that:
 - Nothing in the relay's web feature knows about Sheprd: host labels, zones,
   messages, and limits only. A relay operator offers web shares to every
   listener that proves a key, or only to those holding its listen token.
-- The `web` client feature of `sheprd-relay` gives a listener what it needs:
-  the host label, the `web` and `acme_txt` messages, and an optional DNS-01
-  helper (`instant-acme`) that returns a certificate and key. TLS
+- The relay's `client` feature gives a listener what it needs: the host
+  label, the `web` and `acme_txt` messages, and browsers' streams. A DNS-01
+  helper that returns a certificate and key may join it with Phase 2. TLS
   termination and what is served stay the app's choice.
 - `PROTOCOL.md` documents it for apps in other languages, with vectors.
 
@@ -94,10 +94,13 @@ browser ──TCP 443, TLS──▶ relay (peeks at SNI) ══ relay session �
                        Sheprd web UI (in process) or 127.0.0.1:PORT
 ```
 
-1. The computer enables web shares on a relay. Its listener sends
-   `{"t":"web","on":true}`. The relay derives the host label from the route,
-   `base32(SHA-256("sheprd-relay/web/v1\0" ‖ route))[..16]`, and answers with
-   it and the zone.
+1. The computer reads `/v1/info` first and goes on only if it names a
+   `web` zone: a relay older than web shares closes a listener that sends
+   the new messages, and with it the computer's paired devices' sessions.
+   It then sends `{"t":"web","on":true}` (QUIC `0x22`), answered `ok`, or
+   `unsupported` by a relay without a zone. Both sides derive the host
+   label from the route, `base32(SHA-256("sheprd-relay/web/v1\0" ‖
+   route))[..16]`, so the relay never has to say it.
 2. The computer asks Let's Encrypt for `*.HOST.ZONE` and sends the
    DNS-01 value over its authenticated listen socket:
    `{"t":"acme_txt","value"}`. The relay serves it at
@@ -105,16 +108,19 @@ browser ──TCP 443, TLS──▶ relay (peeks at SNI) ══ relay session �
    and holds one value per route. The certificate and its key stay on the
    computer, mode 0600, and are renewed at two thirds of their lifetime.
    Renewals of the same name are exempt from the weekly limit.
-3. A browser resolves `SHARE.HOST.ZONE`. The relay's DNS answers its
-   own A and AAAA records for any name in the zone.
+3. A browser resolves `SHARE.HOST.ZONE`. The relay's DNS answers its own A
+   and AAAA records for every share name of a well-formed host label, and
+   answers with no records, not a refusal, for names and types in the zone
+   that have none (DNS, below).
 4. The relay accepts TCP 443 and reads the ClientHello, limited to 16 KiB
-   and 5 s. If the SNI is the relay's own name, it passes the connection to
-   Caddy. If the SNI is under a host label with web shares on, it opens a
+   and 5 s. If the SNI is a share of a host with web shares on, it opens a
    session to that route with the existing `incoming`/accept machinery,
-   marked `web`. It forwards the ClientHello and everything after it as
-   opaque bytes, starting with a PROXY protocol v2 header so the computer
-   learns the visitor's address. Anything else gets a TLS
-   `unrecognized_name` alert.
+   marked `web`: the listener hears the browser's address
+   (`incoming_web`, or a QUIC stream starting `0x11`), then the ClientHello
+   and everything after it as opaque bytes. A share whose host takes no
+   browsers gets a TLS `unrecognized_name` alert. Any other name, the
+   relay's own included, goes to Caddy with a PROXY protocol v2 header, so
+   Caddy still sees the caller's address.
 5. The computer ends TLS, maps the share label to its target, and serves the
    request. An unknown label, or one that has expired or been stopped,
    closes the connection.
@@ -138,8 +144,10 @@ no `--web-zone`, nothing listens and listeners asking get `unsupported`.
   relay on TCP 443 and Caddy behind it (`Caddyfile.web`).
 - **DNS:** a hand-written authoritative responder for the zone only: A and
   AAAA for `ns.ZONE` and every share name of a well-formed host, SOA, NS,
-  and CAA at the apex, TXT for `_acme-challenge.HOST`, NXDOMAIN for other
-  names in the zone, REFUSED outside it, never recursion. Per address it
+  and CAA at the apex, TXT for `_acme-challenge.HOST`. A name that exists
+  but has no record of the type asked (CAA at `HOST.ZONE`, so a CA climbs
+  to the apex's) gets an empty NOERROR answer with the SOA. Other names in
+  the zone are NXDOMAIN, names outside it REFUSED, and it never recurses. Per address it
   allows 6,000 questions a minute. Past that, UDP answers are cut to the
   question with TC set rather than dropped, since a UDP source can be
   forged, so a real resolver retries over TCP, where the limit holds.
@@ -155,7 +163,9 @@ no `--web-zone`, nothing listens and listeners asking get `unsupported`.
   host label from the dashboard is still to do.
 - **Protocol:** "Web shares" in `PROTOCOL.md`, `vectors/web_share.json`,
   status 10 `unsupported`. Older relays close a listener that sends the new
-  messages, so clients read `web` in `/v1/info` first.
+  messages, counting it as malformed, so clients must read `web` in
+  `/v1/info` first; `Listener::set_web` says so, and Phase 2 checks it
+  before sending anything.
 
 ## Computer (`sheprd-remote-control`, `web_share`)
 
@@ -211,7 +221,7 @@ sheprd web stop ID
 
 | Phase | Delivers | Gate |
 | --- | --- | --- |
-| 0. Spike | A relay test that routes by SNI and splices to a listener. DNS-01 issuance against Pebble through the relay's DNS. File the PSL entry for `*.sheprd-relay.dev`, and delegate one test zone. | Pebble issues a wildcard through the relay's DNS, and the PSL request is filed. |
+| 0. Spike | A relay test that routes by SNI and splices to a listener (done: `web_quic.rs` runs real TLS through it). DNS-01 issuance against Pebble through the relay's DNS. File the PSL entry for `*.sheprd-relay.dev`, and delegate one test zone. | Pebble issues a wildcard through the relay's DNS, and the PSL request is filed. |
 | 1. Relay (built) | SNI router, DNS, listener messages, limits, metrics, `PROTOCOL.md` and vectors, `deploy/relay` docs for the NS record, and `compose.web.yml` (relay on TCP 443, Caddy behind it). | Bit flips and cuts of the ClientHello and DNS parsers never panic. Existing QUIC and WebSocket tests pass unchanged. The QUIC `client` listener supports them (`set_web`, `set_acme`, `Pending::arrival`); `client-ws` does not yet. |
 | 2. Sheprd UI on the web | ACME, TLS, and the in-process UI target. The Settings toggle, `sheprd web share --sheprd`, `web list`, `web stop`. | A phone on cellular opens the UI on a self-hosted relay with a valid certificate and no profile installed. |
 | 3. Any port | Reverse proxy, link-token gate, `--port`, `--public`, and the ports UI button. | WebSocket and HMR through the share. A request without a token is refused. |
@@ -231,10 +241,9 @@ sheprd web stop ID
   use. It does not reveal share labels.
 - **Abuse:** phishing or malware hosted on a share can burn the share
   domain. That is why `sheprd-relay.dev` is separate from `sheprd.org`,
-  and the PSL entry limits browser reputation damage to that one
-  host. A relay that cannot read
-  the content cannot show an interstitial warning page, so takedown means
-  turning the host label off.
+  and the PSL entry limits browser reputation damage to that one host. A
+  relay that cannot read the content cannot show an interstitial warning
+  page, so takedown means turning the host label off.
 - **Multiple relays:** a share lives on one relay, chosen nearest to the
   computer. Moving it to another relay when the first is down is deferred.
 - **HTTP/3:** not offered for shares, because UDP 443 belongs to the relay's

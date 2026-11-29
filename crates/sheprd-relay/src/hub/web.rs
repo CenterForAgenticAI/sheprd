@@ -67,7 +67,10 @@ impl Hub {
             return Status::Ok;
         }
         listener.acme = None;
-        state.web_hosts.remove(&host);
+        // Only this route's mapping: a label another route holds stays.
+        if state.web_hosts.get(&host) == Some(&route) {
+            state.web_hosts.remove(&host);
+        }
         let ids = state.on_route.get(&route).into_iter().flatten();
         for live in ids.filter_map(|id| state.sessions.get(id)) {
             if live.web {

@@ -4,9 +4,12 @@
 	servers {
 		# UDP 443 belongs to the relay's QUIC.
 		protocols h1 h2
-		# With web shares, the relay holds TCP 443 and passes every name
-		# that is not a share here, saying who called. Only the relay
-		# reaches this port, over the compose network.
+	}
+	# With web shares, the relay holds TCP 443 and passes every name that
+	# is not a share here, saying who called. Only the relay reaches this
+	# port, over the compose network; port 80 takes no PROXY header.
+	servers :443 {
+		protocols h1 h2
 		listener_wrappers {
 			proxy_protocol {
 				timeout 5s
