@@ -58,3 +58,24 @@ fn every_chapter_and_spot_has_words() {
         }
     }
 }
+
+#[gpui::test]
+fn each_chapter_opens_at_the_top_of_its_words(cx: &mut gpui::TestAppContext) {
+    let mut tour = opened(Chapter::Workspaces, cx);
+    let down = point(px(0.), px(-120.));
+    let top = gpui::Point::default();
+    for step in [Tour::next, Tour::back] {
+        tour.page.set_offset(down);
+        step(&mut tour);
+        assert_eq!(tour.page.offset(), top);
+    }
+    tour.page.set_offset(down);
+    tour.go_to(Chapter::Phone);
+    assert_eq!(tour.page.offset(), top);
+    // Back from a spotlight shows the same chapter, from the top too.
+    tour.go_to(Chapter::Chats);
+    tour.show_me();
+    tour.page.set_offset(down);
+    tour.back();
+    assert_eq!(tour.page.offset(), top);
+}

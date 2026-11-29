@@ -407,6 +407,7 @@ impl SheprdWindow {
                 div()
                     .id("tour-page")
                     .debug_selector(|| "tour-page".into())
+                    .track_scroll(&self.tour.page)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()

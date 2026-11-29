@@ -9,7 +9,7 @@
 //! kept beside the other one-time offers, never on a daemon.
 // i18n: migrated
 use crate::{motion, state_file};
-use gpui::{App, Bounds, FocusHandle, Global, Pixels, Task, point, px, size};
+use gpui::{App, Bounds, FocusHandle, Global, Pixels, ScrollHandle, Task, point, px, size};
 use serde::{Deserialize, Serialize};
 pub(crate) use sheprd_control_protocol::TourChapter as Chapter;
 use std::{cell::Cell, path::PathBuf, rc::Rc};
@@ -159,6 +159,9 @@ pub(crate) struct Tour {
     motion: motion::Toggle,
     pub(crate) focus: FocusHandle,
     pub(crate) anchors: Anchors,
+    /// Where the chapter's words are scrolled to, back at the top for each
+    /// chapter shown, so none opens partway down.
+    pub(crate) page: ScrollHandle,
 }
 
 impl Tour {
@@ -168,6 +171,7 @@ impl Tour {
             motion: motion::Toggle::default(),
             focus,
             anchors: Anchors::default(),
+            page: ScrollHandle::new(),
         }
     }
 
@@ -183,7 +187,7 @@ impl Tour {
 
     /// Opens the deck at `chapter`, or moves an open tour there.
     pub(crate) fn open(&mut self, chapter: Chapter) {
-        self.stage = Some(Stage::Deck(chapter));
+        self.show(chapter);
         self.motion.set(true, motion::now(), false);
     }
 
@@ -215,7 +219,7 @@ impl Tour {
             return;
         };
         match Chapter::ALL.get(stage.chapter().index() + 1) {
-            Some(next) => self.stage = Some(Stage::Deck(*next)),
+            Some(next) => self.show(*next),
             None => self.close(),
         }
     }
@@ -230,7 +234,7 @@ impl Tour {
             Stage::Spot(..) => stage.chapter(),
             Stage::Deck(_) => Chapter::ALL[index.saturating_sub(1)],
         };
-        self.stage = Some(Stage::Deck(chapter));
+        self.show(chapter);
     }
 
     /// Lights the shown chapter's part of the window, when it points at one.
@@ -242,10 +246,16 @@ impl Tour {
         }
     }
 
+    /// Shows the deck at `chapter`, its words scrolled to the top.
+    fn show(&mut self, chapter: Chapter) {
+        self.stage = Some(Stage::Deck(chapter));
+        self.page.set_offset(gpui::Point::default());
+    }
+
     /// Picks a chapter from the deck's list.
     pub(crate) fn go_to(&mut self, chapter: Chapter) {
         if self.is_open() {
-            self.stage = Some(Stage::Deck(chapter));
+            self.show(chapter);
         }
     }
 }
