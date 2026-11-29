@@ -141,6 +141,10 @@ impl SheprdWindow {
         changed |= self.chats.relayout(self.config.chat.layout);
         changed |= self.chats.rewidth(self.config.chat.max_width);
         changed |= self.chats.recode(&self.config.chat);
+        #[cfg(feature = "diagram")]
+        {
+            changed |= self.chats.rediagram(self.config.features.chat_diagrams);
+        }
         changed |= self.chats.relocale(crate::i18n::shown_locale());
         for pane in self.chats.panes_mut() {
             if pane.effects.set_enabled(self.config.chat.message_effects) {
@@ -281,7 +285,9 @@ impl SheprdWindow {
         }
         // A running turn's timer moves once a second, and so does the time
         // of a shell that outlives its turn.
-        let second = super::now_ms() / 1000;
+        let now_ms = super::now_ms();
+        changed |= self.chats.age_clock.refresh_due(now_ms);
+        let second = now_ms / 1000;
         if self.chats.panes().any(|pane| {
             let transcript = pane.session.transcript();
             transcript.turn.is_some() || transcript.running().total() > 0
@@ -742,7 +748,8 @@ impl SheprdWindow {
         };
         // Long text, such as a log, attaches as a file rather than flood the
         // composer, where the chat's host can take files from here.
-        if super::pasted::is_long_text(&text) && self.chat_takes_pasted_files(pane_id) {
+        let long = super::pasted::is_long_text(&text, &self.config.chat);
+        if long && self.chat_takes_pasted_files(pane_id) {
             self.attach_chat_text(pane_id, text, window, cx);
             return true;
         }

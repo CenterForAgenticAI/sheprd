@@ -15,6 +15,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
 - **Chat text:** an agent's replies are Markdown with the desktop's text sizes
   (`:big[…]` and the other steps) and message effects (`:::slam` bubbles,
@@ -195,6 +196,14 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   times every frame and the memory (`PullRequestsBench.swift`). On a device,
   pass the same arguments and read `Documents/prs-bench.json` or the
   `PRS_BENCH` log line.
+
+## Files shared in chat
+
+Tap a shared screencast to download it from the chat’s paired computer and
+play it in the native video player. Supported documents open in Quick Look.
+Use Share to keep a copy in Files. Closing the viewer releases its temporary
+copy. Only the link is stored in the chat. Desktop agents create these links
+with [`sheprd phone share FILE`](../docs/cli.md#phone).
 
 ## Speaking voices and dictation
 

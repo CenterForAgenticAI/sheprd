@@ -5,7 +5,7 @@
 //! them: Herdr 1's workspaces, then those the app keeps for herdr-core.
 
 use super::{hex, status_name};
-use crate::sidebar::{cell::Fold, repository, wash::HostMark};
+use crate::sidebar::{cell::Fold, repository};
 use crate::{
     config::status_bar::Detail,
     endpoint::Endpoint,
@@ -40,15 +40,6 @@ struct Place<'a> {
 }
 
 impl SheprdWindow {
-    fn hosted_host_mark(&self, index: usize, endpoint: &Endpoint) -> HostMark {
-        HostMark::resolve(
-            &self.config.sidebar_style,
-            &endpoint.label,
-            index == self.selected_endpoint,
-            &self.theme,
-        )
-    }
-
     /// The window's folds and devices, as one number: equal numbers say no
     /// header or group was folded and no device's sessions changed. Read on
     /// every notification, so it allocates nothing.
@@ -60,6 +51,7 @@ impl SheprdWindow {
             // A sum, so the sets' order does not count.
             stamp = stamp.wrapping_add(hasher.finish());
         };
+        let host_mark = self.sidebar_host_marks();
         for (index, endpoint) in self.endpoints.iter().enumerate() {
             let live = if index == self.selected_endpoint {
                 &self.live
@@ -76,7 +68,7 @@ impl SheprdWindow {
                     &endpoint.id,
                     endpoint.collapsed,
                     endpoint.enabled,
-                    self.hosted_host_mark(index, endpoint),
+                    host_mark(endpoint, index == self.selected_endpoint),
                     self.config.show_repository_icons,
                     snapshot,
                 )
@@ -104,6 +96,7 @@ impl SheprdWindow {
     /// Each device the sidebar lists, in its order, with its rows.
     pub(super) fn hosted_devices(&self, cx: &App) -> Vec<Value> {
         let multi = self.endpoints.len() > 1;
+        let host_mark = self.sidebar_host_marks();
         self.displayed_devices()
             .into_iter()
             .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
@@ -131,7 +124,7 @@ impl SheprdWindow {
                 } else {
                     self.hosted_rows(index, endpoint, &sessions, cx)
                 };
-                let mark = self.hosted_host_mark(index, endpoint);
+                let mark = host_mark(endpoint, selected);
                 json!({
                     "wash": mark.wash.map(|wash| format!("#{:06x}{:02x}", wash.color, wash.alpha)),
                     "opacity": mark.opacity(),
@@ -254,6 +247,15 @@ impl SheprdWindow {
 
     /// One row: what the window's row shows, its device, and its fold.
     fn hosted_row(&self, workspace: &Workspace, child: bool, place: &Place<'_>, cx: &App) -> Value {
+        let origin = self
+            .workspace_origin(place.index, workspace, cx)
+            .map(|origin| {
+                json!({
+                    "kind": origin.kind.as_str(),
+                    "identifier": origin.identifier,
+                    "title": origin.title,
+                })
+            });
         let note = workspace_note(
             workspace,
             crate::worktree_notes::Notes::of(cx),
@@ -312,6 +314,7 @@ impl SheprdWindow {
             "muted": place.muted,
             "note": note,
             "number": place.number,
+            "origin": origin,
             "pr": pr.map(|pr| pr.number.clone()),
             // The number's color says the pull request's state, as the row's
             // own badge does.

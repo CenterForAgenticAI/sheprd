@@ -532,12 +532,25 @@ characters shows a first-line preview and a **Message.txt** button. Click the
 button to open the full text in your default text editor. Tab or Shift-Tab
 reaches the file buttons. Enter or Space opens a file, and Escape returns to
 the chat input. This applies to
-existing conversations too. In the desktop composer, a new paste of at least
-800 characters or more than 10 lines becomes a separate text attachment.
+existing conversations too. The agent receives the full text either way. In
+the desktop composer, a new paste of at least 800 characters or 11 lines
+becomes a separate text attachment, which the agent receives as a file.
+
+Settings > Chat > **Long text** turns each of these off or changes its limits:
+
+```toml
+[chat]
+long_paste_as_file = true    # off: every paste goes in as text
+long_paste_chars = 800       # 1–99999
+long_paste_lines = 11        # 1–999
+long_message_as_file = true  # off: every message shows as text
+long_message_chars = 2048    # 1–99999
+long_message_lines = 12      # 1–999
+```
 
 Write normal Markdown and TeX in user and agent messages. Rich chat supports
-headings, lists, links, aligned tables with horizontal scrolling, Mermaid,
-attached images, and explicitly loaded remote pictures. Conversation prose uses
+headings, lists, links, aligned tables with horizontal scrolling, Mermaid and
+Graphviz diagrams, attached images, and explicitly loaded remote pictures. Conversation prose uses
 the UI font (the terminal font in **Terminal** layout), at the terminal's
 configured font size with the same zoom controls. Inline code and code fences
 use the terminal font. Code blocks
@@ -553,6 +566,22 @@ out: **Wrap code** (`chat.wrap_code`), **Number code lines**
 from the next one; neither is copied. Unwrapped, the numbers stay put while the
 code scrolls sideways. A diff keeps its added and removed colors rather than
 alternating.
+
+A closed `mermaid`, `dot`, `graphviz`, or `gv` fence draws as a diagram with
+Moonframe's diagram crate (the `diagram` cargo feature, on by default):
+flowcharts, sequence, class, state, and ER diagrams, and DOT graphs, in the
+theme's colors and UI font. A fence still streaming stays code until its
+closing line arrives, so the card never grows or jumps while the agent
+writes. One that does not parse, names another kind (gantt, pie), is over
+16 KiB, has more than 300 nodes or 600 edges, or would cost its layout more
+than 3,000 placed items stays a code block, as does a message's ninth
+diagram. A diagram keeps its proportions at the column's width, at most
+100 % and 480 points tall. It is parsed once per text when its message is
+prepared and laid out once per font the first time it shows; a **Diagram** |
+**Source** switch leads its header, and **Copy code** copies its source. Its
+source is selectable text while **Source** shows it. With **Chat diagrams**
+(`[features] chat_diagrams`) off, no fence is parsed and each stays a code
+block; turning it back on prepares every open chat's messages again.
 
 An agent's `html` block starts as a card with **Show page**, unless
 **HTML blocks** (`chat.render_html`) says otherwise: `always` loads its page

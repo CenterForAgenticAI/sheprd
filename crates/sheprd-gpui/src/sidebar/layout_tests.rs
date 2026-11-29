@@ -117,6 +117,8 @@ mod short_list_scroll;
 #[cfg(test)]
 mod sidebar_cache;
 #[cfg(test)]
+mod space_origin;
+#[cfg(test)]
 mod spacing_overrides;
 #[cfg(test)]
 mod split_pane;
@@ -505,6 +507,20 @@ pub(crate) fn snapshot(workspace_count: usize) -> ClientShellSnapshot {
     snapshot_with_repo_key(workspace_count, REPO_KEY)
 }
 
+/// A second enabled device for multi-host sidebar fixtures.
+#[cfg(test)]
+pub(super) fn fixture_remote() -> crate::endpoint::Endpoint {
+    crate::endpoint::Endpoint::new(
+        "ssh:test".into(),
+        "Remote".into(),
+        ConnectTarget::Ssh {
+            target: "unused".into(),
+            session: "default".into(),
+        },
+        true,
+    )
+}
+
 /// SSH fixtures describe the POSIX host, not the platform running the test.
 #[cfg(test)]
 pub(crate) fn ssh_snapshot(workspace_count: usize) -> ClientShellSnapshot {
@@ -867,6 +883,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         _chat_drafts: SheprdWindow::observe_chat_drafts(cx),
         _device_tags: cx.observe_global::<crate::device_tags::DeviceTags>(|_, cx| cx.notify()),
         _worktree_notes: SheprdWindow::observe_worktree_notes(window, cx),
+        worktree_origins: Default::default(),
         prefix_armed: false,
         resize_mode: false,
         server_keys: None,
