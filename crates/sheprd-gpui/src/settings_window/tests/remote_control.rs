@@ -318,7 +318,7 @@ fn the_web_share_row_says_where_it_stands() {
     use sheprd_remote_control::control::WebShareState;
     let with = |web: Option<WebShareState>| {
         let mut status = status();
-        status.web = web;
+        status.web = web.map(Box::new);
         web_share_line(true, &Health::Running(status))
     };
     let url = "https://k7q2m9xw.abcdefghijklmnop.fra1.sheprd-relay.dev/";

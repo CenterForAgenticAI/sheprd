@@ -218,7 +218,7 @@ fn status_text(enabled: bool, status: Option<&Status>, error: Option<&str>) -> S
             .iter()
             .map(|(relay, status)| relay_line(relay, status)),
     );
-    if let Some(web) = &status.web {
+    if let Some(web) = status.web.as_deref() {
         lines.push(web_line(web));
     }
     lines.join("\n")

@@ -74,7 +74,7 @@ fn status_names_the_web_share_and_why_it_waits() {
     use sheprd_remote_control::control::WebShareState;
     let text = |web: WebShareState| {
         let mut status = status();
-        status.web = Some(web);
+        status.web = Some(Box::new(web));
         remote::output(&Reply::Status {
             enabled: true,
             status: Some(Box::new(status)),

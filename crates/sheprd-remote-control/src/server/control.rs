@@ -670,7 +670,7 @@ fn status(state: &State) -> Status {
             .relay
             .as_ref()
             .and_then(|relay| relay.web_share())
-            .map(|web| web.status()),
+            .map(|web| Box::new(web.status())),
         relays: state
             .relay
             .as_ref()

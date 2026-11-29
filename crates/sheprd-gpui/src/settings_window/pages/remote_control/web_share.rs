@@ -17,7 +17,7 @@ pub(in crate::settings_window) fn web_share_line(on: bool, health: &Health) -> S
     let Health::Running(status) = health else {
         return fl!("settings-web-share-not-running");
     };
-    match &status.web {
+    match status.web.as_deref() {
         None | Some(WebShareState::Waiting) => fl!("settings-web-share-waiting"),
         Some(WebShareState::NoZone { relay }) => fl!(
             "settings-web-share-no-zone",
@@ -43,7 +43,7 @@ fn ready_url(health: &Health) -> Option<String> {
     let Health::Running(status) = health else {
         return None;
     };
-    match &status.web {
+    match status.web.as_deref() {
         Some(WebShareState::Ready { url, .. }) => Some(url.clone()),
         _ => None,
     }

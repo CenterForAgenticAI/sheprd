@@ -579,9 +579,9 @@ pub struct Status {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub relays: std::collections::BTreeMap<String, RelayStatus>,
     /// The web share (`[remote] web_share`), when it is on; an older daemon
-    /// leaves it out.
+    /// leaves it out. Boxed, as it is rare and the status is kept by value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub web: Option<WebShareState>,
+    pub web: Option<Box<WebShareState>>,
 }
 
 /// Where the web share stands (`docs/web-share-plan.md`): this computer's
