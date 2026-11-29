@@ -31,7 +31,7 @@ use rustls::{
 use sheprd_relay::web_share::{AcmeValue, HostLabel, Zone};
 use std::{
     path::Path,
-    sync::{Arc, Mutex, PoisonError, RwLock},
+    sync::{Arc, PoisonError, RwLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use store::Store;
@@ -170,17 +170,24 @@ struct Current {
     name: String,
 }
 
+/// What the share serves and says now, and which listener owns it, under
+/// one lock: a listener that ended can then never clear what a newer one
+/// installed, however their steps interleave.
+#[derive(Debug)]
+struct Active {
+    /// Bumped each time a listener takes the share ([`WebShare::begin`]).
+    generation: u64,
+    current: Option<Current>,
+    status: WebShareState,
+}
+
 /// This computer's web share.
 #[derive(Debug)]
 pub(crate) struct WebShare {
-    current: RwLock<Option<Current>>,
+    active: RwLock<Active>,
     /// Where certificates come from.
     directory: Directory,
-    /// Bumped each time a listener starts serving the share, so only the
-    /// latest one's end takes it down.
-    generation: std::sync::atomic::AtomicU64,
     label: String,
-    status: Mutex<WebShareState>,
     store: Store,
 }
 
@@ -190,18 +197,29 @@ impl WebShare {
     pub(crate) fn load(state_dir: &Path, directory: Directory) -> Result<Self> {
         let store = Store::new(state_dir);
         Ok(Self {
-            current: RwLock::default(),
+            active: RwLock::new(Active {
+                generation: 0,
+                current: None,
+                status: WebShareState::Waiting,
+            }),
             directory,
-            generation: std::sync::atomic::AtomicU64::new(0),
             label: store.label()?,
-            status: Mutex::new(WebShareState::Waiting),
             store,
         })
+    }
+
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, Active> {
+        self.active.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Active> {
+        self.active.write().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The share's TLS configuration, once it has a certificate.
     pub(crate) fn tls(&self) -> Option<Arc<ServerConfig>> {
         self.read()
+            .current
             .as_ref()
             .map(|current| Arc::clone(&current.certificate.config))
     }
@@ -209,8 +227,7 @@ impl WebShare {
     /// Whether a browser that asked for `asked` reached this share: the
     /// share's own name, not another under the same wildcard.
     pub(crate) fn serves_name(&self, asked: Option<&str>) -> bool {
-        let current = self.read();
-        match (current.as_ref(), asked) {
+        match (self.read().current.as_ref(), asked) {
             (Some(current), Some(asked)) => current.name.eq_ignore_ascii_case(asked),
             _ => false,
         }
@@ -219,54 +236,59 @@ impl WebShare {
     /// The share's origin, as browsers send it, while it serves.
     pub(crate) fn origin(&self) -> Option<String> {
         self.read()
+            .current
             .as_ref()
             .map(|current| format!("https://{}", current.name))
     }
 
     /// Where it stands, for `sheprd remote status`.
     pub(crate) fn status(&self) -> WebShareState {
-        self.status
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.read().status.clone()
     }
 
-    pub(crate) fn set_status(&self, status: WebShareState) {
-        *self.status.lock().unwrap_or_else(PoisonError::into_inner) = status;
+    /// A listener takes the share, which serves nothing until it installs
+    /// a certificate and says `status` meanwhile. Returns its generation,
+    /// which every later step of that listener names.
+    pub(crate) fn begin(&self, status: WebShareState) -> u64 {
+        let mut active = self.write();
+        active.generation = active.generation.wrapping_add(1);
+        active.current = None;
+        active.status = status;
+        active.generation
     }
 
-    fn read(&self) -> std::sync::RwLockReadGuard<'_, Option<Current>> {
-        self.current.read().unwrap_or_else(PoisonError::into_inner)
+    /// Says `status`, if `generation` still owns the share.
+    fn set_status(&self, generation: u64, status: WebShareState) {
+        let mut active = self.write();
+        if active.generation == generation {
+            active.status = status;
+        }
     }
 
-    fn install(&self, certificate: TlsCertificate, name: String) {
+    fn install(&self, generation: u64, certificate: TlsCertificate, name: String) {
         let url = format!("https://{name}/");
         let expires = certificate
             .not_after
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs());
-        *self.current.write().unwrap_or_else(PoisonError::into_inner) =
-            Some(Current { certificate, name });
-        self.set_status(WebShareState::Ready { url, expires });
-    }
-
-    /// A listener starts serving the share: what its end passes to
-    /// [`WebShare::stop`].
-    pub(crate) fn begin(&self) -> u64 {
-        self.generation
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-            .wrapping_add(1)
+        let mut active = self.write();
+        if active.generation != generation {
+            return;
+        }
+        active.current = Some(Current { certificate, name });
+        active.status = WebShareState::Ready { url, expires };
     }
 
     /// The listener that began `generation` stopped: browsers can no longer
     /// reach the share, so it serves nothing and waits for a relay again,
     /// unless a newer listener took over meanwhile.
     pub(crate) fn stop(&self, generation: u64) {
-        if self.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
+        let mut active = self.write();
+        if active.generation != generation {
             return;
         }
-        *self.current.write().unwrap_or_else(PoisonError::into_inner) = None;
-        self.set_status(WebShareState::Waiting);
+        active.current = None;
+        active.status = WebShareState::Waiting;
     }
 
     /// The share's name under `zone` for `host`.
@@ -279,6 +301,7 @@ impl WebShare {
     /// long as the listener that answers `acme` lives. Aborted with it.
     pub(crate) async fn maintain(
         self: Arc<Self>,
+        generation: u64,
         zone: Zone,
         host: HostLabel,
         acme: mpsc::Sender<AcmeCall>,
@@ -299,16 +322,16 @@ impl WebShare {
             if let Some(certificate) = kept.filter(|kept| kept.covers(&wildcard, now)) {
                 let renew_at = certificate.renew_at();
                 if now < renew_at {
-                    self.install(certificate, name.clone());
+                    self.install(generation, certificate, name.clone());
                     retry = FIRST_RETRY;
                     let wait = renew_at.duration_since(now).unwrap_or_default();
                     tokio::time::sleep(wait.max(LEAST_CHECK)).await;
                     continue;
                 }
                 // Due for renewal: keep serving it while a new one comes.
-                self.install(certificate, name.clone());
+                self.install(generation, certificate, name.clone());
             } else {
-                self.set_status(WebShareState::Issuing { url: url.clone() });
+                self.set_status(generation, WebShareState::Issuing { url: url.clone() });
             }
             match self.issue(&wildcard, &acme).await {
                 Ok(()) => continue,
@@ -316,10 +339,13 @@ impl WebShare {
                     let error = chain(&error);
                     tracing::warn!(%error, "the web share's certificate could not be issued");
                     if self.tls().is_none() {
-                        self.set_status(WebShareState::Failed {
-                            url: Some(url.clone()),
-                            error,
-                        });
+                        self.set_status(
+                            generation,
+                            WebShareState::Failed {
+                                url: Some(url.clone()),
+                                error,
+                            },
+                        );
                     }
                     tokio::time::sleep(retry).await;
                     retry = (retry * 2).min(LONGEST_RETRY);

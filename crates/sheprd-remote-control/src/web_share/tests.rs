@@ -346,8 +346,15 @@ async fn the_share_follows_the_first_relay_and_goes_down_with_it() {
 
     // Once it is withdrawn, the one left is first and serves the share,
     // though it was already listening.
-    share(&relays, vec![with_zone]).await;
+    share(&relays, vec![with_zone.clone()]).await;
     ready(&web).await;
+    // The withdrawn relay, restarted as it stopped being first, is not
+    // still listed.
+    let standing: Vec<String> = relays.status().into_keys().collect();
+    assert_eq!(
+        standing,
+        vec![Endpoint::parse(&with_zone).unwrap().to_string()]
+    );
     let origin = format!("https://{}", web.name(&zone, &host));
     assert!(shared.serves(&origin));
 
@@ -356,4 +363,36 @@ async fn the_share_follows_the_first_relay_and_goes_down_with_it() {
     waits_for(&web, &WebShareState::Waiting).await;
     assert!(web.tls().is_none());
     assert!(!shared.serves(&origin));
+}
+
+#[test]
+fn a_listener_that_ended_never_undoes_a_newer_ones_share() {
+    let dir = tempfile::tempdir().unwrap();
+    let web = WebShare::load(dir.path(), unreachable_ca()).unwrap();
+    let names = vec!["*.abcdefghijklmnop.fra1.sheprd-relay.dev".to_owned()];
+    let (_, chain, key) = issued(&names, SystemTime::now() - Duration::from_secs(60), 90);
+    let certificate = TlsCertificate::from_pem(&chain, &key).unwrap();
+    let old = web.begin(WebShareState::Waiting);
+    let new = web.begin(WebShareState::Waiting);
+    web.install(
+        new,
+        certificate.clone(),
+        "a.abcdefghijklmnop.fra1.sheprd-relay.dev".into(),
+    );
+    // The old listener's end, and anything it still had in flight, are
+    // ignored once a newer one took the share.
+    web.stop(old);
+    web.install(
+        old,
+        certificate.clone(),
+        "b.abcdefghijklmnop.fra1.sheprd-relay.dev".into(),
+    );
+    web.set_status(old, WebShareState::Waiting);
+    assert!(web.tls().is_some());
+    assert!(web.serves_name(Some("a.abcdefghijklmnop.fra1.sheprd-relay.dev")));
+    assert!(matches!(web.status(), WebShareState::Ready { .. }));
+    // The owner's own end takes it down.
+    web.stop(new);
+    assert!(web.tls().is_none());
+    assert_eq!(web.status(), WebShareState::Waiting);
 }

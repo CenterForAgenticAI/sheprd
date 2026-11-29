@@ -159,7 +159,7 @@ async fn start_web_share(
         return Ok(None);
     };
     let Some(zone) = info.web.as_ref().and_then(|web| Zone::parse(&web.zone)) else {
-        web.set_status(WebShareState::NoZone {
+        web.begin(WebShareState::NoZone {
             relay: endpoint.to_string(),
         });
         return Ok(None);
@@ -167,8 +167,8 @@ async fn start_web_share(
     listener.set_web(true).await?;
     let host = HostLabel::of(&listener.route());
     tracing::info!(relay = %endpoint, "serving the web share through a relay");
-    let generation = web.begin();
-    let task = tokio::spawn(Arc::clone(web).maintain(zone, host, acme));
+    let generation = web.begin(WebShareState::Waiting);
+    let task = tokio::spawn(Arc::clone(web).maintain(generation, zone, host, acme));
     Ok(Some(Serving {
         task,
         web: Arc::clone(web),

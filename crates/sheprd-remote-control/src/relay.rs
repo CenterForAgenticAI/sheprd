@@ -572,6 +572,9 @@ impl Relays {
                 stopped,
             ));
         }
+        // A relay withdrawn while it was restarted for the web share left
+        // the loop above before it could forget its standing.
+        status.retain(|key, _| running.listeners.contains_key(key));
         drop(status);
         drop(running);
         if !stopping {
