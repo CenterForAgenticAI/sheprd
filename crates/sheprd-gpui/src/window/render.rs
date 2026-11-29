@@ -137,6 +137,7 @@ impl SheprdWindow {
 impl Render for SheprdWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.core_terminals.start_frame();
+        self.tour.anchors.start_frame();
         self.chat_turns.next_frame();
         self.restore_menu_focus(window, cx);
         self.leave_vanished_region(window, cx);

@@ -186,3 +186,64 @@ fn opening_the_tour_by_hand_spends_the_first_run_offer(cx: &mut gpui::TestAppCon
     });
     assert_eq!(stage(&view, cx), None);
 }
+
+#[gpui::test]
+fn the_tour_is_drawn_until_its_fade_ends_and_waits_behind_menus(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(1000., cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_tour(Chapter::Welcome, window, cx))
+    });
+    assert!(view.read_with(cx, |view, _| view.tour_drawn()));
+    view.update(cx, |view, _| {
+        view.menu.page = Some(crate::menu::Page::About)
+    });
+    assert!(view.read_with(cx, |view, _| !view.tour_drawn()));
+    view.update(cx, |view, _| {
+        view.menu.page = None;
+        view.tour.close();
+    });
+    // Still fading: drawn, so native pages stay hidden under it.
+    assert!(view.read_with(cx, |view, _| view.tour_drawn()));
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| !view.tour_drawn()));
+}
+
+#[gpui::test]
+fn large_interface_text_scrolls_the_page_and_keeps_every_button(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.ui.size = 32.;
+        view
+    });
+    for (width, height) in [(1400., 900.), (700., 500.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        draw(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_tour(Chapter::Worktrees, window, cx)
+            })
+        });
+        draw(cx);
+        let deck = cx.debug_bounds("tour-deck").unwrap();
+        assert!(
+            deck.right() <= px(width) && deck.bottom() <= px(height),
+            "{deck:?}"
+        );
+        let page = cx.debug_bounds("tour-page").unwrap();
+        let footer = cx.debug_bounds("tour-footer").unwrap();
+        // The words scroll between a header and a footer that stay inside.
+        assert!(page.top() >= deck.top() && page.bottom() <= footer.top());
+        assert!(footer.bottom() <= deck.bottom(), "{footer:?} {deck:?}");
+        for button in ["tour-back", "tour-next"] {
+            let bounds = cx.debug_bounds(button).unwrap();
+            assert!(
+                bounds.left() >= deck.left()
+                    && bounds.right() <= deck.right()
+                    && bounds.bottom() <= deck.bottom(),
+                "{button}: {bounds:?} in {deck:?}"
+            );
+        }
+        cx.simulate_keystrokes("escape");
+        draw(cx);
+    }
+}

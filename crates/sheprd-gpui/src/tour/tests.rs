@@ -12,7 +12,10 @@ fn layout() -> Chrome {
         body: Bounds::new(point(px(0.), px(40.)), size(px(1000.), px(660.))),
         column: Bounds::new(point(px(300.), px(40.)), size(px(700.), px(660.))),
         activity_bar: true,
-        tab_strip: 30.,
+        tabs: Some(Bounds::new(
+            point(px(300.), px(40.)),
+            size(px(700.), px(30.)),
+        )),
         status_bar: Some(24.),
     }
 }

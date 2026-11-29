@@ -14,6 +14,8 @@ use std::{cell::Cell, rc::Rc};
 const DECK_WIDTH: f32 = 640.;
 const DECK_HEIGHT: f32 = 380.;
 const LIST_WIDTH: f32 = 190.;
+/// The interface text size the deck's sizes are drawn for.
+const BASE_TEXT: f32 = 12.;
 const BUBBLE_WIDTH: f32 = 300.;
 /// Room left between the lit area and its bubble, and around the window.
 const GAP: f32 = 12.;
@@ -95,6 +97,23 @@ pub(crate) fn probe(cell: &Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement
         .size_full()
 }
 
+/// Like [`probe`], for parts drawn more than once a frame, such as a tab
+/// strip per group: the cell grows to hold every one.
+pub(crate) fn probe_union(cell: &Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoElement {
+    let cell = cell.clone();
+    canvas(
+        move |bounds, _, _| {
+            cell.set(Some(match cell.get() {
+                Some(drawn) => drawn.union(&bounds),
+                None => bounds,
+            }));
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full()
+}
+
 /// Where the bubble sits beside `lit` in a `viewport`-sized window: past
 /// the lit area's end when there is room, else above or below it.
 pub(crate) fn bubble_origin(
@@ -149,6 +168,12 @@ impl SheprdWindow {
         window.focus(&self.tour.focus, cx);
         cx.notify();
         true
+    }
+
+    /// Whether the tour draws over the window this frame, fading out
+    /// included. Native pages, which draw above the window, hide meanwhile.
+    pub(crate) fn tour_drawn(&self) -> bool {
+        !self.hosted && self.menu.page.is_none() && self.tour.stage().is_some()
     }
 
     pub(crate) fn close_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -212,7 +237,7 @@ impl SheprdWindow {
             body: self.tour.anchors.body.get()?,
             column: self.tour.anchors.column.get()?,
             activity_bar: self.activity_bar_leads(),
-            tab_strip: self.tab_strip_height(),
+            tabs: self.tour.anchors.tabs_drawn(),
             status_bar: (self.status_bar_visible && !zen).then(|| self.status_bar_height()),
         })
     }
@@ -283,14 +308,17 @@ impl SheprdWindow {
         let theme = &self.theme;
         let size_ui = self.config.ui.size;
         let small = px(size_ui - 1.5);
+        let scale = (size_ui / BASE_TEXT).max(1.);
         let text = Text::chapter(current);
         let step = current.index();
         let last = step + 1 == Chapter::ALL.len();
         let list = div()
+            .id("tour-chapters")
             .debug_selector(|| "tour-chapters".into())
             .flex_none()
-            .w(px(LIST_WIDTH))
+            .w(px(LIST_WIDTH * scale))
             .h_full()
+            .overflow_y_scroll()
             .p(px(12.))
             .flex()
             .flex_col()
@@ -374,39 +402,55 @@ impl SheprdWindow {
                     ))),
             )
             .child(
+                // Larger text than the deck holds scrolls here, under a
+                // header and over a footer that stay in view.
                 div()
-                    .size(px(52.))
-                    .flex_none()
-                    .rounded(px(corners::PANEL))
-                    .bg(rgb(theme.primary_wash()))
+                    .id("tour-page")
+                    .debug_selector(|| "tour-page".into())
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
                     .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon(content::icon(current), 26., theme.primary())),
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(
+                        div()
+                            .size(px(52.))
+                            .flex_none()
+                            .rounded(px(corners::PANEL))
+                            .bg(rgb(theme.primary_wash()))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon(content::icon(current), 26., theme.primary())),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "tour-title".into())
+                            .text_size(px(size_ui + 6.))
+                            .line_height(px((size_ui + 6.) * 1.3))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text.title),
+                    )
+                    .child(div().text_color(rgb(theme.subtext())).child(text.body))
+                    .child(
+                        div()
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(corners::CONTROL))
+                            .bg(rgb(theme.background))
+                            .text_size(small)
+                            .text_color(rgb(theme.subtext()))
+                            .child(text.hint),
+                    ),
             )
             .child(
+                // Wraps its buttons onto another line rather than clip them.
                 div()
-                    .debug_selector(|| "tour-title".into())
-                    .text_size(px(size_ui + 6.))
-                    .line_height(px((size_ui + 6.) * 1.3))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text.title),
-            )
-            .child(div().text_color(rgb(theme.subtext())).child(text.body))
-            .child(
-                div()
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(corners::CONTROL))
-                    .bg(rgb(theme.background))
-                    .text_size(small)
-                    .text_color(rgb(theme.subtext()))
-                    .child(text.hint),
-            )
-            .child(div().flex_1())
-            .child(
-                div()
+                    .debug_selector(|| "tour-footer".into())
+                    .flex_none()
                     .row()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
                     .child(dots(theme, step))
@@ -449,17 +493,18 @@ impl SheprdWindow {
                         })),
                     ),
             );
-        // The chapter list gives way first in a narrow window.
-        let narrow = viewport.width < px(DECK_WIDTH - LIST_WIDTH + 2. * GAP + 160.);
+        // The deck grows with the interface text; the chapter list gives way
+        // first in a narrow window.
+        let narrow = viewport.width < px((DECK_WIDTH - LIST_WIDTH) * scale + 2. * GAP + 160.);
         div()
             .id("tour-deck")
             .debug_selector(|| "tour-deck".into())
             .role(Role::Dialog)
             .aria_label(fl!("tour-deck-label"))
-            .w(px(DECK_WIDTH)
+            .w(px(DECK_WIDTH * scale)
                 .min(viewport.width - px(2. * GAP))
                 .max(px(0.)))
-            .h(px(DECK_HEIGHT)
+            .h(px(DECK_HEIGHT * scale)
                 .min(viewport.height - px(2. * GAP))
                 .max(px(0.)))
             .row()

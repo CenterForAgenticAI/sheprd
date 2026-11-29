@@ -73,7 +73,9 @@ impl SheprdWindow {
             // takes every click, so pages refuse drops while one is open.
             #[cfg(target_os = "macos")]
             let (shown, settling) = {
-                self.browser.pages.refuse_drops(self.menu.page.is_some());
+                self.browser
+                    .pages
+                    .refuse_drops(self.menu.page.is_some() || self.tour_drawn());
                 (live, false)
             };
             #[cfg(windows)]
@@ -107,6 +109,8 @@ impl SheprdWindow {
             // The dimming a closed dialog leaves is GPUI's, under the pages:
             // they stay hidden until it has lifted, rather than show over it.
             _ if self.menu_fading(crate::motion::now()) > 0. => Some(Cover::All),
+            // The tour dims the whole window, its fade out included.
+            _ if self.tour_drawn() => Some(Cover::All),
             (Some(_), _) => Some(self.menu.cover.get().settled(measured_for, open)),
             (None, Some(band)) => Some(Cover::Panel(band)),
             (None, None) => None,
@@ -128,6 +132,7 @@ impl SheprdWindow {
     #[cfg(all(test, windows))]
     pub(in crate::browser) fn pages_covered(&self) -> bool {
         self.menu.page.is_some()
+            || self.tour_drawn()
             || self.browser.tooltip_band.is_some()
             || !self.browser.overlays.borrow().presented.is_empty()
     }

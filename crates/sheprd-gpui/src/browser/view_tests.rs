@@ -133,6 +133,8 @@ mod status_tooltip;
 /// they draw above the window, which only Windows does.
 #[cfg(windows)]
 mod overlays;
+#[cfg(windows)]
+mod tour_cover;
 
 /// What closing a workspace does to its browser tabs.
 mod workspace_close;

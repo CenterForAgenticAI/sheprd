@@ -13,7 +13,7 @@ fn each_spot_lights_its_own_part_of_the_window() {
         Some(rect(0., 40., 44., 660.))
     );
     assert_eq!(chrome.area(Spot::Sidebar), Some(rect(44., 40., 256., 660.)));
-    assert_eq!(chrome.area(Spot::Tabs), Some(rect(300., 0., 700., 70.)));
+    assert_eq!(chrome.area(Spot::Tabs), Some(rect(300., 40., 700., 30.)));
     assert_eq!(
         chrome.area(Spot::StatusBar),
         Some(rect(300., 676., 700., 24.))
@@ -25,6 +25,9 @@ fn hidden_parts_are_not_lit() {
     let mut chrome = layout();
     chrome.status_bar = None;
     chrome.activity_bar = false;
+    // Strips that step aside, as in zen mode, leave no tabs to point at.
+    chrome.tabs = None;
+    assert_eq!(chrome.area(Spot::Tabs), None);
     assert_eq!(chrome.area(Spot::StatusBar), None);
     assert_eq!(chrome.area(Spot::ActivityBar), None);
     // Without the bar the sidebar takes the whole left column.
@@ -51,7 +54,6 @@ fn a_right_to_left_window_lights_the_column_on_the_right() {
         chrome.area(Spot::Sidebar),
         Some(rect(700., 40., 256., 660.))
     );
-    assert_eq!(chrome.area(Spot::Tabs), Some(rect(0., 0., 700., 70.)));
 }
 
 #[test]
@@ -83,4 +85,15 @@ fn the_bubble_stays_beside_its_light_and_inside_the_window() {
     let tiny = size(px(200.), px(120.));
     let origin = render::bubble_origin(sidebar, tiny, height);
     assert!(origin.x >= px(0.) && origin.y >= px(0.), "{origin:?}");
+}
+
+#[test]
+fn tabs_below_the_groups_are_lit_where_they_are_drawn() {
+    let mut chrome = layout();
+    chrome.tabs = Some(rect(300., 646., 700., 30.));
+    let tabs = chrome.area(Spot::Tabs).unwrap();
+    assert_eq!(tabs, rect(300., 646., 700., 30.));
+    // Its bubble goes above, where there is room.
+    let origin = render::bubble_origin(tabs, size(px(1000.), px(700.)), px(150.));
+    assert!(origin.y + px(150.) <= tabs.top(), "{origin:?}");
 }

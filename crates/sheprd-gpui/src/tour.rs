@@ -18,7 +18,7 @@ mod content;
 mod render;
 
 pub(crate) use content::Text;
-pub(crate) use render::probe;
+pub(crate) use render::{probe, probe_union};
 
 /// A part of the window a chapter can point at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +72,23 @@ pub(crate) struct Anchors {
     pub(crate) body: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The terminals' column, from the tab strip to the status bar.
     pub(crate) column: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Every tab strip this frame draws, joined: above or below the groups
+    /// as Herdr places them, or none when the strips step aside.
+    pub(crate) tabs: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The strips the last whole frame drew, which this one reads.
+    tabs_drawn: Option<Bounds<Pixels>>,
+}
+
+impl Anchors {
+    /// Starts a frame: the strips the last one drew are kept to read, and
+    /// this one's are measured afresh.
+    pub(crate) fn start_frame(&mut self) {
+        self.tabs_drawn = self.tabs.take();
+    }
+
+    pub(crate) fn tabs_drawn(&self) -> Option<Bounds<Pixels>> {
+        self.tabs_drawn
+    }
 }
 
 /// The parts of the window's chrome that are drawn, besides [`Anchors`].
@@ -81,9 +98,8 @@ pub(crate) struct Chrome {
     pub(crate) column: Bounds<Pixels>,
     /// Whether the activity bar leads the left column.
     pub(crate) activity_bar: bool,
-    /// The tab strip's height inside the column; 0 when the tabs are the
-    /// title bar.
-    pub(crate) tab_strip: f32,
+    /// Where the tab strips were drawn, if any were.
+    pub(crate) tabs: Option<Bounds<Pixels>>,
     /// The status bar's height, when it shows.
     pub(crate) status_bar: Option<f32>,
 }
@@ -124,10 +140,7 @@ impl Chrome {
                     size(side.size.width - bar, side.size.height),
                 )
             }
-            Spot::Tabs => Bounds::from_corners(
-                point(column.left(), px(0.)),
-                point(column.right(), column.top() + px(self.tab_strip)),
-            ),
+            Spot::Tabs => self.tabs?,
             Spot::StatusBar => {
                 let height = px(self.status_bar?);
                 Bounds::new(
