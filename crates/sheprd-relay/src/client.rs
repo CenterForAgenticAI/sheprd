@@ -7,6 +7,7 @@
 use crate::{
     RouteId,
     pin::{self, Pin, SERVER_NAME, client_transport},
+    web_share::{AcmeValue, INCOMING_WEB, VISITOR_LEN, decode_visitor},
     wire::{self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, KEY_LEN, Key, Message, Request, Status},
 };
 use p256::ecdsa::{Signature, SigningKey, signature::Signer as _};
@@ -202,6 +203,26 @@ pub struct Incoming {
     pub send: SendStream,
 }
 
+/// A browser that reached one of this listener's web shares
+/// ([`crate::web_share`]): its address, as the relay saw it, and its
+/// connection, which starts with its TLS ClientHello. The listener ends
+/// TLS itself; the relay only carried the bytes.
+#[derive(Debug)]
+pub struct Visitor {
+    pub address: SocketAddr,
+    pub recv: RecvStream,
+    pub send: SendStream,
+}
+
+/// What a stream the relay opened carries.
+#[derive(Debug)]
+pub enum Arrival {
+    /// A device's dial.
+    Dial(Incoming),
+    /// A browser, for a listener that turned web shares on.
+    Web(Visitor),
+}
+
 /// A stream the relay opened for a dial, its header not read yet.
 #[derive(Debug)]
 pub struct Pending {
@@ -210,19 +231,42 @@ pub struct Pending {
 }
 
 impl Pending {
-    /// Reads the header the relay puts first: which key dialed.
-    pub async fn incoming(mut self) -> Result<Incoming> {
-        let mut header = [0; 1 + KEY_LEN];
-        self.recv.read_exact(&mut header).await?;
-        let [kind, key @ ..] = header;
-        if kind != INCOMING {
-            return Err(Error::Malformed);
+    /// Reads the header the relay puts first: which key dialed. A browser
+    /// for a web share is [`Error::Malformed`] here; a listener that turns
+    /// web shares on reads [`Pending::arrival`] instead.
+    pub async fn incoming(self) -> Result<Incoming> {
+        match self.arrival().await? {
+            Arrival::Dial(incoming) => Ok(incoming),
+            Arrival::Web(_) => Err(Error::Malformed),
         }
-        Ok(Incoming {
-            key,
-            recv: self.recv,
-            send: self.send,
-        })
+    }
+
+    /// Reads the header the relay puts first: a device's key, or a
+    /// browser's address.
+    pub async fn arrival(mut self) -> Result<Arrival> {
+        let mut kind = [0; 1];
+        self.recv.read_exact(&mut kind).await?;
+        match kind[0] {
+            INCOMING => {
+                let mut key = [0; KEY_LEN];
+                self.recv.read_exact(&mut key).await?;
+                Ok(Arrival::Dial(Incoming {
+                    key,
+                    recv: self.recv,
+                    send: self.send,
+                }))
+            }
+            INCOMING_WEB => {
+                let mut visitor = [0; VISITOR_LEN];
+                self.recv.read_exact(&mut visitor).await?;
+                Ok(Arrival::Web(Visitor {
+                    address: decode_visitor(&visitor),
+                    recv: self.recv,
+                    send: self.send,
+                }))
+            }
+            _ => Err(Error::Malformed),
+        }
     }
 }
 
@@ -269,6 +313,20 @@ impl Listener {
     /// Allows `key` one dial within `seconds`, for pairing.
     pub async fn add_pairing_key(&mut self, key: Key, seconds: u16) -> Result<()> {
         self.message(Message::PairingKey { key, seconds }).await
+    }
+
+    /// Lets browsers reach this listener's web shares, or stops them,
+    /// ending their sessions. A relay without a web zone refuses with
+    /// [`Status::Unsupported`]; one older than web shares closes the
+    /// listener, so read [`crate::endpoint::Info::web`] first.
+    pub async fn set_web(&mut self, on: bool) -> Result<()> {
+        self.message(Message::Web(on)).await
+    }
+
+    /// Sets the DNS-01 value the relay serves for this listener's host,
+    /// or clears it; web shares must be on.
+    pub async fn set_acme(&mut self, value: Option<AcmeValue>) -> Result<()> {
+        self.message(Message::AcmeTxt(value)).await
     }
 
     /// The next dial: a stream the relay opened on this connection, its
