@@ -168,10 +168,21 @@ impl State {
 
     /// Every `https://` origin the server answers at now.
     pub(crate) fn origins(&self) -> Vec<String> {
-        self.names
+        let mut origins = self
+            .names
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .origins(self.port)
+            .origins(self.port);
+        // The web share's origin, while it serves (`crate::web_share`).
+        if let Some(origin) = self
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.web_share())
+            .and_then(|web| web.origin())
+        {
+            origins.push(origin);
+        }
+        origins
     }
 
     /// Whether `origin` may call the API: one served now or before, or an

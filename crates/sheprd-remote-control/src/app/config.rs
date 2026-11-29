@@ -14,6 +14,7 @@
 //! presence = true              # hold phone alerts while its owner is at this computer
 //! push_relay = true            # iPhone pushes through push.sheprd.org, the only way they go
 //! relays = ["https://relay.example.org"]  # reach this computer from any network
+//! web_share = true             # the web app at a public HTTPS address, through the first relay
 //! github_hosts = ["ghe.example.com"]       # Enterprise Server hosts besides gh's
 //! ```
 //!
@@ -89,6 +90,9 @@ pub struct RemoteConfig {
     /// Relays the daemon listens on, so paired phones reach this computer
     /// from any network (`docs/relay-plan.md`); none by default.
     pub relays: Vec<Relay>,
+    /// Whether the web app is also served at a public HTTPS address under
+    /// the first relay's web zone (`docs/web-share-plan.md`); off by default.
+    pub web_share: bool,
     // keep-sorted end
 }
 
@@ -109,6 +113,7 @@ impl Default for RemoteConfig {
             presence: true,
             push_relay: true,
             relays: Vec::new(),
+            web_share: false,
             // keep-sorted end
         }
     }

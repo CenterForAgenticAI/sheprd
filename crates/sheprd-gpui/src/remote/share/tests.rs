@@ -32,6 +32,7 @@ fn fixture_status() -> Status {
         connected: 0,
         github_asks: 0,
         voice_asks: 0,
+        web: None,
         relays,
     }
 }

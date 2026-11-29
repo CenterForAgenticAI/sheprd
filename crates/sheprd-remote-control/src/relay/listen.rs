@@ -3,14 +3,18 @@
 //! reconnect with backoff when anything breaks.
 
 use super::{Error, Relays, Result, Served, Status, serve};
+use crate::control::WebShareState;
 use crate::web::Shared;
+use crate::web_share::AcmeCall;
 use sheprd_relay::{
     Endpoint,
-    client::{self, Listener},
+    client::{self, Arrival, Listener},
+    endpoint::Info,
+    web_share::{HostLabel, Zone},
     wire::{Key, MAX_DIAL_KEYS},
 };
 use std::{sync::Arc, time::Duration};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 
 /// Reconnects wait this long at first, doubling to [`LONGEST`].
 const FIRST: Duration = Duration::from_secs(1);
@@ -77,7 +81,7 @@ async fn session(
     let token = token
         .as_ref()
         .map_or(&[][..], |token| token.expose().as_bytes());
-    let connection = client::reach_pinned(endpoint, relays.pin(endpoint)).await?;
+    let (connection, info) = client::reach_with_info(endpoint, relays.pin(endpoint)).await?;
     let mut listener = Listener::listen(connection, &relays.keys.route, token).await?;
     let mut changed = relays.changed.subscribe();
     let mut pairing = relays.pairing_changed.subscribe();
@@ -90,6 +94,8 @@ async fn session(
     tracing::info!(relay = %endpoint, rtt = ?listener.rtt(), "listening on a relay");
     // Listening worked: the next failure starts the backoff over.
     *wait = FIRST;
+    let (acme, mut acme_calls) = mpsc::channel::<AcmeCall>(1);
+    let _maintaining = start_web_share(relays, endpoint, &info, &mut listener, acme).await?;
     let mut measure = tokio::time::interval(RTT_EVERY);
     loop {
         tokio::select! {
@@ -102,11 +108,22 @@ async fn session(
                 let route = listener.route();
                 let served = served.clone();
                 tokio::spawn(async move {
-                    match pending.incoming().await {
-                        Ok(incoming) => serve::session(relays, incoming, route, served).await,
+                    match pending.arrival().await {
+                        Ok(Arrival::Dial(incoming)) => serve::session(relays, incoming, route, served).await,
+                        // Only a listener that turned web shares on hears
+                        // of browsers.
+                        Ok(Arrival::Web(visitor)) => match relays.web_share() {
+                            Some(web) => crate::web_share::serve::visitor(web, visitor, served).await,
+                            None => tracing::debug!("a browser came to a relay without a web share"),
+                        },
                         Err(error) => tracing::debug!(error = %error, "a relay dial ended before its header"),
                     }
                 });
+            }
+            // The web share's ACME client sets the DNS-01 value through
+            // this listener, the only one the relay lets set it.
+            Some((value, reply)) = acme_calls.recv() => {
+                let _ = reply.send(listener.set_acme(value).await);
             }
             _ = changed.changed() => listener.set_dial_keys(dial_keys(state)).await?,
             _ = pairing.changed() => add_pairing(relays, &mut listener).await,
@@ -114,6 +131,46 @@ async fn session(
             _ = measure.tick() => relays.set_rtt(endpoint, Some(listener.rtt())),
             error = listener.closed() => return Err(Error::Client(error)),
         }
+    }
+}
+
+/// Turns web shares on when this relay serves them and offers a zone, and
+/// starts keeping the share's certificate, which `acme` lets it set the
+/// DNS-01 value through. The task it returns stops when dropped, with the
+/// session. Nothing about web shares is sent to a relay whose `/v1/info`
+/// names no zone: one older than web shares would close the listener.
+async fn start_web_share(
+    relays: &Relays,
+    endpoint: &Endpoint,
+    info: &Info,
+    listener: &mut Listener,
+    acme: mpsc::Sender<AcmeCall>,
+) -> Result<Option<AbortOnDrop>> {
+    let Some(web) = relays
+        .web_share()
+        .filter(|_| relays.serves_web_share(endpoint))
+    else {
+        return Ok(None);
+    };
+    let Some(zone) = info.web.as_ref().and_then(|web| Zone::parse(&web.zone)) else {
+        web.set_status(WebShareState::NoZone {
+            relay: endpoint.to_string(),
+        });
+        return Ok(None);
+    };
+    listener.set_web(true).await?;
+    let host = HostLabel::of(&listener.route());
+    tracing::info!(relay = %endpoint, "serving the web share through a relay");
+    let task = tokio::spawn(Arc::clone(web).maintain(zone, host, acme));
+    Ok(Some(AbortOnDrop(task)))
+}
+
+/// Stops a task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

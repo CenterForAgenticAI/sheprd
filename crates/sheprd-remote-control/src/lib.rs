@@ -38,6 +38,8 @@ mod ssh_access;
 mod tls;
 #[cfg(feature = "server")]
 mod web;
+#[cfg(feature = "server")]
+mod web_share;
 
 pub use error::{Error, Result};
 /// `sheprd-remote-control relays --offer`: relays another computer shares.

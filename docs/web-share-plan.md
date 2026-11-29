@@ -169,16 +169,41 @@ no `--web-zone`, nothing listens and listeners asking get `unsupported`.
 
 ## Computer (`sheprd-remote-control`, `web_share`)
 
-- **ACME:** `instant-acme` with `rustls` and the ring provider. The account
-  key and certificates live in the daemon's private state. CI tests issuance
-  against Pebble, Let's Encrypt's test server, and never against production.
-- **TLS:** `tokio-rustls`, choosing the certificate by SNI. ALPN offers h2
-  and http/1.1.
-- **Sheprd web UI target:** served in process by the existing axum router,
-  with the share origin as a home origin. Pairing, bearer tokens, and the
-  PWA work unchanged, and this origin needs no CA install. Origins and CORS
-  keep their current rules: the share origin is added only while the share
-  exists.
+Built for the Sheprd web app (Phase 2a), behind `[remote] web_share = true`
+(the daemon's `--web-share`):
+
+- **Which relay:** the first one the daemon listens on. It reads that
+  relay's `/v1/info` with the connection (`client::reach_with_info`) and
+  sends nothing about web shares to a relay that names no zone, whose
+  status says so (`no_zone`).
+- **ACME:** `instant-acme` on the ring provider, DNS-01 for
+  `*.HOST.ZONE`, the value set through the listener (`set_acme`). The
+  account (one per CA directory), the share label, the chain, and its key
+  live in the daemon's state under `web-share/`, 0600. A certificate is
+  renewed with a third of its life left; a failure waits 15 minutes,
+  doubling to 6 hours. `--acme-directory URL` and `--acme-root FILE` point
+  it at Let's Encrypt staging or a private CA.
+- **TLS:** `tokio-rustls` with the share's certificate, HTTP/1.1. A name
+  other than the share's own under the same wildcard is closed after the
+  handshake: the relay routes by host, so the label is checked here.
+- **Web app target:** served in process by the same axum router phones use
+  on the network, keyed by the browser's address and marked as relayed.
+  The share's origin joins this computer's origins while it serves, so
+  the web app's own API calls are admitted.
+- **Status:** `sheprd remote status` prints `Web share: URL`, or why it
+  waits (`waiting`, `no_zone`, `issuing`, `failed` with the whole error).
+- **Tests:** `web_share/tests.rs` runs a browser through a loopback relay
+  to the router with a locally issued wildcard; `web_share/tests/pebble.rs`
+  (opt-in, `SHEPRD_TEST_PEBBLE`, `SHEPRD_TEST_PEBBLE_CERTS`) gets a real
+  certificate from Pebble, Let's Encrypt's test CA, checked against the
+  relay's DNS, then loads the web app trusting only Pebble's root.
+
+Still to do for Phase 2: the Settings toggle and `sheprd web share --sheprd`,
+`web list`, `web stop`; pairing a browser from the share's origin; and a
+run against Let's Encrypt staging on a delegated zone.
+
+Later, for ports (Phase 3):
+
 - **Port target:** a reverse proxy to `127.0.0.1:PORT` (hyper, with
   WebSocket upgrades). It forwards `X-Forwarded-For`, `X-Forwarded-Proto`,
   and `Host`, and never connects to an address other than loopback. Dev
@@ -223,7 +248,7 @@ sheprd web stop ID
 | --- | --- | --- |
 | 0. Spike | A relay test that routes by SNI and splices to a listener (done: `web_quic.rs` runs real TLS through it). DNS-01 issuance against Pebble through the relay's DNS. File the PSL entry for `*.sheprd-relay.dev`, and delegate one test zone. | Pebble issues a wildcard through the relay's DNS, and the PSL request is filed. |
 | 1. Relay (built) | SNI router, DNS, listener messages, limits, metrics, `PROTOCOL.md` and vectors, `deploy/relay` docs for the NS record, and `compose.web.yml` (relay on TCP 443, Caddy behind it). | Bit flips and cuts of the ClientHello and DNS parsers never panic. Existing QUIC and WebSocket tests pass unchanged. The QUIC `client` listener supports them (`set_web`, `set_acme`, `Pending::arrival`); `client-ws` does not yet. |
-| 2. Sheprd UI on the web | ACME, TLS, and the in-process UI target. The Settings toggle, `sheprd web share --sheprd`, `web list`, `web stop`. | A phone on cellular opens the UI on a self-hosted relay with a valid certificate and no profile installed. |
+| 2. Sheprd UI on the web | ACME, TLS, and the in-process UI target (built, behind `[remote] web_share`). The Settings toggle, `sheprd web share --sheprd`, `web list`, `web stop`. | A phone on cellular opens the UI on a self-hosted relay with a valid certificate and no profile installed. |
 | 3. Any port | Reverse proxy, link-token gate, `--port`, `--public`, and the ports UI button. | WebSocket and HMR through the share. A request without a token is refused. |
 | 4. Public relays | Zones under `sheprd-relay.dev` for Sheprd's relays, an abuse contact and takedown process, the operator kill switch, and a per-host share cap. | The PSL entry has landed and the abuse policy is written. Until then, web shares stay off on Sheprd's relays. |
 

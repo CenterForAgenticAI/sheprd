@@ -1,0 +1,273 @@
+//! The web share: what it keeps, the certificates it takes, and a browser
+//! reaching the web app through a real relay on loopback, its TLS ended
+//! here. The CA is left out: the share's store is given a wildcard from a
+//! local authority, as it would hold one from Let's Encrypt.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use super::{TlsCertificate, WebShare, store::Store, store::valid_label};
+use crate::control::WebShareState;
+use crate::relay::{Relays, tests::served};
+use crate::web::tests::state;
+use rcgen::{
+    BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    KeyUsagePurpose,
+};
+use rustls::pki_types::{CertificateDer, ServerName};
+use sheprd_relay::{
+    Endpoint, Options as RelayOptions,
+    web_share::{HostLabel, Zone, edge},
+};
+use std::{
+    net::SocketAddr,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::watch,
+};
+
+const ZONE: &str = "fra1.sheprd-relay.dev";
+
+/// A CA these tests never reach: their certificates are already kept.
+fn unreachable_ca() -> super::Directory {
+    super::Directory {
+        url: "https://ca.invalid/directory".into(),
+        root: None,
+    }
+}
+
+/// A local CA's certificate (DER), and a chain and key (PEM) it issued for
+/// `names`, valid from `from` for `days`.
+fn issued(
+    names: &[String],
+    from: SystemTime,
+    days: u64,
+) -> (CertificateDer<'static>, String, String) {
+    let mut ca = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    let ca_key = KeyPair::generate().unwrap();
+    let ca_certificate = ca.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca, ca_key);
+    let mut leaf = CertificateParams::new(names.to_vec()).unwrap();
+    leaf.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    leaf.not_before = from.into();
+    leaf.not_after = (from + Duration::from_secs(days * 24 * 3_600)).into();
+    let key = KeyPair::generate().unwrap();
+    let certificate = leaf.signed_by(&key, &issuer).unwrap();
+    let chain = format!("{}{}", certificate.pem(), ca_certificate.pem());
+    (
+        CertificateDer::from(ca_certificate.der().to_vec()),
+        chain,
+        key.serialize_pem(),
+    )
+}
+
+#[test]
+fn the_share_label_is_random_once_then_kept_privately() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let label = store.label().unwrap();
+    assert!(valid_label(&label), "{label}");
+    assert_eq!(Store::new(dir.path()).label().unwrap(), label);
+    let other = tempfile::tempdir().unwrap();
+    assert_ne!(Store::new(other.path()).label().unwrap(), label);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join("web-share/share.json"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn a_certificate_names_what_it_covers_and_when_to_renew() {
+    let now = SystemTime::now();
+    let names = vec!["*.abcdefghijklmnop.fra1.sheprd-relay.dev".to_owned()];
+    let (_, chain, key) = issued(&names, now - Duration::from_secs(3_600), 90);
+    let certificate = TlsCertificate::from_pem(&chain, &key).unwrap();
+    assert!(certificate.covers(&names[0], now));
+    assert!(!certificate.covers("*.other.fra1.sheprd-relay.dev", now));
+    assert!(!certificate.covers(&names[0], now + Duration::from_secs(91 * 24 * 3_600)));
+    // Renewed with a third of its life left: 60 days in.
+    let renew = certificate.renew_at().duration_since(now).unwrap();
+    assert!(renew > Duration::from_secs(59 * 24 * 3_600), "{renew:?}");
+    assert!(renew < Duration::from_secs(61 * 24 * 3_600), "{renew:?}");
+    assert!(TlsCertificate::from_pem("not pem", &key).is_err());
+    assert!(TlsCertificate::from_pem(&chain, "not a key").is_err());
+}
+
+mod pebble;
+
+/// A relay on loopback offering web shares under [`ZONE`], with its web
+/// share port and the zone's DNS: its HTTP, web port, and DNS addresses.
+async fn web_relay() -> (SocketAddr, SocketAddr, SocketAddr) {
+    let options = RelayOptions {
+        metrics: None,
+        web_zone: Zone::parse(ZONE),
+        ..RelayOptions::default()
+    };
+    let (endpoint, info) =
+        sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
+    let (router, hub) = sheprd_relay::app(&options, Some(info)).unwrap();
+    tokio::spawn(sheprd_relay::quic::run(endpoint, Arc::clone(&hub)));
+    let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let http = tcp.local_addr().unwrap();
+    tokio::spawn(async move {
+        axum::serve(
+            tcp,
+            router.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let web = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let web_address = web.local_addr().unwrap();
+    let authority = Arc::new(sheprd_relay::web_share::dns::Authority {
+        hub: Arc::clone(&hub),
+        zone: Zone::parse(ZONE).unwrap(),
+        addresses: vec!["127.0.0.1".parse().unwrap()],
+    });
+    let dns = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let dns_address = dns.local_addr().unwrap();
+    let dns_tcp = TcpListener::bind(dns_address).await.unwrap();
+    tokio::spawn(sheprd_relay::web_share::dns::serve_udp(
+        dns,
+        Arc::clone(&authority),
+    ));
+    tokio::spawn(sheprd_relay::web_share::dns::serve_tcp(dns_tcp, authority));
+    let edge = edge::Edge {
+        hub,
+        zone: Zone::parse(ZONE).unwrap(),
+        fallback: None,
+    };
+    tokio::spawn(edge::run(web, Arc::new(edge)));
+    (http, web_address, dns_address)
+}
+
+async fn ready(web: &WebShare) -> String {
+    ready_within(web, Duration::from_secs(5)).await
+}
+
+async fn ready_within(web: &WebShare, limit: Duration) -> String {
+    let started = std::time::Instant::now();
+    while started.elapsed() < limit {
+        if let WebShareState::Ready { url, .. } = web.status() {
+            return url;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the web share never got ready: {:?}", web.status());
+}
+
+/// Opens TLS to the relay's web port for `name`, trusting `root`.
+async fn browse(
+    web_port: SocketAddr,
+    name: &str,
+    root: CertificateDer<'static>,
+) -> tokio_rustls::client::TlsStream<TcpStream> {
+    browse_at(web_port, name, root).await
+}
+
+/// Answers `GET path` with `Connection: close`, as text.
+async fn get(
+    tls: &mut tokio_rustls::client::TlsStream<TcpStream>,
+    name: &str,
+    path: &str,
+) -> String {
+    let request = format!("GET {path} HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n");
+    tls.write_all(request.as_bytes()).await.unwrap();
+    let mut response = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), tls.read_to_end(&mut response)).await;
+    String::from_utf8_lossy(&response).into_owned()
+}
+
+/// Opens TLS to `address` for `name`, trusting `root`.
+async fn browse_at(
+    address: impl tokio::net::ToSocketAddrs,
+    name: &str,
+    root: CertificateDer<'static>,
+) -> tokio_rustls::client::TlsStream<TcpStream> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(root).unwrap();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_no_client_auth();
+    let tcp = TcpStream::connect(address).await.unwrap();
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from(name.to_owned()).unwrap(), tcp)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_reaches_the_web_app_through_the_relay_with_tls_ended_here() {
+    let (http, web_port, _) = web_relay().await;
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&format!("http://{http}")).unwrap();
+    let relays = Relays::load(dir.path(), vec![endpoint.into()]).unwrap();
+    // The wildcard the CA would have given, kept where the share looks.
+    let host = HostLabel::of(&relays.route());
+    let zone = Zone::parse(ZONE).unwrap();
+    let (root, chain, key) = issued(
+        &[zone.wildcard(&host)],
+        SystemTime::now() - Duration::from_secs(60),
+        90,
+    );
+    Store::new(dir.path())
+        .keep_certificate(&chain, &key)
+        .unwrap();
+    let web = Arc::new(WebShare::load(dir.path(), unreachable_ca()).unwrap());
+    let relays = Arc::new(relays.with_web_share(Some(Arc::clone(&web))));
+    let mut shared = state(dir.path());
+    Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
+    let (_stop, stopped) = watch::channel(false);
+    relays.start(served(dir.path(), &shared).0, stopped);
+
+    let url = ready(&web).await;
+    let name = web.name(&zone, &host);
+    assert_eq!(url, format!("https://{name}/"));
+    // The share's origin is one of this computer's, so the web app's API
+    // calls from it are its own.
+    assert!(shared.origins().contains(&format!("https://{name}")));
+
+    let mut tls = browse(web_port, &name, root.clone()).await;
+    let response = get(&mut tls, &name, "/").await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+
+    // Another name under the same wildcard reaches the relay's host, but
+    // is closed here: only the share's own name is served.
+    let mut other = browse(web_port, &zone.share_name("someoneelse", &host), root).await;
+    let _ = other.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n").await;
+    let mut nothing = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(5), other.read_to_end(&mut nothing)).await;
+    assert!(nothing.is_empty(), "{}", String::from_utf8_lossy(&nothing));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_without_a_zone_says_so_and_still_carries_phones() {
+    let (http, _, _) = crate::relay::tests::relay().await;
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&format!("http://{http}")).unwrap();
+    let address = endpoint.to_string();
+    let web = Arc::new(WebShare::load(dir.path(), unreachable_ca()).unwrap());
+    let relays = Arc::new(
+        Relays::load(dir.path(), vec![endpoint.into()])
+            .unwrap()
+            .with_web_share(Some(Arc::clone(&web))),
+    );
+    let (_stop, stopped) = watch::channel(false);
+    relays.start(served(dir.path(), &state(dir.path())).0, stopped);
+    crate::relay::tests::listening(&relays).await;
+    assert_eq!(web.status(), WebShareState::NoZone { relay: address });
+}

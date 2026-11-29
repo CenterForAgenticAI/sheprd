@@ -578,6 +578,32 @@ pub struct Status {
     /// listens on none, or the daemon is older.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub relays: std::collections::BTreeMap<String, RelayStatus>,
+    /// The web share (`[remote] web_share`), when it is on; an older daemon
+    /// leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub web: Option<WebShareState>,
+}
+
+/// Where the web share stands (`docs/web-share-plan.md`): this computer's
+/// own web app at a public HTTPS address under its relay's web zone.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "state")]
+pub enum WebShareState {
+    /// Waiting for the first relay to answer.
+    Waiting,
+    /// The first relay offers no web shares.
+    NoZone { relay: String },
+    /// Getting the share's certificate from the ACME CA.
+    Issuing { url: String },
+    /// Browsers reach the web app at `url` until the certificate expires,
+    /// in seconds since the Unix epoch; it is renewed well before.
+    Ready { url: String, expires: u64 },
+    /// The last attempt failed; another follows.
+    Failed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        error: String,
+    },
 }
 
 /// One relay as `sheprd remote status` shows it: where it stands, and the

@@ -118,6 +118,8 @@ pub(crate) struct Relays {
     /// This computer's own listen tokens, and the file that keeps them.
     tokens: Mutex<Tokens>,
     tokens_file: PathBuf,
+    /// The web share, served through the first relay, when it is on.
+    web: Option<Arc<crate::web_share::WebShare>>,
 }
 
 /// The listeners running, once [`Relays::start`] said what they serve.
@@ -168,7 +170,31 @@ impl Relays {
             status: Mutex::default(),
             tokens: Mutex::new(relay_tokens::load(&tokens_file)),
             tokens_file,
+            web: None,
         })
+    }
+
+    /// Serves `web` through the first relay.
+    #[must_use]
+    pub(crate) fn with_web_share(mut self, web: Option<Arc<crate::web_share::WebShare>>) -> Self {
+        self.web = web;
+        self
+    }
+
+    /// The route this computer listens on, on every relay.
+    #[cfg(test)]
+    pub(crate) fn route(&self) -> sheprd_relay::RouteId {
+        self.keys.route()
+    }
+
+    /// The web share, when it is on.
+    pub(crate) fn web_share(&self) -> Option<&Arc<crate::web_share::WebShare>> {
+        self.web.as_ref()
+    }
+
+    /// Whether `endpoint` serves the web share: the first relay listened on.
+    pub(crate) fn serves_web_share(&self, endpoint: &Endpoint) -> bool {
+        self.web.is_some() && self.endpoints().first() == Some(endpoint)
     }
 
     /// Every relay to listen on: the configured ones, then the shared ones

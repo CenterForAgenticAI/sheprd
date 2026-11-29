@@ -666,6 +666,11 @@ fn status(state: &State) -> Status {
         connected: state.connected().len(),
         github_asks: state.lending.asks.queued(),
         voice_asks: state.changes.voice_count(),
+        web: state
+            .relay
+            .as_ref()
+            .and_then(|relay| relay.web_share())
+            .map(|web| web.status()),
         relays: state
             .relay
             .as_ref()

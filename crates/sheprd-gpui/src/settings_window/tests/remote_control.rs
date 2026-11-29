@@ -38,6 +38,7 @@ pub(super) fn status() -> Status {
         relays: Default::default(),
         github_asks: 0,
         voice_asks: 0,
+        web: None,
     }
 }
 

@@ -218,7 +218,31 @@ fn status_text(enabled: bool, status: Option<&Status>, error: Option<&str>) -> S
             .iter()
             .map(|(relay, status)| relay_line(relay, status)),
     );
+    if let Some(web) = &status.web {
+        lines.push(web_line(web));
+    }
     lines.join("\n")
+}
+
+/// The web share (`[remote] web_share`): where browsers reach the web app,
+/// or why they cannot yet.
+fn web_line(web: &sheprd_remote_control::control::WebShareState) -> String {
+    use sheprd_remote_control::control::WebShareState;
+    match web {
+        WebShareState::Waiting => "Web share: waiting for the first relay".to_owned(),
+        WebShareState::NoZone { relay } => {
+            format!("Web share: {relay} offers no web shares")
+        }
+        WebShareState::Issuing { url } => format!("Web share: {url} — getting its certificate"),
+        WebShareState::Ready { url, .. } => format!("Web share: {url}"),
+        WebShareState::Failed {
+            url: Some(url),
+            error,
+        } => {
+            format!("Web share: {url} — failed: {error}")
+        }
+        WebShareState::Failed { url: None, error } => format!("Web share: failed: {error}"),
+    }
 }
 
 /// One relay: what it is called and where, how it stands, then its

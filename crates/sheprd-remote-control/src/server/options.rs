@@ -57,6 +57,14 @@ pub struct Options {
     /// The saved WSL distributions, as Sheprd resolved them; `None` resolves
     /// them from this process's environment.
     pub wsl_catalog: Option<PathBuf>,
+    /// Whether to serve the web app through the first relay as a web share
+    /// (`crate::web_share`).
+    pub web_share: bool,
+    /// The ACME directory web share certificates come from; `None` is
+    /// Let's Encrypt.
+    pub acme_directory: Option<String>,
+    /// A PEM root to trust that directory's HTTPS with, for a private CA.
+    pub acme_root: Option<PathBuf>,
 }
 
 /// A relay to listen on, what the user calls it, and the QUIC certificate
@@ -279,6 +287,13 @@ Options:
   --relay-pin PIN          Trust only this QUIC certificate on the --relay
                            before it: its SHA-256 in base64url, as Sheprd's
                            signed relay list gives it
+  --web-share              Serve the web app at a public HTTPS address under
+                           the first relay's web zone, with a certificate
+                           from Let's Encrypt that only this computer holds
+  --acme-directory URL     Get web share certificates from this ACME
+                           directory instead, such as Let's Encrypt staging
+  --acme-root FILE         Trust that directory's HTTPS with this PEM root,
+                           for a private ACME CA
   --no-bonjour             Do not advertise over Bonjour; phones then pair
                            by QR code only (on macOS, Sheprd advertises
                            while its pairing dialog is open instead)
@@ -411,6 +426,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     let mut github_cli = false;
     let mut github_hosts = Vec::new();
     let mut push_relay = true;
+    let mut web_share = false;
+    let mut acme_directory = None;
+    let mut acme_root = None;
     let mut relays = Vec::new();
     while let Some(arg) = args.next() {
         let name = arg.to_str().unwrap_or_default().to_owned();
@@ -512,6 +530,19 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
             // Service definitions written while it was off by default.
             "--push-relay" => push_relay = true,
             "--no-push-relay" => push_relay = false,
+            "--web-share" => web_share = true,
+            "--acme-directory" => {
+                let directory = text(value("--acme-directory")?, "--acme-directory")?;
+                if !directory.starts_with("https://") {
+                    return Err(ParseError::Value {
+                        option: "--acme-directory",
+                    });
+                }
+                acme_directory = Some(directory);
+            }
+            "--acme-root" => {
+                acme_root = Some(PathBuf::from(text(value("--acme-root")?, "--acme-root")?))
+            }
             "--github-host" => {
                 let host = text(value("--github-host")?, "--github-host")?;
                 if !crate::control::github::valid_host(&host) {
@@ -566,6 +597,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         relays,
         state_dir: state_dir.ok_or(ParseError::NoStateDir)?,
         wsl_catalog,
+        web_share,
+        acme_directory,
+        acme_root,
     })))
 }
 

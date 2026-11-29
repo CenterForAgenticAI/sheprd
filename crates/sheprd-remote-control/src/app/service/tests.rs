@@ -104,6 +104,7 @@ fn the_daemon_runs_with_every_setting_as_an_argument() {
                 pin: Some([7; 32]),
             },
         ],
+        web_share: true,
     };
     assert_eq!(
         words(&custom.args()),
@@ -123,6 +124,7 @@ fn the_daemon_runs_with_every_setting_as_an_argument() {
             "excerpt",
             "--device-idle-days",
             "9",
+            "--web-share",
             "--relay",
             "https://relay.example.org",
             "--relay",
@@ -344,6 +346,7 @@ fn status(version: &str) -> Response {
         connected: 0,
         github_asks: 0,
         voice_asks: 0,
+        web: None,
         relays: Default::default(),
     })
 }

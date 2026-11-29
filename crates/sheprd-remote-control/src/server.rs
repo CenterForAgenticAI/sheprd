@@ -147,8 +147,22 @@ pub async fn run(options: Options) -> Result<()> {
     let load = crate::load::start();
     // Kept even with no relay set, for ones another computer shares later.
     // Only a computer told to listen on relays fails without its keys.
+    let web_share = options
+        .web_share
+        .then(|| {
+            let directory = match &options.acme_directory {
+                Some(url) => crate::web_share::Directory {
+                    url: url.clone(),
+                    root: options.acme_root.clone(),
+                },
+                None => crate::web_share::Directory::lets_encrypt(),
+            };
+            crate::web_share::WebShare::load(&options.state_dir, directory)
+        })
+        .transpose()?
+        .map(Arc::new);
     let relay = match crate::relay::Relays::load(&options.state_dir, options.relays.clone()) {
-        Ok(relay) => Some(Arc::new(relay)),
+        Ok(relay) => Some(Arc::new(relay.with_web_share(web_share))),
         Err(error) if options.relays.is_empty() => {
             tracing::warn!(%error, "Could not load the relay keys; relays shared later are ignored");
             None
