@@ -1,0 +1,150 @@
+//! Web shares in the hub: which listeners take browsers, their DNS-01
+//! values, and browsers' dials, apart from devices' room.
+
+use super::{public, signing_key};
+use crate::{
+    Limits, RouteId,
+    hub::{Access, DialRefusal, Hub},
+    web_share::{AcmeValue, HostLabel, Zone},
+    wire::Status,
+};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
+
+const LISTENER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 1));
+
+fn visitor(last: u8) -> SocketAddr {
+    SocketAddr::from(([203, 0, 113, last], 50_000))
+}
+
+fn hub(limits: Limits) -> Arc<Hub> {
+    let zone = Zone::parse("fra1.sheprd-relay.dev");
+    Arc::new(Hub::new(limits, Access::Open).with_web_zone(zone))
+}
+
+fn route() -> RouteId {
+    RouteId::of(signing_key(1).verifying_key())
+}
+
+fn acme() -> AcmeValue {
+    AcmeValue::parse(&"v".repeat(43)).unwrap()
+}
+
+#[test]
+fn a_relay_without_a_zone_offers_no_web_shares() {
+    let hub = Arc::new(Hub::new(Limits::default(), Access::Open));
+    let listener = hub.register(route(), LISTENER).unwrap();
+    assert_eq!(listener.set_web(true), Status::Unsupported);
+    assert_eq!(listener.set_acme(Some(acme())), Status::Unsupported);
+    assert!(hub.web_zone().is_none());
+}
+
+#[test]
+fn web_shares_and_their_challenge_follow_the_listener() {
+    let hub = hub(Limits::default());
+    let host = HostLabel::of(&route());
+    let listener = hub.register(route(), LISTENER).unwrap();
+    // Off until the listener says so, and a challenge needs them on.
+    assert_eq!(hub.web_route(&host), None);
+    assert_eq!(listener.set_acme(Some(acme())), Status::Offline);
+    assert_eq!(listener.set_web(true), Status::Ok);
+    assert_eq!(hub.web_route(&host), Some(route()));
+    assert_eq!(hub.acme_value(&host), None);
+    assert_eq!(listener.set_acme(Some(acme())), Status::Ok);
+    assert_eq!(hub.acme_value(&host), Some(acme()));
+    assert_eq!(listener.set_acme(None), Status::Ok);
+    assert_eq!(hub.acme_value(&host), None);
+    // Off again forgets the challenge too.
+    listener.set_acme(Some(acme()));
+    assert_eq!(listener.set_web(false), Status::Ok);
+    assert_eq!(hub.web_route(&host), None);
+    assert_eq!(hub.acme_value(&host), None);
+    // Leaving takes them with it.
+    listener.set_web(true);
+    drop(listener);
+    assert_eq!(hub.web_route(&host), None);
+}
+
+#[test]
+fn a_replacing_listener_starts_with_web_shares_off() {
+    let hub = hub(Limits::default());
+    let host = HostLabel::of(&route());
+    let first = hub.register(route(), LISTENER).unwrap();
+    first.set_web(true);
+    let second = hub.register(route(), LISTENER).unwrap();
+    assert_eq!(hub.web_route(&host), None);
+    // The replaced one's word no longer counts.
+    assert_eq!(first.set_web(true), Status::Offline);
+    assert_eq!(second.set_web(true), Status::Ok);
+    assert_eq!(hub.web_route(&host), Some(route()));
+}
+
+#[tokio::test]
+async fn a_browser_dial_reaches_the_listener_with_its_address() {
+    let hub = hub(Limits::default());
+    let mut listener = hub.register(route(), LISTENER).unwrap();
+    assert!(matches!(
+        hub.web_dial(route(), visitor(1)).unwrap(),
+        Err(DialRefusal::Offline)
+    ));
+    listener.set_web(true);
+    let waiting = hub.web_dial(route(), visitor(1)).unwrap().unwrap();
+    let incoming = listener.incoming.recv().await.unwrap();
+    assert_eq!(incoming.visitor, Some(visitor(1)));
+    assert_eq!(incoming.session, waiting.pending.session());
+    assert!(hub.accept(incoming.session).is_some());
+}
+
+#[test]
+fn browsers_have_their_own_room_and_leave_the_owners_alone() {
+    let limits = Limits {
+        max_web_sessions_per_route: 2,
+        max_sessions_per_route: 1,
+        ..Limits::default()
+    };
+    let hub = hub(limits);
+    let listener = hub.register(route(), LISTENER).unwrap();
+    listener.set_web(true);
+    let device = signing_key(2);
+    listener.set_dial_keys(&[public(&device)]);
+    let first = hub.web_dial(route(), visitor(1)).unwrap().unwrap();
+    let _second = hub.web_dial(route(), visitor(2)).unwrap().unwrap();
+    assert!(matches!(
+        hub.web_dial(route(), visitor(3)).unwrap(),
+        Err(DialRefusal::Busy)
+    ));
+    // The owner's device still has its room.
+    let owner = hub.dial(route(), public(&device), LISTENER).unwrap();
+    assert!(owner.is_ok());
+    // A browser leaving gives its place back.
+    drop(first);
+    assert!(hub.web_dial(route(), visitor(3)).unwrap().is_ok());
+}
+
+#[tokio::test]
+async fn web_sessions_end_when_web_shares_go_off_not_with_dial_keys() {
+    let hub = hub(Limits::default());
+    let listener = hub.register(route(), LISTENER).unwrap();
+    listener.set_web(true);
+    let waiting = hub.web_dial(route(), visitor(1)).unwrap().unwrap();
+    let session = hub.open(waiting.slot).unwrap();
+    // A change of dial keys is about devices.
+    listener.set_dial_keys(&[public(&signing_key(2))]);
+    let revoked = tokio::time::timeout(std::time::Duration::from_millis(50), session.revoked());
+    assert!(revoked.await.is_err());
+    listener.set_web(false);
+    let revoked = tokio::time::timeout(std::time::Duration::from_secs(1), session.revoked());
+    assert!(revoked.await.is_ok());
+}
+
+#[test]
+fn a_browser_slot_opens_only_while_web_shares_are_on() {
+    let hub = hub(Limits::default());
+    let listener = hub.register(route(), LISTENER).unwrap();
+    listener.set_web(true);
+    let waiting = hub.web_dial(route(), visitor(1)).unwrap().unwrap();
+    listener.set_web(false);
+    assert!(hub.open(waiting.slot).is_none());
+}

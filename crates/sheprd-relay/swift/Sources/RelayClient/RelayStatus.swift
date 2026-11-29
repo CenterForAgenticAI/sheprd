@@ -21,6 +21,8 @@ public enum RelayStatus: String, Codable, CaseIterable, Sendable {
     case malformed
     /// More pairing keys at once than allowed.
     case tooMany = "too_many"
+    /// The relay does not offer what was asked: web shares without a zone.
+    case unsupported
 
     /// The status as the QUIC protocol's byte.
     public var byte: UInt8 {
@@ -35,6 +37,7 @@ public enum RelayStatus: String, Codable, CaseIterable, Sendable {
         case .full: 7
         case .malformed: 8
         case .tooMany: 9
+        case .unsupported: 10
         }
     }
 }

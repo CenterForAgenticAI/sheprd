@@ -293,3 +293,44 @@ fn messages() {
         }),
     );
 }
+
+#[test]
+fn web_shares() {
+    use crate::web_share::{self, AcmeValue, HostLabel, Zone};
+    let route = RouteId::of(key(LISTENER).verifying_key());
+    let host = HostLabel::of(&route);
+    let zone = Zone::parse("fra1.sheprd-relay.dev").unwrap();
+    let value = "LoqXcYV8q5ONbJQxbmR7SCTNo3tiAXDfowyjxAjEuX0";
+    let acme = Message::AcmeTxt(AcmeValue::parse(value));
+    let visitor: std::net::SocketAddr = "203.0.113.7:51000".parse().unwrap();
+    let incoming = [
+        &[web_share::INCOMING_WEB][..],
+        &web_share::encode_visitor(visitor),
+    ]
+    .concat();
+    check(
+        "web_share",
+        &json!({
+            "comment": "web shares: the host label is the first 80 bits of SHA-256(host_context || route) in lowercase base32 (RFC 4648 alphabet, no padding)",
+            "host_context": hex(web_share::HOST_CONTEXT),
+            "listener": party(LISTENER),
+            "host_label": host.to_string(),
+            "zone": zone.to_string(),
+            "share_name": zone.share_name("k7q2m9xw", &host),
+            "wildcard": zone.wildcard(&host),
+            "acme_name": zone.acme_name(&host),
+            "web_on_message": hex(&Message::Web(true).encode().unwrap()),
+            "web_off_message": hex(&Message::Web(false).encode().unwrap()),
+            "acme_txt_message": hex(&acme.encode().unwrap()),
+            "acme_clear_message": hex(&Message::AcmeTxt(None).encode().unwrap()),
+            "visitor": visitor.to_string(),
+            "incoming_web_header": hex(&incoming),
+            "json": {
+                "web": text(&FromListener::Web { id: None, on: true }),
+                "acme_txt": text(&FromListener::AcmeTxt { id: Some(Id::Number(3)), value: Some(value.into()) }),
+                "acme_clear": text(&FromListener::AcmeTxt { id: None, value: None }),
+                "incoming_web": text(&ToPeer::IncomingWeb { session: "AAAAAAAAAAAAAAAAAAAAAA".into(), visitor: visitor.to_string() }),
+            },
+        }),
+    );
+}

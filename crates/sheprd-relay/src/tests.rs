@@ -9,6 +9,7 @@ mod route;
 mod server;
 mod socket;
 mod vectors;
+mod web_share;
 mod wire;
 
 use crate::{socket::Hello, wire::Key};

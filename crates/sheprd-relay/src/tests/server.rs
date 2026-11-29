@@ -35,6 +35,7 @@ mod status_ids;
 mod through;
 mod tokens;
 mod viewer;
+mod web_hub;
 
 pub(crate) use crate::tests::{hello, public, sign, signing_key};
 use crate::{

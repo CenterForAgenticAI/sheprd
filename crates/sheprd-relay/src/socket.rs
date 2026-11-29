@@ -18,6 +18,11 @@
 //!    a relay older than ids ignores it and echoes nothing.
 //! 5. Relay, per dial: `{"t":"incoming","session","key"}`; the listener
 //!    opens `GET /v1/accept/{session}`.
+//! 6. Web shares ([`crate::web_share`]): the listener sends
+//!    `{"t":"web","on"}` and `{"t":"acme_txt","value"}` (`null` clears it),
+//!    each answered with a status. With web shares on, the relay sends
+//!    `{"t":"incoming_web","session","visitor"}` for each browser, and the
+//!    accepted socket carries the visitor's TLS bytes.
 //!
 //! Dialer, on `GET /v1/dial/{route}`:
 //!
@@ -28,6 +33,7 @@
 
 use crate::{
     RouteId,
+    web_share::AcmeValue,
     wire::{KEY_LEN, Key, MAX_DIAL_KEYS, MAX_PAIRING_SECS, Message, SIGNATURE_LEN, Status},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
@@ -50,6 +56,10 @@ pub enum ToPeer {
     Challenge { nonce: String, version: u8 },
     /// A dialer waits: open `/v1/accept/{session}`. `key` is the dialer's.
     Incoming { key: String, session: String },
+    /// A browser reached one of this listener's web shares: open
+    /// `/v1/accept/{session}` for its TLS bytes. `visitor` is its address
+    /// and port, as `203.0.113.7:51000` or `[2001:db8::7]:51000`.
+    IncomingWeb { session: String, visitor: String },
     /// Listening on `route`.
     Ready { route: String },
     /// The answer to a dial or a listener's message, with the message's
@@ -128,6 +138,18 @@ pub enum FromListener {
         key: String,
         seconds: u16,
     },
+    /// Whether browsers may reach this listener's web shares.
+    Web {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<Id>,
+        on: bool,
+    },
+    /// The DNS-01 value to serve for this listener's host, or `null`.
+    AcmeTxt {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<Id>,
+        value: Option<String>,
+    },
 }
 
 impl FromListener {
@@ -135,7 +157,10 @@ impl FromListener {
     #[must_use]
     pub fn id(&self) -> Option<&Id> {
         match self {
-            Self::DialKeys { id, .. } | Self::PairingKey { id, .. } => id.as_ref(),
+            Self::DialKeys { id, .. }
+            | Self::PairingKey { id, .. }
+            | Self::Web { id, .. }
+            | Self::AcmeTxt { id, .. } => id.as_ref(),
         }
     }
 
@@ -166,6 +191,11 @@ impl FromListener {
                     seconds: *seconds,
                 })
             }
+            Self::Web { on, .. } => Some(Message::Web(*on)),
+            Self::AcmeTxt { value: None, .. } => Some(Message::AcmeTxt(None)),
+            Self::AcmeTxt {
+                value: Some(value), ..
+            } => Some(Message::AcmeTxt(Some(AcmeValue::parse(value)?))),
         }
     }
 }

@@ -17,6 +17,7 @@ use crate::{
     hub::{Accepted, Hub, Registration},
     metrics::{Kind, Listen, Offense, Refused},
     splice::{Peer, splice},
+    web_share::{INCOMING_WEB, encode_visitor},
     wire::{
         self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, MAX_MESSAGE, MAX_REQUEST, Message, Parse,
         Request, Status,
@@ -338,7 +339,12 @@ async fn listen(
                     // stream credit cannot pile up waiting tasks.
                     let open = async {
                         let (mut send, recv) = connection.open_bi().await.ok()?;
-                        let header = [&[INCOMING][..], &incoming.key].concat();
+                        let header = match incoming.visitor {
+                            Some(visitor) => {
+                                [&[INCOMING_WEB][..], &encode_visitor(visitor)].concat()
+                            }
+                            None => [&[INCOMING][..], &incoming.key].concat(),
+                        };
                         send.write_all(&header).await.ok()?;
                         Some((send, recv))
                     };

@@ -13,6 +13,7 @@ mod busy;
 mod guards;
 mod rates;
 pub(crate) mod tally;
+mod web;
 
 pub use access::Access;
 pub use guards::{Buffer, Permit, Registration, Session, Slot, Unclaimed, Waiting};
@@ -23,6 +24,7 @@ use crate::{
     guard::Guard,
     metrics::{Direction, Gauge, Kind, Metrics, Offense, Refused},
     splice::Peer,
+    web_share::{AcmeValue, HostLabel, Zone},
     wire::{Key, MAX_DIAL_KEYS},
 };
 use busy::{BusyDials, BusyReason, log_milestone};
@@ -30,7 +32,7 @@ use rates::PerAddress;
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet},
-    net::IpAddr,
+    net::{IpAddr, SocketAddr},
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering::Relaxed},
@@ -79,6 +81,10 @@ pub struct Hub {
     state: Mutex<State>,
     /// One throttle each way, as `total_bandwidth` promises.
     total: [Option<Throttle>; 2],
+    /// Browsers' connections to web shares, per address and wide block.
+    visits: PerAddress,
+    /// The zone web shares are reached under, when the relay offers them.
+    web_zone: Option<Zone>,
 }
 
 #[derive(Debug, Default)]
@@ -104,6 +110,10 @@ struct State {
     sessions: HashMap<u64, Live>,
     /// Dials and sessions in total.
     slots: usize,
+    /// The route of each host label whose listener turned web shares on.
+    web_hosts: HashMap<HostLabel, RouteId>,
+    /// Browsers' dials and sessions held against each route.
+    web_on_route: Counts<RouteId>,
 }
 
 /// Bytes of window granted, in all and per caller.
@@ -123,6 +133,10 @@ impl State {
     fn remove_listener(&mut self, route: &RouteId) -> Option<Listener> {
         let listener = self.listeners.remove(route)?;
         self.listening.remove(listener.address);
+        let host = HostLabel::of(route);
+        if self.web_hosts.get(&host) == Some(route) {
+            self.web_hosts.remove(&host);
+        }
         Some(listener)
     }
 }
@@ -138,16 +152,26 @@ struct Listener {
     token: access::Admitted,
     incoming: mpsc::Sender<Incoming>,
     pairing: Vec<(Key, Instant)>,
+    /// Whether browsers may reach its web shares.
+    web: bool,
+    /// The DNS-01 value served for its host, and when it was set.
+    acme: Option<(AcmeValue, Instant)>,
 }
 
 /// A dial the listener is told about: its id, to accept it over a
 /// WebSocket, and the key it was signed with, so the computer knows which
-/// device calls before the end-to-end handshake.
+/// device calls before the end-to-end handshake. A browser reaching a web
+/// share has no key ([`NO_KEY`]) and gives its address instead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Incoming {
     pub key: Key,
     pub session: SessionId,
+    /// The browser's address, for a web share's visitor.
+    pub visitor: Option<SocketAddr>,
 }
+
+/// The key a web visitor's slot holds: no SEC1 point starts with zero.
+pub(crate) const NO_KEY: Key = [0; crate::wire::KEY_LEN];
 
 #[derive(Debug)]
 struct Pending {
@@ -185,6 +209,9 @@ struct Live {
     route: RouteId,
     started: Instant,
     traffic: Arc<Traffic>,
+    /// A browser's session to a web share, ended when web shares go off,
+    /// never by a change of dial keys.
+    web: bool,
 }
 
 /// Bytes one session has carried each way.
@@ -250,7 +277,16 @@ impl Hub {
                 Throttle::new(limits.total_bandwidth),
                 Throttle::new(limits.total_bandwidth),
             ],
+            visits: PerAddress::new(limits.web_visits_per_minute, origin),
+            web_zone: None,
         }
+    }
+
+    /// Offers web shares under `zone`.
+    #[must_use]
+    pub fn with_web_zone(mut self, zone: Option<Zone>) -> Self {
+        self.web_zone = zone;
+        self
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -470,6 +506,8 @@ impl Hub {
                 token,
                 incoming: sender,
                 pairing: Vec::new(),
+                web: false,
+                acme: None,
             },
         );
         drop(state);
@@ -506,7 +544,7 @@ impl Hub {
             return;
         };
         for live in ids.iter().filter_map(|id| state.sessions.get(id)) {
-            if !live.pairing && !allowed.contains(&live.key) {
+            if !live.pairing && !live.web && !allowed.contains(&live.key) {
                 live.revoke.notify_one();
             }
         }
@@ -603,7 +641,12 @@ impl Hub {
             drop(state);
             return Ok(Err(self.busy(BusyReason::PerDialerAddressLimit)));
         }
-        if let Err(error) = incoming.try_send(Incoming { key, session }) {
+        let dial = Incoming {
+            key,
+            session,
+            visitor: None,
+        };
+        if let Err(error) = incoming.try_send(dial) {
             state.dialers.remove(dialer);
             drop(state);
             let reason = match error {
@@ -666,10 +709,13 @@ impl Hub {
             return None;
         }
         let allowed = slot.pairing
-            || state
-                .listeners
-                .get(&slot.route)
-                .is_some_and(|listener| listener.dial_keys.contains(&slot.key));
+            || state.listeners.get(&slot.route).is_some_and(|listener| {
+                if slot.web {
+                    listener.web
+                } else {
+                    listener.dial_keys.contains(&slot.key)
+                }
+            });
         if !allowed {
             return None;
         }
@@ -686,6 +732,7 @@ impl Hub {
                 route: slot.route,
                 started: Instant::now(),
                 traffic: Arc::clone(&traffic),
+                web: slot.web,
             },
         );
         drop(state);

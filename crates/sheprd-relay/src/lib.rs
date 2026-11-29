@@ -27,6 +27,8 @@
 //! - [`socket`]: the WebSocket protocol's messages and close codes.
 //! - [`wire`]: the QUIC protocol's binary requests and statuses.
 //! - [`framing`]: the optional message layer inside a session.
+//! - [`web_share`]: host labels, share names, and the ClientHello reader
+//!   for web shares, which publish a listener's own HTTPS server.
 //!
 //! Behind features:
 //!
@@ -91,6 +93,7 @@ pub mod testing;
 mod viewer;
 #[cfg(feature = "websocket-server")]
 pub mod web;
+pub mod web_share;
 pub mod wire;
 
 pub use commit::commit;

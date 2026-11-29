@@ -596,7 +596,10 @@ impl Task {
                 });
                 Ok(())
             }
-            ToPeer::Challenge { .. } | ToPeer::Ready { .. } => Err(Unreachable::Protocol),
+            // This client never turns web shares on, so no browser is sent.
+            ToPeer::Challenge { .. } | ToPeer::Ready { .. } | ToPeer::IncomingWeb { .. } => {
+                Err(Unreachable::Protocol)
+            }
         }
     }
 }
