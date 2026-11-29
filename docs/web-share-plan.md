@@ -1,0 +1,231 @@
+# Plan: Web shares through a relay
+
+A computer publishes a local web server at a public HTTPS address through its
+relay, so any browser reaches it with a valid certificate and no Tailscale,
+CA profile, or app. The first target is the Sheprd web UI that
+`sheprd-remote-control` already serves, installed as a PWA from anywhere.
+Any local port comes next, and so does any other app that uses these
+relays. Read `AGENTS.md` and `docs/relay-plan.md` first; their rules apply
+throughout.
+
+```text
+https://k7q2m9xw.h4x8a2pf.fra1.sheprd-relay.dev
+          │        │        │
+          │        │        └─ relay zone: one per relay, delegated to it
+          │        └────────── host label: one per computer and relay
+          └─────────────────── share label: random, one per share
+```
+
+## Decisions
+
+| Question | Decision |
+| --- | --- |
+| Who ends TLS | **The computer** (decided 2026-11-28). The relay reads only the SNI in the TLS ClientHello and forwards the raw TLS bytes, as Tailscale Funnel does. It stays a blind pipe and never holds a share's certificate or key. The rejected option, the ngrok style, has the relay end TLS with one wildcard certificate, which lets it read every request. |
+| Domain | **`sheprd-relay.dev`** (decided 2026-11-28), used only for shares and kept apart from `sheprd.org`, so abuse on a share never marks the official site or its cookies. `.dev` is on the HSTS preload list, so browsers reach shares over HTTPS only. Each relay gets its own zone, `REGION.sheprd-relay.dev`. Self-hosted relays use any zone they can delegate. |
+| Certificates | **A wildcard for each computer and relay**, `*.HOST.REGION.sheprd-relay.dev`, issued from Let's Encrypt by the computer through ACME DNS-01. The relay answers DNS for its zone and lets each listener set only its own `_acme-challenge` record. A certificate per share, through TLS-ALPN-01, would need no DNS server, but would publish every share name in Certificate Transparency logs within minutes and use up Let's Encrypt's limit of 50 new certificates per registered domain per week. |
+| Random names | The share label is random (80 bits, base32) and never reaches CT logs, because only the host's wildcard is logged. A name that is hard to guess is not access control: anything beyond the Sheprd UI sits behind a gate (Access). Readable names such as `myapp.HOST…` can come later as an option. |
+| Where it lives | **Relay:** a `web-share` feature, off by default, still free of other workspace crates. **Listener side:** a `web` client feature of `sheprd-relay` (host label, messages, ACME helper), so other apps reuse it (Other apps). **Sheprd:** a `web_share` module in `sheprd-remote-control`, which already holds the relay listeners and keeps running when the GUI closes. |
+| No web shares | Zero-config `IP.sslip.io` relays: their DNS cannot be delegated. |
+
+## `sheprd-relay.dev`
+
+- **Delegation, at the registrar:** for each relay, `fra1 NS ns.fra1` with
+  glue `ns.fra1 A/AAAA` set to that relay's address. Everything under
+  `fra1.sheprd-relay.dev` is answered by that relay's DNS. The apex keeps a
+  plain page that explains what the domain is and gives the abuse contact.
+- **Public Suffix List:** add `*.sheprd-relay.dev` (private section), which
+  makes each `HOST.REGION.sheprd-relay.dev` its own site. This is a security
+  requirement, not a convenience. Without it, one share can set cookies for
+  `.fra1.sheprd-relay.dev` and read or overwrite them on every other
+  computer's shares ("cookie tossing"). Browsers would also treat all shares
+  as one site. As a side effect, it gives each computer its own Let's
+  Encrypt limit. The PSL review takes weeks, so file it in Phase 0. Until it
+  lands, web shares stay off on Sheprd's public relays.
+- **CAA:** each relay serves
+  `0 issue "letsencrypt.org; validationmethods=dns-01"` for its zone, so no
+  other CA, and no other validation method, can issue for a share name.
+- **Limits before the PSL entry:** 50 new wildcards a week across the whole
+  domain (renewals are exempt), enough for testing. Ask Let's Encrypt for a
+  higher limit only if the PSL entry is refused.
+
+## The Sheprd PWA
+
+An installed PWA, its service worker, and its Web Push subscription are tied
+to one origin, so the Sheprd UI does not get a random label each time:
+
+- Its label is random once, then kept: `SHARE` is fixed for the Sheprd
+  target of this computer on this relay, and the computer's relay key (and
+  so `HOST`) does not rotate while the share is on. "New address" in Settings
+  makes a new label and drops the old one.
+- It stays on the relay it was installed from. Moving it to another relay
+  changes the origin. The existing home-origin rules
+  (`docs/remote-control-plan.md`, One app, many addresses) let that relay's
+  origin race the LAN addresses as another address of the same app.
+- Pairing a browser works as it does today, with dual approval. The QR or
+  link opens the share origin instead of a LAN address, and no CA profile is
+  needed, so this becomes the easiest way to pair a phone without the iOS
+  app.
+
+## Other apps
+
+The relay serves apps other than Sheprd (`docs/relay-plan.md`). Web shares
+keep that:
+
+- Nothing in the relay's web feature knows about Sheprd: host labels, zones,
+  messages, and limits only. A relay operator offers web shares to every
+  listener that proves a key, or only to those holding its listen token.
+- The `web` client feature of `sheprd-relay` gives a listener what it needs:
+  the host label, the `web` and `acme_txt` messages, and an optional DNS-01
+  helper (`instant-acme`) that returns a certificate and key. TLS
+  termination and what is served stay the app's choice.
+- `PROTOCOL.md` documents it for apps in other languages, with vectors.
+
+Note that this changes one line of `docs/session-sharing-plan.md`. It says the
+viewer "does not try to turn a tunnel into an arbitrary browser HTTP origin."
+That plan stays as it is. Web shares are a separate feature with their own
+opt-in, and that line should point here.
+
+## Flow
+
+```text
+browser ──TCP 443, TLS──▶ relay (peeks at SNI) ══ relay session ══▶ computer
+   └──────────── TLS, end to end: the computer holds the key ──────────┘
+                                                       │
+                       Sheprd web UI (in process) or 127.0.0.1:PORT
+```
+
+1. The computer enables web shares on a relay. Its listener sends
+   `{"t":"web","on":true}`. The relay derives the host label from the route,
+   `base32(SHA-256("sheprd-relay/web/v1\0" ‖ route))[..16]`, and answers with
+   it and the zone.
+2. The computer asks Let's Encrypt for `*.HOST.ZONE` and sends the
+   DNS-01 value over its authenticated listen socket:
+   `{"t":"acme_txt","value"}`. The relay serves it at
+   `_acme-challenge.HOST.ZONE` for 10 minutes, keeps it in memory only,
+   and holds one value per route. The certificate and its key stay on the
+   computer, mode 0600, and are renewed at two thirds of their lifetime.
+   Renewals of the same name are exempt from the weekly limit.
+3. A browser resolves `SHARE.HOST.ZONE`. The relay's DNS answers its
+   own A and AAAA records for any name in the zone.
+4. The relay accepts TCP 443 and reads the ClientHello, limited to 16 KiB
+   and 5 s. If the SNI is the relay's own name, it passes the connection to
+   Caddy. If the SNI is under a host label with web shares on, it opens a
+   session to that route with the existing `incoming`/accept machinery,
+   marked `web`. It forwards the ClientHello and everything after it as
+   opaque bytes, starting with a PROXY protocol v2 header so the computer
+   learns the visitor's address. Anything else gets a TLS
+   `unrecognized_name` alert.
+5. The computer ends TLS, maps the share label to its target, and serves the
+   request. An unknown label, or one that has expired or been stopped,
+   closes the connection.
+
+No Noise layer is needed inside these sessions: the browser's TLS is the
+end-to-end layer. Browsers send SNI in plain text because the zone publishes
+no ECH config.
+
+## Relay (`crates/sheprd-relay`, feature `web-share`)
+
+- **Options:** `--web-zone fra1.sheprd-relay.dev` and `--web-address IP` (for the
+  DNS answers). The relay listens on TCP 443 and moves Caddy to an internal
+  port that accepts PROXY protocol. Without a zone, nothing changes.
+- **DNS:** a small authoritative server on UDP and TCP 53 for the zone only.
+  It answers A, AAAA, NS, SOA, and the TXT challenges, refuses everything
+  else, and never recurses. It is rate limited per address, so the relay
+  cannot be used to amplify floods. Use `hickory-server` if review accepts the
+  dependency; otherwise a hand-written responder for these five record types.
+- **Admission:** dialers are now anonymous visitors, not named dial keys.
+  That is the real policy change, so it is opt-in at three levels: the
+  operator sets a zone, the listener turns web shares on, and the computer
+  accepts each label. New limits: web connections per route (64), per
+  visitor address (32, and the /24 or /48 rule), new connections per minute
+  per address, and the same bandwidth buckets. Web sessions count against
+  the route's budget but not `max-sessions-per-key`.
+- **Operator:** turn off a host label from the dashboard, with a metrics
+  counter per state (`sheprd_relay_web_*`) that never names a label or an
+  address.
+- **Protocol:** a "Web shares" section in `PROTOCOL.md`, with vectors for
+  the host label and the new messages. Older listeners ignore `web`, and
+  older relays answer it with `unsupported`.
+
+## Computer (`sheprd-remote-control`, `web_share`)
+
+- **ACME:** `instant-acme` with `rustls` and the ring provider. The account
+  key and certificates live in the daemon's private state. CI tests issuance
+  against Pebble, Let's Encrypt's test server, and never against production.
+- **TLS:** `tokio-rustls`, choosing the certificate by SNI. ALPN offers h2
+  and http/1.1.
+- **Sheprd web UI target:** served in process by the existing axum router,
+  with the share origin as a home origin. Pairing, bearer tokens, and the
+  PWA work unchanged, and this origin needs no CA install. Origins and CORS
+  keep their current rules: the share origin is added only while the share
+  exists.
+- **Port target:** a reverse proxy to `127.0.0.1:PORT` (hyper, with
+  WebSocket upgrades). It forwards `X-Forwarded-For`, `X-Forwarded-Proto`,
+  and `Host`, and never connects to an address other than loopback. Dev
+  servers that check `Host` (Vite's `allowedHosts`) need the share name:
+  `sheprd web share` prints it.
+- **Records:** share id, label, target, access mode, expiry, and creator, in
+  the daemon's state. They survive restarts until they expire or are stopped.
+
+## Access
+
+- **Sheprd UI:** its own pairing and authentication. Nothing new.
+- **Ports, by default:** a link token. The share URL carries `?k=TOKEN`
+  once. The computer swaps it for a `Secure; HttpOnly; SameSite=Lax` cookie
+  scoped to that host and redirects to a clean URL. Requests without the
+  cookie get a plain 403 page.
+- **Ports, `--public`:** no gate, chosen explicitly, with a shorter default
+  expiry (1 hour).
+- Every share has an expiry (24 hours by default). The share appears in
+  Sheprd's sharing indicator, and you can stop it from the desktop, the CLI,
+  or the phone.
+
+## Interface
+
+Per the CLI contract, each action gets its command, help, tests, and docs
+when it ships:
+
+```text
+sheprd web share --sheprd [--relay NAME] [--expires 1h]
+sheprd web share --port 3000 [--public] [--expires 24h] [--json]
+sheprd web list [--json]
+sheprd web stop ID
+```
+
+- **Desktop:** Settings > Remote control gets "Open on the web through a
+  relay". The ports UI gets "Share publicly…" on a listening port, which
+  shows the URL, a copy button, the expiry, and Stop.
+- **Phone:** later, a list of shares with Stop.
+
+## Phases
+
+| Phase | Delivers | Gate |
+| --- | --- | --- |
+| 0. Spike | A relay test that routes by SNI and splices to a listener. DNS-01 issuance against Pebble through the relay's DNS. File the PSL entry for `*.sheprd-relay.dev`, and delegate one test zone. | Pebble issues a wildcard through the relay's DNS, and the PSL request is filed. |
+| 1. Relay | The `web-share` feature: SNI router, DNS, listener messages, limits, metrics, `PROTOCOL.md` and vectors. `deploy/relay` docs for the NS record, and a compose change (relay on TCP 443, Caddy behind it). | Fuzz the ClientHello parser. Existing QUIC and WebSocket tests pass unchanged. |
+| 2. Sheprd UI on the web | ACME, TLS, and the in-process UI target. The Settings toggle, `sheprd web share --sheprd`, `web list`, `web stop`. | A phone on cellular opens the UI on a self-hosted relay with a valid certificate and no profile installed. |
+| 3. Any port | Reverse proxy, link-token gate, `--port`, `--public`, and the ports UI button. | WebSocket and HMR through the share. A request without a token is refused. |
+| 4. Public relays | Zones under `sheprd-relay.dev` for Sheprd's relays, an abuse contact and takedown process, the operator kill switch, and a per-host share cap. | The PSL entry has landed and the abuse policy is written. Until then, web shares stay off on Sheprd's relays. |
+
+## Threats and limits
+
+- **The relay** sees visitor and computer addresses, timing, sizes, and
+  which host label each visitor reaches, and it can deny service. Through
+  its DNS it could also obtain a certificate for a host label and pose as
+  that computer. This is the cost of relay-controlled DNS. Mitigations: a CAA
+  record pinning the zone to Let's Encrypt, and the computer watching CT for
+  certificates under its host label that it did not request and warning.
+  For Sheprd's relays, document that the operator is trusted in this way,
+  much as Tailscale is trusted for Funnel.
+- **CT** logs each host's wildcard, which links a host label to a period of
+  use. It does not reveal share labels.
+- **Abuse:** phishing or malware hosted on a share can burn the share
+  domain. That is why `sheprd-relay.dev` is separate from `sheprd.org`,
+  and the PSL entry limits browser reputation damage to that one
+  host. A relay that cannot read
+  the content cannot show an interstitial warning page, so takedown means
+  turning the host label off.
+- **Multiple relays:** a share lives on one relay, chosen nearest to the
+  computer. Moving it to another relay when the first is down is deferred.
+- **HTTP/3:** not offered for shares, because UDP 443 belongs to the relay's
+  QUIC.
