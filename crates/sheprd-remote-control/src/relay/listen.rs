@@ -151,7 +151,7 @@ async fn start_web_share(
     info: &Info,
     listener: &mut Listener,
     acme: mpsc::Sender<AcmeCall>,
-) -> Result<Option<AbortOnDrop>> {
+) -> Result<Option<Serving>> {
     let Some(web) = relays
         .web_share()
         .filter(|_| relays.serves_web_share(endpoint))
@@ -167,16 +167,27 @@ async fn start_web_share(
     listener.set_web(true).await?;
     let host = HostLabel::of(&listener.route());
     tracing::info!(relay = %endpoint, "serving the web share through a relay");
+    let generation = web.begin();
     let task = tokio::spawn(Arc::clone(web).maintain(zone, host, acme));
-    Ok(Some(AbortOnDrop(task)))
+    Ok(Some(Serving {
+        task,
+        web: Arc::clone(web),
+        generation,
+    }))
 }
 
-/// Stops a task when dropped.
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
+/// The web share served through this session: when the session ends, its
+/// certificate task stops and the share stops saying it is ready.
+struct Serving {
+    task: tokio::task::JoinHandle<()>,
+    web: Arc<crate::web_share::WebShare>,
+    generation: u64,
+}
 
-impl Drop for AbortOnDrop {
+impl Drop for Serving {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
+        self.web.stop(self.generation);
     }
 }
 

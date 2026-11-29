@@ -279,3 +279,81 @@ async fn a_relay_without_a_zone_says_so_and_still_carries_phones() {
     crate::relay::tests::listening(&relays).await;
     assert_eq!(web.status(), WebShareState::NoZone { relay: address });
 }
+
+/// Shares `endpoints` as another computer would, replacing what it shared.
+async fn share(relays: &Arc<Relays>, endpoints: Vec<String>) {
+    let relays = Arc::clone(relays);
+    tokio::task::spawn_blocking(move || {
+        relays.share(crate::control::relays::Offer {
+            source: "studio".into(),
+            relays: endpoints,
+            ..crate::control::relays::Offer::default()
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
+}
+
+async fn waits_for(web: &WebShare, wanted: &WebShareState) {
+    for _ in 0..200 {
+        if web.status() == *wanted {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("expected {wanted:?}, got {:?}", web.status());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_share_follows_the_first_relay_and_goes_down_with_it() {
+    let (plain, _, _) = crate::relay::tests::relay().await;
+    let (with_zone, _, _) = web_relay().await;
+    let dir = tempfile::tempdir().unwrap();
+    let relays = Relays::load(dir.path(), Vec::new()).unwrap();
+    let host = HostLabel::of(&relays.route());
+    let zone = Zone::parse(ZONE).unwrap();
+    let (_, chain, key) = issued(
+        &[zone.wildcard(&host)],
+        SystemTime::now() - Duration::from_secs(60),
+        90,
+    );
+    // Kept in one file, and read back whole.
+    let store = Store::new(dir.path());
+    store.keep_certificate(&chain, &key).unwrap();
+    assert_eq!(
+        store.certificate().unwrap().names,
+        vec![zone.wildcard(&host)]
+    );
+    let web = Arc::new(WebShare::load(dir.path(), unreachable_ca()).unwrap());
+    let relays = Arc::new(relays.with_web_share(Some(Arc::clone(&web))));
+    let mut shared = state(dir.path());
+    Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
+    let (_stop, stopped) = watch::channel(false);
+    relays.start(served(dir.path(), &shared).0, stopped);
+
+    // The first relay offers no web shares, so the share waits on it.
+    let (plain, with_zone) = (format!("http://{plain}"), format!("http://{with_zone}"));
+    share(&relays, vec![plain.clone(), with_zone.clone()]).await;
+    let plain_endpoint = Endpoint::parse(&plain).unwrap().to_string();
+    waits_for(
+        &web,
+        &WebShareState::NoZone {
+            relay: plain_endpoint,
+        },
+    )
+    .await;
+
+    // Once it is withdrawn, the one left is first and serves the share,
+    // though it was already listening.
+    share(&relays, vec![with_zone]).await;
+    ready(&web).await;
+    let origin = format!("https://{}", web.name(&zone, &host));
+    assert!(shared.serves(&origin));
+
+    // And when no relay is left, the share is down, not still ready.
+    share(&relays, Vec::new()).await;
+    waits_for(&web, &WebShareState::Waiting).await;
+    assert!(web.tls().is_none());
+    assert!(!shared.serves(&origin));
+}

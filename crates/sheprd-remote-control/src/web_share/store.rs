@@ -5,8 +5,8 @@
 //!   installed web app keeps its origin.
 //! - `account-HASH.json`: the ACME account's credentials, one per CA
 //!   directory, so moving from staging to production makes a new one.
-//! - `certificate.pem` and `key.pem`: the wildcard for `*.HOST.ZONE` and its
-//!   key, which never leave this computer.
+//! - `certificate.pem`: the wildcard for `*.HOST.ZONE` and its key, which
+//!   never leaves this computer, in one file, so they are replaced together.
 
 use super::{Error, Result, TlsCertificate};
 use crate::auth::devices::write_private;
@@ -17,6 +17,8 @@ use std::{
 };
 
 const DIRECTORY: &str = "web-share";
+/// The certificate chain and its key, PEM, in one file.
+const PAIR: &str = "certificate.pem";
 /// The share label's length: 50 bits of base32, enough that it cannot be
 /// guessed and short enough to read out.
 pub(crate) const LABEL_LEN: usize = 10;
@@ -92,17 +94,16 @@ impl Store {
 
     /// The kept certificate, when there is one that parses. Blocking.
     pub(crate) fn certificate(&self) -> Option<TlsCertificate> {
-        let chain = fs::read_to_string(self.path("certificate.pem")).ok()?;
-        let key = fs::read_to_string(self.path("key.pem")).ok()?;
-        TlsCertificate::from_pem(&chain, &key).ok()
+        let pair = fs::read_to_string(self.path(PAIR)).ok()?;
+        TlsCertificate::from_pem(&pair, &pair).ok()
     }
 
-    /// Keeps a new certificate and its key, the key first, so a crash
-    /// between leaves the old pair or a key with no certificate, never a
-    /// certificate with the wrong key. Blocking.
+    /// Keeps a new certificate and its key in one file, replaced in one
+    /// rename, so a crash leaves the old pair or the new, never a mix.
+    /// Blocking.
     pub(crate) fn keep_certificate(&self, chain: &str, key: &str) -> Result<()> {
-        write_private(&self.path("key.pem"), key.as_bytes())?;
-        write_private(&self.path("certificate.pem"), chain.as_bytes())?;
+        let pair = format!("{}\n{}", key.trim_end(), chain);
+        write_private(&self.path(PAIR), pair.as_bytes())?;
         Ok(())
     }
 }

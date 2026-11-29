@@ -128,6 +128,8 @@ struct Running {
     started: Option<Started>,
     /// Each listening relay's own stop, by endpoint.
     listeners: BTreeMap<String, watch::Sender<bool>>,
+    /// The relay the web share was last started on: the first one.
+    web_first: Option<String>,
 }
 
 #[derive(Debug)]
@@ -531,6 +533,21 @@ impl Relays {
         let stopping = *started.stopped.borrow();
         let wanted: Vec<Endpoint> = if stopping { Vec::new() } else { wanted };
         let (runtime, served) = (started.runtime.clone(), started.served.clone());
+        // The web share lives on the first relay. When another becomes
+        // first, both it and the one before reconnect: the new one turns
+        // web shares on as it starts, and the old one starts without them.
+        let first = wanted.first().map(ToString::to_string);
+        if self.web.is_some() && running.web_first != first {
+            for key in [running.web_first.take(), first.clone()]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(stop) = running.listeners.remove(&key) {
+                    let _ = stop.send(true);
+                }
+            }
+            running.web_first = first;
+        }
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         running.listeners.retain(|key, stop| {
             let keep = wanted.iter().any(|endpoint| endpoint.to_string() == *key);

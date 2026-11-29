@@ -176,6 +176,9 @@ pub(crate) struct WebShare {
     current: RwLock<Option<Current>>,
     /// Where certificates come from.
     directory: Directory,
+    /// Bumped each time a listener starts serving the share, so only the
+    /// latest one's end takes it down.
+    generation: std::sync::atomic::AtomicU64,
     label: String,
     status: Mutex<WebShareState>,
     store: Store,
@@ -189,6 +192,7 @@ impl WebShare {
         Ok(Self {
             current: RwLock::default(),
             directory,
+            generation: std::sync::atomic::AtomicU64::new(0),
             label: store.label()?,
             status: Mutex::new(WebShareState::Waiting),
             store,
@@ -244,6 +248,25 @@ impl WebShare {
         *self.current.write().unwrap_or_else(PoisonError::into_inner) =
             Some(Current { certificate, name });
         self.set_status(WebShareState::Ready { url, expires });
+    }
+
+    /// A listener starts serving the share: what its end passes to
+    /// [`WebShare::stop`].
+    pub(crate) fn begin(&self) -> u64 {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            .wrapping_add(1)
+    }
+
+    /// The listener that began `generation` stopped: browsers can no longer
+    /// reach the share, so it serves nothing and waits for a relay again,
+    /// unless a newer listener took over meanwhile.
+    pub(crate) fn stop(&self, generation: u64) {
+        if self.generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
+            return;
+        }
+        *self.current.write().unwrap_or_else(PoisonError::into_inner) = None;
+        self.set_status(WebShareState::Waiting);
     }
 
     /// The share's name under `zone` for `host`.
