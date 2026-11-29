@@ -18,6 +18,8 @@ named reaches it; the relay splices the two byte streams.
   browsers at `SHARE.HOST.ZONE`. The relay routes by TLS server name and
   answers DNS for the zone, including the listener's ACME DNS-01
   challenge, but never holds the certificate (`--web-zone`).
+  `examples/web_share.rs` serves a page as a share, ending browsers' TLS
+  itself.
 
 [`PROTOCOL.md`](PROTOCOL.md) specifies the wire format for anyone writing a
 client, with test vectors in [`vectors/`](vectors).
