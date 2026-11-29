@@ -90,7 +90,19 @@ impl Source {
                 Ok(Some(chunk)) => Next::Data(chunk.bytes),
                 Ok(None) | Err(_) => Next::End,
             },
-            Self::Tcp(_, read @ Some(_)) => read.take().map_or(Next::End, Next::Data),
+            // What was read before goes first, in chunks of at most `max`,
+            // as a WebSocket listener's frames must be.
+            Self::Tcp(_, read @ Some(_)) => {
+                let Some(mut bytes) = read.take() else {
+                    return Next::End;
+                };
+                if bytes.len() > max.max(1) {
+                    let first = bytes.split_to(max.max(1));
+                    *read = Some(bytes);
+                    return Next::Data(first);
+                }
+                Next::Data(bytes)
+            }
             Self::Tcp(stream, None) => {
                 let mut buffer = Vec::with_capacity(max.min(READ_CHUNK));
                 match stream.read_buf(&mut buffer).await {

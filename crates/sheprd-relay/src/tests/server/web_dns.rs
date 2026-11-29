@@ -6,7 +6,7 @@ use crate::{
     hub::{Access, Hub},
     web_share::{
         AcmeValue, HostLabel, Zone,
-        dns::{Authority, CAA_ISSUER, serve_udp},
+        dns::{Authority, CAA_ISSUER, serve_tcp, serve_udp},
     },
 };
 use std::{net::IpAddr, sync::Arc, time::Duration};
@@ -231,4 +231,47 @@ async fn over_the_limit_udp_is_sent_to_tcp_not_dropped() {
         }
     }
     assert!(truncated > 0, "the rate never ran out");
+}
+
+#[tokio::test]
+async fn a_udp_flood_does_not_close_the_tcp_retry() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let authority = Arc::new(authority());
+    let udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let udp_address = udp.local_addr().unwrap();
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let tcp_address = tcp.local_addr().unwrap();
+    tokio::spawn(serve_udp(udp, Arc::clone(&authority)));
+    tokio::spawn(serve_tcp(tcp, Arc::clone(&authority)));
+    // Spend this address's UDP allowance until answers come back cut.
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let query = query(&format!("a.{}.{ZONE}", host()), 1);
+    let mut buffer = [0; 512];
+    loop {
+        client.send_to(&query, udp_address).await.unwrap();
+        let read = tokio::time::timeout(Duration::from_secs(5), client.recv_from(&mut buffer));
+        read.await.unwrap().unwrap();
+        if buffer[2] & 0x02 != 0 {
+            break;
+        }
+    }
+    // The retry over TCP is answered in full.
+    let mut stream = tokio::net::TcpStream::connect(tcp_address).await.unwrap();
+    let framed = [
+        &u16::try_from(query.len()).unwrap().to_be_bytes()[..],
+        &query,
+    ]
+    .concat();
+    stream.write_all(&framed).await.unwrap();
+    let mut length = [0; 2];
+    tokio::time::timeout(Duration::from_secs(5), stream.read_exact(&mut length))
+        .await
+        .unwrap()
+        .unwrap();
+    let mut answer = vec![0; usize::from(u16::from_be_bytes(length))];
+    stream.read_exact(&mut answer).await.unwrap();
+    assert_eq!(
+        parse(&query, &answer).answers,
+        vec![(1, vec![203, 0, 113, 5])]
+    );
 }

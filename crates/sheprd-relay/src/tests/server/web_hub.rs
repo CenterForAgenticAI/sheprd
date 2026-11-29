@@ -148,3 +148,34 @@ fn a_browser_slot_opens_only_while_web_shares_are_on() {
     listener.set_web(false);
     assert!(hub.open(waiting.slot).is_none());
 }
+
+#[tokio::test]
+async fn browsers_end_when_their_listener_leaves_or_is_replaced() {
+    let hub = hub(Limits::default());
+    let device = signing_key(2);
+    let listener = hub.register(route(), LISTENER).unwrap();
+    listener.set_web(true);
+    listener.set_dial_keys(&[public(&device)]);
+    let browser = hub.web_dial(route(), visitor(1)).unwrap().unwrap();
+    let browser = hub.open(browser.slot).unwrap();
+    let owner = hub
+        .dial(route(), public(&device), LISTENER)
+        .unwrap()
+        .unwrap();
+    let owner = hub.open(owner.slot).unwrap();
+    // Another listener takes the route, with web shares off: the browser
+    // ends, the owner's device does not.
+    let replacing = hub.register(route(), LISTENER).unwrap();
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(1), browser.revoked());
+    assert!(ended.await.is_ok());
+    let kept = tokio::time::timeout(std::time::Duration::from_millis(50), owner.revoked());
+    assert!(kept.await.is_err());
+    // And leaving ends the browsers the new one took.
+    replacing.set_web(true);
+    let second = hub.web_dial(route(), visitor(2)).unwrap().unwrap();
+    let second = hub.open(second.slot).unwrap();
+    drop(replacing);
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(1), second.revoked());
+    assert!(ended.await.is_ok());
+    drop(listener);
+}

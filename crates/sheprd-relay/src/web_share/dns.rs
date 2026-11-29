@@ -357,9 +357,9 @@ pub async fn serve_tcp(listener: TcpListener, authority: Arc<Authority>) {
 }
 
 impl Authority {
-    /// Whether `peer` may ask now.
+    /// Whether `peer` may ask over TCP now, from TCP's own allowance.
     fn allowed(&self, peer: SocketAddr) -> bool {
-        !self.hub.is_banned(peer.ip()) && self.hub.allow_lookup(peer.ip()) == Outcome::Allowed
+        !self.hub.is_banned(peer.ip()) && self.hub.allow_tcp_lookup(peer.ip()) == Outcome::Allowed
     }
 
     async fn connection(&self, mut stream: TcpStream, peer: SocketAddr) {

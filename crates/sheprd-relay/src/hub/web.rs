@@ -71,12 +71,7 @@ impl Hub {
         if state.web_hosts.get(&host) == Some(&route) {
             state.web_hosts.remove(&host);
         }
-        let ids = state.on_route.get(&route).into_iter().flatten();
-        for live in ids.filter_map(|id| state.sessions.get(id)) {
-            if live.web {
-                live.revoke.notify_one();
-            }
-        }
+        state.end_web_sessions(&route);
         Status::Ok
     }
 
@@ -124,9 +119,17 @@ impl Hub {
         (set.elapsed() < ACME_LIFETIME).then_some(value)
     }
 
-    /// Whether `address` may ask the web zone's DNS another question now.
+    /// Whether `address` may ask the web zone's DNS another question over
+    /// UDP now. Its source may be forged, so being over it only sends the
+    /// asker to TCP (`dns`).
     pub fn allow_lookup(&self, address: std::net::IpAddr) -> Outcome {
         self.lookups.check(address)
+    }
+
+    /// The same over TCP, whose address is proven, from its own allowance:
+    /// a UDP flood forged in a resolver's name cannot spend it.
+    pub fn allow_tcp_lookup(&self, address: std::net::IpAddr) -> Outcome {
+        self.tcp_lookups.check(address)
     }
 
     /// Whether `address` may open another connection to a web share now.

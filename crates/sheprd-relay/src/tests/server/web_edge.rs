@@ -30,10 +30,14 @@ struct Fixture {
 }
 
 async fn fixture() -> Fixture {
+    fixture_with(Limits::default()).await
+}
+
+async fn fixture_with(limits: Limits) -> Fixture {
     let zone = Zone::parse(ZONE).unwrap();
     let options = Options {
         web_zone: Some(zone.clone()),
-        ..options(Limits::default())
+        ..options(limits)
     };
     let (http, hub) = start(&options).await;
     let fallback = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -170,4 +174,39 @@ fn proxy_headers_follow_version_2() {
     );
     assert_eq!(&mixed[12..16], &[0x21, 0x21, 0, 36]);
     assert_eq!(mixed.len(), 16 + 36);
+}
+
+#[tokio::test]
+async fn what_was_read_before_the_session_respects_the_frame_limit() {
+    let fixture = fixture_with(Limits {
+        max_frame: 1024,
+        ..Limits::default()
+    })
+    .await;
+    let (mut listener, route) = listen_only(fixture.http, &signing_key(3), None).await;
+    send_json(&mut listener, &FromListener::Web { id: None, on: true }).await;
+    next_control(&mut listener).await;
+    // A ClientHello and early bytes well past one frame, sent at once, so
+    // the relay reads them all before the session starts.
+    let mut sent = rustls_hello(&share_name(&route));
+    sent.extend(std::iter::repeat_n(0x17, 3000));
+    let mut browser = TcpStream::connect(fixture.edge).await.unwrap();
+    browser.write_all(&sent).await.unwrap();
+    let ToPeer::IncomingWeb { session, .. } = next_control(&mut listener).await else {
+        panic!("expected a web visitor");
+    };
+    let mut accepted = connect(fixture.http, &format!("/v1/accept/{session}"))
+        .await
+        .unwrap();
+    let mut received = Vec::new();
+    while received.len() < sent.len() {
+        match next(&mut accepted).await {
+            Some(Frame::Binary(bytes)) => {
+                assert!(bytes.len() <= 1024, "a frame of {} bytes", bytes.len());
+                received.extend_from_slice(&bytes);
+            }
+            other => panic!("expected bytes, got {other:?}"),
+        }
+    }
+    assert_eq!(received, sent);
 }
