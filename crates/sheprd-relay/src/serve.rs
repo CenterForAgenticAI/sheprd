@@ -358,7 +358,7 @@ async fn serve_web(options: &Options, zone: &Zone, hub: &Arc<Hub>) -> Result<()>
     let edge = Edge {
         hub: Arc::clone(hub),
         zone: zone.clone(),
-        fallback: options.web_fallback,
+        fallback: options.web_fallback.as_deref().map(Arc::from),
     };
     let listener = bind(options.web_listen).await?;
     tokio::spawn(edge::run(listener, Arc::new(edge)));

@@ -42,7 +42,7 @@ pub struct Edge {
     pub zone: Zone,
     /// Where every connection that is not a web share goes, such as the
     /// relay's own name; without one, they are closed.
-    pub fallback: Option<SocketAddr>,
+    pub fallback: Option<Arc<str>>,
 }
 
 /// Accepts connections until the listener fails.
@@ -101,7 +101,7 @@ impl Edge {
                 hub.metrics.visit(Visit::Offline);
                 refuse(stream).await;
             }
-            None => match self.fallback {
+            None => match &self.fallback {
                 Some(fallback) => {
                     hub.metrics.visit(Visit::Fallback);
                     pass(stream, peer, read, fallback).await;
@@ -181,11 +181,13 @@ async fn refuse(mut stream: TcpStream) {
 }
 
 /// Hands the connection to `fallback`, first saying who called.
-async fn pass(mut stream: TcpStream, peer: SocketAddr, read: Bytes, fallback: SocketAddr) {
+async fn pass(mut stream: TcpStream, peer: SocketAddr, read: Bytes, fallback: &str) {
     let Ok(Ok(mut upstream)) = timeout(FALLBACK_TIMEOUT, TcpStream::connect(fallback)).await else {
         return;
     };
-    let local = stream.local_addr().unwrap_or(fallback);
+    let Ok(local) = stream.local_addr() else {
+        return;
+    };
     let mut header = proxy_header(peer, local);
     header.extend_from_slice(&read);
     if upstream.write_all(&header).await.is_err() {

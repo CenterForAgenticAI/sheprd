@@ -204,3 +204,31 @@ async fn it_answers_over_udp() {
     let response = parse(&query, &buffer[..count]);
     assert_eq!(response.answers, vec![(1, vec![203, 0, 113, 5])]);
 }
+
+#[tokio::test]
+async fn over_the_limit_udp_is_sent_to_tcp_not_dropped() {
+    // A forged source must not silence the address it names, so past the
+    // rate every answer is the question alone with TC set.
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
+    tokio::spawn(serve_udp(socket, Arc::new(authority())));
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let query = query(&format!("a.{}.{ZONE}", host()), 1);
+    let mut truncated = 0;
+    let mut buffer = [0; 512];
+    for _ in 0..3_000 {
+        client.send_to(&query, address).await.unwrap();
+        let (count, _) =
+            tokio::time::timeout(Duration::from_secs(5), client.recv_from(&mut buffer))
+                .await
+                .unwrap()
+                .unwrap();
+        if buffer[2] & 0x02 != 0 {
+            assert_eq!(&buffer[12..count], &query[12..]);
+            assert_eq!(&buffer[6..12], &[0; 6]);
+            assert_eq!(count, query.len());
+            truncated += 1;
+        }
+    }
+    assert!(truncated > 0, "the rate never ran out");
+}

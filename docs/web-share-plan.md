@@ -123,29 +123,39 @@ No Noise layer is needed inside these sessions: the browser's TLS is the
 end-to-end layer. Browsers send SNI in plain text because the zone publishes
 no ECH config.
 
-## Relay (`crates/sheprd-relay`, feature `web-share`)
+## Relay (`crates/sheprd-relay`, built)
 
-- **Options:** `--web-zone fra1.sheprd-relay.dev` and `--web-address IP` (for the
-  DNS answers). The relay listens on TCP 443 and moves Caddy to an internal
-  port that accepts PROXY protocol. Without a zone, nothing changes.
-- **DNS:** a small authoritative server on UDP and TCP 53 for the zone only.
-  It answers A, AAAA, NS, SOA, and the TXT challenges, refuses everything
-  else, and never recurses. It is rate limited per address, so the relay
-  cannot be used to amplify floods. Use `hickory-server` if review accepts the
-  dependency; otherwise a hand-written responder for these five record types.
-- **Admission:** dialers are now anonymous visitors, not named dial keys.
-  That is the real policy change, so it is opt-in at three levels: the
-  operator sets a zone, the listener turns web shares on, and the computer
-  accepts each label. New limits: web connections per route (64), per
-  visitor address (32, and the /24 or /48 rule), new connections per minute
-  per address, and the same bandwidth buckets. Web sessions count against
-  the route's budget but not `max-sessions-per-key`.
-- **Operator:** turn off a host label from the dashboard, with a metrics
-  counter per state (`sheprd_relay_web_*`) that never names a label or an
-  address.
-- **Protocol:** a "Web shares" section in `PROTOCOL.md`, with vectors for
-  the host label and the new messages. Older listeners ignore `web`, and
-  older relays answer it with `unsupported`.
+Built in `web_share` (names, the ClientHello reader, the visitor header),
+`web_share::edge` (the TCP port), `web_share::dns` (the zone), and
+`hub/web.rs` (admission). It is a runtime opt-in, not a cargo feature: with
+no `--web-zone`, nothing listens and listeners asking get `unsupported`.
+
+- **Options:** `--web-zone`, `--web-listen` (TCP, 443 from outside),
+  `--web-fallback HOST:PORT` (where other names go, with a PROXY protocol v2
+  header), `--web-dns` (UDP and TCP, 53 from outside), `--web-address` (what
+  names resolve to), `--max-web-sessions-per-route` (64), and
+  `--web-visits-per-minute` (240). `deploy/relay/compose.web.yml` puts the
+  relay on TCP 443 and Caddy behind it (`Caddyfile.web`).
+- **DNS:** a hand-written authoritative responder for the zone only: A and
+  AAAA for `ns.ZONE` and every share name of a well-formed host, SOA, NS,
+  and CAA at the apex, TXT for `_acme-challenge.HOST`, NXDOMAIN for other
+  names in the zone, REFUSED outside it, never recursion. Per address it
+  allows 6,000 questions a minute. Past that, UDP answers are cut to the
+  question with TC set rather than dropped, since a UDP source can be
+  forged, so a real resolver retries over TCP, where the limit holds.
+- **Admission:** browsers are anonymous dialers, so they are opt-in at
+  three levels: the operator sets a zone, the listener turns web shares on,
+  and the listener chooses which share labels it serves. Browsers are
+  counted apart from the owner's devices (64 per route), against the
+  session limit per address and its wide block, and under their own rate.
+  A change of dial keys never ends their sessions; turning web shares off
+  does.
+- **Metrics:** `relay_web_visits_total` by outcome, and the `web`
+  connection kind, never naming a label or an address. Turning off a
+  host label from the dashboard is still to do.
+- **Protocol:** "Web shares" in `PROTOCOL.md`, `vectors/web_share.json`,
+  status 10 `unsupported`. Older relays close a listener that sends the new
+  messages, so clients read `web` in `/v1/info` first.
 
 ## Computer (`sheprd-remote-control`, `web_share`)
 
@@ -202,7 +212,7 @@ sheprd web stop ID
 | Phase | Delivers | Gate |
 | --- | --- | --- |
 | 0. Spike | A relay test that routes by SNI and splices to a listener. DNS-01 issuance against Pebble through the relay's DNS. File the PSL entry for `*.sheprd-relay.dev`, and delegate one test zone. | Pebble issues a wildcard through the relay's DNS, and the PSL request is filed. |
-| 1. Relay | The `web-share` feature: SNI router, DNS, listener messages, limits, metrics, `PROTOCOL.md` and vectors. `deploy/relay` docs for the NS record, and a compose change (relay on TCP 443, Caddy behind it). | Fuzz the ClientHello parser. Existing QUIC and WebSocket tests pass unchanged. |
+| 1. Relay (built) | SNI router, DNS, listener messages, limits, metrics, `PROTOCOL.md` and vectors, `deploy/relay` docs for the NS record, and `compose.web.yml` (relay on TCP 443, Caddy behind it). | Bit flips and cuts of the ClientHello and DNS parsers never panic. Existing QUIC and WebSocket tests pass unchanged. Still to do: listener support in the `client` and `client-ws` features. |
 | 2. Sheprd UI on the web | ACME, TLS, and the in-process UI target. The Settings toggle, `sheprd web share --sheprd`, `web list`, `web stop`. | A phone on cellular opens the UI on a self-hosted relay with a valid certificate and no profile installed. |
 | 3. Any port | Reverse proxy, link-token gate, `--port`, `--public`, and the ports UI button. | WebSocket and HMR through the share. A request without a token is refused. |
 | 4. Public relays | Zones under `sheprd-relay.dev` for Sheprd's relays, an abuse contact and takedown process, the operator kill switch, and a per-host share cap. | The PSL entry has landed and the abuse policy is written. Until then, web shares stay off on Sheprd's relays. |

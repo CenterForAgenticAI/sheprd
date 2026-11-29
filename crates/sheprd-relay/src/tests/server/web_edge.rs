@@ -42,7 +42,7 @@ async fn fixture() -> Fixture {
     let state = Edge {
         hub,
         zone,
-        fallback: Some(fallback.local_addr().unwrap()),
+        fallback: Some(fallback.local_addr().unwrap().to_string().into()),
     };
     tokio::spawn(run(edge, Arc::new(state)));
     Fixture {

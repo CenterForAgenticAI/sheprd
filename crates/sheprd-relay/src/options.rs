@@ -50,7 +50,7 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  record. Off without it.
   --web-listen ADDRESS           TCP for web shares, routed by TLS server name
                                  (default 127.0.0.1:8444; clients reach it on 443)
-  --web-fallback ADDRESS         Where TLS for any other name goes, with a PROXY
+  --web-fallback HOST:PORT       Where TLS for any other name goes, with a PROXY
                                  protocol v2 header: the relay's own HTTPS, such
                                  as Caddy (default: closed)
   --web-dns ADDRESS|off          The zone's DNS, UDP and TCP (default 127.0.0.1:5353;
@@ -176,7 +176,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("total-bandwidth", Kind::Bytes),
     ("web-address", Kind::Text),
     ("web-dns", Kind::Address),
-    ("web-fallback", Kind::Address),
+    ("web-fallback", Kind::Text),
     ("web-listen", Kind::Address),
     ("web-visits-per-minute", Kind::Count),
     ("web-zone", Kind::Text),
@@ -229,8 +229,9 @@ pub struct Options {
     pub web_addresses: Vec<std::net::IpAddr>,
     /// Where the web zone's DNS answers, or `None` when it is off.
     pub web_dns: Option<SocketAddr>,
-    /// Where TLS for names outside the web zone goes.
-    pub web_fallback: Option<SocketAddr>,
+    /// Where TLS for names outside the web zone goes: `HOST:PORT`,
+    /// resolved for each connection, so a container's name works.
+    pub web_fallback: Option<String>,
     /// Where browsers' TCP arrives.
     pub web_listen: SocketAddr,
     /// The zone web shares are reached under; without it, they are off.
@@ -459,7 +460,14 @@ impl Options {
             }
             "web-dns" if text == "off" => self.web_dns = None,
             "web-dns" => self.web_dns = Some(text.parse().map_err(|_| invalid())?),
-            "web-fallback" => self.web_fallback = Some(text.parse().map_err(|_| invalid())?),
+            "web-fallback" => {
+                let (host, port) = text.trim().rsplit_once(':').ok_or_else(invalid)?;
+                let port = port.parse::<u16>().ok().filter(|port| *port > 0);
+                if host.is_empty() || port.is_none() {
+                    return Err(invalid());
+                }
+                self.web_fallback = Some(text.trim().to_owned());
+            }
             "web-listen" => self.web_listen = text.parse().map_err(|_| invalid())?,
             "web-visits-per-minute" => limits.web_visits_per_minute = per_minute()?,
             "web-zone" => {

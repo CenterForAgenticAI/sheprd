@@ -309,20 +309,39 @@ pub async fn serve_udp(socket: UdpSocket, authority: Arc<Authority>) {
             tokio::time::sleep(Duration::from_millis(10)).await;
             continue;
         };
-        if !authority.allowed(peer) {
+        let query = &buffer[..count];
+        if authority.hub.is_banned(peer.ip()) {
             continue;
         }
-        let Some(mut answer) = authority.answer(&buffer[..count]) else {
+        let Some(mut answer) = authority.answer(query) else {
             continue;
         };
-        if answer.len() > UDP_MAX {
-            // Truncated: the client asks again over TCP.
-            answer.truncate(12);
-            answer[2] |= 0x02;
-            answer[6..12].fill(0);
+        // A UDP source can be forged, so being over the limit cannot mean
+        // silence: whoever forged a resolver's or a CA's address would
+        // silence it. Instead the answer is cut to the question with TC
+        // set, no larger than what was asked, and a real client asks again
+        // over TCP, where its address is proven and the limit holds.
+        let over = authority.hub.allow_lookup(peer.ip()) != Outcome::Allowed;
+        if over || answer.len() > UDP_MAX {
+            truncate(query, &mut answer);
         }
         let _ = socket.send_to(&answer, peer).await;
     }
+}
+
+/// Cuts `answer` to its header and question, with TC set and no records.
+pub(crate) fn truncate(query: &[u8], answer: &mut Vec<u8>) {
+    let asked = u16::from_be_bytes([answer[4], answer[5]]) == 1;
+    let keep = match question_name(query) {
+        Some((_, end)) if asked && answer.len() >= end + 4 => end + 4,
+        _ => {
+            answer[4..6].fill(0);
+            12
+        }
+    };
+    answer.truncate(keep);
+    answer[2] |= 0x02;
+    answer[6..12].fill(0);
 }
 
 /// Answers over TCP until the listener fails.

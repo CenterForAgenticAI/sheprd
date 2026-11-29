@@ -79,6 +79,7 @@ fn every_setting_is_read_from_its_variable() {
                 "client-ip-header" => "do-connecting-ip",
                 "web-address" => "203.0.113.5, 2001:db8::5",
                 "web-zone" => "fra1.sheprd-relay.dev",
+                "web-fallback" => "caddy:443",
                 _ => "operator",
             },
         };
@@ -102,6 +103,7 @@ fn bad_values_are_refused_with_their_name() {
         ("--session-bandwidth", "4 parsecs"),
         ("--web-zone", "dev"),
         ("--web-address", "relay.example.org"),
+        ("--web-fallback", "caddy"),
     ] {
         let error = parse(&[flag, value], &[]).unwrap_err();
         assert!(
