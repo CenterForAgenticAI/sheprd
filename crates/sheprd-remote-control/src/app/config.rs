@@ -389,6 +389,9 @@ pub enum Edit {
     /// The whole list, as Settings shows it after adding or removing one;
     /// each keeps its label.
     Relays(Vec<Relay>),
+    /// Whether the web app is served through the first relay as a web
+    /// share.
+    WebShare(bool),
 }
 
 impl Edit {
@@ -423,6 +426,7 @@ impl Edit {
             Self::Port(port) => ("port", i64::from(port).into()),
             Self::Presence(on) => ("presence", on.into()),
             Self::PushRelay(on) => ("push_relay", on.into()),
+            Self::WebShare(on) => ("web_share", on.into()),
             Self::Relays(relays) => {
                 // Written as the daemon names them, each once, so the
                 // list matches the relays its status reports.
