@@ -168,21 +168,21 @@ impl State {
 
     /// Every `https://` origin the server answers at now.
     pub(crate) fn origins(&self) -> Vec<String> {
-        let mut origins = self
-            .names
+        self.names
             .read()
             .unwrap_or_else(PoisonError::into_inner)
-            .origins(self.port);
-        // The web share's origin, while it serves (`crate::web_share`).
-        if let Some(origin) = self
-            .relay
+            .origins(self.port)
+    }
+
+    /// The web share's origin, while it serves (`crate::web_share`). Kept
+    /// out of [`State::origins`]: those are remembered, offered for
+    /// pairing, and raced by phones, and this one lives only as long as the
+    /// share and is only as trusted as its relay's zone.
+    pub(crate) fn web_share_origin(&self) -> Option<String> {
+        self.relay
             .as_ref()
             .and_then(|relay| relay.web_share())
             .and_then(|web| web.origin())
-        {
-            origins.push(origin);
-        }
-        origins
     }
 
     /// Whether `origin` may call the API: one served now or before, or an
@@ -198,6 +198,7 @@ impl State {
     /// Whether `origin` is this computer's own: served now or before.
     pub(crate) fn serves(&self, origin: &str) -> bool {
         allowed_origin(&self.origins(), origin)
+            || self.web_share_origin().as_deref() == Some(origin)
             || self
                 .seen
                 .lock()
@@ -541,6 +542,13 @@ pub(crate) fn allowed_origin(origins: &[String], origin: &str) -> bool {
 /// The address a connection comes from, for rate limits.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Peer(pub(crate) std::net::SocketAddr);
+
+/// Routes a browser through the web share never reaches, which answer
+/// 404 there: pairing a phone nearby over Bluetooth, and the local CA a
+/// phone installs on the network, which a browser with the share's public
+/// certificate has no use for.
+pub(crate) const NOT_ON_WEB_SHARE: [&str; 4] =
+    [nearby::START, nearby::REVEAL, "/ca.pem", "/ca.mobileconfig"];
 
 /// The paired device a request's bearer token names.
 pub(crate) struct Device(pub(crate) DeviceId);

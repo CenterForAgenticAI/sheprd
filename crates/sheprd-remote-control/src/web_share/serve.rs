@@ -12,6 +12,19 @@ use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use sheprd_relay::client::Visitor;
 use std::time::Duration;
 
+/// Answers 404 for the routes only the network serves
+/// ([`crate::web::NOT_ON_WEB_SHARE`]).
+async fn refuse_local_routes(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if crate::web::NOT_ON_WEB_SHARE.contains(&request.uri().path()) {
+        return axum::http::StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
+}
+
 /// How long a browser has to finish its TLS handshake.
 const HANDSHAKE: Duration = Duration::from_secs(10);
 
@@ -44,6 +57,7 @@ pub(crate) async fn visitor(web: &WebShare, visitor: Visitor, served: Served) {
     let service = TowerToHyperService::new(
         served
             .router
+            .layer(axum::middleware::from_fn(refuse_local_routes))
             .layer(Extension(ConnectInfo(Peer(address))))
             .layer(Extension(Relayed)),
     );

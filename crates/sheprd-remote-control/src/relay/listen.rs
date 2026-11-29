@@ -95,7 +95,10 @@ async fn session(
     // Listening worked: the next failure starts the backoff over.
     *wait = FIRST;
     let (acme, mut acme_calls) = mpsc::channel::<AcmeCall>(1);
-    let _maintaining = start_web_share(relays, endpoint, &info, &mut listener, acme).await?;
+    let maintaining = start_web_share(relays, endpoint, &info, &mut listener, acme).await?;
+    // Browsers are taken only where this session turned web shares on: a
+    // relay sending them anywhere else is not followed.
+    let takes_browsers = maintaining.is_some();
     let mut measure = tokio::time::interval(RTT_EVERY);
     loop {
         tokio::select! {
@@ -109,6 +112,9 @@ async fn session(
                 let served = served.clone();
                 tokio::spawn(async move {
                     match pending.arrival().await {
+                        Ok(Arrival::Web(_)) if !takes_browsers => {
+                            tracing::debug!("a relay sent a browser where the web share is off");
+                        }
                         Ok(Arrival::Dial(incoming)) => serve::session(relays, incoming, route, served).await,
                         // Only a listener that turned web shares on hears
                         // of browsers.

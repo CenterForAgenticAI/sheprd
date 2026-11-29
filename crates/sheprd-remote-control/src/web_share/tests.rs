@@ -237,13 +237,21 @@ async fn a_browser_reaches_the_web_app_through_the_relay_with_tls_ended_here() {
     let url = ready(&web).await;
     let name = web.name(&zone, &host);
     assert_eq!(url, format!("https://{name}/"));
-    // The share's origin is one of this computer's, so the web app's API
-    // calls from it are its own.
-    assert!(shared.origins().contains(&format!("https://{name}")));
+    // The web app's API calls from the share's origin are its own while it
+    // serves, but the origin is not one phones race, pair with, or keep.
+    let origin = format!("https://{name}");
+    assert!(shared.serves(&origin));
+    assert!(!shared.origins().contains(&origin));
 
     let mut tls = browse(web_port, &name, root.clone()).await;
     let response = get(&mut tls, &name, "/").await;
     assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    // What only the network serves is not found through the share.
+    for path in crate::web::NOT_ON_WEB_SHARE {
+        let mut tls = browse(web_port, &name, root.clone()).await;
+        let response = get(&mut tls, &name, path).await;
+        assert!(response.starts_with("HTTP/1.1 404"), "{path}: {response}");
+    }
 
     // Another name under the same wildcard reaches the relay's host, but
     // is closed here: only the share's own name is served.
