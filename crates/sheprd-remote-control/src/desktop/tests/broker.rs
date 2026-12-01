@@ -1,6 +1,6 @@
 use super::*;
 use crate::desktop::{
-    broker::{serve_until, socket_path},
+    broker::{serve_until, socket_path, splice_io},
     connect::Pool,
     record::Record,
 };
@@ -65,4 +65,35 @@ async fn broker_reuses_one_warm_quic_connection_across_sessions() {
     let _ = stop.send(true);
     server.await.unwrap().unwrap();
     assert!(!socket.exists());
+}
+
+#[test]
+fn splice_io_returns_when_broker_closes_while_input_is_blocked() {
+    struct BlockedInput(std::sync::mpsc::Receiver<()>);
+    impl std::io::Read for BlockedInput {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            let _ = self.0.recv();
+            Ok(0)
+        }
+    }
+
+    let (client, mut broker) = UnixStream::pair().unwrap();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let mut output = Vec::new();
+    let from_broker = BufReader::new(client.try_clone().unwrap());
+
+    broker.write_all(b"goodbye").unwrap();
+    drop(broker);
+
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        splice_io(BlockedInput(release_rx), &mut output, from_broker, client);
+        let _ = done_tx.send(output);
+    });
+
+    let received = done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("splice_io hung waiting for blocked input");
+    assert_eq!(received, b"goodbye");
+    let _ = release_tx.send(());
 }

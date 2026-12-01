@@ -51,7 +51,7 @@ impl Pool {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn len(&self) -> usize {
         self.connections.lock().await.len()
     }

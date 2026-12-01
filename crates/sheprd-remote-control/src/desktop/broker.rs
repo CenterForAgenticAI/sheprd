@@ -213,28 +213,37 @@ mod unix {
         }
         let _ = reader.get_ref().set_read_timeout(None);
         let _ = writer.set_write_timeout(None);
-        splice_stdio(reader, writer);
+        splice_io(io::stdin(), io::stdout(), reader, writer);
         Some(ExitCode::SUCCESS)
     }
 
-    fn splice_stdio(mut from_broker: BufReader<StdUnixStream>, mut to_broker: StdUnixStream) {
-        let upload = thread::spawn(move || {
-            let mut stdin = io::stdin().lock();
-            let _ = io::copy(&mut stdin, &mut to_broker);
+    pub(crate) fn splice_io<R, W>(
+        mut input: R,
+        mut output: W,
+        mut from_broker: BufReader<StdUnixStream>,
+        mut to_broker: StdUnixStream,
+    ) where
+        R: io::Read + Send + 'static,
+        W: io::Write,
+    {
+        // Detached intentionally: when the broker/relay closes the download
+        // side first, the upload thread can remain blocked reading `ssh`'s
+        // stdin. Returning immediately lets `relay-connect` exit and close its
+        // stdout pipe so `ssh` observes EOF and reconnects instead of hanging.
+        let _upload = thread::spawn(move || {
+            let _ = io::copy(&mut input, &mut to_broker);
             let _ = to_broker.shutdown(Shutdown::Write);
         });
-        let mut stdout = io::stdout().lock();
-        let _ = io::copy(&mut from_broker, &mut stdout);
-        let _ = stdout.flush();
+        let _ = io::copy(&mut from_broker, &mut output);
+        let _ = output.flush();
         let _ = from_broker.get_ref().shutdown(Shutdown::Both);
-        let _ = upload.join();
     }
 }
 
 #[cfg(unix)]
 pub(crate) use unix::{serve, try_connect};
 #[cfg(all(test, unix))]
-pub(crate) use unix::{serve_until, socket_path};
+pub(crate) use unix::{serve_until, socket_path, splice_io};
 
 #[cfg(not(unix))]
 pub(crate) async fn serve(_state_dir: &std::path::Path) -> super::Result<()> {
