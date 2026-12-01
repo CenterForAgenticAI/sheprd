@@ -29,6 +29,10 @@ use std::{
 
 use super::workspaces::visible_workspace_entries;
 
+mod keepers;
+
+pub(super) use keepers::KeeperPlan;
+
 /// A press on a workspace row that may become a reorder.
 pub(crate) struct WorkspaceDrag {
     boot: String,
@@ -91,14 +95,13 @@ impl WorkspaceDrag {
 
     /// Whether the list should show the drop in place: while it floats, and
     /// after it is dropped until the daemon's order replaces the old one.
-    pub(super) fn previewing(&self, workspaces: &[Workspace]) -> bool {
+    /// `live` is the keeper's live order, as the list now has it.
+    pub(super) fn previewing<'a>(&self, live: impl IntoIterator<Item = &'a str>) -> bool {
         self.lifted
-            && self.dropped.as_ref().is_none_or(|order| {
-                order
-                    .iter()
-                    .map(String::as_str)
-                    .eq(workspaces.iter().map(|workspace| workspace.id.as_str()))
-            })
+            && self
+                .dropped
+                .as_ref()
+                .is_none_or(|order| order.iter().map(String::as_str).eq(live))
     }
 }
 
@@ -337,15 +340,15 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
-        let Some(session) = sessions
-            .each()
-            .find(|session| session.workspace(workspace).is_some())
+        let merged = sessions.merged();
+        let Some(keeper) = merged
+            .workspace(workspace)
+            .map(|workspace| workspace.keeper)
         else {
             return;
         };
-        let keeper = session
-            .workspace(workspace)
-            .map_or(Keeper::Herdr1, |workspace| workspace.keeper);
+        let roots = &self.config.sidebar_style.workspace_groups;
+        let rows = keepers::own_rows(&merged.workspaces, keeper, roots);
         let boot = match keeper {
             Keeper::Herdr1 => match &self.live.snapshot {
                 Some(snapshot) if self.live.status.is_connected() => snapshot.boot_id.clone(),
@@ -355,9 +358,9 @@ impl SheprdWindow {
         };
         if self.menu.page.is_some()
             || Plan::new(
-                &session.workspaces,
-                self.live_workspace_count(&session.workspaces, cx),
-                &self.config.sidebar_style.workspace_groups,
+                &rows,
+                self.live_workspace_count(&rows, cx),
+                roots,
                 workspace,
             )
             .is_none()
@@ -505,23 +508,14 @@ impl SheprdWindow {
         }
         let found = {
             let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
-            sessions
-                .each()
-                .find(|session| session.workspace(workspace).is_some())
-                .and_then(|session| {
-                    let keeper = session
-                        .workspace(workspace)
-                        .map_or(Keeper::Herdr1, |workspace| workspace.keeper);
-                    landing(
-                        &session.workspaces,
-                        self.live_workspace_count(&session.workspaces, cx),
-                        &self.config.sidebar_style.workspace_groups,
-                        workspace,
-                        target,
-                        after,
-                    )
-                    .map(|request| (keeper, request))
-                })
+            let merged = sessions.merged();
+            merged.workspace(workspace).and_then(|pressed| {
+                let roots = &self.config.sidebar_style.workspace_groups;
+                let rows = keepers::own_rows(&merged.workspaces, pressed.keeper, roots);
+                let live_len = self.live_workspace_count(&rows, cx);
+                landing(&rows, live_len, roots, workspace, target, after)
+                    .map(|request| (pressed.keeper, request))
+            })
         };
         let Some((keeper, request)) = found else {
             return;

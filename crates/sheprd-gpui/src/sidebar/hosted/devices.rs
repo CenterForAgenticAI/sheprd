@@ -19,7 +19,7 @@ use crate::{
 };
 use gpui::App;
 use serde_json::{Value, json};
-use sheprd_session::{Keeper, Session, Workspace};
+use sheprd_session::{Keeper, Workspace};
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
@@ -167,27 +167,25 @@ impl SheprdWindow {
         let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
         let silenced = self.silenced(endpoint, cx);
         let kept_front = self.kept_in_front();
-        let mut number = 0;
         let mut rows = Vec::new();
-        let sharing = HostSharing::of(&sessions);
-        for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
-            let front = Sessions::front_of(keeper, session, kept_front);
-            for (row, child) in workspace_entries(&session.workspaces) {
-                let workspace = &session.workspaces[row];
-                number += 1;
-                let place = Place {
-                    index: self.selected_endpoint,
-                    endpoint,
-                    group: None,
-                    collapsed: &none,
-                    muted: silenced.contains(&workspace.id),
-                    focused: front == Some(workspace.id.as_str()),
-                    number,
-                    status: workspace.status,
-                    shared: SharedMark::of(&sharing, session_no, row),
-                };
-                rows.push(self.hosted_row(workspace, child, &place, cx));
-            }
+        // Both keepers' workspaces as one list, as the sidebar lays them out.
+        let session = sessions.merged();
+        let sharing = HostSharing::of_sessions([&*session]);
+        for (number, (row, child)) in (1..).zip(workspace_entries(&session.workspaces)) {
+            let workspace = &session.workspaces[row];
+            let front = Sessions::front_of(workspace.keeper, &session, kept_front);
+            let place = Place {
+                index: self.selected_endpoint,
+                endpoint,
+                group: None,
+                collapsed: &none,
+                muted: silenced.contains(&workspace.id),
+                focused: front == Some(workspace.id.as_str()),
+                number,
+                status: workspace.status,
+                shared: SharedMark::of(&sharing, 0, row),
+            };
+            rows.push(self.hosted_row(workspace, child, &place, cx));
         }
         rows
     }
@@ -230,47 +228,46 @@ impl SheprdWindow {
         let silenced = self.silenced(endpoint, cx);
         let selected = index == self.selected_endpoint;
         let kept_front = self.kept_in_front();
-        let mut number = 0;
         let mut rows = Vec::new();
-        let sharing = HostSharing::of(sessions);
-        for (session_no, (keeper, session)) in sessions.keyed().enumerate() {
+        // Both keepers' workspaces as one list, as the sidebar lays them out.
+        let session = sessions.merged();
+        let sharing = HostSharing::of_sessions([&*session]);
+        let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
+            &session.workspaces,
+            collapsed,
+            &self.config.sidebar_style.workspace_groups,
+        );
+        let entries = visible_workspace_entries(
+            &session.workspaces,
+            collapsed,
+            &self.config.sidebar_style.workspace_groups,
+        );
+        for (number, (row, child, group)) in (1..).zip(entries) {
+            let workspace = &session.workspaces[row];
             let front = selected
-                .then(|| Sessions::front_of(keeper, session, kept_front))
+                .then(|| Sessions::front_of(workspace.keeper, &session, kept_front))
                 .flatten();
-            let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
-                &session.workspaces,
+            let place = Place {
+                index,
+                endpoint,
+                group,
                 collapsed,
-                &self.config.sidebar_style.workspace_groups,
-            );
-            for (row, child, group) in visible_workspace_entries(
-                &session.workspaces,
-                collapsed,
-                &self.config.sidebar_style.workspace_groups,
-            ) {
-                let workspace = &session.workspaces[row];
-                number += 1;
-                let place = Place {
-                    index,
-                    endpoint,
-                    group,
-                    collapsed,
-                    muted: silenced.contains(&workspace.id),
-                    focused: front == Some(workspace.id.as_str()),
-                    number,
-                    status: if self.config.usage.inline {
-                        displayed_workspace_status(
-                            &session.workspaces,
-                            workspace,
-                            collapsed,
-                            &folder_statuses,
-                        )
-                    } else {
-                        workspace.status
-                    },
-                    shared: SharedMark::of(&sharing, session_no, row),
-                };
-                rows.push(self.hosted_row(workspace, child, &place, cx));
-            }
+                muted: silenced.contains(&workspace.id),
+                focused: front == Some(workspace.id.as_str()),
+                number,
+                status: if self.config.usage.inline {
+                    displayed_workspace_status(
+                        &session.workspaces,
+                        workspace,
+                        collapsed,
+                        &folder_statuses,
+                    )
+                } else {
+                    workspace.status
+                },
+                shared: SharedMark::of(&sharing, 0, row),
+            };
+            rows.push(self.hosted_row(workspace, child, &place, cx));
         }
         rows
     }
@@ -385,13 +382,10 @@ impl SheprdWindow {
 /// window's own search reads them.
 fn search_rows(endpoint: &Endpoint, sessions: &Sessions, cx: &App) -> Vec<Value> {
     let notes = crate::worktree_notes::Notes::of(cx);
-    sessions
-        .each()
-        .flat_map(|session: &Session| {
-            workspace_entries(&session.workspaces)
-                .into_iter()
-                .map(move |(row, child)| (&session.workspaces[row], child))
-        })
+    let session = sessions.merged();
+    workspace_entries(&session.workspaces)
+        .into_iter()
+        .map(|(row, child)| (&session.workspaces[row], child))
         .map(|(workspace, child)| {
             json!({
                 "agent_status": status_name(workspace.status),
