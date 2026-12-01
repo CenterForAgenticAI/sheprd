@@ -161,7 +161,7 @@ fn ab_ba_deadlock_detected_immediately() {
             now,
         )
         .err()
-        .expect("AB-BA cycle must be rejected");
+        .unwrap_or_else(|| panic!("AB-BA cycle must be rejected"));
     let msg = err.format_message();
     assert!(msg.contains("Deadlock detected"), "{msg}");
     assert!(msg.contains("/repo/b.rs"), "{msg}");
@@ -213,7 +213,7 @@ fn three_way_deadlock_cycle_detected() {
             now,
         )
         .err()
-        .expect("3-way cycle must be rejected");
+        .unwrap_or_else(|| panic!("3-way cycle must be rejected"));
     let msg = err.format_message();
     assert!(msg.contains("A"), "{msg}");
     assert!(msg.contains("B"), "{msg}");

@@ -81,7 +81,7 @@ fn tab_holding_lock_shows_badge_opens_inspector_and_force_unlocks(cx: &mut TestA
 
     let badge_bounds = cx
         .debug_bounds(selector)
-        .expect("locked tab must draw its lock badge");
+        .unwrap_or_else(|| panic!("locked tab must draw its lock badge"));
 
     // Clicking the badge opens the LockInspect popover.
     cx.simulate_click(badge_bounds.center(), Modifiers::default());
@@ -94,7 +94,7 @@ fn tab_holding_lock_shows_badge_opens_inspector_and_force_unlocks(cx: &mut TestA
     // Clicking the one-click Force unlock button breaks the lock and closes the popover.
     let unlock_bounds = cx
         .debug_bounds("lock-inspect-unlock-0")
-        .expect("LockInspect popover must draw a Force unlock button");
+        .unwrap_or_else(|| panic!("LockInspect popover must draw a Force unlock button"));
     cx.simulate_click(unlock_bounds.center(), Modifiers::default());
     redraw(&view, cx);
 
