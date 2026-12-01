@@ -85,8 +85,10 @@ pub enum Error {
 }
 
 /// How herdr-core words a refused `terminal.run` whose holder, the process
-/// that owns the terminals, runs another build than the core.
-const STALE_BUILD: &str = "is not current for core build";
+/// that owns the terminals, runs another build than the core: 0.1.22 says
+/// "holder build … is not current for core build …", 0.1.13 "holder build …
+/// differs from core build …". A core running during an update is the older.
+const STALE_BUILD: [&str; 2] = ["is not current for core build", "differs from core build"];
 
 impl Error {
     /// Whether the core cannot start terminals because its executable was
@@ -97,7 +99,9 @@ impl Error {
         matches!(
             self,
             Self::Refused { method: Method::TerminalRun, kind: Some(kind), message }
-                if kind == crate::wire::UNAVAILABLE && message.contains(STALE_BUILD)
+                if kind == crate::wire::UNAVAILABLE
+                    && message.contains("holder build")
+                    && STALE_BUILD.iter().any(|words| message.contains(words))
         )
     }
 }
