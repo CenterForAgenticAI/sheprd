@@ -188,6 +188,64 @@ fn a_refusal_that_arrives_after_its_stop_still_waits_the_longest_delay() {
     assert_eq!(endpoint.retry_at, arrived + MAX_RETRY_DELAY);
 }
 
+/// A check is answered in a browser, where this app cannot see it land, so the
+/// longest delay is kept for refusals like it, and the person who answered it is
+/// the only thing that can end the wait early. Saying so has to do both halves:
+/// dial now, and retire the answer the next attempt would otherwise read back
+/// out of this one's sentence, which would put the spent address straight back
+/// on screen.
+#[gpui::test]
+fn a_check_the_user_finished_is_forgotten_and_dialled_at_once(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        Fixture(cx.new(|cx| crate::sidebar::layout_tests::fixture_window(window, cx)))
+    });
+    let view = fixture.update(cx, |fixture, _| fixture.0.clone());
+    let (endpoint, server) = connected_endpoint("ssh:remote");
+    view.update(cx, |view, cx| {
+        prepare_mouse(view, endpoint, cx);
+        // No automatic attempt while the test reads the state below.
+        view.endpoints[1].retry_at = Instant::now() + Duration::from_secs(120);
+    });
+    server.stream.shutdown(std::net::Shutdown::Both).unwrap();
+    view.update(cx, |view, cx| {
+        project_until(view, cx, "the drop", |view| {
+            view.endpoints[1].connection.handle.is_none()
+        });
+        // The attempt that follows is held for a check whose sentence names the
+        // address, which is how the transport reports one.
+        let refused = SshFailure::Tailscale(
+            TailscaleCheck::from_address("https://login.tailscale.com/a/o84652-335960037").unwrap(),
+        );
+        let reason = sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Refused(refused.clone()))
+            .to_string();
+        view.endpoints[1]
+            .connection
+            .inbox
+            .lock()
+            .unwrap()
+            .apply(ClientEvent::Disconnected {
+                reason: reason.clone(),
+                ssh: Some(refused),
+            });
+        view.poll_endpoints(cx);
+        // The drop's own reason is why the window shows this host as waiting,
+        // and it names the address too.
+        view.endpoints[1].outage = Some(reason);
+        assert!(view.endpoints[1].tailscale_check().is_some());
+        let dialled = view.endpoints[1].generation;
+
+        view.finish_tailscale(cx);
+        assert!(
+            view.endpoints[1].tailscale_check().is_none(),
+            "the answer the user gave is retired, not read back from the last attempt"
+        );
+        assert!(
+            view.endpoints[1].generation > dialled,
+            "the host is dialled now, not when the longest delay came due"
+        );
+    });
+}
+
 /// The replacement connection's snapshot ends the outage before its first
 /// frame arrives. The old picture must stay dimmed, under the card, until then.
 #[gpui::test]

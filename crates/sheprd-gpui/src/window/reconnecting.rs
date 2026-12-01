@@ -9,13 +9,30 @@
 //! in it, rather than the window around it.
 // i18n: migrated
 use super::SheprdWindow;
-use crate::{i18n::fl, notifications::safe_text};
+use crate::{config::Theme, i18n::fl, notifications::safe_text};
 use gpui::{prelude::*, *};
 
 const MAX_WIDTH: f32 = 420.;
 const MAX_REASON: usize = 240;
 /// How much of the stale picture shows through.
 const DIM_ALPHA: u32 = 0xa0;
+
+/// The one action button the card and the check's prompt carry: one shape and
+/// one debug id each, so a surface offers an action the same way everywhere and
+/// a test can click it by name.
+fn action_button(theme: &Theme, id: &'static str, label: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .px(px(10.))
+        .py(px(4.))
+        .rounded(px(crate::config::corners::CONTROL))
+        .border_1()
+        .border_color(rgb(theme.active))
+        .cursor_pointer()
+        .hover(|s| s.bg(rgb(theme.active)))
+        .child(label)
+}
 
 impl SheprdWindow {
     /// Whether this host is waiting on a Tailscale check, by the one rule every
@@ -49,6 +66,13 @@ impl SheprdWindow {
             endpoint.outage().map(str::to_owned)
         };
         let theme = &self.theme;
+        let retry = action_button(theme, "reconnect-now", fl!("window-reconnect-now")).on_click(
+            cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.reconnect(cx);
+                cx.notify();
+            }),
+        );
         let card = div()
             .id("reconnecting")
             .debug_selector(|| "reconnecting".into())
@@ -81,28 +105,7 @@ impl SheprdWindow {
                     .text_color(rgb(theme.muted))
                     .child(safe_text(&reason, MAX_REASON))
             }))
-            .when(!removing, |card| {
-                card.child(
-                    div().flex().child(
-                        div()
-                            .id("reconnect-now")
-                            .debug_selector(|| "reconnect-now".into())
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(crate::config::corners::CONTROL))
-                            .border_1()
-                            .border_color(rgb(theme.active))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(rgb(theme.active)))
-                            .child(fl!("window-reconnect-now"))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.reconnect(cx);
-                                cx.notify();
-                            })),
-                    ),
-                )
-            });
+            .when(!removing, |card| card.child(div().flex().child(retry)));
         Some(
             div()
                 .absolute()
@@ -127,11 +130,24 @@ impl SheprdWindow {
     /// The sentence comes from the locale files whole and stays whole: the
     /// address has a line of its own below it, and a surface that cut it out of
     /// a translated sentence would be cutting words the reader still needs.
-    pub(super) fn render_tailscale_prompt(&self) -> Option<AnyElement> {
+    ///
+    /// A check is answered in a browser, where this app cannot see it land, so
+    /// the prompt also offers the retry: without it the connection waits for an
+    /// automatic attempt that a user-only refusal holds back for the longest
+    /// delay, and the prompt has nothing that closes it.
+    pub(super) fn render_tailscale_prompt(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let endpoint = &self.endpoints[self.selected_endpoint];
         let address = endpoint.tailscale_check()?.url()?;
         let open = address.to_owned();
         let theme = &self.theme;
+        let open_button = action_button(theme, "tailscale-open", fl!("window-open-browser"))
+            .on_click(move |_, _, cx| crate::tailscale::open_and_copy(&open, cx));
+        let retry = action_button(theme, "tailscale-reconnect", fl!("window-reconnect-now"))
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.finish_tailscale(cx);
+                cx.notify();
+            }));
         Some(
             div()
                 .absolute()
@@ -182,24 +198,7 @@ impl SheprdWindow {
                             crate::tailscale::address_row(theme, address)
                                 .text_color(rgb(theme.ink(theme.palette[3]))),
                         )
-                        .child(
-                            div().flex().child(
-                                div()
-                                    .id("tailscale-open")
-                                    .debug_selector(|| "tailscale-open".into())
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .rounded(px(crate::config::corners::CONTROL))
-                                    .border_1()
-                                    .border_color(rgb(theme.active))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(rgb(theme.active)))
-                                    .child(fl!("window-open-browser"))
-                                    .on_click(move |_, _, cx| {
-                                        crate::tailscale::open_and_copy(&open, cx);
-                                    }),
-                            ),
-                        ),
+                        .child(div().flex().gap(px(8.)).child(open_button).child(retry)),
                 )
                 .into_any_element(),
         )
