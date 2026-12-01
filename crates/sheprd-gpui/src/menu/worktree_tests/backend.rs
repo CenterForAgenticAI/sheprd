@@ -9,21 +9,24 @@ fn worktree_backend_clicks_are_scoped_to_the_dialog(cx: &mut gpui::TestAppContex
     open_dialog(&view, cx, false, Tab::New);
     let selected = |cx: &mut VisualTestContext| cx.update(|_, cx| view.read(cx).worktree_backend());
     assert_eq!(selected(cx), Backend::HERDR);
+    // A build without tmux does not show the choice at all.
+    assert_eq!(
+        cx.debug_bounds("worktree-backend-tmux").is_some(),
+        cfg!(feature = "tmux")
+    );
     for (choice, selector) in [
         (Backend::CORE, "worktree-backend-Herdr 2"),
         (Backend::T3, "worktree-backend-T3 Code"),
         (Backend::TMUX, "worktree-backend-tmux"),
         (Backend::HERDR, "worktree-backend-Herdr 1"),
     ] {
+        if choice == Backend::TMUX && !cfg!(feature = "tmux") {
+            continue;
+        }
         let tile = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(tile.center(), gpui::Modifiers::none());
         draw(cx);
-        let expected = if choice == Backend::TMUX && !cfg!(feature = "tmux") {
-            Backend::T3
-        } else {
-            choice
-        };
-        assert_eq!(selected(cx), expected);
+        assert_eq!(selected(cx), choice);
     }
     let core = cx.debug_bounds("worktree-backend-Herdr 2").unwrap();
     cx.simulate_click(core.center(), gpui::Modifiers::none());
