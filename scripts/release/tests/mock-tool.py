@@ -24,6 +24,13 @@ if tool == "xcrun" and os.environ.get("MOCK_XCRUN_FAILURES"):
     if failed < int(os.environ["MOCK_XCRUN_FAILURES"]):
         counter.write_text(str(failed + 1))
         sys.exit(1)
+# The first MOCK_HDIUTIL_FAILURES hdiutil calls fail, like a busy device.
+if tool == "hdiutil" and os.environ.get("MOCK_HDIUTIL_FAILURES"):
+    counter = Path(os.environ["HOME"]) / "hdiutil-failures"
+    failed = int(counter.read_text()) if counter.exists() else 0
+    if failed < int(os.environ["MOCK_HDIUTIL_FAILURES"]):
+        counter.write_text(str(failed + 1))
+        sys.exit(1)
 if tool == "security":
     if args == ["list-keychains", "-d", "user"]:
         print('    "/mock/login keychain-db"\n    "/mock/system.keychain"')
