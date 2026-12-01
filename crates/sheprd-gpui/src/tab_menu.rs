@@ -392,6 +392,7 @@ impl SheprdWindow {
             if !destination.exists(snapshot) {
                 return Err(match destination {
                     Destination::NewTab { .. } => crate::Error::StaleWorkspace,
+                    Destination::Split { .. } => crate::Error::StalePane,
                     Destination::Tab { .. } | Destination::NewWorkspace => crate::Error::StaleTab,
                 });
             }

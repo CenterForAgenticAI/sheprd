@@ -88,6 +88,30 @@ fn arguments_name_every_target_explicitly() {
             "pane", "move", "w1:p1", "--tab", "w2:t1", "--split", "right", "--focus"
         ]
     );
+    let split = Request::new(
+        "w1:p1".into(),
+        Destination::Split {
+            tab_id: "w1:t1".into(),
+            target_pane_id: "w1:p2".into(),
+            direction: SplitDirection::Down,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        split.args(),
+        [
+            "pane",
+            "move",
+            "w1:p1",
+            "--tab",
+            "w1:t1",
+            "--split",
+            "down",
+            "--target-pane",
+            "w1:p2",
+            "--focus",
+        ]
+    );
     let new_tab = Request::new(
         "w1:p1".into(),
         Destination::NewTab {

@@ -15,12 +15,33 @@ use std::sync::atomic::AtomicBool;
 /// never depends on which pane or workspace the daemon has focused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Destination {
+    /// Place the moved pane beside an existing pane in the same tab.
+    Split {
+        tab_id: String,
+        target_pane_id: String,
+        direction: SplitDirection,
+    },
     /// Split the tab's focused pane, placing the moved pane on its right.
     Tab { tab_id: String },
     /// A new tab at the end of this workspace.
     NewTab { workspace_id: String },
     /// A new workspace holding only the moved pane.
     NewWorkspace,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SplitDirection {
+    Right,
+    Down,
+}
+
+impl SplitDirection {
+    fn cli(self) -> &'static str {
+        match self {
+            Self::Right => "right",
+            Self::Down => "down",
+        }
+    }
 }
 
 /// One destination row offered for a pane, captured from a snapshot.
@@ -106,6 +127,17 @@ impl Destination {
     /// Whether this destination still exists in `snapshot`.
     pub(crate) fn exists(&self, snapshot: &ClientShellSnapshot) -> bool {
         match self {
+            Self::Split {
+                tab_id,
+                target_pane_id,
+                ..
+            } => {
+                snapshot.tabs.iter().any(|tab| tab.tab_id == *tab_id)
+                    && snapshot
+                        .panes
+                        .iter()
+                        .any(|pane| pane.pane_id == *target_pane_id && pane.tab_id == *tab_id)
+            }
             Self::Tab { tab_id } => snapshot.tabs.iter().any(|tab| tab.tab_id == *tab_id),
             Self::NewTab { workspace_id } => snapshot
                 .workspaces
@@ -216,6 +248,14 @@ impl Request {
     pub(crate) fn new(pane_id: String, destination: Destination) -> Result<Self> {
         checked(&pane_id)?;
         match &destination {
+            Destination::Split {
+                tab_id,
+                target_pane_id,
+                ..
+            } => {
+                checked(tab_id)?;
+                checked(target_pane_id)?;
+            }
             Destination::Tab { tab_id: id } | Destination::NewTab { workspace_id: id } => {
                 checked(id)?;
             }
@@ -232,6 +272,18 @@ impl Request {
     fn args(&self) -> Vec<&str> {
         let mut args = vec!["pane", "move", self.pane_id.as_str()];
         match &self.destination {
+            Destination::Split {
+                tab_id,
+                target_pane_id,
+                direction,
+            } => args.extend([
+                "--tab",
+                tab_id.as_str(),
+                "--split",
+                direction.cli(),
+                "--target-pane",
+                target_pane_id.as_str(),
+            ]),
             Destination::Tab { tab_id } => {
                 args.extend(["--tab", tab_id.as_str(), "--split", "right"]);
             }
