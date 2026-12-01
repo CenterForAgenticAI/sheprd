@@ -84,6 +84,24 @@ pub enum Error {
     // keep-sorted end
 }
 
+/// How herdr-core words a refused `terminal.run` whose holder, the process
+/// that owns the terminals, runs another build than the core.
+const STALE_BUILD: &str = "is not current for core build";
+
+impl Error {
+    /// Whether the core cannot start terminals because its executable was
+    /// replaced while it ran, as a rebuild or an in-place update does: the
+    /// holder it starts from that path is another build, which it refuses
+    /// until `herdr-core server restart`. Running programs survive that.
+    pub fn stale_core(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused { method: Method::TerminalRun, kind: Some(kind), message }
+                if kind == crate::wire::UNAVAILABLE && message.contains(STALE_BUILD)
+        )
+    }
+}
+
 /// How the core broke the protocol; the connection ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Violation {

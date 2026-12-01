@@ -2,7 +2,7 @@
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
-    core_terminals::{Purpose, panes::Panes},
+    core_terminals::{Host, Purpose, Start, panes::Panes},
     i18n::fl,
     window::Flash,
 };
@@ -18,7 +18,7 @@ impl SheprdWindow {
             return;
         };
         let outcome = match started.try_recv() {
-            Ok(outcome) => outcome.take(),
+            Ok(outcome) => outcome,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.core_terminals.starting = None;
@@ -28,6 +28,14 @@ impl SheprdWindow {
         let Some((purpose, host, _)) = self.core_terminals.starting.take() else {
             return;
         };
+        // The start restarted this computer's core: the window's link to
+        // the old one is gone, so join the new one now rather than wait to
+        // notice.
+        if outcome.restarted() && host == Host::Local {
+            self.core_terminals.hub.forget();
+            self.core_terminals.hub.connect(Start::Join);
+        }
+        let outcome = outcome.take();
         let info = match outcome {
             // Known at once, so a chat it labels attaches without waiting
             // for the next list.
@@ -36,11 +44,7 @@ impl SheprdWindow {
                 None => info,
             },
             Err(error) => {
-                let reason = error.to_string();
-                self.show_flash(
-                    Flash::warning(fl!("core-terminals-start-failed", reason = reason)),
-                    cx,
-                );
+                self.show_start_failure(&error, cx);
                 return;
             }
         };

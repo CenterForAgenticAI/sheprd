@@ -17,7 +17,7 @@ Open **Settings → Tabs → Terminal backend** to select **Herdr 1**, **Herdr 2
 The muted label at the bottom right of a terminal tab follows its focused pane. A T3 Code chat shows its conversation service there. Right-click a space or worktree to see its backend beneath the branch name. App-kept spaces with terminals from multiple backends show **Mixed**. An empty app-kept space leaves this detail blank.
 
 - **Herdr 1** supplies workspaces, tabs, panes and their rendered cells.
-- **Herdr 2** streams terminal output from herdr-core to Sheprd. Open one directly with **New Herdr 2 Terminal** or `sheprd run new_core_terminal`.
+- **Herdr 2** streams terminal output from herdr-core to Sheprd. Open one directly with **New Herdr 2 Terminal** or `sheprd run new_core_terminal`. If herdr-core was updated or rebuilt while it ran, it cannot start new terminals until it restarts: Sheprd restarts this computer's herdr-core and tries again, and running programs keep running. When it cannot, or for another host, a notice says to run `herdr-core server restart` there.
 - **tmux** runs each Sheprd terminal in a session on its dedicated server. Install tmux on the host where you want the shell, then choose **New tmux Terminal** or run `sheprd run new_tmux_terminal`. `tmux -L sheprd list-sessions` lists those sessions. The desktop stores workspace and split layouts. It can open its first local shell with both Herdr daemons absent.
 
 For example, set this at the top level of `config-gpui.local.toml`:

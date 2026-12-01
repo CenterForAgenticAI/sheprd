@@ -8,11 +8,18 @@ use std::sync::mpsc::{self, SyncSender};
 pub(super) struct Outcome {
     result: Result<TerminalInfo, super::Error>,
     received: Option<SyncSender<()>>,
+    /// The start restarted this computer's core (`super::heal`), so the
+    /// window's link to the old one is stale.
+    restarted: bool,
 }
 
 impl Outcome {
     /// The UI takes responsibility for placement or ending this terminal.
     /// Acknowledging never waits: the one-slot channel is empty until here.
+    pub(super) fn restarted(&self) -> bool {
+        self.restarted
+    }
+
     pub(super) fn take(self) -> Result<TerminalInfo, super::Error> {
         if let Some(received) = self.received {
             let _ = received.send(());
@@ -25,12 +32,14 @@ impl Outcome {
         Self {
             result,
             received: None,
+            restarted: false,
         }
     }
 }
 
 pub(super) fn deliver(
     result: Result<TerminalInfo, super::Error>,
+    restarted: bool,
     sender: SyncSender<Outcome>,
     end: impl FnOnce(&TerminalId),
 ) -> bool {
@@ -40,6 +49,7 @@ pub(super) fn deliver(
         .send(Outcome {
             result,
             received: Some(received),
+            restarted,
         })
         .is_ok()
         && accepted.recv().is_ok();
@@ -57,7 +67,7 @@ impl crate::SheprdWindow {
         }
         let terminals = &mut self.core_terminals;
         // A disconnected host must not block starts on another ready backend.
-        let Some((index, backend)) =
+        let Some((index, mut backend)) =
             terminals
                 .wanted
                 .iter()
@@ -81,12 +91,13 @@ impl crate::SheprdWindow {
             return;
         };
         let (send, receive) = mpsc::sync_channel(1);
+        let on = host.clone();
         let spawned = std::thread::Builder::new()
             .name("herdr-core-spawn".into())
             .spawn(move || {
-                let started = backend.spawn(&spawn);
+                let (started, restarted) = super::heal::spawn(&mut backend, &on, &spawn);
                 let succeeded = started.is_ok();
-                let handed = deliver(started, send, |terminal| {
+                let handed = deliver(started, restarted, send, |terminal| {
                     // The receiver vanished with its host/window. End only
                     // the terminal this worker created, on its captured core;
                     // never retry its ID against a replacement saved host.

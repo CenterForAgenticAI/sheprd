@@ -8,7 +8,7 @@ use super::Error;
 use sheprd_client::ConnectTarget;
 use sheprd_core_client::{Core, CoreBackend, Endpoint, PROGRAM};
 use std::{
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 
@@ -23,6 +23,16 @@ const JOIN_RETRY: Duration = Duration::from_secs(2);
 /// [`JOIN_RETRY`] for another host, where each attempt opens an SSH
 /// connection and a host that is down takes seconds to say so.
 const REMOTE_RETRY: Duration = Duration::from_secs(15);
+
+/// Held while this process restarts its local core (`restart_stale`) and
+/// by each local join, so a window joining meanwhile reaches the new core
+/// instead of finding none in the gap, reading it as missing, and starting
+/// another or asking the user to install Herdr.
+static RESTART: Mutex<()> = Mutex::new(());
+
+fn restart_lock() -> MutexGuard<'static, ()> {
+    RESTART.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Where the window's herdr-core connection stands.
 #[derive(Default)]
@@ -226,6 +236,7 @@ impl Hub {
 
 /// Blocking: joins the session's core, starting one first when allowed.
 fn join(start: Start) -> Result<CoreBackend, Error> {
+    let _restart = restart_lock();
     let endpoint = Endpoint::resolve(sheprd_client::login_env::var)?;
     let first = match Core::connect(&endpoint) {
         Ok(core) => return Ok(CoreBackend::new(core, SCROLLBACK)),
@@ -241,11 +252,28 @@ fn join(start: Start) -> Result<CoreBackend, Error> {
     }
     let binary = crate::bundled::locate(PROGRAM).ok_or(Error::NotBundled)?;
     sheprd_core_client::start(&binary, sheprd_client::login_env::apply, START_TIMEOUT)?;
-    // `server start` returns once the core listens; a slow file system can
+    dial_started(&endpoint)
+}
+
+/// Blocking: restarts this computer's core, which starts no terminals
+/// because its executable was replaced while it ran, from the same
+/// `herdr-core` a start would use, and joins the new one. Programs in its
+/// terminals keep running.
+pub(super) fn restart_stale() -> Result<CoreBackend, Error> {
+    let _restart = restart_lock();
+    let endpoint = Endpoint::resolve(sheprd_client::login_env::var)?;
+    let binary = crate::bundled::locate(PROGRAM).ok_or(Error::NotBundled)?;
+    sheprd_core_client::restart(&binary, sheprd_client::login_env::apply, START_TIMEOUT)?;
+    dial_started(&endpoint)
+}
+
+/// Joins a core `server start` or `server restart` just reported listening.
+fn dial_started(endpoint: &Endpoint) -> Result<CoreBackend, Error> {
+    // The command returns once the core listens; a slow file system can
     // still refuse the first dial.
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        match Core::connect(&endpoint) {
+        match Core::connect(endpoint) {
             Ok(core) => return Ok(CoreBackend::new(core, SCROLLBACK)),
             Err(sheprd_core_client::Error::Connect { .. }) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(50));
