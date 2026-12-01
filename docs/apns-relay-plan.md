@@ -97,7 +97,8 @@ Built (`sheprd-push-relay`, `attest`): the app sends `POST /v1/challenge`, makes
 an App Attest key, attests it with the SHA-256 of the challenge's text as the
 client data hash, and sends `POST /v1/attest` with the key id, attestation, and
 challenge. The relay checks the chain to Apple's App Attest root, the nonce,
-the key and credential ids, the app (`TEAM_ID.so.pen.herdr.remote`), counter
+the key and credential ids, the app (`TEAM_ID.so.pen.herdr.remote`, or any
+app in the relay's list, found from the attestation's RP ID hash), counter
 zero, and that the build's App Attest environment is this relay's: Xcode builds
 attest in development and push through the sandbox relay. It answers with the
 credential, its expiry, and the relay's key and key id. Challenges and device
@@ -134,7 +135,11 @@ other. The relay:
 4. Checks the payload is JSON within `MAX_PAYLOAD` (4,096 bytes).
 5. Applies rate limits per device and per handle id.
 6. Sets the topic and host itself, from its own config and the credential's
-   environment. Callers never supply either.
+   environment. Callers never supply either. A relay may push for several
+   apps (`deploy/push-relay/README.md`, Several apps): the credential names
+   its app, under the relay's MAC, so a push uses that app's topic and key
+   and no other. A credential from before the list names none, and belongs
+   to the first app.
 7. Posts to APNs and maps the reply: success, `gone` (the daemon forgets the
    handle), `limited`, or `unavailable`.
 

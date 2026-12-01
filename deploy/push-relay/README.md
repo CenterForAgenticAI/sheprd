@@ -59,7 +59,7 @@ others can read:
 | File | What |
 | --- | --- |
 | `apns/AuthKey.p8` | The APNs key from the Apple Developer site, for this environment |
-| `apns/config.json` | `team_id`, `key_id`, `topic` (`so.pen.herdr.remote`), and `sandbox` |
+| `apns/config.json` | `team_id`, `key_id`, `topic` (`so.pen.herdr.remote`), and `sandbox`; or a list of apps (below) |
 | `relay-key.pem` | The relay's P-256 key (PKCS#8 PEM); phones seal handles to its public half |
 | `relay-key-previous.pem` | Optional: the key before a rotation, so older handles still open |
 | `credential-secret` | 32 random bytes as hex, keying the device credentials |
@@ -73,6 +73,47 @@ deploy/push-relay/make-secrets.sh sandbox ~/Downloads/AuthKey_XYZ9876543.p8 ABCD
 
 It refuses a directory that exists, and prints the relay's public key, which
 the offline root key signs once attestation is built.
+
+### Several apps
+
+One relay can push for several iOS apps, each with its own topic, team, and
+APNs key, instead of running one relay per app. Replace `apns/config.json`
+with a list, and put each key it names in `apns/`:
+
+```json
+{
+  "apps": [
+    { "team_id": "ABCDE12345", "key_id": "XYZ9876543",
+      "topic": "so.pen.herdr.remote", "key_file": "AuthKey.p8" },
+    { "team_id": "FGHIJ67890", "key_id": "KLM4567890",
+      "topic": "com.example.notes", "key_file": "AuthKey_KLM4567890.p8" }
+  ]
+}
+```
+
+- `key_file` is a file name in `apns/`, `AuthKey.p8` when left out. Two
+  apps of one team may name the same key file with the same `key_id`; one
+  file named with another team or key id is refused.
+- `sandbox` defaults to `false`, and every app must agree with the others
+  and with the droplet: one relay still serves one APNs environment.
+- **Keep the app the relay served alone first.** Credentials phones got
+  before the list name no app, and belong to the first. Newer credentials
+  name their app by a hash of `TEAM_ID.bundle.id`, so reordering the rest
+  later does not move them.
+- A phone's attestation says which app it is (its RP ID hash is the SHA-256
+  of `TEAM_ID.bundle.id`), so the relay issues a credential only to an app
+  in the list, and a handle pushes only with its own app's topic and key.
+  Removing an app refuses its handles; their phones attest again and are
+  refused too.
+- The single-app config keeps working unchanged, as the list's only app.
+- Android (FCM) is unchanged: a relay serves at most one Android app.
+
+`sheprd-push-relay --secrets DIR --check` loads the list as the relay would
+and logs each app it would push for. `install-secrets.sh` copies every
+`apns/*.p8`. A droplet made before this change checks for
+`apns/AuthKey.p8` and a top-level `sandbox` in its `start.sh`, so before
+moving one to a list, rebuild it with `create-droplet.sh` (see Recovery,
+step 3, which keeps the reserved IP).
 
 **Keep that directory offline**, in a password manager or on an encrypted
 disk. `relay-key.pem` and `credential-secret` must survive the droplet: a
@@ -117,8 +158,8 @@ Adding a DigitalOcean Cloud Firewall in front is worth it: inbound TCP 80 and
 time holds its lock, from staging new secrets to the relay answering; a
 second run while one is going refuses to start.
 
-1. It checks the secrets: every file is there, and `apns/config.json` is for
-   the environment this droplet serves. New secrets from
+1. It checks the secrets: every file is there, and `apns/config.json` (one
+   app, or every app in a list) is for the environment this droplet serves. New secrets from
    `install-secrets.sh` arrive on stdin and are unpacked into `secrets.new`.
 2. Like the relay's droplets, it installs cosign by pinned SHA-256, verifies
    `ghcr.io/sheprd-labs/sheprd-push-relay:latest` against

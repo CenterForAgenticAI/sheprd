@@ -48,15 +48,19 @@ write_files:
       }
       # Whether DIR holds every secret, for the APNs environment this relay
       # serves. One relay serves one environment, and clients reach each by
-      # its own name, so a key for the other one here is a mistake.
+      # its own name, so a key for the other one here is a mistake. The
+      # config is one app, or a list of apps that must all agree; the APNs
+      # keys they name are left to the relay's own --check.
       check_secrets() {
-        for file in apns/config.json apns/AuthKey.p8 relay-key.pem credential-secret; do
+        for file in apns/config.json relay-key.pem credential-secret; do
           if [ ! -f "$1/$file" ]; then
             echo "sheprd-push-relay: no $1/$file; copy the secrets with deploy/push-relay/install-secrets.sh" >&2
             return 1
           fi
         done
-        sandbox=$(jq -r '.sandbox // false' "$1/apns/config.json") || return 1
+        sandbox=$(jq -r 'if has("apps")
+          then [.apps[] | .sandbox // false] | unique | if length == 1 then .[0] else "mixed" end
+          else .sandbox // false end' "$1/apns/config.json") || return 1
         case $environment:$sandbox in
           production:false | sandbox:true) ;;
           *)
