@@ -175,6 +175,20 @@ impl SettingsWindow {
                     Preference::StatusBar(Edit::KeepAwake(!keep_awake)),
                     cx,
                 )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "status-keep-awake-on-launch",
+                    fl!("settings-status-keep-awake-on-launch"),
+                )
+                .description(fl!("settings-status-keep-awake-on-launch-description"))
+                .switch(self.preference_toggle(
+                    "status-keep-awake-on-launch-toggle",
+                    items.keep_awake_on_launch,
+                    Preference::StatusBar(Edit::KeepAwakeOnLaunch(!items.keep_awake_on_launch)),
+                    cx,
+                )),
             );
         let button_count = buttons.len();
         for (index, button) in buttons.into_iter().enumerate() {

@@ -34,6 +34,7 @@ fn status_bar_items_parse_and_report_unknown_keys() -> anyhow::Result<()> {
             gpu_detail: Detail::Detailed,
             keep_awake: false,
             keep_awake_scope: Default::default(),
+            keep_awake_on_launch: false,
             theme: Button::Icon,
             shortcuts: Button::Hidden,
             report_issue: Button::Icon,
@@ -63,6 +64,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
         Edit::Usage(Detail::Compact),
         Edit::SystemLoad(Detail::Compact),
         Edit::KeepAwake(false),
+        Edit::KeepAwakeOnLaunch(true),
         Edit::Theme(Button::Icon),
         Edit::Shortcuts(Button::Hidden),
         Edit::ReportIssue(Button::Icon),
@@ -84,6 +86,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
             gpu_detail: Detail::Detailed,
             keep_awake: false,
             keep_awake_scope: Default::default(),
+            keep_awake_on_launch: true,
             theme: Button::Icon,
             shortcuts: Button::Hidden,
             report_issue: Button::Icon,
@@ -93,6 +96,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
         Edit::Usage(Detail::Detailed),
         Edit::Theme(Button::Label),
         Edit::KeepAwake(true),
+        Edit::KeepAwakeOnLaunch(false),
     ] {
         Config::save_preference_path(Preference::StatusBar(edit), &path)?;
     }
@@ -100,6 +104,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
     assert_eq!(config.status_bar.usage, Detail::Detailed);
     assert_eq!(config.status_bar.theme, Button::Label);
     assert!(config.status_bar.keep_awake);
+    assert!(!config.status_bar.keep_awake_on_launch);
     Ok(())
 }
 
