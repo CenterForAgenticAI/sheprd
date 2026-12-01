@@ -93,11 +93,15 @@ fn advice(error: &Error) -> Option<String> {
     }
 }
 
+/// The command that restarts a core, as the error messages name it.
+const RESTART: &str = "herdr-core server restart";
+
 fn stale_notice(advice: String, now: Instant) -> Notice {
     use sheprd_client::protocol::{SemanticNotification, SemanticNotificationKind};
     let title = fl!("core-terminals-stale-title");
     // The command is the shell's, the same in every language.
-    let body = format!("{advice}\n{} server restart", sheprd_core_client::PROGRAM);
+    // Windows finds `herdr-core.exe` from this name too.
+    let body = format!("{advice}\n{RESTART}");
     let notification = SemanticNotification {
         kind: SemanticNotificationKind::NeedsAttention,
         title: title.clone(),
