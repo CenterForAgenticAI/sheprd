@@ -82,6 +82,13 @@ pub(crate) fn format_lock_tooltip(summary: &TabLockSummary) -> SharedString {
 }
 
 impl SheprdWindow {
+    fn selected_herdr_daemon(&self) -> Option<String> {
+        self.endpoints
+            .get(self.selected_endpoint)
+            .and_then(|endpoint| endpoint.connection.target.socket_path().ok())
+            .and_then(|path| path.to_str().map(str::to_owned))
+    }
+
     /// Whether a Herdr 1 tab holds or is waiting on any active file lock.
     pub(super) fn herdr_tab_has_locks(
         &self,
@@ -92,10 +99,11 @@ impl SheprdWindow {
         let Some(table) = cx.try_global::<LockTable>() else {
             return false;
         };
+        let daemon = self.selected_herdr_daemon();
         let panes = herdr_tab_panes(snapshot, tab_id);
         let pane_refs: Vec<&str> = panes.iter().map(String::as_str).collect();
         !table
-            .tab_summary(&pane_refs, &[], Instant::now())
+            .tab_summary(daemon.as_deref(), &pane_refs, &[], Instant::now())
             .is_empty()
     }
 
@@ -108,9 +116,10 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<LockBadge> {
         let table = cx.try_global::<LockTable>()?;
+        let daemon = self.selected_herdr_daemon();
         let panes = herdr_tab_panes(snapshot, tab_id);
         let pane_refs: Vec<&str> = panes.iter().map(String::as_str).collect();
-        let summary = table.tab_summary(&pane_refs, &[], Instant::now());
+        let summary = table.tab_summary(daemon.as_deref(), &pane_refs, &[], Instant::now());
         if summary.is_empty() {
             return None;
         }
@@ -118,6 +127,7 @@ impl SheprdWindow {
         let tooltip = format_lock_tooltip(&summary);
         let target = LockInspectTarget {
             tab_label: tab_label.to_owned(),
+            daemon,
             panes,
             terminals: Vec::new(),
         };
@@ -138,7 +148,7 @@ impl SheprdWindow {
         let terminals = core_tab_terminals(self, tab);
         let term_refs: Vec<&str> = terminals.iter().map(String::as_str).collect();
         !table
-            .tab_summary(&[], &term_refs, Instant::now())
+            .tab_summary(None, &[], &term_refs, Instant::now())
             .is_empty()
     }
 
@@ -152,7 +162,7 @@ impl SheprdWindow {
         let table = cx.try_global::<LockTable>()?;
         let terminals = core_tab_terminals(self, tab);
         let term_refs: Vec<&str> = terminals.iter().map(String::as_str).collect();
-        let summary = table.tab_summary(&[], &term_refs, Instant::now());
+        let summary = table.tab_summary(None, &[], &term_refs, Instant::now());
         if summary.is_empty() {
             return None;
         }
@@ -160,6 +170,7 @@ impl SheprdWindow {
         let tooltip = format_lock_tooltip(&summary);
         let target = LockInspectTarget {
             tab_label: tab_label.to_owned(),
+            daemon: None,
             panes: Vec::new(),
             terminals,
         };

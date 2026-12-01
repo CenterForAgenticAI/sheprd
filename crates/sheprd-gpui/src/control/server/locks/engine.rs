@@ -879,21 +879,29 @@ impl LockTable {
         (locks, waiters)
     }
 
-    /// Locks overlapping `paths` on `endpoint` (for force-unlock preview/confirmation).
+    /// Locks overlapping `paths` on `endpoint` (for force-unlock preview/confirmation),
+    /// paired with whether `caller_owner` (compared by full `OwnerKey`, including
+    /// `daemon`) owns every matching lock.
     pub(crate) fn matching_for_unlock(
         &mut self,
         endpoint: &str,
+        caller_owner: Option<&OwnerKey>,
         paths: &[NormalizedPath],
         now: Instant,
-    ) -> Vec<LockEntry> {
+    ) -> (Vec<LockEntry>, bool) {
         self.prune_expired(now);
-        self.locks
-            .iter()
-            .filter(|lock| {
-                lock.endpoint == endpoint && paths.iter().any(|p| lock.path.conflicts_with(p))
-            })
-            .map(|lock| lock.to_entry(now))
-            .collect()
+        let mut entries = Vec::new();
+        let mut caller_owns_all = caller_owner.is_some();
+        for lock in &self.locks {
+            if lock.endpoint == endpoint && paths.iter().any(|p| lock.path.conflicts_with(p)) {
+                if caller_owner != Some(&lock.owner) {
+                    caller_owns_all = false;
+                }
+                entries.push(lock.to_entry(now));
+            }
+        }
+        let owns_all = !entries.is_empty() && caller_owns_all;
+        (entries, owns_all)
     }
 
     /// Breaks all locks (any owner) on `endpoint` overlapping `paths`.

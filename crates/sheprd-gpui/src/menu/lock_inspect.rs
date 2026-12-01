@@ -15,6 +15,7 @@ use std::time::Instant;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct LockInspectTarget {
     pub(crate) tab_label: String,
+    pub(crate) daemon: Option<String>,
     pub(crate) panes: Vec<String>,
     pub(crate) terminals: Vec<String>,
 }
@@ -102,7 +103,12 @@ impl SheprdWindow {
         let term_refs: Vec<&str> = target.terminals.iter().map(String::as_str).collect();
         let empty = cx.try_global::<LockTable>().is_none_or(|table| {
             table
-                .tab_summary(&pane_refs, &term_refs, Instant::now())
+                .tab_summary(
+                    target.daemon.as_deref(),
+                    &pane_refs,
+                    &term_refs,
+                    Instant::now(),
+                )
                 .is_empty()
         });
         if empty {
@@ -124,8 +130,8 @@ impl SheprdWindow {
             .try_global::<LockTable>()
             .map(|table| {
                 (
-                    table.tab_summary(&pane_refs, &term_refs, now),
-                    table.locks_blocking_tab(&pane_refs, &term_refs, now),
+                    table.tab_summary(target.daemon.as_deref(), &pane_refs, &term_refs, now),
+                    table.locks_blocking_tab(target.daemon.as_deref(), &pane_refs, &term_refs, now),
                 )
             })
             .unwrap_or_default();

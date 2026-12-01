@@ -508,7 +508,7 @@ fn local_sessions_with_different_daemons_share_lock_scope(cx: &mut gpui::TestApp
         table.try_claim(
             ClaimRequest {
                 endpoint: ep_a,
-                owner: owner_a,
+                owner: owner_a.clone(),
                 owner_meta: meta("Session A", "working"),
                 paths: vec![path("/repo/shared.rs")],
                 provenance: LockProvenance::Hook,
@@ -522,7 +522,7 @@ fn local_sessions_with_different_daemons_share_lock_scope(cx: &mut gpui::TestApp
     ));
 
     // Second local Herdr session and local herdr-core terminal must both conflict.
-    for (ep, owner_key) in [(ep_b, owner_b), (ep_core, owner_core)] {
+    for (ep, owner_key) in [(ep_b.clone(), owner_b.clone()), (ep_core, owner_core)] {
         assert!(matches!(
             table.try_claim(
                 ClaimRequest {
@@ -540,6 +540,21 @@ fn local_sessions_with_different_daemons_share_lock_scope(cx: &mut gpui::TestApp
             ClaimOutcome::Conflict { .. }
         ));
     }
+
+    // Unlock ownership checks must compare the full OwnerKey including daemon,
+    // so Session B's matching `w_1:p1` still requires confirmation.
+    let shared = [path("/repo/shared.rs")];
+    let (matches_a, owns_a) = table.matching_for_unlock("local", Some(&owner_a), &shared, now);
+    assert_eq!(matches_a.len(), 1);
+    assert!(owns_a, "owning session must be recognized as full owner");
+
+    let (matches_b, owns_b) = table.matching_for_unlock("local", Some(&owner_b), &shared, now);
+    assert_eq!(matches_b.len(), 1);
+    assert!(
+        !owns_b,
+        "other local daemon with same pane_id must not bypass unlock confirmation"
+    );
+    let _ = ep_b;
 }
 
 #[test]

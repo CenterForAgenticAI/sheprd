@@ -696,21 +696,18 @@ fn serve_unlock(
                 Err(message) => return Some(Response::error(ErrorCode::InvalidRequest, message)),
             };
             let now = Instant::now();
-            let matching = cx
-                .default_global::<LockTable>()
-                .matching_for_unlock(&endpoint, &paths, now);
+            let (matching, caller_owns_all) = cx.default_global::<LockTable>().matching_for_unlock(
+                &endpoint,
+                owner.as_ref(),
+                &paths,
+                now,
+            );
             if matching.is_empty() {
                 return Some(Response::error(
                     ErrorCode::NotFound,
                     "No active lock matches those paths",
                 ));
             }
-            let caller_owns_all = owner.as_ref().is_some_and(|caller_owner| {
-                matching.iter().all(|entry| {
-                    entry.owner.pane_id == caller_owner.pane
-                        && entry.owner.terminal_id == caller_owner.terminal
-                })
-            });
             if caller_owns_all {
                 let removed = cx
                     .default_global::<LockTable>()

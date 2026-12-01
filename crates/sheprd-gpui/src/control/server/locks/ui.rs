@@ -22,11 +22,19 @@ impl TabLockSummary {
     }
 }
 
-fn owner_matches_tab(owner: &OwnerKey, panes: &[&str], terminals: &[&str]) -> bool {
-    owner
-        .pane
-        .as_deref()
-        .is_some_and(|pane| panes.contains(&pane))
+fn owner_matches_tab(
+    owner: &OwnerKey,
+    daemon: Option<&str>,
+    panes: &[&str],
+    terminals: &[&str],
+) -> bool {
+    let daemon_matches =
+        daemon.is_none() || owner.daemon.is_none() || owner.daemon.as_deref() == daemon;
+    (daemon_matches
+        && owner
+            .pane
+            .as_deref()
+            .is_some_and(|pane| panes.contains(&pane)))
         || owner
             .terminal
             .as_deref()
@@ -38,6 +46,7 @@ impl LockTable {
     /// Safe to call during GPUI `render`.
     pub(crate) fn tab_summary(
         &self,
+        daemon: Option<&str>,
         panes: &[&str],
         terminals: &[&str],
         now: Instant,
@@ -49,7 +58,7 @@ impl LockTable {
             .locks
             .iter()
             .filter(|lock| {
-                lock.expires_at > now && owner_matches_tab(&lock.owner, panes, terminals)
+                lock.expires_at > now && owner_matches_tab(&lock.owner, daemon, panes, terminals)
             })
             .map(|lock| lock.to_entry(now))
             .collect();
@@ -57,7 +66,8 @@ impl LockTable {
             .waiters
             .iter()
             .filter(|w| {
-                w.alive.load(Ordering::Acquire) && owner_matches_tab(&w.owner, panes, terminals)
+                w.alive.load(Ordering::Acquire)
+                    && owner_matches_tab(&w.owner, daemon, panes, terminals)
             })
             .map(|w| LockWaiterInfo {
                 endpoint: w.endpoint.clone(),
@@ -77,6 +87,7 @@ impl LockTable {
     /// Active locks held by *other* owners that block any active waiter in this tab.
     pub(crate) fn locks_blocking_tab(
         &self,
+        daemon: Option<&str>,
         panes: &[&str],
         terminals: &[&str],
         now: Instant,
@@ -88,7 +99,8 @@ impl LockTable {
             .waiters
             .iter()
             .filter(|w| {
-                w.alive.load(Ordering::Acquire) && owner_matches_tab(&w.owner, panes, terminals)
+                w.alive.load(Ordering::Acquire)
+                    && owner_matches_tab(&w.owner, daemon, panes, terminals)
             })
             .collect();
         if tab_waiters.is_empty() {
@@ -98,7 +110,7 @@ impl LockTable {
             .iter()
             .filter(|lock| {
                 lock.expires_at > now
-                    && !owner_matches_tab(&lock.owner, panes, terminals)
+                    && !owner_matches_tab(&lock.owner, daemon, panes, terminals)
                     && tab_waiters.iter().any(|w| {
                         w.endpoint == lock.endpoint
                             && w.paths.iter().any(|wp| wp.conflicts_with(&lock.path))

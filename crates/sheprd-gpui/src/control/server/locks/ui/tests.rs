@@ -73,23 +73,34 @@ fn tab_summary_reports_held_and_waiting_for_herdr_and_core_tabs() {
         .unwrap();
     assert!(table.take_ui_changed());
 
-    let p1 = table.tab_summary(&["w_1:p1"], &[], now);
+    let p1 = table.tab_summary(Some("/tmp/herdr.sock"), &["w_1:p1"], &[], now);
     assert_eq!(p1.held.len(), 1);
     assert!(!p1.is_waiting());
 
-    let t7 = table.tab_summary(&[], &["t7"], now);
+    // Another local daemon with the same pane ID must not inherit p1's locks.
+    assert!(
+        table
+            .tab_summary(Some("/tmp/other.sock"), &["w_1:p1"], &[], now)
+            .is_empty()
+    );
+
+    let t7 = table.tab_summary(None, &[], &["t7"], now);
     assert!(t7.held.is_empty());
     assert!(t7.is_waiting());
     assert_eq!(t7.waiting[0].blocked_by.len(), 1);
 
     let expected_path = path("/repo/src/a.rs");
-    let blockers = table.locks_blocking_tab(&[], &["t7"], now);
+    let blockers = table.locks_blocking_tab(None, &[], &["t7"], now);
     assert_eq!(blockers.len(), 1);
     assert_eq!(blockers[0].path, expected_path.as_str());
 
     // Direct UI force-unlock clears the blocker and bumps the UI revision.
     assert!(table.force_unlock_entry("local", expected_path.as_str(), now));
     assert!(table.take_ui_changed());
-    assert!(table.tab_summary(&["w_1:p1"], &[], now).is_empty());
-    assert!(table.locks_blocking_tab(&[], &["t7"], now).is_empty());
+    assert!(
+        table
+            .tab_summary(Some("/tmp/herdr.sock"), &["w_1:p1"], &[], now)
+            .is_empty()
+    );
+    assert!(table.locks_blocking_tab(None, &[], &["t7"], now).is_empty());
 }
