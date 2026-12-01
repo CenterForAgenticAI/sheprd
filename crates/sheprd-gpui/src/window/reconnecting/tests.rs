@@ -11,7 +11,7 @@
 // glob-imported macro of the same name would take a plain `#[test]` over.
 use super::SheprdWindow;
 use crate::{LiveState, sidebar::layout_tests, state::ConnectionStatus};
-use gpui::{TestAppContext, VisualTestContext, px, size};
+use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::{
     SshFailure, TailscaleCheck,
     protocol::{FrameData, PaneSurfaceFrame},
@@ -152,6 +152,47 @@ fn the_prompt_offers_the_address_and_the_retry_that_ends_it(cx: &mut TestAppCont
             "{selector} sits in the prompt: {bounds:?} is not in {card:?}"
         );
     }
+}
+
+/// Drawing the retry is not wiring it: a button with no listener would still
+/// sit in the prompt while the check kept the host waiting for the longest
+/// delay. Pressing it must retire the answered address and dial now, which is
+/// what closes the prompt a person can see.
+#[gpui::test]
+fn the_prompts_retry_dials_at_once_and_closes_the_prompt(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(layout_tests::fixture_window);
+    view.update(cx, |view, _| {
+        pending(
+            view,
+            Some(SshFailure::Tailscale(
+                TailscaleCheck::from_address(URL).unwrap(),
+            )),
+            None,
+        );
+    });
+    cx.run_until_parked();
+    cx.simulate_resize(size(px(900.), px(700.)));
+    draw(cx);
+    let dialled = view.update(cx, |view, _| view.endpoints[0].generation);
+    let retry = cx
+        .debug_bounds("tailscale-reconnect")
+        .expect("the retry draws in the prompt");
+    cx.simulate_click(retry.center(), Modifiers::default());
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        assert!(
+            view.endpoints[0].tailscale_check().is_none(),
+            "the address the user says they answered is retired, not offered again"
+        );
+        assert!(
+            view.endpoints[0].generation > dialled,
+            "the host is dialled on the click, not when the longest delay comes due"
+        );
+        assert!(
+            view.render_tailscale_prompt(cx).is_none(),
+            "the prompt closes with the click that ends its wait"
+        );
+    });
 }
 
 /// The prompt dims the box the tabs fill and centres in it, not the window:
