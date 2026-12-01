@@ -9,7 +9,7 @@ use std::{
 
 /// A canonicalized, lexically normalized absolute path paired with its
 /// comparison components (case-folded on macOS and Windows).
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct NormalizedPath {
     display: String,
     components: Vec<String>,

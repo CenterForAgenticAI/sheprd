@@ -25,11 +25,41 @@ use std::{
     time::SystemTime,
 };
 
-/// Maximum stdin payload read from a PreToolUse hook.
-const MAX_HOOK_STDIN: u64 = 256 * 1024;
+/// Maximum stdin payload read from a PreToolUse hook (4 MiB). Larger payloads
+/// are explicitly blocked rather than truncated so large edits never silently
+/// bypass file-lock coordination.
+pub(crate) const MAX_HOOK_STDIN: u64 = 4 * 1024 * 1024;
 /// Exit code used by Claude Code / Codex PreToolUse hooks to block a tool call
 /// and deliver the stderr message back to the agent.
 const HOOK_BLOCK_EXIT: u8 = 2;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum HookInputError {
+    Oversized(u64),
+    InvalidJson,
+}
+
+/// Reads and parses a PreToolUse JSON payload from `reader`, returning
+/// `Err(HookInputError::Oversized)` if the payload exceeds `max_bytes`.
+pub(crate) fn parse_hook_stdin(
+    reader: impl std::io::Read,
+    max_bytes: u64,
+) -> Result<Option<Value>, HookInputError> {
+    let mut bytes = Vec::new();
+    let _ = reader
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes);
+    if bytes.len() as u64 > max_bytes {
+        return Err(HookInputError::Oversized(max_bytes));
+    }
+    let raw = String::from_utf8(bytes).map_err(|_| HookInputError::InvalidJson)?;
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    serde_json::from_str(&raw)
+        .map(Some)
+        .map_err(|_| HookInputError::InvalidJson)
+}
 
 /// Extracted lock target from a tool invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,16 +154,15 @@ fn run_pre_tool_use(wait_override: Option<u64>, context: &Context) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    let mut raw = String::new();
-    let _ = std::io::stdin()
-        .take(MAX_HOOK_STDIN)
-        .read_to_string(&mut raw);
-    if raw.trim().is_empty() {
-        return ExitCode::SUCCESS;
-    }
-    let payload: Value = match serde_json::from_str(&raw) {
-        Ok(value) => value,
-        Err(_) => return ExitCode::SUCCESS,
+    let payload: Value = match parse_hook_stdin(std::io::stdin(), MAX_HOOK_STDIN) {
+        Ok(Some(value)) => value,
+        Ok(None) | Err(HookInputError::InvalidJson) => return ExitCode::SUCCESS,
+        Err(HookInputError::Oversized(limit)) => {
+            eprintln!(
+                "Blocked: PreToolUse hook payload exceeded the {limit}-byte limit; refusing to bypass Sheprd file locks. Claim the target path manually with `sheprd lock claim <path>` or split the edit."
+            );
+            return ExitCode::from(HOOK_BLOCK_EXIT);
+        }
     };
 
     let cwd = payload
@@ -143,7 +172,13 @@ fn run_pre_tool_use(wait_override: Option<u64>, context: &Context) -> ExitCode {
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
 
-    let targets = extract_hook_targets(&payload, &cwd);
+    let targets = match extract_hook_targets(&payload, &cwd) {
+        Ok(targets) => targets,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(HOOK_BLOCK_EXIT);
+        }
+    };
     if targets.is_empty() {
         return ExitCode::SUCCESS;
     }
@@ -237,7 +272,9 @@ pub(crate) fn find_stale_files(before: &[(PathBuf, FileFingerprint)]) -> Vec<Pat
 }
 
 /// Parses Claude Code / Codex / OpenCode PreToolUse JSON payloads into lock targets.
-pub(crate) fn extract_hook_targets(payload: &Value, cwd: &Path) -> Vec<HookTarget> {
+/// Returns `Err(message)` when a mutating tool target cannot be resolved safely
+/// and must be blocked rather than silently bypassing locks.
+pub(crate) fn extract_hook_targets(payload: &Value, cwd: &Path) -> Result<Vec<HookTarget>, String> {
     let tool = payload
         .get("tool_name")
         .or_else(|| payload.get("tool"))
@@ -319,7 +356,7 @@ pub(crate) fn extract_hook_targets(payload: &Value, cwd: &Path) -> Vec<HookTarge
                 .or_else(|| input.get("cmd"))
                 .and_then(Value::as_str)
             {
-                for root in classify_bash_git_write(cmd, cwd) {
+                for root in classify_bash_git_write(cmd, cwd)? {
                     if !targets.iter().any(|t| t.path == root) {
                         targets.push(HookTarget {
                             path: root,
@@ -331,7 +368,7 @@ pub(crate) fn extract_hook_targets(payload: &Value, cwd: &Path) -> Vec<HookTarge
         }
         _ => {}
     }
-    targets
+    Ok(targets)
 }
 
 fn resolve_path(raw: &str, cwd: &Path) -> PathBuf {

@@ -589,7 +589,7 @@ pub(crate) fn run_owned(
     let session_thread = thread::Builder::new()
         .name("acp-session".to_owned())
         .spawn(move || {
-            let mut last_activity: Option<crate::session::Activity> = None;
+            let mut had_working_turn = false;
             let mut session = Session::new(config, first.outbox, move |update| match update {
                 Update::Harness(agent) => {
                     if let Some(keeper) = &mut session_keeper {
@@ -614,13 +614,14 @@ pub(crate) fn run_owned(
                     crate::resume::with(session_resumer.as_ref(), |resumer| resumer.opened(&id));
                 }
                 Update::Activity(activity) => {
-                    if last_activity == Some(crate::session::Activity::Working)
-                        && activity == crate::session::Activity::Idle
-                        && let Some(release) = &lock_release
-                    {
-                        release.release_turn();
+                    if activity == crate::session::Activity::Working {
+                        had_working_turn = true;
+                    } else if had_working_turn && activity == crate::session::Activity::Idle {
+                        had_working_turn = false;
+                        if let Some(release) = &lock_release {
+                            release.release_turn();
+                        }
                     }
-                    last_activity = Some(activity);
                     if let Some(report) = &report {
                         report.report(activity);
                     }

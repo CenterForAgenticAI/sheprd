@@ -201,7 +201,7 @@ pub(crate) struct LockTable {
     pub(super) waiters: Vec<WaitEntry>,
     next_waiter_id: u64,
     next_sequence: u64,
-    recent_sequences: BTreeMap<(String, OwnerKey), (u64, Instant)>,
+    recent_sequences: BTreeMap<(String, OwnerKey, Vec<NormalizedPath>), (u64, Instant)>,
     last_statuses: BTreeMap<OwnerKey, String>,
     events: VecDeque<LockEvent>,
     pub(super) revision: u64,
@@ -462,7 +462,7 @@ impl LockTable {
         let paths = collapse_paths(req.paths);
         let effective_seq = req.waiter_sequence.or_else(|| {
             self.recent_sequences
-                .get(&(req.endpoint.clone(), req.owner.clone()))
+                .get(&(req.endpoint.clone(), req.owner.clone(), paths.clone()))
                 .filter(|(_, exp)| *exp > now)
                 .map(|(seq, _)| *seq)
         });
@@ -507,24 +507,24 @@ impl LockTable {
                     && (lock.provenance == LockProvenance::Manual
                         || req.provenance == LockProvenance::Hook)
             }) {
-                parent.expires_at = expires_at;
+                parent.expires_at = parent.expires_at.max(expires_at);
                 parent.owner_meta = req.owner_meta.clone();
-                if req.reason.is_some() {
+                if parent.provenance == req.provenance && req.reason.is_some() {
                     parent.reason = req.reason.clone();
                 }
                 continue;
             }
 
-            // If caller expands from child file(s) to a parent directory, absorb
-            // child locks without downgrading a Manual lock to Hook.
-            let mut upgraded_provenance = req.provenance;
+            // Same-owner broader claims only subsume child locks of equal or weaker
+            // provenance: a Manual claim may absorb redundant Hook child locks, but
+            // a temporary Hook claim keeps existing Manual child locks separate so
+            // turn-end release drops only the Hook scope.
             self.locks.retain(|lock| {
                 let is_subsumed = lock.endpoint == req.endpoint
                     && lock.owner == req.owner
-                    && path.is_prefix_of(&lock.path);
-                if is_subsumed && lock.provenance == LockProvenance::Manual {
-                    upgraded_provenance = LockProvenance::Manual;
-                }
+                    && path.is_prefix_of(&lock.path)
+                    && (req.provenance == LockProvenance::Manual
+                        || lock.provenance == LockProvenance::Hook);
                 !is_subsumed
             });
 
@@ -533,16 +533,19 @@ impl LockTable {
                 path: path.clone(),
                 owner: req.owner.clone(),
                 owner_meta: req.owner_meta.clone(),
-                provenance: upgraded_provenance,
+                provenance: req.provenance,
                 reason: req.reason.clone(),
                 expires_at,
             });
         }
 
         self.recent_sequences
-            .remove(&(req.endpoint.clone(), req.owner.clone()));
-        self.waiters
-            .retain(|w| !(w.endpoint == req.endpoint && w.owner == req.owner));
+            .remove(&(req.endpoint.clone(), req.owner.clone(), paths.clone()));
+        if let Some(seq) = req.waiter_sequence {
+            self.waiters.retain(|w| {
+                !(w.endpoint == req.endpoint && w.owner == req.owner && w.sequence == seq)
+            });
+        }
         self.refresh_waiter_edges(now);
 
         let owner_name = req.owner.to_info(&req.owner_meta).display_name();
@@ -583,7 +586,7 @@ impl LockTable {
 
         let sequence = self
             .recent_sequences
-            .get(&(endpoint.to_owned(), owner.clone()))
+            .get(&(endpoint.to_owned(), owner.clone(), paths.clone()))
             .filter(|(_, exp)| *exp > now)
             .map(|(seq, _)| *seq)
             .unwrap_or_else(|| {
@@ -593,7 +596,7 @@ impl LockTable {
 
         let (_, blocked_by, _) = self.blockers_for(endpoint, &owner, &paths, Some(sequence), now);
 
-        if let Some(cycle_owners) = self.find_cycle(&owner, &blocked_by) {
+        if let Some(cycle_hops) = self.find_cycle(&owner, &blocked_by) {
             let requester_info = owner.to_info(&owner_meta);
             let requester_holds: Vec<String> = self
                 .locks
@@ -604,8 +607,12 @@ impl LockTable {
             let requester_wants: Vec<String> =
                 paths.iter().map(|p| p.as_str().to_owned()).collect();
             let mut cycle = vec![(requester_info.clone(), requester_wants.clone())];
-            for hop in cycle_owners {
-                if let Some(waiter) = self.waiters.iter().find(|w| w.owner == hop) {
+            for (hop, waiter_id) in cycle_hops {
+                if let Some(waiter) = self
+                    .waiters
+                    .iter()
+                    .find(|w| w.id == waiter_id && w.owner == hop)
+                {
                     cycle.push((
                         waiter.owner.to_info(&waiter.owner_meta),
                         waiter.paths.iter().map(|p| p.as_str().to_owned()).collect(),
@@ -630,21 +637,19 @@ impl LockTable {
         self.next_waiter_id += 1;
         let id = self.next_waiter_id;
         let alive = Arc::new(AtomicBool::new(true));
-        self.waiters
-            .retain(|w| !(w.endpoint == endpoint && w.owner == owner));
         self.waiters.push(WaitEntry {
             id,
             sequence,
             endpoint: endpoint.to_owned(),
             owner: owner.clone(),
             owner_meta,
-            paths,
+            paths: paths.clone(),
             blocked_by,
             since: now,
             alive: Arc::clone(&alive),
         });
         self.recent_sequences.insert(
-            (endpoint.to_owned(), owner),
+            (endpoint.to_owned(), owner, paths),
             (sequence, now + WAIT_SEQUENCE_GRACE),
         );
         self.bump_revision();
@@ -658,24 +663,29 @@ impl LockTable {
         &mut self,
         endpoint: &str,
         owner: &OwnerKey,
+        paths: &[NormalizedPath],
         seq: u64,
         now: Instant,
     ) {
         self.recent_sequences.insert(
-            (endpoint.to_owned(), owner.clone()),
+            (
+                endpoint.to_owned(),
+                owner.clone(),
+                collapse_paths(paths.to_vec()),
+            ),
             (seq, now + WAIT_SEQUENCE_GRACE),
         );
     }
 
-    /// BFS from `initial_blockers` across active waiters' `blocked_by` edges.
-    /// Returns the shortest chain `[h1, h2, ...]` where `h_last` waits on `target`.
+    /// BFS from `initial_blockers` across all active waiters' `blocked_by` edges.
+    /// Returns the shortest chain `[(h1, waiter_id1), ...]` where the last hop waits on `target`.
     fn find_cycle(
         &self,
         target: &OwnerKey,
         initial_blockers: &[OwnerKey],
-    ) -> Option<Vec<OwnerKey>> {
+    ) -> Option<Vec<(OwnerKey, u64)>> {
         let mut queue: VecDeque<OwnerKey> = VecDeque::new();
-        let mut parent: BTreeMap<OwnerKey, Option<OwnerKey>> = BTreeMap::new();
+        let mut parent: BTreeMap<OwnerKey, Option<(OwnerKey, u64)>> = BTreeMap::new();
 
         for blocker in initial_blockers {
             if blocker == target {
@@ -688,27 +698,26 @@ impl LockTable {
         }
 
         while let Some(current) = queue.pop_front() {
-            let Some(entry) = self
+            for entry in self
                 .waiters
                 .iter()
-                .find(|w| w.alive.load(Ordering::Acquire) && w.owner == current)
-            else {
-                continue;
-            };
-            for next in &entry.blocked_by {
-                if next == target {
-                    let mut path = vec![current.clone()];
-                    let mut cursor = &current;
-                    while let Some(Some(prev)) = parent.get(cursor) {
-                        path.push(prev.clone());
-                        cursor = prev;
+                .filter(|w| w.alive.load(Ordering::Acquire) && w.owner == current)
+            {
+                for next in &entry.blocked_by {
+                    if next == target {
+                        let mut path = vec![(current.clone(), entry.id)];
+                        let mut cursor = &current;
+                        while let Some(Some((prev, prev_waiter_id))) = parent.get(cursor) {
+                            path.push((prev.clone(), *prev_waiter_id));
+                            cursor = prev;
+                        }
+                        path.reverse();
+                        return Some(path);
                     }
-                    path.reverse();
-                    return Some(path);
-                }
-                if !parent.contains_key(next) {
-                    parent.insert(next.clone(), Some(current.clone()));
-                    queue.push_back(next.clone());
+                    if !parent.contains_key(next) {
+                        parent.insert(next.clone(), Some((current.clone(), entry.id)));
+                        queue.push_back(next.clone());
+                    }
                 }
             }
         }
@@ -757,7 +766,7 @@ impl LockTable {
             let matches_owner =
                 endpoint.is_none_or(|ep| lock.endpoint == ep) && lock.owner == *owner;
             let matches_provenance = !hook_only || lock.provenance == LockProvenance::Hook;
-            let matches_path = all || paths.iter().any(|req| lock.path.conflicts_with(req));
+            let matches_path = all || paths.iter().any(|req| req.is_prefix_of(&lock.path));
             if matches_owner && matches_provenance && matches_path {
                 removed.push(lock.path.as_str().to_owned());
                 false

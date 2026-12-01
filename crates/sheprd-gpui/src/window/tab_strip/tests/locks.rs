@@ -104,3 +104,108 @@ fn tab_holding_lock_shows_badge_opens_inspector_and_force_unlocks(cx: &mut TestA
         "badge must disappear after force unlock"
     );
 }
+
+#[gpui::test]
+fn inactive_compact_tab_draws_lock_badge_and_matches_measured_width(cx: &mut TestAppContext) {
+    let (view, cx) = layouts::strip(cx, TabLayoutMode::Compact);
+    cx.update(|_, cx| cx.set_global(LockTable::default()));
+
+    // Attach a pane to the inactive `plain` tab so we can lock a background tab.
+    let (inactive_tab_id, inactive_pane_id) = view.update(cx, |v, _| {
+        let mut snapshot = (**v.live.snapshot.as_ref().unwrap()).clone();
+        let tab = snapshot
+            .tabs
+            .iter()
+            .find(|t| t.tab_id == "plain")
+            .unwrap()
+            .clone();
+        assert!(!tab.focused, "plain tab must be inactive");
+        let mut pane = snapshot.panes[0].clone();
+        pane.pane_id = "w1:p_plain".into();
+        pane.tab_id = tab.tab_id.clone();
+        snapshot.panes.push(pane);
+        v.live.snapshot = Some(Arc::new(snapshot));
+        (tab.tab_id, "w1:p_plain".to_owned())
+    });
+
+    cx.update(|_, cx| {
+        let outcome = cx.default_global::<LockTable>().try_claim(
+            ClaimRequest {
+                endpoint: "local".into(),
+                owner: OwnerKey {
+                    daemon: None,
+                    pane: Some(inactive_pane_id.clone()),
+                    terminal: None,
+                },
+                owner_meta: OwnerMeta {
+                    label: Some("Background Agent".into()),
+                    agent_status: Some("working".into()),
+                    blocked: false,
+                },
+                paths: vec![NormalizedPath::from_resolved(Path::new("/repo/src/bg.rs"))],
+                provenance: LockProvenance::Manual,
+                reason: Some("background edit".into()),
+                ttl: Duration::from_secs(300),
+                waiter_sequence: None,
+            },
+            Instant::now(),
+        );
+        assert!(matches!(outcome, ClaimOutcome::Granted(_)));
+    });
+    view.update(cx, |_, cx| cx.notify());
+    redraw(&view, cx);
+
+    let badge_selector: &'static str =
+        Box::leak(format!("tab-lock-{inactive_tab_id}").into_boxed_str());
+    let tab_selector: &'static str = Box::leak(format!("tab-{inactive_tab_id}").into_boxed_str());
+
+    let badge = cx
+        .debug_bounds(badge_selector)
+        .unwrap_or_else(|| panic!("inactive compact tab must draw its lock badge"));
+    let tab_bounds = cx
+        .debug_bounds(tab_selector)
+        .unwrap_or_else(|| panic!("inactive compact tab must exist"));
+    assert!(
+        badge.left() >= tab_bounds.left() && badge.right() <= tab_bounds.right(),
+        "badge {badge:?} must fit inside inactive compact tab {tab_bounds:?}"
+    );
+
+    let measured_width = cx.update(|window, cx| {
+        let view = view.read(cx);
+        let indicators = Indicators::new(
+            None,
+            crate::config::StatusIcons::default(),
+            false,
+            false,
+            &view.theme,
+        );
+        let snapshot = view.live.snapshot.as_ref().unwrap();
+        let tab = snapshot
+            .tabs
+            .iter()
+            .find(|t| t.tab_id == inactive_tab_id)
+            .unwrap();
+        let shape = TabShape {
+            lead: herdr_mark(snapshot, tab).lead(),
+            zoomed: tab.zoomed,
+            muted: false,
+            locked: true,
+            selected: false,
+        };
+        let label = SharedString::from(tab.label.clone());
+        view.tab_width(&label, shape, indicators, window)
+    });
+    assert!(
+        (tab_bounds.size.width - px(measured_width)).abs() <= px(0.5),
+        "inactive locked compact tab drew {:?}, measured {measured_width}",
+        tab_bounds.size.width
+    );
+
+    // Clicking the inactive tab's lock badge opens the inspector and allows force-unlock.
+    cx.simulate_click(badge.center(), Modifiers::default());
+    redraw(&view, cx);
+    assert_eq!(
+        view.read_with(cx, |v, _| v.menu.page),
+        Some(crate::menu::Page::LockInspect)
+    );
+}

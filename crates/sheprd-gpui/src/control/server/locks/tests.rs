@@ -468,3 +468,217 @@ fn ttl_expiry_and_pane_close_prune_locks_and_report_blocked_holders() {
             .is_empty()
     );
 }
+
+#[gpui::test]
+fn local_sessions_with_different_daemons_share_lock_scope(cx: &mut gpui::TestAppContext) {
+    let caller_a = crate::control::protocol::Caller {
+        pane_id: Some("w_1:p1".into()),
+        daemon_socket: Some("/tmp/herdr-session-a.sock".into()),
+        ..Default::default()
+    };
+    let caller_b = crate::control::protocol::Caller {
+        pane_id: Some("w_1:p1".into()),
+        daemon_socket: Some("/tmp/herdr-session-b.sock".into()),
+        ..Default::default()
+    };
+    let caller_core = crate::control::protocol::Caller {
+        terminal_id: Some("t7".into()),
+        ..Default::default()
+    };
+
+    let (ep_a, ep_b, ep_core) = cx.update(|cx| {
+        (
+            super::endpoint_for(&caller_a, cx),
+            super::endpoint_for(&caller_b, cx),
+            super::endpoint_for(&caller_core, cx),
+        )
+    });
+    assert_eq!(ep_a, "local");
+    assert_eq!(ep_b, "local");
+    assert_eq!(ep_core, "local");
+
+    let mut table = LockTable::default();
+    let now = Instant::now();
+    let owner_a = OwnerKey::from_caller(&caller_a).unwrap();
+    let owner_b = OwnerKey::from_caller(&caller_b).unwrap();
+    let owner_core = OwnerKey::from_caller(&caller_core).unwrap();
+    assert_ne!(owner_a, owner_b);
+
+    assert!(matches!(
+        table.try_claim(
+            ClaimRequest {
+                endpoint: ep_a,
+                owner: owner_a,
+                owner_meta: meta("Session A", "working"),
+                paths: vec![path("/repo/shared.rs")],
+                provenance: LockProvenance::Hook,
+                reason: None,
+                ttl: Duration::from_secs(60),
+                waiter_sequence: None,
+            },
+            now,
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // Second local Herdr session and local herdr-core terminal must both conflict.
+    for (ep, owner_key) in [(ep_b, owner_b), (ep_core, owner_core)] {
+        assert!(matches!(
+            table.try_claim(
+                ClaimRequest {
+                    endpoint: ep,
+                    owner: owner_key,
+                    owner_meta: meta("Other", "working"),
+                    paths: vec![path("/repo/shared.rs")],
+                    provenance: LockProvenance::Hook,
+                    reason: None,
+                    ttl: Duration::from_secs(60),
+                    waiter_sequence: None,
+                },
+                now,
+            ),
+            ClaimOutcome::Conflict { .. }
+        ));
+    }
+}
+
+#[test]
+fn parallel_claims_and_waits_preserve_wfg_edges_and_detect_deadlocks() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    for (p, f) in [
+        ("A", "/repo/a.rs"),
+        ("B", "/repo/b.rs"),
+        ("C", "/repo/d.rs"),
+    ] {
+        assert!(matches!(
+            table.try_claim(claim_req(p, &[f], LockProvenance::Hook, None), now),
+            ClaimOutcome::Granted(_)
+        ));
+    }
+
+    // A waits on B's b.rs.
+    let (_wait_a_on_b, _) = table
+        .register_waiter(
+            "local",
+            owner("A"),
+            meta("A", "working"),
+            vec![path("/repo/b.rs")],
+            now,
+        )
+        .unwrap();
+
+    // A makes a parallel claim for free file c.rs -> succeeds WITHOUT erasing A's wait on B.
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/c.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // A also starts a second parallel wait on C's d.rs -> BOTH waits stay active.
+    let (_wait_a_on_c, _) = table
+        .register_waiter(
+            "local",
+            owner("A"),
+            meta("A", "working"),
+            vec![path("/repo/d.rs")],
+            now,
+        )
+        .unwrap();
+
+    // B waiting on a.rs closes B -> A -> B via A's first wait.
+    let err_b = table
+        .register_waiter(
+            "local",
+            owner("B"),
+            meta("B", "working"),
+            vec![path("/repo/a.rs")],
+            now,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("B -> A -> B cycle must still be detected"));
+    let msg_b = err_b.format_message();
+    assert!(msg_b.contains(path("/repo/b.rs").as_str()), "{msg_b}");
+
+    // C waiting on c.rs closes C -> A -> C via A's second wait.
+    let err_c = table
+        .register_waiter(
+            "local",
+            owner("C"),
+            meta("C", "working"),
+            vec![path("/repo/c.rs")],
+            now,
+        )
+        .err()
+        .unwrap_or_else(|| panic!("C -> A -> C cycle must still be detected"));
+    let msg_c = err_c.format_message();
+    assert!(msg_c.contains(path("/repo/d.rs").as_str()), "{msg_c}");
+}
+
+#[test]
+fn broad_hook_claim_keeps_manual_child_lock_separate() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    // User manually locks src/a.rs.
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/src/a.rs"], LockProvenance::Manual, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // Hook claims broad checkout root /repo (e.g. git commit).
+    assert!(matches!(
+        table.try_claim(claim_req("A", &["/repo"], LockProvenance::Hook, None), now),
+        ClaimOutcome::Granted(_)
+    ));
+
+    let (locks, _) = table.list("local", None, true, now);
+    assert_eq!(locks.len(), 2);
+    assert!(locks.iter().any(|l| {
+        l.path == path("/repo/src/a.rs").as_str() && l.provenance == LockProvenance::Manual
+    }));
+    assert!(
+        locks
+            .iter()
+            .any(|l| l.path == path("/repo").as_str() && l.provenance == LockProvenance::Hook)
+    );
+
+    // Releasing src/a.rs drops only the manual child lock, not the broad hook lock.
+    let removed = table
+        .release(
+            Some("local"),
+            &owner("A"),
+            &[path("/repo/src/a.rs")],
+            false,
+            false,
+            now,
+        )
+        .unwrap();
+    assert_eq!(removed, vec![path("/repo/src/a.rs").as_str().to_owned()]);
+    let (locks, _) = table.list("local", None, true, now);
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].path, path("/repo").as_str());
+    assert_eq!(locks[0].provenance, LockProvenance::Hook);
+
+    // Re-add manual child lock and verify turn-end hook release keeps it while dropping /repo.
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/src/a.rs"], LockProvenance::Manual, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+    table
+        .release(Some("local"), &owner("A"), &[], true, true, now)
+        .unwrap();
+    let (locks, _) = table.list("local", None, true, now);
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].path, path("/repo/src/a.rs").as_str());
+    assert_eq!(locks[0].provenance, LockProvenance::Manual);
+}

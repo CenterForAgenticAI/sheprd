@@ -38,13 +38,47 @@ pub(crate) struct PendingUnlock {
     pub locks: Vec<LockEntry>,
 }
 
-/// Resolves the logical endpoint identifier for a lock request.
-fn endpoint_for(caller: &Caller) -> String {
-    if let Some(daemon) = caller.daemon_socket.as_deref() {
-        format!("daemon:{daemon}")
-    } else {
-        "local".to_owned()
+/// Resolves the shared host identity for a lock request.
+///
+/// Local Herdr sessions (regardless of `daemon_socket`) and local `herdr-core`
+/// terminals share the same local filesystem, so they all resolve to `"local"`.
+/// Remote endpoints keep their distinct host scope while daemon socket identity
+/// stays on `OwnerKey::daemon` to distinguish owners across sessions.
+pub(super) fn endpoint_for(caller: &Caller, cx: &App) -> String {
+    if let Some(term_id) = caller.terminal_id.as_deref()
+        && let Some(store) = cx.try_global::<crate::browser::Store>()
+    {
+        for tab in store.tabs() {
+            if let Some(crate::browser::Location::CoreTerminal { panes, .. }) = &tab.location
+                && panes.terminals().iter().any(|t| t.as_str() == term_id)
+            {
+                return crate::core_terminals::Host::of(&tab.scope)
+                    .endpoint()
+                    .to_owned();
+            }
+        }
     }
+    if let Some(daemon) = caller.daemon_socket.as_deref() {
+        for handle in main_windows(cx) {
+            let found = handle.read_with(cx, |view, _| {
+                view.endpoints.iter().find_map(|endpoint| {
+                    let path = endpoint.connection.target.socket_path().ok()?;
+                    if path.to_str() != Some(daemon) {
+                        return None;
+                    }
+                    if endpoint.connection.target.is_remote() {
+                        Some(endpoint.id.clone())
+                    } else {
+                        Some(crate::endpoint::LOCAL.to_owned())
+                    }
+                })
+            });
+            if let Ok(Some(host)) = found {
+                return host;
+            }
+        }
+    }
+    crate::endpoint::LOCAL.to_owned()
 }
 
 /// Snapshot of live owners and connected daemons/cores across all open windows.
@@ -292,7 +326,7 @@ pub(super) fn serve(
         incoming.respond(Response::error(ErrorCode::InvalidRequest, message));
         return;
     }
-    let endpoint = endpoint_for(&caller);
+    let endpoint = endpoint_for(&caller, cx);
     match op {
         LockOp::Claim {
             paths,
@@ -481,7 +515,7 @@ fn serve_claim(
                                 any_holder_blocked,
                             );
                             if now >= claim_deadline {
-                                table.touch_waiter_grace(&endpoint, &owner, *sequence, now);
+                                table.touch_waiter_grace(&endpoint, &owner, paths, *sequence, now);
                                 Some(Response::error(ErrorCode::Busy, last_conflict.clone()))
                             } else {
                                 None
