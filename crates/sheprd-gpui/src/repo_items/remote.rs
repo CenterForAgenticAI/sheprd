@@ -43,7 +43,8 @@ pub(super) fn run(
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
 ) -> crate::Result<()> {
-    let mut command = sheprd_client::ssh::script_command(host, script)?;
+    let (mut command, _channel) =
+        sheprd_client::shared_script_command(host, script, sheprd_client::SshLane::Quick)?;
     let (ok, _) = crate::pull_request::run(&mut command, deadline, cancelled)?;
     if !ok {
         return Err(sheprd_vcs::Error::from(crate::git::Error::Failed {

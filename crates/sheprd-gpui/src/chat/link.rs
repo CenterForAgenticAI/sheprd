@@ -316,15 +316,20 @@ fn run(
     }
     if let Dial::Mux(host, endpoint) = dial {
         let asked = Instant::now();
-        let stream = mux::open(&host, &endpoint);
+        let opened = mux::open(&host, &endpoint);
         tracing::debug!(
-            multiplexed = stream.is_some(),
+            multiplexed = matches!(opened, mux::Opened::Stream(_)),
+            wait_for_shared = matches!(opened, mux::Opened::WaitForShared),
             open_ms = super::millis_since(asked),
             "Chat asked for a stream on the host's multiplexer"
         );
-        let Some(stream) = stream else {
-            let script = super::remote_program_script(&format!("connect {endpoint}"));
-            return run(Dial::Ssh(host, script), since, queued, events, socket);
+        let stream = match opened {
+            mux::Opened::Stream(stream) => stream,
+            mux::Opened::WaitForShared => return Error::NoSharedLogin,
+            mux::Opened::Direct => {
+                let script = super::remote_program_script(&format!("connect {endpoint}"));
+                return run(Dial::Ssh(host, script), since, queued, events, socket);
+            }
         };
         let parts: Parts = (
             Box::new(stream.clone()),

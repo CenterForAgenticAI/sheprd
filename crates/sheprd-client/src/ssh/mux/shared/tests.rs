@@ -494,3 +494,84 @@ fn reconnects_and_new_host_keys_advance_the_generation() {
     // Another target's is its own.
     assert_eq!(super::super::generation("generation-other-host"), 0);
 }
+
+#[test]
+fn relay_lanes_share_one_master() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("relay-shared", READY);
+    let quick = registry
+        .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+        .unwrap();
+    let bulk = registry
+        .open(relay, Lane::Bulk, Instant::now() + WAIT, || false)
+        .unwrap();
+    let stream = registry
+        .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+        .unwrap();
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(quick.socket, bulk.socket);
+    assert_eq!(quick.socket, stream.socket);
+}
+
+#[test]
+fn relay_commands_wait_for_a_freed_channel_on_the_single_master() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("relay-wait", READY);
+    let mut held: Vec<Channel> = (0..Lane::Quick.channels())
+        .map(|_| {
+            registry
+                .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+                .unwrap()
+        })
+        .collect();
+    let socket = held[0].socket.clone();
+    let waiter = thread::spawn({
+        let registry = registry.clone();
+        move || {
+            registry
+                .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+                .unwrap()
+        }
+    });
+    thread::sleep(Duration::from_millis(80));
+    // Free one channel: the waiting stream command reuses the same master.
+    held.pop();
+    let reused = waiter.join().unwrap();
+    assert_eq!(reused.socket, socket);
+    assert_eq!(fixture.starts(), 1);
+}
+
+#[test]
+fn bridge_connected_clears_master_start_backoff() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("bridge-connected", "exit 255");
+    assert!(
+        registry
+            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+            .is_none()
+    );
+    assert_eq!(fixture.starts(), 1);
+    // Still in backoff without a bridge connect.
+    assert!(
+        registry
+            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+            .is_none()
+    );
+    assert_eq!(fixture.starts(), 1);
+    // Once a bridge connects, the backoff clears and the next open retries.
+    registry.bridge_connected(relay);
+    assert!(
+        registry
+            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+            .is_none()
+    );
+    assert_eq!(fixture.starts(), 2);
+}
+
+#[test]
+fn relay_master_backoff_stays_short() {
+    assert_eq!(relay_backoff(1), RELAY_BACKOFF);
+    assert_eq!(relay_backoff(2), RELAY_BACKOFF * 2);
+    assert_eq!(relay_backoff(10), MAX_RELAY_BACKOFF);
+    assert!(MAX_RELAY_BACKOFF < MAX_BACKOFF);
+}

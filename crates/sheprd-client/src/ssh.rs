@@ -607,13 +607,15 @@ fn shared_command(
     lane: mux::Lane,
 ) -> Result<(Command, Option<SshChannel>)> {
     validate_target(target)?;
-    let (command, channel) = mux::command(
-        target,
-        remote_command,
-        lane,
-        Instant::now() + SHARED_WAIT,
-        || false,
-    );
+    let wait = if crate::relay_host::is_relay_target(target) {
+        mux::RELAY_SHARED_WAIT
+    } else {
+        SHARED_WAIT
+    };
+    let (command, channel) =
+        mux::command(target, remote_command, lane, Instant::now() + wait, || {
+            false
+        });
     Ok((command, channel.map(SshChannel)))
 }
 
@@ -638,7 +640,10 @@ pub(crate) fn connect(
     session_socket(Path::new(""), session)?;
     mux::bridge_connecting(target, session);
     match start_bridge(command(target, &bridge_command(session)), stop, handshake)? {
-        Ok(bridge) => Ok(bridge),
+        Ok(bridge) => {
+            mux::bridge_connected(target);
+            Ok(bridge)
+        }
         Err(closed) if powershell::rejected_posix(closed.code) => {
             tracing::info!(code = ?closed.code, "host cannot run /bin/sh; trying PowerShell");
             connect_powershell(target, session, stop, closed.failure)

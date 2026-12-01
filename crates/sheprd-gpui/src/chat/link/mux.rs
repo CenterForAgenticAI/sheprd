@@ -33,6 +33,9 @@ const FALLBACK: Duration = Duration::from_secs(10 * 60);
 /// After a multiplexer failed to connect or greet in time, as when the host
 /// is briefly unreachable, how long its chats dial one channel each.
 const RETRY: Duration = Duration::from_secs(30);
+/// After a relay host had no shared SSH channel for its multiplexer, how long
+/// concurrent chats wait before asking the shared master again.
+const NO_SHARED_RETRY: Duration = Duration::from_secs(2);
 /// A multiplexer that carries no chat for this long stops, freeing its
 /// channel; the next chat starts another.
 const IDLE: Duration = Duration::from_secs(60);
@@ -45,9 +48,21 @@ const SSH_FAILED: i32 = 255;
 
 static HOSTS: LazyLock<Registry> = LazyLock::new(Registry::default);
 
+/// What opening a stream on a host's multiplexer yielded.
+#[derive(Debug)]
+pub(super) enum Opened {
+    /// Connected over the host's multiplexer.
+    Stream(Stream),
+    /// Multiplexing is unavailable or full; dial the chat on a channel of its own.
+    Direct,
+    /// A relay host's shared SSH master has no channel right now; wait rather
+    /// than opening a direct relay dial or falling back to per-chat channels.
+    WaitForShared,
+}
+
 /// A stream to `endpoint`'s chat over `host`'s multiplexer, started if it
-/// has none. `None` means dial the chat on a channel of its own.
-pub(super) fn open(host: &str, endpoint: &EndpointId) -> Option<Stream> {
+/// has none.
+pub(super) fn open(host: &str, endpoint: &EndpointId) -> Opened {
     let generation = sheprd_client::shared_generation(host);
     HOSTS.open(host, endpoint, generation, || start(host))
 }
@@ -75,8 +90,16 @@ enum Slot {
     /// Started under the host's connection `generation`
     /// ([`sheprd_client::shared_generation`]).
     Up { mux: Mux, generation: u64 },
-    /// Chats dial on their own until then.
-    Direct(Instant),
+    /// Chats dial on their own until then. `generation` is `Some` for a
+    /// transient failure so a reconnect tries the multiplexer again at once,
+    /// and `None` when the host's program refused multiplexing.
+    Direct {
+        until: Instant,
+        generation: Option<u64>,
+    },
+    /// A relay host had no shared SSH channel; wait briefly before asking
+    /// again without falling back to direct logins.
+    Wait { until: Instant, generation: u64 },
 }
 
 /// Why a multiplexer did not start.
@@ -86,6 +109,8 @@ enum Failed {
     Refused,
     /// The connection or the greeting failed: try again soon.
     Unreachable,
+    /// A relay host had no shared SSH channel; do not dial directly.
+    NoSharedLogin,
 }
 
 impl Registry {
@@ -108,15 +133,15 @@ impl Registry {
         endpoint: &EndpointId,
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
-    ) -> Option<Stream> {
-        let (stream, up) = self.open_on(host, endpoint, generation, start);
+    ) -> Opened {
+        let (opened, up) = self.open_on(host, endpoint, generation, start);
         let mut multiplexed = (self.multiplexed.lock()).unwrap_or_else(PoisonError::into_inner);
         if up {
             multiplexed.insert(host.to_owned());
         } else {
             multiplexed.remove(host);
         }
-        stream
+        opened
     }
 
     /// [`Self::open`], and whether the host's multiplexer is up after it: a
@@ -127,7 +152,7 @@ impl Registry {
         endpoint: &EndpointId,
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
-    ) -> (Option<Stream>, bool) {
+    ) -> (Opened, bool) {
         let slot = self
             .hosts
             .lock()
@@ -140,31 +165,52 @@ impl Registry {
         // once.
         for _ in 0..2 {
             match &*slot {
-                Slot::Direct(until) if Instant::now() < *until => return (None, false),
+                Slot::Direct {
+                    until,
+                    generation: started,
+                } if Instant::now() < *until
+                    && started.is_none_or(|started| started == generation) =>
+                {
+                    return (Opened::Direct, false);
+                }
+                Slot::Wait {
+                    until,
+                    generation: started,
+                } if Instant::now() < *until && *started == generation => {
+                    return (Opened::WaitForShared, false);
+                }
                 Slot::Up {
                     mux,
                     generation: started,
                 } if *started == generation => match mux.open(endpoint) {
-                    Ok(stream) => return (Some(stream), true),
+                    Ok(stream) => return (Opened::Stream(stream), true),
                     Err(mux::Error::Ended) => {}
                     // Full: this chat dials on its own.
-                    Err(_) => return (None, true),
+                    Err(_) => return (Opened::Direct, true),
                 },
-                Slot::Up { .. } | Slot::Direct(_) | Slot::None => {}
+                Slot::Up { .. } | Slot::Direct { .. } | Slot::Wait { .. } | Slot::None => {}
             }
             *slot = match start() {
                 Ok(mux) => Slot::Up { mux, generation },
+                Err(Failed::NoSharedLogin) => Slot::Wait {
+                    until: Instant::now() + NO_SHARED_RETRY,
+                    generation,
+                },
                 Err(failed) => {
-                    let wait = match failed {
-                        Failed::Refused => FALLBACK,
-                        Failed::Unreachable => RETRY,
+                    let (wait, started) = match failed {
+                        Failed::Refused => (FALLBACK, None),
+                        Failed::Unreachable => (RETRY, Some(generation)),
+                        Failed::NoSharedLogin => unreachable!(),
                     };
                     tracing::info!(host, ?failed, "Chats on this host dial one channel each");
-                    Slot::Direct(Instant::now() + wait)
+                    Slot::Direct {
+                        until: Instant::now() + wait,
+                        generation: started,
+                    }
                 }
             };
         }
-        (None, false)
+        (Opened::Direct, false)
     }
 }
 
@@ -176,6 +222,19 @@ fn start(host: &str) -> Result<Mux, Failed> {
     let (command, channel) =
         sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Stream)
             .map_err(|_| Failed::Unreachable)?;
+    if channel.is_none()
+        && super::waits_for_shared(
+            host,
+            sheprd_client::rides_own_master(host, sheprd_client::SshLane::Stream),
+        )
+    {
+        tracing::info!(
+            host,
+            wait_ms = super::super::millis_since(asked),
+            "Chat multiplexer waiting for a shared SSH connection"
+        );
+        return Err(Failed::NoSharedLogin);
+    }
     let started = spawn(command, channel);
     tracing::info!(
         host,
@@ -193,9 +252,10 @@ fn spawn(mut command: Command, keep: impl Send + 'static) -> Result<Mux, Failed>
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| Failed::Unreachable)?;
+    let tail = child.stderr.take().and_then(super::stderr::Tail::watch);
     let streams = child.stdout.take().zip(child.stdin.take());
     let mux = Mux::client();
     let exited = reaper(mux.clone(), child, keep);
@@ -229,6 +289,9 @@ fn spawn(mut command: Command, keep: impl Send + 'static) -> Result<Mux, Failed>
             let code = exited
                 .and_then(|exited| exited.recv_timeout(EXIT_WAIT * 2).ok())
                 .flatten();
+            if let Some(said) = tail.and_then(super::stderr::Tail::said) {
+                tracing::info!(?error, ?code, said, "Chat multiplexer transport said");
+            }
             Err(classify(&error, code))
         }
     }

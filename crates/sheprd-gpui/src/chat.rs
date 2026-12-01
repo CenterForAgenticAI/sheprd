@@ -102,6 +102,11 @@ const MAX_CHATS: usize = 256;
 /// few sessions, those are refused. With the multiplexer up, all of them
 /// share one channel, and the host takes [`sheprd_chat_protocol::mux::MAX_STREAMS`].
 const MAX_SSH_CHATS: usize = 16;
+/// Direct chats attached at once on a relay SSH host. All lanes share one
+/// 8-channel master there so the host stays within the relay's per-key
+/// session cap; capping direct chats leaves channels free for short scripts
+/// and the chat multiplexer itself.
+const MAX_RELAY_DIRECT_CHATS: usize = 6;
 /// Chat panes attached at once on a cloud machine or WSL distribution, each
 /// of which runs a process of its own through the machine's connector.
 const MAX_REMOTE_CHATS: usize = 16;
@@ -298,6 +303,9 @@ impl Route {
     /// and the multiplexer, while `multiplexed`, takes one of them too.
     pub(crate) fn max_direct_chats(&self, multiplexed: bool) -> usize {
         match self {
+            Self::Ssh(host) if sheprd_client::relay_host::is_relay_target(host) => {
+                MAX_RELAY_DIRECT_CHATS - usize::from(multiplexed)
+            }
             Self::Ssh(_) => MAX_SSH_CHATS - usize::from(multiplexed),
             Self::Remote(_) => MAX_REMOTE_CHATS,
             Self::Local => MAX_CHATS,

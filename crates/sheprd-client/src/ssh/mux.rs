@@ -68,6 +68,10 @@ impl Lane {
 /// `relay_host::CONNECT_TIMEOUT` for a relay machine).
 #[cfg(unix)]
 const READY_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long [`crate::ssh::shared_script_command`] waits for a relay host's
+/// shared master before giving up: matches [`READY_TIMEOUT`] so callers do
+/// not fall back while a relay handshake is still in progress.
+pub(crate) const RELAY_SHARED_WAIT: Duration = Duration::from_secs(20);
 /// After a master fails to start, the host's commands connect directly for
 /// this long before another master is tried. Each further failure in a row
 /// doubles it up to `MAX_BACKOFF`, so a host that always refuses one (say,
@@ -77,6 +81,14 @@ const READY_TIMEOUT: Duration = Duration::from_secs(20);
 const BACKOFF: Duration = Duration::from_secs(60);
 #[cfg(unix)]
 const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
+/// Shorter master-start backoff for relay hosts: they always authenticate with
+/// Sheprd's own key (never an interactive password), and chats on a relay host
+/// cannot fall back to direct logins, so a multi-minute penalty would leave
+/// agent chats unattached after a brief relay blip.
+#[cfg(unix)]
+const RELAY_BACKOFF: Duration = Duration::from_secs(10);
+#[cfg(unix)]
+const MAX_RELAY_BACKOFF: Duration = Duration::from_secs(60);
 /// A master with no channels open for this long is stopped.
 #[cfg(unix)]
 const IDLE: Duration = Duration::from_secs(300);
@@ -163,13 +175,26 @@ fn generations() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
     GENERATIONS.get_or_init(Default::default)
 }
 
+/// A bridge to `target` connected, proving SSH works now. Clears any start
+/// backoff on its lanes so commands and chats do not wait out an earlier
+/// outage once the host is reachable again.
+pub(crate) fn bridge_connected(target: &str) {
+    #[cfg(unix)]
+    shared::registry().bridge_connected(target);
+    #[cfg(not(unix))]
+    let _ = target;
+}
+
 /// Whether `target`'s host key is checked has changed, so its masters, opened
 /// under the old choice, take no new channels; the next command starts a
 /// master that follows the new one.
 pub(crate) fn host_keys_changed(target: &str) {
     next_generation(target);
     #[cfg(unix)]
-    shared::registry().retire(target);
+    {
+        shared::registry().retire(target);
+        shared::registry().bridge_connected(target);
+    }
     #[cfg(not(unix))]
     let _ = target;
 }
