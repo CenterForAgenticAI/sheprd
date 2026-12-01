@@ -136,6 +136,7 @@ pub(super) fn ssh_key() -> String {
 }
 
 /// Pairs `here` with `other` over loopback and returns the saved host id.
+#[cfg(unix)]
 pub(super) async fn pair_into(other: &Other, here: &Path) -> String {
     let keys = Keys::load_or_create(here).unwrap();
     let opened = exchange_with(other);

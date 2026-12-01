@@ -1,5 +1,10 @@
 use crate::{Error, Result, catalog::validate_target};
-use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};
+use std::{
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 
 const LINE_LIMIT: usize = 4096;
 
@@ -30,7 +35,13 @@ pub fn upload_files(
     upload_files_with(paths, cancelled, progress, |script| {
         // Free the previous sequential file's channel before claiming the next.
         active = None;
-        let (command, channel) = crate::ssh::shared_command(target, script, crate::SshLane::Bulk)?;
+        let (command, channel) = crate::ssh::shared_command_until(
+            target,
+            script,
+            crate::SshLane::Bulk,
+            Instant::now() + Duration::from_secs(20),
+            || cancelled.load(Ordering::Acquire),
+        )?;
         active = channel;
         Ok(command)
     })

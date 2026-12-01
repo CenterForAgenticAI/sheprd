@@ -566,6 +566,24 @@ pub fn shared_script_command(
     shared_command(target, &format!("/bin/sh -c {}", quote(script)), lane)
 }
 
+/// [`shared_script_command`], bounding the wait for a shared channel by
+/// `deadline` and stopping promptly if `cancelled` returns true.
+pub fn shared_script_command_until(
+    target: &str,
+    script: &str,
+    lane: mux::Lane,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
+) -> Result<(Command, Option<SshChannel>)> {
+    shared_command_until(
+        target,
+        &format!("/bin/sh -c {}", quote(script)),
+        lane,
+        deadline,
+        cancelled,
+    )
+}
+
 /// A noninteractive `ssh` child that runs `script` on the Windows host
 /// `target`, whose login shell is `cmd.exe` or PowerShell, under
 /// `powershell.exe`, encoded so neither shell reinterprets it. PowerShell
@@ -606,17 +624,31 @@ pub(crate) fn shared_command(
     remote_command: &str,
     lane: mux::Lane,
 ) -> Result<(Command, Option<SshChannel>)> {
+    let wait = shared_wait(target);
+    shared_command_until(target, remote_command, lane, Instant::now() + wait, || {
+        false
+    })
+}
+
+pub(crate) fn shared_command_until(
+    target: &str,
+    remote_command: &str,
+    lane: mux::Lane,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
+) -> Result<(Command, Option<SshChannel>)> {
     validate_target(target)?;
-    let wait = if crate::relay_host::is_relay_target(target) {
+    let capped = deadline.min(Instant::now() + shared_wait(target));
+    let (command, channel) = mux::command(target, remote_command, lane, capped, cancelled);
+    Ok((command, channel.map(SshChannel)))
+}
+
+fn shared_wait(target: &str) -> Duration {
+    if crate::relay_host::is_relay_target(target) {
         mux::RELAY_SHARED_WAIT
     } else {
         SHARED_WAIT
-    };
-    let (command, channel) =
-        mux::command(target, remote_command, lane, Instant::now() + wait, || {
-            false
-        });
-    Ok((command, channel.map(SshChannel)))
+    }
 }
 
 /// The generation of `target`'s shared connections: it changes when they

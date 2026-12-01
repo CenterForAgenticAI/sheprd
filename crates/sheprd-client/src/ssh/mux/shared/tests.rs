@@ -629,3 +629,40 @@ fn forward_leases_share_the_master_without_consuming_session_channels() {
     drop(lease);
     wait_until(|| !alive(&pid));
 }
+
+#[test]
+fn relay_stream_channels_leave_headroom_for_quick_commands() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("relay-stream-cap", READY);
+    let streams: Vec<Channel> = (0..RELAY_STREAM_CHANNELS)
+        .map(|_| {
+            registry
+                .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(fixture.starts(), 1);
+    // Stream channels are capped process-wide below the 8-channel master limit.
+    assert!(
+        registry
+            .open(
+                relay,
+                Lane::Stream,
+                Instant::now() + Duration::from_millis(120),
+                || false,
+            )
+            .is_none()
+    );
+    // Quick commands still get the reserved channels on the same shared master.
+    let quick: Vec<Channel> = (0..(Lane::Quick.channels() - RELAY_STREAM_CHANNELS))
+        .map(|_| {
+            registry
+                .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(quick[0].socket, streams[0].socket);
+    drop(quick);
+    drop(streams);
+}

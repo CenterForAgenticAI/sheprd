@@ -1,5 +1,8 @@
 //! The registry of this process's shared masters (see the parent module).
-use super::{BACKOFF, IDLE, Lane, MAX_BACKOFF, MAX_RELAY_BACKOFF, READY_TIMEOUT, RELAY_BACKOFF};
+use super::{
+    BACKOFF, IDLE, Lane, MAX_BACKOFF, MAX_RELAY_BACKOFF, READY_TIMEOUT, RELAY_BACKOFF,
+    RELAY_STREAM_CHANNELS,
+};
 use crate::control_dir::{ControlDir, control_path};
 use std::{
     collections::{HashMap, HashSet},
@@ -103,6 +106,10 @@ struct Master {
     id: u64,
     socket: PathBuf,
     channels: usize,
+    /// Open `Lane::Stream` channels on this master, tracked separately so
+    /// long-lived relay streams across multiple windows cannot consume the
+    /// channels reserved for `Quick`/`Bulk` commands.
+    stream_channels: usize,
     /// Dynamic port forwards (`-O forward -L`) active on this master. TCP
     /// forwards do not count against sshd's `MaxSessions` session limit, but
     /// keep the master alive across idle sweeps.
@@ -186,6 +193,7 @@ pub(crate) struct Channel {
     registry: Arc<Registry>,
     key: Key,
     id: u64,
+    stream: bool,
     pub(super) socket: PathBuf,
 }
 
@@ -198,6 +206,9 @@ impl Drop for Channel {
             .and_then(|host| host.masters.iter_mut().find(|m| m.id == self.id))
         {
             master.channels = master.channels.saturating_sub(1);
+            if self.stream {
+                master.stream_channels = master.stream_channels.saturating_sub(1);
+            }
             master.last_used = now;
         }
         sweep(&mut hosts, now, self.registry.idle);
@@ -290,21 +301,29 @@ impl Registry {
         let effective = effective_lane(target, lane);
         let key = (target.to_owned(), effective);
         let mut hosts = self.lock();
+        let stream = lane == Lane::Stream;
         loop {
+            if cancelled() {
+                return None;
+            }
             let now = Instant::now();
             sweep(&mut hosts, now, self.idle);
             let host = hosts.entry(key.clone()).or_default();
             let live = host.masters.iter().filter(|m| !m.retired).count();
-            if let Some(master) = host
-                .masters
-                .iter_mut()
-                .find(|m| !m.retired && m.channels < effective.channels())
-            {
+            if let Some(master) = host.masters.iter_mut().find(|m| {
+                !m.retired
+                    && m.channels < effective.channels()
+                    && (!relay || !stream || m.stream_channels < RELAY_STREAM_CHANNELS)
+            }) {
                 master.channels += 1;
+                if stream {
+                    master.stream_channels += 1;
+                }
                 master.last_used = now;
                 return Some(Channel {
                     registry: self.clone(),
                     id: master.id,
+                    stream,
                     socket: master.socket.clone(),
                     key,
                 });
@@ -351,6 +370,9 @@ impl Registry {
         let key = (target.to_owned(), effective_lane(target, Lane::Quick));
         let mut hosts = self.lock();
         loop {
+            if cancelled() {
+                return None;
+            }
             let now = Instant::now();
             sweep(&mut hosts, now, self.idle);
             let host = hosts.entry(key.clone()).or_default();
@@ -661,6 +683,7 @@ fn launch(program: &OsString, target: &str, lane: Lane, id: u64) -> Result<Maste
         id,
         socket,
         channels: 0,
+        stream_channels: 0,
         forwards: 0,
         retired: false,
         last_used: Instant::now(),

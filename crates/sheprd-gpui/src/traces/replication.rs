@@ -244,7 +244,7 @@ fn run(
         _ => false,
     };
     if !streamed {
-        let script = crate::chat::remote_program_script("traces exchange");
+        let script = crate::chat::remote_program_script("traces exchange"); // i18n: data
         for _ in 0..ROUNDS {
             if cancelled.load(Ordering::Acquire) {
                 break;
@@ -300,10 +300,18 @@ fn run_ssh_stream(
         io::{BufRead as _, BufReader, Read as _, Write as _},
         process::Stdio,
     };
-    let script = crate::chat::remote_program_script("traces exchange --stream");
-    let (mut command, _channel) =
-        sheprd_client::shared_script_command(ssh_target, &script, sheprd_client::SshLane::Quick)
-            .map_err(|error| sheprd_traces::Error::Sync(error.into()))?;
+    let script = crate::chat::remote_program_script("traces exchange --stream"); // i18n: data
+    let (mut command, _channel) = sheprd_client::shared_script_command_until(
+        ssh_target,
+        &script,
+        sheprd_client::SshLane::Quick,
+        Instant::now() + ROUND_TIMEOUT,
+        || cancelled.load(Ordering::Acquire),
+    )
+    .map_err(|error| sheprd_traces::Error::Sync(error.into()))?;
+    if cancelled.load(Ordering::Acquire) {
+        return Err(sync::Error::Io(std::io::Error::from(std::io::ErrorKind::Interrupted)).into());
+    }
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

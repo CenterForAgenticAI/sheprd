@@ -173,6 +173,7 @@ pub(crate) async fn open(
 }
 
 /// [`open`], reusing warm relay QUIC connections from `pool`.
+#[cfg(unix)]
 pub(crate) async fn open_pooled(
     state_dir: &Path,
     host: &str,

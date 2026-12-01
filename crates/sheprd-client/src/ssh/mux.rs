@@ -20,9 +20,7 @@
 //!
 //! Windows OpenSSH cannot share connections, so there every command connects
 //! directly.
-#[cfg(unix)]
-use std::time::Duration;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Which of a host's masters a command shares. Large transfers get their own
 /// connection so their data never queues ahead of a small read in one TCP
@@ -72,6 +70,12 @@ const READY_TIMEOUT: Duration = Duration::from_secs(20);
 /// shared master before giving up: matches [`READY_TIMEOUT`] so callers do
 /// not fall back while a relay handshake is still in progress.
 pub(crate) const RELAY_SHARED_WAIT: Duration = Duration::from_secs(20);
+/// Maximum concurrent `Lane::Stream` channels on a relay host's single
+/// 8-channel shared master across the entire process. Leaving 2 channels
+/// reserved ensures `Quick` and `Bulk` commands are never starved even when
+/// multiple windows attach direct chats.
+#[cfg(unix)]
+const RELAY_STREAM_CHANNELS: usize = 6;
 /// After a master fails to start, the host's commands connect directly for
 /// this long before another master is tried. Each further failure in a row
 /// doubles it up to `MAX_BACKOFF`, so a host that always refuses one (say,

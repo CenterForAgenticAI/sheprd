@@ -75,6 +75,12 @@ pub(in crate::chat) fn multiplexed(host: &str) -> bool {
     HOSTS.multiplexed(host)
 }
 
+/// Whether `host`'s remote program explicitly refused multiplexing (an older
+/// `sheprd-acp`), so no channel needs to be held in reserve for a multiplexer.
+pub(super) fn refused(host: &str) -> bool {
+    HOSTS.refused(host)
+}
+
 /// Each host's multiplexer, by SSH target.
 #[derive(Default)]
 struct Registry {
@@ -82,6 +88,8 @@ struct Registry {
     /// The hosts whose last stream opened on their multiplexer. Kept apart
     /// from the slots, which stay locked while one starts.
     multiplexed: Mutex<HashSet<String>>,
+    /// The hosts whose remote program explicitly refused multiplexing.
+    refused: Mutex<HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -128,6 +136,12 @@ impl Registry {
             .contains(host)
     }
 
+    fn refused(&self, host: &str) -> bool {
+        (self.refused.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(host)
+    }
+
     fn open(
         &self,
         host: &str,
@@ -135,25 +149,33 @@ impl Registry {
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
     ) -> Opened {
-        let (opened, up) = self.open_on(host, endpoint, generation, start);
+        let (opened, up, refused) = self.open_on(host, endpoint, generation, start);
         let mut multiplexed = (self.multiplexed.lock()).unwrap_or_else(PoisonError::into_inner);
         if up {
             multiplexed.insert(host.to_owned());
         } else {
             multiplexed.remove(host);
         }
+        drop(multiplexed);
+        let mut refused_hosts = (self.refused.lock()).unwrap_or_else(PoisonError::into_inner);
+        if refused {
+            refused_hosts.insert(host.to_owned());
+        } else {
+            refused_hosts.remove(host);
+        }
         opened
     }
 
-    /// [`Self::open`], and whether the host's multiplexer is up after it: a
-    /// full one still is, though this chat dials on its own.
+    /// [`Self::open`], whether the host's multiplexer is up after it (a full
+    /// one still is, though this chat dials on its own), and whether the remote
+    /// program explicitly refused multiplexing.
     fn open_on(
         &self,
         host: &str,
         endpoint: &EndpointId,
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
-    ) -> (Opened, bool) {
+    ) -> (Opened, bool, bool) {
         let slot = self
             .hosts
             .lock()
@@ -172,22 +194,22 @@ impl Registry {
                 } if Instant::now() < *until
                     && started.is_none_or(|started| started == generation) =>
                 {
-                    return (Opened::Direct, false);
+                    return (Opened::Direct, false, started.is_none());
                 }
                 Slot::Wait {
                     until,
                     generation: started,
                 } if Instant::now() < *until && *started == generation => {
-                    return (Opened::WaitForShared, false);
+                    return (Opened::WaitForShared, false, false);
                 }
                 Slot::Up {
                     mux,
                     generation: started,
                 } if *started == generation => match mux.open(endpoint) {
-                    Ok(stream) => return (Opened::Stream(stream), true),
+                    Ok(stream) => return (Opened::Stream(stream), true, false),
                     Err(mux::Error::Ended) => {}
                     // Full: this chat dials on its own.
-                    Err(_) => return (Opened::Direct, true),
+                    Err(_) => return (Opened::Direct, true, false),
                 },
                 Slot::Up { .. } | Slot::Direct { .. } | Slot::Wait { .. } | Slot::None => {}
             }
@@ -211,7 +233,7 @@ impl Registry {
                 }
             };
         }
-        (Opened::Direct, false)
+        (Opened::Direct, false, false)
     }
 }
 

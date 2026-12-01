@@ -104,6 +104,7 @@ pub use ssh::mux::Lane as SshLane;
 pub use ssh::{
     Bridge, SshChannel, connect_command, powershell_command, remote_socket, rides_own_master,
     script_command, serve_command, shared_generation, shared_script_command,
+    shared_script_command_until,
 };
 pub use ssh::{
     Destination, FORWARD_READY, HostKeyFingerprint, HostKeyScan, HostKeys, HostProbe,
