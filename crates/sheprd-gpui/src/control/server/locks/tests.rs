@@ -164,8 +164,8 @@ fn ab_ba_deadlock_detected_immediately() {
         .unwrap_or_else(|| panic!("AB-BA cycle must be rejected"));
     let msg = err.format_message();
     assert!(msg.contains("Deadlock detected"), "{msg}");
-    assert!(msg.contains("/repo/b.rs"), "{msg}");
-    assert!(msg.contains("/repo/a.rs"), "{msg}");
+    assert!(msg.contains(path("/repo/b.rs").as_str()), "{msg}");
+    assert!(msg.contains(path("/repo/a.rs").as_str()), "{msg}");
 }
 
 #[test]
@@ -404,7 +404,7 @@ fn provenance_turn_release_keeps_manual_locks_and_releases_hook_locks() {
 
     let (locks, _) = table.list("local", None, true, now);
     assert_eq!(locks.len(), 1);
-    assert_eq!(locks[0].path, "/repo/manual.rs");
+    assert_eq!(locks[0].path, path("/repo/manual.rs").as_str());
     assert_eq!(locks[0].provenance, LockProvenance::Manual);
 }
 

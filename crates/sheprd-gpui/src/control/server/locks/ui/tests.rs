@@ -82,12 +82,13 @@ fn tab_summary_reports_held_and_waiting_for_herdr_and_core_tabs() {
     assert!(t7.is_waiting());
     assert_eq!(t7.waiting[0].blocked_by.len(), 1);
 
+    let expected_path = path("/repo/src/a.rs");
     let blockers = table.locks_blocking_tab(&[], &["t7"], now);
     assert_eq!(blockers.len(), 1);
-    assert_eq!(blockers[0].path, "/repo/src/a.rs");
+    assert_eq!(blockers[0].path, expected_path.as_str());
 
     // Direct UI force-unlock clears the blocker and bumps the UI revision.
-    assert!(table.force_unlock_entry("local", "/repo/src/a.rs", now));
+    assert!(table.force_unlock_entry("local", expected_path.as_str(), now));
     assert!(table.take_ui_changed());
     assert!(table.tab_summary(&["w_1:p1"], &[], now).is_empty());
     assert!(table.locks_blocking_tab(&[], &["t7"], now).is_empty());
