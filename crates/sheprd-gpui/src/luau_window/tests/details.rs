@@ -16,7 +16,22 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
 
 fn shown(shared: Option<&str>) -> Vec<String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let mut workspace = Workspace::open(Roots::new([root]), true);
+    let fixture = tempfile::tempdir().unwrap();
+    let components = fixture.path().join("components");
+    std::fs::create_dir_all(&components).unwrap();
+    std::fs::write(
+        components.join("commit-graph.luau"),
+        r#"return component {
+            title = "Commit graph test fixture",
+            category = "Tests",
+            description = "Stub for the application-provided commit graph.",
+            build = function(_)
+                return ui.text { "Commit graph" }
+            end,
+        }"#,
+    )
+    .unwrap();
+    let mut workspace = Workspace::open(Roots::new([root, fixture.path().to_path_buf()]), true);
     let mut row = vec![
         ("id", "w9".into()),
         ("endpoint", "local".into()),
