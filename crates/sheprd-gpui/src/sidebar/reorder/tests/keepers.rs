@@ -53,12 +53,17 @@ fn a_worktree_kept_for_herdr_2_nests_under_its_herdr_1_checkout() {
         rows(&merged.workspaces),
         [("a", 0), ("a-tree", 1), ("b", 0), ("c", 0)]
     );
-    let carried =
-        crate::sidebar::reorder::keepers::carried(&merged.workspaces, &Default::default());
+    let layout =
+        crate::sidebar::reorder::keepers::Layout::of(&merged.workspaces, &Default::default());
     assert_eq!(
-        carried,
+        layout.carried,
         [3].into(),
         "only the kept worktree hangs from another keeper's row"
+    );
+    assert_eq!(
+        layout.anchors,
+        [0, 1, 2, 0],
+        "its checkout places its block"
     );
 }
 
@@ -123,4 +128,41 @@ fn a_drag_moves_its_keepers_rows_and_carries_the_others() {
     let own =
         crate::sidebar::reorder::keepers::own_rows(workspaces, Keeper::App, &Default::default());
     assert_eq!(own.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["c"]);
+}
+
+/// Herdr 1 rows `[b, c-tree]` and kept rows `[c, d]` show as
+/// `[b, c, c-tree, d]`: `c-tree` places `c`'s block, so reordering the app's
+/// rows cannot move it, and Herdr 1's drag carries it.
+#[test]
+fn a_block_moves_only_with_the_keeper_of_the_member_that_places_it() {
+    let mut sessions = sessions();
+    sessions.herdr_1 = Some(Arc::new(Session {
+        workspaces: vec![
+            workspace("b", None),
+            workspace("c-tree", Some(("repo-c", true))),
+        ],
+        ..Session::default()
+    }));
+    sessions.core = Some(Arc::new(Session {
+        workspaces: vec![kept("c", Some(("repo-c", false))), kept("d", None)],
+        ..Session::default()
+    }));
+    let merged = sessions.merged();
+    let workspaces = &merged.workspaces;
+    assert_eq!(
+        rows(workspaces),
+        [("b", 0), ("c", 0), ("c-tree", 1), ("d", 0)]
+    );
+    let roots = Default::default();
+    let own = crate::sidebar::reorder::keepers::own_rows(workspaces, Keeper::App, &roots);
+    assert_eq!(own.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["d"]);
+    assert!(KeeperPlan::new(workspaces, Keeper::App, <[_]>::len, &roots, "c").is_none());
+    assert!(KeeperPlan::new(workspaces, Keeper::App, <[_]>::len, &roots, "d").is_none());
+    let plan = KeeperPlan::new(workspaces, Keeper::Herdr1, <[_]>::len, &roots, "b").unwrap();
+    let entries = visible_workspace_rows(workspaces, &Default::default(), &roots);
+    assert_eq!(plan.units(&entries), [Some(0), Some(1), Some(1), None]);
+    assert_eq!(plan.requests()[2], request(&["b"], None));
+    // Folded, the checkout still moves with the worktree that places it.
+    let folded = visible_workspace_rows(workspaces, &["repo-c".to_owned()].into(), &roots);
+    assert_eq!(plan.units(&folded), [Some(0), Some(1), None]);
 }
