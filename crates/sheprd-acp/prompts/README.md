@@ -2,9 +2,10 @@
 
 The built-in texts `sheprd-acp` sends an agent ahead of the person's words
 (see `docs/rich-chat.md`, What the agent is told). To change one, copy it to
-`~/.config/herdr/chat-prompts/` (under `XDG_CONFIG_HOME` when set,
-`%APPDATA%\herdr\chat-prompts\` on Windows) on the machine the agent runs on
-and edit the copy. `instructions.md` there, which has no built-in text, holds
+`~/.config/sheprd/chat-prompts/` (under `XDG_CONFIG_HOME` when set,
+`%APPDATA%\sheprd\chat-prompts\` on Windows) on the machine the agent runs on
+and edit the copy. Existing copies under `herdr/chat-prompts/` are migrated
+automatically. `instructions.md` there, which has no built-in text, holds
 your instructions for every chat.
 
 | File | Sent when the person is typing |

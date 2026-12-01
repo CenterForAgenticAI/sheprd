@@ -48,6 +48,7 @@ mod link_handlers;
 mod loading;
 mod lock_access;
 mod menu_bar;
+mod migration;
 mod missing_fonts;
 mod notification_settings;
 mod omarchy_theme;

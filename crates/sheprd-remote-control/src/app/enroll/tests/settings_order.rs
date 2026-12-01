@@ -17,8 +17,8 @@ fn failed() -> crate::app::Error {
 #[test]
 fn settings_change_only_once_the_phone_is_added() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
-    let local = dir.path().join("herdr/config-gpui.local.toml");
+    let path = dir.path().join("sheprd/config-gpui.toml");
+    let local = dir.path().join("sheprd/config-gpui.local.toml");
     // A running Sheprd acts on a write, so neither step may see one.
     enroll_then_keep(
         Some(&path),
@@ -44,7 +44,7 @@ fn settings_change_only_once_the_phone_is_added() {
 #[test]
 fn a_failed_pairing_leaves_a_host_without_settings_as_it_was() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
+    let path = dir.path().join("sheprd/config-gpui.toml");
     let not_started = enroll_then_keep(
         Some(&path),
         dir.path(),
@@ -54,7 +54,7 @@ fn a_failed_pairing_leaves_a_host_without_settings_as_it_was() {
     assert!(not_started.is_err());
     let not_added = enroll_then_keep(Some(&path), dir.path(), |_| Ok(()), || Err(failed()));
     assert!(not_added.is_err());
-    assert!(!dir.path().join("herdr").exists());
+    assert!(!dir.path().join("sheprd").exists());
 }
 
 #[test]
@@ -78,16 +78,16 @@ fn broken_settings_stop_pairing_before_the_daemon_starts() {
 fn a_host_with_no_sheprd_files_pairs_even_when_settings_cannot_be_written() {
     let dir = tempfile::tempdir().unwrap();
     // A file where the settings' folder would be.
-    fs::write(dir.path().join("herdr"), "").unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
+    fs::write(dir.path().join("sheprd"), "").unwrap();
+    let path = dir.path().join("sheprd/config-gpui.toml");
     keep_settings(&path, State::Fresh, dir.path(), &enrolled()).unwrap();
 }
 
 #[test]
 fn a_host_with_sheprd_fails_when_its_settings_cannot_be_written() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("herdr"), "").unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
+    fs::write(dir.path().join("sheprd"), "").unwrap();
+    let path = dir.path().join("sheprd/config-gpui.toml");
     let result = keep_settings(&path, State::Overrides, dir.path(), &enrolled());
     assert!(matches!(result, Err(crate::app::Error::Io { .. })));
 }

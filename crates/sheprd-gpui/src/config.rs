@@ -627,16 +627,20 @@ pub(crate) fn home() -> Result<PathBuf> {
     sheprd_client::local_path::home_dir().ok_or(crate::Error::MissingHome)
 }
 
-/// The directory holding this app's `herdr` configuration directory. Upstream
-/// Herdr puts it under `%APPDATA%` on Windows, and the GUI config lives beside
-/// the daemon's, so the same root has to be used on both sides, including the
-/// login shell's `XDG_CONFIG_HOME` for a launch that did not inherit it.
+/// The directory holding `sheprd` (and sibling `herdr`) configuration
+/// directories, including the login shell's `XDG_CONFIG_HOME` for a launch
+/// that did not inherit it.
 fn config_root() -> Result<PathBuf> {
     use sheprd_client::local_path::PathError;
     sheprd_client::local_path::config_root().map_err(|error| match error {
         PathError::MissingHome => crate::Error::MissingHome,
         PathError::RelativeConfigRoot => crate::Error::RelativeConfigRoot,
     })
+}
+
+/// Sheprd's own configuration directory (`<config_root>/sheprd`).
+fn config_dir() -> Result<PathBuf> {
+    Ok(config_root()?.join(sheprd_client::local_path::CONFIG_DIR_NAME))
 }
 
 impl Config {
@@ -664,14 +668,13 @@ impl Config {
     }
 
     pub fn path() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/config-gpui.toml"))
+        Ok(config_dir()?.join("config-gpui.toml"))
     }
 
-    /// Where mods live, one folder each (`docs/mods-plan.md`). Beside this
-    /// app's config rather than at Herdr's top level, so a folder Herdr adds
-    /// later cannot collide with it.
+    /// Where mods live, one folder each (`docs/mods-plan.md`). Kept under
+    /// `gpui-mods` so it does not collide with Moonframe's `mods/` folder.
     pub fn mods_dir() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/gpui-mods"))
+        Ok(config_dir()?.join("gpui-mods"))
     }
 
     pub fn local_path() -> Result<PathBuf> {
@@ -699,24 +702,6 @@ impl Config {
         Self::parse_layers([DEFAULT_CONFIG, &text], &daemon_settings(daemon))
             .map_err(|error| error.at_path(&source))
             .map(|config| config.with_desktop_theme(&text))
-    }
-
-    /// The user's overrides as the app reads them now, and the file they
-    /// come from, without writing anything.
-    pub(super) fn overrides_text(path: &Path) -> Result<(String, PathBuf)> {
-        let local = path.with_extension("local.toml");
-        Ok(match fs::read_to_string(&local) {
-            Ok(text) => (text, local),
-            // Without overrides or a personal config to migrate, maintenance
-            // will seed the first-launch overrides; show them from frame one.
-            Err(error) if error.kind() == ErrorKind::NotFound => match fs::read_to_string(path) {
-                Ok(text) if text.lines().next() != Some(MANAGED_HEADER) => (text, path.to_owned()),
-                Ok(_) => (LOCAL_CONFIG.into(), local),
-                Err(error) if error.kind() == ErrorKind::NotFound => (LOCAL_CONFIG.into(), local),
-                Err(error) => return Err(crate::Error::from(error).at_path(path)),
-            },
-            Err(error) => return Err(crate::Error::from(error).at_path(&local)),
-        })
     }
 
     /// `daemon` is the herdr config whose settings this GUI also honors. It is
