@@ -185,6 +185,15 @@ pub(crate) fn bridge_connected(target: &str) {
     let _ = target;
 }
 
+/// Pre-warms `target`'s shared master in the background so commands and chats
+/// arriving right after connect find an authenticated socket ready.
+pub(crate) fn warm(target: &str) {
+    #[cfg(unix)]
+    shared::registry().warm(target);
+    #[cfg(not(unix))]
+    let _ = target;
+}
+
 /// Whether `target`'s host key is checked has changed, so its masters, opened
 /// under the old choice, take no new channels; the next command starts a
 /// master that follows the new one.
@@ -199,8 +208,18 @@ pub(crate) fn host_keys_changed(target: &str) {
     let _ = target;
 }
 
+/// A forward lease on `target`'s shared master, starting one if none is up.
 #[cfg(unix)]
-pub(crate) use shared::Channel;
+pub(crate) fn open_forward(
+    target: &str,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
+) -> Option<ForwardLease> {
+    shared::registry().open_forward(target, deadline, cancelled)
+}
+
+#[cfg(unix)]
+pub(crate) use shared::{Channel, ForwardLease};
 
 /// No master exists on this platform, so no channel is ever handed out.
 #[cfg(not(unix))]

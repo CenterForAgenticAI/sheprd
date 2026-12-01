@@ -601,7 +601,7 @@ pub fn rides_own_master(target: &str, lane: mux::Lane) -> bool {
     mux::rides_user_master(target, lane)
 }
 
-fn shared_command(
+pub(crate) fn shared_command(
     target: &str,
     remote_command: &str,
     lane: mux::Lane,
@@ -639,9 +639,11 @@ pub(crate) fn connect(
     validate_target(target)?;
     session_socket(Path::new(""), session)?;
     mux::bridge_connecting(target, session);
+    mux::warm(target);
     match start_bridge(command(target, &bridge_command(session)), stop, handshake)? {
         Ok(bridge) => {
             mux::bridge_connected(target);
+            mux::warm(target);
             Ok(bridge)
         }
         Err(closed) if powershell::rejected_posix(closed.code) => {

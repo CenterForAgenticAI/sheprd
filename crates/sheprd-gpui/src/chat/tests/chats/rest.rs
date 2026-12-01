@@ -36,10 +36,11 @@ fn a_chat_let_go_for_room_shows_at_once_when_it_comes_back() {
     assert!(harness.chats.shown("p1"));
     assert_eq!(text(&harness.chats), ["kept"]);
     assert_eq!(harness.chats.pane("p1").unwrap().list.item_count(), 1);
-    // It asks for the whole transcript rather than a replay.
+    // It resumes from its cursor so unchanged or lightly changed chats avoid
+    // re-downloading the full transcript.
     let (_again, greeting) = harness.program.accept();
-    assert_eq!(greeting, hello(None));
-    assert_eq!(harness.sinces.last(), Some(&None));
+    assert_eq!(greeting, hello(Some(cursor(1, 0))));
+    assert_eq!(harness.sinces.last(), Some(&Some(cursor(1, 0))));
 
     // A chat whose program ended does not rest.
     within(&mut harness, vec![two]);

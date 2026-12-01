@@ -78,10 +78,12 @@ pub(crate) fn powershell_command() -> String {
 /// background thread; `stop` cancels it.
 pub fn ssh(target: &str, stop: &AtomicBool) -> Result<Bridge> {
     crate::catalog::validate_target(target)?;
+    ssh::mux::warm(target);
     let posix = ssh::command(target, &format!("/bin/sh -c {}", quote(&script())));
     match open(posix, stop)? {
         Ok(bridge) => {
             ssh::mux::bridge_connected(target);
+            ssh::mux::warm(target);
             Ok(bridge)
         }
         Err(closed) if ssh::powershell::rejected_posix(closed.code) => {

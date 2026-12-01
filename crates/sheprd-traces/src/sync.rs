@@ -15,7 +15,7 @@ mod tests;
 
 use crate::{Result, Store, StoreWriterHandle};
 pub use error::Error;
-pub use protocol::{MAX_BYTES, Request, Response, decode, encode, serve};
+pub use protocol::{MAX_BYTES, Request, Response, decode, encode, serve, serve_stream};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_RECORDS: usize = 64;

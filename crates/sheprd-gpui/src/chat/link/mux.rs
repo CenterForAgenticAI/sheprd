@@ -37,8 +37,9 @@ const RETRY: Duration = Duration::from_secs(30);
 /// concurrent chats wait before asking the shared master again.
 const NO_SHARED_RETRY: Duration = Duration::from_secs(2);
 /// A multiplexer that carries no chat for this long stops, freeing its
-/// channel; the next chat starts another.
-const IDLE: Duration = Duration::from_secs(60);
+/// channel; matched to the SSH master's idle timeout so switching hosts briefly
+/// does not respawn `sheprd-acp multiplex`.
+const IDLE: Duration = Duration::from_secs(300);
 /// How long a multiplexer that ended without greeting has to exit on its
 /// own, so its status can tell a refusal from a failed login.
 const EXIT_WAIT: Duration = Duration::from_secs(2);

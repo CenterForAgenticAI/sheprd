@@ -575,3 +575,57 @@ fn relay_master_backoff_stays_short() {
     assert_eq!(relay_backoff(10), MAX_RELAY_BACKOFF);
     assert!(MAX_RELAY_BACKOFF < MAX_BACKOFF);
 }
+
+#[test]
+fn relay_master_launch_skips_user_master_check() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    // Even if `ssh -O check` would answer 0, relay targets never ride a user master.
+    let (registry, fixture) = fake_with("relay-skip-check", "exit 0", READY, IDLE);
+    let channel = registry
+        .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+        .unwrap();
+    assert_eq!(fixture.starts(), 1);
+    drop(channel);
+}
+
+#[test]
+fn warm_starts_a_master_in_the_background_once() {
+    let (registry, fixture) = fake("warm", READY);
+    registry.warm("devbox");
+    registry.warm("devbox");
+    wait_until(|| fixture.starts() == 1);
+    let channel = open(&registry, Lane::Quick).unwrap();
+    assert_eq!(fixture.starts(), 1);
+    // Calling warm while a master is live starts nothing more.
+    registry.warm("devbox");
+    assert_eq!(fixture.starts(), 1);
+    drop(channel);
+}
+
+#[test]
+fn forward_leases_share_the_master_without_consuming_session_channels() {
+    let idle = Duration::from_millis(500);
+    let (registry, fixture) = fake_with("forward-lease", "exit 255", READY, idle);
+    let channels: Vec<Channel> = (0..Lane::Quick.channels())
+        .map(|_| {
+            registry
+                .open("devbox", Lane::Quick, Instant::now() + WAIT, || false)
+                .unwrap()
+        })
+        .collect();
+    // Even with all 8 session channels busy, a forward lease attaches to the same master.
+    let lease = registry
+        .open_forward("devbox", Instant::now() + WAIT, || false)
+        .unwrap();
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(lease.socket, channels[0].socket);
+    assert!(lease.master_alive());
+    let pid = fixture.pid(&lease.socket);
+    drop(channels);
+    // The forward lease keeps the master alive past the idle timeout.
+    thread::sleep(idle * 2);
+    assert!(alive(&pid));
+    assert!(lease.master_alive());
+    drop(lease);
+    wait_until(|| !alive(&pid));
+}

@@ -28,7 +28,9 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// One bounded, bidirectional replication exchange over stdin/stdout.
-    Exchange,
+    Exchange {
+        stream: bool,
+    },
     Peers {
         json: bool,
     },
@@ -69,10 +71,18 @@ pub(crate) fn run(command: Command) -> Result<()> {
         Ok((host, roots, Redactor::new(Some(&home))))
     };
     match command {
-        Command::Exchange => {
+        Command::Exchange { stream } => {
             let (host, roots, redactor) = local()?;
             sheprd_traces::index(&mut store, &host, &roots, &redactor, now)?;
-            sheprd_traces::sync::serve(&mut store, io::stdin().lock(), io::stdout().lock())?;
+            if stream {
+                sheprd_traces::sync::serve_stream(
+                    &mut store,
+                    io::BufReader::new(io::stdin().lock()),
+                    io::stdout().lock(),
+                )?;
+            } else {
+                sheprd_traces::sync::serve(&mut store, io::stdin().lock(), io::stdout().lock())?;
+            }
         }
         Command::Peers { json } => {
             let peers = store.sync_peers()?;

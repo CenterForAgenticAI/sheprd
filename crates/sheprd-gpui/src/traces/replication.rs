@@ -28,6 +28,7 @@ pub(super) type Report =
 pub(super) struct Wanted {
     label: String,
     host: Host,
+    target: sheprd_client::ConnectTarget,
 }
 
 pub(super) fn wanted(cx: &gpui::App) -> BTreeMap<String, Wanted> {
@@ -67,6 +68,7 @@ fn hosts(view: &SheprdWindow) -> BTreeMap<String, Wanted> {
                 Wanted {
                     label: endpoint.label.clone(),
                     host,
+                    target: endpoint.connection.target.clone(),
                 },
             ))
         })
@@ -187,13 +189,14 @@ impl Replication {
             let flag = cancelled.clone();
             let (sender, result) = mpsc::sync_channel(1);
             let host = peer.wanted.host.clone();
+            let target = peer.wanted.target.clone();
             let route = key.clone();
             let writer = writer.clone();
             let readers = readers.clone();
             match std::thread::Builder::new()
                 .name("traces-replication".into())
                 .spawn(move || {
-                    let _ = sender.send(run(&host, &route, &flag, &writer, &readers));
+                    let _ = sender.send(run(&host, &target, &route, &flag, &writer, &readers));
                 }) {
                 Ok(_) => {
                     peer.job = Some(Job { cancelled, result });
@@ -211,38 +214,199 @@ impl Replication {
     }
 }
 
+const ROUND_TIMEOUT: Duration = Duration::from_secs(30);
+const STREAM_POLL: Duration = Duration::from_millis(50);
+
+enum StreamAttempt {
+    Done(bool),
+    Fallback,
+}
+
 fn run(
     host: &Host,
+    target: &sheprd_client::ConnectTarget,
     route: &str,
     cancelled: &AtomicBool,
     writer: &StoreWriterHandle,
     readers: &StoreReadPool,
 ) -> sheprd_traces::Result<Outcome> {
     let mut more = true;
-    for _ in 0..ROUNDS {
+    let streamed = match target {
+        sheprd_client::ConnectTarget::Ssh { target: ssh, .. } => {
+            match run_ssh_stream(ssh, route, cancelled, writer, readers)? {
+                StreamAttempt::Done(remaining) => {
+                    more = remaining;
+                    true
+                }
+                StreamAttempt::Fallback => false,
+            }
+        }
+        _ => false,
+    };
+    if !streamed {
+        let script = crate::chat::remote_program_script("traces exchange");
+        for _ in 0..ROUNDS {
+            if cancelled.load(Ordering::Acquire) {
+                break;
+            }
+            let request = readers
+                .with_read_only(|store| store.sync_request(route))?
+                .ok_or(sheprd_traces::Error::NoStateDirectory)?;
+            let input = sync::encode(&request)?;
+            let mut output = Vec::new();
+            host.stream(
+                &script,
+                input.as_slice(),
+                &mut output,
+                ScriptLimits {
+                    output: sync::MAX_BYTES as u64,
+                    idle: ROUND_TIMEOUT,
+                },
+                cancelled,
+            )
+            .map_err(|error| sheprd_traces::Error::Sync(error.into()))?;
+            if cancelled.load(Ordering::Acquire) {
+                return Err(
+                    sync::Error::Io(std::io::Error::from(std::io::ErrorKind::Interrupted)).into(),
+                );
+            }
+            let reply: sync::Response = sync::decode(&output)?;
+            let route_owned = route.to_owned();
+            let now = chrono::Utc::now().timestamp_millis();
+            more = writer
+                .write_low(move |store| store.sync_complete(&route_owned, &request, reply, now))?;
+            if !more {
+                break;
+            }
+        }
+    }
+    let snapshot = readers
+        .with_read_only(service::snapshot)?
+        .ok_or(sheprd_traces::Error::NoStateDirectory)?;
+    Ok(Outcome { more, snapshot })
+}
+
+/// Runs up to [`ROUNDS`] trace exchanges over a single shared-master SSH
+/// channel (`sheprd-acp traces exchange --stream`), indexing the remote host
+/// only once. Falls back cleanly if the remote binary predates `--stream`.
+fn run_ssh_stream(
+    ssh_target: &str,
+    route: &str,
+    cancelled: &AtomicBool,
+    writer: &StoreWriterHandle,
+    readers: &StoreReadPool,
+) -> sheprd_traces::Result<StreamAttempt> {
+    use std::{
+        io::{BufRead as _, BufReader, Read as _, Write as _},
+        process::Stdio,
+    };
+    let script = crate::chat::remote_program_script("traces exchange --stream");
+    let (mut command, _channel) =
+        sheprd_client::shared_script_command(ssh_target, &script, sheprd_client::SshLane::Quick)
+            .map_err(|error| sheprd_traces::Error::Sync(error.into()))?;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(sync::Error::Io)?;
+    let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Ok(StreamAttempt::Fallback);
+    };
+    let (line_tx, line_rx) = mpsc::sync_channel::<std::io::Result<Vec<u8>>>(1);
+    let _reader_thread = std::thread::Builder::new()
+        .name("traces-stream-read".into())
+        .spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut buf = Vec::new();
+                let res = (&mut reader)
+                    .take(sync::MAX_BYTES as u64 + 1)
+                    .read_until(b'\n', &mut buf);
+                match res {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if line_tx.send(Ok(buf)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        let _ = line_tx.send(Err(error));
+                        break;
+                    }
+                }
+            }
+        });
+    let mut more = true;
+    for round in 0..ROUNDS {
         if cancelled.load(Ordering::Acquire) {
             break;
         }
         let request = readers
             .with_read_only(|store| store.sync_request(route))?
             .ok_or(sheprd_traces::Error::NoStateDirectory)?;
-        let input = sync::encode(&request)?;
-        let mut output = Vec::new();
-        host.stream(
-            // i18n: data
-            "if command -v sheprd-acp >/dev/null 2>&1; then exec sheprd-acp traces exchange; else exec herdr-acp traces exchange; fi\n",
-            input.as_slice(),
-            &mut output,
-            ScriptLimits { output: sync::MAX_BYTES as u64, idle: Duration::from_secs(30) },
-            cancelled,
-        )
-        .map_err(|error| sheprd_traces::Error::Sync(error.into()))?;
-        if cancelled.load(Ordering::Acquire) {
-            return Err(
-                sync::Error::Io(std::io::Error::from(std::io::ErrorKind::Interrupted)).into(),
-            );
+        let mut input = sync::encode(&request)?;
+        input.push(b'\n');
+        if let Err(error) = stdin.write_all(&input).and_then(|()| stdin.flush()) {
+            drop(stdin);
+            let _ = child.kill();
+            let _ = child.wait();
+            if round == 0 {
+                return Ok(StreamAttempt::Fallback);
+            }
+            return Err(sync::Error::Io(error).into());
         }
-        let reply: sync::Response = sync::decode(&output)?;
+        let deadline = Instant::now() + ROUND_TIMEOUT;
+        let line = loop {
+            if cancelled.load(Ordering::Acquire) {
+                drop(stdin);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(
+                    sync::Error::Io(std::io::Error::from(std::io::ErrorKind::Interrupted)).into(),
+                );
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                drop(stdin);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(
+                    sync::Error::Io(std::io::Error::from(std::io::ErrorKind::TimedOut)).into(),
+                );
+            }
+            match line_rx.recv_timeout(left.min(STREAM_POLL)) {
+                Ok(Ok(bytes)) => break bytes,
+                Ok(Err(error)) => {
+                    drop(stdin);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(sync::Error::Io(error).into());
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    drop(stdin);
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    if round == 0 {
+                        return Ok(StreamAttempt::Fallback);
+                    }
+                    return Err(sync::Error::Io(std::io::Error::from(
+                        std::io::ErrorKind::UnexpectedEof,
+                    ))
+                    .into());
+                }
+            }
+        };
+        if line.len() > sync::MAX_BYTES {
+            drop(stdin);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(sync::Error::Limit.into());
+        }
+        let reply: sync::Response = sync::decode(&line)?;
         let route_owned = route.to_owned();
         let now = chrono::Utc::now().timestamp_millis();
         more = writer
@@ -251,10 +415,14 @@ fn run(
             break;
         }
     }
-    let snapshot = readers
-        .with_read_only(service::snapshot)?
-        .ok_or(sheprd_traces::Error::NoStateDirectory)?;
-    Ok(Outcome { more, snapshot })
+    drop(stdin);
+    let reap_deadline = Instant::now() + Duration::from_secs(2);
+    while matches!(child.try_wait(), Ok(None)) && Instant::now() < reap_deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    Ok(StreamAttempt::Done(more))
 }
 
 #[cfg(test)]

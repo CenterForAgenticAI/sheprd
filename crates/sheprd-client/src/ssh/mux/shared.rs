@@ -103,6 +103,10 @@ struct Master {
     id: u64,
     socket: PathBuf,
     channels: usize,
+    /// Dynamic port forwards (`-O forward -L`) active on this master. TCP
+    /// forwards do not count against sshd's `MaxSessions` session limit, but
+    /// keep the master alive across idle sweeps.
+    forwards: usize,
     retired: bool,
     last_used: Instant,
     process: Process,
@@ -194,6 +198,43 @@ impl Drop for Channel {
             .and_then(|host| host.masters.iter_mut().find(|m| m.id == self.id))
         {
             master.channels = master.channels.saturating_sub(1);
+            master.last_used = now;
+        }
+        sweep(&mut hosts, now, self.registry.idle);
+        self.registry.changed.notify_all();
+    }
+}
+
+/// One active dynamic port forward on a shared master. Keeps the master alive
+/// until dropped without consuming one of its `MaxSessions` channel slots.
+#[derive(Debug)]
+pub(crate) struct ForwardLease {
+    registry: Arc<Registry>,
+    key: Key,
+    id: u64,
+    pub(crate) socket: PathBuf,
+}
+
+impl ForwardLease {
+    /// Whether the master backing this forward is still running. Never blocks.
+    pub(crate) fn master_alive(&self) -> bool {
+        let mut hosts = self.registry.lock();
+        hosts
+            .get_mut(&self.key)
+            .and_then(|host| host.masters.iter_mut().find(|m| m.id == self.id))
+            .is_some_and(|master| !master.exited())
+    }
+}
+
+impl Drop for ForwardLease {
+    fn drop(&mut self) {
+        let mut hosts = self.registry.lock();
+        let now = Instant::now();
+        if let Some(master) = hosts
+            .get_mut(&self.key)
+            .and_then(|host| host.masters.iter_mut().find(|m| m.id == self.id))
+        {
+            master.forwards = master.forwards.saturating_sub(1);
             master.last_used = now;
         }
         sweep(&mut hosts, now, self.registry.idle);
@@ -298,6 +339,55 @@ impl Registry {
         }
     }
 
+    /// A forward lease on `target`'s shared master, starting one if none is up.
+    /// Does not consume one of the master's `MaxSessions` session channel slots.
+    pub(crate) fn open_forward(
+        self: &Arc<Self>,
+        target: &str,
+        deadline: Instant,
+        cancelled: impl Fn() -> bool,
+    ) -> Option<ForwardLease> {
+        let relay = crate::relay_host::is_relay_target(target);
+        let key = (target.to_owned(), effective_lane(target, Lane::Quick));
+        let mut hosts = self.lock();
+        loop {
+            let now = Instant::now();
+            sweep(&mut hosts, now, self.idle);
+            let host = hosts.entry(key.clone()).or_default();
+            if let Some(master) = host.masters.iter_mut().find(|m| !m.retired) {
+                master.forwards += 1;
+                master.last_used = now;
+                return Some(ForwardLease {
+                    registry: self.clone(),
+                    id: master.id,
+                    socket: master.socket.clone(),
+                    key,
+                });
+            }
+            match host.phase {
+                Phase::Direct { until } if now < until => return None,
+                Phase::Starting => {}
+                Phase::Free | Phase::Direct { .. } => {
+                    host.phase = Phase::Starting;
+                    if !self.start(key.clone(), host.generation) {
+                        host.phase = Phase::Direct {
+                            until: now + if relay { RELAY_BACKOFF } else { BACKOFF },
+                        };
+                        return None;
+                    }
+                }
+            }
+            if cancelled() {
+                return None;
+            }
+            let left = deadline.checked_duration_since(now)?;
+            hosts = self
+                .changed
+                .wait_timeout(hosts, left.min(POLL))
+                .map_or_else(|error| error.into_inner().0, |(hosts, _)| hosts);
+        }
+    }
+
     /// Whether `target`'s `lane` commands ride a master of the user's own:
     /// the last attempt to start one of this process's found one, and it
     /// still answers. One that has since closed is forgotten, so a command
@@ -348,6 +438,32 @@ impl Registry {
         }
         if woke {
             self.changed.notify_all();
+        }
+    }
+
+    /// Starts a shared master for `target` in the background when none is up
+    /// or starting, so the first command or chat arrives on a warm socket.
+    /// Never blocks, and respects any active backoff or user master.
+    pub(crate) fn warm(self: &Arc<Self>, target: &str) {
+        let relay = crate::relay_host::is_relay_target(target);
+        let key = (target.to_owned(), effective_lane(target, Lane::Quick));
+        let mut hosts = self.lock();
+        let now = Instant::now();
+        sweep(&mut hosts, now, self.idle);
+        let host = hosts.entry(key.clone()).or_default();
+        if host.user_master || host.masters.iter().any(|m| !m.retired) {
+            return;
+        }
+        match host.phase {
+            Phase::Starting => return,
+            Phase::Direct { until } if now < until => return,
+            Phase::Free | Phase::Direct { .. } => {}
+        }
+        host.phase = Phase::Starting;
+        if !self.start(key, host.generation) {
+            host.phase = Phase::Direct {
+                until: now + if relay { RELAY_BACKOFF } else { BACKOFF },
+            };
         }
     }
 
@@ -455,7 +571,7 @@ fn stop_idle(registry: &Weak<Registry>) {
             // A master that goes idle later expires no sooner than `idle`
             // from now.
             masters()
-                .filter(|master| master.channels == 0)
+                .filter(|master| master.channels == 0 && master.forwards == 0)
                 .map(|master| (master.last_used + registry.idle).saturating_duration_since(now))
                 .min()
                 .unwrap_or(registry.idle)
@@ -467,8 +583,9 @@ fn stop_idle(registry: &Weak<Registry>) {
     }
 }
 
-/// Stops masters that exited, and ones with no channels that are retired or
-/// have been unused for `idle`. Forgets hosts with nothing left to remember.
+/// Stops masters that exited, and ones with no channels or forwards that are
+/// retired or have been unused for `idle`. Forgets hosts with nothing left to
+/// remember.
 fn sweep(hosts: &mut HashMap<Key, Host>, now: Instant, idle: Duration) {
     for host in hosts.values_mut() {
         host.masters.retain_mut(|master| {
@@ -476,7 +593,9 @@ fn sweep(hosts: &mut HashMap<Key, Host>, now: Instant, idle: Duration) {
                 tracing::info!(category = "ssh_mux", "SSH master ended");
                 return false;
             }
-            master.channels > 0 || !(master.retired || now.duration_since(master.last_used) >= idle)
+            master.channels > 0
+                || master.forwards > 0
+                || !(master.retired || now.duration_since(master.last_used) >= idle)
         });
     }
     hosts.retain(|_, host| !host.masters.is_empty() || !matches!(host.phase, Phase::Free));
@@ -521,7 +640,7 @@ fn user_master_alive(program: &OsString, target: &str) -> bool {
 /// config gets none: commands connecting directly ride that one, which may
 /// have been authenticated interactively where this master cannot be.
 fn launch(program: &OsString, target: &str, lane: Lane, id: u64) -> Result<Master, StartError> {
-    if user_master_alive(program, target) {
+    if !crate::relay_host::is_relay_target(target) && user_master_alive(program, target) {
         return Err(StartError::UserMaster);
     }
     let dir = ControlDir::create("herdr-mux").map_err(StartError::Directory)?;
@@ -542,6 +661,7 @@ fn launch(program: &OsString, target: &str, lane: Lane, id: u64) -> Result<Maste
         id,
         socket,
         channels: 0,
+        forwards: 0,
         retired: false,
         last_used: Instant::now(),
         process: Process {

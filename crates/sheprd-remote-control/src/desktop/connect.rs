@@ -9,8 +9,60 @@
 use crate::desktop::{Error, Keys, Result, record::Record};
 use sheprd_client::relay_host::CONNECT_TIMEOUT;
 use sheprd_relay::{Endpoint, RouteId, client};
-use std::{path::Path, pin::Pin, task::Poll, time::Duration};
-use tokio::io::join;
+use std::{collections::HashMap, path::Path, pin::Pin, sync::Arc, task::Poll, time::Duration};
+use tokio::{io::join, sync::Mutex};
+
+/// Warm QUIC connections keyed by relay endpoint string, shared across
+/// `relay-connect` sessions handled by the local broker so each new SSH login
+/// opens a stream on an existing QUIC connection instead of running a cold
+/// DNS/QUIC/TLS handshake.
+#[derive(Clone, Default)]
+pub(crate) struct Pool {
+    connections: Arc<Mutex<HashMap<String, quinn::Connection>>>,
+}
+
+impl Pool {
+    /// A live QUIC connection to `endpoint`, reusing a cached one when still open.
+    /// Returns `(connection, reused)`.
+    async fn reach(&self, endpoint: &Endpoint) -> Result<(quinn::Connection, bool), client::Error> {
+        let key = endpoint.to_string();
+        if let Some(connection) = self.connections.lock().await.get(&key).cloned()
+            && connection.close_reason().is_none()
+        {
+            return Ok((connection, true));
+        }
+        let connection = client::reach(endpoint).await?;
+        self.connections
+            .lock()
+            .await
+            .insert(key, connection.clone());
+        Ok((connection, false))
+    }
+
+    /// Drops `stale` from the cache if it is still the cached connection.
+    async fn evict(&self, endpoint: &Endpoint, stale: &quinn::Connection) {
+        let key = endpoint.to_string();
+        let mut guard = self.connections.lock().await;
+        if guard
+            .get(&key)
+            .is_some_and(|cached| cached.stable_id() == stale.stable_id())
+        {
+            guard.remove(&key);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn len(&self) -> usize {
+        self.connections.lock().await.len()
+    }
+}
+
+/// Whether `error` indicates a broken cached QUIC connection rather than a
+/// relay-side policy or route answer.
+fn connection_lost(connection: &quinn::Connection, error: &client::Error) -> bool {
+    connection.close_reason().is_some()
+        || !matches!(error, client::Error::Banned(_) | client::Error::Refused(_))
+}
 
 /// How long reaching one relay and dialing through it may take, and then
 /// how long the tunnel's handshake through it may.
@@ -44,8 +96,21 @@ const LINGER: Duration = Duration::from_secs(3);
 /// either side closes.
 pub(crate) async fn connect(state_dir: &Path, host: &str) -> Result<()> {
     let (connection, tunnel) = open(state_dir, host).await?;
-    let spliced = splice(tokio::io::stdin(), tokio::io::stdout(), tunnel.io, LINGER).await;
+    let spliced = splice_stream(tokio::io::stdin(), tokio::io::stdout(), tunnel).await;
     relay_result(connection.close_reason(), spliced.map_err(Error::Splice))
+}
+
+/// Splices `input` and `output` to `tunnel` with the standard linger window.
+pub(crate) async fn splice_stream<I, O>(
+    input: I,
+    output: O,
+    tunnel: sheprd_tunnel::stream::Tunnel,
+) -> std::io::Result<()>
+where
+    I: tokio::io::AsyncRead + Unpin,
+    O: tokio::io::AsyncWrite + Unpin,
+{
+    splice(input, output, tunnel.io, LINGER).await
 }
 
 /// The tunnel pump exposes a closed relay stream as plain EOF. Recover a
@@ -104,6 +169,23 @@ pub(crate) async fn open(
     state_dir: &Path,
     host: &str,
 ) -> Result<(quinn::Connection, sheprd_tunnel::stream::Tunnel)> {
+    open_with_pool(state_dir, host, None).await
+}
+
+/// [`open`], reusing warm relay QUIC connections from `pool`.
+pub(crate) async fn open_pooled(
+    state_dir: &Path,
+    host: &str,
+    pool: &Pool,
+) -> Result<(quinn::Connection, sheprd_tunnel::stream::Tunnel)> {
+    open_with_pool(state_dir, host, Some(pool)).await
+}
+
+async fn open_with_pool(
+    state_dir: &Path,
+    host: &str,
+    pool: Option<&Pool>,
+) -> Result<(quinn::Connection, sheprd_tunnel::stream::Tunnel)> {
     let id = sheprd_client::relay_host::host_id(host)
         .ok_or_else(|| Error::Record(host.chars().take(80).collect()))?
         .to_owned();
@@ -118,7 +200,8 @@ pub(crate) async fn open(
     })
     .await
     .map_err(|_| Error::Cancelled)??;
-    let (connection, mut tunnel, relay) = open_through(&record, &keys, last.as_deref()).await?;
+    let (connection, mut tunnel, relay) =
+        open_through(&record, &keys, last.as_deref(), pool).await?;
     if last.as_deref() != Some(relay) {
         let (state, relay) = (state_dir.to_owned(), relay.to_owned());
         // Only an order for next time: written beside the session, never
@@ -148,7 +231,7 @@ pub(crate) async fn open_record(
     record: &Record,
     keys: &Keys,
 ) -> Result<(quinn::Connection, sheprd_tunnel::stream::Tunnel)> {
-    let (connection, tunnel, _) = open_through(record, keys, None).await?;
+    let (connection, tunnel, _) = open_through(record, keys, None, None).await?;
     Ok((connection, tunnel))
 }
 
@@ -158,6 +241,7 @@ async fn open_through<'r>(
     record: &'r Record,
     keys: &Keys,
     first: Option<&str>,
+    pool: Option<&Pool>,
 ) -> Result<(quinn::Connection, sheprd_tunnel::stream::Tunnel, &'r str)> {
     let identity = record.tunnel_identity()?;
     let route = RouteId::parse(&record.route).ok_or(Error::RelayInfo)?;
@@ -169,7 +253,7 @@ async fn open_through<'r>(
         relays.len(),
         HEAD_START,
         DEADLINE,
-        |index| attempt(&relays[index].1, route, keys, &identity),
+        |index| attempt(&relays[index].1, route, keys, &identity, pool),
         |index, failed: Failed| failed.record(&mut failure, &relays[index].1),
     )
     .await;
@@ -228,11 +312,34 @@ async fn attempt(
     route: RouteId,
     keys: &Keys,
     identity: &sheprd_tunnel::Identity,
+    pool: Option<&Pool>,
 ) -> Result<(quinn::Connection, sheprd_tunnel::stream::Tunnel), Failed> {
     let dialed = async {
-        let connection = client::reach(endpoint).await?;
-        let halves = dial(&connection, route, &keys.dial).await?;
-        Ok::<_, client::Error>((connection, halves))
+        match pool {
+            Some(pool) => {
+                let (connection, reused) = pool.reach(endpoint).await?;
+                match dial(&connection, route, &keys.dial).await {
+                    Ok(halves) => Ok((connection, halves)),
+                    Err(error) if reused && connection_lost(&connection, &error) => {
+                        pool.evict(endpoint, &connection).await;
+                        let (fresh, _) = pool.reach(endpoint).await?;
+                        let halves = dial(&fresh, route, &keys.dial).await?;
+                        Ok((fresh, halves))
+                    }
+                    Err(error) => {
+                        if connection_lost(&connection, &error) {
+                            pool.evict(endpoint, &connection).await;
+                        }
+                        Err(error)
+                    }
+                }
+            }
+            None => {
+                let connection = client::reach(endpoint).await?;
+                let halves = dial(&connection, route, &keys.dial).await?;
+                Ok::<_, client::Error>((connection, halves))
+            }
+        }
     };
     let (connection, (send, recv)) = match tokio::time::timeout(ATTEMPT, dialed).await {
         Ok(Ok(dialed)) => dialed,
