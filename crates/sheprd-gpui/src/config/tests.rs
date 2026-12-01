@@ -47,6 +47,7 @@ mod line_height;
 mod link_handlers;
 mod loading;
 mod lock_access;
+mod locks;
 mod menu_bar;
 mod missing_fonts;
 mod notification_settings;

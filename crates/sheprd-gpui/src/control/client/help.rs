@@ -97,6 +97,35 @@ fn family(name: &str) -> &'static str {
     remote-control id. --worktree selects the agent’s checkout; --workspace selects
     a checkout by workspace id. Every agent in that checkout shows its labels.
     Requires the local remote-control daemon. --json returns the resulting tags.",
+        "lock" => {
+            "sheprd lock claim [PATH... | --all] [--wait S] [--reason TEXT] [--hook]
+    Atomically claim one or more files or folders (or the checkout root with
+    --all) for this pane for 15 idle minutes; repeat to renew. Component-aware
+    prefix matching prevents overlapping file/directory edits across tabs.
+    --wait (1-600) parks for instant wakeup and reports progress on stderr
+    every 5s, including when a holder is blocked waiting on user input.
+    Exact Wait-For Graph cycle detection rejects deadlocks immediately (exit 6,
+    JSON code \"deadlock\"). --hook marks the lease turn-scoped (auto-released
+    when the turn ends).
+sheprd lock release [PATH... | --all] [--hook-only]
+    Release this pane's locks (or only turn-scoped hook locks with --hook-only).
+    Attempting to release another pane's lock exits 6.
+sheprd lock [list] [--all]
+    List active locks and waiters in the caller's checkout (or across all
+    checkouts with --all). Exits 4 when there are none.
+sheprd lock check PATH...
+    Non-mutating conflict check; exits 0 when available or owned by this pane,
+    6 when held by another pane.
+sheprd lock unlock --force PATH...
+    Ask in Sheprd to break another pane's lock on PATH...; the user confirms
+    in the window.
+sheprd lock hook pre-tool-use [--wait S]
+sheprd lock hook release-turn
+    Managed agent hook entrypoints (fail-open outside Sheprd or when
+    locks.auto_hooks is off).
+sheprd lock hooks install claude|codex|opencode
+    Install opt-in file-lock hooks for an agent without replacing user hooks."
+        }
         "memory" => {
             "sheprd memory [list] [--all] [--limit N]\n    What agents learned about the current directory's repository: pinned\n    entries first, then the most recently used, of the repository and this\n    branch (--all: every branch's too).\nsheprd memory search WORDS... [--all] [--limit N]\n    Entries holding every word (as prefixes), else any, best first.\n    Search before starting a task.\nsheprd memory index [--chars N]\n    What an agent should see first, within N characters (default 3000):\n    pinned entries, this branch's, then the most recently used.\nsheprd memory get ID\n    One entry with its details.\nsheprd memory add [--branch] [--kind KIND] [--name NAME] [--pin]\n                  [--details TEXT] TEXT...\n    Keep TEXT (at most 500 bytes; more goes in --details, up to 16 KiB) for\n    the next agent in any worktree, tab, or chat of this repository, or with\n    --branch only for this branch's work. KIND is fact (default), gotcha,\n    command, decision, preference, or handoff. With --name, a later add of\n    that name updates the entry instead of adding another. Secrets, tokens,\n    and prompt markup are refused.\nsheprd memory pin|unpin ID\n    Pinned entries come first and are never dropped; at most 50.\nsheprd memory forget ID\n    Remove an entry that is wrong or no longer true.\n    These run here, on the host the repository is on; Sheprd need not run.\n    `list`, `search`, and `index` exit 4 when they find nothing."
         }

@@ -79,6 +79,10 @@ pub(crate) enum Page {
     Keybinds,
     /// Confirming the processes chosen there should end.
     KillProcesses,
+    /// Inspecting a tab's active/waiting file locks with one-click force-unlock.
+    LockInspect,
+    /// Confirming another pane's file locks should be broken.
+    LockUnlock,
     Menu,
     /// Where the pane menu's pane can move: new places, then other tabs.
     MovePane,

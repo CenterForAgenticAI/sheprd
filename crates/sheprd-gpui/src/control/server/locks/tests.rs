@@ -1,0 +1,470 @@
+#![allow(clippy::unwrap_used)]
+
+use super::{
+    engine::{ClaimOutcome, ClaimRequest, LockTable, OwnerKey, OwnerMeta, ReleaseError},
+    path::{NormalizedPath, canonicalize_for_lock},
+};
+use crate::control::protocol::locks::LockProvenance;
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn owner(pane: &str) -> OwnerKey {
+    OwnerKey {
+        daemon: Some("/tmp/herdr.sock".into()),
+        pane: Some(pane.into()),
+        terminal: None,
+    }
+}
+
+fn meta(label: &str, status: &str) -> OwnerMeta {
+    OwnerMeta {
+        label: Some(label.into()),
+        agent_status: Some(status.into()),
+        blocked: status == "blocked",
+    }
+}
+
+fn path(p: &str) -> NormalizedPath {
+    NormalizedPath::from_resolved(Path::new(p))
+}
+
+fn claim_req(
+    pane: &str,
+    paths: &[&str],
+    provenance: LockProvenance,
+    seq: Option<u64>,
+) -> ClaimRequest {
+    ClaimRequest {
+        endpoint: "local".into(),
+        owner: owner(pane),
+        owner_meta: meta(pane, "working"),
+        paths: paths.iter().map(|p| path(p)).collect(),
+        provenance,
+        reason: None,
+        ttl: Duration::from_secs(60),
+        waiter_sequence: seq,
+    }
+}
+
+#[test]
+fn component_prefix_does_not_confuse_sibling_names() {
+    let foo = path("/repo/src/foo");
+    let foobar = path("/repo/src/foobar");
+    let child = path("/repo/src/foo/bar.rs");
+    let root = path("/repo");
+
+    assert!(!foo.conflicts_with(&foobar));
+    assert!(foo.conflicts_with(&child));
+    assert!(child.conflicts_with(&foo));
+    assert!(root.conflicts_with(&foo));
+    assert!(root.conflicts_with(&foobar));
+}
+
+#[test]
+fn canonicalize_handles_symlinks_and_nonexistent_children() {
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    std::fs::create_dir_all(&real).unwrap();
+
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let a = canonicalize_for_lock(&real.join("sub/new_file.rs")).unwrap();
+        let b = canonicalize_for_lock(&link.join("sub/other/../new_file.rs")).unwrap();
+        assert_eq!(a, b);
+        assert!(a.conflicts_with(&b));
+    }
+
+    let missing = canonicalize_for_lock(&real.join("nested/brand_new.rs")).unwrap();
+    let parent = canonicalize_for_lock(&real.join("nested")).unwrap();
+    assert!(parent.conflicts_with(&missing));
+}
+
+#[test]
+fn atomic_multi_path_claim_grants_all_or_nothing() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    assert!(matches!(
+        table.try_claim(
+            claim_req("p1", &["/repo/b.rs"], LockProvenance::Manual, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // p2 requests a.rs and b.rs together: must fail atomically and NOT hold a.rs.
+    assert!(matches!(
+        table.try_claim(
+            claim_req(
+                "p2",
+                &["/repo/a.rs", "/repo/b.rs"],
+                LockProvenance::Manual,
+                None
+            ),
+            now
+        ),
+        ClaimOutcome::Conflict { .. }
+    ));
+
+    // p3 can still claim a.rs immediately because p2 acquired nothing.
+    assert!(matches!(
+        table.try_claim(
+            claim_req("p3", &["/repo/a.rs"], LockProvenance::Manual, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+}
+
+#[test]
+fn ab_ba_deadlock_detected_immediately() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/a.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+    assert!(matches!(
+        table.try_claim(
+            claim_req("B", &["/repo/b.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // A waits on b.rs (held by B) -> allowed.
+    let (_guard_a, _seq_a) = table
+        .register_waiter(
+            "local",
+            owner("A"),
+            meta("A", "working"),
+            vec![path("/repo/b.rs")],
+            now,
+        )
+        .unwrap();
+
+    // B tries to wait on a.rs (held by A) -> instant Deadlock!
+    let err = table
+        .register_waiter(
+            "local",
+            owner("B"),
+            meta("B", "working"),
+            vec![path("/repo/a.rs")],
+            now,
+        )
+        .err()
+        .expect("AB-BA cycle must be rejected");
+    let msg = err.format_message();
+    assert!(msg.contains("Deadlock detected"), "{msg}");
+    assert!(msg.contains("/repo/b.rs"), "{msg}");
+    assert!(msg.contains("/repo/a.rs"), "{msg}");
+}
+
+#[test]
+fn three_way_deadlock_cycle_detected() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    for (p, f) in [
+        ("A", "/repo/a.rs"),
+        ("B", "/repo/b.rs"),
+        ("C", "/repo/c.rs"),
+    ] {
+        assert!(matches!(
+            table.try_claim(claim_req(p, &[f], LockProvenance::Manual, None), now),
+            ClaimOutcome::Granted(_)
+        ));
+    }
+
+    let (_ga, _) = table
+        .register_waiter(
+            "local",
+            owner("A"),
+            meta("A", "working"),
+            vec![path("/repo/b.rs")],
+            now,
+        )
+        .unwrap();
+    let (_gb, _) = table
+        .register_waiter(
+            "local",
+            owner("B"),
+            meta("B", "working"),
+            vec![path("/repo/c.rs")],
+            now,
+        )
+        .unwrap();
+
+    // C waiting on a.rs closes C -> A -> B -> C.
+    let err = table
+        .register_waiter(
+            "local",
+            owner("C"),
+            meta("C", "working"),
+            vec![path("/repo/a.rs")],
+            now,
+        )
+        .err()
+        .expect("3-way cycle must be rejected");
+    let msg = err.format_message();
+    assert!(msg.contains("A"), "{msg}");
+    assert!(msg.contains("B"), "{msg}");
+    assert!(msg.contains("C"), "{msg}");
+}
+
+#[test]
+fn directory_upgrade_deadlock_detected() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/src/a.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+    assert!(matches!(
+        table.try_claim(
+            claim_req("B", &["/repo/src/b.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // A wants checkout root `.` -> blocked by B.
+    let (_ga, _) = table
+        .register_waiter(
+            "local",
+            owner("A"),
+            meta("A", "working"),
+            vec![path("/repo")],
+            now,
+        )
+        .unwrap();
+
+    // B also wants `.` -> cycle with A!
+    assert!(
+        table
+            .register_waiter(
+                "local",
+                owner("B"),
+                meta("B", "working"),
+                vec![path("/repo")],
+                now
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn fifo_barrier_prevents_starvation_without_blocking_active_holders() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    // A holds src/a.rs.
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/src/a.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // B queues for checkout root `/repo`.
+    let (_gb, seq_b) = table
+        .register_waiter(
+            "local",
+            owner("B"),
+            meta("B", "working"),
+            vec![path("/repo")],
+            now,
+        )
+        .unwrap();
+
+    // Brand-new C (holding nothing B waits on) trying to claim disjoint src/c.rs
+    // must queue behind B so B never starves.
+    match table.try_claim(
+        claim_req("C", &["/repo/src/c.rs"], LockProvenance::Hook, None),
+        now,
+    ) {
+        ClaimOutcome::Conflict { queued_behind, .. } => {
+            assert_eq!(queued_behind.len(), 1);
+            assert_eq!(queued_behind[0].pane_id.as_deref(), Some("B"));
+        }
+        other => panic!("expected C to queue behind B, got {other:?}"),
+    }
+
+    // Existing holder A (which B IS waiting on) claiming disjoint src/d.rs
+    // MUST succeed immediately rather than deadlocking against B's barrier!
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/src/d.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // Once A releases all locks, B's claim succeeds immediately.
+    table
+        .release(Some("local"), &owner("A"), &[], true, false, now)
+        .unwrap();
+    assert!(matches!(
+        table.try_claim(
+            claim_req("B", &["/repo"], LockProvenance::Hook, Some(seq_b)),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+}
+
+#[test]
+fn waiter_guard_drop_removes_wfg_edge_immediately() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/a.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+    assert!(matches!(
+        table.try_claim(
+            claim_req("B", &["/repo/b.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    let (guard_a, _) = table
+        .register_waiter(
+            "local",
+            owner("A"),
+            meta("A", "working"),
+            vec![path("/repo/b.rs")],
+            now,
+        )
+        .unwrap();
+    drop(guard_a);
+
+    // After A's Watch dropped (disconnect/timeout), B can safely wait on a.rs.
+    let (_guard_b, _) = table
+        .register_waiter(
+            "local",
+            owner("B"),
+            meta("B", "working"),
+            vec![path("/repo/a.rs")],
+            now,
+        )
+        .unwrap();
+}
+
+#[test]
+fn provenance_turn_release_keeps_manual_locks_and_releases_hook_locks() {
+    let mut table = LockTable::default();
+    let now = Instant::now();
+
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/hook.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/manual.rs"], LockProvenance::Manual, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // Re-claiming a manual lock from a hook must NOT downgrade it to Hook.
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/manual.rs"], LockProvenance::Hook, None),
+            now
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+
+    // Syncing Working -> Idle auto-releases only hook.rs.
+    table.sync_owner_states(|_| Some(meta("A", "working")), now);
+    table.sync_owner_states(|_| Some(meta("A", "idle")), now);
+
+    let (locks, _) = table.list("local", None, true, now);
+    assert_eq!(locks.len(), 1);
+    assert_eq!(locks[0].path, "/repo/manual.rs");
+    assert_eq!(locks[0].provenance, LockProvenance::Manual);
+}
+
+#[test]
+fn ttl_expiry_and_pane_close_prune_locks_and_report_blocked_holders() {
+    let mut table = LockTable::default();
+    let t0 = Instant::now();
+
+    assert!(matches!(
+        table.try_claim(
+            claim_req("A", &["/repo/a.rs"], LockProvenance::Manual, None),
+            t0
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+    table.sync_owner_states(|_| Some(meta("A", "blocked")), t0);
+
+    match table.try_claim(
+        claim_req("B", &["/repo/a.rs"], LockProvenance::Hook, None),
+        t0,
+    ) {
+        ClaimOutcome::Conflict {
+            any_holder_blocked, ..
+        } => assert!(any_holder_blocked),
+        other => panic!("expected conflict, got {other:?}"),
+    }
+
+    // Another owner cannot release A's lock.
+    assert!(matches!(
+        table.release(
+            Some("local"),
+            &owner("B"),
+            &[path("/repo/a.rs")],
+            false,
+            false,
+            t0
+        ),
+        Err(ReleaseError::OwnedByOther(_))
+    ));
+
+    // Pane close prunes immediately.
+    assert_eq!(
+        table.prune_dead_owners(|o| o.pane.as_deref() != Some("A"), t0),
+        1
+    );
+    assert!(table.list("local", None, true, t0).0.is_empty());
+
+    // TTL expiry prunes after deadline.
+    assert!(matches!(
+        table.try_claim(
+            claim_req("B", &["/repo/b.rs"], LockProvenance::Manual, None),
+            t0
+        ),
+        ClaimOutcome::Granted(_)
+    ));
+    assert_eq!(table.prune_expired(t0 + Duration::from_secs(61)), 1);
+    assert!(
+        table
+            .list("local", None, true, t0 + Duration::from_secs(61))
+            .0
+            .is_empty()
+    );
+}
