@@ -225,10 +225,17 @@ bundle profile="release" features="":
         python3 scripts/release/fetch-herdr-core.py "$(rustc -vV | sed -n 's/^host: //p')" target/{{profile}} >/dev/null \
             || echo "warning: no herdr-core bundled; Herdr 2 terminals need one on PATH" >&2
     fi
-    rm -f "$app/Contents/MacOS/herdr-core"
-    if [ -f "$core" ]; then
-        cp "$core" "$app/Contents/MacOS/herdr-core"
-        codesign --force --sign - "$app/Contents/MacOS/herdr-core"
+    # Replace it only when the fetched copy is newer: a running core spawns
+    # its terminal holder from its own path and refuses one whose file
+    # changed, so re-copying the same pinned binary on every bundle broke
+    # Herdr 2 terminals until `hc server restart`.
+    bundled="$app/Contents/MacOS/herdr-core"
+    if [ ! -f "$core" ]; then
+        rm -f "$bundled"
+    elif [ ! -f "$bundled" ] || [ "$core" -nt "$bundled" ]; then
+        rm -f "$bundled"
+        cp "$core" "$bundled"
+        codesign --force --sign - "$bundled"
     fi
     for helper in acp automate remote-control nearby; do
         rm -f "$app/Contents/MacOS/herdr-$helper"
