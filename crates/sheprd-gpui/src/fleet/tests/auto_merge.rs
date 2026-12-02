@@ -177,71 +177,138 @@ fn auto_share_plain_checks_removed_relays_membership_and_relay_targets() {
     );
 }
 
+fn reach_machines(fleet: &mut Fleet, entries: &[(&str, &str)]) {
+    let machines = entries
+        .iter()
+        .map(|(id, target)| {
+            (
+                (*id).to_owned(),
+                Machine {
+                    target: ssh(target),
+                    label: (*id).to_owned(),
+                },
+            )
+        })
+        .collect();
+    fleet.windows.insert(
+        EntityId::from(1_u64),
+        Reached {
+            machines,
+            at: Instant::now(),
+        },
+    );
+}
+
 #[test]
-fn gaining_relays_restarts_plain_hosts_waiting_to_merge() {
+fn gaining_relays_restarts_only_approved_plain_hosts_waiting_to_merge() {
     let without_relays = member_view(&[]);
     let with_relays = member_view(&["https://relay.example"]);
+    let fleet_id = without_relays.fleet.clone();
     let mut fleet = Fleet {
         view: Some(without_relays),
         reads: 1,
         ..Fleet::default()
     };
+    reach_machines(
+        &mut fleet,
+        &[
+            ("approved-plain", "deploy@build-01"),
+            ("unapproved-plain", "deploy@build-02"),
+        ],
+    );
+    fleet
+        .approved_merges
+        .insert("deploy@build-01".into(), (fleet_id, Instant::now()));
     let (plain, _) = link(Standing::NoDaemon, Duration::ZERO, &[]);
     let (member, _) = link(Standing::Member, Duration::ZERO, &["h1"]);
     let (removed, _) = link(Standing::Removed, Duration::ZERO, &[]);
-    fleet.links.insert("plain".into(), plain);
+    fleet.links.insert("approved-plain".into(), plain.clone());
+    fleet.links.insert("unapproved-plain".into(), plain);
     fleet.links.insert("member".into(), member);
     fleet.links.insert("removed".into(), removed);
 
     fleet.answered(1, Ok(Some(with_relays)));
-    assert_eq!(fleet.links["plain"].standing, Standing::Unknown);
+    assert_eq!(fleet.links["approved-plain"].standing, Standing::Unknown);
+    assert_eq!(fleet.links["unapproved-plain"].standing, Standing::NoDaemon);
     assert_eq!(fleet.links["member"].standing, Standing::Member);
     assert_eq!(fleet.links["removed"].standing, Standing::Removed);
 }
 
 #[gpui::test]
-fn auto_merge_allows_parallel_machines_but_respects_pairing_hold_and_membership(
-    cx: &mut gpui::TestAppContext,
-) {
+fn auto_merge_requires_explicit_approval_and_consumes_it_once(cx: &mut gpui::TestAppContext) {
     let view = member_view(&["https://relay.example"]);
     let fleet_id = view.fleet.clone();
+    let t1 = ssh("penso@m1");
+    let t2 = ssh("penso@m2");
+    let t3 = ssh("penso@m3");
     cx.update(|cx| {
         Fleet::install(cx);
         Fleet::set_view(cx, Some(view));
-        // Two distinct machines may auto-merge concurrently.
-        assert!(Fleet::begin_auto_merge(cx, "m1", &fleet_id));
-        assert!(Fleet::begin_auto_merge(cx, "m2", &fleet_id));
-        // The same machine cannot start twice.
-        assert!(!Fleet::begin_auto_merge(cx, "m1", &fleet_id));
-        // Wrong fleet is refused.
-        assert!(!Fleet::begin_auto_merge(cx, "m3", &"0".repeat(64)));
+        // Unapproved SSH targets are never auto-merged.
+        assert!(!Fleet::begin_auto_merge(cx, "m1", &t1, &fleet_id));
+        assert!(!Fleet::begin_auto_merge(
+            cx,
+            "local",
+            &ConnectTarget::Local,
+            &fleet_id
+        ));
+
+        // Explicit approval allows distinct machines to merge concurrently,
+        // and each approval is consumed once started.
+        Fleet::approve_merge(cx, "penso@m1".into());
+        Fleet::approve_merge(cx, "penso@m2".into());
+        assert!(Fleet::begin_auto_merge(cx, "m1", &t1, &fleet_id));
+        assert!(Fleet::begin_auto_merge(cx, "m2", &t2, &fleet_id));
+        // Cannot start twice or reuse a consumed approval even after acting ends.
+        assert!(!Fleet::begin_auto_merge(cx, "m1", &t1, &fleet_id));
         Fleet::set_acting(cx, "m1", false);
         Fleet::set_acting(cx, "m2", false);
-        // Pairing hold blocks auto-merge until released.
+        assert!(!Fleet::begin_auto_merge(cx, "m1", &t1, &fleet_id));
+
+        // Wrong fleet is refused; pairing hold blocks until released without
+        // consuming the approval.
+        Fleet::approve_merge(cx, "penso@m3".into());
+        assert!(!Fleet::begin_auto_merge(cx, "m3", &t3, &"0".repeat(64)));
         assert!(Fleet::hold_for_pairing(cx, 7));
-        assert!(!Fleet::begin_auto_merge(cx, "m3", &fleet_id));
+        assert!(!Fleet::begin_auto_merge(cx, "m3", &t3, &fleet_id));
         Fleet::release_pairing(cx, 7);
-        assert!(Fleet::begin_auto_merge(cx, "m3", &fleet_id));
+        assert!(Fleet::begin_auto_merge(cx, "m3", &t3, &fleet_id));
         Fleet::set_acting(cx, "m3", false);
     });
 }
 
 #[gpui::test]
-fn releasing_a_pairing_hold_retries_running_syncs_that_settle_unmerged(
-    cx: &mut gpui::TestAppContext,
-) {
+fn releasing_a_pairing_hold_retries_only_approved_running_syncs(cx: &mut gpui::TestAppContext) {
     let view = member_view(&["https://relay.example"]);
     cx.update(|cx| {
         Fleet::install(cx);
         Fleet::set_view(cx, Some(view));
+        let window = EntityId::from(2_u64);
+        let reachable = BTreeMap::from([
+            ("in-flight".into(), Daemon::Remote(ssh("penso@in-flight"))),
+            (
+                "in-flight-member".into(),
+                Daemon::Remote(ssh("penso@member")),
+            ),
+            ("unapproved".into(), Daemon::Remote(ssh("penso@unapproved"))),
+            ("settled".into(), Daemon::Remote(ssh("penso@settled"))),
+        ]);
+        Fleet::reach(cx, window, &reachable, &Default::default());
         assert!(Fleet::hold_for_pairing(cx, 9));
-        // A sync started during the pairing hold (running, still Unknown)
+        Fleet::approve_merge(cx, "penso@in-flight".into());
+        Fleet::approve_merge(cx, "penso@member".into());
+        Fleet::approve_merge(cx, "penso@settled".into());
+        // Syncs started during the pairing hold (running, still Unknown)
         // and another already settled to Outside.
         Fleet::set_link(cx, "in-flight", |link| {
             link.running = true;
             link.standing = Standing::Unknown;
         });
         Fleet::set_link(cx, "in-flight-member", |link| {
+            link.running = true;
+            link.standing = Standing::Unknown;
+        });
+        Fleet::set_link(cx, "unapproved", |link| {
             link.running = true;
             link.standing = Standing::Unknown;
         });
@@ -252,9 +319,14 @@ fn releasing_a_pairing_hold_retries_running_syncs_that_settle_unmerged(
 
         Fleet::release_pairing(cx, 9);
 
-        // The already-settled link restarted immediately; running links
-        // keep a pending retry.
+        // The already-settled approved link restarted immediately; approved
+        // running links keep a pending retry; unapproved running links do not.
         assert_eq!(Fleet::standing(cx, "settled"), Standing::Unknown);
+        Fleet::set_link(cx, "unapproved", |link| {
+            assert!(!link.retry_merge);
+            link.settle(Standing::Outside, Vec::new(), Vec::new(), None);
+            assert_eq!(link.standing, Standing::Outside);
+        });
         Fleet::set_link(cx, "in-flight", |link| {
             assert!(link.retry_merge);
             link.settle(Standing::Outside, Vec::new(), Vec::new(), None);
@@ -280,14 +352,25 @@ fn releasing_a_pairing_hold_retries_running_syncs_that_settle_unmerged(
 }
 
 #[test]
-fn gaining_relays_retries_running_syncs_that_settle_as_plain() {
+fn gaining_relays_retries_approved_running_syncs_that_settle_as_plain() {
     let without_relays = member_view(&[]);
     let with_relays = member_view(&["https://relay.example"]);
+    let fleet_id = without_relays.fleet.clone();
     let mut fleet = Fleet {
         view: Some(without_relays),
         reads: 1,
         ..Fleet::default()
     };
+    reach_machines(
+        &mut fleet,
+        &[
+            ("running-plain", "deploy@build-01"),
+            ("unapproved-plain", "deploy@build-02"),
+        ],
+    );
+    fleet
+        .approved_merges
+        .insert("deploy@build-01".into(), (fleet_id, Instant::now()));
     fleet.links.insert(
         "running-plain".into(),
         Link {
@@ -295,10 +378,20 @@ fn gaining_relays_retries_running_syncs_that_settle_as_plain() {
             ..Link::default()
         },
     );
+    fleet.links.insert(
+        "unapproved-plain".into(),
+        Link {
+            running: true,
+            ..Link::default()
+        },
+    );
     fleet.answered(1, Ok(Some(with_relays)));
-    let link = fleet.links.get_mut("running-plain").unwrap();
-    assert!(link.retry_merge);
-    link.settle(Standing::NoDaemon, Vec::new(), Vec::new(), None);
-    assert_eq!(link.standing, Standing::Unknown);
-    assert!(link.due(&[], Instant::now()));
+    let approved = fleet.links.get_mut("running-plain").unwrap();
+    assert!(approved.retry_merge);
+    approved.settle(Standing::NoDaemon, Vec::new(), Vec::new(), None);
+    assert_eq!(approved.standing, Standing::Unknown);
+    assert!(approved.due(&[], Instant::now()));
+
+    let unapproved = fleet.links.get_mut("unapproved-plain").unwrap();
+    assert!(!unapproved.retry_merge);
 }

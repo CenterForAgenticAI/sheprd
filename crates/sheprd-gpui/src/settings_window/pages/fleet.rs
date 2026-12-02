@@ -46,6 +46,8 @@ pub(in crate::settings_window) struct FleetPage {
     error: Option<String>,
     /// The person put off inviting the computers reached, for this visit.
     not_now: bool,
+    /// The person put off sharing the plain SSH hosts reached, for this visit.
+    plain_not_now: bool,
     /// The member `sheprd fleet join` named, to join through first.
     join_through: Option<String>,
 }
@@ -271,7 +273,9 @@ impl SettingsWindow {
                 )
                 .children(self.fleet_scrub_only(cx));
         }
-        page = page.children(self.fleet_invite_card(cx));
+        page = page
+            .children(self.fleet_invite_card(cx))
+            .children(self.fleet_share_plain_card(&view, cx));
         let joins = self.fleet_joins(&view, cx);
         if !joins.is_empty() {
             page = page

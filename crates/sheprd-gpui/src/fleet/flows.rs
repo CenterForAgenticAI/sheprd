@@ -378,7 +378,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                             return Ok((standing, Vec::new(), view.heads.clone()));
                         }
                         super::plain::SyncOutcome::AutoShare => {
-                            if !cx.update(|cx| Fleet::begin_auto_merge(cx, &id, &fleet)) {
+                            if !cx.update(|cx| Fleet::begin_auto_merge(cx, &id, target, &fleet)) {
                                 return Ok((Standing::NoDaemon, Vec::new(), Vec::new()));
                             }
                             let shared = super::plain::share_one(
@@ -487,7 +487,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                         return Ok((standing, Vec::new(), view.heads.clone()));
                     }
                     if should_auto_invite(&view, auto_merge, target, was.as_deref(), &removed_all)
-                        && cx.update(|cx| Fleet::begin_auto_merge(cx, &id, &fleet))
+                        && cx.update(|cx| Fleet::begin_auto_merge(cx, &id, target, &fleet))
                     {
                         let invited = invite_one(&client, &executor, &machine, &fleet, true).await;
                         cx.update(|cx| Fleet::set_acting(cx, &id, false));
@@ -637,10 +637,22 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
         cx.update(|cx| {
             let mut retry = false;
             match outcome {
-                Ok((standing, heads, synced)) => Fleet::set_link(cx, &id, |link| {
-                    link.settle(standing, heads, synced, proven_as);
-                    retry = link.standing == Standing::Unknown;
-                }),
+                Ok((standing, heads, synced)) => {
+                    if matches!(
+                        standing,
+                        Standing::Member
+                            | Standing::Agent
+                            | Standing::Elsewhere
+                            | Standing::Removed
+                            | Standing::Unchecked
+                    ) {
+                        Fleet::clear_merge_approval(cx, &machine.target);
+                    }
+                    Fleet::set_link(cx, &id, |link| {
+                        link.settle(standing, heads, synced, proven_as);
+                        retry = link.standing == Standing::Unknown;
+                    });
+                }
                 Err(error) => {
                     tracing::debug!(%error, "Could not sync the fleet with a machine");
                     Fleet::set_link(cx, &id, |link| {
