@@ -107,12 +107,18 @@ impl Scan {
             _ => {}
         }
         // A limit or a shell around the script: what it runs comes after.
+        let mut part_timeout: Option<u64> = None;
+        let (was_slept, was_watches, was_before_ms) = (self.slept, self.watches, self.before_ms);
+        let mut unwrapped_shell = false;
         loop {
             if let Some((limit, rest)) = timeout_args(words) {
-                // Only a top-level `timeout` bounds the whole wait; one inside
-                // a loop or after a pause bounds only that single check.
-                if self.open == 0 && !self.polled && self.before_ms == 0 {
-                    self.timeout_ms = self.timeout_ms.or(limit);
+                // Only a top-level `timeout` can bound the whole wait; we apply
+                // it after reading the wrapped command if that command waits.
+                if self.open == 0
+                    && !self.polled
+                    && let Some(limit) = limit
+                {
+                    part_timeout = Some(part_timeout.map_or(limit, |prev| prev.min(limit)));
                 }
                 words = self.strip_words(rest, subst_depth);
                 continue;
@@ -121,10 +127,27 @@ impl Scan {
                 if depth < MAX_DEPTH {
                     self.read(script, depth + 1);
                 }
-                return true;
+                unwrapped_shell = true;
+                break;
             }
             break;
         }
+        if !unwrapped_shell {
+            self.run_command(words, subst_depth);
+        }
+        if let Some(limit) = part_timeout {
+            if (self.slept && !was_slept) || (self.watches && !was_watches) {
+                let bound = was_before_ms.saturating_add(limit);
+                self.timeout_ms = Some(self.timeout_ms.map_or(bound, |prev| prev.min(bound)));
+            } else if self.before_ms > was_before_ms {
+                let added = self.before_ms - was_before_ms;
+                self.before_ms = was_before_ms.saturating_add(added.min(limit));
+            }
+        }
+        unwrapped_shell
+    }
+
+    fn run_command(&mut self, words: &[&str], subst_depth: u8) {
         let in_header = self.header == Some(subst_depth);
         if let [range] = words
             && in_header
@@ -132,10 +155,10 @@ impl Scan {
             && let (Ok(from), Ok(to)) = (from.parse::<u64>(), to.parse::<u64>())
         {
             self.count(Some(from.abs_diff(to).saturating_add(1)));
-            return false;
+            return;
         }
         let Some(&first) = words.first() else {
-            return false;
+            return;
         };
         let name = program(first);
         match name {
@@ -187,7 +210,6 @@ impl Scan {
             }
             _ => {}
         }
-        false
     }
 
     /// Strips shell keywords, `env`, and leading variable assignments, noting
@@ -339,7 +361,7 @@ impl Scan {
         if !waits {
             return None;
         }
-        let limit_ms = self.timeout_ms.or(if self.slept {
+        let natural_limit = if self.slept {
             self.tries
                 .zip(self.every_ms)
                 .map(|(tries, every)| tries.saturating_mul(every).saturating_add(self.before_ms))
@@ -347,7 +369,11 @@ impl Scan {
             None
         } else {
             Some(self.before_ms)
-        });
+        };
+        let limit_ms = match (self.timeout_ms, natural_limit) {
+            (Some(timeout), Some(natural)) => Some(timeout.min(natural)),
+            (timeout, natural) => timeout.or(natural),
+        };
         let target = self
             .target
             .or(self.command.map(Target::Command))

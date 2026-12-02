@@ -221,6 +221,19 @@ fn double_quoted_command_substitutions_are_read_but_literals_are_not() {
     let found = poll("sleep 30; timeout 5 gh pr view 7").unwrap();
     assert_eq!(found.target, Target::Pull(7));
     assert_eq!(found.limit_ms, Some(30_000));
+    // A timeout around a waiting loop after an earlier pause still bounds the
+    // wait and includes that earlier pause; a timeout around a non-waiting
+    // command before a pause does not cap the later pause.
+    let found = poll(
+        "sleep 1; timeout 300 bash -c 'for i in {1..60}; do sleep 10; gh pr checks 1827; done'",
+    )
+    .unwrap();
+    assert_eq!(found.target, Target::Checks(Some(1827)));
+    assert_eq!(found.limit_ms, Some(301_000));
+    let found = poll("timeout 5 bash -c 'cargo test'; sleep 60").unwrap();
+    assert_eq!(found.limit_ms, Some(60_000));
+    let found = poll("timeout 30 sleep 60").unwrap();
+    assert_eq!(found.limit_ms, Some(30_000));
 
     // A quoted `"$(seq 1 9)"` expands to a single item in the shell, not nine
     // iterations, while an unquoted `$(seq 1 9)` inside a substituted loop
