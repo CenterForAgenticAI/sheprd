@@ -351,6 +351,7 @@ impl Fleet {
         };
         let mine = view.heads.clone();
         let fleet = view.fleet.clone();
+        let auto_merge = !this.holding(now);
         let due: Vec<(String, Machine)> = this
             .reached(now)
             .into_iter()
@@ -360,7 +361,7 @@ impl Fleet {
             })
             .collect();
         for (id, machine) in due {
-            flows::sync(cx, id, machine, fleet.clone());
+            flows::sync(cx, id, machine, fleet.clone(), auto_merge);
         }
     }
 
@@ -454,11 +455,17 @@ impl Fleet {
     }
 
     /// Forgets what machines said when it no longer holds under `view`:
-    /// every link once this computer is in another fleet or none, and the
-    /// stop on a removed host the fleet shares again.
+    /// every link once this computer is in another fleet or none, plain hosts
+    /// waiting for this computer to have relays, and the stop on a removed
+    /// host the fleet shares again.
     fn forget_stale_links(&mut self, view: Option<&View>) {
         let fleet = |view: Option<&View>| view.map(|view| view.fleet.clone());
         let other = fleet(self.view.as_ref()) != fleet(view);
+        let gained_relays = self
+            .view
+            .as_ref()
+            .is_some_and(|old| plain::relays(old).is_empty())
+            && view.is_some_and(|new| !plain::relays(new).is_empty());
         for link in self.links.values_mut() {
             let shared_again = link.standing == Standing::Removed
                 && view.is_some_and(|view| {
@@ -466,7 +473,8 @@ impl Fleet {
                         .iter()
                         .any(|host| Some(&host.id) == link.host.as_ref())
                 });
-            if other || shared_again {
+            let ready_for_plain = gained_relays && link.standing == Standing::NoDaemon;
+            if other || shared_again || ready_for_plain {
                 link.restart();
             }
         }
@@ -540,6 +548,29 @@ impl Fleet {
 
     fn set_link(cx: &mut App, id: &str, change: impl FnOnce(&mut Link)) {
         cx.update_global::<Self, _>(|this, _| change(this.links.entry(id.to_owned()).or_default()));
+    }
+
+    /// Marks `id` as acting for an automatic merge into `fleet`, unless this
+    /// computer is no longer a live member of `fleet`, a pairing holds the
+    /// fleet, or `id` is already acting.
+    fn begin_auto_merge(cx: &mut App, id: &str, fleet: &str) -> bool {
+        if !cx.has_global::<Self>() {
+            return false;
+        }
+        let started = cx.update_global::<Self, _>(|this, _| {
+            if this.member_fleet() != Some(fleet)
+                || this.holding(Instant::now())
+                || this.acting.contains(id)
+            {
+                return false;
+            }
+            this.acting.insert(id.to_owned());
+            true
+        });
+        if started {
+            cx.refresh_windows();
+        }
+        started
     }
 
     fn set_acting(cx: &mut App, id: &str, acting: bool) {

@@ -10,7 +10,7 @@ use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::{
     Request, Response,
     fleet::{
-        Bundle, HostIntro, HostKind, Method, saved,
+        Bundle, HostIntro, HostKind, Method, View, saved,
         sync::{self, Answer, Applied, Apply, Ask},
     },
 };
@@ -58,6 +58,9 @@ pub(super) enum Asked {
     /// Answered with no fleet yet, and proved with its CA to be one of our
     /// live hosts (never a removed one): its initial handover never landed.
     MissingLog(String),
+    /// Answered with no fleet, and proved with its CA to be one of our
+    /// removed hosts: never handed the log and never auto-invited.
+    Removed(String),
     /// Answered for our fleet without proving to be one of our hosts.
     Unproven,
 }
@@ -90,10 +93,13 @@ pub(super) fn classify_answer_with(
         });
     }
     if theirs.fleet.is_empty() {
-        return match prove(&theirs, nonce, live_hosts) {
-            Some(host) => Ok(Asked::MissingLog(host)),
-            None => Err(Error::NotInFleet),
-        };
+        if let Some(host) = prove(&theirs, nonce, live_hosts) {
+            return Ok(Asked::MissingLog(host));
+        }
+        if let Some(host) = prove(&theirs, nonce, removed) {
+            return Ok(Asked::Removed(host));
+        }
+        return Err(Error::NotInFleet);
     }
     Err(Error::OtherFleet)
 }
@@ -138,13 +144,16 @@ pub(super) async fn hand_over(
     fleet: &str,
     peer: Option<&str>,
 ) -> Result<(), Error> {
-    hand_over_with(client, executor, target, fleet, peer, false).await
+    hand_over_with(client, executor, target, fleet, peer, false)
+        .await
+        .map(|_| ())
 }
 
 /// Hands this computer's whole log to `target` one answer at a time,
 /// enforcing `peer` on every local export when named (so the daemon stops
 /// exporting if that host is removed mid-handover), and setting `rejoin`
-/// only for an explicit host share.
+/// only for an explicit host share. Returns the remote's heads and this
+/// computer's heads when handover finishes.
 async fn hand_over_with(
     client: &crate::remote::supervisor::Client,
     executor: &BackgroundExecutor,
@@ -152,7 +161,7 @@ async fn hand_over_with(
     fleet: &str,
     peer: Option<&str>,
     rejoin: bool,
-) -> Result<(), Error> {
+) -> Result<(Vec<String>, Vec<String>), Error> {
     let mut theirs = Vec::new();
     for _ in 0..MAX_PARTS {
         let part = applied(
@@ -165,8 +174,9 @@ async fn hand_over_with(
             },
         )
         .await?;
+        let ours = part.heads.clone();
         if part.ops.is_empty() {
-            return Ok(());
+            return Ok((ours.clone(), ours));
         }
         let more = part.more;
         let send = Apply {
@@ -182,7 +192,7 @@ async fn hand_over_with(
             .await?
             .heads;
         if !more {
-            return Ok(());
+            return Ok((theirs, ours));
         }
     }
     Err(Error::TooLarge)
@@ -226,6 +236,30 @@ async fn hand_removal(
     Err(Error::TooLarge)
 }
 
+/// Whether a Sheprd machine in no fleet (`Error::NotInFleet`) should be
+/// automatically invited as a member of `view`'s fleet.
+pub(crate) fn should_auto_invite(
+    view: &View,
+    auto_merge: bool,
+    target: &ConnectTarget,
+    was: Option<&str>,
+    removed: &[String],
+) -> bool {
+    if !auto_merge || !view.members.iter().any(|member| member.id == view.me) {
+        return false;
+    }
+    if was.is_some_and(|host| removed.iter().any(|gone| gone == host)) {
+        return false;
+    }
+    let Ok(ssh_target) = super::plain::strict_target(target) else {
+        return false;
+    };
+    !view
+        .hosts
+        .iter()
+        .any(|host| host.target.as_deref() == Some(ssh_target.as_str()))
+}
+
 /// Syncs `machine` with this computer's fleet `fleet`:
 ///
 /// 1. asks the machine for what this computer lacks, naming no fleet,
@@ -236,9 +270,11 @@ async fn hand_removal(
 ///    the machine lacks, asking again while the machine has more;
 /// 3. sends the machine that, one answer at a time.
 ///
-/// A machine with no Sheprd daemon may be a plain host of this fleet: its
-/// relay agent is kept current instead (`plain::sync`).
-pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String) {
+/// When `auto_merge` is set and this computer is a live member, a newly
+/// reached SSH machine in no fleet that was not removed from this fleet
+/// merges automatically: a machine running Sheprd is invited as a member,
+/// and a plain SSH machine without a relay agent is shared as a plain host.
+pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, auto_merge: bool) {
     let Some(client) = Supervisor::client(cx) else {
         return;
     };
@@ -270,11 +306,15 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String) {
                 .map(|host| host.id.clone())
                 .collect();
             // A host the fleet removed still proves itself, so it is
-            // handed its removal, and nothing else.
-            let removed = match daemon(&client, Ask::RemovedHosts).await {
-                Ok(Answer::Hosts { hosts }) => hosts,
-                _ => Vec::new(),
+            // handed its removal, and nothing else. Auto-merge runs only
+            // when the removed list was read cleanly, so a removed host is
+            // never brought back on a transient daemon failure.
+            let (removed, known_removed) = match daemon(&client, Ask::RemovedHosts).await {
+                Ok(Answer::Hosts { hosts }) => (hosts, true),
+                _ => (Vec::new(), false),
             };
+            let auto_merge = auto_merge && known_removed;
+            let is_member = view.members.iter().any(|member| member.id == view.me);
             let target = &machine.target;
             let (mut theirs, proven) = match ask_proven(
                 &executor,
@@ -286,14 +326,64 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String) {
             )
             .await
             {
-                // No Sheprd daemon: perhaps a plain host of this fleet.
+                // No Sheprd daemon: perhaps a plain host of this fleet, or
+                // a plain SSH machine to merge automatically.
                 Err(Error::NoProgram) => {
-                    let (standing, host) =
-                        super::plain::sync(&client, &executor, &machine, &view).await?;
-                    // The host its agent serves: what a removal and a
-                    // later share again are recognized by.
-                    proven_as = host;
-                    return Ok((standing, Vec::new(), view.heads.clone()));
+                    let can_auto_share = auto_merge
+                        && is_member
+                        && was.as_ref().is_none_or(|host| !removed.contains(host));
+                    let (plain_outcome, host) = super::plain::sync(
+                        &client,
+                        &executor,
+                        &machine,
+                        &view,
+                        &removed,
+                        can_auto_share,
+                    )
+                    .await?;
+                    match plain_outcome {
+                        super::plain::SyncOutcome::Settled(standing) => {
+                            // The host its agent serves: what a removal and a
+                            // later share again are recognized by.
+                            proven_as = host;
+                            return Ok((standing, Vec::new(), view.heads.clone()));
+                        }
+                        super::plain::SyncOutcome::AutoShare => {
+                            if !cx.update(|cx| Fleet::begin_auto_merge(cx, &id, &fleet)) {
+                                return Ok((Standing::NoDaemon, Vec::new(), Vec::new()));
+                            }
+                            let shared = super::plain::share_one(
+                                &client,
+                                &executor,
+                                &machine,
+                                &view,
+                                Vec::new(),
+                            )
+                            .await;
+                            cx.update(|cx| Fleet::set_acting(cx, &id, false));
+                            match shared {
+                                Ok(host) => {
+                                    proven_as = Some(host);
+                                    let synced = match daemon(&client, Ask::Status).await {
+                                        Ok(Answer::Status {
+                                            view: Some(updated),
+                                            ..
+                                        }) => updated.heads,
+                                        _ => view.heads.clone(),
+                                    };
+                                    return Ok((Standing::Agent, Vec::new(), synced));
+                                }
+                                Err(error) => {
+                                    tracing::warn!(
+                                        %error,
+                                        machine = %machine.label,
+                                        "Could not automatically share plain host with the fleet"
+                                    );
+                                    return Ok((Standing::NoDaemon, Vec::new(), Vec::new()));
+                                }
+                            }
+                        }
+                    }
                 }
                 // Live host of our fleet that holds no log yet (e.g. its
                 // initial Bluetooth or SSH handover was cut off): hand the
@@ -305,7 +395,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String) {
                     match hand_over_with(&client, &executor, target, &fleet, Some(&proven), false)
                         .await
                     {
-                        Ok(()) => {
+                        Ok(_) => {
                             if let Ok(Asked::Fleet(after, again)) = ask_proven(
                                 &executor,
                                 target,
@@ -324,19 +414,58 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String) {
                         Err(Error::NoProgram) => {}
                         Err(error) => return Err(error),
                     }
-                    let (standing, host) =
-                        super::plain::sync(&client, &executor, &machine, &view).await?;
+                    let (plain_outcome, host) =
+                        super::plain::sync(&client, &executor, &machine, &view, &removed, false)
+                            .await?;
+                    let super::plain::SyncOutcome::Settled(standing) = plain_outcome else {
+                        return Ok((Standing::Outside, Vec::new(), view.heads.clone()));
+                    };
                     proven_as = host;
                     return Ok((beside_daemon(standing), Vec::new(), view.heads.clone()));
                 }
-                // Sheprd in no fleet: a computer to invite, unless it
-                // is also a plain host of this fleet, whose agent is
-                // still kept current.
+                // Removed host that already forgot the fleet: never handed
+                // the log and never auto-invited.
+                Ok(Asked::Removed(proven)) => {
+                    proven_as = Some(proven);
+                    return Ok((Standing::Removed, Vec::new(), Vec::new()));
+                }
+                // Sheprd in no fleet: keep its plain-host agent if it is
+                // already one of ours; otherwise automatically invite it
+                // as a member when eligible.
                 Err(Error::NotInFleet) => {
-                    let (standing, host) =
-                        super::plain::sync(&client, &executor, &machine, &view).await?;
+                    let (plain_outcome, host) =
+                        super::plain::sync(&client, &executor, &machine, &view, &removed, false)
+                            .await?;
+                    let standing = match plain_outcome {
+                        super::plain::SyncOutcome::Settled(standing) => beside_daemon(standing),
+                        super::plain::SyncOutcome::AutoShare => Standing::Outside,
+                    };
+                    if matches!(standing, Standing::Agent | Standing::Removed) {
+                        proven_as = host;
+                        return Ok((standing, Vec::new(), view.heads.clone()));
+                    }
+                    if should_auto_invite(&view, auto_merge, target, was.as_deref(), &removed)
+                        && cx.update(|cx| Fleet::begin_auto_merge(cx, &id, &fleet))
+                    {
+                        let invited = invite_one(&client, &executor, &machine, &fleet).await;
+                        cx.update(|cx| Fleet::set_acting(cx, &id, false));
+                        match invited {
+                            Ok((peer, theirs_heads, ours_heads)) => {
+                                proven_as = peer;
+                                return Ok((Standing::Member, theirs_heads, ours_heads));
+                            }
+                            Err(error) => {
+                                tracing::warn!(
+                                    %error,
+                                    machine = %machine.label,
+                                    "Could not automatically invite computer to the fleet"
+                                );
+                                return Ok((Standing::Outside, Vec::new(), Vec::new()));
+                            }
+                        }
+                    }
                     proven_as = host;
-                    return Ok((beside_daemon(standing), Vec::new(), view.heads.clone()));
+                    return Ok((standing, Vec::new(), view.heads.clone()));
                 }
                 // A host the fleet removed that is in another fleet
                 // now has forgotten this one.
@@ -396,7 +525,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String) {
                 .await
                 {
                     Ok(Asked::Fleet(next, again)) => (next, again),
-                    Ok(Asked::Unproven | Asked::MissingLog(_))
+                    Ok(Asked::Unproven | Asked::MissingLog(_) | Asked::Removed(_))
                     | Err(Error::NoProgram | Error::NotInFleet | Error::OtherFleet) => {
                         return Ok((Standing::Outside, Vec::new(), Vec::new()));
                     }
@@ -565,7 +694,7 @@ async fn invite_one(
     executor: &BackgroundExecutor,
     machine: &Machine,
     fleet: &str,
-) -> Result<(), Error> {
+) -> Result<(Option<String>, Vec<String>, Vec<String>), Error> {
     let target = machine.target.clone();
     let named = fleet.to_owned();
     let (bundle, signature) = executor
@@ -585,7 +714,7 @@ async fn invite_one(
         },
     )
     .await?;
-    hand_over_with(
+    let (theirs, ours) = hand_over_with(
         client,
         executor,
         &machine.target,
@@ -593,7 +722,8 @@ async fn invite_one(
         peer.as_deref(),
         false,
     )
-    .await
+    .await?;
+    Ok((peer, theirs, ours))
 }
 
 /// Shares the Sheprd host `machine` with the fleet, leaving out the

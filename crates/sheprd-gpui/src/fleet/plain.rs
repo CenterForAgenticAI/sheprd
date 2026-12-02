@@ -10,7 +10,7 @@ use gpui::{App, BackgroundExecutor};
 use sheprd_client::ConnectTarget;
 use sheprd_relay_agent::access::Access;
 use sheprd_remote_control::control::fleet::{
-    HostKind, View,
+    HostId, HostKind, View,
     sync::{self, Answer, Ask},
 };
 use std::sync::atomic::AtomicBool;
@@ -64,6 +64,61 @@ fn known_keys(target: &str) -> Result<Vec<String>, Error> {
 }
 
 /// Shares `machine`, which runs no Sheprd daemon, as a plain host, leaving
+/// out the computer members in `deny`: installs or updates its agent on
+/// this computer's relays, checks the host key it reports against this
+/// computer's known hosts, has the daemon add it, and hands it its first
+/// access file. Returns the shared host's id on success.
+pub(super) async fn share_one(
+    client: &Client,
+    executor: &BackgroundExecutor,
+    machine: &Machine,
+    view: &View,
+    deny: Vec<String>,
+) -> Result<String, Error> {
+    // Before anything runs on the machine.
+    let target = strict_target(&machine.target)?;
+    let relays = relays(view);
+    if relays.is_empty() {
+        return Err(Error::NoRelays);
+    }
+    let (connect, label) = (machine.target.clone(), machine.label.clone());
+    let installing = relays.clone();
+    let (report, user, known) = executor
+        .spawn(async move {
+            let host = Host::new(&connect).map_err(|_| Error::Unsupported)?;
+            let cancelled = AtomicBool::new(false);
+            let user = agent::user(&host, &cancelled)?;
+            let report = agent::install(&host, &with_tokens(&installing), &cancelled)?;
+            let known = known_keys(&target)?;
+            // Every key the record carries must be one the host
+            // negotiates in a strictly checked session, which also
+            // honours the user's `RevokedHostKeys`, not only one
+            // known_hosts lists and the host says it has.
+            let mut confirmed = Vec::new();
+            for key in agent::trusted_keys(&report.ssh_host_keys, &known) {
+                if sheprd_client::confirm_host_key(&target, &key).map_err(Error::Trust)? {
+                    confirmed.push(key);
+                }
+            }
+            Ok::<_, Error>((report, user, confirmed))
+        })
+        .await?;
+    let intro = agent::intro(&report, &known, &label, &user, &relays, now_ms())?;
+    let host = intro.id().map_err(Error::Intro)?.to_string();
+    let bytes = intro.to_bytes().map_err(Error::Intro)?;
+    daemon(
+        client,
+        Ask::AddHost {
+            intro: sync::text(&bytes),
+            deny,
+        },
+    )
+    .await?;
+    keep(client, executor, machine, &host, &report).await?;
+    Ok(host)
+}
+
+/// Shares `machine`, which runs no Sheprd daemon, as a plain host, leaving
 /// out the computer members in `deny` (a person here asked for it, after
 /// being told the agent is installed): installs or updates its agent on
 /// this computer's relays, checks the host key it reports against this
@@ -86,53 +141,15 @@ pub(crate) fn share(
     Fleet::set_acting(cx, &id, true);
     let executor = cx.background_executor().clone();
     cx.spawn(async move |cx| {
-        let outcome = async {
-            // Before anything runs on the machine.
-            let target = strict_target(&machine.target)?;
-            let relays = relays(&view);
-            if relays.is_empty() {
-                return Err(Error::NoRelays);
-            }
-            let (connect, label) = (machine.target.clone(), machine.label.clone());
-            let installing = relays.clone();
-            let (report, user, known) = executor
-                .spawn(async move {
-                    let host = Host::new(&connect).map_err(|_| Error::Unsupported)?;
-                    let cancelled = AtomicBool::new(false);
-                    let user = agent::user(&host, &cancelled)?;
-                    let report = agent::install(&host, &with_tokens(&installing), &cancelled)?;
-                    let known = known_keys(&target)?;
-                    // Every key the record carries must be one the host
-                    // negotiates in a strictly checked session, which also
-                    // honours the user's `RevokedHostKeys`, not only one
-                    // known_hosts lists and the host says it has.
-                    let mut confirmed = Vec::new();
-                    for key in agent::trusted_keys(&report.ssh_host_keys, &known) {
-                        if sheprd_client::confirm_host_key(&target, &key).map_err(Error::Trust)? {
-                            confirmed.push(key);
-                        }
-                    }
-                    Ok::<_, Error>((report, user, confirmed))
-                })
-                .await?;
-            let intro = agent::intro(&report, &known, &label, &user, &relays, now_ms())?;
-            let host = intro.id().map_err(Error::Intro)?;
-            let bytes = intro.to_bytes().map_err(Error::Intro)?;
-            daemon(
-                &client,
-                Ask::AddHost {
-                    intro: sync::text(&bytes),
-                    deny,
-                },
-            )
-            .await?;
-            keep(&client, &executor, &machine, &host.to_string(), &report).await
-        }
-        .await;
+        let outcome = share_one(&client, &executor, &machine, &view, deny).await;
         cx.update(|cx| {
             Fleet::set_acting(cx, &id, false);
-            if outcome.is_ok() {
-                Fleet::set_link(cx, &id, |link| link.standing = Standing::Agent);
+            if let Ok(host) = &outcome {
+                let host = host.clone();
+                Fleet::set_link(cx, &id, |link| {
+                    link.standing = Standing::Agent;
+                    link.host = Some(host);
+                });
             }
             Fleet::refresh(cx);
             done(outcome.err().as_ref().map(shown), cx);
@@ -152,21 +169,79 @@ pub(crate) fn shown(error: &Error) -> String {
     }
 }
 
+/// What a plain-host sync decided for a machine.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SyncOutcome {
+    /// Sync finished with this standing.
+    Settled(Standing),
+    /// No relay agent is installed yet, and the machine is eligible to be
+    /// merged into the fleet as a plain host automatically.
+    AutoShare,
+}
+
+/// What a plain SSH machine with no relay agent installed should do when
+/// automatic merging is considered.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum PlainCheck {
+    /// Eligible to install `sheprd-relay-agent` and share with the fleet.
+    Share,
+    /// A known host key matches a host removed from this fleet: never
+    /// auto-re-share it.
+    Removed(String),
+    /// Leave it unshared for now (not a live member, relay target, no relays,
+    /// no known host keys, or already live in the fleet).
+    Skip,
+}
+
+/// Decides whether a plain SSH machine without an installed relay agent
+/// should be automatically shared into `view`'s fleet.
+pub(crate) fn should_auto_share(
+    view: &View,
+    target: &str,
+    known: &[String],
+    removed: &[String],
+) -> PlainCheck {
+    if let Some(host) = known.iter().find_map(|key| {
+        let id = HostId::plain(key).to_string();
+        removed.iter().any(|gone| gone == &id).then_some(id)
+    }) {
+        return PlainCheck::Removed(host);
+    }
+    let is_member = view.members.iter().any(|member| member.id == view.me);
+    if !is_member
+        || sheprd_client::relay_host::is_relay_target(target)
+        || relays(view).is_empty()
+        || known.is_empty()
+    {
+        return PlainCheck::Skip;
+    }
+    let already_live = known.iter().any(|key| {
+        let id = HostId::plain(key).to_string();
+        view.hosts.iter().any(|host| host.id == id)
+    });
+    if already_live {
+        return PlainCheck::Skip;
+    }
+    PlainCheck::Share
+}
+
 /// Where a machine with no Sheprd daemon stands: a plain host of this
-/// fleet, kept current; or one with no agent of this fleet, which may be
-/// shared as one; and the host its agent serves, once its key names it.
-/// Runs from the sync worker.
+/// fleet, kept current; one eligible to be automatically shared as a plain
+/// host (when `auto_share` is set); or one left alone; and the host its
+/// agent or known key names. Runs from the sync worker.
 pub(super) async fn sync(
     client: &Client,
     executor: &BackgroundExecutor,
     machine: &Machine,
     view: &View,
-) -> Result<(Standing, Option<String>), Error> {
+    removed: &[String],
+    auto_share: bool,
+) -> Result<(SyncOutcome, Option<String>), Error> {
     // Nothing is asked of a machine whose key is not checked.
     let target = match strict_target(&machine.target) {
         Ok(target) => target,
-        Err(Error::Unchecked) => return Ok((Standing::Unchecked, None)),
-        Err(_) => return Ok((Standing::NoDaemon, None)),
+        Err(Error::Unchecked) => return Ok((SyncOutcome::Settled(Standing::Unchecked), None)),
+        Err(_) => return Ok((SyncOutcome::Settled(Standing::NoDaemon), None)),
     };
     let connect = machine.target.clone();
     let report = executor
@@ -176,15 +251,26 @@ pub(super) async fn sync(
         })
         .await?;
     let Some(report) = report else {
-        return Ok((Standing::NoDaemon, None));
+        if !auto_share {
+            return Ok((SyncOutcome::Settled(Standing::NoDaemon), None));
+        }
+        let target_check = target.clone();
+        let known = executor
+            .spawn(async move { known_keys(&target_check) })
+            .await?;
+        return Ok(match should_auto_share(view, &target, &known, removed) {
+            PlainCheck::Share => (SyncOutcome::AutoShare, None),
+            PlainCheck::Removed(host) => (SyncOutcome::Settled(Standing::Removed), Some(host)),
+            PlainCheck::Skip => (SyncOutcome::Settled(Standing::NoDaemon), None),
+        });
     };
     if let Some(standing) = not_ours(report.fleet.as_ref(), &view.fleet) {
-        return Ok((standing, None));
+        return Ok((SyncOutcome::Settled(standing), None));
     }
     let reported = report.ssh_host_keys.clone();
     let known = executor.spawn(async move { known_keys(&target) }).await?;
     let Some(host) = agent::host_id(&reported, &known) else {
-        return Ok((Standing::NoDaemon, None));
+        return Ok((SyncOutcome::Settled(Standing::NoDaemon), None));
     };
     let host = host.to_string();
     // A host removed everywhere is gone from the view, but its agent still
@@ -215,7 +301,7 @@ pub(super) async fn sync(
         Next::Leave => Standing::NoDaemon,
     };
     // The host, proved by its key, whatever came of it.
-    Ok((standing, Some(host)))
+    Ok((SyncOutcome::Settled(standing), Some(host)))
 }
 
 /// What the sync does with an agent of this fleet on host `host`.

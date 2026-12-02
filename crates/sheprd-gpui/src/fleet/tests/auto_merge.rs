@@ -1,0 +1,227 @@
+//! Automatic merging of connected SSH machines into a member's fleet:
+//! Sheprd machines in no fleet are invited as members; plain SSH machines
+//! without an agent are shared as plain hosts; removed hosts, unchecked
+//! targets, and non-members are never auto-merged.
+
+use super::*;
+use crate::fleet::{
+    flows::should_auto_invite,
+    plain::{PlainCheck, should_auto_share},
+};
+use sheprd_remote_control::control::fleet::{HostId, HostKind, HostView, Kind, MemberView};
+
+fn ssh(target: &str) -> ConnectTarget {
+    ConnectTarget::Ssh {
+        target: target.into(),
+        session: "default".into(),
+    }
+}
+
+fn member_view(relays: &[&str]) -> View {
+    let mut view = fleet_view(&["h1"]);
+    view.me = "me".into();
+    view.members.push(MemberView {
+        id: "me".into(),
+        name: "m4max".into(),
+        kind: Kind::Computer,
+        admitted_by: None,
+    });
+    view.hosts.push(HostView {
+        id: "me-host".into(),
+        name: "m4max".into(),
+        kind: HostKind::Member,
+        user: "penso".into(),
+        added_by: "me".into(),
+        grants: Vec::new(),
+        relays: relays.iter().map(|url| (*url).to_owned()).collect(),
+        target: None,
+        rev: 1,
+        held: false,
+        flagged: false,
+    });
+    view
+}
+
+#[test]
+fn auto_invite_requires_live_member_strict_ssh_and_not_removed_or_listed() {
+    let mut view = member_view(&["https://relay.example"]);
+    let target = ssh("penso@mini.local");
+    assert!(should_auto_invite(&view, true, &target, None, &[]));
+    assert!(!should_auto_invite(&view, false, &target, None, &[]));
+    assert!(!should_auto_invite(
+        &view,
+        true,
+        &target,
+        Some("old-host"),
+        &["old-host".into()]
+    ));
+    assert!(!should_auto_invite(
+        &view,
+        true,
+        &ConnectTarget::Local,
+        None,
+        &[]
+    ));
+
+    // Unchecked SSH host keys are never auto-invited.
+    let unchecked = "penso@unchecked-auto-invite.example";
+    sheprd_client::set_host_keys(unchecked, sheprd_client::HostKeys::Skip);
+    let allowed = should_auto_invite(&view, true, &ssh(unchecked), None, &[]);
+    sheprd_client::set_host_keys(unchecked, sheprd_client::HostKeys::Verify);
+    assert!(!allowed);
+
+    // A Nearby-paired machine not yet in view.hosts may be auto-invited,
+    // while a target already in view.hosts is skipped.
+    let relay_target = "penso@r-0123456789abcdef.sheprd.invalid";
+    assert!(should_auto_invite(
+        &view,
+        true,
+        &ssh(relay_target),
+        None,
+        &[]
+    ));
+    view.hosts[0].target = Some(relay_target.into());
+    assert!(!should_auto_invite(
+        &view,
+        true,
+        &ssh(relay_target),
+        None,
+        &[]
+    ));
+
+    // A non-member (shared host or removed computer) never auto-invites.
+    view.members.clear();
+    assert!(!should_auto_invite(&view, true, &target, None, &[]));
+}
+
+#[test]
+fn auto_share_plain_checks_removed_relays_membership_and_relay_targets() {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestAutoSharePlainHostKey";
+    let key_id = HostId::plain(key).to_string();
+    let known = vec![key.to_owned()];
+
+    let mut view = member_view(&["https://relay.example"]);
+    assert_eq!(
+        should_auto_share(&view, "deploy@build-01", &known, &[]),
+        PlainCheck::Share
+    );
+
+    // A removed plain host is recognized by its known host key and never re-shared.
+    assert_eq!(
+        should_auto_share(
+            &view,
+            "deploy@build-01",
+            &known,
+            std::slice::from_ref(&key_id)
+        ),
+        PlainCheck::Removed(key_id.clone())
+    );
+
+    // Relay targets, empty known keys, missing relays, already-live hosts,
+    // and non-members are skipped.
+    assert_eq!(
+        should_auto_share(
+            &view,
+            "deploy@r-0123456789abcdef.sheprd.invalid",
+            &known,
+            &[]
+        ),
+        PlainCheck::Skip
+    );
+    assert_eq!(
+        should_auto_share(&view, "deploy@build-01", &[], &[]),
+        PlainCheck::Skip
+    );
+
+    let no_relays = member_view(&[]);
+    assert_eq!(
+        should_auto_share(&no_relays, "deploy@build-01", &known, &[]),
+        PlainCheck::Skip
+    );
+    // Even without relays, a removed host is still reported as Removed.
+    assert_eq!(
+        should_auto_share(
+            &no_relays,
+            "deploy@build-01",
+            &known,
+            std::slice::from_ref(&key_id)
+        ),
+        PlainCheck::Removed(key_id.clone())
+    );
+
+    // Already live in the fleet: do not auto-re-share.
+    view.hosts.push(HostView {
+        id: key_id,
+        name: "build-01".into(),
+        kind: HostKind::Agent,
+        user: "deploy".into(),
+        added_by: "me".into(),
+        grants: Vec::new(),
+        relays: vec!["https://relay.example".into()],
+        target: None,
+        rev: 1,
+        held: false,
+        flagged: false,
+    });
+    assert_eq!(
+        should_auto_share(&view, "deploy@build-01", &known, &[]),
+        PlainCheck::Skip
+    );
+
+    // Non-member never auto-shares.
+    let mut non_member = member_view(&["https://relay.example"]);
+    non_member.members.clear();
+    assert_eq!(
+        should_auto_share(&non_member, "deploy@build-01", &known, &[]),
+        PlainCheck::Skip
+    );
+}
+
+#[test]
+fn gaining_relays_restarts_plain_hosts_waiting_to_merge() {
+    let without_relays = member_view(&[]);
+    let with_relays = member_view(&["https://relay.example"]);
+    let mut fleet = Fleet {
+        view: Some(without_relays),
+        reads: 1,
+        ..Fleet::default()
+    };
+    let (plain, _) = link(Standing::NoDaemon, Duration::ZERO, &[]);
+    let (member, _) = link(Standing::Member, Duration::ZERO, &["h1"]);
+    let (removed, _) = link(Standing::Removed, Duration::ZERO, &[]);
+    fleet.links.insert("plain".into(), plain);
+    fleet.links.insert("member".into(), member);
+    fleet.links.insert("removed".into(), removed);
+
+    fleet.answered(1, Ok(Some(with_relays)));
+    assert_eq!(fleet.links["plain"].standing, Standing::Unknown);
+    assert_eq!(fleet.links["member"].standing, Standing::Member);
+    assert_eq!(fleet.links["removed"].standing, Standing::Removed);
+}
+
+#[gpui::test]
+fn auto_merge_allows_parallel_machines_but_respects_pairing_hold_and_membership(
+    cx: &mut gpui::TestAppContext,
+) {
+    let view = member_view(&["https://relay.example"]);
+    let fleet_id = view.fleet.clone();
+    cx.update(|cx| {
+        Fleet::install(cx);
+        Fleet::set_view(cx, Some(view));
+        // Two distinct machines may auto-merge concurrently.
+        assert!(Fleet::begin_auto_merge(cx, "m1", &fleet_id));
+        assert!(Fleet::begin_auto_merge(cx, "m2", &fleet_id));
+        // The same machine cannot start twice.
+        assert!(!Fleet::begin_auto_merge(cx, "m1", &fleet_id));
+        // Wrong fleet is refused.
+        assert!(!Fleet::begin_auto_merge(cx, "m3", &"0".repeat(64)));
+        Fleet::set_acting(cx, "m1", false);
+        Fleet::set_acting(cx, "m2", false);
+        // Pairing hold blocks auto-merge until released.
+        assert!(Fleet::hold_for_pairing(cx, 7));
+        assert!(!Fleet::begin_auto_merge(cx, "m3", &fleet_id));
+        Fleet::release_pairing(cx, 7);
+        assert!(Fleet::begin_auto_merge(cx, "m3", &fleet_id));
+        Fleet::set_acting(cx, "m3", false);
+    });
+}

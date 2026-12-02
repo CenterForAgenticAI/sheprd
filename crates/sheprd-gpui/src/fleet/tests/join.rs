@@ -193,8 +193,8 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
         .unwrap(),
         Asked::MissingLog(host.clone())
     );
-    // Removed host answering with no fleet -> NotInFleet (never handed log).
-    assert!(matches!(
+    // Removed host answering with no fleet -> Removed (never handed log or auto-invited).
+    assert_eq!(
         classify_answer_with(
             empty.clone(),
             "n1",
@@ -202,9 +202,10 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
             &[],
             std::slice::from_ref(&host),
             prove,
-        ),
-        Err(Error::NotInFleet)
-    ));
+        )
+        .unwrap(),
+        Asked::Removed(host.clone())
+    );
     // Stranger answering with no fleet -> NotInFleet.
     assert!(matches!(
         classify_answer_with(empty, "n1", &our_fleet, &["other".into()], &[], prove),

@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod auto_merge;
 mod join;
 mod pairing_error;
 mod scrub;
