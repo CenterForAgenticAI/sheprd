@@ -174,7 +174,7 @@ struct IPadRoot: View {
                 NavigationStack(path: $workspacesPath) { WorkspacesTab(query: $query).toolbar { hideSidebar }.makesRoomForConnectionToast() }
                     .connectionToast(pairing: $pairing)
             }
-            Tab("PRs", systemImage: "arrow.triangle.pull", value: SidebarTab.pullRequests) {
+            Tab("GitHub", image: "GitHubMark", value: SidebarTab.pullRequests) {
                 NavigationStack { PullRequestsTab().toolbar { hideSidebar }.makesRoomForConnectionToast() }
                     .connectionToast(pairing: $pairing)
             }

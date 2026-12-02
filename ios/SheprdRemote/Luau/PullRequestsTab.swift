@@ -10,10 +10,7 @@ struct PullRequestsTab: View {
     @AppStorage(ScreenEngine.pullRequestsKey) private var engine = ScreenEngine.swift
 
     var body: some View {
-        switch engine {
-        case .swift: PullRequestsList()
-        case .luau: LuauPullRequestsList()
-        }
+        GitHubTab(engine: engine)
     }
 }
 
