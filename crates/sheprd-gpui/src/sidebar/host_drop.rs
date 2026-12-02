@@ -100,7 +100,8 @@ pub(super) enum DropPhase {
 
 pub(super) struct DropJob {
     pub(super) target: HostDropTarget,
-    pub(super) paths: Vec<PathBuf>,
+    pub(super) remaining_paths: Vec<PathBuf>,
+    pub(super) delivered_paths: Vec<String>,
     pub(super) phase: DropPhase,
 }
 
@@ -281,27 +282,64 @@ impl SheprdWindow {
             &DeliveryDestination,
             &AtomicBool,
             &mut dyn FnMut(u64, u64),
-        ) -> crate::Result<Vec<String>>
+        )
+            -> Result<Vec<String>, crate::core_terminals::files::DeliverFailure>
+        + Send
+        + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_host_drop_batch(target, paths, Vec::new(), deliver, cx);
+    }
+
+    fn start_host_drop_batch(
+        &mut self,
+        target: HostDropTarget,
+        remaining_paths: Vec<PathBuf>,
+        delivered_paths: Vec<String>,
+        deliver: impl FnOnce(
+            &ConnectTarget,
+            &[PathBuf],
+            &DeliveryDestination,
+            &AtomicBool,
+            &mut dyn FnMut(u64, u64),
+        )
+            -> Result<Vec<String>, crate::core_terminals::files::DeliverFailure>
         + Send
         + 'static,
         cx: &mut Context<Self>,
     ) {
         self.host_drops.dragging = false;
-        if paths.is_empty() {
+        if remaining_paths.is_empty() {
+            if !delivered_paths.is_empty() {
+                let key = target.row_key();
+                self.host_drops.jobs.insert(
+                    key,
+                    DropJob {
+                        target,
+                        remaining_paths: Vec::new(),
+                        delivered_paths: Vec::new(),
+                        phase: DropPhase::Done {
+                            remote_paths: delivered_paths,
+                            copied: false,
+                        },
+                    },
+                );
+            }
             cx.notify();
             return;
         }
-        let Some(endpoint) = self
+        let Some(endpoint_index) = self
             .endpoints
             .iter()
-            .find(|endpoint| endpoint.id == target.endpoint_id())
+            .position(|endpoint| endpoint.id == target.endpoint_id())
         else {
             cx.notify();
             return;
         };
+        let endpoint = &self.endpoints[endpoint_index];
         if !endpoint.enabled
             || !endpoint.live.status.is_connected()
-            || !crate::core_terminals::files::can_upload(&endpoint.connection.target)
+            || !crate::core_terminals::files::can_deliver(&endpoint.connection.target)
         {
             cx.notify();
             return;
@@ -321,13 +359,25 @@ impl SheprdWindow {
             return;
         }
         let connect_target = endpoint.connection.target.clone();
+        // Expanding a collapsed rail (and a collapsed host when targeting one
+        // of its worktrees) keeps the inline progress and action chips visible
+        // once the drag drawer closes.
+        if self.sidebar_mode() == crate::sidebar::SidebarMode::Rail {
+            self.toggle_sidebar();
+        }
+        if matches!(target, HostDropTarget::Workspace { .. })
+            && self.endpoints[endpoint_index].collapsed
+        {
+            self.endpoints[endpoint_index].collapsed = false;
+        }
+
         let destination = target.destination();
         let cancelled = Arc::new(AtomicBool::new(false));
         let sent = Arc::new(AtomicU64::new(0));
         let total = Arc::new(AtomicU64::new(0));
 
         let worker_target = connect_target;
-        let worker_paths = paths.clone();
+        let worker_paths = remaining_paths.clone();
         let worker_dest = destination;
         let worker_cancel = cancelled.clone();
         let worker_sent = sent.clone();
@@ -349,7 +399,8 @@ impl SheprdWindow {
             key.clone(),
             DropJob {
                 target,
-                paths,
+                remaining_paths,
+                delivered_paths,
                 phase: DropPhase::Running {
                     cancelled: cancelled.clone(),
                     sent,
@@ -380,15 +431,21 @@ impl SheprdWindow {
                     return;
                 }
                 match result {
-                    Ok(remote_paths) => {
+                    Ok(mut new_paths) => {
+                        job.remaining_paths.clear();
+                        job.delivered_paths.append(&mut new_paths);
+                        let remote_paths = std::mem::take(&mut job.delivered_paths);
                         job.phase = DropPhase::Done {
                             remote_paths,
                             copied: false,
                         };
                     }
-                    Err(error) => {
+                    Err(failure) => {
+                        let done_count = failure.delivered.len().min(job.remaining_paths.len());
+                        job.remaining_paths.drain(..done_count);
+                        job.delivered_paths.extend(failure.delivered);
                         job.phase = DropPhase::Failed {
-                            message: error.localize(),
+                            message: failure.error.localize(),
                         };
                     }
                 }
@@ -412,10 +469,65 @@ impl SheprdWindow {
     }
 
     pub(super) fn retry_host_drop(&mut self, key: &DropRowKey, cx: &mut Context<Self>) {
+        self.retry_host_drop_with(
+            key,
+            |connect_target, paths, destination, cancelled, progress| {
+                crate::core_terminals::files::deliver(
+                    connect_target,
+                    paths,
+                    destination,
+                    cancelled,
+                    progress,
+                )
+            },
+            cx,
+        );
+    }
+
+    fn retry_host_drop_with(
+        &mut self,
+        key: &DropRowKey,
+        deliver: impl FnOnce(
+            &ConnectTarget,
+            &[PathBuf],
+            &DeliveryDestination,
+            &AtomicBool,
+            &mut dyn FnMut(u64, u64),
+        )
+            -> Result<Vec<String>, crate::core_terminals::files::DeliverFailure>
+        + Send
+        + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(endpoint_id) = self
+            .host_drops
+            .jobs
+            .get(key)
+            .filter(|job| matches!(job.phase, DropPhase::Failed { .. }))
+            .map(|job| job.target.endpoint_id().to_owned())
+        else {
+            return;
+        };
+        let can_retry = self.endpoints.iter().any(|endpoint| {
+            endpoint.id == endpoint_id
+                && endpoint.enabled
+                && endpoint.live.status.is_connected()
+                && crate::core_terminals::files::can_deliver(&endpoint.connection.target)
+        });
+        if !can_retry {
+            cx.notify();
+            return;
+        }
         let Some(job) = self.host_drops.jobs.remove(key) else {
             return;
         };
-        self.start_host_drop(job.target, job.paths, cx);
+        self.start_host_drop_batch(
+            job.target,
+            job.remaining_paths,
+            job.delivered_paths,
+            deliver,
+            cx,
+        );
     }
 
     pub(super) fn copy_host_drop_path(&mut self, key: &DropRowKey, cx: &mut Context<Self>) {
@@ -430,10 +542,17 @@ impl SheprdWindow {
             return;
         };
         let paths: Vec<PathBuf> = remote_paths.iter().map(PathBuf::from).collect();
-        let text = quote_paths(&paths).unwrap_or_else(|_| remote_paths.join(" "));
-        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        let text = match quote_paths(&paths) {
+            Ok(quoted) => quoted,
+            Err(error) => {
+                self.show_flash(Flash::warning(error.localize()), cx);
+                cx.notify();
+                return;
+            }
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
         *copied = true;
-        let preview = remote_paths.first().cloned().unwrap_or(text);
+        let preview = remote_paths.first().cloned().unwrap_or_default();
         self.show_flash(
             Flash::success(fl!("sidebar-drop-path-copied", path = preview)),
             cx,

@@ -149,7 +149,13 @@ fn rejects_invalid_destination_and_cancelled_delivery() {
         |_, _| {},
         |_| unreachable!("must fail before spawning"),
     );
-    assert!(matches!(bad_dir, Err(Error::UploadName)));
+    assert!(matches!(
+        bad_dir,
+        Err(DeliveryError {
+            delivered,
+            source: Error::UploadName
+        }) if delivered.is_empty()
+    ));
 
     cancelled.store(true, std::sync::atomic::Ordering::Release);
     let stopped = deliver_to_host_with(
@@ -159,5 +165,289 @@ fn rejects_invalid_destination_and_cancelled_delivery() {
         |_, _| {},
         |_| unreachable!("must fail before spawning"),
     );
-    assert!(matches!(stopped, Err(Error::UploadCancelled)));
+    assert!(matches!(
+        stopped,
+        Err(DeliveryError {
+            delivered,
+            source: Error::UploadCancelled
+        }) if delivered.is_empty()
+    ));
+}
+
+#[test]
+fn file_never_lands_inside_existing_directory_or_symlink_to_directory() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let incoming = src.path().join("config.toml");
+    fs::write(&incoming, b"payload").unwrap();
+
+    // Occupy slot 1 with a real directory and slot 2 with a symlink to a directory.
+    let existing_dir = dest.path().join("config.toml");
+    let link_target = dest.path().join("real_target");
+    fs::create_dir(&existing_dir).unwrap();
+    fs::create_dir(&link_target).unwrap();
+    std::os::unix::fs::symlink(&link_target, dest.path().join("config (2).toml")).unwrap();
+
+    let cancelled = AtomicBool::new(false);
+    let delivered = deliver_to_host_with(
+        std::slice::from_ref(&incoming),
+        &DeliveryDestination::Directory(dest.path().to_string_lossy().into_owned()),
+        &cancelled,
+        |_, _| {},
+        |script| Ok(local_shell(home.path(), script)),
+    )
+    .unwrap();
+
+    assert_eq!(delivered.len(), 1);
+    assert!(
+        delivered[0].ends_with("/config (3).toml"),
+        "expected slot 3, got {delivered:?}"
+    );
+    assert_eq!(fs::read(&delivered[0]).unwrap(), b"payload");
+    assert_eq!(fs::read_dir(&existing_dir).unwrap().count(), 0);
+    assert_eq!(fs::read_dir(&link_target).unwrap().count(), 0);
+}
+
+#[test]
+fn noclobber_fallback_without_link_utility_preserves_existing_entries() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let empty_bin = tempfile::tempdir().unwrap();
+    let incoming = src.path().join("note.txt");
+    fs::write(&incoming, b"fresh").unwrap();
+
+    // Occupy slot 1 with a file, slot 2 with a dir, slot 3 with a dangling symlink.
+    fs::write(dest.path().join("note.txt"), b"keep-1").unwrap();
+    fs::create_dir(dest.path().join("note (2).txt")).unwrap();
+    std::os::unix::fs::symlink(
+        dest.path().join("nonexistent"),
+        dest.path().join("note (3).txt"),
+    )
+    .unwrap();
+
+    // Build a minimal PATH directory with cat, mktemp, rm, tr, wc, mkdir — intentionally omitting `link`.
+    for tool in ["cat", "mktemp", "rm", "tr", "wc", "mkdir"] {
+        for dir in ["/bin", "/usr/bin"] {
+            let candidate = Path::new(dir).join(tool);
+            if candidate.exists() {
+                std::os::unix::fs::symlink(&candidate, empty_bin.path().join(tool)).unwrap();
+                break;
+            }
+        }
+    }
+
+    let cancelled = AtomicBool::new(false);
+    let delivered = deliver_to_host_with(
+        std::slice::from_ref(&incoming),
+        &DeliveryDestination::Directory(dest.path().to_string_lossy().into_owned()),
+        &cancelled,
+        |_, _| {},
+        |script| {
+            let mut cmd = local_shell(home.path(), script);
+            cmd.env("PATH", empty_bin.path());
+            Ok(cmd)
+        },
+    )
+    .unwrap();
+
+    assert!(
+        delivered[0].ends_with("/note (4).txt"),
+        "expected slot 4, got {delivered:?}"
+    );
+    assert_eq!(fs::read(&delivered[0]).unwrap(), b"fresh");
+    assert_eq!(fs::read(dest.path().join("note.txt")).unwrap(), b"keep-1");
+    assert_eq!(
+        fs::read_dir(dest.path().join("note (2).txt"))
+            .unwrap()
+            .count(),
+        0
+    );
+    assert!(!dest.path().join("nonexistent").exists());
+}
+
+#[test]
+fn concurrent_file_and_folder_drops_never_collide_or_nest() {
+    let dest = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let dest_str = dest.path().to_string_lossy().into_owned();
+    let home_path = home.path().to_path_buf();
+
+    // 6 concurrent file deliveries of the same basename.
+    let mut handles = Vec::new();
+    for i in 0..6u8 {
+        let dest_str = dest_str.clone();
+        let home_path = home_path.clone();
+        handles.push(std::thread::spawn(move || {
+            let src = tempfile::tempdir().unwrap();
+            let file = src.path().join("race.txt");
+            fs::write(&file, format!("worker-{i}")).unwrap();
+            let cancelled = AtomicBool::new(false);
+            deliver_to_host_with(
+                std::slice::from_ref(&file),
+                &DeliveryDestination::Directory(dest_str),
+                &cancelled,
+                |_, _| {},
+                |script| Ok(local_shell(&home_path, script)),
+            )
+            .unwrap()
+        }));
+    }
+    let mut file_paths: Vec<String> = handles
+        .into_iter()
+        .flat_map(|h| h.join().unwrap())
+        .collect();
+    file_paths.sort();
+    file_paths.dedup();
+    assert_eq!(
+        file_paths.len(),
+        6,
+        "all 6 file drops must have unique paths"
+    );
+    let mut contents: Vec<String> = file_paths
+        .iter()
+        .map(|p| fs::read_to_string(p).unwrap())
+        .collect();
+    contents.sort();
+    assert_eq!(
+        contents,
+        vec![
+            "worker-0", "worker-1", "worker-2", "worker-3", "worker-4", "worker-5"
+        ]
+    );
+
+    // 6 concurrent folder deliveries of the same basename.
+    let mut dir_handles = Vec::new();
+    for i in 0..6u8 {
+        let dest_str = dest_str.clone();
+        let home_path = home_path.clone();
+        dir_handles.push(std::thread::spawn(move || {
+            let src = tempfile::tempdir().unwrap();
+            let folder = src.path().join("tree");
+            fs::create_dir(&folder).unwrap();
+            fs::write(folder.join("id.txt"), format!("dir-{i}")).unwrap();
+            fs::write(folder.join(".hidden"), b"dot").unwrap();
+            let cancelled = AtomicBool::new(false);
+            deliver_to_host_with(
+                std::slice::from_ref(&folder),
+                &DeliveryDestination::Directory(dest_str),
+                &cancelled,
+                |_, _| {},
+                |script| Ok(local_shell(&home_path, script)),
+            )
+            .unwrap()
+        }));
+    }
+    let mut dir_paths: Vec<String> = dir_handles
+        .into_iter()
+        .flat_map(|h| h.join().unwrap())
+        .collect();
+    dir_paths.sort();
+    dir_paths.dedup();
+    assert_eq!(
+        dir_paths.len(),
+        6,
+        "all 6 folder drops must have unique paths"
+    );
+    let mut dir_contents: Vec<String> = dir_paths
+        .iter()
+        .map(|p| {
+            // Must never have nested a second `tree/` inside another drop.
+            assert!(!Path::new(p).join("tree").exists(), "nested inside {p}");
+            assert_eq!(fs::read(Path::new(p).join(".hidden")).unwrap(), b"dot");
+            fs::read_to_string(Path::new(p).join("id.txt")).unwrap()
+        })
+        .collect();
+    dir_contents.sort();
+    assert_eq!(
+        dir_contents,
+        vec!["dir-0", "dir-1", "dir-2", "dir-3", "dir-4", "dir-5"]
+    );
+}
+
+#[test]
+fn delivers_top_level_symlinked_folder_while_preserving_internal_symlinks() {
+    let src = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let real_dir = src.path().join("real-data");
+    fs::create_dir(&real_dir).unwrap();
+    fs::write(real_dir.join("file.txt"), b"ok").unwrap();
+    fs::write(real_dir.join(".env"), b"SECRET=1").unwrap();
+    std::os::unix::fs::symlink("file.txt", real_dir.join("alias.txt")).unwrap();
+    let link_dir = src.path().join("linked-folder");
+    std::os::unix::fs::symlink(&real_dir, &link_dir).unwrap();
+
+    let cancelled = AtomicBool::new(false);
+    let delivered = deliver_to_host_with(
+        std::slice::from_ref(&link_dir),
+        &DeliveryDestination::Inbox,
+        &cancelled,
+        |_, _| {},
+        |script| Ok(local_shell(home.path(), script)),
+    )
+    .unwrap();
+
+    assert!(delivered[0].ends_with("/sheprd-inbox/linked-folder"));
+    let landed = Path::new(&delivered[0]);
+    assert!(landed.is_dir());
+    assert_eq!(fs::read(landed.join("file.txt")).unwrap(), b"ok");
+    assert_eq!(fs::read(landed.join(".env")).unwrap(), b"SECRET=1");
+    let alias_meta = fs::symlink_metadata(landed.join("alias.txt")).unwrap();
+    assert!(alias_meta.file_type().is_symlink());
+}
+
+#[test]
+fn stalled_folder_stream_cancels_promptly() {
+    let (mut writer, _reader) = UnixStream::pair().unwrap();
+    writer.set_nonblocking(true).unwrap();
+    let cancelled = std::sync::Arc::new(AtomicBool::new(false));
+    let trigger = cancelled.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(40));
+        trigger.store(true, std::sync::atomic::Ordering::Release);
+    });
+    let mut stalled = Command::new("/bin/sh");
+    stalled.args(["-c", "sleep 30"]);
+    let started = Instant::now();
+    let mut last = Instant::now();
+    let result = stream_tar_command(stalled, &mut writer, &cancelled, &mut last, |_| {});
+    assert!(matches!(result, Err(Error::UploadCancelled)));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "stalled folder stream took {:?} to cancel",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn partial_batch_failure_returns_already_delivered_prefix() {
+    let src = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let first = src.path().join("first.txt");
+    let second = src.path().join("second.txt");
+    fs::write(&first, b"one").unwrap();
+    fs::write(&second, b"two").unwrap();
+
+    let cancelled = AtomicBool::new(false);
+    let mut calls = 0usize;
+    let err = deliver_to_host_with(
+        &[first, second],
+        &DeliveryDestination::Inbox,
+        &cancelled,
+        |_, _| {},
+        |script| {
+            calls += 1;
+            if calls == 1 {
+                Ok(local_shell(home.path(), script))
+            } else {
+                Err(Error::UploadTimeout)
+            }
+        },
+    )
+    .unwrap_err();
+
+    assert!(matches!(err.source, Error::UploadTimeout));
+    assert_eq!(err.delivered.len(), 1);
+    assert!(err.delivered[0].ends_with("/sheprd-inbox/first.txt"));
 }

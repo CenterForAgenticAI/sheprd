@@ -195,7 +195,8 @@ fn worktree_drop_uses_checkout_directory_and_cancel_stops_job(cx: &mut TestAppCo
             key.clone(),
             DropJob {
                 target,
-                paths: vec![PathBuf::from("/tmp/big.bin")],
+                remaining_paths: vec![PathBuf::from("/tmp/big.bin")],
+                delivered_paths: Vec::new(),
                 phase: DropPhase::Running {
                     cancelled: worker_cancel,
                     sent: Arc::new(AtomicU64::new(40)),
@@ -234,7 +235,11 @@ fn failed_drop_shows_retry_and_dismiss_clears_row(cx: &mut TestAppContext) {
                 endpoint_id: "build-box".into(),
             },
             vec![PathBuf::from("/tmp/broken.bin")],
-            |_, _, _, _, _| Err(sheprd_client::Error::UploadTimeout.into()),
+            |_, _, _, _, _| {
+                Err(crate::core_terminals::files::DeliverFailure::none(
+                    sheprd_client::Error::UploadTimeout,
+                ))
+            },
             cx,
         );
     });
@@ -253,4 +258,127 @@ fn failed_drop_shows_retry_and_dismiss_clears_row(cx: &mut TestAppContext) {
     view.read_with(cx, |view, _| {
         assert!(view.host_drops.job(&key).is_none());
     });
+}
+
+#[gpui::test]
+fn retry_sends_only_unfinished_paths_and_merges_delivered_prefix(cx: &mut TestAppContext) {
+    let (view, cx) = open_multi_host(cx);
+    let key = DropRowKey::Host("build-box".into());
+
+    view.update(cx, |view, cx| {
+        view.start_host_drop_with(
+            HostDropTarget::Host {
+                endpoint_id: "build-box".into(),
+            },
+            vec![PathBuf::from("/tmp/a.txt"), PathBuf::from("/tmp/b.txt")],
+            |_, paths, _, _, _| {
+                assert_eq!(paths.len(), 2);
+                Err(crate::core_terminals::files::DeliverFailure {
+                    delivered: vec!["/home/user/sheprd-inbox/a.txt".into()],
+                    error: sheprd_client::Error::UploadTimeout.into(),
+                })
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    let seen_retry_paths = Arc::new(std::sync::Mutex::new(Vec::<PathBuf>::new()));
+    let capture = seen_retry_paths.clone();
+    view.update(cx, |view, cx| {
+        view.retry_host_drop_with(
+            &key,
+            move |_, paths, _, _, _| {
+                *capture.lock().unwrap() = paths.to_vec();
+                Ok(vec!["/home/user/sheprd-inbox/b.txt".into()])
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        *seen_retry_paths.lock().unwrap(),
+        vec![PathBuf::from("/tmp/b.txt")]
+    );
+    view.read_with(cx, |view, _| {
+        match &view.host_drops.job(&key).unwrap().phase {
+            DropPhase::Done { remote_paths, .. } => {
+                assert_eq!(
+                    remote_paths,
+                    &[
+                        "/home/user/sheprd-inbox/a.txt",
+                        "/home/user/sheprd-inbox/b.txt"
+                    ]
+                );
+            }
+            _ => panic!("expected Done phase after retry"),
+        }
+    });
+}
+
+#[gpui::test]
+fn copy_path_refuses_to_write_unescaped_paths_when_quoting_fails(cx: &mut TestAppContext) {
+    let (view, cx) = open_multi_host(cx);
+    let key = DropRowKey::Host("build-box".into());
+    // Exceed 64 KiB quoting limit with shell metacharacters in every path.
+    let hostile = format!("/home/user/sheprd-inbox/{};$(id)", "a".repeat(500));
+    let many_paths = vec![hostile; 200];
+
+    view.update(cx, |view, cx| {
+        view.host_drops.jobs.insert(
+            key.clone(),
+            DropJob {
+                target: HostDropTarget::Host {
+                    endpoint_id: "build-box".into(),
+                },
+                remaining_paths: Vec::new(),
+                delivered_paths: Vec::new(),
+                phase: DropPhase::Done {
+                    remote_paths: many_paths,
+                    copied: false,
+                },
+            },
+        );
+        view.copy_host_drop_path(&key, cx);
+    });
+
+    assert!(cx.read_from_clipboard().is_none());
+    view.read_with(cx, |view, _| {
+        match &view.host_drops.job(&key).unwrap().phase {
+            DropPhase::Done { copied, .. } => assert!(!copied),
+            _ => panic!("expected Done phase"),
+        }
+    });
+}
+
+#[gpui::test]
+fn dropping_from_collapsed_rail_expands_sidebar_to_show_controls(cx: &mut TestAppContext) {
+    let (view, cx) = open_multi_host(cx);
+    view.update(cx, |view, cx| {
+        view.sidebar_visible = false;
+        cx.notify();
+    });
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.sidebar_mode(), crate::sidebar::SidebarMode::Rail);
+    });
+
+    view.update(cx, |view, cx| {
+        view.start_host_drop_with(
+            HostDropTarget::Host {
+                endpoint_id: "build-box".into(),
+            },
+            vec![PathBuf::from("/tmp/from-rail.txt")],
+            |_, _, _, _, _| Ok(vec!["/home/user/sheprd-inbox/from-rail.txt".into()]),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.sidebar_mode(), crate::sidebar::SidebarMode::Expanded);
+    });
+    assert!(cx.debug_bounds("inline-drop-copy-host-build-box").is_some());
 }

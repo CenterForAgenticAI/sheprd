@@ -228,6 +228,40 @@ pub(crate) fn can_upload(target: &ConnectTarget) -> bool {
     }
 }
 
+/// Whether [`deliver`] can copy local files and directories into a chosen
+/// destination directory on `target`.
+pub(crate) fn can_deliver(target: &ConnectTarget) -> bool {
+    match target {
+        ConnectTarget::Ssh { .. } => cfg!(any(target_os = "linux", target_os = "macos")),
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud { .. } => cfg!(any(target_os = "linux", target_os = "macos")),
+        _ => false,
+    }
+}
+
+/// Failure from [`deliver`], retaining any leading items that had already
+/// landed on the host so a retry only sends the remaining paths.
+pub(crate) struct DeliverFailure {
+    pub(crate) delivered: Vec<String>,
+    pub(crate) error: crate::Error,
+}
+
+impl DeliverFailure {
+    pub(crate) fn none(error: impl Into<crate::Error>) -> Self {
+        Self {
+            delivered: Vec::new(),
+            error: error.into(),
+        }
+    }
+
+    fn from_delivery(err: sheprd_client::DeliveryError) -> Self {
+        Self {
+            delivered: err.delivered,
+            error: err.source.into(),
+        }
+    }
+}
+
 /// Deliver local files or directories directly to `destination` on `target`,
 /// using atomic staging and `keep_both` auto-renaming. Blocking; call only on
 /// a background worker.
@@ -237,18 +271,12 @@ pub(crate) fn deliver(
     destination: &sheprd_client::DeliveryDestination,
     cancelled: &AtomicBool,
     progress: impl FnMut(u64, u64),
-) -> Result<Vec<String>> {
-    quote_paths(paths)?;
+) -> std::result::Result<Vec<String>, DeliverFailure> {
+    quote_paths(paths).map_err(DeliverFailure::none)?;
     match target {
-        ConnectTarget::Ssh { target, .. } => Ok(sheprd_client::deliver_to_host(
-            target,
-            paths,
-            destination,
-            cancelled,
-            progress,
-        )?),
-        ConnectTarget::Wsl { distro, .. } => {
-            Ok(sheprd_client::wsl_paths(distro, paths, cancelled)?)
+        ConnectTarget::Ssh { target, .. } => {
+            sheprd_client::deliver_to_host(target, paths, destination, cancelled, progress)
+                .map_err(DeliverFailure::from_delivery)
         }
         #[cfg(feature = "cloud")]
         ConnectTarget::Cloud {
@@ -256,14 +284,23 @@ pub(crate) fn deliver(
             account,
             id,
             ..
-        } => sheprd_remote::cloud::with_command(*provider, account, id, cancelled, |command| {
-            sheprd_client::deliver_to_host_with(paths, destination, cancelled, progress, |script| {
-                Ok(command_for(&command, script))
-            })
-        })
-        .map_err(sheprd_client::Error::UploadIo)?
-        .map_err(Into::into),
-        _ => Err(crate::window::file_drop::Error::OtherHost.into()),
+        } => {
+            let outcome =
+                sheprd_remote::cloud::with_command(*provider, account, id, cancelled, |command| {
+                    sheprd_client::deliver_to_host_with(
+                        paths,
+                        destination,
+                        cancelled,
+                        progress,
+                        |script| Ok(command_for(&command, script)),
+                    )
+                })
+                .map_err(|io| DeliverFailure::none(sheprd_client::Error::UploadIo(io)))?;
+            outcome.map_err(DeliverFailure::from_delivery)
+        }
+        _ => Err(DeliverFailure::none(
+            sheprd_client::Error::UploadUnsupported,
+        )),
     }
 }
 

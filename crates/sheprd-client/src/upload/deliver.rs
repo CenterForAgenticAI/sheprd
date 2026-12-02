@@ -6,6 +6,27 @@ use super::{Error, LINE_LIMIT, Result};
 use crate::catalog::validate_target;
 use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};
 
+/// Failure from a host delivery batch, retaining any leading items that had
+/// already landed on the remote host so a retry only sends the remainder.
+#[derive(Debug, thiserror::Error)]
+#[error("{source}")]
+pub struct DeliveryError {
+    /// Remote paths for the leading items in `paths` that completed before the error.
+    pub delivered: Vec<String>,
+    /// Underlying error that stopped the remaining items.
+    #[source]
+    pub source: Error,
+}
+
+impl DeliveryError {
+    fn none(source: Error) -> Self {
+        Self {
+            delivered: Vec::new(),
+            source,
+        }
+    }
+}
+
 /// Where files dropped onto a remote host land.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeliveryDestination {
@@ -41,8 +62,8 @@ pub fn deliver_to_host(
     destination: &DeliveryDestination,
     cancelled: &AtomicBool,
     progress: impl FnMut(u64, u64),
-) -> Result<Vec<String>> {
-    validate_target(target)?;
+) -> std::result::Result<Vec<String>, DeliveryError> {
+    validate_target(target).map_err(DeliveryError::none)?;
     deliver_to_host_with(paths, destination, cancelled, progress, |script| {
         Ok(crate::ssh::command(target, script))
     })
@@ -56,11 +77,11 @@ pub fn deliver_to_host_with(
     cancelled: &AtomicBool,
     progress: impl FnMut(u64, u64),
     command: impl FnMut(&str) -> Result<Command>,
-) -> Result<Vec<String>> {
+) -> std::result::Result<Vec<String>, DeliveryError> {
     if paths.len() > 256 {
-        return Err(Error::UploadPathLimit);
+        return Err(DeliveryError::none(Error::UploadPathLimit));
     }
-    destination.validate()?;
+    destination.validate().map_err(DeliveryError::none)?;
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         posix::deliver(paths, destination, cancelled, progress, command)
@@ -68,7 +89,7 @@ pub fn deliver_to_host_with(
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = (paths, destination, cancelled, progress, command);
-        Err(Error::UploadUnsupported)
+        Err(DeliveryError::none(Error::UploadUnsupported))
     }
 }
 
@@ -106,7 +127,7 @@ mod posix {
         fs::{self, File},
         io::Read,
         net::Shutdown,
-        os::unix::net::UnixStream,
+        os::{fd::OwnedFd, unix::net::UnixStream},
         path::Path,
         process::Stdio,
         time::{Duration, Instant},
@@ -124,7 +145,7 @@ mod posix {
             len: u64,
         },
         Directory {
-            parent: PathBuf,
+            dir: PathBuf,
             name: String,
             est_bytes: u64,
         },
@@ -206,16 +227,16 @@ mod posix {
                 });
             } else if metadata.is_dir() {
                 drop(file);
-                let parent = path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| PathBuf::from("."));
+                let dir = if path.is_relative() {
+                    PathBuf::from(".").join(path)
+                } else {
+                    path.clone()
+                };
                 let mut entries = 0usize;
                 let est = walk_dir_size(path, 0, &mut entries, cancelled)?.max(1);
                 sizes.push(est);
                 sources.push(Source::Directory {
-                    parent,
+                    dir,
                     name: name.to_owned(),
                     est_bytes: est,
                 });
@@ -271,6 +292,10 @@ bytes=$(wc -c < "$part" | tr -d '[:space:]') || exit 1
 name={name}
 stem={stem}
 ext={ext}
+has_link=0
+if command -v link >/dev/null 2>&1; then
+  has_link=1
+fi
 n=1
 final=
 while [ "$n" -le 999 ]; do
@@ -279,15 +304,27 @@ while [ "$n" -le 999 ]; do
   else
     cand="${{dest%/}}/$stem ($n)$ext"
   fi
-  if ln -- "$part" "$cand" 2>/dev/null; then
+  if [ "$has_link" -eq 1 ] && link "$part" "$cand" 2>/dev/null; then
     rm -f -- "$part"
     final="$cand"
     break
   fi
   if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
-    if mv -- "$part" "$cand" 2>/dev/null; then
+    if (set -C; {{ cat -- "$part" || exit 42; }} > "$cand") 2>/dev/null; then
+      cbytes=$(wc -c < "$cand" | tr -d '[:space:]') || {{ rm -f -- "$cand"; exit 1; }}
+      if [ "$cbytes" != {len} ]; then
+        rm -f -- "$cand"
+        exit 1
+      fi
+      rm -f -- "$part"
       final="$cand"
       break
+    else
+      rc=$?
+      if [ "$rc" -eq 42 ]; then
+        rm -f -- "$cand"
+        exit 1
+      fi
     fi
   fi
   n=$((n + 1))
@@ -304,18 +341,26 @@ complete=1
     }
 
     fn receive_dir_command(destination: &DeliveryDestination, name: &str) -> String {
+        let umask_line = if name.starts_with('.') {
+            "umask 077"
+        } else {
+            "umask 022"
+        };
         shell(&format!(
-            r#"stage=
+            r#"{umask_line}
+stage=
+created=
 complete=0
-trap 'if [ "$complete" != 1 ] && [ -n "$stage" ]; then rm -rf -- "$stage"; fi' 0
+trap 'if [ "$complete" != 1 ]; then if [ -n "$created" ]; then chmod -R u+w "$created" 2>/dev/null || true; rm -rf -- "$created"; fi; if [ -n "$stage" ]; then chmod -R u+w "$stage" 2>/dev/null || true; rm -rf -- "$stage"; fi; fi' 0
 trap 'exit 1' HUP INT TERM
 {resolve}
 stage=$(mktemp -d "${{dest%/}}/.sheprd-part.XXXXXXXXXXXX") || exit 1
+mkdir -- "$stage/payload" || exit 1
 printf 'sheprd-deliver-ready:1\n%s\n' "$dest" || exit 1
-tar -xzf - -C "$stage" || exit 1
+tar -xzf - -C "$stage/payload" || exit 1
 cat >/dev/null 2>&1 || true
+chmod u+rwx "$stage/payload" || exit 1
 name={name}
-[ -d "$stage/$name" ] || exit 1
 n=1
 final=
 while [ "$n" -le 999 ]; do
@@ -324,12 +369,17 @@ while [ "$n" -le 999 ]; do
   else
     cand="${{dest%/}}/$name ($n)"
   fi
-  if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
-    if mv -- "$stage/$name" "$cand" 2>/dev/null; then
-      rmdir -- "$stage" 2>/dev/null || true
-      final="$cand"
-      break
-    fi
+  if mkdir -- "$cand" 2>/dev/null; then
+    created="$cand"
+    (cd -- "$stage/payload" && for entry in * .[!.]* ..?*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      mv -- "$entry" "$cand/" || exit 1
+    done) || exit 1
+    chmod -R u+w "$stage" 2>/dev/null || true
+    rm -rf -- "$stage"
+    stage=
+    final="$cand"
+    break
   fi
   n=$((n + 1))
 done
@@ -361,39 +411,88 @@ complete=1
     }
 
     fn stream_tar(
-        parent: &Path,
-        name: &str,
+        dir: &Path,
+        stream: &mut UnixStream,
+        cancelled: &AtomicBool,
+        last: &mut Instant,
+        on_bytes: impl FnMut(u64),
+    ) -> Result<()> {
+        let mut tar_cmd = crate::new_command("tar");
+        // `-C <dir> .` is portable across GNU tar (Linux) and BSD tar (macOS),
+        // follows a top-level directory symlink via chdir, and preserves
+        // internal symlinks without following them.
+        tar_cmd
+            .env("COPYFILE_DISABLE", "1")
+            .args(["-czf", "-", "-C"])
+            .arg(dir)
+            .arg(".");
+        stream_tar_command(tar_cmd, stream, cancelled, last, on_bytes)
+    }
+
+    fn stream_tar_command(
+        mut tar_cmd: Command,
         stream: &mut UnixStream,
         cancelled: &AtomicBool,
         last: &mut Instant,
         mut on_bytes: impl FnMut(u64),
     ) -> Result<()> {
-        let mut tar_cmd = crate::new_command("tar");
+        let (mut tar_out, tar_child_out) = UnixStream::pair().map_err(Error::UploadIo)?;
+        tar_out.set_nonblocking(true).map_err(Error::UploadIo)?;
         tar_cmd
-            .env("COPYFILE_DISABLE", "1")
-            .args(["-Hczf", "-", "-C"])
-            .arg(parent)
-            .arg("--")
-            .arg(name)
             .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::from(OwnedFd::from(tar_child_out)))
             .stderr(Stdio::null());
         let mut tar_child = ChildGuard(tar_cmd.spawn().map_err(Error::UploadIo)?);
-        let mut stdout = tar_child.0.stdout.take().ok_or(Error::UploadResponse)?;
+        // Drop the Command right after spawn so the parent closes its copy of
+        // the child's stdout socket and EOF arrives as soon as tar exits.
+        drop(tar_cmd);
         let mut buffer = [0u8; CHUNK];
+        let mut exit_status = None;
         loop {
             check(cancelled, *last)?;
-            match stdout.read(&mut buffer) {
+            match tar_out.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(n) => {
                     *last = Instant::now();
                     write_bytes(stream, &buffer[..n], cancelled, last, &mut on_bytes)?;
                 }
-                Err(e) if retry(&e) => std::thread::sleep(POLL),
+                Err(e) if retry(&e) => {
+                    if let Some(status) = tar_child.0.try_wait().map_err(Error::UploadIo)? {
+                        exit_status = Some(status);
+                        loop {
+                            match tar_out.read(&mut buffer) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    *last = Instant::now();
+                                    write_bytes(
+                                        stream,
+                                        &buffer[..n],
+                                        cancelled,
+                                        last,
+                                        &mut on_bytes,
+                                    )?;
+                                }
+                                Err(e) if retry(&e) => break,
+                                Err(e) => return Err(Error::UploadIo(e)),
+                            }
+                        }
+                        break;
+                    }
+                    std::thread::sleep(POLL);
+                }
                 Err(e) => return Err(Error::UploadIo(e)),
             }
         }
-        let status = tar_child.0.wait().map_err(Error::UploadIo)?;
+        let status = match exit_status {
+            Some(status) => status,
+            None => loop {
+                check(cancelled, *last)?;
+                if let Some(status) = tar_child.0.try_wait().map_err(Error::UploadIo)? {
+                    break status;
+                }
+                std::thread::sleep(POLL);
+            },
+        };
         if !status.success() {
             return Err(Error::UploadExit { status });
         }
@@ -406,79 +505,85 @@ complete=1
         cancelled: &AtomicBool,
         mut progress: impl FnMut(u64, u64),
         mut command: impl FnMut(&str) -> Result<Command>,
-    ) -> Result<Vec<String>> {
-        let (sources, total) = prepare(paths, cancelled)?;
+    ) -> std::result::Result<Vec<String>, DeliveryError> {
+        let (sources, total) = prepare(paths, cancelled).map_err(DeliveryError::none)?;
         let mut sent = 0u64;
         progress(0, total);
         let mut delivered = Vec::with_capacity(sources.len());
-        for source in sources {
-            check(cancelled, Instant::now())?;
-            let mut last = Instant::now();
-            match source {
-                Source::File {
-                    mut file,
-                    name,
-                    len,
-                } => {
-                    let script = receive_file_command(destination, &name, len);
-                    let (mut stream, mut child) = spawn(command(&script)?)?;
-                    if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-ready:1" {
-                        return Err(Error::UploadResponse);
+        let outcome: Result<()> = (|| {
+            for source in sources {
+                check(cancelled, Instant::now())?;
+                let mut last = Instant::now();
+                match source {
+                    Source::File {
+                        mut file,
+                        name,
+                        len,
+                    } => {
+                        let script = receive_file_command(destination, &name, len);
+                        let (mut stream, mut child) = spawn(command(&script)?)?;
+                        if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-ready:1" {
+                            return Err(Error::UploadResponse);
+                        }
+                        let dest = line(&mut stream, cancelled, &mut last)?;
+                        copy(&mut file, &mut stream, len, cancelled, &mut last, |n| {
+                            sent = sent.saturating_add(n);
+                            progress(sent.min(total), total);
+                        })?;
+                        check(cancelled, last)?;
+                        stream.shutdown(Shutdown::Write).map_err(Error::UploadIo)?;
+                        if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-complete:1" {
+                            return Err(Error::UploadResponse);
+                        }
+                        let final_path = line(&mut stream, cancelled, &mut last)?;
+                        if !valid_remote_result(&dest, &final_path) {
+                            return Err(Error::UploadResponse);
+                        }
+                        finish(&mut stream, &mut child, cancelled, last)?;
+                        delivered.push(final_path);
                     }
-                    let dest = line(&mut stream, cancelled, &mut last)?;
-                    copy(&mut file, &mut stream, len, cancelled, &mut last, |n| {
-                        sent = sent.saturating_add(n);
-                        progress(sent.min(total), total);
-                    })?;
-                    check(cancelled, last)?;
-                    stream.shutdown(Shutdown::Write).map_err(Error::UploadIo)?;
-                    if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-complete:1" {
-                        return Err(Error::UploadResponse);
+                    Source::Directory {
+                        dir,
+                        name,
+                        est_bytes,
+                    } => {
+                        let script = receive_dir_command(destination, &name);
+                        let (mut stream, mut child) = spawn(command(&script)?)?;
+                        if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-ready:1" {
+                            return Err(Error::UploadResponse);
+                        }
+                        let dest = line(&mut stream, cancelled, &mut last)?;
+                        let start_sent = sent;
+                        let ceiling = start_sent.saturating_add(est_bytes).min(total);
+                        let mut streamed = 0u64;
+                        stream_tar(&dir, &mut stream, cancelled, &mut last, |n| {
+                            streamed = streamed.saturating_add(n);
+                            let shown = start_sent.saturating_add(streamed).min(ceiling);
+                            progress(shown, total);
+                        })?;
+                        check(cancelled, last)?;
+                        stream.shutdown(Shutdown::Write).map_err(Error::UploadIo)?;
+                        if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-complete:1" {
+                            return Err(Error::UploadResponse);
+                        }
+                        let final_path = line(&mut stream, cancelled, &mut last)?;
+                        if !valid_remote_result(&dest, &final_path) {
+                            return Err(Error::UploadResponse);
+                        }
+                        finish(&mut stream, &mut child, cancelled, last)?;
+                        sent = start_sent.saturating_add(est_bytes).min(total);
+                        progress(sent, total);
+                        delivered.push(final_path);
                     }
-                    let final_path = line(&mut stream, cancelled, &mut last)?;
-                    if !valid_remote_result(&dest, &final_path) {
-                        return Err(Error::UploadResponse);
-                    }
-                    finish(&mut stream, &mut child, cancelled, last)?;
-                    delivered.push(final_path);
-                }
-                Source::Directory {
-                    parent,
-                    name,
-                    est_bytes,
-                } => {
-                    let script = receive_dir_command(destination, &name);
-                    let (mut stream, mut child) = spawn(command(&script)?)?;
-                    if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-ready:1" {
-                        return Err(Error::UploadResponse);
-                    }
-                    let dest = line(&mut stream, cancelled, &mut last)?;
-                    let start_sent = sent;
-                    let ceiling = start_sent.saturating_add(est_bytes).min(total);
-                    let mut streamed = 0u64;
-                    stream_tar(&parent, &name, &mut stream, cancelled, &mut last, |n| {
-                        streamed = streamed.saturating_add(n);
-                        let shown = start_sent.saturating_add(streamed).min(ceiling);
-                        progress(shown, total);
-                    })?;
-                    check(cancelled, last)?;
-                    stream.shutdown(Shutdown::Write).map_err(Error::UploadIo)?;
-                    if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-complete:1" {
-                        return Err(Error::UploadResponse);
-                    }
-                    let final_path = line(&mut stream, cancelled, &mut last)?;
-                    if !valid_remote_result(&dest, &final_path) {
-                        return Err(Error::UploadResponse);
-                    }
-                    finish(&mut stream, &mut child, cancelled, last)?;
-                    sent = start_sent.saturating_add(est_bytes).min(total);
-                    progress(sent, total);
-                    delivered.push(final_path);
                 }
             }
+            check(cancelled, Instant::now())?;
+            Ok(())
+        })();
+        match outcome {
+            Ok(()) => Ok(delivered),
+            Err(source) => Err(DeliveryError { delivered, source }),
         }
-        check(cancelled, Instant::now())?;
-        Ok(delivered)
     }
 
     #[cfg(test)]

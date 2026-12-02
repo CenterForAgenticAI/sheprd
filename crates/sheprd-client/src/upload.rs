@@ -1,6 +1,6 @@
 mod deliver;
 
-pub use deliver::{DeliveryDestination, deliver_to_host, deliver_to_host_with};
+pub use deliver::{DeliveryDestination, DeliveryError, deliver_to_host, deliver_to_host_with};
 
 use crate::{Error, Result, catalog::validate_target};
 use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};

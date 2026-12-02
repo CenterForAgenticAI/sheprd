@@ -71,7 +71,7 @@ impl SheprdWindow {
             .absolute()
             .top_0()
             .bottom_0()
-            .left(px(rail_width))
+            .inset_s(px(rail_width))
             .w(px(RAIL_DROP_DRAWER_WIDTH))
             .flex()
             .flex_col()
@@ -100,7 +100,7 @@ impl SheprdWindow {
         let font = &self.config.sidebar;
         let endpoint_id = endpoint.id.clone();
         let connected = endpoint.live.status.is_connected();
-        let supported = crate::core_terminals::files::can_upload(&endpoint.connection.target);
+        let supported = crate::core_terminals::files::can_deliver(&endpoint.connection.target);
         let droppable = endpoint.enabled && connected && supported;
 
         let origin = (self.config.show_device_icons && self.config.layout.mode.device_icons())
@@ -340,7 +340,7 @@ impl SheprdWindow {
                 .absolute()
                 .top_0()
                 .bottom_0()
-                .left_0()
+                .inset_s(px(0.))
                 .w(relative(fraction))
                 .rounded(px(6.))
                 .bg(fill_color),
