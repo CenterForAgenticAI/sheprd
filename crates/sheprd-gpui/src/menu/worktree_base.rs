@@ -133,11 +133,23 @@ impl BasePicker {
     }
 
     /// Ask for `branch`, or `HEAD`, to be chosen once the listing has it.
-    pub(crate) fn want(&mut self, branch: String) {
+    /// Returns it at once when it cannot be: the listing has it not, or no
+    /// listing can come, which leaves `HEAD` chosen, to be reported.
+    pub(crate) fn want(&mut self, branch: String) -> Option<String> {
         self.wanted = Some(branch);
         if self.bases.is_some() {
-            self.apply_wanted();
+            return self.apply_wanted();
         }
+        if self.unavailable.is_some() {
+            return self.wanted.take();
+        }
+        None
+    }
+
+    /// Whether a branch a command asked for still waits on the listing.
+    /// Creating meanwhile would start from `HEAD` instead, so it waits too.
+    pub(crate) fn pending(&self) -> bool {
+        self.wanted.is_some()
     }
 
     /// Choose the branch a command asked for. A name the listing lacks keeps
@@ -189,6 +201,8 @@ impl BasePicker {
                 tracing::warn!(%error, "Could not list the bases for a new worktree");
                 if self.bases.is_none() {
                     self.unavailable = Some(error.localize());
+                    // No listing can choose a requested branch now.
+                    return self.wanted.take();
                 }
                 None
             }
@@ -305,6 +319,14 @@ impl SheprdWindow {
             .base
             .commit()
             .map(|commit| commit.as_str().to_owned())
+    }
+
+    /// Whether the branch form must wait for a requested base to be listed.
+    pub(in crate::menu) fn worktree_base_pending(&self) -> bool {
+        self.menu
+            .worktree
+            .as_ref()
+            .is_some_and(|source| source.tab == Tab::New && source.base.pending())
     }
 
     /// The base the form names, for the line saying where it creates.

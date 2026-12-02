@@ -277,3 +277,45 @@ fn a_failed_listing_disables_the_base(cx: &mut gpui::TestAppContext) {
         })
     });
 }
+
+/// A base a command asked for holds creation until the listing chooses it,
+/// so pressing Enter early never starts from `HEAD` instead.
+#[gpui::test]
+fn a_requested_base_holds_creation_until_it_is_listed(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    open_dialog(&view, cx, false, Tab::New);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let source = view.menu.worktree.as_mut().unwrap();
+            source.base = BasePicker::new(None, cx);
+            assert_eq!(source.base.want("feature".into()), None);
+            assert!(view.worktree_base_pending());
+            view.menu.error = None;
+            view.submit_workspace_dialog(window, cx);
+            assert!(view.menu.creation.is_none(), "nothing is created yet");
+            assert!(view.menu.error.is_none(), "nothing was attempted");
+
+            let picker = &mut view.menu.worktree.as_mut().unwrap().base;
+            assert_eq!(picker.listed(Ok(bases(Some(FEATURE)))), None);
+            assert!(!view.worktree_base_pending());
+            assert_eq!(view.form_base().as_deref(), Some(FEATURE));
+        })
+    });
+
+    // A listing that cannot come leaves HEAD chosen and says so.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let source = view.menu.worktree.as_mut().unwrap();
+            source.base = BasePicker::new(None, cx);
+            assert_eq!(source.base.want("feature".into()), None);
+            assert_eq!(
+                source.base.listed(Err(crate::Error::StaleWorkspace)),
+                Some("feature".into())
+            );
+            assert!(!view.worktree_base_pending());
+            let source = view.menu.worktree.as_mut().unwrap();
+            source.base.listed(Err(crate::Error::StaleWorkspace));
+            assert_eq!(source.base.want("main".into()), Some("main".into()));
+        })
+    });
+}

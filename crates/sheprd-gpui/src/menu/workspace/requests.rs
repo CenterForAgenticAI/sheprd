@@ -427,6 +427,11 @@ impl SheprdWindow {
         if new_form && (self.menu.creation.is_some() || self.dispatch_job.is_some()) {
             return;
         }
+        // A base a command asked for is chosen once it is listed; creating
+        // before then would start from `HEAD` instead.
+        if new_form && self.worktree_base_pending() {
+            return;
+        }
         if action == WorkspaceAction::OpenWorktree
             && self
                 .menu

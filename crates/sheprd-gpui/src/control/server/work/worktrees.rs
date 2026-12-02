@@ -117,8 +117,9 @@ pub(super) fn dialog<'a>(
         Dialog::Create(branch, backend, base) => {
             if let Some(form) = &mut view.menu.worktree {
                 form.backend = backend;
-                if let Some(base) = base {
-                    form.base.want(base);
+                if let Some(missing) = base.and_then(|base| form.base.want(base)) {
+                    view.menu.error =
+                        Some(crate::i18n::fl!("worktree-base-missing", branch = missing));
                 }
             }
             if let (Some(input), Some(branch)) = (&mut view.menu.input, branch) {

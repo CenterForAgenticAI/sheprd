@@ -84,8 +84,11 @@ fn the_created_worktree_starts_from_the_commit_shown(cx: &mut gpui::TestAppConte
             *view.endpoints[0].connection.inbox.lock().unwrap() = view.live.clone();
             view.open_workspace_menu("w3", Default::default(), window, cx);
             view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
-            let picker = &mut view.menu.worktree.as_mut().unwrap().base;
-            picker.want("feature".into());
+            // A fresh picker, so the fixture's own failed listing plays no part.
+            let source = view.menu.worktree.as_mut().unwrap();
+            source.base = crate::menu::worktree_base::BasePicker::new(None, cx);
+            let picker = &mut source.base;
+            assert_eq!(picker.want("feature".into()), None);
             picker.listed(Ok(Bases {
                 head: Some(commit(MAIN)),
                 head_branch: Some("main".into()),

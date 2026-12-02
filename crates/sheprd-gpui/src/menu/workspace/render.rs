@@ -119,6 +119,7 @@ impl SheprdWindow {
                     )
                 }))
             && !creating
+            && !(action == WorkspaceAction::NewWorktree && self.worktree_base_pending())
             && !removing;
         let destructive = matches!(
             action,
