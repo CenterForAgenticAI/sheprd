@@ -191,3 +191,49 @@ fn a_failed_script_reads_as_what_it_said(cx: &mut gpui::TestAppContext) {
         "Beads: Reading Beads failed: open /work/.beads/issues.jsonl: permission denied"
     );
 }
+
+#[gpui::test]
+fn a_cached_repository_unreachable_on_open_stays_in_the_chip(cx: &mut gpui::TestAppContext) {
+    let (_dir, view, cx) = empty::open(cx);
+    let unreached = || Error::Script {
+        operation: "Reading the repository",
+        source: sheprd_client::Error::ScriptTimeout,
+    };
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let target = view.repos[0].request.target.clone();
+            let info = crate::orchestrator::repo::parse(
+                &target,
+                "common\t/work/app/.git\nmain\t/work/app\nbeads\t0\n",
+            )
+            .unwrap();
+            // Shown from the cache while detection waits on the host.
+            view.repos[0].snapshot.repo = Some(info);
+            view.repos[0].snapshot.repo_reached = false;
+            view.repos[0].snapshot.error = None;
+            view.note_healthy();
+            // The opening check cannot reach the host: chip only, no banner.
+            view.repos[0].snapshot.error = Some(Arc::new(unreached()));
+            view.note_healthy();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("orchestrator-banner").is_none());
+    assert!(cx.debug_bounds("orchestrator-problems").is_some());
+
+    // Once the host answers live, a later failure does show a banner.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.repos[0].snapshot.repo_reached = true;
+            view.repos[0].snapshot.error = None;
+            view.note_healthy();
+            view.repos[0].snapshot.repo_reached = false;
+            view.repos[0].snapshot.error = Some(Arc::new(unreached()));
+            view.note_healthy();
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("orchestrator-banner").is_some());
+}

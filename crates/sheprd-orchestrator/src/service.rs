@@ -206,6 +206,9 @@ pub struct SourceStatus {
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub repo: Option<RepoInfo>,
+    /// Whether the host answered with `repo`, rather than `repo` being shown
+    /// from the cache while detection waits on it.
+    pub repo_reached: bool,
     pub access: Option<Access>,
     pub items: Arc<Vec<Item>>,
     pub runs: Arc<Vec<Run>>,
@@ -681,6 +684,7 @@ impl Worker {
             Ok(found) => found,
             Err(Error::Script { operation, source }) if source.host_unreached() => {
                 self.unreached = true;
+                self.snapshot.repo_reached = false;
                 self.snapshot.error = Some(Arc::new(Error::Script { operation, source }));
                 self.publish();
                 return Ok(());
@@ -711,6 +715,7 @@ impl Worker {
             }
         }
         self.settle_beads(&info)?;
+        self.snapshot.repo_reached = true;
         if let Some(branches) = extras.branches {
             self.snapshot.branches = Arc::new(branches);
             self.branches_fresh = true;

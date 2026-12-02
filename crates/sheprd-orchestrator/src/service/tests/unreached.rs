@@ -42,9 +42,11 @@ fn cached(worker: &Worker) -> Option<RepoInfo> {
 fn an_unreached_host_keeps_the_repository_shown_until_a_sync_finds_it() {
     let dir = tempfile::tempdir().unwrap();
     let (_service, mut worker, host) = opened(dir.path());
+    assert!(worker.snapshot.repo_reached);
     let shown = worker.snapshot.repo.clone();
     worker.found(&host, Err(unreached())).unwrap();
     assert_eq!(worker.snapshot.repo, shown, "the listing stays");
+    assert!(!worker.snapshot.repo_reached);
     assert!(worker.store.is_some());
     assert!(
         worker
@@ -60,6 +62,7 @@ fn an_unreached_host_keeps_the_repository_shown_until_a_sync_finds_it() {
     // The next sync finds the repository first, and the failure goes.
     worker.sync(None);
     assert!(!worker.unreached);
+    assert!(worker.snapshot.repo_reached);
     assert!(worker.snapshot.error.is_none());
     assert_eq!(worker.snapshot.repo, shown);
 }
@@ -111,4 +114,32 @@ fn a_cached_repository_whose_rows_cannot_be_read_reports_it() {
         .unwrap();
     let (_service, mut worker, _) = Service::prepare(request);
     assert!(worker.open().is_err());
+}
+
+#[test]
+fn a_cached_repository_is_not_reached_until_the_host_answers() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_service, worker, host) = opened(dir.path());
+    let info = worker.snapshot.repo.clone().unwrap();
+    let request = worker.request.clone();
+    drop(worker);
+
+    let (service, mut worker, _) = Service::prepare(request);
+    worker.show(info, &host).unwrap();
+    let shown = service.poll().unwrap();
+    assert!(shown.repo.is_some());
+    assert!(shown.error.is_none());
+    assert!(
+        !shown.repo_reached,
+        "shown from cache before the host answers"
+    );
+
+    worker.found(&host, Err(unreached())).unwrap();
+    let failed = service.poll().unwrap();
+    assert!(!failed.repo_reached);
+    assert!(failed.error.is_some());
+
+    worker.sync(None);
+    assert!(worker.snapshot.repo_reached);
+    assert!(worker.snapshot.error.is_none());
 }

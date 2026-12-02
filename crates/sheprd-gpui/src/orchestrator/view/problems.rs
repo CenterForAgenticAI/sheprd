@@ -292,7 +292,7 @@ impl OrchestratorView {
         let mut now = HashSet::new();
         for repo in &self.repos {
             let snapshot = &repo.snapshot;
-            if snapshot.repo.is_some() && snapshot.error.is_none() {
+            if snapshot.repo_reached && snapshot.repo.is_some() && snapshot.error.is_none() {
                 now.insert((repo.key.clone(), None));
             }
             for status in &snapshot.sources {
