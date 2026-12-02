@@ -656,14 +656,14 @@ sheprd fleet join studio
 | `mod logs NAME [--lines N]` | The last lines (default 50, at most 200) the mod wrote with `herdr.log`. Exits 4 when there are none |
 | `mod check DIR` | Load a mod folder, run its `init` and `view` once against an empty state, and report what it draws. Runs here; Sheprd need not run. Exits 1 with the error and its line when the mod is invalid |
 
-Mods are folders of sandboxed Luau in `<config>/herdr/gpui-mods/` that add
+Mods are folders of sandboxed Luau in `<config>/sheprd/gpui-mods/` that add
 status bar items, sidebar sections, and palette commands; saving a file
 reloads its mod. See [Mods](mods.md). `--json` gives `{"dir", "mods": [...]}`
 for `list`, each with `name`, `places`, `commands`, `drawn`, and `error`, and
 `{"name", "valid", "elements", "places", "hash", "log"}` for `check`.
 
 ```sh
-sheprd mod check ~/.config/herdr/gpui-mods/agents
+sheprd mod check ~/.config/sheprd/gpui-mods/agents
 sheprd mod logs agents --lines 20
 ```
 

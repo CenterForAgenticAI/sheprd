@@ -10,7 +10,7 @@ Saving a file reloads the mod. The design and what comes next are in
 ## A mod's folder
 
 ```
-<config>/herdr/gpui-mods/<name>/
+<config>/sheprd/gpui-mods/<name>/
   mod.toml     name, places, palette commands
   main.luau    the mod
   *.luau       more modules, loaded with require("./<file>")
@@ -165,7 +165,7 @@ A mod past a limit stops that call with an error and keeps running.
 ## Checking and debugging
 
 ```sh
-sheprd mod check ~/.config/herdr/gpui-mods/agents   # load and draw once
+sheprd mod check ~/.config/sheprd/gpui-mods/agents   # load and draw once
 sheprd mod                                      # what runs, any error
 sheprd mod logs agents
 sheprd mod reload agents

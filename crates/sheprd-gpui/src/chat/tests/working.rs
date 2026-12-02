@@ -140,3 +140,46 @@ fn the_list_says_when_it_has_no_room_for_every_step(cx: &mut TestAppContext) {
         cx.debug_bounds("chat-steps-hidden").is_some()
     });
 }
+
+#[gpui::test]
+fn a_step_that_waits_shows_how_far_along_it_is(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut transcript = Transcript::new("Pi");
+    transcript.status = Status::Working;
+    transcript.entries = vec![Entry {
+        id: EntryId(1),
+        kind: EntryKind::Tool(Tool {
+            call_id: "wait".into(),
+            content: Vec::new(),
+            kind: ToolKind::Execute,
+            locations: Vec::new(),
+            parent: None,
+            started_ms: Some(now_ms().saturating_sub(60_000)),
+            status: ToolStatus::InProgress,
+            title: "for i in $(seq 1 9); do sleep 60; gh pr checks 1827; done".into(),
+        }),
+    }];
+    let snapshot = ServerMessage::Snapshot {
+        cursor: cursor(1, 0),
+        transcript: Box::new(transcript),
+    };
+    let _stream = attach_with(&view, &program, snapshot, cx);
+    for &layout in ChatLayoutMode::ALL {
+        view.update(cx, |view, cx| {
+            view.set_chat_layout_with(layout, |_| Ok(()), cx)
+        });
+        poll(&view, &program, cx);
+        if layout == ChatLayoutMode::IMessage {
+            // Not typing: waiting on something, which it names.
+            assert!(cx.debug_bounds("chat-polling").is_some());
+            assert!(cx.debug_bounds("chat-typing").is_none());
+        } else {
+            let row = cx.debug_bounds("chat-working").unwrap();
+            let meter = cx
+                .debug_bounds("chat-poll-meter")
+                .unwrap_or_else(|| panic!("{layout:?}"));
+            assert!(row.contains(&meter.center()), "{layout:?}");
+        }
+    }
+}

@@ -16,6 +16,30 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState, Command, EntryKind, Transcript};
 
+/// What a running activity does now, as it says, or for a shell that waits
+/// on something, such as a loop over `gh pr checks`, what it waits for.
+pub(super) fn running_detail(activity: &Activity, transcript: &Transcript) -> Option<String> {
+    match &activity.detail {
+        Some(detail) => Some(safe_text(detail, 200)),
+        None if activity.kind == ActivityKind::Shell => {
+            let from_tool = transcript
+                .entries
+                .iter()
+                .rev()
+                .find_map(|entry| match &entry.kind {
+                    EntryKind::Tool(tool) if tool.call_id == activity.call_id => {
+                        super::super::poll::Poll::of(super::super::working::command(tool))
+                    }
+                    _ => None,
+                });
+            from_tool
+                .or_else(|| super::super::poll::Poll::of(&activity.label))
+                .map(|poll| poll.text())
+        }
+        None => None,
+    }
+}
+
 /// A running row's hover group, which swaps its time for Stop.
 const ROW: &str = "chat-rail-row";
 /// The height of a running row, for growing a fold in and out.
@@ -268,12 +292,11 @@ impl SheprdWindow {
                             .child(self.chat_rail_label(activity))
                             .child(slot),
                     )
-                    .children(activity.detail.as_ref().map(|detail| {
-                        div()
-                            .truncate()
-                            .text_color(rgb(theme.muted))
-                            .child(safe_text(detail, 200))
-                    })),
+                    .children(
+                        running_detail(activity, chat.session.transcript()).map(|detail| {
+                            div().truncate().text_color(rgb(theme.muted)).child(detail)
+                        }),
+                    ),
             )
     }
 

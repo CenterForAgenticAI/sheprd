@@ -278,3 +278,23 @@ fn every_wsl_variant_has_a_message() {
         wsl::Error::Unsupported,
     ]);
 }
+
+#[test]
+fn a_herdr_json_error_reads_as_its_message() {
+    let status = status();
+    let error = Error::ScriptExit {
+        status,
+        stderr: r#"{"error":{"code":"agent_pane_busy","message":"agent target pane wHG:p1 is not an available shell"},"id":"cli:agent:start"}"#.into(),
+    };
+    assert_eq!(
+        error.localize(),
+        "agent target pane wHG:p1 is not an available shell"
+    );
+    // Anything else keeps the exit status and the output.
+    let error = Error::ScriptExit {
+        status,
+        stderr: "permission denied".into(),
+    };
+    assert!(error.localize().contains("permission denied"));
+    assert!(super::super::client::herdr_message(r#"{"error":{"message":" "}}"#).is_none());
+}

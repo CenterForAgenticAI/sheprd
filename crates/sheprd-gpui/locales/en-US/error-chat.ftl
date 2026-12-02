@@ -37,7 +37,7 @@ error-chat-start-not-local = this pane has no supported chat route
 error-chat-start-program-missing = sheprd-acp was not found beside Sheprd or on PATH
 error-chat-start-program-unknown = Sheprd is still looking for sheprd-acp
 error-chat-start-response = Herdr's answer did not name the chat's tab
-error-chat-start-slot-busy = another tab is still opening
+error-chat-start-slot-busy = Another tab operation is in progress. This chat has not started; wait for it to finish, then try again.
 error-chat-start-timeout = Herdr did not open the chat's tab in time
 
 # Moving a terminal agent into a chat. $agent is an agent's name, such as

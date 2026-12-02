@@ -1,6 +1,6 @@
 //! The texts a note is made of: the built-in templates in this crate's
 //! `prompts` folder, each replaced by a copy the user edits in
-//! `chat-prompts` under Herdr's configuration directory, and the user's own
+//! `chat-prompts` under Sheprd's configuration directory, and the user's own
 //! instructions. Read once when the chat starts, on the machine the agent
 //! runs on.
 
@@ -18,9 +18,11 @@ use crate::context::template;
 pub(crate) const MAX_FILE: u64 = 16 * 1024;
 
 /// The folder the user's copies live in, under the configuration root.
-const DIR: &str = "herdr/chat-prompts";
+const DIR: &str = "sheprd/chat-prompts";
 /// Where instructions lived before the folder; read when it has none.
-const LEGACY_INSTRUCTIONS: &str = "herdr/chat-system-prompt.md";
+const LEGACY_INSTRUCTIONS: &str = "sheprd/chat-system-prompt.md";
+/// Where instructions lived before moving from `herdr/` to `sheprd/`.
+const HERDR_LEGACY_INSTRUCTIONS: &str = "herdr/chat-system-prompt.md";
 const INSTRUCTIONS: &str = "instructions.md";
 
 /// Pictures read per message and their size, as [`crate::pictures`] and
@@ -154,16 +156,19 @@ impl Prompts {
         }
     }
 
-    /// The user's folder on this machine.
+    /// The user's folder on this machine, migrating any existing prompts from
+    /// the legacy `herdr/` configuration directory when present.
     pub(crate) fn dir() -> Option<PathBuf> {
-        let root = sheprd_client::local_path::config_root().ok()?;
-        Some(root.join(DIR))
+        let dir = sheprd_client::local_path::config_root().ok()?.join(DIR);
+        sheprd_client::config_migration::migrate_chat_prompts(&dir);
+        Some(dir)
     }
 
     /// Reads the user's files from `dir`, and what was wrong with any of
     /// them. Only a missing `instructions.md` falls back to the older file
     /// beside the folder: an empty one clears the instructions.
     pub(crate) fn load(dir: &Path) -> (Self, Vec<Problem>) {
+        sheprd_client::config_migration::migrate_chat_prompts(dir);
         let mut problems = Vec::new();
         let mut templates = Vec::new();
         for &kind in Kind::ALL {
@@ -180,6 +185,10 @@ impl Prompts {
         {
             path = root.join(LEGACY_INSTRUCTIONS);
             found = read(&path, &mut problems);
+            if let Found::Missing = found {
+                path = root.join(HERDR_LEGACY_INSTRUCTIONS);
+                found = read(&path, &mut problems);
+            }
         }
         let instructions = match found {
             Found::Text(text) => {

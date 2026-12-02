@@ -1,5 +1,5 @@
-//! Starting a core when none is running: the user's own `herdr-core`, or the
-//! copy bundled beside the app.
+//! Starting a core when none is running, or restarting one that cannot start
+//! terminals: the user's own `herdr-core`, or the copy bundled beside the app.
 
 use crate::{Error, Result};
 use std::{
@@ -23,9 +23,30 @@ const MAX_STDERR: u64 = 4 << 10;
 /// listens, and waits at most `timeout`. `configure` sets the environment,
 /// such as the login shell's. Blocking: never call it on the UI thread.
 pub fn start(binary: &Path, configure: impl FnOnce(&mut Command), timeout: Duration) -> Result<()> {
+    server(binary, "start", configure, timeout)
+}
+
+/// Runs `binary server restart`, which replaces the session's core with
+/// one from `binary` and returns once it listens; programs in its terminals
+/// keep running. For a core that cannot start terminals ([`Error::stale_core`]).
+/// Blocking, as [`start`] is.
+pub fn restart(
+    binary: &Path,
+    configure: impl FnOnce(&mut Command),
+    timeout: Duration,
+) -> Result<()> {
+    server(binary, "restart", configure, timeout)
+}
+
+fn server(
+    binary: &Path,
+    verb: &str,
+    configure: impl FnOnce(&mut Command),
+    timeout: Duration,
+) -> Result<()> {
     let mut command = sheprd_client::new_command(binary);
     command
-        .args(["server", "start", "--json"])
+        .args(["server", verb, "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped());

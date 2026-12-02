@@ -10,14 +10,14 @@ Sheprd keeps terminals in workspaces. Each pane can run on Herdr or tmux, locall
 
 ## Choosing a terminal backend
 
-Herdr 1 and Herdr 2 are included by default. To add tmux to the desktop, chat helper and remote service, build with `cargo build --locked -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control --features tmux`. On macOS, `just bundle release tmux` builds the app bundle. A build without the feature preserves saved tmux pane addresses for the next tmux-enabled build. Its new terminals follow the existing Herdr preference.
+Herdr 1, Herdr 2 and tmux are included by default. A build without the `tmux` Cargo feature (`--no-default-features`) hides the tmux choice and preserves saved tmux pane addresses for the next tmux-enabled build. Its new terminals follow the existing Herdr preference.
 
 Open **Settings → Tabs → Terminal backend** to select **Herdr 1**, **Herdr 2**, or **tmux** for new terminals. Each saved pane reattaches to the backend that created it. Splitting a pane uses its backend too. Closing the desktop leaves the terminal processes running.
 
 The muted label at the bottom right of a terminal tab follows its focused pane. A T3 Code chat shows its conversation service there. Right-click a space or worktree to see its backend beneath the branch name. App-kept spaces with terminals from multiple backends show **Mixed**. An empty app-kept space leaves this detail blank.
 
 - **Herdr 1** supplies workspaces, tabs, panes and their rendered cells.
-- **Herdr 2** streams terminal output from herdr-core to Sheprd. Open one directly with **New Herdr 2 Terminal** or `sheprd run new_core_terminal`.
+- **Herdr 2** streams terminal output from herdr-core to Sheprd. Open one directly with **New Herdr 2 Terminal** or `sheprd run new_core_terminal`. If herdr-core was updated or rebuilt while it ran, it cannot start new terminals until it restarts: Sheprd restarts this computer's herdr-core and tries again, and running programs keep running. When it cannot, or for another host, a notice says to run `herdr-core server restart` there.
 - **tmux** runs each Sheprd terminal in a session on its dedicated server. Install tmux on the host where you want the shell, then choose **New tmux Terminal** or run `sheprd run new_tmux_terminal`. `tmux -L sheprd list-sessions` lists those sessions. The desktop stores workspace and split layouts. It can open its first local shell with both Herdr daemons absent.
 
 For example, set this at the top level of `config-gpui.local.toml`:
