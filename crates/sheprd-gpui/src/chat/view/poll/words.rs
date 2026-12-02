@@ -1,11 +1,16 @@
 //! A shell script's simple commands, each as its words, the way a shell
 //! would split them: quotes and backslashes keep separators and spaces
-//! inside one word, `${…}` stays whole, and a redirection such as `2>&1`
-//! does not end a command. Only what is read is bounded; nothing is run.
+//! inside one word, `${…}` stays whole, comments and here-document bodies
+//! are skipped, and a redirection such as `2>&1` does not end a command.
+//! Only what is read is bounded; nothing is run.
 
 /// Reads `script`, handing each simple command's words to `command` until
 /// `budget` words have been read, and returns the words left.
 pub(super) fn commands(script: &str, budget: usize, command: &mut impl FnMut(&[&str])) -> usize {
+    let cleaned = script
+        .contains("<<")
+        .then(|| without_here_documents(script));
+    let script = cleaned.as_deref().unwrap_or(script);
     let mut reader = Reader {
         budget,
         words: Vec::new(),
@@ -40,6 +45,15 @@ pub(super) fn commands(script: &str, budget: usize, command: &mut impl FnMut(&[&
                         }
                     }
                 }
+                // A shell comment starts only at the beginning of a word.
+                '#' if reader.word.is_empty() && !reader.quoted => {
+                    for c in chars.by_ref() {
+                        if matches!(c, '\n' | '\r') {
+                            break;
+                        }
+                    }
+                    reader.end_command(command);
+                }
                 '&' if reader.word.ends_with(['>', '<']) => reader.word.push(c),
                 c if is_separator(c) => {
                     reader.end_word();
@@ -53,6 +67,78 @@ pub(super) fn commands(script: &str, budget: usize, command: &mut impl FnMut(&[&
     reader.end_word();
     reader.end_command(command);
     reader.budget
+}
+
+/// `script` without the bodies of its here-documents (`<<EOF` … `EOF`),
+/// which are data rather than commands.
+fn without_here_documents(script: &str) -> String {
+    let mut kept = String::with_capacity(script.len());
+    let mut pending: Vec<(String, bool)> = Vec::new();
+    let mut lines = script.split_inclusive('\n');
+    while let Some(line) = lines.next() {
+        kept.push_str(line);
+        pending.extend(delimiters(line));
+        for (delimiter, tabs) in pending.drain(..) {
+            for body in lines.by_ref() {
+                let body = body.trim_end_matches(['\n', '\r']);
+                let body = if tabs {
+                    body.trim_start_matches('\t')
+                } else {
+                    body
+                };
+                if body == delimiter {
+                    break;
+                }
+            }
+        }
+    }
+    kept
+}
+
+/// The here-document delimiters started on `line`, ignoring `<<` inside
+/// quotes or comments and `<<<` here-strings.
+fn delimiters(line: &str) -> Vec<(String, bool)> {
+    let mut found = Vec::new();
+    let mut quote = None;
+    let mut chars = line.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        match (quote, ch) {
+            (Some(open), ch) if ch == open => quote = None,
+            (Some('"'), '\\') => {
+                chars.next();
+            }
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(ch),
+            (None, '\\') => {
+                chars.next();
+            }
+            (None, '#') if at == 0 || line[..at].ends_with(char::is_whitespace) => break,
+            (None, '<') if line[at..].starts_with("<<<") => {
+                while chars.next_if(|&(_, ch)| ch == '<').is_some() {}
+            }
+            (None, '<') if line[at..].starts_with("<<") => {
+                chars.next();
+                let after = &line[at + 2..];
+                let (tabs, after) = match after.strip_prefix('-') {
+                    Some(after) => (true, after),
+                    None => (false, after),
+                };
+                let word: String = after
+                    .trim_start()
+                    .chars()
+                    .take_while(|ch| {
+                        !ch.is_whitespace() && !matches!(ch, ';' | '&' | '|' | ')' | '<' | '>')
+                    })
+                    .filter(|ch| !matches!(ch, '\'' | '"' | '\\'))
+                    .collect();
+                if !word.is_empty() {
+                    found.push((word, tabs));
+                }
+            }
+            (None, _) => {}
+        }
+    }
+    found
 }
 
 struct Reader {

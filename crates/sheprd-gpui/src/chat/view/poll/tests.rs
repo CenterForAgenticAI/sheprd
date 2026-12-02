@@ -136,17 +136,36 @@ fn a_shell_run_by_its_path_is_read_through() {
         poll_target("/bin/zsh -lc 'gh pr checks 1827 --watch'"),
         Some(Target::Checks(Some(1827)))
     );
+    assert_eq!(
+        poll_target("/bin/zsh -l -c 'gh pr checks 1827 -w'"),
+        Some(Target::Checks(Some(1827)))
+    );
+    assert_eq!(
+        poll_target("env GH_TOKEN=x /bin/bash -o pipefail -c 'sleep 60'"),
+        Some(Target::Pause)
+    );
     assert_eq!(poll_target("/bin/bash -c 'sleep 60'"), Some(Target::Pause));
     assert_eq!(poll_target("/bin/bash -c 'cargo test'"), None);
+    assert_eq!(poll_target("bash --exec 'sleep 60'"), None);
 }
 
 #[core::prelude::v1::test]
-fn quoted_text_is_not_a_command() {
+fn quoted_text_comments_and_heredocs_are_not_commands() {
     assert_eq!(
         poll(r"printf '%s\n' 'echo ready; sleep 60; gh pr checks 1827' > wait.sh && cargo test"),
         None
     );
     assert_eq!(poll(r#"git commit -m "fix: wait (sleep 60) for CI""#), None);
+    assert_eq!(
+        poll("# for i in $(seq 1 5); do sleep 60; gh pr checks 1827; done\ncargo test"),
+        None
+    );
+    assert_eq!(
+        poll(
+            "cat <<'EOF' > wait.sh\nfor i in $(seq 1 9); do\n  sleep 60\n  gh pr checks 1827\ndone\nEOF\ncargo test"
+        ),
+        None
+    );
     // A redirection's `&` and a `${…}` stay inside their words.
     let poll =
         poll("while true; do sleep ${DELAY:-30}; gh run view 5 2>&1 | tail -1; done").unwrap();
@@ -160,6 +179,10 @@ fn option_values_are_not_the_number() {
         Some(Target::Checks(Some(1827)))
     );
     assert_eq!(
+        poll_target("gh pr checks --watch -- 1827"),
+        Some(Target::Checks(Some(1827)))
+    );
+    assert_eq!(
         poll_target("gh run watch -i 30 -R o/r 9988"),
         Some(Target::Run(Some("9988".into())))
     );
@@ -167,6 +190,8 @@ fn option_values_are_not_the_number() {
         poll_target("sleep 20; gh pr view --json state -q .state 7"),
         Some(Target::Pull(7))
     );
+    let zero_interval = poll("gh pr checks --watch --interval 0 1827").unwrap();
+    assert_eq!(zero_interval.every_ms, None);
 }
 
 #[core::prelude::v1::test]
@@ -185,5 +210,35 @@ fn a_loop_that_ended_is_not_the_wait() {
     assert_eq!(poll.target, Target::Checks(Some(4)));
     // A count inside the body is not the loop's.
     let poll = Poll::of("while true; do seq 1 5; sleep 3; done").unwrap();
+    assert_eq!(poll.limit_ms, None);
+    // A nested loop right after `do` must not close the outer loop early.
+    let poll = Poll::of(
+        "while true; do for i in $(seq 1 3); do echo \"$i\"; done; sleep 10; gh pr checks 1827; done",
+    )
+    .unwrap();
+    assert_eq!(poll.every_ms, Some(10_000));
+    assert_eq!(poll.limit_ms, None);
+    assert_eq!(poll.target, Target::Checks(Some(1827)));
+    // A loop prefixed by `then` still tracks its count and interval.
+    let poll = Poll::of(
+        "if test -f x; then for i in $(seq 1 3); do sleep 10; gh pr checks 1827; done; fi",
+    )
+    .unwrap();
+    assert_eq!(poll.every_ms, Some(10_000));
+    assert_eq!(poll.limit_ms, Some(30_000));
+    assert_eq!(poll.target, Target::Checks(Some(1827)));
+    // A loop whose check itself watches keeps its target after `done`.
+    let poll = Poll::of("for id in 9988; do gh run watch 9988; done").unwrap();
+    assert_eq!(poll.target, Target::Run(Some("9988".into())));
+    assert_eq!(poll.limit_ms, None);
+    // `local` / `export` without `=` do not become the check's command, and
+    // URL credentials are not surfaced in the target.
+    let poll = Poll::of(
+        "while true; do local out; sleep 5; curl -sf https://user:secret@example.com/health; done",
+    )
+    .unwrap();
+    assert_eq!(poll.target, Target::Address("example.com/health".into()));
+    // `timeout 0` disables the timeout rather than setting a zero-second bound.
+    let poll = Poll::of("timeout 0 bash -c 'while true; do sleep 5; done'").unwrap();
     assert_eq!(poll.limit_ms, None);
 }

@@ -55,9 +55,10 @@ pub(super) struct Scan {
     slept: bool,
     /// A loop that slept has ended: what follows reads its result.
     polled: bool,
-    /// What was named before the outermost loop began, kept for when it
-    /// ends without a pause: such a loop only works, it does not wait.
-    saved: Option<(Option<Target>, Option<String>)>,
+    /// What was named before the outermost loop began, and whether a watch
+    /// had already started, kept for when it ends without waiting: such a
+    /// loop only works, it does not wait.
+    saved: Option<(Option<Target>, Option<String>, bool)>,
     /// Pauses outside any loop, before the one that waits.
     before_ms: u64,
     /// The first pause inside the loop, unless it is a variable's.
@@ -79,54 +80,49 @@ impl Scan {
     }
 
     fn part(&mut self, words: &[&str], depth: u8) {
+        let mut words = self.strip_words(words);
         let Some(&first) = words.first() else { return };
         match first {
-            "for" | "while" | "until" => self.open_loop(),
-            "do" => self.header = false,
+            "for" => {
+                self.open_loop();
+                // Its words are what it counts, which follow in their own parts.
+                return;
+            }
+            "while" | "until" => {
+                self.open_loop();
+                words = self.strip_words(&words[1..]);
+            }
             "done" => return self.close_loop(),
             _ => {}
         }
-        if first == "for" {
-            // Its words are what it counts, which follow in their own parts.
-            return;
-        }
-        let mut words = strip(if matches!(first, "while" | "until") {
-            &words[1..]
-        } else {
-            words
-        });
         // A limit or a shell around the script: what it runs comes after.
         loop {
-            match words {
-                ["timeout", limit, rest @ ..] if duration(limit).is_some() => {
-                    self.timeout_ms = self.timeout_ms.or(duration(limit));
-                    words = strip(rest);
-                }
-                [shell, flag, script, ..]
-                    if SHELLS.contains(&program(shell))
-                        && flag.starts_with('-')
-                        && flag.ends_with('c') =>
-                {
-                    if depth < MAX_DEPTH {
-                        self.read(script, depth + 1);
-                    }
-                    return;
-                }
-                _ => break,
+            if let Some((limit, rest)) = timeout_args(words) {
+                self.timeout_ms = self.timeout_ms.or(limit);
+                words = self.strip_words(rest);
+                continue;
             }
+            if let Some(script) = shell_script(words) {
+                if depth < MAX_DEPTH {
+                    self.read(script, depth + 1);
+                }
+                return;
+            }
+            break;
         }
         if let [range] = words
             && self.header
             && let Some((from, to)) = range.split_once("..")
             && let (Ok(from), Ok(to)) = (from.parse::<u64>(), to.parse::<u64>())
         {
-            self.count(Some(to.saturating_sub(from).saturating_add(1)));
+            self.count(Some(from.abs_diff(to).saturating_add(1)));
             return;
         }
-        let Some(&program) = words.first() else {
+        let Some(&first) = words.first() else {
             return;
         };
-        match program {
+        let name = program(first);
+        match name {
             "sleep" => self.sleep(&words[1..]),
             "seq" if self.header => {
                 let numbers: Vec<u64> = words[1..]
@@ -134,15 +130,15 @@ impl Scan {
                     .map_while(|word| word.parse().ok())
                     .collect();
                 self.count(match numbers[..] {
-                    [count] => Some(count),
-                    [from, to] => Some(to.saturating_sub(from).saturating_add(1)),
-                    [from, step, to] if step > 0 => {
+                    [count] if count > 0 => Some(count),
+                    [from, to] if to >= from => Some(to.saturating_sub(from).saturating_add(1)),
+                    [from, step, to] if step > 0 && to >= from => {
                         Some((to.saturating_sub(from) / step).saturating_add(1))
                     }
                     _ => None,
                 });
             }
-            _ if PLUMBING.contains(&program) => {}
+            _ if PLUMBING.contains(&name) => {}
             "[" | "[[" | "test" => {
                 if let Some(path) = words.windows(2).find_map(|pair| {
                     matches!(pair[0], "-e" | "-f" | "-d" | "-s").then_some(pair[1])
@@ -170,16 +166,37 @@ impl Scan {
                 self.watches = true;
                 self.other(words);
             }
-            _ if program.starts_with(|c: char| c.is_ascii_alphabetic() || c == '.' || c == '/') => {
+            _ if first.starts_with(|c: char| c.is_ascii_alphabetic() || c == '.' || c == '/') => {
                 self.other(words);
             }
             _ => {}
         }
     }
 
+    /// Strips shell keywords, `env`, and leading variable assignments, noting
+    /// `do` so a loop's header ends even when `do` precedes a nested loop.
+    fn strip_words<'a, 'b>(&mut self, mut words: &'b [&'a str]) -> &'b [&'a str] {
+        while let Some((first, rest)) = words.split_first() {
+            if *first == "do" {
+                self.header = false;
+                words = rest;
+                continue;
+            }
+            let assigns = first.split_once('=').is_some_and(|(name, _)| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            });
+            if KEYWORDS.contains(first) || program(first) == "env" || assigns {
+                words = rest;
+            } else {
+                break;
+            }
+        }
+        words
+    }
+
     fn open_loop(&mut self) {
         if self.open == 0 && !self.polled {
-            self.saved = Some((self.target.clone(), self.command.clone()));
+            self.saved = Some((self.target.clone(), self.command.clone(), self.watches));
         }
         self.open = self.open.saturating_add(1);
         self.header = true;
@@ -193,9 +210,17 @@ impl Scan {
         if self.open > 0 || self.polled {
             return;
         }
-        if self.slept {
+        let watched_here = self
+            .saved
+            .as_ref()
+            .is_some_and(|(_, _, watched)| self.watches && !*watched);
+        if self.slept || watched_here {
             self.polled = true;
-        } else if let Some((target, command)) = self.saved.take() {
+            self.saved = None;
+            if !self.slept {
+                self.tries = None;
+            }
+        } else if let Some((target, command, _)) = self.saved.take() {
             self.target = target;
             self.command = command;
             self.tries = None;
@@ -230,7 +255,7 @@ impl Scan {
         match args {
             ["auth" | "config", ..] => {}
             ["pr", "checks", rest @ ..] => {
-                if rest.contains(&"--watch") {
+                if rest.contains(&"--watch") || rest.contains(&"-w") {
                     self.watch(rest);
                 }
                 let number = positional(rest).and_then(|word| word.parse().ok());
@@ -243,7 +268,7 @@ impl Scan {
                 let run = (*verb != "list")
                     .then(|| positional(rest))
                     .flatten()
-                    .filter(|run| run.chars().all(|c| c.is_ascii_digit()));
+                    .filter(|run| !run.is_empty() && run.chars().all(|c| c.is_ascii_digit()));
                 self.name(Target::Run(run.map(str::to_owned)));
             }
             ["pr", "view", rest @ ..] => {
@@ -258,7 +283,7 @@ impl Scan {
     /// A `gh` command that waits on its own, checking at its `--interval`.
     fn watch(&mut self, args: &[&str]) {
         self.watches = true;
-        if let Some(every) = flag(args, &["-i", "--interval"]) {
+        if let Some(every) = flag(args, &["-i", "--interval"]).filter(|every| *every > 0) {
             self.every_ms.get_or_insert(every.saturating_mul(1000));
         }
     }
@@ -326,6 +351,9 @@ fn program(word: &str) -> &str {
 fn positional<'a>(args: &[&'a str]) -> Option<&'a str> {
     let mut args = args.iter();
     while let Some(arg) = args.next() {
+        if *arg == "--" {
+            return args.next().map(|arg| arg.trim_start_matches('#'));
+        }
         if GH_VALUES.contains(arg) {
             args.next();
         } else if !arg.starts_with('-') {
@@ -335,20 +363,63 @@ fn positional<'a>(args: &[&'a str]) -> Option<&'a str> {
     None
 }
 
-/// `words` without what comes before the command that does the work: shell
-/// keywords and variable assignments, which may follow `export`.
-fn strip<'a, 'b>(mut words: &'b [&'a str]) -> &'b [&'a str] {
-    while let Some((first, rest)) = words.split_first() {
-        let assigns = first.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-        });
-        if KEYWORDS.contains(first) || assigns || matches!(*first, "export" | "local") {
-            words = rest;
+/// If `words` invokes `timeout`, returns its positive limit (if any) and the
+/// wrapped command words that follow it.
+fn timeout_args<'a, 'b>(words: &'b [&'a str]) -> Option<(Option<u64>, &'b [&'a str])> {
+    let (first, mut rest) = words.split_first()?;
+    if program(first) != "timeout" {
+        return None;
+    }
+    while let Some((arg, tail)) = rest.split_first() {
+        if *arg == "--" {
+            rest = tail;
+            break;
+        }
+        if matches!(*arg, "-k" | "--kill-after" | "-s" | "--signal") {
+            rest = tail.get(1..)?;
+        } else if arg.starts_with('-') {
+            rest = tail;
         } else {
             break;
         }
     }
-    words
+    let (limit, rest) = rest.split_first()?;
+    let ms = duration(limit)?;
+    Some(((ms > 0).then_some(ms), rest))
+}
+
+/// If `words` invokes a shell with `-c` (or combined short flags such as
+/// `-lc`, optionally preceded by flags like `-l` or `--login`), returns the
+/// script argument.
+fn shell_script<'a>(words: &[&'a str]) -> Option<&'a str> {
+    let (shell, rest) = words.split_first()?;
+    if !SHELLS.contains(&program(shell)) {
+        return None;
+    }
+    let mut index = 0;
+    while let Some(&arg) = rest.get(index) {
+        if arg == "--login" {
+            index += 1;
+            continue;
+        }
+        if arg == "-o" {
+            index += 2;
+            continue;
+        }
+        if arg.starts_with('-')
+            && !arg.starts_with("--")
+            && arg.len() > 1
+            && arg[1..].chars().all(|c| c.is_ascii_alphabetic())
+        {
+            if arg[1..].contains('c') {
+                return rest.get(index + 1).copied();
+            }
+            index += 1;
+            continue;
+        }
+        break;
+    }
+    None
 }
 
 /// A `sleep` or `timeout` length: seconds, or a number with s, m, h, or d.
@@ -376,8 +447,8 @@ fn flag(words: &[&str], names: &[&str]) -> Option<u64> {
     })
 }
 
-/// The host and path a URL names, without its scheme or query, or a bare
-/// `host:port`.
+/// The host and path a URL names, without its scheme, credentials, or query,
+/// or a bare `host:port`.
 fn address(word: &str) -> Option<String> {
     let rest = word
         .strip_prefix("https://")
@@ -387,6 +458,11 @@ fn address(word: &str) -> Option<String> {
         && (word.starts_with("localhost") || word.starts_with("127.0.0.1"));
     let rest = rest.or(bare.then_some(word))?;
     let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let authority_end = rest.find('/').unwrap_or(rest.len());
+    let rest = match rest[..authority_end].rfind('@') {
+        Some(at) => &rest[at + 1..],
+        None => rest,
+    };
     let rest = rest.trim_end_matches('/');
     (!rest.is_empty()).then(|| rest.to_owned())
 }

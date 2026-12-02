@@ -354,12 +354,14 @@ fn step_title(title: &str) -> String {
 /// The command a step runs, whole when its card keeps it: a bridge titles a
 /// command of many lines by its first, as "`first` (+2 more lines)", and
 /// puts the whole command first in the call's content.
-fn command(tool: &Tool) -> &str {
+pub(super) fn command(tool: &Tool) -> &str {
     let title = tool.title.trim();
     let first = title.strip_prefix('`').and_then(|inner| {
         let end = inner.rfind('`')?;
         let more = inner[end + 1..].trim();
-        (more.starts_with("(+") && more.ends_with(')')).then(|| &inner[..end])
+        (more.starts_with("(+")
+            && (more.ends_with(" more line)") || more.ends_with(" more lines)")))
+        .then(|| &inner[..end])
     });
     let Some(first) = first else {
         return plain(title);
