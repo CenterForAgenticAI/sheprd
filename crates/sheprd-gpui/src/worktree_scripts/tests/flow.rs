@@ -4,7 +4,7 @@ use super::*;
 fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     write_scripts(dir.path(), "[scripts]\n");
-    let peer = MockPeer::advertising(&["tab.create"]);
+    let mut peer = MockPeer::advertising(&["worktree.list", "tab.create"]);
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
@@ -17,11 +17,13 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
     let count = notified.clone();
     let _observer = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
 
+    // Start without a located checkout so the job waits deterministically in
+    // `Step::Locating` while we assert the start notification and status bar.
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             let launch = Launch {
                 requested: false,
-                ..launch(view, ScriptKind::Setup, Some(dir.path()))
+                ..launch(view, ScriptKind::Setup, None)
             };
             view.start_worktree_script(launch, cx).unwrap();
             assert_eq!(
@@ -37,13 +39,28 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
     );
     assert!(cx.debug_bounds("tab-operation-status").is_some());
 
+    let list = peer.request();
+    assert_eq!(list["method"], "worktree.list");
+    let checkout = dir.path().to_str().unwrap().to_owned();
+    let before_finish = notified.get();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.script_response = Some((
+                list["id"].as_str().unwrap().into(),
+                Some(Ok(listing(&checkout))),
+            ));
+            view.poll_worktree_script(window, cx);
+            assert_eq!(step(view), "reading");
+        })
+    });
+
     cx.run_until_parked();
     assert!(
         view.read_with(cx, |view, _| view.script_slot_status())
             .is_none()
     );
     assert!(
-        notified.get() > after_start,
+        notified.get() > before_finish,
         "finishing a worktree setup check must notify the window to clear the status bar"
     );
     assert!(cx.debug_bounds("tab-operation-status").is_none());

@@ -72,7 +72,9 @@ pub enum Error {
     Request(#[source] std::sync::Arc<crate::Error>),
     #[error("Herdr's answer did not name the chat's tab")]
     Response,
-    #[error("another tab operation is in progress; this chat has not started")]
+    #[error(
+        "Another tab operation is in progress. This chat has not started; wait for it to finish, then try again."
+    )]
     SlotBusy,
     #[error("Herdr did not open the chat's tab in time")]
     Timeout,
