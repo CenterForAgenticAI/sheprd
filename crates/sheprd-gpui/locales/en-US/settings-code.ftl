@@ -32,3 +32,5 @@ settings-code-px0-placeholder = Automatic, or { $example }
 settings-code-px0-note = Leave the address empty to discover a local workbench or start installed px0 when a tab opens. Set an address to attach to a workbench you run yourself.
 settings-code-px0-invalid = Use a loopback HTTP workbench address without credentials, query or fragment.
 settings-code-px0-apply = Apply px0 address
+# Under the address field when [code] token_file is set; $path is that file.
+settings-code-token-file = Token read from { $path }
