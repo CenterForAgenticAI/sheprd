@@ -31,6 +31,8 @@ struct PullRequestDetailScreen: View {
     @State private var mergeError: String?
     /// Bumped by each merge GitHub accepted, for its haptic.
     @State private var merges = 0
+    /// Drops reads begun before a merge GitHub accepted.
+    @State private var reads = PullRequestReadFence()
 
     /// How often the screen reads again while it stays in front.
     static let refresh: Duration = .seconds(60)
@@ -154,24 +156,27 @@ struct PullRequestDetailScreen: View {
     private func load() async {
         let signOuts = GitHubDirect.shared.signOuts
         let refreshToken = reactions.beginRefresh()
+        let read = reads.begin()
         guard let target else {
             tried = true
             return
         }
         #if DEBUG
         if let demo = await PullRequestDemo.reading(target) {
+            guard reads.accepts(read) else { return }
             applyRefresh(demo, token: refreshToken, signOuts: signOuts)
             tried = true
             return
         }
         #endif
-        let read = await GitHubReads.reader.detail(target, source: model.fleet.gitHubLenders)
-        // An answer begun before a sign-out may have used that account.
-        guard !Task.isCancelled, signOuts == GitHubDirect.shared.signOuts else { return }
+        let answer = await GitHubReads.reader.detail(target, source: model.fleet.gitHubLenders)
+        // An answer begun before a sign-out may have used that account, and
+        // one begun before a merge may still say the pull request is open.
+        guard !Task.isCancelled, signOuts == GitHubDirect.shared.signOuts, reads.accepts(read) else { return }
         // A failed refresh keeps what was read before, unless that was read
         // before a sign-out.
-        if let read {
-            applyRefresh(read, token: refreshToken, signOuts: signOuts)
+        if let answer {
+            applyRefresh(answer, token: refreshToken, signOuts: signOuts)
         } else if let held, held.signOuts != signOuts {
             self.held = nil
             reactions.reset()
@@ -192,6 +197,7 @@ struct PullRequestDetailScreen: View {
             } else if !reactions.acceptsRefresh(token) {
                 next.detail.reactions = existing.reading.detail.reactions
             }
+            next.detail = next.detail.keepingMerge(of: existing.reading.detail)
         }
         held = (next, signOuts)
     }
@@ -235,12 +241,17 @@ struct PullRequestDetailScreen: View {
         }
     }
 
-    /// Merges the pull request with `method` at the head commit the screen
-    /// read, as the account that read it, then reads it again.
-    private func merge(_ method: PullRequestMergeMethod) {
+    /// Merges `confirmed`, the pull request as it read when someone chose
+    /// to merge it, with `method` at that head commit, as the account that
+    /// read it, then reads it again. A push read since stops it.
+    private func merge(_ method: PullRequestMergeMethod, confirmed: PullRequestDetail) {
         guard let target, let current = reading, current.detail.offersMerge,
               current.detail.mergeBlocker == nil, !merging
         else { return }
+        guard current.detail.hasSameHead(as: confirmed) else {
+            mergeError = "New commits were pushed. Review them, then merge again."
+            return
+        }
         let signOuts = GitHubDirect.shared.signOuts
         merging = true
         mergeError = nil
@@ -253,7 +264,7 @@ struct PullRequestDetailScreen: View {
             }
             #endif
             let result = await GitHubReads.reader.merge(
-                current.detail, method: method, host: target.host,
+                confirmed, method: method, host: target.host,
                 asLogin: current.viewerLogin, source: model.fleet.gitHubLenders
             )
             guard signOuts == GitHubDirect.shared.signOuts else { return }
@@ -269,6 +280,7 @@ struct PullRequestDetailScreen: View {
 
     private func markMerged(_ state: GitHubPullRequest.State, signOuts: Int) {
         merges += 1
+        reads.invalidate()
         guard var latest = held, latest.signOuts == signOuts else { return }
         latest.reading.detail.state = state == .unknown ? .merged : state
         held = latest

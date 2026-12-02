@@ -8,18 +8,23 @@ struct PullRequestMergeSection: View {
     let detail: PullRequestDetail
     let merging: Bool
     let error: String?
-    let onMerge: (PullRequestMergeMethod) -> Void
-    @State private var confirming = false
+    /// Merges, with the chosen method, the detail as it read when the dialog opened.
+    let onMerge: (PullRequestMergeMethod, PullRequestDetail) -> Void
+    /// The pull request as it read when the dialog opened: what is merged,
+    /// whatever a refresh reads meanwhile.
+    @State private var confirmed: PullRequestDetail?
 
     private var blocker: PullRequestDetail.MergeBlocker? { detail.mergeBlocker }
-    private var methods: [PullRequestMergeMethod] { detail.merge?.methods ?? [] }
+    private var confirming: Binding<Bool> {
+        Binding { confirmed != nil } set: { if !$0 { confirmed = nil } }
+    }
 
     var body: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
                 status
                 Button {
-                    confirming = true
+                    confirmed = detail
                 } label: {
                     HStack(spacing: 8) {
                         if merging {
@@ -45,13 +50,20 @@ struct PullRequestMergeSection: View {
             .padding(.vertical, 4)
             #if DEBUG
             // `-githubDemo detail-merge` asks how to merge, for the simulator loop.
-            .onAppear { if PullRequestDemo.opensMerge { confirming = true } }
+            .onAppear { if PullRequestDemo.opensMerge { confirmed = detail } }
             #endif
-            .confirmationDialog(confirmTitle, isPresented: $confirming, titleVisibility: .visible) {
-                ForEach(methods) { method in
-                    Button(method.title) { onMerge(method) }
+            .confirmationDialog(
+                confirmTitle, isPresented: confirming, titleVisibility: .visible, presenting: confirmed
+            ) { confirmed in
+                ForEach(confirmed.merge?.methods ?? []) { method in
+                    Button(method.title) { onMerge(method, confirmed) }
                 }
                 Button("Cancel", role: .cancel) {}
+            }
+            // A push read while the dialog is open closes it, so what was
+            // confirmed is always what was shown.
+            .onChange(of: detail.merge?.headOid) { _, head in
+                if head != confirmed?.merge?.headOid { confirmed = nil }
             }
         }
     }

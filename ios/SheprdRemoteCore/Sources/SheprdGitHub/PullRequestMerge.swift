@@ -95,6 +95,24 @@ extension PullRequestDetail {
         state == .open && merge?.viewerCanMerge == true && !(merge?.headOid.isEmpty ?? true)
     }
 
+    /// Whether this reading still has the head commit `confirmed` had when
+    /// someone chose to merge it, so a push read in between is never
+    /// merged unseen.
+    public func hasSameHead(as confirmed: PullRequestDetail) -> Bool {
+        guard let head = merge?.headOid, !head.isEmpty else { return false }
+        return head == confirmed.merge?.headOid && id == confirmed.id
+    }
+
+    /// `self`, read again, as the screen keeps it: a merge is final, so an
+    /// answer GitHub prepared before `previous` was merged never shows it
+    /// open again.
+    public func keepingMerge(of previous: PullRequestDetail) -> PullRequestDetail {
+        guard previous.state == .merged, state != .merged, previous.id == id else { return self }
+        var kept = self
+        kept.state = .merged
+        return kept
+    }
+
     /// What stops merging now; nil when it can merge.
     public var mergeBlocker: MergeBlocker? {
         guard let merge else { return .checking }
@@ -110,6 +128,33 @@ extension PullRequestDetail {
         if merge.mergeable == .unknown { return .checking }
         if merge.methods.isEmpty { return .noMethod }
         return nil
+    }
+}
+
+/// Fences detail reads against a merge: a read begun before the merge
+/// was accepted is dropped when it lands, however late.
+public struct PullRequestReadFence: Equatable, Sendable {
+    private var epoch = 0
+
+    public init() {}
+
+    /// Taken when a read starts.
+    public struct Token: Equatable, Sendable {
+        fileprivate let epoch: Int
+    }
+
+    public func begin() -> Token {
+        Token(epoch: epoch)
+    }
+
+    /// Whether a read started with `token` may still be shown.
+    public func accepts(_ token: Token) -> Bool {
+        token.epoch == epoch
+    }
+
+    /// Drops every read in flight.
+    public mutating func invalidate() {
+        epoch += 1
     }
 }
 

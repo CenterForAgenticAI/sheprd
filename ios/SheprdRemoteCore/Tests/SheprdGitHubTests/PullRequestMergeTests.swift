@@ -155,3 +155,43 @@ struct PullRequestMergeTests {
         #expect(transport.requests.isEmpty)
     }
 }
+
+struct PullRequestMergeRefreshTests {
+    private static let oid = "0123456789abcdef0123456789abcdef01234567"
+
+    private func detail(id: String = "PR_1", head: String? = oid, state: GitHubPullRequest.State = .open) -> PullRequestDetail {
+        PullRequestDetail(
+            id: id, number: 42, title: "t", url: "", repository: "acme/app", state: state, isDraft: false,
+            reviewDecision: .none, author: nil, body: "", baseRef: "main", headRef: "feature", createdAt: nil,
+            additions: 0, deletions: 0, changedFiles: 0, reviewers: [], timeline: [], earlierItems: 0,
+            merge: head.map { .init(headOid: $0, mergeable: .mergeable, state: .clean, viewerCanMerge: true, methods: [.merge]) }
+        )
+    }
+
+    @Test func aPushReadAfterConfirmingStopsTheMerge() {
+        let confirmed = detail()
+        #expect(detail().hasSameHead(as: confirmed))
+        #expect(!detail(head: "fedcba9876543210fedcba9876543210fedcba98").hasSameHead(as: confirmed))
+        #expect(!detail(id: "PR_2").hasSameHead(as: confirmed))
+        #expect(!detail(head: nil).hasSameHead(as: confirmed))
+        #expect(!detail().hasSameHead(as: detail(head: nil)))
+    }
+
+    @Test func aReadBegunBeforeTheMergeIsDroppedWhenItLands() {
+        var fence = PullRequestReadFence()
+        let stale = fence.begin()
+        // The merge is accepted, then the read started after it lands first.
+        fence.invalidate()
+        let fresh = fence.begin()
+        #expect(fence.accepts(fresh))
+        #expect(!fence.accepts(stale))
+    }
+
+    @Test func aMergeIsFinalAcrossLaggingAnswers() {
+        let merged = detail(state: .merged)
+        #expect(detail(state: .open).keepingMerge(of: merged).state == .merged)
+        #expect(detail(state: .merged).keepingMerge(of: detail(state: .open)).state == .merged)
+        #expect(detail(state: .open).keepingMerge(of: detail(state: .closed)).state == .open)
+        #expect(detail(id: "PR_2", state: .open).keepingMerge(of: merged).state == .open)
+    }
+}
