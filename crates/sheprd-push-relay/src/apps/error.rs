@@ -23,7 +23,7 @@ pub enum Error {
         #[source]
         source: serde_json::Error,
     },
-    #[error("app {app} in the APNs config must name its key_file in apns/ by its file name")]
+    #[error("app {app} in the APNs config must name a .p8 key_file in apns/")]
     KeyFile { app: usize },
     #[error("could not read the APNs config {}", path.display())]
     Read {

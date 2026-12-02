@@ -207,6 +207,14 @@ fn a_bad_list_is_refused_for_its_own_reason() {
             |e| matches!(e, AppsError::KeyFile { app: 1 }),
         ),
         (
+            json!({ "apps": [app(TEAM, "XYZ9876543", "com.example.notes", "AuthKey.pem")] }),
+            |e| matches!(e, AppsError::KeyFile { app: 1 }),
+        ),
+        (
+            json!({ "apps": [app(TEAM, "XYZ9876543", "com.example.notes", ".p8")] }),
+            |e| matches!(e, AppsError::KeyFile { app: 1 }),
+        ),
+        (
             json!({ "apps": [good(), app(TEAM, "XYZ9876543", "com.example.tasks", "AuthKey_missing.p8")] }),
             |e| {
                 matches!(

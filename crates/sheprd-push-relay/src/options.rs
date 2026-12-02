@@ -21,10 +21,10 @@ Usage: sheprd-push-relay --secrets DIR [--store STORE] [--listen ADDRESS] [--beh
                          names in apns/. It holds one app (team_id, key_id,
                          topic, sandbox), with its key in apns/AuthKey.p8,
                          or an \"apps\" list of them, each also naming its
-                         key_file in apns/ (default AuthKey.p8), so apps can
-                         have their own keys or share one. All apps are for
-                         one environment; credentials issued before the list
-                         belong to the first.
+                         key_file, a .p8 in apns/ (default AuthKey.p8), so
+                         apps can have their own keys or share one. All apps
+                         are for one environment; credentials issued before
+                         the list belong to the first.
                        - FCM (Android): fcm/config.json, fcm/service-account.json,
                          and fcm/attestation-roots.pem
                      All files must be private to this user.

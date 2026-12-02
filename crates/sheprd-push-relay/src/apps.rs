@@ -9,8 +9,8 @@
 //!   "topic": "com.example.notes", "sandbox": false }
 //! ```
 //!
-//! Or a list, each app naming its key file in `apns/` (`AuthKey.p8` when it
-//! names none), so apps may have keys of their own or share one:
+//! Or a list, each app naming its `.p8` key file in `apns/` (`AuthKey.p8`
+//! when it names none), so apps may have keys of their own or share one:
 //!
 //! ```json
 //! { "apps": [
@@ -166,7 +166,7 @@ impl Apps {
             let file = entry
                 .key_file
                 .unwrap_or_else(|| DEFAULT_KEY_FILE.to_owned());
-            if !plain_file_name(&file) {
+            if !key_file_name(&file) {
                 return Err(Error::KeyFile { app });
             }
             let owner = (entry.team_id.clone(), entry.key_id.clone());
@@ -229,11 +229,12 @@ impl Apps {
     }
 }
 
-/// A name in `apns/` itself: no separator, and not `.` or `..`.
-fn plain_file_name(file: &str) -> bool {
-    !file.is_empty()
-        && file != "."
-        && file != ".."
+/// A `.p8` file in `apns/` itself: something before the extension and no
+/// separator. `install-secrets.sh` copies `apns/*.p8`, so a key named
+/// otherwise would pass `--check` here and be left behind on the droplet.
+fn key_file_name(file: &str) -> bool {
+    file.strip_suffix(".p8")
+        .is_some_and(|stem| !stem.is_empty())
         && file
             .bytes()
             .all(|byte| byte.is_ascii_graphic() && byte != b'/' && byte != b'\\')

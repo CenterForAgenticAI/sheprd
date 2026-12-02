@@ -91,9 +91,11 @@ with a list, and put each key it names in `apns/`:
 }
 ```
 
-- `key_file` is a file name in `apns/`, `AuthKey.p8` when left out. Two
-  apps of one team may name the same key file with the same `key_id`; one
-  file named with another team or key id is refused.
+- `key_file` is a file name in `apns/` ending in `.p8`, `AuthKey.p8` when
+  left out. `install-secrets.sh` copies every `apns/*.p8`, so the relay
+  refuses any other name. Two apps of one team may name the same key file
+  with the same `key_id`; one file named with another team or key id is
+  refused.
 - `sandbox` defaults to `false`, and every app must agree with the others
   and with the droplet: one relay still serves one APNs environment.
 - **Keep the app the relay served alone first.** Credentials phones got
