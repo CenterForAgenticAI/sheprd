@@ -7,6 +7,7 @@ menus-command-palette = Command Palette
 menus-settings = Settings
 menus-keyboard-shortcuts = Keyboard Shortcuts
 menus-check-for-updates = Check for Updates...
+menus-update-all-sheprd = Update All Sheprd...
 menus-hide-herdr = Hide Sheprd
 menus-hide-others = Hide Others
 menus-show-all = Show All

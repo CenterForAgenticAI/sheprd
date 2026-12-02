@@ -9,7 +9,7 @@ use super::{
 use crate::direction::Logical;
 use crate::{
     CheckForUpdates, Minimize, PlaySound, RunCommand, ShowHerdrNotDetected, ShowUpdatePreview,
-    ZoomWindow,
+    UpdateAllSheprd, ZoomWindow,
     actions::{RingBellPreview, ShowToastPreview},
     browser::Shown,
     fonts::StyledFont,
@@ -866,6 +866,9 @@ impl Render for SheprdWindow {
             .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| {
                 this.open_app_update(false, window, cx);
                 this.updater.check();
+            }))
+            .on_action(cx.listener(|this, _: &UpdateAllSheprd, window, cx| {
+                this.ask_remote_update_all(crate::remote_update::Scope::Everywhere, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowUpdatePreview, window, cx| {
                 this.open_app_update(true, window, cx);
