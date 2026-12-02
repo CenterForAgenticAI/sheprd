@@ -85,7 +85,6 @@ struct IssuesList: View {
                 worktrees: IssueWorktrees(issue),
                 computers: computers,
                 title: issue.title,
-                issueBody: nil,
                 issueURL: issue.url,
                 startsInForm: true
             ) { opened = $0 }

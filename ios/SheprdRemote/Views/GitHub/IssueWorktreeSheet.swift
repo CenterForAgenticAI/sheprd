@@ -10,7 +10,6 @@ struct IssueWorktreeSheet: View {
     let worktrees: IssueWorktrees
     let computers: [ComputerWorkspaces]
     let title: String?
-    let issueBody: String?
     let issueURL: URL?
     var startsInForm = false
     let open: (WorkspaceKey) -> Void
@@ -24,7 +23,6 @@ struct IssueWorktreeSheet: View {
                     worktrees: worktrees,
                     computers: computers,
                     title: title,
-                    issueBody: issueBody,
                     issueURL: issueURL,
                     showsCancel: true
                 ) { dismiss() }
@@ -81,7 +79,6 @@ struct IssueWorktreeSheet: View {
                         worktrees: worktrees,
                         computers: computers,
                         title: title,
-                        issueBody: issueBody,
                         issueURL: issueURL,
                         showsCancel: false
                     ) { dismiss() }
@@ -107,7 +104,6 @@ struct IssueWorktreeForm: View {
     let worktrees: IssueWorktrees
     let computers: [ComputerWorkspaces]
     let title: String?
-    let issueBody: String?
     let issueURL: URL?
     var showsCancel = false
     let done: () -> Void
@@ -120,7 +116,7 @@ struct IssueWorktreeForm: View {
     @State private var loadedFrom: String?
     @State private var opens = NewWorkspaceRequest.Opens.chat
     @State private var agent = "claude"
-    /// Opt-in so untrusted issue text is never sent to an agent without review.
+    /// Opt-in reference to the issue number and URL (no untrusted prose).
     @State private var includeIssue = false
     @State private var prompt = ""
     @State private var seededPrompt: String
@@ -131,7 +127,6 @@ struct IssueWorktreeForm: View {
         worktrees: IssueWorktrees,
         computers: [ComputerWorkspaces],
         title: String?,
-        issueBody: String?,
         issueURL: URL?,
         showsCancel: Bool = false,
         done: @escaping () -> Void
@@ -139,15 +134,12 @@ struct IssueWorktreeForm: View {
         self.worktrees = worktrees
         self.computers = computers
         self.title = title
-        self.issueBody = issueBody
         self.issueURL = issueURL
         self.showsCancel = showsCancel
         self.done = done
         let seed = IssueWorktrees.seedPrompt(
             number: worktrees.target.number,
             repository: worktrees.target.repository,
-            title: title,
-            body: issueBody,
             url: issueURL
         )
         _branch = State(initialValue: worktrees.defaultBranch)
@@ -244,7 +236,7 @@ struct IssueWorktreeForm: View {
                         Text("First prompt")
                     } footer: {
                         if includeIssue {
-                            Text("Review the quoted GitHub issue text before creating the worktree.")
+                            Text("Includes only the issue number and link, not its body.")
                         }
                     }
                 }

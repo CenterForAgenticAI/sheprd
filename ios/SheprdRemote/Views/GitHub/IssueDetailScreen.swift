@@ -104,7 +104,6 @@ struct IssueDetailScreen: View {
                 worktrees: worktrees,
                 computers: computers,
                 title: issueTitle,
-                issueBody: reading?.detail.body,
                 issueURL: page,
                 startsInForm: mode == .create
             ) { opened = $0 }
