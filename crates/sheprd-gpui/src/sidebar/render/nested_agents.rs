@@ -17,6 +17,7 @@ use std::{cell::RefCell, rc::Rc};
 
 /// A row's key and the bounds it was painted at.
 type Painted = Option<(SharedString, Bounds<Pixels>)>;
+type AgentGroup<'a> = (Option<TabKey>, Vec<(usize, Listed<'a>)>);
 
 /// Scrolls the focused nested agent into view. The spaces list reveals whole
 /// items, and a nested agent sits somewhere inside its workspace's, so its
@@ -116,7 +117,7 @@ impl SheprdWindow {
         // A split tab has several agent rows. Keep those rows together as a
         // single draggable tab without changing their order inside the tab.
         let agents = if ordinary {
-            let mut groups: Vec<(Option<TabKey>, Vec<(usize, Listed<'_>)>)> = Vec::new();
+            let mut groups: Vec<AgentGroup<'_>> = Vec::new();
             for entry @ (_, agent) in agents {
                 let key = TabKey::of(&agent);
                 if let Some(group) = key.as_ref().and_then(|key| {
@@ -247,9 +248,13 @@ impl SheprdWindow {
                 rows.extend(children);
                 continue;
             };
-            let (shift, carried, side, sliding) =
-                self.sidebar_nested_tab_reorder
-                    .visual(&key, workspace_id, index, now);
+            let (shift, carried, side, sliding) = self.sidebar_nested_tab_reorder.visual(
+                &key,
+                workspace_id,
+                index,
+                now,
+                self.sidebar_scroll[0].offset().y,
+            );
             moving |= sliding;
             let painted = self.sidebar_nested_tab_reorder.cards.clone();
             let card_key = key.clone();
@@ -260,7 +265,7 @@ impl SheprdWindow {
             let workspace = workspace_id.to_owned();
             let mut card = div()
                 .relative()
-                .debug_selector(move || selector.clone().into())
+                .debug_selector(move || selector.clone())
                 .flex()
                 .flex_col()
                 .flex_none()

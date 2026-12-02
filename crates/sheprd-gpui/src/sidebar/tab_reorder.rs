@@ -72,6 +72,7 @@ struct Drag {
     boot: Option<String>,
     origin: Point<Pixels>,
     pointer: Point<Pixels>,
+    scroll_at_press: Pixels,
     lifted: bool,
     slot: Option<usize>,
     target: Option<Beside<TabKey>>,
@@ -104,6 +105,7 @@ impl NestedTabReorder {
         workspace: &str,
         endpoint: usize,
         now: Instant,
+        scroll_now: Pixels,
     ) -> (Pixels, bool, Option<bool>, bool) {
         let Some(drag) = self
             .drag
@@ -133,7 +135,7 @@ impl NestedTabReorder {
             preview(&heights, index, drag.slot.unwrap_or(index))
         });
         let desired = if *key == drag.key {
-            f32::from(drag.pointer.y - drag.origin.y)
+            f32::from(drag.pointer.y - drag.origin.y - (scroll_now - drag.scroll_at_press))
         } else {
             cards
                 .iter()
@@ -184,6 +186,24 @@ impl NestedTabReorder {
 }
 
 impl SheprdWindow {
+    #[cfg(test)]
+    pub(crate) fn test_lift_nested_tab(&mut self) {
+        self.sidebar_nested_tab_reorder.drag = Some(Drag {
+            key: TabKey::Core(TabId::from(0)),
+            workspace: String::new(),
+            endpoint: 0,
+            boot: None,
+            origin: Point::default(),
+            pointer: Point::default(),
+            scroll_at_press: px(0.),
+            lifted: true,
+            slot: None,
+            target: None,
+            slides: RefCell::default(),
+            _timer: Task::ready(()),
+        });
+    }
+
     /// Only the ordinary nested workspace list has tab-ordered rows. A
     /// priority or plugin view intentionally owns its own agent ordering.
     pub(in crate::sidebar) fn press_nested_tab(
@@ -266,6 +286,7 @@ impl SheprdWindow {
             boot,
             origin,
             pointer: origin,
+            scroll_at_press: self.sidebar_scroll[0].offset().y,
             lifted: false,
             slot: None,
             target: None,
@@ -335,7 +356,11 @@ impl SheprdWindow {
                         })
                         .collect();
                     let card = cards[dragged].resting;
-                    let lift = f32::from(position.y - drag.origin.y);
+                    let lift = f32::from(
+                        position.y
+                            - drag.origin.y
+                            - (self.sidebar_scroll[0].offset().y - drag.scroll_at_press),
+                    );
                     slot_for(
                         &spans,
                         dragged,
@@ -437,13 +462,12 @@ impl SheprdWindow {
                 };
                 if let Some(params) = crate::window::tab_drag::tab_move(snapshot, &tab, &beside)
                     && let Some(handle) = self.endpoints[drag.endpoint].connection.handle.as_ref()
+                    && let Err(error) = handle.request(&snapshot.boot_id, Method::TabMove, params)
                 {
-                    if let Err(error) = handle.request(&snapshot.boot_id, Method::TabMove, params) {
-                        self.local_error = Some(crate::i18n::fl!(
-                            "window-input-tab-move-failed",
-                            error = error.localize()
-                        ));
-                    }
+                    self.local_error = Some(crate::i18n::fl!(
+                        "window-input-tab-move-failed",
+                        error = error.localize()
+                    ));
                 }
             }
             (TabKey::Core(tab), TabKey::Core(anchor)) => {

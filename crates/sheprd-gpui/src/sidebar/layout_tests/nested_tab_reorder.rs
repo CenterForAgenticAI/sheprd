@@ -195,6 +195,79 @@ fn nested_tab_drag_cancels_and_does_not_override_alternate_agent_sorts(
 }
 
 #[gpui::test]
+fn scrolling_keeps_the_carried_tab_at_the_pointer_and_uses_resting_drop_spans(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{ScrollDelta, ScrollEvent};
+
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| {
+            let mut view = tabbed(window, cx);
+            let extra = snapshot(24);
+            Arc::make_mut(view.live.snapshot.as_mut().unwrap())
+                .workspaces
+                .extend(extra.workspaces.into_iter().skip(1));
+            view
+        });
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        SidebarFixture(view)
+    });
+    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    cx.simulate_resize(size(px(900.), px(400.)));
+    draw(cx);
+    let source = cx.debug_bounds("agent-local-p1").unwrap();
+    let anchor = cx.debug_bounds("agent-local-p2").unwrap();
+    let pointer = point(anchor.center().x, anchor.bottom() - px(2.));
+    cx.simulate_mouse_down(source.center(), MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(pointer, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let carried = cx.debug_bounds("agent-local-p1").unwrap();
+    let target = view.read_with(cx, |view, _| view.sidebar_nested_tab_reorder.target_key());
+    assert!(target.is_some());
+    let before_scroll = view.read_with(cx, |view, _| view.sidebar_scroll[0].offset().y);
+    let list = cx.debug_bounds("spaces-scroll").unwrap();
+    cx.simulate_event(ScrollEvent {
+        position: list.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(-8.))),
+        ..Default::default()
+    });
+    draw(cx);
+    let after_scroll = view.read_with(cx, |view, _| view.sidebar_scroll[0].offset().y);
+    assert_ne!(after_scroll, before_scroll);
+    assert_eq!(
+        cx.debug_bounds("agent-local-p1").unwrap().top(),
+        carried.top()
+    );
+    cx.simulate_mouse_move(pointer, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        let cards = view.sidebar_nested_tab_reorder.cards.borrow();
+        let moved = cards
+            .iter()
+            .find(|card| card.key == TabKey::Herdr("t0".into()))
+            .unwrap()
+            .resting;
+        let last = cards
+            .iter()
+            .find(|card| card.key == TabKey::Herdr("t2".into()))
+            .unwrap()
+            .resting;
+        let lift = pointer.y - source.center().y - (after_scroll - before_scroll);
+        assert!(moved.bottom() + lift > last.center().y);
+    });
+    assert_eq!(
+        view.read_with(cx, |view, _| view.sidebar_nested_tab_reorder.target_key()),
+        Some(Beside::After(TabKey::Herdr("t2".into())))
+    );
+    draw(cx);
+    assert_eq!(
+        cx.debug_bounds("agent-local-p1").unwrap().top(),
+        carried.top()
+    );
+    cx.simulate_mouse_up(pointer, MouseButton::Left, Modifiers::default());
+}
+
+#[gpui::test]
 fn moving_a_core_tab_in_the_store_reorders_its_nested_agent_group(cx: &mut gpui::TestAppContext) {
     use crate::{
         browser::{Location, Store},
