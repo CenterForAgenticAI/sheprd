@@ -9,6 +9,16 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             connect(view, &peer, cx);
+        })
+    });
+    cx.run_until_parked();
+
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let count = notified.clone();
+    let _observer = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
             let launch = Launch {
                 requested: false,
                 ..launch(view, ScriptKind::Setup, Some(dir.path()))
@@ -20,12 +30,23 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
             );
         })
     });
+    let after_start = notified.get();
+    assert!(
+        after_start > 0,
+        "starting a worktree setup check must notify the window to redraw the status bar"
+    );
+    assert!(cx.debug_bounds("tab-operation-status").is_some());
 
     cx.run_until_parked();
     assert!(
         view.read_with(cx, |view, _| view.script_slot_status())
             .is_none()
     );
+    assert!(
+        notified.get() > after_start,
+        "finishing a worktree setup check must notify the window to clear the status bar"
+    );
+    assert!(cx.debug_bounds("tab-operation-status").is_none());
 }
 
 #[gpui::test]

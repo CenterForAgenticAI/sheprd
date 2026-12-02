@@ -354,6 +354,7 @@ impl SheprdWindow {
                 launch::tab_params(&job.launch.workspace, checkout, kind, script),
             )?;
         job.step = Step::Opening(request);
+        cx.notify();
         Ok(())
     }
 
@@ -418,6 +419,7 @@ impl SheprdWindow {
                 if dismissed {
                     // Nothing runs, and an archive removes nothing.
                     self.worktree_script = None;
+                    cx.notify();
                 }
                 return;
             }
@@ -474,6 +476,7 @@ impl SheprdWindow {
         }
         self.worktree_script = None;
         self.navigate_endpoint(&endpoint, NavigationTarget::Tab(&tab), cx);
+        cx.notify();
     }
 
     /// Type the fixed line that runs a script into the pane its tab made.

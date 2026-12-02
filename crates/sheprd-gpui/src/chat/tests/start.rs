@@ -274,6 +274,52 @@ fn a_refused_chat_explains_the_tab_operation_is_still_pending(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
+fn starting_and_finishing_a_chat_notifies_the_window_for_status_bar_redraws(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            local_window(view, &peer, cx);
+        })
+    });
+    cx.run_until_parked();
+
+    let notified = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let count = notified.clone();
+    let _observer = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.start_chat_or_flash(Agent::Claude, cx);
+        })
+    });
+    let after_start = notified.get();
+    assert!(
+        after_start > 0,
+        "starting a chat must notify the window to show status"
+    );
+    assert!(cx.debug_bounds("tab-operation-status").is_some());
+
+    let tab = peer.request();
+    let created = json!({"result":{"type":"tab_created",
+        "tab":{"tab_id":"w1:t9"},"root_pane":{"pane_id":"w1:p9"}}});
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let id = tab["id"].as_str().unwrap().to_owned();
+            view.live.script_response = Some((id, Some(Ok(created))));
+            view.poll_chat_start(cx);
+        })
+    });
+    assert!(
+        notified.get() > after_start,
+        "completing a chat start must notify the window to clear status"
+    );
+    assert!(cx.debug_bounds("tab-operation-status").is_none());
+}
+
+#[gpui::test]
 fn a_chat_does_not_start_without_the_program_or_a_reachable_host(cx: &mut gpui::TestAppContext) {
     let peer = MockPeer::advertising(&["tab.create"]);
     let (view, cx) = cx.add_window_view(fixture_window);
