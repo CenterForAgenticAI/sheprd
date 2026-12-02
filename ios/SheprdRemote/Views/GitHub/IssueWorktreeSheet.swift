@@ -115,11 +115,14 @@ struct IssueWorktreeForm: View {
     @State private var branch: String
     @State private var device: String?
     @State private var options: NewOptions?
+    /// Whether the chosen computer supports `opens: .shell` (checked via `newSources`).
+    @State private var supportsShell = false
     @State private var loadedFrom: String?
     @State private var opens = NewWorkspaceRequest.Opens.chat
     @State private var agent = "claude"
-    @State private var includeIssue = true
-    @State private var prompt: String
+    /// Opt-in so untrusted issue text is never sent to an agent without review.
+    @State private var includeIssue = false
+    @State private var prompt = ""
     @State private var seededPrompt: String
     @State private var problem: String?
     @State private var creating = false
@@ -148,7 +151,6 @@ struct IssueWorktreeForm: View {
             url: issueURL
         )
         _branch = State(initialValue: worktrees.defaultBranch)
-        _prompt = State(initialValue: seed)
         _seededPrompt = State(initialValue: seed)
     }
 
@@ -209,22 +211,24 @@ struct IssueWorktreeForm: View {
                 }
             }
             if loadedFrom == chosen?.id, chosen != nil {
-                Section("Opens in") {
-                    Picker("Opens in", selection: $opens.animation()) {
-                        Text("Chat").tag(NewWorkspaceRequest.Opens.chat)
-                        Text("Terminal").tag(NewWorkspaceRequest.Opens.shell)
+                if supportsShell {
+                    Section("Opens in") {
+                        Picker("Opens in", selection: $opens.animation()) {
+                            Text("Chat").tag(NewWorkspaceRequest.Opens.chat)
+                            Text("Terminal").tag(NewWorkspaceRequest.Opens.shell)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
                 }
-                if opens == .chat {
+                if !supportsShell || opens == .chat {
                     Section("Agent") {
                         AgentGrid(agents: options?.agents ?? [], selection: $agent)
                         if let name = options?.agents.first(where: { $0.id == agent })?.name {
                             StartChoiceRow(agent: name)
                         }
                     }
-                    Section("First prompt") {
+                    Section {
                         Toggle("Include issue #\(String(worktrees.target.number))", isOn: $includeIssue)
                             .onChange(of: includeIssue) { _, include in
                                 if include {
@@ -236,6 +240,12 @@ struct IssueWorktreeForm: View {
                                 }
                             }
                         FirstPromptField(prompt: $prompt)
+                    } header: {
+                        Text("First prompt")
+                    } footer: {
+                        if includeIssue {
+                            Text("Review the quoted GitHub issue text before creating the worktree.")
+                        }
                     }
                 }
             }
@@ -303,20 +313,27 @@ struct IssueWorktreeForm: View {
     private var ready: Bool {
         chosen != nil && loadedFrom == chosen?.id
             && NewWorkspaceSheet.plausibleBranch(branch)
-            && (opens == .shell || !agent.isEmpty)
+            && ((supportsShell && opens == .shell) || !agent.isEmpty)
     }
 
     private func load() async {
-        guard let chosen, chosen.id != loadedFrom else { return }
+        guard let chosen, let checkout = chosen.checkout, chosen.id != loadedFrom else { return }
         let device = chosen.id
         loadedFrom = nil
         options = nil
+        supportsShell = false
+        opens = .chat
         problem = nil
         do {
             let loaded = try await model.fleet.call(device) { client, token in try await client.newOptions(bearer: token) }
+            let sources = try await model.fleet.call(device) { client, token in
+                try await client.newSources(cwd: checkout.cwd, bearer: token)
+            }
             guard !Task.isCancelled else { return }
             options = loaded
             agent = loaded.agent(preferring: agent)?.id ?? ""
+            supportsShell = sources != nil
+            if !supportsShell { opens = .chat }
             loadedFrom = device
         } catch where !Task.isCancelled {
             problem = error.localizedDescription
@@ -328,18 +345,19 @@ struct IssueWorktreeForm: View {
         let device = chosen.id
         let trimmedBranch = branch.trimmingCharacters(in: .whitespaces)
         guard NewWorkspaceSheet.plausibleBranch(trimmedBranch) else { return }
-        let chatTitle = opens == .shell ? "Terminal" : options?.agents.first { $0.id == agent }?.name ?? "Chat"
+        let opensShell = supportsShell && opens == .shell
+        let chatTitle = opensShell ? "Terminal" : options?.agents.first { $0.id == agent }?.name ?? "Chat"
         let name = WorkspaceStart.Picks.bounded("#\(worktrees.target.number) \(title ?? "")".trimmingCharacters(in: .whitespaces))
         let request = NewWorkspaceRequest(
             cwd: checkout.cwd,
             branch: trimmedBranch,
             agent: agent,
-            prompt: opens == .chat ? prompt.trimmingCharacters(in: .whitespacesAndNewlines) : "",
-            start: opens == .chat ? model.startChoice(for: chatTitle).start : nil,
+            prompt: opensShell ? "" : prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+            start: opensShell ? nil : model.startChoice(for: chatTitle).start,
             session: checkout.session,
             title: name,
             source: nil,
-            opens: opens == .shell ? .shell : nil
+            opens: opensShell ? .shell : nil
         )
         creating = true
         problem = nil

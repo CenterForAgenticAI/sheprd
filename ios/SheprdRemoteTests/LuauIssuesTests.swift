@@ -92,7 +92,9 @@ final class LuauIssuesTests: XCTestCase {
         let states: [(GitHubDirect.IssueListsState, IssueFilter)] = [
             (.unread, IssueFilter()),
             (.noAccount, IssueFilter()),
+            (.noAccount, IssueFilter(scope: .assigned)),
             (.failed(last: nil), IssueFilter()),
+            (.failed(last: nil), IssueFilter(scope: .created)),
             (.failed(last: lists), IssueFilter()),
             (.read(IssueLists()), IssueFilter()),
             (.read(lists), IssueFilter()),

@@ -59,18 +59,7 @@ local function loading()
 end
 
 local function empty(issues)
-	if issues.loading and not issues.any then
-		return loading()
-	elseif issues.any and #issues.items == 0 and issues.query ~= "" then
-		return ui.unavailable { variant = "search", query = issues.query }
-	elseif #issues.items == 0 and issues.filtered then
-		return ui.unavailable {
-			"No issues",
-			icon = "line.3.horizontal.decrease.circle",
-			description = "None match the filter.",
-			ui.button { "Show Open Issues", msg = "resetFilter" },
-		}
-	elseif issues.status == "noAccount" then
+	if issues.status == "noAccount" then
 		return ui.unavailable {
 			"No GitHub account",
 			icon = "smallcircle.filled.circle",
@@ -79,19 +68,30 @@ local function empty(issues)
 				.. ", or let a paired computer lend its sign-in.",
 			ui.button { "Open Settings › GitHub", variant = "primary", msg = "github" },
 		}
+	elseif issues.loading and #issues.items == 0 then
+		return loading()
 	elseif issues.status == "unread" then
 		return loading()
-	elseif issues.status == "read" and not issues.any then
-		return ui.unavailable {
-			"No open issues",
-			icon = "smallcircle.filled.circle",
-			description = "Recent open issues across your repositories, and issues you created or are assigned to, appear here.",
-		}
 	elseif issues.status == "failed" and not issues.any then
 		return ui.unavailable {
 			"GitHub could not be read",
 			icon = "exclamationmark.triangle",
 			description = "Pull down to try again.",
+		}
+	elseif issues.any and #issues.items == 0 and issues.query ~= "" then
+		return ui.unavailable { variant = "search", query = issues.query }
+	elseif #issues.items == 0 and (issues.any or issues.filtered) then
+		return ui.unavailable {
+			"No issues",
+			icon = "line.3.horizontal.decrease.circle",
+			description = "None match the filter.",
+			ui.button { "Show Open Issues", msg = "resetFilter" },
+		}
+	elseif issues.status == "read" and not issues.any then
+		return ui.unavailable {
+			"No open issues",
+			icon = "smallcircle.filled.circle",
+			description = "Recent open issues across your repositories, and issues you created or are assigned to, appear here.",
 		}
 	end
 	return nil
