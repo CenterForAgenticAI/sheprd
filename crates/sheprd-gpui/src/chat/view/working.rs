@@ -360,6 +360,7 @@ pub(super) fn command(tool: &Tool) -> &str {
         let end = inner.rfind('`')?;
         let more = inner[end + 1..].trim();
         (more.starts_with("(+")
+            // i18n: data
             && (more.ends_with(" more line)") || more.ends_with(" more lines)")))
         .then(|| &inner[..end])
     });
