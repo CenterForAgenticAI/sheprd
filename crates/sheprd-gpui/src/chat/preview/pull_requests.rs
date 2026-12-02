@@ -45,8 +45,12 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
                 note: None,
             },
         },
+        shell(2, "push", "`git push -u origin feat/chat-rail-pull-requests`", "To github.com:sheprd-labs/sheprd.git\n * [new branch] feat/chat-rail-pull-requests"), // i18n: data
+        shell(3, "create", "`gh pr create --fill`", "https://github.com/sheprd-labs/sheprd/pull/1455"), // i18n: data
+        shell(4, "merge", "`gh pr merge 1452 --squash --repo sheprd-labs/sheprd`", "✓ Squashed and merged pull request sheprd-labs/sheprd#1452"), // i18n: data
+        shell(5, "comment", "`gh pr comment 1440 --body-file reply.md`", "https://github.com/sheprd-labs/sheprd/pull/1440#issuecomment-1"), // i18n: data
         Entry {
-            id: EntryId(7),
+            id: EntryId(6),
             kind: EntryKind::Tool(Tool {
                 call_id: "edit".into(),
                 content: vec![ToolContent::Diff {
@@ -62,12 +66,8 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
                 title: "Edit rail.rs".into(), // i18n: data
             }),
         },
-        shell(2, "push", "`git push -u origin feat/chat-rail-pull-requests`", "To github.com:sheprd-labs/sheprd.git\n * [new branch] feat/chat-rail-pull-requests"), // i18n: data
-        shell(3, "create", "`gh pr create --fill`", "https://github.com/sheprd-labs/sheprd/pull/1455"), // i18n: data
-        shell(4, "merge", "`gh pr merge 1452 --squash --repo sheprd-labs/sheprd`", "✓ Squashed and merged pull request sheprd-labs/sheprd#1452"), // i18n: data
-        shell(5, "comment", "`gh pr comment 1440 --body-file reply.md`", "https://github.com/sheprd-labs/sheprd/pull/1440#issuecomment-1"), // i18n: data
         Entry {
-            id: EntryId(6),
+            id: EntryId(7),
             kind: EntryKind::Agent {
                 text: "Opened #1455, merged #1452, and answered the review on #1440. The rail lists every pull request I touched in this chat.".into(), // i18n: data
             },
