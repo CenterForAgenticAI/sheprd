@@ -8,7 +8,10 @@ use super::Error;
 use sheprd_client::ConnectTarget;
 use sheprd_core_client::{Core, CoreBackend, Endpoint, PROGRAM};
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -24,7 +27,13 @@ const JOIN_RETRY: Duration = Duration::from_secs(2);
 /// connection and a host that is down takes seconds to say so.
 const REMOTE_RETRY: Duration = Duration::from_secs(15);
 
-/// Held while this process restarts its local core (`restart_stale`) and
+/// How many times this process restarted its local core (`repair`). A start
+/// that found the core stale restarts it only if no other start did since it
+/// began, so two windows refused at once restart it once, and the second
+/// joins the core the first started instead of interrupting its retry.
+static RESTARTS: AtomicU64 = AtomicU64::new(0);
+
+/// Held while this process restarts its local core (`repair`) and
 /// by each local join, so a window joining meanwhile reaches the new core
 /// instead of finding none in the gap, reading it as missing, and starting
 /// another or asking the user to install Herdr.
@@ -196,6 +205,17 @@ impl Hub {
                 .is_some_and(|failed| failed.elapsed() < self.retry)
     }
 
+    /// Takes `backend`, a link a start made to the core it restarted or found
+    /// restarted (`repair`), in place of the link to the old core. An
+    /// attempt in flight is left to end unread.
+    pub(crate) fn adopt(&mut self, mut backend: CoreBackend) {
+        backend.set_scrollback(self.scrollback);
+        self.attempt = None;
+        self.failed = None;
+        self.state = State::Ready(backend);
+        self.wants_start = false;
+    }
+
     /// Forgets the last attempt and its outcome, so the next ask dials anew,
     /// as for a core just installed. An attempt in flight is left to end
     /// unread.
@@ -255,16 +275,32 @@ fn join(start: Start) -> Result<CoreBackend, Error> {
     dial_started(&endpoint)
 }
 
-/// Blocking: restarts this computer's core, which starts no terminals
-/// because its executable was replaced while it ran, from the same
-/// `herdr-core` a start would use, and joins the new one. Programs in its
-/// terminals keep running.
-pub(super) fn restart_stale() -> Result<CoreBackend, Error> {
+/// How many restarts `repair` has made, read when a start begins.
+pub(super) fn restarts() -> u64 {
+    RESTARTS.load(Ordering::Acquire)
+}
+
+/// Blocking: a fresh link to this computer's core for a start that began
+/// after `seen` restarts and failed. A `stale` core, which starts no
+/// terminals because its executable was replaced while it ran, is restarted
+/// from the same `herdr-core` a start would use, unless another start
+/// already restarted it since; programs in its terminals keep running. A
+/// start whose link was lost only joins the core running now.
+pub(super) fn repair(seen: u64, stale: bool) -> Result<CoreBackend, Error> {
     let _restart = restart_lock();
     let endpoint = Endpoint::resolve(sheprd_client::login_env::var)?;
-    let binary = crate::bundled::locate(PROGRAM).ok_or(Error::NotBundled)?;
-    sheprd_core_client::restart(&binary, sheprd_client::login_env::apply, START_TIMEOUT)?;
+    if restarts_now(stale, seen, RESTARTS.load(Ordering::Acquire)) {
+        let binary = crate::bundled::locate(PROGRAM).ok_or(Error::NotBundled)?;
+        sheprd_core_client::restart(&binary, sheprd_client::login_env::apply, START_TIMEOUT)?;
+        RESTARTS.fetch_add(1, Ordering::Release);
+    }
     dial_started(&endpoint)
+}
+
+/// Whether `repair` restarts the core: only a stale one, and only when no
+/// restart happened since the start began.
+pub(super) fn restarts_now(stale: bool, seen: u64, now: u64) -> bool {
+    stale && seen == now
 }
 
 /// Joins a core `server start` or `server restart` just reported listening.

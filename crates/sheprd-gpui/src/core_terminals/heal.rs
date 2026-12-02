@@ -9,54 +9,68 @@ use super::{Error, Host, provider::Provider};
 use crate::{i18n::fl, notifications::Notice, window::Flash};
 use gpui::Context;
 use sheprd_backend::{Spawn, TerminalInfo};
+use sheprd_core_client::CoreBackend;
 use std::time::Instant;
 
-/// Spawns `spawn` on `provider`, restarting this computer's stale core once.
-/// True when it restarted the core: `provider` is then the new core, and
-/// the window's own link to the old one must be dropped. Blocking.
+/// Spawns `spawn` on `provider`, restarting this computer's stale core once
+/// (or joining the core another start just restarted). Returns the link to
+/// the new core when it replaced `provider`'s: the window takes it in place
+/// of its own link to the old one. Blocking.
 pub(super) fn spawn(
     provider: &mut Provider,
     host: &Host,
     spawn: &Spawn,
-) -> (Result<TerminalInfo, Error>, bool) {
+) -> (Result<TerminalInfo, Error>, Option<CoreBackend>) {
     // The App Store build only joins a core: one it started would inherit
     // its sandbox.
-    let restarts = *host == Host::Local && !cfg!(feature = "mas");
-    retry(
+    let repairs = *host == Host::Local && !cfg!(feature = "mas");
+    let seen = super::hub::restarts();
+    let (started, replaced) = retry(
         provider,
-        restarts,
+        repairs,
         |provider| provider.spawn(spawn),
-        || super::hub::restart_stale().map(Provider::Core),
-    )
+        |stale| super::hub::repair(seen, stale).map(Provider::Core),
+    );
+    let core = match provider {
+        Provider::Core(core) if replaced => Some(core.clone()),
+        _ => None,
+    };
+    (started, core)
 }
 
 /// What [`spawn`] decides, over any provider: `start` once, and when the
-/// core is stale and `restarts`, `restart` it and `start` again on the new
-/// one.
+/// core is stale or the link to it was lost and `repairs`, ask `repair` for
+/// a provider on a fresh link (`true` when the core is stale and must be
+/// restarted) and `start` again there. True when `provider` was replaced.
 pub(super) fn retry<P, T>(
     provider: &mut P,
-    restarts: bool,
+    repairs: bool,
     start: impl Fn(&P) -> Result<T, Error>,
-    restart: impl FnOnce() -> Result<P, Error>,
+    repair: impl FnOnce(bool) -> Result<P, Error>,
 ) -> (Result<T, Error>, bool) {
     let stale = |error: Error| match error.stale_core() {
         true => Error::StaleCore(Box::new(error)),
         false => error,
     };
     let error = match start(provider) {
-        Err(error) if error.stale_core() => error,
+        Err(error) if error.stale_core() || error.lost() => error,
         started => return (started, false),
     };
-    if !restarts {
+    if !repairs {
         return (Err(stale(error)), false);
     }
-    tracing::warn!(%error, "Restarting this computer's herdr-core, which cannot start terminals");
-    match restart() {
+    let restart = error.stale_core();
+    if restart {
+        tracing::warn!(%error, "Restarting this computer's herdr-core, which cannot start terminals");
+    }
+    match repair(restart) {
         Ok(fresh) => {
             *provider = fresh;
             (start(provider).map_err(stale), true)
         }
-        Err(restart) => (Err(Error::StaleCoreRestart(Box::new(restart))), false),
+        Err(failed) if restart => (Err(Error::StaleCoreRestart(Box::new(failed))), false),
+        // A lost link with no core to join: the start fails as it did.
+        Err(_) => (Err(error), false),
     }
 }
 

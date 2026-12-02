@@ -2,7 +2,7 @@
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
-    core_terminals::{Host, Purpose, Start, panes::Panes},
+    core_terminals::{Host, Purpose, panes::Panes},
     i18n::fl,
     window::Flash,
 };
@@ -17,7 +17,7 @@ impl SheprdWindow {
         let Some((_, _, started)) = &self.core_terminals.starting else {
             return;
         };
-        let outcome = match started.try_recv() {
+        let mut outcome = match started.try_recv() {
             Ok(outcome) => outcome,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
@@ -28,12 +28,13 @@ impl SheprdWindow {
         let Some((purpose, host, _)) = self.core_terminals.starting.take() else {
             return;
         };
-        // The start restarted this computer's core: the window's link to
-        // the old one is gone, so join the new one now rather than wait to
-        // notice.
-        if outcome.restarted() && host == Host::Local {
-            self.core_terminals.hub.forget();
-            self.core_terminals.hub.connect(Start::Join);
+        // The start restarted this computer's core, or found it restarted:
+        // the window's link to the old one is gone, so take the start's link
+        // to the new one before placing or ending the terminal through it.
+        if let Some(core) = outcome.replaced()
+            && host == Host::Local
+        {
+            self.core_terminals.hub.adopt(core);
         }
         let outcome = outcome.take();
         let info = match outcome {

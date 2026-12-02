@@ -3,23 +3,25 @@
 
 use super::Wanted;
 use sheprd_backend::{TerminalId, TerminalInfo};
+use sheprd_core_client::CoreBackend;
 use std::sync::mpsc::{self, SyncSender};
 
 pub(super) struct Outcome {
     result: Result<TerminalInfo, super::Error>,
     received: Option<SyncSender<()>>,
-    /// The start restarted this computer's core (`super::heal`), so the
-    /// window's link to the old one is stale.
-    restarted: bool,
+    /// A link to the core the start restarted or found restarted
+    /// (`super::heal`), which replaces the window's link to the old one.
+    replaced: Option<CoreBackend>,
 }
 
 impl Outcome {
-    /// The UI takes responsibility for placement or ending this terminal.
-    /// Acknowledging never waits: the one-slot channel is empty until here.
-    pub(super) fn restarted(&self) -> bool {
-        self.restarted
+    /// Takes the link to the core that replaced the old one, if any.
+    pub(super) fn replaced(&mut self) -> Option<CoreBackend> {
+        self.replaced.take()
     }
 
+    /// The UI takes responsibility for placement or ending this terminal.
+    /// Acknowledging never waits: the one-slot channel is empty until here.
     pub(super) fn take(self) -> Result<TerminalInfo, super::Error> {
         if let Some(received) = self.received {
             let _ = received.send(());
@@ -32,14 +34,14 @@ impl Outcome {
         Self {
             result,
             received: None,
-            restarted: false,
+            replaced: None,
         }
     }
 }
 
 pub(super) fn deliver(
     result: Result<TerminalInfo, super::Error>,
-    restarted: bool,
+    replaced: Option<CoreBackend>,
     sender: SyncSender<Outcome>,
     end: impl FnOnce(&TerminalId),
 ) -> bool {
@@ -49,7 +51,7 @@ pub(super) fn deliver(
         .send(Outcome {
             result,
             received: Some(received),
-            restarted,
+            replaced,
         })
         .is_ok()
         && accepted.recv().is_ok();
@@ -95,9 +97,9 @@ impl crate::SheprdWindow {
         let spawned = std::thread::Builder::new()
             .name("herdr-core-spawn".into())
             .spawn(move || {
-                let (started, restarted) = super::heal::spawn(&mut backend, &on, &spawn);
+                let (started, replaced) = super::heal::spawn(&mut backend, &on, &spawn);
                 let succeeded = started.is_ok();
-                let handed = deliver(started, restarted, send, |terminal| {
+                let handed = deliver(started, replaced, send, |terminal| {
                     // The receiver vanished with its host/window. End only
                     // the terminal this worker created, on its captured core;
                     // never retry its ID against a replacement saved host.
