@@ -135,6 +135,23 @@ pub(super) fn ssh_key() -> String {
     format!("ssh-ed25519 {}", STANDARD.encode(bytes))
 }
 
+/// Pairs `here` with `other` over loopback and returns the saved host id.
+#[cfg(unix)]
+pub(super) async fn pair_into(other: &Other, here: &Path) -> String {
+    let keys = Keys::load_or_create(here).unwrap();
+    let opened = exchange_with(other);
+    let ssh_key = ssh_key();
+    let claimant = claim::Claimant {
+        keys: &keys,
+        name: "Laptop",
+        ssh_key: &ssh_key,
+        fleet: None,
+    };
+    let (allowed, _) = tokio::join!(claim::claim(&opened, &claimant, |_| {}), allow(other));
+    let allowed = allowed.unwrap();
+    allowed.record.save(here, &allowed.login.host_keys).unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_nearby_desktop_off_the_network_pairs_and_reaches_ssh_through_a_relay() {
     let other = other().await;
