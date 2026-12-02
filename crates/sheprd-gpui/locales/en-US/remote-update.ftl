@@ -28,3 +28,24 @@ remote-update-updating-body = Sheprd there downloads and installs the release, t
 remote-update-failed-title = Sheprd on { $host } did not update
 remote-update-current-title = Sheprd on { $host } is up to date
 remote-update-current-body = There is no newer release for it now.
+
+# Updating every Sheprd across the fleet or all connected machines in one confirmation.
+remote-update-switch-all = Update all ({ $count })…
+remote-update-fleet-title = Update Sheprd across your fleet?
+remote-update-all-title = Update Sheprd everywhere?
+remote-update-fleet-none-title = No Sheprd in your fleet can update right now
+remote-update-all-none-title = No Sheprd can update right now
+remote-update-none-body = Connect the computers you want to update, or wait for any updates already running to finish.
+remote-update-item-versions = { $current } → { $latest }
+remote-update-item-latest = → { $latest }
+remote-update-item-offered = Update available
+remote-update-item-check = Check and update if newer
+remote-update-item-check-version = { $current } · check for updates
+remote-update-item-this-computer = this computer · updates last
+remote-update-item-this-computer-only = this computer
+remote-update-skipped-heading = Skipped
+remote-update-all-note = Each machine downloads the signed release, installs it, and restarts. Terminals and agents keep running.
+remote-update-all-confirm = { $count ->
+    [one] Update 1 computer
+   *[other] Update all { $count }
+}

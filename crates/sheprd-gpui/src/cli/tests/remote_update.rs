@@ -40,4 +40,12 @@ fn host_update_names_a_host_or_the_callers() {
         command(&["host", "update"]).unwrap(),
         ControlCommand::Host(HostCommand::Update(None))
     );
+    assert_eq!(
+        command(&["host", "update", "--all"]).unwrap(),
+        ControlCommand::Host(HostCommand::UpdateAll)
+    );
+    assert!(matches!(
+        command(&["host", "update", "--all", "studio"]),
+        Err(CliError::MissingArgument { .. })
+    ));
 }
