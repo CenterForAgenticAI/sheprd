@@ -85,28 +85,32 @@ struct FleetUpdateSection: View {
         return "Asks every online computer to check for a newer Sheprd, install it, and restart. Terminals and agents keep running."
     }
 
+    @MainActor
+    private static func ask(_ target: FleetUpdate.Target, on fleet: Fleet) async -> FleetUpdate.ResultEntry {
+        let outcome: FleetUpdate.Outcome
+        do {
+            let update = try await fleet.call(target.id) { client, token in
+                try await client.askToUpdate(bearer: token)
+            }
+            outcome = FleetUpdate.classify(update)
+        } catch RemoteError.status(404, _) {
+            outcome = .tooOld
+        } catch {
+            outcome = .failed(error.localizedDescription)
+        }
+        return FleetUpdate.ResultEntry(id: target.id, name: target.name, outcome: outcome)
+    }
+
     private func run(_ plan: FleetUpdate.Plan) {
         running = true
         report = nil
+        let fleet = model.fleet
         let targets = plan.eligible
         let skipped = plan.skipped
         Task {
             let results = await withTaskGroup(of: (Int, FleetUpdate.ResultEntry).self) { group in
                 for (index, target) in targets.enumerated() {
-                    group.addTask { @MainActor in
-                        let outcome: FleetUpdate.Outcome
-                        do {
-                            let update = try await model.fleet.call(target.id) { client, token in
-                                try await client.askToUpdate(bearer: token)
-                            }
-                            outcome = FleetUpdate.classify(update)
-                        } catch RemoteError.status(404, _) {
-                            outcome = .tooOld
-                        } catch {
-                            outcome = .failed(error.localizedDescription)
-                        }
-                        return (index, FleetUpdate.ResultEntry(id: target.id, name: target.name, outcome: outcome))
-                    }
+                    group.addTask { (index, await Self.ask(target, on: fleet)) }
                 }
                 var collected: [(Int, FleetUpdate.ResultEntry)] = []
                 for await pair in group {

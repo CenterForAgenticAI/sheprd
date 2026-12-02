@@ -13,9 +13,87 @@ use crate::{
     menu::Page,
     updater::{Disabled, State},
 };
-use gpui::{App, Context, Window};
+use gpui::{App, Context, Global, Window};
 use sheprd_remote_control::control::fleet::{HostKind, HostView, View};
 use std::collections::{HashMap, HashSet};
+
+/// App-wide tracker for in-flight remote `update install` requests across all
+/// windows, so a local Sheprd update never starts and restarts the app while
+/// any remote SSH install request (from this batch, an earlier single-host
+/// update, or another window) is still being delivered.
+#[derive(Default)]
+struct InFlightRemoteUpdates {
+    next_id: u64,
+    active: HashSet<u64>,
+    local_requested: bool,
+}
+
+impl Global for InFlightRemoteUpdates {}
+
+/// Registers an in-flight remote install request and returns its unique id.
+pub(super) fn begin_in_flight(cx: &mut App) -> u64 {
+    let state = cx.default_global::<InFlightRemoteUpdates>();
+    state.next_id = state.next_id.wrapping_add(1);
+    let id = state.next_id;
+    state.active.insert(id);
+    id
+}
+
+/// Marks request `id` finished (idempotent). Once every in-flight remote
+/// install request across all windows has completed, triggers any queued
+/// local Sheprd update.
+pub(super) fn finish_in_flight(id: u64, cx: &mut App) {
+    if !cx.has_global::<InFlightRemoteUpdates>() {
+        return;
+    }
+    let trigger = {
+        let state = cx.global_mut::<InFlightRemoteUpdates>();
+        if !state.active.remove(&id) {
+            return;
+        }
+        if state.active.is_empty() && state.local_requested {
+            state.local_requested = false;
+            true
+        } else {
+            false
+        }
+    };
+    if trigger {
+        let _ = crate::remote::Supervisor::request_update(cx);
+        cx.refresh_windows();
+    }
+}
+
+/// Requests this computer's own update once no remote install request is in
+/// flight across any window (or immediately if none are in flight).
+pub(super) fn request_local_when_idle(cx: &mut App) {
+    let trigger = {
+        let state = cx.default_global::<InFlightRemoteUpdates>();
+        if state.active.is_empty() {
+            state.local_requested = false;
+            true
+        } else {
+            state.local_requested = true;
+            false
+        }
+    };
+    if trigger {
+        let _ = crate::remote::Supervisor::request_update(cx);
+    }
+}
+
+/// Whether a confirmed batch update is currently waiting for in-flight remote
+/// install requests to finish before starting this computer's update.
+pub(super) fn local_update_pending(cx: &App) -> bool {
+    cx.try_global::<InFlightRemoteUpdates>()
+        .is_some_and(|state| state.local_requested)
+}
+
+#[cfg(test)]
+pub(super) fn in_flight_count(cx: &App) -> usize {
+    cx.try_global::<InFlightRemoteUpdates>()
+        .map_or(0, |state| state.active.len())
+}
 
 /// Which machines a batch update covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -438,7 +516,7 @@ impl SheprdWindow {
             local_label,
             &local_state,
             local_latest.as_deref(),
-            self.remote_updates.pending_local.is_some(),
+            local_update_pending(cx),
         ) {
             Ok(item) => items.push(item),
             Err(skip) => skipped.push(skip),
@@ -485,7 +563,7 @@ impl SheprdWindow {
             }
         }
         let (local_state, _) = self.local_update_state(cx);
-        if self.remote_updates.pending_local.is_some()
+        if local_update_pending(cx)
             || matches!(
                 local_state,
                 State::Checking
@@ -551,43 +629,18 @@ impl SheprdWindow {
 
     /// Starts a confirmed batch update: dispatches `update install
     /// --confirmed` to every eligible remote host in parallel, and queues
-    /// this computer's own update to begin as soon as every remote request
-    /// finishes returning.
+    /// this computer's own update to begin only once every in-flight remote
+    /// install request across all windows has returned.
     pub(crate) fn start_batch_remote_update(&mut self, batch: Batch, cx: &mut Context<Self>) {
-        let mut started_remote = Vec::new();
         for item in &batch.items {
             if item.machine.is_local() {
                 continue;
             }
-            if self.start_remote_update(&item.machine, cx) {
-                started_remote.push(item.machine.clone());
-            }
+            self.start_remote_update(&item.machine, cx);
         }
         if batch.includes_local() {
-            if started_remote.is_empty() && self.remote_updates.pending_local.is_none() {
-                let _ = crate::remote::Supervisor::request_update(cx);
-            } else {
-                self.remote_updates
-                    .pending_local
-                    .get_or_insert_default()
-                    .extend(started_remote);
-            }
+            request_local_when_idle(cx);
         }
         cx.notify();
-    }
-
-    /// Starts this computer's queued update once every remote install request
-    /// it waited on has returned (or dropped).
-    pub(super) fn maybe_start_pending_local(&mut self, cx: &mut Context<Self>) {
-        let ready = self
-            .remote_updates
-            .pending_local
-            .as_ref()
-            .is_some_and(HashSet::is_empty);
-        if ready {
-            self.remote_updates.pending_local = None;
-            let _ = crate::remote::Supervisor::request_update(cx);
-            cx.notify();
-        }
     }
 }

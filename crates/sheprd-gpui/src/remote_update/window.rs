@@ -20,8 +20,11 @@ impl SheprdWindow {
     /// reads those that are due.
     pub(crate) fn poll_remote_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.remote_update_hosts();
-        if self.remote_updates.sync(wanted) {
-            self.maybe_start_pending_local(cx);
+        let (changed, dropped) = self.remote_updates.sync(wanted);
+        for id in dropped {
+            super::batch::finish_in_flight(id, cx);
+        }
+        if changed {
             if self.remote_updates.dialog.is_none() && self.menu.page == Some(Page::RemoteUpdate) {
                 self.dismiss_menu(window, cx);
             }
@@ -165,27 +168,44 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         let cancelled = self.remote_updates.cancelled.clone();
-        let Some(host) = self.remote_updates.host_mut(machine) else {
-            return false;
+        let (from, script_host) = {
+            let Some(host) = self.remote_updates.host(machine) else {
+                return false;
+            };
+            if !host.startable() {
+                return false;
+            }
+            (
+                host.remote().and_then(|remote| remote.current.clone()),
+                host.host.clone(),
+            )
         };
-        if !host.startable() {
-            return false;
-        }
-        let from = host.remote().and_then(|remote| remote.current.clone());
-        let script_host = host.host.clone();
+        let request_id = super::batch::begin_in_flight(cx);
         let work = cx
             .background_executor()
             .spawn(async move { fetch::run(&script_host, fetch::INSTALL, &cancelled) });
-        let mut install = Install::new(from, Instant::now());
+        let this = cx.entity().downgrade();
         let followed = machine.clone();
-        install.task = Some(cx.spawn(async move |this, cx| {
+        // Spawn on App so closing this window still clears the app-wide
+        // in-flight counter once the cancelled SSH command exits.
+        let app: &mut gpui::App = cx;
+        app.spawn(async move |cx| {
             let answer = work.await;
-            let _ = this.update(cx, |this, cx| {
+            let updated = this.update(cx, |this, cx| {
                 this.remote_update_requested(&followed, answer, cx);
                 cx.notify();
             });
-        }));
-        host.install = Some(install);
+            if updated.is_err() {
+                let _ = cx.update(|cx| super::batch::finish_in_flight(request_id, cx));
+            }
+        })
+        .detach();
+        let mut install = Install::new(from, Instant::now());
+        install.request_id = Some(request_id);
+        install.task = Some(gpui::Task::ready(()));
+        if let Some(host) = self.remote_updates.host_mut(machine) {
+            host.install = Some(install);
+        }
         cx.notify();
         true
     }
@@ -198,10 +218,12 @@ impl SheprdWindow {
         answer: Result<super::Remote, Error>,
         cx: &mut Context<Self>,
     ) {
+        let mut request_id = None;
         if let Some(host) = self.remote_updates.host_mut(machine)
             && let Some(install) = host.install.as_mut()
         {
             install.task = None;
+            request_id = install.request_id.take();
             match answer {
                 Ok(remote) => {
                     host.read = Some(Ok(remote));
@@ -211,10 +233,9 @@ impl SheprdWindow {
                 Err(error) => install.failed = Some(std::sync::Arc::new(error)),
             }
         }
-        if let Some(waiting) = self.remote_updates.pending_local.as_mut() {
-            waiting.remove(machine);
+        if let Some(id) = request_id {
+            super::batch::finish_in_flight(id, cx);
         }
-        self.maybe_start_pending_local(cx);
     }
 
     /// Forgets a failed update, so the pill offers the release again.

@@ -100,6 +100,10 @@ pub(crate) struct Install {
     from: Option<String>,
     /// The request itself, while it runs.
     task: Option<Task<()>>,
+    /// App-wide identifier for the in-flight `update install` request, cleared
+    /// once it returns or the host is dropped so a queued local restart never
+    /// interrupts any window's SSH request.
+    request_id: Option<u64>,
     /// Whether a read showed the updater working since.
     seen_working: bool,
     failed: Option<Arc<Error>>,
@@ -111,6 +115,7 @@ impl Install {
             started,
             from,
             task: None,
+            request_id: None,
             seen_working: false,
             failed: None,
         }
@@ -309,10 +314,6 @@ pub(crate) struct RemoteUpdates {
     hosts: Vec<HostUpdate>,
     /// What the open confirmation is about.
     pub(crate) dialog: Option<Dialog>,
-    /// Remote machines whose install requests must return before this
-    /// computer starts its own update and restarts, so quitting never aborts
-    /// an in-flight SSH request.
-    pub(crate) pending_local: Option<std::collections::HashSet<Machine>>,
     /// Tells reads in flight to stop when the window goes.
     cancelled: Arc<AtomicBool>,
 }
@@ -333,8 +334,10 @@ impl RemoteUpdates {
     }
 
     /// Keeps the machines the window reaches now, and what was read of
-    /// those it already had. Whether anything changed.
-    fn sync(&mut self, wanted: Vec<crate::automations::Wanted>) -> bool {
+    /// those it already had. Returns `(changed, dropped_request_ids)` where
+    /// `dropped_request_ids` are any in-flight `update install` requests whose
+    /// host was removed or disabled.
+    fn sync(&mut self, wanted: Vec<crate::automations::Wanted>) -> (bool, Vec<u64>) {
         let same = wanted.len() == self.hosts.len()
             && wanted.iter().zip(&self.hosts).all(|(wanted, host)| {
                 wanted.machine == host.machine
@@ -342,7 +345,7 @@ impl RemoteUpdates {
                     && wanted.endpoint == host.endpoint
             });
         if same {
-            return false;
+            return (false, Vec::new());
         }
         let mut old = std::mem::take(&mut self.hosts);
         self.hosts = wanted
@@ -360,11 +363,12 @@ impl RemoteUpdates {
                 },
             )
             .collect();
+        let dropped = old
+            .into_iter()
+            .filter_map(|host| host.install.and_then(|install| install.request_id))
+            .collect();
         let hosts = &self.hosts;
         let has_host = |machine: &Machine| hosts.iter().any(|host| host.machine == *machine);
-        if let Some(waiting) = self.pending_local.as_mut() {
-            waiting.retain(|machine| has_host(machine));
-        }
         match &mut self.dialog {
             Some(Dialog::One(machine)) if !has_host(machine) => {
                 self.dialog = None;
@@ -379,7 +383,7 @@ impl RemoteUpdates {
             }
             _ => {}
         }
-        true
+        (true, dropped)
     }
 
     /// Installs a read for tests outside the module, as one would land.

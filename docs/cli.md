@@ -781,10 +781,11 @@ confirmation naming the machine and both versions. To update an entire fleet
 or every connected Sheprd (including this computer) at once, use
 **Settings > Fleet**, **Update All Sheprd…** in the app menu or App Updates
 dialog, `sheprd fleet update`, or `sheprd host update --all`: one confirmation
-lists every computer that will update and any that are offline or skipped,
-dispatches `sheprd update install --confirmed --json` to each remote host
-first, and starts this computer's own update only after the remote requests
-have returned. `HOST` accepts any enabled
+lists every computer that will update and any that are offline or skipped
+(confirm with a click; Enter is ignored for batch confirmations), dispatches
+`sheprd update install --confirmed --json` to each remote host first, and
+starts this computer's own update only after every in-flight remote install
+request across all windows has returned. `HOST` accepts any enabled
 saved profile's ID or label from `host list`; profiles for different sessions on
 the same SSH machine share its update state. Confirming runs
 `sheprd update install --confirmed --json` there. The remote app's own

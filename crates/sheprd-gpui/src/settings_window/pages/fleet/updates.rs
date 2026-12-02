@@ -32,17 +32,8 @@ impl SettingsWindow {
         if offered > 0 || summary.updating > 0 || summary.failed > 0 {
             let batch = summary.batch;
             let count = batch.items.len();
-            let title = if summary.updating > 0 && count == 0 {
-                fl!(
-                    "settings-fleet-update-running-title",
-                    count = summary.updating
-                )
-            } else if offered > 0 {
-                fl!("settings-fleet-update-card-title", count = offered)
-            } else {
-                fl!("settings-fleet-update-failed-title", count = summary.failed)
-            };
-            let description = if summary.updating > 0 && count == 0 {
+            let title = fleet_update_card_title(offered, summary.failed, summary.updating);
+            let description = if count == 0 {
                 fl!("settings-fleet-update-running-description")
             } else {
                 let names = item_names(&batch);
@@ -127,6 +118,20 @@ impl SettingsWindow {
             );
         }
         Some(ui::card(theme).mt(px(8.)).child(row))
+    }
+}
+
+pub(in crate::settings_window) fn fleet_update_card_title(
+    offered: usize,
+    failed: usize,
+    updating: usize,
+) -> String {
+    if offered > 0 {
+        fl!("settings-fleet-update-card-title", count = offered)
+    } else if failed > 0 {
+        fl!("settings-fleet-update-failed-title", count = failed)
+    } else {
+        fl!("settings-fleet-update-running-title", count = updating)
     }
 }
 

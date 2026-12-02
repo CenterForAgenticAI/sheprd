@@ -24,7 +24,7 @@ use std::collections::BTreeSet;
 mod banner;
 mod joins;
 mod scrub;
-mod updates;
+pub(in crate::settings_window) mod updates;
 
 /// The page's state while it shows.
 #[derive(Default)]

@@ -234,16 +234,35 @@ fn fleet_batch_selects_fleet_hosts_deduplicates_routes_and_lists_offline(
 }
 
 #[gpui::test]
-fn pending_local_waits_for_all_remote_install_requests_to_finish(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(fixture_window);
-    view.update_in(cx, |view, window, cx| {
-        let m1 = add_ssh(
-            view,
-            "ssh:studio",
-            "Studio",
-            "me@studio",
-            Ok(offered("20261101.1", "20261109.2")),
-        );
+fn pending_local_waits_for_earlier_single_host_and_other_window_requests(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::remote_update::batch::{
+        begin_in_flight, in_flight_count, local_update_pending, request_local_when_idle,
+    };
+    let (win_a, _) = cx.add_window_view(fixture_window);
+    let (win_b, cx) = cx.add_window_view(fixture_window);
+
+    // Window A has an earlier single-host install request already in flight.
+    let m1 = cx.update(|_, cx| {
+        win_a.update(cx, |view, cx| {
+            let m1 = add_ssh(
+                view,
+                "ssh:studio",
+                "Studio",
+                "me@studio",
+                Ok(offered("20261101.1", "20261109.2")),
+            );
+            let id1 = begin_in_flight(cx);
+            let mut install = Install::new(Some("20261101.1".into()), Instant::now());
+            install.request_id = Some(id1);
+            view.remote_updates.host_mut(&m1).unwrap().install = Some(install);
+            m1
+        })
+    });
+
+    // Window B also has a remote host in flight and requests a local update.
+    win_b.update_in(cx, |view, _, cx| {
         let m2 = add_ssh(
             view,
             "ssh:mini",
@@ -251,20 +270,61 @@ fn pending_local_waits_for_all_remote_install_requests_to_finish(cx: &mut gpui::
             "me@mini",
             Ok(offered("20261101.1", "20261109.2")),
         );
-        let mut waiting = std::collections::HashSet::new();
-        waiting.insert(m1.clone());
-        waiting.insert(m2.clone());
-        view.remote_updates.pending_local = Some(waiting);
+        let id2 = begin_in_flight(cx);
+        let mut install = Install::new(Some("20261101.1".into()), Instant::now());
+        install.request_id = Some(id2);
+        view.remote_updates.host_mut(&m2).unwrap().install = Some(install);
+        request_local_when_idle(cx);
+        assert_eq!(in_flight_count(cx), 2);
+        assert!(local_update_pending(cx));
+    });
 
-        // First remote finishes: still waiting on m2.
-        view.remote_update_requested(&m1, Ok(offered("20261101.1", "20261109.2")), cx);
-        assert!(view.remote_updates.pending_local.is_some());
-        assert_eq!(view.remote_updates.pending_local.as_ref().unwrap().len(), 1);
-
-        // Second remote disconnects and drops: pending_local drains and clears.
+    // Window B's host is removed: still waiting on Window A's earlier request!
+    win_b.update_in(cx, |view, window, cx| {
         view.endpoints.pop();
         view.poll_remote_updates(window, cx);
-        assert!(view.remote_updates.pending_local.is_none());
+        assert_eq!(in_flight_count(cx), 1);
+        assert!(
+            local_update_pending(cx),
+            "must still wait for Window A's earlier single-host request"
+        );
+    });
+
+    // Window A's earlier request finishes: local update now triggers and clears.
+    cx.update(|_, cx| {
+        win_a.update(cx, |view, cx| {
+            view.remote_update_requested(&m1, Ok(offered("20261101.1", "20261109.2")), cx);
+            assert_eq!(in_flight_count(cx), 0);
+            assert!(!local_update_pending(cx));
+        });
+    });
+}
+
+#[gpui::test]
+fn enter_ignores_non_empty_batch_dialog_and_closes_empty_one(cx: &mut gpui::TestAppContext) {
+    use crate::remote_update::batch::in_flight_count;
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update_in(cx, |view, window, cx| {
+        let _machine = seed(view, Instant::now());
+        let batch = view.plan_batch_remote_update(Scope::Everywhere, None, cx);
+        assert_eq!(batch.items.len(), 1);
+        assert!(view.open_remote_update_batch(batch, window, cx));
+
+        // Enter must not confirm a fleet/batch update (require an explicit click).
+        view.remote_update_enter(window, cx);
+        assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
+        assert!(view.remote_updates.dialog.is_some());
+        assert_eq!(in_flight_count(cx), 0);
+
+        // An informational empty batch dialog has only Close, so Enter dismisses it.
+        view.remote_updates.dialog = Some(Dialog::All(crate::remote_update::Batch {
+            scope: Scope::Everywhere,
+            items: Vec::new(),
+            skipped: Vec::new(),
+        }));
+        view.remote_update_enter(window, cx);
+        assert!(view.remote_updates.dialog.is_none());
+        assert!(view.menu.page.is_none());
     });
 }
 
