@@ -1,6 +1,6 @@
 //! An agent that exits mid-conversation starts again with the next prompt,
 //! continuing its own session.
-use super::harnesses::{choosing, rejection, requests};
+use super::harnesses::{choosing, launch, rejection, requests};
 use super::threads::{respond_as, start};
 use super::*;
 
@@ -119,4 +119,54 @@ fn an_agent_the_chat_cannot_start_again_stays_closed() {
             "a closed chat refuses the prompt"
         );
     }
+}
+
+#[test]
+fn an_agent_that_exits_before_its_session_opens_continues_the_one_asked_for() {
+    let mut harness = harness_with(Config {
+        agent: "My Claude".to_owned(),
+        choices: Some(vec![Agent::Claude, Agent::Codex]),
+        load: Some("old".to_owned()),
+        require_load: true,
+        ..config()
+    });
+    harness.session.start();
+    let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(
+        id,
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+    );
+    harness.last_request("session/load");
+    exit(&mut harness, 143);
+
+    let (flow, _) = send(&mut harness, "keep going");
+    assert_eq!(
+        flow,
+        Flow::Launch {
+            agent: Agent::Claude,
+            harness: HarnessId(1),
+            load: Some("old".to_owned()),
+        }
+    );
+    // The same agent, under the name it was given: nothing records a switch.
+    assert!(harness.switched.borrow().is_empty());
+    assert_eq!(harness.transcript().agent, "My Claude");
+    assert!(
+        harness
+            .notices()
+            .iter()
+            .any(|(_, text)| text == "Starting My Claude again.")
+    );
+
+    // It still may only continue that session, never replace it.
+    let claude = launch(&mut harness);
+    let initialize = requests(&claude)[0]["id"].as_i64().unwrap();
+    respond_as(
+        &mut harness,
+        1,
+        initialize,
+        json!({"protocolVersion": 1, "agentCapabilities": {}}),
+    );
+    assert!(requests(&claude).is_empty());
+    assert!(matches!(harness.transcript().status, Status::Failed { .. }));
 }

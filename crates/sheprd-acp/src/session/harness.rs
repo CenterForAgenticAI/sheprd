@@ -82,14 +82,19 @@ impl<R: FnMut(Update)> Session<R> {
         if !restart {
             self.thread.leaving(self.config.harness);
         }
-        self.keep_switched(agent);
-        let resume = self
-            .thread
-            .switch(leaving, self.transcript.last_entry_id(), agent);
-        self.config.load = resume;
-        // A switch never fails for want of the earlier session: the agent
-        // then starts a new one and gets the whole conversation.
-        self.config.require_load = false;
+        // An agent that exited before the conversation reached it is
+        // started again as it was: with the session it was asked to
+        // continue, if any, and as strictly.
+        if !restart || self.thread.started() {
+            self.keep_switched(agent);
+            let resume = self
+                .thread
+                .switch(leaving, self.transcript.last_entry_id(), agent);
+            self.config.load = resume;
+            // A switch never fails for want of the earlier session: the
+            // agent then starts a new one and gets the whole conversation.
+            self.config.require_load = false;
+        }
         // Nothing the old agent opened or asked carries over; its answers
         // still on their way are told apart by the new id.
         self.harness = HarnessId(self.harness.0 + 1);
@@ -109,11 +114,14 @@ impl<R: FnMut(Update)> Session<R> {
         self.ready = false;
         self.turn = None;
         self.watchdog.clear();
-        self.config.agent = agent.display_name().to_owned();
-        self.context.switched(&self.config.agent);
-        self.context.set_direct(agent == Agent::Antigravity);
-        self.config.harness = Some(agent);
-        self.config.login_hint = Some(agent.login_hint().to_owned());
+        // The agent started again keeps its name and launch settings.
+        if !restart {
+            self.config.agent = agent.display_name().to_owned();
+            self.context.switched(&self.config.agent);
+            self.context.set_direct(agent == Agent::Antigravity);
+            self.config.harness = Some(agent);
+            self.config.login_hint = Some(agent.login_hint().to_owned());
+        }
 
         let mut transcript = Transcript::new(self.config.agent.clone());
         transcript.auto_accept = self.transcript.auto_accept;
@@ -146,7 +154,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.transcript = transcript;
         self.projector = self.projector.restart();
         // Settings carried into the chat were for the agent it started with.
-        self.config.settings = None;
+        if !restart {
+            self.config.settings = None;
+        }
 
         // A new epoch: no client's cursor or logged change applies to the
         // new transcript, so every client replaces what it holds.
@@ -171,7 +181,7 @@ impl<R: FnMut(Update)> Session<R> {
         if restart {
             let notice = self.projector.notice(
                 sheprd_chat_protocol::NoticeLevel::Info,
-                format!("Starting {} again.", agent.display_name()),
+                format!("Starting {} again.", self.config.agent),
             );
             self.emit(notice);
         } else if self.thread.started() {
@@ -182,7 +192,11 @@ impl<R: FnMut(Update)> Session<R> {
             self.emit(notice);
         }
         self.recall_picks();
-        (self.report)(Update::Harness(agent));
+        // The agent did not change: what records it, and its launch
+        // arguments, stay.
+        if !restart {
+            (self.report)(Update::Harness(agent));
+        }
         self.report_activity();
         self.launch = Some(agent);
     }

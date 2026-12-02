@@ -574,6 +574,7 @@ pub(crate) fn run_owned(
         thread,
     };
     let launcher = inputs.clone();
+    let mut relaunch = Relaunch::new(&options.agent);
     let session_thread = thread::Builder::new()
         .name("acp-session".to_owned())
         .spawn(move || {
@@ -677,7 +678,8 @@ pub(crate) fn run_owned(
                             session.launch_failed(&error);
                             continue;
                         }
-                        let next = builtin(agent, load.as_deref(), adapter, &cwd, &servers);
+                        let mut next = builtin(agent, load.as_deref(), adapter, &cwd, &servers);
+                        next.start.args.extend(relaunch.args(agent));
                         match start(next.start, &cwd, &launcher, harness, chat.as_ref()) {
                             Ok(started) => {
                                 let pid = started.process.id();
@@ -724,6 +726,40 @@ pub(crate) fn run_owned(
         return headless_result(ended);
     }
     result
+}
+
+/// The arguments given after a built-in agent's name, which it keeps when
+/// it starts again after exiting. An agent the chat switches to never gets
+/// them: they were written for the first.
+struct Relaunch {
+    /// The agent running now, and the arguments it was started with.
+    running: Option<crate::agents::Agent>,
+    args: Vec<std::ffi::OsString>,
+}
+
+impl Relaunch {
+    fn new(choice: &AgentChoice) -> Self {
+        match choice {
+            AgentChoice::Builtin { agent, args } => Self {
+                running: Some(*agent),
+                args: args.clone(),
+            },
+            AgentChoice::Command { .. } => Self {
+                running: None,
+                args: Vec::new(),
+            },
+        }
+    }
+
+    /// The extra arguments for `agent`, starting next: those it ran with
+    /// when it starts again, none after a switch.
+    fn args(&mut self, agent: crate::agents::Agent) -> Vec<std::ffi::OsString> {
+        if self.running != Some(agent) {
+            self.running = Some(agent);
+            self.args.clear();
+        }
+        self.args.clone()
+    }
 }
 
 /// Headless, the chat program's exit status is the agent's. A failed or

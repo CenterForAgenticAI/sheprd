@@ -400,7 +400,11 @@ pub(crate) fn send_prompt_over(
                 message: message.clone(),
             });
         }
-        Status::Exited { message, .. } => {
+        // An exited agent the chat starts again takes the prompt.
+        Status::Exited {
+            message,
+            restarts: false,
+        } => {
             return Err(Error::Closed {
                 reason: message.clone(),
             });
