@@ -428,7 +428,7 @@ fn spawn_with_diagnostics(
         mux.shutdown();
         return Err(SpawnFailure {
             failed: Failed::Unreachable,
-            error: "missing child stdio".into(),
+            error: "missing_child_stdio".into(), // i18n: data
             exit_code: None,
             said: tail.and_then(super::stderr::Tail::said),
         });
