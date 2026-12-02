@@ -122,18 +122,14 @@ mod posix {
     use crate::{
         StorageOperation,
         ssh::{ChildGuard, quote},
-        upload::posix::{check, copy, finish, retry, shell, spawn, total_size, write_bytes},
+        upload::posix::{check, copy, finish, retry, shell, total_size, write_bytes},
     };
     use std::{
         fs::{self, File},
-        io::Read,
-        net::Shutdown,
-        os::{
-            fd::OwnedFd,
-            unix::{fs::PermissionsExt, net::UnixStream},
-        },
+        io::{self, Read, Write},
+        os::unix::fs::PermissionsExt,
         path::Path,
-        process::Stdio,
+        process::{ChildStdin, ChildStdout, Stdio},
         time::{Duration, Instant},
     };
 
@@ -404,7 +400,6 @@ stage=$(mktemp -d "${{dest%/}}/.sheprd-part.XXXXXXXXXXXX") || exit 1
 mkdir -m 0700 -- "$stage/payload" || exit 1
 printf 'sheprd-deliver-ready:1\n%s\n' "$dest" || exit 1
 tar -xzf - -C "$stage/payload" || exit 1
-cat >/dev/null 2>&1 || true
 chmod {octal_mode} "$stage/payload" || exit 1
 publish_mode=
 if mkdir -- "$stage/.probe-src" 2>/dev/null; then
@@ -486,9 +481,41 @@ complete=1
         !name.is_empty() && !name.contains('/') && !matches!(name, "." | "..")
     }
 
+    const MAX_TRAILING_DRAIN: usize = 64 * 1024;
+
+    fn set_nonblocking(fd: &impl std::os::fd::AsFd) -> Result<()> {
+        rustix::io::ioctl_fionbio(fd, true).map_err(|e| Error::UploadIo(io::Error::from(e)))
+    }
+
+    /// Spawn a delivery route with separate nonblocking stdin/stdout pipes.
+    /// Closing `stdin` sends EOF cleanly without relying on `AF_UNIX`
+    /// `socketpair` half-close (`shutdown(SHUT_WR)`), which can stall a reader
+    /// on macOS under concurrent load.
+    fn spawn_piped(mut command: Command) -> Result<(ChildStdin, ChildStdout, ChildGuard)> {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            // Remote diagnostics may contain secrets or terminal controls.
+            .stderr(Stdio::null());
+        let mut child = ChildGuard(command.spawn().map_err(Error::UploadIo)?);
+        let stdin = child
+            .0
+            .stdin
+            .take()
+            .ok_or_else(|| Error::UploadIo(io::ErrorKind::BrokenPipe.into()))?;
+        let stdout = child
+            .0
+            .stdout
+            .take()
+            .ok_or_else(|| Error::UploadIo(io::ErrorKind::BrokenPipe.into()))?;
+        set_nonblocking(&stdin)?;
+        set_nonblocking(&stdout)?;
+        Ok((stdin, stdout, child))
+    }
+
     fn stream_tar(
         dir: &Path,
-        stream: &mut UnixStream,
+        writer: &mut impl Write,
         cancelled: &AtomicBool,
         last: &mut Instant,
         on_bytes: impl FnMut(u64),
@@ -502,35 +529,67 @@ complete=1
             .args(["-czf", "-", "-C"])
             .arg(dir)
             .arg(".");
-        stream_tar_command(tar_cmd, stream, cancelled, last, on_bytes)
+        stream_tar_command(tar_cmd, writer, cancelled, last, on_bytes)
+    }
+
+    fn write_or_detect_closed(
+        writer: &mut impl Write,
+        bytes: &[u8],
+        cancelled: &AtomicBool,
+        last: &mut Instant,
+        on_bytes: &mut impl FnMut(u64),
+    ) -> Result<bool> {
+        match write_bytes(writer, bytes, cancelled, last, on_bytes) {
+            Ok(()) => Ok(false),
+            Err(Error::UploadIo(e)) if e.kind() == io::ErrorKind::BrokenPipe => Ok(true),
+            Err(err) => Err(err),
+        }
     }
 
     fn stream_tar_command(
         mut tar_cmd: Command,
-        stream: &mut UnixStream,
+        writer: &mut impl Write,
         cancelled: &AtomicBool,
         last: &mut Instant,
         mut on_bytes: impl FnMut(u64),
     ) -> Result<()> {
-        let (mut tar_out, tar_child_out) = UnixStream::pair().map_err(Error::UploadIo)?;
-        tar_out.set_nonblocking(true).map_err(Error::UploadIo)?;
         tar_cmd
             .stdin(Stdio::null())
-            .stdout(Stdio::from(OwnedFd::from(tar_child_out)))
+            .stdout(Stdio::piped())
             .stderr(Stdio::null());
         let mut tar_child = ChildGuard(tar_cmd.spawn().map_err(Error::UploadIo)?);
-        // Drop the Command right after spawn so the parent closes its copy of
-        // the child's stdout socket and EOF arrives as soon as tar exits.
-        drop(tar_cmd);
+        let mut tar_out = tar_child
+            .0
+            .stdout
+            .take()
+            .ok_or_else(|| Error::UploadIo(io::ErrorKind::BrokenPipe.into()))?;
+        set_nonblocking(&tar_out)?;
         let mut buffer = [0u8; CHUNK];
         let mut exit_status = None;
+        let mut peer_closed = false;
+        let mut drained_after_close = 0usize;
         loop {
             check(cancelled, *last)?;
             match tar_out.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(n) => {
                     *last = Instant::now();
-                    write_bytes(stream, &buffer[..n], cancelled, last, &mut on_bytes)?;
+                    if peer_closed {
+                        drained_after_close = drained_after_close.saturating_add(n);
+                        if drained_after_close >= MAX_TRAILING_DRAIN {
+                            // Remote closed stdin well before the archive ended;
+                            // stop packing and let the caller report remote exit.
+                            return Ok(());
+                        }
+                    } else if write_or_detect_closed(
+                        writer,
+                        &buffer[..n],
+                        cancelled,
+                        last,
+                        &mut on_bytes,
+                    )? {
+                        peer_closed = true;
+                    }
                 }
                 Err(e) if retry(&e) => {
                     if let Some(status) = tar_child.0.try_wait().map_err(Error::UploadIo)? {
@@ -540,13 +599,17 @@ complete=1
                                 Ok(0) => break,
                                 Ok(n) => {
                                     *last = Instant::now();
-                                    write_bytes(
-                                        stream,
-                                        &buffer[..n],
-                                        cancelled,
-                                        last,
-                                        &mut on_bytes,
-                                    )?;
+                                    if !peer_closed
+                                        && write_or_detect_closed(
+                                            writer,
+                                            &buffer[..n],
+                                            cancelled,
+                                            last,
+                                            &mut on_bytes,
+                                        )?
+                                    {
+                                        peer_closed = true;
+                                    }
                                 }
                                 Err(e) if retry(&e) => break,
                                 Err(e) => return Err(Error::UploadIo(e)),
@@ -576,7 +639,7 @@ complete=1
     }
 
     fn read_line(
-        stream: &mut UnixStream,
+        stream: &mut impl Read,
         child: &mut ChildGuard,
         cancelled: &AtomicBool,
         last: &mut Instant,
@@ -652,29 +715,29 @@ complete=1
                         mode,
                     } => {
                         let script = receive_file_command(destination, &name, len, mode);
-                        let (mut stream, mut child) = spawn(command(&script)?)?;
-                        if read_line(&mut stream, &mut child, cancelled, &mut last)?
+                        let (mut stdin, mut stdout, mut child) = spawn_piped(command(&script)?)?;
+                        if read_line(&mut stdout, &mut child, cancelled, &mut last)?
                             != "sheprd-deliver-ready:1"
                         {
                             return Err(Error::UploadResponse);
                         }
-                        let dest = read_line(&mut stream, &mut child, cancelled, &mut last)?;
-                        copy(&mut file, &mut stream, len, cancelled, &mut last, |n| {
+                        let dest = read_line(&mut stdout, &mut child, cancelled, &mut last)?;
+                        copy(&mut file, &mut stdin, len, cancelled, &mut last, |n| {
                             sent = sent.saturating_add(n);
                             progress(sent.min(total), total);
                         })?;
                         check(cancelled, last)?;
-                        stream.shutdown(Shutdown::Write).map_err(Error::UploadIo)?;
-                        if read_line(&mut stream, &mut child, cancelled, &mut last)?
+                        drop(stdin);
+                        if read_line(&mut stdout, &mut child, cancelled, &mut last)?
                             != "sheprd-deliver-complete:1"
                         {
                             return Err(Error::UploadResponse);
                         }
-                        let final_path = read_line(&mut stream, &mut child, cancelled, &mut last)?;
+                        let final_path = read_line(&mut stdout, &mut child, cancelled, &mut last)?;
                         if !valid_remote_result(&dest, &final_path) {
                             return Err(Error::UploadResponse);
                         }
-                        finish(&mut stream, &mut child, cancelled, last)?;
+                        finish(&mut stdout, &mut child, cancelled, last)?;
                         delivered.push(final_path);
                     }
                     Source::Directory {
@@ -684,33 +747,33 @@ complete=1
                         mode,
                     } => {
                         let script = receive_dir_command(destination, &name, mode);
-                        let (mut stream, mut child) = spawn(command(&script)?)?;
-                        if read_line(&mut stream, &mut child, cancelled, &mut last)?
+                        let (mut stdin, mut stdout, mut child) = spawn_piped(command(&script)?)?;
+                        if read_line(&mut stdout, &mut child, cancelled, &mut last)?
                             != "sheprd-deliver-ready:1"
                         {
                             return Err(Error::UploadResponse);
                         }
-                        let dest = read_line(&mut stream, &mut child, cancelled, &mut last)?;
+                        let dest = read_line(&mut stdout, &mut child, cancelled, &mut last)?;
                         let start_sent = sent;
                         let ceiling = start_sent.saturating_add(est_bytes).min(total);
                         let mut streamed = 0u64;
-                        stream_tar(&dir, &mut stream, cancelled, &mut last, |n| {
+                        stream_tar(&dir, &mut stdin, cancelled, &mut last, |n| {
                             streamed = streamed.saturating_add(n);
                             let shown = start_sent.saturating_add(streamed).min(ceiling);
                             progress(shown, total);
                         })?;
                         check(cancelled, last)?;
-                        stream.shutdown(Shutdown::Write).map_err(Error::UploadIo)?;
-                        if read_line(&mut stream, &mut child, cancelled, &mut last)?
+                        drop(stdin);
+                        if read_line(&mut stdout, &mut child, cancelled, &mut last)?
                             != "sheprd-deliver-complete:1"
                         {
                             return Err(Error::UploadResponse);
                         }
-                        let final_path = read_line(&mut stream, &mut child, cancelled, &mut last)?;
+                        let final_path = read_line(&mut stdout, &mut child, cancelled, &mut last)?;
                         if !valid_remote_result(&dest, &final_path) {
                             return Err(Error::UploadResponse);
                         }
-                        finish(&mut stream, &mut child, cancelled, last)?;
+                        finish(&mut stdout, &mut child, cancelled, last)?;
                         sent = start_sent.saturating_add(est_bytes).min(total);
                         progress(sent, total);
                         delivered.push(final_path);

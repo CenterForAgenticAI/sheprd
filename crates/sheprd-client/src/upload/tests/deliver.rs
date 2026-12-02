@@ -1,5 +1,5 @@
 use super::*;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::{fs::PermissionsExt, net::UnixStream};
 
 fn local_shell(home: &Path, script: &str) -> Command {
     let mut cmd = Command::new("/bin/sh");
@@ -617,4 +617,35 @@ fn partial_batch_failure_returns_already_delivered_prefix() {
     assert!(matches!(err.source, Error::UploadTimeout));
     assert_eq!(err.delivered.len(), 1);
     assert!(err.delivered[0].ends_with("/sheprd-inbox/first.txt"));
+}
+
+#[test]
+fn stream_tar_handles_peer_close_on_trailing_padding_and_keeps_tar_exit_status() {
+    struct BrokenPipeWriter;
+    impl Write for BrokenPipeWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let cancelled = AtomicBool::new(false);
+    let mut last = Instant::now();
+    let mut ok_cmd = Command::new("/bin/sh");
+    ok_cmd.args(["-c", "printf 'trailing-padding'"]);
+    stream_tar_command(ok_cmd, &mut BrokenPipeWriter, &cancelled, &mut last, |_| {}).unwrap();
+
+    let mut fail_cmd = Command::new("/bin/sh");
+    fail_cmd.args(["-c", "printf 'partial'; exit 7"]);
+    let err = stream_tar_command(
+        fail_cmd,
+        &mut BrokenPipeWriter,
+        &cancelled,
+        &mut last,
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::UploadExit { .. }), "got {err:?}");
 }

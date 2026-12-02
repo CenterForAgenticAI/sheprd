@@ -498,7 +498,7 @@ complete=1
     }
 
     pub(super) fn finish(
-        stream: &mut UnixStream,
+        stream: &mut impl Read,
         child: &mut ChildGuard,
         cancelled: &AtomicBool,
         last: Instant,
