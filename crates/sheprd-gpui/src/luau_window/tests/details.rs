@@ -14,7 +14,7 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
     }
 }
 
-fn shown(shared: Option<&str>) -> Vec<String> {
+fn shown() -> Vec<String> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
     let fixture = tempfile::tempdir().unwrap();
     let components = fixture.path().join("components");
@@ -36,16 +36,9 @@ fn shown(shared: Option<&str>) -> Vec<String> {
         ("id", "w9".into()),
         ("endpoint", "local".into()),
         ("label", "relay fix".into()),
-        (
-            "local_folder",
-            fixture.path().to_string_lossy().to_string().into(),
-        ),
         ("focused", true.into()),
         ("shared_with", "sheprd".into()),
     ];
-    if let Some(shared) = shared {
-        row.push(("shared_checkout", shared.into()));
-    }
     workspace.set_host(
         "sheprd",
         Data::map([
@@ -67,25 +60,11 @@ fn shown(shared: Option<&str>) -> Vec<String> {
 }
 
 #[test]
-fn a_shared_checkout_says_so_and_offers_a_worktree() {
-    for shared in ["checkout", "contended"] {
-        let shown = shown(Some(shared));
-        assert!(
-            shown.iter().any(|text| text == "Not a linked worktree"),
-            "{shown:?}"
-        );
-        assert!(
-            shown.iter().any(|text| text.contains("sheprd")),
-            "{shown:?}"
-        );
-        assert!(
-            shown.iter().any(|text| text == "New worktree…"),
-            "{shown:?}"
-        );
-    }
-    let plain = shown(None);
+fn a_focused_workspace_without_a_local_checkout_shows_the_empty_state() {
+    let plain = shown();
+    assert!(plain.iter().any(|text| text == "relay fix"), "{plain:?}");
     assert!(
-        !plain.iter().any(|text| text == "Not a linked worktree"),
+        plain.iter().any(|text| text == "No local checkout"),
         "{plain:?}"
     );
 }
