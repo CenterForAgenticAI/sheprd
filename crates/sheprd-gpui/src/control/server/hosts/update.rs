@@ -7,7 +7,7 @@ use crate::{
     SheprdWindow,
     automations::Machine,
     control::protocol::{Caller, ErrorCode, Response, hosts::Reply},
-    remote_update::Pill,
+    remote_update::{Pill, Scope},
 };
 use gpui::{Context, Window};
 
@@ -72,6 +72,30 @@ pub(super) fn ask(
             latest: Some(latest.unwrap_or_else(|| "newer".into())),
             note: None,
         },
+    }
+}
+
+pub(super) fn ask_all(
+    view: &mut SheprdWindow,
+    window: &mut Window,
+    cx: &mut Context<SheprdWindow>,
+) -> Response {
+    let batch = view.plan_batch_remote_update(Scope::Everywhere, None, cx);
+    let (targets, skipped) = batch.to_protocol();
+    if targets.is_empty() {
+        return Response::Host {
+            reply: Reply::UpdateAll { targets, skipped },
+        };
+    }
+    if !view.open_remote_update_batch(batch, window, cx) {
+        return Response::error(
+            ErrorCode::WindowBusy,
+            "A dialog is open in the window; close it first",
+        );
+    }
+    super::super::work::bring_forward(window, cx);
+    Response::Host {
+        reply: Reply::UpdateAll { targets, skipped },
     }
 }
 

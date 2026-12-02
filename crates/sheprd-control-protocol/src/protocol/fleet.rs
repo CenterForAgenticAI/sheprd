@@ -38,13 +38,19 @@ pub enum FleetOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         machine: Option<String>,
     },
+    /// Opens the confirmation that updates Sheprd across the fleet (every
+    /// reachable fleet computer and Sheprd host, plus this computer); the
+    /// user confirms there.
+    Update,
 }
 
 impl FleetOp {
     pub fn wait_seconds(&self) -> u64 {
         match self {
-            // A removal reads the daemon's view before naming its target.
-            Self::Status | Self::Remove { .. } | Self::RemoveHost { .. } => DAEMON_WAIT_SECONDS,
+            // A removal or fleet update reads the daemon's view first.
+            Self::Status | Self::Remove { .. } | Self::RemoveHost { .. } | Self::Update => {
+                DAEMON_WAIT_SECONDS
+            }
             Self::Open | Self::Scrub { .. } | Self::Invite { .. } | Self::Join { .. } => 0,
         }
     }
@@ -60,6 +66,13 @@ pub enum Reply {
         /// Why the daemon did not answer.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+    },
+    /// `fleet update`: the fleet machines the open confirmation will update,
+    /// and any skipped (offline, disabled, updating, etc.) with why.
+    Update {
+        targets: Vec<super::hosts::UpdateTarget>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skipped: Vec<super::hosts::UpdateSkipped>,
     },
 }
 
