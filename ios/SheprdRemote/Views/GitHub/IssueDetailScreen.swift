@@ -196,7 +196,7 @@ struct IssueDetailScreen: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("Create Worktree from #\(summary.number)")
+                        Text("Create Worktree from #\(String(summary.number))")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(.primary)
                         if activeCount > 0 {
                             Text(verbatim: "\(activeCount) active")
@@ -248,6 +248,13 @@ struct IssueDetailScreen: View {
     private func load() async {
         let signOuts = GitHubDirect.shared.signOuts
         let refreshToken = reactions.beginRefresh()
+        #if DEBUG
+        if let sample = GitHubSample.issueReading(for: target) {
+            applyRefresh(sample, token: refreshToken, signOuts: signOuts)
+            tried = true
+            return
+        }
+        #endif
         let read = await GitHubReads.reader.issueDetail(target, source: model.fleet.gitHubLenders)
         guard !Task.isCancelled, signOuts == GitHubDirect.shared.signOuts else { return }
         if let read {

@@ -9,6 +9,7 @@ struct IssuesList: View {
     @Environment(AppModel.self) private var model
     var section: Binding<GitHubTabSection>?
     @State private var opened: WorkspaceKey?
+    @State private var openedIssue: IssueRoute?
     @State private var creatingWorktreeFor: GitHubSearchIssue?
     @State private var query = ""
     @AppStorage(IssueSort.key) private var sort = IssueSort.updated
@@ -63,6 +64,21 @@ struct IssuesList: View {
             IssueDetailScreen(route: route, listed: direct.listedIssue(route))
                 .makesRoomForConnectionToast()
         }
+        .navigationDestination(item: $openedIssue) { route in
+            IssueDetailScreen(route: route, listed: direct.listedIssue(route))
+                .makesRoomForConnectionToast()
+        }
+        #if DEBUG
+        .task {
+            let demo = UserDefaults.standard.string(forKey: "githubDemoIssue")
+            guard let demo, let first = GitHubSample.issueLists.items.first else { return }
+            if demo == "detail" {
+                openedIssue = IssueRoute(first)
+            } else if demo == "worktree" {
+                creatingWorktreeFor = first
+            }
+        }
+        #endif
         .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .sheet(item: $creatingWorktreeFor) { issue in
             IssueWorktreeSheet(

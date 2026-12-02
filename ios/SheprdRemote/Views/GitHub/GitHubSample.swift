@@ -97,6 +97,68 @@ enum GitHubSample {
         )
     }
 
+    static func issueReading(for target: IssueTarget) -> IssueReading? {
+        guard enabled else { return nil }
+        let matched = issueLists.items.first {
+            $0.number == target.number
+                && $0.owner.caseInsensitiveCompare(target.owner) == .orderedSame
+                && $0.repo.caseInsensitiveCompare(target.repo) == .orderedSame
+        }
+        let title = matched?.title ?? "Add GitHub issues tab and worktree creation on iOS"
+        let labels = matched?.labels ?? [
+            GitHubIssueLabel(name: "ios", color: "0a84ff"),
+            GitHubIssueLabel(name: "enhancement", color: "a371f7"),
+        ]
+        let assignees = matched?.assignees ?? ["octocat"]
+        let detail = IssueDetail(
+            id: "I_sample_\(target.number)",
+            number: target.number,
+            title: title,
+            url: "https://github.com/\(target.owner)/\(target.repo)/issues/\(target.number)",
+            repository: "\(target.owner)/\(target.repo)",
+            state: matched?.state ?? .open,
+            stateReason: matched?.stateReason ?? .none,
+            author: matched?.author ?? "octocat",
+            body: """
+            Rename the iOS **PRs** tab to **GitHub** with a `PRs | Issues` segmented control in the navigation bar.
+
+            - List issues most recent first across checked-out repositories and the signed-in account.
+            - Add filters for **Assigned to Me** and **Created by Me**.
+            - Support creating a new worktree directly from an issue in both SwiftUI and Luau.
+            """,
+            viewerCanReact: true,
+            reactions: [
+                .init(content: .thumbsUp, count: 2, viewerHasReacted: true),
+                .init(content: .rocket, count: 1, viewerHasReacted: false),
+            ],
+            createdAt: .now.addingTimeInterval(-7200),
+            labels: labels,
+            assignees: assignees,
+            timeline: [
+                .init(
+                    id: "sample-c1",
+                    actor: "hubot",
+                    date: .now.addingTimeInterval(-2500),
+                    kind: .comment(body: "We already compute `issueBranch` in `RepositoryItem` and match repository checkouts per computer.")
+                ),
+                .init(
+                    id: "sample-l1",
+                    actor: "octocat",
+                    date: .now.addingTimeInterval(-2200),
+                    kind: .labeled(label: GitHubIssueLabel(name: "ios", color: "0a84ff"))
+                ),
+                .init(
+                    id: "sample-x1",
+                    actor: "monalisa",
+                    date: .now.addingTimeInterval(-900),
+                    kind: .crossReferenced(number: 1848, title: "feat(ios): add GitHub issues tab and worktree creation", isPullRequest: true)
+                ),
+            ],
+            earlierItems: 0
+        )
+        return IssueReading(detail: detail, viewerLogin: "octocat")
+    }
+
     /// Workspaces carrying some of the sample branches.
     static var computers: [ComputerWorkspaces] {
         guard enabled else { return [] }

@@ -69,7 +69,7 @@ struct IssueWorktreeSheet: View {
                     }
                 }
                 .listSectionSpacing(12)
-                .navigationTitle("Worktrees for #\(worktrees.target.number)")
+                .navigationTitle(Text(verbatim: "Worktrees for #\(worktrees.target.number)"))
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -92,9 +92,10 @@ struct IssueWorktreeSheet: View {
 
     private func summary(_ places: [ComputerCheckouts]) -> String {
         let count = places.reduce(0) { $0 + $1.workspaces.count }
+        let number = String(worktrees.target.number)
         return count == 1
-            ? String(localized: "1 workspace is working on #\(worktrees.target.number).")
-            : String(localized: "\(count) workspaces are working on #\(worktrees.target.number).")
+            ? String(localized: "1 workspace is working on #\(number).")
+            : String(localized: "\(count) workspaces are working on #\(number).")
     }
 }
 
@@ -224,7 +225,7 @@ struct IssueWorktreeForm: View {
                         }
                     }
                     Section("First prompt") {
-                        Toggle("Include issue #\(worktrees.target.number)", isOn: $includeIssue)
+                        Toggle("Include issue #\(String(worktrees.target.number))", isOn: $includeIssue)
                             .onChange(of: includeIssue) { _, include in
                                 if include {
                                     if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
