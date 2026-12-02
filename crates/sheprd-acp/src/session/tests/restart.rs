@@ -170,3 +170,63 @@ fn an_agent_that_exits_before_its_session_opens_continues_the_one_asked_for() {
     assert!(requests(&claude).is_empty());
     assert!(matches!(harness.transcript().status, Status::Failed { .. }));
 }
+
+#[test]
+fn history_replayed_before_an_exit_is_replayed_once() {
+    let mut harness = harness_with(Config {
+        choices: Some(vec![Agent::Claude, Agent::Codex]),
+        load: Some("old".to_owned()),
+        ..config()
+    });
+    harness.session.start();
+    let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(
+        id,
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+    );
+    harness.last_request("session/load");
+    let user = json!({"sessionUpdate": "user_message_chunk",
+        "content": {"type": "text", "text": "earlier question"}});
+    harness.input(Input::Agent(
+        HarnessId(0),
+        Inbound::Notification {
+            method: "session/update".to_owned(),
+            params: json!({"sessionId": "old", "update": user}),
+        },
+    ));
+    let replayed = |harness: &Harness| {
+        harness
+            .transcript()
+            .entries
+            .iter()
+            .filter(|entry| {
+                matches!(&entry.kind, EntryKind::User { text, .. } if text == "earlier question")
+            })
+            .count()
+    };
+    assert_eq!(replayed(&harness), 1);
+    exit(&mut harness, 143);
+
+    send(&mut harness, "keep going");
+    // What it replayed goes, to come again with the load; the chat's own
+    // notices stay.
+    assert_eq!(replayed(&harness), 0);
+    assert!(
+        harness
+            .notices()
+            .iter()
+            .any(|(_, text)| text.starts_with("Claude exited with status 143."))
+    );
+    let (_claude, open) = start(&mut harness, 1, json!({"loadSession": true}));
+    assert_eq!(open["method"], "session/load");
+    assert_eq!(open["params"]["sessionId"], "old");
+    harness.input(Input::Agent(
+        HarnessId(1),
+        Inbound::Notification {
+            method: "session/update".to_owned(),
+            params: json!({"sessionId": "old", "update": user}),
+        },
+    ));
+    respond_as(&mut harness, 1, open["id"].as_i64().unwrap(), json!({}));
+    assert_eq!(replayed(&harness), 1);
+}

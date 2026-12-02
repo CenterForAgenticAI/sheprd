@@ -231,6 +231,7 @@ impl<R: FnMut(Update)> Session<R> {
             Some(id) if can_load => {
                 let id = wire::SessionId::new(id);
                 self.acp_session = Some(id.clone());
+                self.loading = Some(super::harness::Replay::after(&self.transcript));
                 self.request(
                     "session/load",
                     &wire::LoadSessionRequest::new(id, cwd).mcp_servers(self.mcp_servers()),
@@ -269,6 +270,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn session_opened(&mut self, loaded: bool, result: Result<Value, wire::Error>) {
+        self.loading = None;
         let mut value = match result {
             Ok(value) => value,
             // An agent switched back to that cannot continue its earlier

@@ -256,6 +256,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     keep_failure: Option<String>,
     /// An agent to start once the input that chose it is handled.
     launch: Option<Agent>,
+    /// Where the history a `session/load` replays begins, until it answers.
+    loading: Option<harness::Replay>,
     /// Whether the `model` config option came from legacy `models` and uses
     /// `session/set_model` rather than `session/set_config_option`.
     legacy_model_option: bool,
@@ -390,6 +392,7 @@ impl<R: FnMut(Update)> Session<R> {
             keep,
             keep_failure: None,
             launch: None,
+            loading: None,
             legacy_model_option: false,
             log: VecDeque::new(),
             log_bytes: 0,

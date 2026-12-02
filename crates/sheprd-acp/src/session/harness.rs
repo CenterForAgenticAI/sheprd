@@ -11,10 +11,31 @@
 //! the chat, continuing its own session.
 
 use sheprd_chat_protocol::{
-    Agent, Change, Cursor, Harnesses, Rejection, ServerMessage, Status, Transcript,
+    Agent, Change, Cursor, Entry, EntryId, EntryKind, Harnesses, Rejection, ServerMessage, Status,
+    Transcript,
 };
 
 use super::{HarnessId, Session, Update};
+
+/// The history a `session/load` replays: entries after `after`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Replay {
+    after: Option<EntryId>,
+}
+
+impl Replay {
+    pub(super) fn after(transcript: &Transcript) -> Self {
+        Self {
+            after: transcript.last_entry_id(),
+        }
+    }
+
+    /// Whether `entry` came from the replay: its notices are the chat's own.
+    fn holds(self, entry: &Entry) -> bool {
+        self.after.is_none_or(|after| entry.id > after)
+            && !matches!(entry.kind, EntryKind::Notice { .. })
+    }
+}
 use crate::rpc;
 
 impl<R: FnMut(Update)> Session<R> {
@@ -85,6 +106,7 @@ impl<R: FnMut(Update)> Session<R> {
         // An agent that exited before the conversation reached it is
         // started again as it was: with the session it was asked to
         // continue, if any, and as strictly.
+        let replay = self.loading.take();
         if !restart || self.thread.started() {
             self.keep_switched(agent);
             let resume = self
@@ -94,6 +116,9 @@ impl<R: FnMut(Update)> Session<R> {
             // A switch never fails for want of the earlier session: the
             // agent then starts a new one and gets the whole conversation.
             self.config.require_load = false;
+        } else if let Some(replay) = replay {
+            // The session it was loading replays again from the start.
+            self.transcript.entries.retain(|entry| !replay.holds(entry));
         }
         // Nothing the old agent opened or asked carries over; its answers
         // still on their way are told apart by the new id.
