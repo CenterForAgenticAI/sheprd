@@ -230,6 +230,7 @@ pub struct Updater {
     relaunched: bool,
     committed: bool,
     next_check: Instant,
+    auto_update: bool,
     channel: UpdateChannel,
     /// The channel of the last queued check, which produced any current offer.
     checked: UpdateChannel,
@@ -249,6 +250,7 @@ impl Default for Updater {
             relaunched: false,
             committed: false,
             next_check: Instant::now() + CHECK_INTERVAL,
+            auto_update: false,
             channel: UpdateChannel::default(),
             checked: UpdateChannel::default(),
             latest_version: None,
@@ -321,6 +323,14 @@ impl Updater {
         if self.commands.is_some() {
             self.next_check = Instant::now();
         }
+    }
+
+    /// Follows `[updates] auto_update`. While on, a waiting release moves
+    /// through download, install or upgrade, and restart on its own, keeping
+    /// the same manifest and signature checks. Turning it off leaves any step
+    /// already running alone and stops before the next one.
+    pub fn set_auto_update(&mut self, auto_update: bool) {
+        self.auto_update = auto_update;
     }
 
     pub fn state(&self) -> &State {
@@ -452,6 +462,25 @@ impl Updater {
         }
     }
 
+    /// Steps a waiting release forward when `auto_update` is on and the offer
+    /// still matches the configured channel. Never retries a failed or
+    /// cancelled update until the next scheduled check.
+    fn advance_auto(&mut self) -> bool {
+        if !self.auto_update || self.commands.is_none() || self.restart.is_some() || self.relaunched
+        {
+            return false;
+        }
+        let before = self.state.clone();
+        match &self.state {
+            State::Available { .. } if self.checked == self.channel => self.download(),
+            State::Ready { .. } if self.checked == self.channel => self.install(),
+            State::Homebrew { .. } if self.checked == self.channel => self.upgrade(),
+            State::Restart { .. } => self.restart(),
+            _ => {}
+        }
+        before != self.state
+    }
+
     pub fn poll(&mut self) -> bool {
         // Scheduling shares the UI-side generation/cancellation path with manual checks.
         let scheduled = if self.commands.is_some() && Instant::now() >= self.next_check {
@@ -461,31 +490,29 @@ impl Updater {
         } else {
             false
         };
-        let Ok(mut mailbox) = self.mailbox.try_lock() else {
-            return scheduled;
-        };
-        let Some(message) = mailbox.take() else {
-            return scheduled;
-        };
-        if message.generation != self.generation {
-            return scheduled;
-        }
-        let changed =
-            self.state != message.state || message.restart.is_some() || message.relaunched;
-        self.state = message.state;
-        match &self.state {
-            State::Available { version, .. }
-            | State::Ready { version }
-            | State::Homebrew { version, .. }
-            | State::Restart { version } => {
-                self.latest_version = Some(version.clone());
+        let mut changed = false;
+        if let Ok(mut mailbox) = self.mailbox.try_lock()
+            && let Some(message) = mailbox.take()
+            && message.generation == self.generation
+        {
+            changed =
+                self.state != message.state || message.restart.is_some() || message.relaunched;
+            self.state = message.state;
+            match &self.state {
+                State::Available { version, .. }
+                | State::Ready { version }
+                | State::Homebrew { version, .. }
+                | State::Restart { version } => {
+                    self.latest_version = Some(version.clone());
+                }
+                State::Current => self.latest_version = Some(APP_VERSION.into()),
+                _ => (),
             }
-            State::Current => self.latest_version = Some(APP_VERSION.into()),
-            _ => (),
+            self.restart = message.restart;
+            self.relaunched |= message.relaunched;
         }
-        self.restart = message.restart;
-        self.relaunched |= message.relaunched;
-        changed || scheduled
+        let advanced = self.advance_auto();
+        changed || scheduled || advanced
     }
 
     /// A failed commit is also App Updates' state, so the panel shows it.
