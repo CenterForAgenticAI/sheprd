@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iOS GitHub Tab & Issues — Mockups</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="hk">
+<main class="hk-page wide">
+  <div class="topbar">
+    <h1>iOS GitHub Tab &amp; Issues — Mockups</h1>
+    <div class="topbar-controls">
+      <button class="hk-button" id="themeBtn" type="button">Light / Dark</button>
+      <button class="hk-button" id="resetBtn" type="button">Reset interactive state</button>
+    </div>
+  </div>
+  <p class="lede">
+    Design exploration for renaming the iOS <b>PRs</b> tab to <b>GitHub</b>, adding <b>GitHub Issues</b> alongside Pull Requests, and creating a worktree directly from an issue.
+    Controls inside the phones are live: tap segmented controls, scope pills, computers, agents, and toggles to try each layout. Pick one option per section (or annotate any element in Sheprd), then press <b>Send picks</b>.
+  </p>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 1: TAB BAR & TOP SWITCHER                                  -->
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section class="section-block">
+    <div class="section-head">
+      <h2>1. GitHub tab &amp; PRs / Issues switcher</h2>
+      <span class="section-tag">Interactive — tap segments inside each phone</span>
+    </div>
+    <p class="hint">
+      The bottom tab renames <code>PRs</code> to <code>GitHub</code> (with the GitHub mark, or SF Symbol <code>chevron.left.forwardslash.chevron.right</code>).
+      Compare where the <b>PRs / Issues</b> segmented control lives relative to Sort, Filter, and the always-visible search field.
+    </p>
+    <div class="row" data-group="switcher">
+
+      <!-- 1A -->
+      <figure class="card" data-variant="A">
+        <figcaption>
+          <div class="cap-top">
+            <b>A · Segmented bar in nav bar</b>
+            <span class="rec-badge">Recommended</span>
+          </div>
+          <p>Native segmented picker centered in the navigation bar, flanked symmetrically by Sort (left) and Filter (right). Zero extra vertical chrome.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen" data-interactive="switcher-A">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="nav-bar">
+              <div class="nav-group">
+                <button class="glass-btn icon-only" type="button" title="Sort"><svg data-ic="sort"></svg></button>
+              </div>
+              <div class="seg compact" data-seg="s1a">
+                <button type="button" data-tab="prs">PRs</button>
+                <button type="button" class="on" data-tab="issues">Issues</button>
+              </div>
+              <div class="nav-group">
+                <button class="glass-btn icon-only" type="button" title="Filter"><svg data-ic="filter"></svg></button>
+              </div>
+            </div>
+            <div class="search-wrap">
+              <div class="search-box"><svg data-ic="search"></svg><span data-search-prompt="s1a">Title, repository, author, label</span></div>
+            </div>
+            <div class="list-scroll" data-list="s1a"></div>
+            <div class="tabbar-wrap">
+              <nav class="tabbar">
+                <div class="tab-item"><svg data-ic="home"></svg><span>Home</span><span class="tab-badge">2</span></div>
+                <div class="tab-item"><svg data-ic="workspaces"></svg><span>Workspaces</span></div>
+                <div class="tab-item on"><svg data-ic="github"></svg><span>GitHub</span></div>
+                <div class="tab-item"><svg data-ic="settings"></svg><span>Settings</span></div>
+              </nav>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+      <!-- 1B -->
+      <figure class="card" data-variant="B">
+        <figcaption>
+          <div class="cap-top"><b>B · Full-width bar with counts</b></div>
+          <p>Keeps Sort &amp; Filter together at top-left (matching Home), with a full-width segmented control below search showing live PR &amp; Issue counts.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen" data-interactive="switcher-B">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="nav-bar">
+              <div class="nav-group">
+                <button class="glass-btn icon-only" type="button" title="Sort"><svg data-ic="sort"></svg></button>
+                <button class="glass-btn icon-only" type="button" title="Filter"><svg data-ic="filter"></svg></button>
+              </div>
+              <div class="nav-title">GitHub</div>
+              <div class="nav-group" style="width:66px"></div>
+            </div>
+            <div class="search-wrap">
+              <div class="search-box"><svg data-ic="search"></svg><span data-search-prompt="s1b">Title, repository, author, label</span></div>
+            </div>
+            <div class="seg full" data-seg="s1b">
+              <button type="button" data-tab="prs">Pull Requests <span class="seg-cnt">7</span></button>
+              <button type="button" class="on" data-tab="issues">Issues <span class="seg-cnt">8</span></button>
+            </div>
+            <div class="list-scroll" data-list="s1b"></div>
+            <div class="tabbar-wrap">
+              <nav class="tabbar">
+                <div class="tab-item"><svg data-ic="home"></svg><span>Home</span><span class="tab-badge">2</span></div>
+                <div class="tab-item"><svg data-ic="workspaces"></svg><span>Workspaces</span></div>
+                <div class="tab-item on"><svg data-ic="github"></svg><span>GitHub</span></div>
+                <div class="tab-item"><svg data-ic="settings"></svg><span>Settings</span></div>
+              </nav>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+      <!-- 1C -->
+      <figure class="card" data-variant="C">
+        <figcaption>
+          <div class="cap-top"><b>C · Nav segment + issue scope pills</b></div>
+          <p>Centered <b>PRs | Issues</b> segment plus one-tap scope pills on Issues (Assigned, Created, Repo issues) so you can grab unassigned repo issues fast.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen" data-interactive="switcher-C">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="nav-bar">
+              <div class="nav-group">
+                <button class="glass-btn icon-only" type="button" title="Sort"><svg data-ic="sort"></svg></button>
+              </div>
+              <div class="seg compact" data-seg="s1c">
+                <button type="button" data-tab="prs">PRs</button>
+                <button type="button" class="on" data-tab="issues">Issues</button>
+              </div>
+              <div class="nav-group">
+                <button class="glass-btn icon-only" type="button" title="Filter"><svg data-ic="filter"></svg></button>
+              </div>
+            </div>
+            <div class="search-wrap">
+              <div class="search-box"><svg data-ic="search"></svg><span data-search-prompt="s1c">Title, repository, author, label</span></div>
+            </div>
+            <div class="scope-strip" data-scope="s1c">
+              <button class="scope-pill on" type="button" data-scope-val="all">All mine</button>
+              <button class="scope-pill" type="button" data-scope-val="assigned">Assigned</button>
+              <button class="scope-pill" type="button" data-scope-val="created">Created</button>
+              <button class="scope-pill" type="button" data-scope-val="repos">My repos</button>
+            </div>
+            <div class="list-scroll" data-list="s1c"></div>
+            <div class="tabbar-wrap">
+              <nav class="tabbar">
+                <div class="tab-item"><svg data-ic="home"></svg><span>Home</span><span class="tab-badge">2</span></div>
+                <div class="tab-item"><svg data-ic="workspaces"></svg><span>Workspaces</span></div>
+                <div class="tab-item on"><svg data-ic="github"></svg><span>GitHub</span></div>
+                <div class="tab-item"><svg data-ic="settings"></svg><span>Settings</span></div>
+              </nav>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+    </div>
+  </section>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 2: ISSUE LIST GROUPING & ROW ANATOMY                       -->
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section class="section-block">
+    <div class="section-head">
+      <h2>2. Issue list grouping &amp; quick worktree entry</h2>
+      <span class="section-tag">How issues are organized &amp; acted on</span>
+    </div>
+    <p class="hint">
+      Issues differ from PRs: you often want to pick up an unassigned issue in a checked-out repo, and jump straight into a new worktree.
+      Compare grouping and how worktree creation is exposed directly from the list.
+    </p>
+    <div class="row" data-group="list">
+
+      <!-- 2A -->
+      <figure class="card" data-variant="A">
+        <figcaption>
+          <div class="cap-top">
+            <b>A · Mirrors PRs + swipe to worktree</b>
+            <span class="rec-badge">Recommended</span>
+          </div>
+          <p><b>Assigned to me</b> then <b>Created by me</b> (filterable to any repo). Shows labels, comments, existing worktree match, and swipe/context-menu <b>Worktree</b> action.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="nav-bar">
+              <div class="nav-group"><button class="glass-btn icon-only" type="button"><svg data-ic="sort"></svg></button></div>
+              <div class="seg compact"><button type="button">PRs</button><button type="button" class="on">Issues</button></div>
+              <div class="nav-group"><button class="glass-btn icon-only" type="button"><svg data-ic="filter"></svg></button></div>
+            </div>
+            <div class="list-scroll">
+              <div class="ios-sec-head"><span>Assigned to me</span><span class="sec-sub">3</span></div>
+              <div class="ios-group">
+                <div class="swipe-row">
+                  <div class="ios-row" style="padding-right:8px">
+                    <div class="row-main">
+                      <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/sheprd #1408</span><span class="row-age">25m</span></div>
+                      <div class="row-title">Add GitHub issues tab and worktree creation on iOS</div>
+                      <div class="row-meta">
+                        <span class="gh-label blue">ios</span><span class="gh-label purple">enhancement</span>
+                        <span class="checks"><svg data-ic="comment"></svg> 4</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="swipe-action"><svg data-ic="branch"></svg><span>Worktree</span></div>
+                </div>
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/sheprd #1395</span><span class="row-age">3h</span></div>
+                    <div class="row-title">Relay reconnect drops queued terminal resize on wake</div>
+                    <div class="row-meta">
+                      <span class="gh-label red">bug</span><span class="gh-label orange">relay</span>
+                      <span class="checks"><svg data-ic="comment"></svg> 7</span>
+                    </div>
+                    <div class="row-where"><svg data-ic="laptop"></svg><span>Worktree on MacBook Pro · <code>1395-relay-reconnect</code></span></div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/herdr-site #221</span><span class="row-age">1d</span></div>
+                    <div class="row-title">Document private relay token rotation</div>
+                    <div class="row-meta">
+                      <span class="gh-label green">docs</span>
+                      <span class="checks"><svg data-ic="comment"></svg> 1</span>
+                    </div>
+                    <div class="row-where dim"><svg data-ic="cloud"></svg><span>No checkout on any computer</span></div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+              </div>
+
+              <div class="ios-sec-head"><span>Created by me</span><span class="sec-sub">2</span></div>
+              <div class="ios-group">
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/sheprd #1389</span><span class="row-age">2d</span></div>
+                    <div class="row-title">Surface VM reservation owner in machine list</div>
+                    <div class="row-meta">
+                      <span class="gh-label purple">enhancement</span>
+                      <span class="checks"><svg data-ic="comment"></svg> 3</span>
+                    </div>
+                    <div class="row-where"><svg data-ic="laptop"></svg><span>Repo on MacBook Pro, studio</span></div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/sheprd-apns #61</span><span class="row-age">4d</span></div>
+                    <div class="row-title">Alert when APNs signing key is within 30 days</div>
+                    <div class="row-meta"><span class="gh-label orange">ops</span></div>
+                    <div class="row-where dim"><svg data-ic="cloud"></svg><span>No checkout on any computer</span></div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+              </div>
+            </div>
+            <div class="tabbar-wrap">
+              <nav class="tabbar">
+                <div class="tab-item"><svg data-ic="home"></svg><span>Home</span><span class="tab-badge">2</span></div>
+                <div class="tab-item"><svg data-ic="workspaces"></svg><span>Workspaces</span></div>
+                <div class="tab-item on"><svg data-ic="github"></svg><span>GitHub</span></div>
+                <div class="tab-item"><svg data-ic="settings"></svg><span>Settings</span></div>
+              </nav>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+      <!-- 2B -->
+      <figure class="card" data-variant="B">
+        <figcaption>
+          <div class="cap-top"><b>B · Grouped by repository</b></div>
+          <p>Sections per repo (repos checked out on your Macs first), showing both assigned and unassigned issues so you can pick up anything in your active projects.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="nav-bar">
+              <div class="nav-group"><button class="glass-btn icon-only" type="button"><svg data-ic="sort"></svg></button></div>
+              <div class="seg compact"><button type="button">PRs</button><button type="button" class="on">Issues</button></div>
+              <div class="nav-group"><button class="glass-btn icon-only" type="button"><svg data-ic="filter"></svg></button></div>
+            </div>
+            <div class="list-scroll">
+              <div class="ios-sec-head">
+                <span class="mono" style="text-transform:none">sheprd-labs/sheprd</span>
+                <span class="sec-sub"><svg data-ic="laptop" style="width:11px;height:11px"></svg> MacBook Pro, studio</span>
+              </div>
+              <div class="ios-group">
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="mono">#1408</span><span class="gh-label blue">ios</span><span class="row-age">25m</span></div>
+                    <div class="row-title">Add GitHub issues tab and worktree creation on iOS</div>
+                    <div class="row-meta">
+                      <span class="avatar brown">P</span><span>Assigned to you</span>
+                      <span class="checks"><svg data-ic="comment"></svg> 4</span>
+                    </div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="mono">#1402</span><span class="gh-label red">bug</span><span class="row-age">1h</span></div>
+                    <div class="row-title">Search field loses focus when computer reconnects</div>
+                    <div class="row-meta">
+                      <span class="avatar indigo">H</span><span>hubot · Unassigned</span>
+                      <span class="checks"><svg data-ic="comment"></svg> 2</span>
+                    </div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="mono">#1395</span><span class="gh-label red">bug</span><span class="row-age">3h</span></div>
+                    <div class="row-title">Relay reconnect drops queued terminal resize on wake</div>
+                    <div class="row-meta">
+                      <span class="avatar brown">P</span><span>Worktree active</span>
+                      <span class="checks"><svg data-ic="comment"></svg> 7</span>
+                    </div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+              </div>
+
+              <div class="ios-sec-head">
+                <span class="mono" style="text-transform:none">sheprd-labs/herdr-site</span>
+                <span class="sec-sub"><svg data-ic="cloud" style="width:11px;height:11px"></svg> Remote only</span>
+              </div>
+              <div class="ios-group">
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="mono">#221</span><span class="gh-label green">docs</span><span class="row-age">1d</span></div>
+                    <div class="row-title">Document private relay token rotation</div>
+                    <div class="row-meta">
+                      <span class="avatar brown">P</span><span>Assigned to you</span>
+                      <span class="checks"><svg data-ic="comment"></svg> 1</span>
+                    </div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+              </div>
+            </div>
+            <div class="tabbar-wrap">
+              <nav class="tabbar">
+                <div class="tab-item"><svg data-ic="home"></svg><span>Home</span><span class="tab-badge">2</span></div>
+                <div class="tab-item"><svg data-ic="workspaces"></svg><span>Workspaces</span></div>
+                <div class="tab-item on"><svg data-ic="github"></svg><span>GitHub</span></div>
+                <div class="tab-item"><svg data-ic="settings"></svg><span>Settings</span></div>
+              </nav>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+      <!-- 2C -->
+      <figure class="card" data-variant="C">
+        <figcaption>
+          <div class="cap-top"><b>C · Inline worktree button per row</b></div>
+          <p>One-tap branch button right on every eligible row (blue to create a new worktree, green to jump to an active one) while tapping the row opens issue details.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="nav-bar">
+              <div class="nav-group"><button class="glass-btn icon-only" type="button"><svg data-ic="sort"></svg></button></div>
+              <div class="seg compact"><button type="button">PRs</button><button type="button" class="on">Issues</button></div>
+              <div class="nav-group"><button class="glass-btn icon-only" type="button"><svg data-ic="filter"></svg></button></div>
+            </div>
+            <div class="list-scroll">
+              <div class="ios-sec-head"><span>Assigned to me</span><span class="sec-sub">3</span></div>
+              <div class="ios-group">
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/sheprd #1408</span><span class="row-age">25m</span></div>
+                    <div class="row-title">Add GitHub issues tab and worktree creation on iOS</div>
+                    <div class="row-meta"><span class="gh-label blue">ios</span><span class="gh-label purple">enhancement</span></div>
+                  </div>
+                  <button class="wt-quick" type="button" title="New worktree"><svg data-ic="branch"></svg></button>
+                </div>
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/sheprd #1395</span><span class="row-age">3h</span></div>
+                    <div class="row-title">Relay reconnect drops queued terminal resize on wake</div>
+                    <div class="row-meta"><span class="gh-label red">bug</span><span>MacBook Pro</span></div>
+                  </div>
+                  <button class="wt-quick has-wt" type="button" title="Open worktree"><svg data-ic="laptop"></svg></button>
+                </div>
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/herdr-site #221</span><span class="row-age">1d</span></div>
+                    <div class="row-title">Document private relay token rotation</div>
+                    <div class="row-meta"><span class="gh-label green">docs</span><span style="color:var(--ios-tertiary)">No local repo</span></div>
+                  </div>
+                  <span class="chev">›</span>
+                </div>
+              </div>
+
+              <div class="ios-sec-head"><span>Created by me</span><span class="sec-sub">2</span></div>
+              <div class="ios-group">
+                <div class="ios-row">
+                  <div class="row-main">
+                    <div class="row-top"><svg class="st-open" data-ic="issue"></svg><span class="row-repo">sheprd-labs/sheprd #1389</span><span class="row-age">2d</span></div>
+                    <div class="row-title">Surface VM reservation owner in machine list</div>
+                    <div class="row-meta"><span class="gh-label purple">enhancement</span></div>
+                  </div>
+                  <button class="wt-quick" type="button" title="New worktree"><svg data-ic="branch"></svg></button>
+                </div>
+              </div>
+            </div>
+            <div class="tabbar-wrap">
+              <nav class="tabbar">
+                <div class="tab-item"><svg data-ic="home"></svg><span>Home</span><span class="tab-badge">2</span></div>
+                <div class="tab-item"><svg data-ic="workspaces"></svg><span>Workspaces</span></div>
+                <div class="tab-item on"><svg data-ic="github"></svg><span>GitHub</span></div>
+                <div class="tab-item"><svg data-ic="settings"></svg><span>Settings</span></div>
+              </nav>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+    </div>
+  </section>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 3: ISSUE DETAIL SCREEN                                     -->
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section class="section-block">
+    <div class="section-head">
+      <h2>3. Issue detail screen &amp; "Start worktree" affordance</h2>
+      <span class="section-tag">Mirrors PullRequestDetailScreen</span>
+    </div>
+    <p class="hint">
+      Tapping an issue opens its conversation, labels, assignees, reactions, and linked PRs (same architecture as <code>PullRequestDetailScreen</code>).
+      Compare where the primary <b>Create Worktree</b> action sits.
+    </p>
+    <div class="row" data-group="detail">
+
+      <!-- 3A -->
+      <figure class="card" data-variant="A">
+        <figcaption>
+          <div class="cap-top">
+            <b>A · Action card + toolbar workspaces button</b>
+            <span class="rec-badge">Recommended</span>
+          </div>
+          <p>Matches <code>PullRequestDetailScreen</code>'s toolbar button (<code>macbook.and.iphone</code>) while surfacing a prominent <b>Start Worktree</b> card right below the title block.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="nav-bar">
+              <button class="back-btn" type="button">‹ Issues</button>
+              <div class="nav-title mono">#1408</div>
+              <div class="nav-group">
+                <button class="glass-btn icon-only" type="button" title="Worktrees"><svg data-ic="devices"></svg></button>
+                <button class="glass-btn icon-only" type="button" title="Open on GitHub"><svg data-ic="safari"></svg></button>
+              </div>
+            </div>
+            <div class="list-scroll">
+              <div class="ios-group detail-card">
+                <div class="row-top">
+                  <span class="state-pill"><svg data-ic="issue"></svg> Open</span>
+                  <span class="row-repo">sheprd-labs/sheprd</span>
+                </div>
+                <h3 class="detail-title">Add GitHub issues tab and worktree creation on iOS</h3>
+                <div class="row-meta">
+                  <span class="avatar brown">P</span><span>penso opened 2h ago · 4 comments</span>
+                </div>
+                <div class="chip-row">
+                  <span class="gh-label blue">ios</span>
+                  <span class="gh-label purple">enhancement</span>
+                  <span class="person-chip"><span class="avatar brown" style="width:15px;height:15px">P</span>penso</span>
+                </div>
+              </div>
+
+              <div class="cta-card">
+                <div class="cta-icon"><svg data-ic="branch"></svg></div>
+                <div class="cta-body">
+                  <b>Create Worktree from #1408</b>
+                  <span class="mono">1408-add-github-issues-tab · MacBook Pro</span>
+                </div>
+                <span class="chev">›</span>
+              </div>
+
+              <div class="ios-sec-head"><span>Conversation</span></div>
+              <div class="ios-group">
+                <div class="tl-item">
+                  <div class="tl-col"><span class="avatar md brown">P</span><span class="tl-line"></span></div>
+                  <div class="tl-content">
+                    <div class="tl-head"><span><b>penso</b> opened this</span><span>2h</span></div>
+                    <div class="tl-body">
+                      Rename the iOS <code>PRs</code> tab to <code>GitHub</code> with a segmented bar at the top for PRs and Issues. Let me kick off a new worktree and agent straight from an issue.
+                    </div>
+                    <div class="react-row">
+                      <span class="react-pill mine">👍 2</span>
+                      <span class="react-pill">🚀 1</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="tl-item">
+                  <div class="tl-col"><span class="avatar md indigo">H</span></div>
+                  <div class="tl-content">
+                    <div class="tl-head"><span><b>hubot</b> commented</span><span>42m</span></div>
+                    <div class="tl-body">
+                      We already compute <code>issueBranch</code> in <code>RepositoryItem</code> and match repo checkouts in <code>PullRequestCheckouts</code>!
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+      <!-- 3B -->
+      <figure class="card" data-variant="B">
+        <figcaption>
+          <div class="cap-top"><b>B · Sticky bottom glass action bar</b></div>
+          <p>Scrolls the whole conversation cleanly while keeping a thumb-reachable <b>Create Worktree</b> button pinned at the bottom of the screen at all times.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="nav-bar">
+              <button class="back-btn" type="button">‹ Issues</button>
+              <div class="nav-title mono">#1408</div>
+              <div class="nav-group">
+                <button class="glass-btn icon-only" type="button" title="Open on GitHub"><svg data-ic="safari"></svg></button>
+              </div>
+            </div>
+            <div class="list-scroll">
+              <div class="ios-group detail-card">
+                <div class="row-top">
+                  <span class="state-pill"><svg data-ic="issue"></svg> Open</span>
+                  <span class="row-repo">sheprd-labs/sheprd</span>
+                </div>
+                <h3 class="detail-title">Add GitHub issues tab and worktree creation on iOS</h3>
+                <div class="row-meta">
+                  <span class="avatar brown">P</span><span>penso opened 2h ago · 4 comments</span>
+                </div>
+                <div class="chip-row">
+                  <span class="gh-label blue">ios</span>
+                  <span class="gh-label purple">enhancement</span>
+                  <span class="person-chip"><span class="avatar brown" style="width:15px;height:15px">P</span>penso</span>
+                </div>
+              </div>
+
+              <div class="ios-sec-head"><span>Conversation</span></div>
+              <div class="ios-group">
+                <div class="tl-item">
+                  <div class="tl-col"><span class="avatar md brown">P</span><span class="tl-line"></span></div>
+                  <div class="tl-content">
+                    <div class="tl-head"><span><b>penso</b> opened this</span><span>2h</span></div>
+                    <div class="tl-body">
+                      Rename the iOS <code>PRs</code> tab to <code>GitHub</code> with a segmented bar at the top for PRs and Issues. Let me kick off a new worktree and agent straight from an issue.
+                    </div>
+                    <div class="react-row">
+                      <span class="react-pill mine">👍 2</span>
+                      <span class="react-pill">🚀 1</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="tl-item">
+                  <div class="tl-col"><span class="avatar md indigo">H</span><span class="tl-line"></span></div>
+                  <div class="tl-content">
+                    <div class="tl-head"><span><b>hubot</b> commented</span><span>42m</span></div>
+                    <div class="tl-body">
+                      We already compute <code>issueBranch</code> in <code>RepositoryItem</code> and match repo checkouts in <code>PullRequestCheckouts</code>!
+                    </div>
+                  </div>
+                </div>
+                <div class="tl-item">
+                  <div class="tl-col"><span class="avatar md teal">M</span></div>
+                  <div class="tl-content">
+                    <div class="tl-head"><span><b>monalisa</b> commented</span><span>18m</span></div>
+                    <div class="tl-body">
+                      Would love a toggle to seed the agent's first prompt with the issue body.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="bottom-bar">
+              <button class="prominent-btn" type="button"><svg data-ic="branch"></svg> Create Worktree</button>
+              <div class="bottom-sub mono">1408-add-github-issues-tab · 2 computers ready</div>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+    </div>
+  </section>
+
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <!-- SECTION 4: CREATE WORKTREE FROM ISSUE SHEET                        -->
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <section class="section-block">
+    <div class="section-head">
+      <h2>4. Create worktree from an issue</h2>
+      <span class="section-tag">Interactive — tap computers, Opens in, agents &amp; toggle</span>
+    </div>
+    <p class="hint">
+      When you tap <b>Create Worktree</b> on an issue, we already know the repository (<code>sheprd-labs/sheprd</code>), issue number, title, and default branch name (<code>RepositoryItem.issueBranch</code>).
+      Compare a dedicated streamlined sheet (mirroring <code>PullRequestCheckOutForm</code>) versus opening <code>NewWorkspaceSheet</code> pre-populated.
+    </p>
+    <div class="row" data-group="worktree">
+
+      <!-- 4A -->
+      <figure class="card" data-variant="A">
+        <figcaption>
+          <div class="cap-top">
+            <b>A · Dedicated Issue Worktree sheet</b>
+            <span class="rec-badge">Recommended</span>
+          </div>
+          <p>Mirrors <code>PullRequestCheckOutForm</code>: editable issue branch, computers holding the repo, Chat / Terminal switch, Agent grid, and a toggle to seed the first prompt with the issue.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen" data-interactive="sheet-A">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="sheet-backdrop">
+              <div class="sheet-grabber"></div>
+              <div class="nav-bar">
+                <button class="glass-btn text-btn" type="button">Cancel</button>
+                <div class="nav-title">Worktree for #1408</div>
+                <button class="glass-btn icon-only" type="button" style="visibility:hidden">×</button>
+              </div>
+              <div class="list-scroll">
+                <div class="ios-group">
+                  <div class="form-row" style="flex-direction:column;align-items:flex-start;gap:3px">
+                    <b style="font-size:12.8px">#1408 Add GitHub issues tab and worktree creation on iOS</b>
+                    <span class="row-repo" style="color:var(--ios-secondary)">sheprd-labs/sheprd</span>
+                  </div>
+                  <div class="form-row">
+                    <span class="form-label">Branch</span>
+                    <span class="form-val mono">1408-add-github-issues-tab</span>
+                  </div>
+                </div>
+                <div class="form-note">Creates a new worktree &amp; branch from the checkout's default branch.</div>
+
+                <div class="ios-sec-head"><span>Computer</span></div>
+                <div class="ios-group" data-comp-group="s4a">
+                  <div class="comp-row" data-comp="MacBook Pro">
+                    <div class="comp-ic"><svg data-ic="laptop"></svg></div>
+                    <div class="comp-info"><b>MacBook Pro</b><span class="mono">~/code/sheprd</span></div>
+                    <span class="st-blue" data-comp-chk="MacBook Pro" style="font-weight:700">✓</span>
+                  </div>
+                  <div class="comp-row" data-comp="studio">
+                    <div class="comp-ic"><svg data-ic="server"></svg></div>
+                    <div class="comp-info"><b>studio</b><span class="mono">~/src/herdr-gpui</span></div>
+                    <span class="st-blue" data-comp-chk="studio" style="font-weight:700;visibility:hidden">✓</span>
+                  </div>
+                  <div class="comp-row disabled">
+                    <div class="comp-ic"><svg data-ic="server"></svg></div>
+                    <div class="comp-info"><b>mac-mini</b><span>Not connected</span></div>
+                  </div>
+                </div>
+
+                <div class="ios-sec-head"><span>Opens in</span></div>
+                <div class="ios-group" style="padding:8px">
+                  <div class="seg" data-opens="s4a">
+                    <button type="button" class="on" data-open-val="chat">Chat</button>
+                    <button type="button" data-open-val="shell">Terminal</button>
+                  </div>
+                </div>
+
+                <div data-chat-opts="s4a">
+                  <div class="ios-sec-head"><span>Agent</span></div>
+                  <div class="ios-group">
+                    <div class="agent-grid" data-agent-group="s4a">
+                      <div class="agent-tile on" data-agent="Claude"><span class="agent-dot claude">✳</span><span>Claude</span></div>
+                      <div class="agent-tile" data-agent="Codex"><span class="agent-dot codex">◎</span><span>Codex</span></div>
+                      <div class="agent-tile" data-agent="Gemini"><span class="agent-dot gemini">✦</span><span>Gemini</span></div>
+                    </div>
+                  </div>
+
+                  <div class="ios-sec-head"><span>First prompt</span></div>
+                  <div class="ios-group">
+                    <div class="form-row">
+                      <span>Include issue #1408</span>
+                      <div class="toggle-switch on" data-seed-toggle="s4a"></div>
+                    </div>
+                    <div class="prompt-preview" data-seed-preview="s4a">
+                      Work on GitHub issue #1408 (sheprd-labs/sheprd): "Add GitHub issues tab and worktree creation on iOS"…
+                    </div>
+                  </div>
+                </div>
+
+                <button class="prominent-btn" type="button" data-create-cta="s4a" style="margin-top:4px">
+                  <svg data-ic="branch"></svg> Create on MacBook Pro
+                </button>
+              </div>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+      <!-- 4B -->
+      <figure class="card" data-variant="B">
+        <figcaption>
+          <div class="cap-top"><b>B · Pre-filled New Workspace sheet</b></div>
+          <p>Reuses the existing <code>NewWorkspaceSheet</code> directly, pre-selecting the computer, folder, <b>Start from: Issue</b>, and <code>#1408</code>. Exposes <b>Least busy</b> and custom title, with one form to maintain.</p>
+        </figcaption>
+        <div class="phone">
+          <div class="screen">
+            <div class="status-bar"><span>9:41</span><div class="island"></div><span class="status-icons">5G 100%</span></div>
+            <div class="sheet-backdrop">
+              <div class="sheet-grabber"></div>
+              <div class="nav-bar">
+                <button class="glass-btn text-btn" type="button">Cancel</button>
+                <div class="nav-title">New Workspace</div>
+                <button class="glass-btn prominent text-btn" type="button">Create</button>
+              </div>
+              <div class="list-scroll">
+                <div class="ios-sec-head"><span>Computer</span></div>
+                <div class="ios-group">
+                  <div class="form-row">
+                    <span>Computer</span>
+                    <span class="form-val" style="color:var(--ios-secondary)">Least busy: MacBook Pro ↕</span>
+                  </div>
+                </div>
+                <div class="form-note">Chosen for its room: 9.4 cores spare, 41% memory in use.</div>
+
+                <div class="ios-sec-head"><span>Project</span></div>
+                <div class="ios-group">
+                  <div class="form-row">
+                    <div style="display:flex;flex-direction:column;min-width:0">
+                      <b style="font-size:13px">sheprd</b>
+                      <span class="mono" style="font-size:10.5px;color:var(--ios-secondary)">~/code/sheprd</span>
+                    </div>
+                    <span class="chev">›</span>
+                  </div>
+                  <div class="form-row">
+                    <span>Start from</span>
+                    <span class="form-val" style="color:var(--ios-secondary)">Issue ↕</span>
+                  </div>
+                  <div class="form-row">
+                    <span class="form-val">#1408 Add GitHub issues tab and worktree…</span>
+                    <span class="chev">›</span>
+                  </div>
+                  <div class="form-row">
+                    <span class="form-val" style="color:var(--ios-tertiary)">#1408 Add GitHub issues tab and worktree…</span>
+                  </div>
+                </div>
+                <div class="form-note">A new branch named for the issue, from the checkout's branch.</div>
+
+                <div class="ios-sec-head"><span>Opens in</span></div>
+                <div class="ios-group" style="padding:8px">
+                  <div class="seg">
+                    <button type="button" class="on">Chat</button>
+                    <button type="button">Terminal</button>
+                  </div>
+                </div>
+
+                <div class="ios-sec-head"><span>Agent</span></div>
+                <div class="ios-group">
+                  <div class="agent-grid">
+                    <div class="agent-tile on"><span class="agent-dot claude">✳</span><span>Claude</span></div>
+                    <div class="agent-tile"><span class="agent-dot codex">◎</span><span>Codex</span></div>
+                    <div class="agent-tile"><span class="agent-dot gemini">✦</span><span>Gemini</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="home-ind"></div>
+          </div>
+        </div>
+      </figure>
+
+    </div>
+  </section>
+
+</main>
+
+<div class="send-bar">
+  <div class="picks-summary" id="picksSummary">Loading picks…</div>
+  <div class="send-actions">
+    <span class="status-toast" id="sendToast"></span>
+    <button class="send-btn" id="sendPicks" type="button">Send picks to agent</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
