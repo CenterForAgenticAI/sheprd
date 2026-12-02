@@ -136,7 +136,7 @@ fn workspace_tabs<'a>(snapshot: &'a ClientShellSnapshot, tab: &str) -> Vec<&'a s
 /// The `tab.move` that lands `tab` beside `anchor`: the daemon takes the gap
 /// in the whole workspace's order, counted before the tab leaves its place,
 /// which a strip listing only some of the tabs cannot see.
-fn tab_move(
+pub(crate) fn tab_move(
     snapshot: &ClientShellSnapshot,
     tab: &str,
     beside: &Beside<String>,

@@ -387,7 +387,8 @@ impl SheprdWindow {
         }
         self.clear_retained_selection(cx);
         if event.keystroke.key == "escape"
-            && (self.cancel_workspace_drag(cx)
+            && (self.cancel_nested_tab_drag(cx)
+                | self.cancel_workspace_drag(cx)
                 | self.cancel_device_drag(cx)
                 | self.cancel_tab_drag(cx))
         {

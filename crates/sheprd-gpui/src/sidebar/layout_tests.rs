@@ -89,6 +89,8 @@ mod nested_agent_tab_names;
 #[cfg(test)]
 mod nested_agents;
 #[cfg(test)]
+mod nested_tab_reorder;
+#[cfg(test)]
 mod other_device_prs;
 #[cfg(test)]
 mod palette;
@@ -870,6 +872,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         sidebar_revealed: Default::default(),
         sidebar_pin_reveal: Default::default(),
         sidebar_nested_reveal: Default::default(),
+        sidebar_nested_tab_reorder: Default::default(),
         sidebar_folded: Default::default(),
         sidebar_search: crate::sidebar::SidebarSearch::new(cx),
         sidebar_slide: Default::default(),

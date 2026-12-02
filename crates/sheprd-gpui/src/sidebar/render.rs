@@ -159,6 +159,7 @@ impl SheprdWindow {
             .show_agents
             .then_some(self.config.agents_placement);
         let nested_agents = placement == Some(AgentsPlacement::Nested) && !devices;
+        self.sidebar_nested_tab_reorder.clear_painted();
         let query = if tree_search {
             self.device_tree_query(cx)
         } else {
@@ -714,12 +715,13 @@ impl SheprdWindow {
                 .when(carried, |row| row.cursor_grabbing());
                 let indent = layout.child_indent() * if indented { 2. } else { 1. };
                 let agent_rows = if nested_agents {
-                    let (rows, focused) = self.nested_agent_rows(
+                    let (rows, focused, tab_sliding) = self.nested_agent_rows(
                         endpoint_index,
                         &workspace.id,
                         (&row_cx, indent),
                         cx,
                     );
+                    sliding |= tab_sliding;
                     nested_focus = nested_focus.or(focused);
                     rows
                 } else {
@@ -746,6 +748,8 @@ impl SheprdWindow {
                         .when(shift != px(0.), |row| row.top(shift))
                         .into_any_element()
                 } else {
+                    let painted_workspaces = self.sidebar_nested_tab_reorder.workspaces.clone();
+                    let workspace_key = workspace.id.clone();
                     div()
                         .flex()
                         .flex_col()
@@ -769,6 +773,25 @@ impl SheprdWindow {
                                 .children(trunk)
                                 .children(pass_below),
                         )
+                        .when(nested_agents && selected, |unit| {
+                            unit.child(
+                                canvas(
+                                    |_, _, _| (),
+                                    move |bounds, _, _, _| {
+                                        painted_workspaces.borrow_mut().push(
+                                            super::tab_reorder::WorkspacePaint {
+                                                workspace: workspace_key.clone(),
+                                                endpoint: endpoint_index,
+                                                bounds,
+                                            },
+                                        );
+                                    },
+                                )
+                                .absolute()
+                                .inset_0()
+                                .size_full(),
+                            )
+                        })
                         .into_any_element()
                 };
                 spaces = if carried {
@@ -868,7 +891,11 @@ impl SheprdWindow {
                     if phase == DispatchPhase::Capture {
                         let _ = moving.update(cx, |this, cx| {
                             let scroll = this.sidebar_scroll[0].clone();
-                            if this.move_workspace_drag(
+                            if this.move_nested_tab_drag(
+                                event.position,
+                                event.pressed_button == Some(MouseButton::Left),
+                                cx,
+                            ) || this.move_workspace_drag(
                                 event.position,
                                 event.pressed_button == Some(MouseButton::Left),
                                 |lift| {
@@ -928,7 +955,10 @@ impl SheprdWindow {
                     if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
                         let _ = released.update(cx, |this, cx| {
                             // A lifted row's release is its drop, not a click.
-                            if this.release_workspace_drag(cx) || this.release_device_drag(cx) {
+                            if this.release_nested_tab_drag(event.position, cx)
+                                || this.release_workspace_drag(cx)
+                                || this.release_device_drag(cx)
+                            {
                                 cx.stop_propagation();
                             } else if this.sidebar_drag.take().is_some() {
                                 this.save_chrome();

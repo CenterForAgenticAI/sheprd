@@ -26,6 +26,7 @@ mod row;
 mod search;
 pub(crate) mod slide;
 mod sticky;
+mod tab_reorder;
 mod tag_groups;
 mod tokens;
 mod update_pill;
@@ -53,6 +54,7 @@ pub(crate) use {
     reorder::WorkspaceDrag,
     row::{compact, github_mark, label_text, styled as styled_token},
     search::SidebarSearch,
+    tab_reorder::NestedTabReorder,
     view::SidebarView,
     workspaces::{label_of, workspace_entries, workspace_label},
 };

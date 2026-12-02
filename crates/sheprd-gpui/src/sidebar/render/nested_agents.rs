@@ -5,7 +5,12 @@
 
 use crate::{
     SheprdWindow,
-    sidebar::{Listed, agents::listed::listed_agents, cell::RowContext},
+    sidebar::{
+        Listed,
+        agents::listed::listed_agents,
+        cell::RowContext,
+        tab_reorder::{CardPaint, Painted as TabPainted, TabKey},
+    },
 };
 use gpui::{prelude::*, *};
 use std::{cell::RefCell, rc::Rc};
@@ -82,7 +87,7 @@ impl SheprdWindow {
         workspace_id: &str,
         (row_cx, indent): (&RowContext, f32),
         cx: &mut Context<Self>,
-    ) -> (Vec<AnyElement>, Option<SharedString>) {
+    ) -> (Vec<AnyElement>, Option<SharedString>, bool) {
         let row_cx = RowContext {
             nest: row_cx.nest + indent,
             host: None,
@@ -99,28 +104,116 @@ impl SheprdWindow {
             self.listed_core_agents(index),
             self.agent_sort,
         );
-        let mut focused = None;
-        let mut rows = Vec::new();
-        for (_, agent) in agents
+        let ordinary = self.agent_sort == crate::preferences::AgentSort::Grouped
+            && live
+                .snapshot
+                .as_ref()
+                .is_none_or(|snapshot| snapshot.agent_view_label.is_none());
+        let agents: Vec<_> = agents
             .into_iter()
             .filter(|(_, agent)| agent.workspace() == workspace_id)
-        {
+            .collect();
+        // A split tab has several agent rows. Keep those rows together as a
+        // single draggable tab without changing their order inside the tab.
+        let agents = if ordinary {
+            let mut groups: Vec<(Option<TabKey>, Vec<(usize, Listed<'_>)>)> = Vec::new();
+            for entry @ (_, agent) in agents {
+                let key = TabKey::of(&agent);
+                if let Some(group) = key.as_ref().and_then(|key| {
+                    groups
+                        .iter_mut()
+                        .find(|(existing, _)| existing.as_ref() == Some(key))
+                }) {
+                    group.1.push(entry);
+                } else {
+                    groups.push((key, vec![entry]));
+                }
+            }
+            // The strip's authorities order tabs even when the daemon's agent
+            // array (or the core agent list) has not been rebuilt yet.
+            let mut tab_order: Vec<TabKey> = live
+                .snapshot
+                .as_ref()
+                .into_iter()
+                .flat_map(|snapshot| snapshot.tabs.iter())
+                .filter(|tab| tab.workspace_id == workspace_id)
+                .map(|tab| TabKey::Herdr(tab.tab_id.clone()))
+                .collect();
+            if let Some(store) = cx.try_global::<crate::browser::Store>() {
+                let scope = crate::browser::scope(&self.endpoints[index]);
+                tab_order.extend(
+                    store
+                        .in_workspace(&scope, workspace_id)
+                        .map(|tab| TabKey::Core(tab.id)),
+                );
+            }
+            groups.sort_by_key(|(key, _)| {
+                key.as_ref()
+                    .and_then(|key| tab_order.iter().position(|candidate| candidate == key))
+                    .unwrap_or(usize::MAX)
+            });
+            groups
+                .into_iter()
+                .flat_map(|(_, entries)| entries)
+                .collect::<Vec<_>>()
+        } else {
+            agents
+        };
+        let mut focused = None;
+        let mut groups: Vec<(Option<TabKey>, Vec<AnyElement>)> = Vec::new();
+        let mut row_count = 0;
+        for (_, agent) in agents {
             let Some(lines) = self.configured_agent_lines(&agent, None) else {
                 continue;
             };
-            let gap = self.agent_row_gap(rows.len());
+            let gap = self.agent_row_gap(row_count);
+            row_count += 1;
             let pane = agent.id();
             let agent_focused = agent.focused();
-            let row = self.agent_cell(index, agent, &row_cx, lines, gap, true, cx);
-            if !(selected && agent_focused) {
-                rows.push(row.into_any_element());
-                continue;
+            let mut row = self.agent_cell(index, agent, &row_cx, lines, gap, true, cx);
+            if ordinary
+                && selected
+                && let Some(key) = TabKey::of(&agent)
+            {
+                let press = key.clone();
+                let workspace = workspace_id.to_owned();
+                row = row.on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        if event.click_count == 1 {
+                            this.press_nested_tab(
+                                press.clone(),
+                                &workspace,
+                                index,
+                                event.position,
+                                cx,
+                            );
+                        }
+                    }),
+                );
+                let painted = self.sidebar_nested_tab_reorder.painted.clone();
+                let workspace = workspace_id.to_owned();
+                row = row.relative().child(
+                    canvas(
+                        |_, _, _| (),
+                        move |_, _, _, _| {
+                            painted.borrow_mut().push(TabPainted {
+                                key: key.clone(),
+                                workspace: workspace.clone(),
+                                endpoint: index,
+                            });
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
+                );
             }
-            let key = SharedString::from(format!("{index}-{pane}"));
-            let painted = self.sidebar_nested_reveal.painted.clone();
-            let painted_key = key.clone();
-            focused = Some(key);
-            rows.push(
+            let row = if selected && agent_focused {
+                let key = SharedString::from(format!("{index}-{pane}"));
+                let painted = self.sidebar_nested_reveal.painted.clone();
+                let painted_key = key.clone();
+                focused = Some(key);
                 row.relative()
                     .child(
                         canvas(
@@ -133,10 +226,103 @@ impl SheprdWindow {
                         .inset_0()
                         .size_full(),
                     )
-                    .into_any_element(),
-            );
+                    .into_any_element()
+            } else {
+                row.into_any_element()
+            };
+            let group_key = (ordinary && selected).then(|| TabKey::of(&agent)).flatten();
+            if group_key.is_some() && groups.last().is_some_and(|(key, _)| *key == group_key) {
+                if let Some((_, rows)) = groups.last_mut() {
+                    rows.push(row);
+                }
+            } else {
+                groups.push((group_key, vec![row]));
+            }
         }
-        (rows, focused)
+        let mut rows = Vec::new();
+        let mut moving = false;
+        let now = crate::motion::now();
+        for (key, children) in groups {
+            let Some(key) = key else {
+                rows.extend(children);
+                continue;
+            };
+            let (shift, carried, side, sliding) =
+                self.sidebar_nested_tab_reorder
+                    .visual(&key, workspace_id, index, now);
+            moving |= sliding;
+            let painted = self.sidebar_nested_tab_reorder.cards.clone();
+            let card_key = key.clone();
+            let selector = match &key {
+                TabKey::Herdr(id) => format!("nested-tab-card-herdr-{id}"),
+                TabKey::Core(id) => format!("nested-tab-card-core-{id}"),
+            };
+            let workspace = workspace_id.to_owned();
+            let mut card = div()
+                .relative()
+                .debug_selector(move || selector.clone().into())
+                .flex()
+                .flex_col()
+                .flex_none()
+                .w_full()
+                .when(shift != px(0.), |card| card.top(shift))
+                .when(carried, |card| {
+                    card.bg(rgb(self.theme.sidebar_background()))
+                        .rounded(px(6.))
+                        .shadow_lg()
+                        .cursor_grabbing()
+                })
+                .children(children)
+                .when(carried, |card| {
+                    card.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(6.))
+                            .border_1()
+                            .border_color(rgba((self.theme.foreground << 8) | 0x50)),
+                    )
+                })
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, _, _| {
+                            painted.borrow_mut().push(CardPaint {
+                                key: card_key.clone(),
+                                workspace: workspace.clone(),
+                                endpoint: index,
+                                resting: Bounds::new(
+                                    point(bounds.origin.x, bounds.origin.y - shift),
+                                    bounds.size,
+                                ),
+                            });
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
+                );
+            if let Some(before) = side {
+                let line = div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .h(px(2.))
+                    .bg(rgb(self.theme.foreground))
+                    .debug_selector(|| "nested-tab-insertion".into());
+                card = card.child(if before {
+                    line.top_0()
+                } else {
+                    line.bottom_0()
+                });
+            }
+            rows.push(if carried {
+                deferred(card).with_priority(1).into_any_element()
+            } else {
+                card.into_any_element()
+            });
+        }
+        (rows, focused, moving)
     }
 
     /// Brings the focused nested agent `key` into the spaces list's view,
