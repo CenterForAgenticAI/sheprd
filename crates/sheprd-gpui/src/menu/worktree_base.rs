@@ -7,14 +7,14 @@
 use super::{Page, WorkspaceAction, worktree_source::Tab};
 use crate::{
     SheprdWindow,
-    config::corners,
+    dropdown::{self, Choice, Dropdown, Key},
     i18n::{Localize, fl},
     repo_items::{self, Bases, Commit, Tip},
 };
 use gpui::{prelude::*, *};
 
-/// Rows the open list shows before it scrolls.
-const VISIBLE_ROWS: usize = 8;
+/// The dropdown's id, which is also its debug selector.
+const ID: &str = "worktree-base";
 
 /// The form's base dropdown and the listing behind it.
 pub(crate) struct BasePicker {
@@ -28,11 +28,10 @@ pub(crate) struct BasePicker {
     linked: Option<String>,
     /// A branch a command asked for, chosen once the listing arrives.
     wanted: Option<String>,
-    open: bool,
-    /// The row the keyboard is on while the list is open; 0 is `HEAD`.
-    highlighted: usize,
+    /// The open list; its rows are `HEAD`, then the branches.
+    list: Option<Dropdown>,
+    /// The closed button's, so Tab reaches it.
     focus: FocusHandle,
-    scroll: UniformListScrollHandle,
     /// Dropping the dialog drops the listing, so a late answer has nowhere
     /// to land.
     task: Option<Task<()>>,
@@ -46,10 +45,8 @@ impl BasePicker {
             chosen: None,
             linked,
             wanted: None,
-            open: false,
-            highlighted: 0,
+            list: None,
             focus: cx.focus_handle(),
-            scroll: UniformListScrollHandle::new(),
             task: None,
         }
     }
@@ -103,19 +100,19 @@ impl BasePicker {
             .map_or(&[], |bases| bases.branches.as_slice())
     }
 
-    fn rows(&self) -> usize {
-        1 + self.branches().len()
-    }
-
-    /// Row `row`'s name and commit; row 0 is `HEAD`.
-    fn row(&self, row: usize) -> Option<(String, Option<&Commit>)> {
-        match row.checked_sub(1) {
-            None => Some((self.head_label(), self.head().1)),
-            Some(index) => self
-                .branches()
-                .get(index)
-                .map(|tip| (tip.name.clone(), Some(&tip.commit))),
-        }
+    /// The list's rows: `HEAD`, then every branch, each with its short hash.
+    fn choices(&self) -> Vec<Choice> {
+        let row = |label: String, commit: Option<&Commit>| Choice {
+            label: label.into(),
+            detail: commit.map(|commit| commit.short().to_owned().into()),
+        };
+        std::iter::once(row(self.head_label(), self.head().1))
+            .chain(
+                self.branches()
+                    .iter()
+                    .map(|tip| row(tip.name.clone(), Some(&tip.commit))),
+            )
+            .collect()
     }
 
     fn chosen_row(&self) -> usize {
@@ -174,8 +171,19 @@ impl BasePicker {
                 }
                 self.bases = Some(bases);
                 self.unavailable = None;
-                self.highlighted = self.chosen_row();
-                self.apply_wanted()
+                let missing = self.apply_wanted();
+                // An open list shows the fresh rows, keeping its selection
+                // on the same name where it still is.
+                let choices = self.choices();
+                let chosen = self.chosen_row();
+                if let Some(list) = &mut self.list {
+                    let label = list.choices.get(list.selected).map(|row| row.label.clone());
+                    list.selected = label
+                        .and_then(|label| choices.iter().position(|row| row.label == label))
+                        .unwrap_or(chosen);
+                    list.choices = choices;
+                }
+                missing
             }
             Err(error) => {
                 tracing::warn!(%error, "Could not list the bases for a new worktree");
@@ -193,7 +201,7 @@ impl BasePicker {
         } else if let Some(tip) = self.branches().get(row - 1) {
             self.chosen = Some(tip.clone());
         }
-        self.open = false;
+        self.list = None;
     }
 }
 
@@ -260,13 +268,17 @@ impl SheprdWindow {
         }));
     }
 
+    /// Whether the dropdown, or its open list, has the keyboard.
     pub(crate) fn worktree_base_focused(&self, window: &Window) -> bool {
         self.menu.page == Some(Page::Dialog(WorkspaceAction::NewWorktree))
-            && self
-                .menu
-                .worktree
-                .as_ref()
-                .is_some_and(|source| source.base.focus.is_focused(window))
+            && self.menu.worktree.as_ref().is_some_and(|source| {
+                source.base.focus.is_focused(window)
+                    || source
+                        .base
+                        .list
+                        .as_ref()
+                        .is_some_and(|list| list.focus().is_focused(window))
+            })
     }
 
     /// Why the dropdown is disabled, said under it; `None` while it works.
@@ -304,19 +316,32 @@ impl SheprdWindow {
         if self.worktree_base_note().is_some() || self.menu.creation.is_some() {
             return;
         }
-        let Some(source) = &mut self.menu.worktree else {
+        let mono = self.config.terminal.family.clone();
+        let Some(picker) = self.menu.worktree.as_mut().map(|source| &mut source.base) else {
             return;
         };
-        let picker = &mut source.base;
-        window.focus(&picker.focus, cx);
-        picker.open = !picker.open;
-        if picker.open {
-            picker.highlighted = picker.chosen_row();
-            picker
-                .scroll
-                .scroll_to_item(picker.highlighted, ScrollStrategy::Center);
-            // Opening reads the branches again, so the hashes shown are current.
-            self.list_worktree_bases(cx);
+        if picker.list.is_some() {
+            self.close_worktree_base(window, cx);
+            return;
+        }
+        picker.list = Some(
+            Dropdown::open(ID, picker.choices(), picker.chosen_row(), window, cx)
+                .with_detail_font(mono.into()),
+        );
+        // Opening reads the branches again, so the hashes shown are current.
+        self.list_worktree_bases(cx);
+        cx.notify();
+    }
+
+    /// Close the open list, giving the keyboard back to the button.
+    pub(super) fn close_worktree_base(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(picker) = self.menu.worktree.as_mut().map(|source| &mut source.base) else {
+            return;
+        };
+        if let Some(list) = picker.list.take()
+            && list.focus().is_focused(window)
+        {
+            window.focus(&picker.focus, cx);
         }
         cx.notify();
     }
@@ -329,52 +354,32 @@ impl SheprdWindow {
         }
     }
 
-    /// Keys while the dropdown has focus. Space opens or closes it, the
-    /// arrows open it and move through it, Enter picks, Escape closes it.
-    /// Enter and Escape on the closed dropdown are the dialog's. Everything
-    /// else is consumed, so it never types into the branch.
+    /// Keys while the dropdown has focus. On the closed button, Space and
+    /// the arrows open the list, and Enter and Escape are the dialog's. The
+    /// open list moves with the arrows, picks with Enter, and closes with
+    /// Escape. Everything else is consumed, so it never types into the branch.
     pub(super) fn worktree_base_key(
         &mut self,
-        key: &str,
+        event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let disabled = self.worktree_base_note().is_some() || self.menu.creation.is_some();
         let Some(picker) = self.menu.worktree.as_mut().map(|source| &mut source.base) else {
             return false;
         };
-        let open = picker.open && !disabled;
-        match key {
-            "enter" | "escape" if !open => false,
-            "space" if !disabled => {
+        if let Some(list) = &mut picker.list {
+            match list.key(event) {
+                Key::Picked(row) => self.choose_worktree_base(row, window, cx),
+                Key::Dismissed => self.close_worktree_base(window, cx),
+                Key::Moved => cx.notify(),
+                Key::Ignored => {}
+            }
+            return true;
+        }
+        match event.keystroke.key.as_str() {
+            "enter" | "escape" => false,
+            "space" | "up" | "down" => {
                 self.toggle_worktree_base(window, cx);
-                true
-            }
-            "up" | "down" if !disabled && !open => {
-                self.toggle_worktree_base(window, cx);
-                true
-            }
-            "up" | "down" if open => {
-                let rows = picker.rows();
-                picker.highlighted = if key == "up" {
-                    (picker.highlighted + rows - 1) % rows
-                } else {
-                    (picker.highlighted + 1) % rows
-                };
-                picker
-                    .scroll
-                    .scroll_to_item(picker.highlighted, ScrollStrategy::Center);
-                cx.notify();
-                true
-            }
-            "enter" => {
-                let row = picker.highlighted;
-                self.choose_worktree_base(row, window, cx);
-                true
-            }
-            "escape" => {
-                picker.open = false;
-                cx.notify();
                 true
             }
             _ => true,
@@ -389,136 +394,55 @@ impl SheprdWindow {
         let theme = &self.theme;
         let note = self.worktree_base_note();
         let enabled = !busy && note.is_none();
-        let open = enabled && picker.open;
-        let hover = theme.active;
-        let field = div()
-            .id("worktree-base")
-            .debug_selector(|| "worktree-base".into())
-            .track_focus(&picker.focus)
-            .role(Role::Button)
-            .aria_label(fl!("workspace-dialog-base"))
-            .aria_value(SharedString::from(picker.label()))
-            .aria_expanded(open)
+        let label = div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(10.))
-            .py(px(5.))
-            .rounded(px(corners::CONTROL))
-            .border_1()
-            .border_color(rgb(theme.active))
-            .focus(|field| field.border_color(rgb(theme.primary())))
-            .when(!enabled, |field| field.opacity(0.45))
-            .when(enabled, |field| {
-                field
-                    .cursor_pointer()
-                    .hover(move |field| field.bg(rgb(hover)))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        cx.stop_propagation();
-                        this.toggle_worktree_base(window, cx);
-                    }))
-            })
             .child(div().flex_1().min_w_0().truncate().child(picker.label()))
-            .child(self.render_base_hash(picker.commit()))
-            .child(
-                svg()
-                    .path(if open {
-                        "icons/chevron-up.svg"
-                    } else {
-                        "icons/chevron-down.svg"
-                    })
-                    .size(px(12.))
+            .children(picker.commit().map(|commit| {
+                div()
                     .flex_none()
-                    .text_color(rgb(theme.muted)),
-            );
-        let row_height = self.config.ui.line_height() + 8.;
+                    .font_family(self.config.terminal.family.clone())
+                    .text_color(rgb(theme.muted))
+                    .child(commit.short().to_owned())
+            }));
+        let view = cx.entity().downgrade();
+        let (opener, picker_view, dismisser) = (view.clone(), view.clone(), view);
+        let button = dropdown::dropdown(
+            theme,
+            ID,
+            label,
+            enabled,
+            picker.list.as_ref(),
+            move |window, cx| {
+                let _ = opener.update(cx, |this, cx| this.toggle_worktree_base(window, cx));
+            },
+            move |row, window, cx| {
+                let _ =
+                    picker_view.update(cx, |this, cx| this.choose_worktree_base(row, window, cx));
+            },
+            move |window, cx| {
+                let _ = dismisser.update(cx, |this, cx| this.close_worktree_base(window, cx));
+            },
+        )
+        .w_full()
+        .track_focus(&picker.focus)
+        .role(Role::Button)
+        .aria_label(fl!("workspace-dialog-base"))
+        .aria_value(SharedString::from(picker.label()))
+        .aria_expanded(picker.list.is_some())
+        .focus(|button| button.border_color(rgb(theme.primary())));
         div()
             .flex()
             .flex_col()
             .gap(px(4.))
-            .child(field)
-            .when(open, |column| {
-                let rows = picker.rows();
-                column.child(
-                    div()
-                        .id("worktree-base-list")
-                        .debug_selector(|| "worktree-base-list".into())
-                        .role(Role::RadioGroup)
-                        .aria_label(fl!("workspace-dialog-base"))
-                        .h(px(row_height * rows.min(VISIBLE_ROWS) as f32 + 8.))
-                        .p(px(4.))
-                        .rounded(px(corners::CONTROL))
-                        .border_1()
-                        .border_color(rgb(theme.active))
-                        .child(
-                            uniform_list(
-                                "worktree-base-rows",
-                                rows,
-                                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                                    range
-                                        .map(|row| this.render_base_row(row, row_height, cx))
-                                        .collect()
-                                }),
-                            )
-                            .track_scroll(&picker.scroll)
-                            .size_full(),
-                        ),
-                )
-            })
+            .child(button)
             .children(note.map(|note| {
                 div()
                     .debug_selector(|| "worktree-base-note".into())
                     .text_color(rgb(theme.subtext()))
                     .child(note)
             }))
-            .into_any_element()
-    }
-
-    /// A commit's short hash in the terminal's monospace face.
-    fn render_base_hash(&self, commit: Option<&Commit>) -> Div {
-        div()
-            .flex_none()
-            .font_family(self.config.terminal.family.clone())
-            .text_color(rgb(self.theme.muted))
-            .children(commit.map(|commit| commit.short().to_owned()))
-    }
-
-    fn render_base_row(&self, row: usize, height: f32, cx: &mut Context<Self>) -> AnyElement {
-        let Some(picker) = self.menu.worktree.as_ref().map(|source| &source.base) else {
-            return div().into_any_element();
-        };
-        let Some((label, commit)) = picker.row(row) else {
-            return div().into_any_element();
-        };
-        let theme = &self.theme;
-        let hover = theme.active;
-        let chosen = row == picker.chosen_row();
-        div()
-            .id(("worktree-base-row", row))
-            .debug_selector(move || format!("worktree-base-row-{row}"))
-            .role(Role::RadioButton)
-            .aria_label(label.clone())
-            .aria_toggled(if chosen {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .h(px(height))
-            .px(px(8.))
-            .rounded(px(corners::SMALL))
-            .cursor_pointer()
-            .when(row == picker.highlighted, |row| row.bg(rgb(theme.active)))
-            .when(chosen, |row| row.text_color(rgb(theme.primary())))
-            .hover(move |row| row.bg(rgb(hover)))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                this.choose_worktree_base(row, window, cx);
-            }))
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .child(self.render_base_hash(commit))
             .into_any_element()
     }
 }

@@ -419,6 +419,7 @@ impl SheprdWindow {
     /// in has its text selected, as a native field's is.
     fn step_worktree_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.worktree_field(window, cx);
+        self.close_worktree_base(window, cx);
         let Some(source) = &self.menu.worktree else {
             return;
         };
@@ -525,7 +526,7 @@ impl SheprdWindow {
             }
         }
         if self.worktree_base_focused(window) {
-            return self.worktree_base_key(key, window, cx);
+            return self.worktree_base_key(event, window, cx);
         }
         let search_focused = self.worktree_search_focused(window, cx);
         let Some(source) = &mut self.menu.worktree else {

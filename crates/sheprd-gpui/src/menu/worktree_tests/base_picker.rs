@@ -91,18 +91,25 @@ fn clicking_lists_head_then_branches_and_picks_one(cx: &mut gpui::TestAppContext
     click(cx, "worktree-base");
     assert!(cx.debug_bounds("worktree-base-list").is_some());
     for row in [
-        "worktree-base-row-0",
-        "worktree-base-row-1",
-        "worktree-base-row-2",
+        "worktree-base-option-0",
+        "worktree-base-option-1",
+        "worktree-base-option-2",
     ] {
         assert!(cx.debug_bounds(row).is_some(), "{row}");
     }
-    click(cx, "worktree-base-row-1");
+    click(cx, "worktree-base-option-1");
     assert!(cx.debug_bounds("worktree-base-list").is_none());
     assert_eq!(shown(&view, cx), ("feature".into(), Some(FEATURE.into())));
+    // The list floats over the dialog; picking from it keeps the dialog open.
+    cx.update(|_, cx| {
+        assert_eq!(
+            view.read(cx).menu.page,
+            Some(Page::Dialog(WorkspaceAction::NewWorktree))
+        );
+    });
     // HEAD can be chosen again.
     click(cx, "worktree-base");
-    click(cx, "worktree-base-row-0");
+    click(cx, "worktree-base-option-0");
     assert_eq!(shown(&view, cx), (head("main"), Some(MAIN.into())));
 }
 
