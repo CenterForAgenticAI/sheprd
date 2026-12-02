@@ -18,6 +18,7 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_orchestrator::actions::Done;
 
+mod model;
 #[cfg(test)]
 mod tests;
 
@@ -29,8 +30,14 @@ pub(crate) struct Dialog {
     kind: Option<AgentKind>,
     branch: Entity<SearchInput>,
     extra: Entity<SearchInput>,
-    /// The model the agent is started with; its own default when empty.
+    /// The model the agent is started with; when empty, the one last
+    /// picked for it in a chat, else its own default.
     model: Entity<SearchInput>,
+    /// The models last picked in chats on this computer, read as the
+    /// dialog opens; `None` until read.
+    picks: Option<model::Picks>,
+    /// Dispatch was pressed before the picks were read: it goes once they are.
+    submit_on_picks: bool,
     /// Another host to start on, by endpoint; the tab's own when `None`.
     pub(super) host: Option<String>,
     problem: Option<Problem>,
@@ -104,6 +111,7 @@ pub(super) fn done(done: Done) -> String {
     match done {
         Done::Adopted => fl!("orchestrator-done-adopted"),
         Done::BeadDeleted => fl!("orchestrator-done-bead-deleted"),
+        Done::DoltStarted => fl!("orchestrator-done-dolt-started"),
         Done::Removed => fl!("orchestrator-done-removed"),
         Done::Sent => fl!("orchestrator-done-sent"),
         Done::Started => fl!("orchestrator-done-started"),
@@ -339,11 +347,14 @@ impl OrchestratorView {
             branch,
             extra,
             model,
+            picks: None,
+            submit_on_picks: false,
             host: None,
             problem: None,
             review,
         });
         self.select_agent_host(cx);
+        self.load_picks(window, cx);
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -357,7 +368,7 @@ impl OrchestratorView {
         open
     }
 
-    fn submit_dispatch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit_dispatch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The dialog's item is in the active repository, which the dialog
         // made active when it opened.
         let (snapshot, workspace_id, terminals) = match self.repos.get(self.active) {
@@ -371,6 +382,7 @@ impl OrchestratorView {
             ),
             None => (&self.blank, String::new(), Terminals::Herdr1),
         };
+        let here = self.dispatches_here();
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -403,6 +415,11 @@ impl OrchestratorView {
             cx.notify();
             return;
         }
+        if dialog.awaits_picks(here, &model) {
+            // Sent once the picks are read, so the saved model is not missed.
+            dialog.submit_on_picks = true;
+            return;
+        }
         let host = dialog.host.clone();
         let Some(item) = snapshot
             .items
@@ -426,7 +443,9 @@ impl OrchestratorView {
         let request = DispatchRequest {
             item_key: dialog.item.clone(),
             kind,
-            model: (!model.is_empty()).then_some(model),
+            model: (!model.is_empty())
+                .then_some(model)
+                .or_else(|| dialog.picked_model(here).map(str::to_owned)),
             prompt: text,
             title: crate::orchestrator::naming::title(item),
             branch,
@@ -793,7 +812,23 @@ impl OrchestratorView {
             )
             .child(section(
                 fl!("orchestrator-section-model"),
-                field(&dialog.model).into_any_element(),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(field(&dialog.model))
+                    .when_some(
+                        dialog
+                            .picked_model(self.dispatches_here())
+                            .filter(|_| dialog.model.read(cx).text().trim().is_empty()),
+                        |el, model| {
+                            el.child(
+                                look.muted(fl!("orchestrator-model-picked", model = model))
+                                    .debug_selector(|| "orchestrator-model-picked".into()),
+                            )
+                        },
+                    )
+                    .into_any_element(),
             ))
             .child(section(
                 fl!("orchestrator-section-branch"),

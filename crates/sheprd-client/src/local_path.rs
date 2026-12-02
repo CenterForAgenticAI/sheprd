@@ -2,7 +2,15 @@
 //! desktop rather than a shell: the home directory, the configuration root,
 //! Sheprd's state directory, and a `PATH` with the directories a GUI launch
 //! leaves out.
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::{OsStr, OsString},
+    path::{Path, PathBuf},
+};
+
+/// Directory name under [`config_root`] for Sheprd's own configuration.
+pub const CONFIG_DIR_NAME: &str = "sheprd";
+/// Legacy directory name under [`config_root`] shared with upstream Herdr.
+pub const LEGACY_CONFIG_DIR_NAME: &str = "herdr";
 
 // Probing Linuxbrew on macOS triggers /home's automounter and directory lookups.
 pub const HOMEBREW_DIRS: &[&str] = if cfg!(target_os = "linux") {
@@ -28,7 +36,8 @@ pub enum PathError {
 
 /// Where configuration lives: `XDG_CONFIG_HOME` (also as the login shell
 /// sets it, see [`crate::local_var`]), else `%APPDATA%` on Windows, else
-/// `~/.config`. Herdr's own files are under its `herdr` directory.
+/// `~/.config`. Sheprd's own files live under `sheprd`; Herdr's own files
+/// stay under `herdr`.
 pub fn config_root() -> Result<PathBuf, PathError> {
     match crate::local_var("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
         Some(value) => {
@@ -50,6 +59,24 @@ pub fn config_root() -> Result<PathBuf, PathError> {
             Ok(home.join(".config"))
         }
     }
+}
+
+/// Sheprd's own configuration directory (`<config_root>/sheprd`).
+pub fn config_dir() -> Result<PathBuf, PathError> {
+    Ok(config_root()?.join(CONFIG_DIR_NAME))
+}
+
+/// Legacy configuration directory (`<config_root>/herdr`) shared with Herdr.
+pub fn legacy_config_dir() -> Result<PathBuf, PathError> {
+    Ok(config_root()?.join(LEGACY_CONFIG_DIR_NAME))
+}
+
+/// When `dir` is `<root>/sheprd`, returns its sibling `<root>/herdr`.
+pub fn legacy_config_dir_for(dir: &Path) -> Option<PathBuf> {
+    if dir.file_name() == Some(OsStr::new(CONFIG_DIR_NAME)) {
+        return dir.parent().map(|root| root.join(LEGACY_CONFIG_DIR_NAME));
+    }
+    None
 }
 
 /// This user's home directory: `HOME`, or `USERPROFILE` on Windows. None

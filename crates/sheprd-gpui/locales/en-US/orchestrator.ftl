@@ -18,6 +18,8 @@ orchestrator-comment-placeholder = Leave a comment…
 orchestrator-branch-placeholder = Branch name
 orchestrator-extra-placeholder = Extra instructions, appended verbatim (optional)
 orchestrator-model-placeholder = Agent default
+# Under an empty Model field: the model the agent starts with instead of its own default.
+orchestrator-model-picked = Empty starts it with { $model }, last picked in a chat
 
 # The list's header, filters, and sort.
 orchestrator-no-repositories-yet = No repositories yet
@@ -56,6 +58,37 @@ orchestrator-capped = { $source } has more than { $count } items; the newest are
 orchestrator-newer-schema = Shared data is schema { $found }; this sheprd understands up to { $known }. Read-only until updated.
 # A banner led by its project's name, while several projects are listed.
 orchestrator-banner-of = { $project }: { $text }
+# The header's problems chip, read aloud, and the list it opens.
+orchestrator-problems = { $count ->
+    [one] A project needs attention
+   *[other] { $count } projects need attention
+}
+orchestrator-problems-title = Sync problems
+orchestrator-problems-copy = Copy details
+# The banner for projects that synced and then stopped ($projects).
+orchestrator-problems-stopped = { $count ->
+    [one] { $projects } stopped syncing
+   *[other] { $count } projects stopped syncing: { $projects }
+}
+# A group of problems in the list, naming its projects ($projects).
+orchestrator-problem-read-only = { $projects }: shared data is from a newer Sheprd, so it stays read-only until you update
+orchestrator-problem-azure = Connect Azure DevOps to read { $projects }
+orchestrator-problem-app = The GitHub App isn't installed for { $projects }
+orchestrator-problem-hidden = GitHub can't see { $projects } with this sign-in
+orchestrator-problem-dolt = The Beads Dolt server isn't running for { $projects }
+orchestrator-problem-beads-missing = Beads isn't installed on the computer with { $projects }
+orchestrator-problem-unreachable = { $count ->
+    [one] Couldn't reach the computer { $projects } is on
+   *[other] Couldn't reach the computers { $projects } are on
+}
+orchestrator-problem-capped = Only the newest items are shown for { $projects }
+# The first few projects ($names), then how many more.
+orchestrator-problem-more = { $names } and { $count } more
+orchestrator-problem-fix-install = Install app
+orchestrator-problem-fix-github = GitHub account
+orchestrator-problem-fix-connect = Connect
+orchestrator-problem-fix-dolt = Start Dolt
+orchestrator-problem-fix-retry = Retry
 
 # The list's column heads, in capitals as the list shows them.
 orchestrator-column-age = AGE
@@ -357,4 +390,5 @@ orchestrator-confirm-restart-body = End this run's verified agent and start it a
 orchestrator-done-stopped = Agent stopped
 orchestrator-done-sent = Message sent
 orchestrator-done-removed = Run removed
+orchestrator-done-dolt-started = Dolt started
 orchestrator-done-bead-deleted = Bead deleted

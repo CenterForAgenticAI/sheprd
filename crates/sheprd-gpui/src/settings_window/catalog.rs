@@ -207,6 +207,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
+        "sidebar-agent-tab-names",
+        "settings-sidebar-agent-tab-names",
+        "settings-sidebar-agent-tab-names-description",
+    ),
+    entry(
+        Section::Sidebar,
         "sidebar-show-agents-header",
         "settings-sidebar-show-agents-header",
         "settings-sidebar-show-agents-header-description",
@@ -473,6 +479,12 @@ pub(super) const CATALOG: &[Entry] = &[
     .only(Availability::Windows),
     entry(
         Section::General,
+        "general-auto-update",
+        "settings-general-auto-update",
+        "settings-general-auto-update-description",
+    ),
+    entry(
+        Section::General,
         "general-update-beta",
         "settings-general-update-beta",
         "settings-general-update-beta-description",
@@ -557,6 +569,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "chat-width",
         "settings-chat-width",
         "settings-chat-width-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-agents",
+        "settings-chat-agents",
+        "settings-chat-agents-description",
     ),
     entry(
         Section::Chat,

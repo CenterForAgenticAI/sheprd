@@ -18,6 +18,17 @@ pub enum Error {
     /// A remote core was asked of a target on this computer.
     #[error("This host is on this computer")]
     NotRemote,
+    /// The core's executable was replaced while it ran, so it starts no
+    /// terminals; the app restarts only this computer's.
+    #[error(
+        "Herdr 2 was updated or rebuilt while it ran and cannot start terminals until it restarts. Run `herdr-core server restart` on that computer (running programs keep running), then try again"
+    )]
+    StaleCore(#[source] Box<Error>),
+    /// This computer's core was stale and restarting it failed.
+    #[error(
+        "Herdr 2 was updated or rebuilt while it ran, and restarting it failed: {0}. Run `herdr-core server restart` (running programs keep running), then try again"
+    )]
+    StaleCoreRestart(#[source] Box<Error>),
     #[cfg(feature = "tmux")]
     #[error(transparent)]
     Tmux(#[from] sheprd_tmux::Error),
@@ -27,6 +38,12 @@ pub enum Error {
 }
 
 impl Error {
+    /// Whether the core starts no terminals because its executable was
+    /// replaced while it ran (`sheprd_core_client::Error::stale_core`).
+    pub(crate) fn stale_core(&self) -> bool {
+        matches!(self, Self::Core(error) if error.stale_core())
+    }
+
     /// Whether the host has no herdr-core installed, so its tabs stay with
     /// its Herdr until one is.
     pub(crate) fn core_missing(&self) -> bool {

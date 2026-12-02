@@ -211,7 +211,7 @@ share at least two of its keywords and were not shown yet in that chat.
 | `memory add [--branch] [--kind KIND] [--name NAME] [--pin] [--details TEXT] TEXT` | Keep TEXT (at most 500 bytes; details up to 16 KiB) for the next agent in any worktree, tab, or chat of the repository, or with `--branch` for the current branch only. KIND is `fact` (default), `gotcha`, `command`, `decision`, `preference`, or `handoff`. With `--name`, a later add of that name updates the entry; the same text again only marks it used. Secrets, tokens, invisible characters, and prompt markup are refused (no app needed) |
 | `memory pin\|unpin ID`, `memory forget ID` | Pin an entry (first in every listing, never dropped; at most 50), unpin it, or remove it; exits 5 when there is none (no app needed) |
 | `worktree [status]`, `worktree mute\|unmute` | JSON includes the worktree backend when known (`herdr`, `herdr-core`, `tmux`, or `mixed`). Reports whether your worktree's notifications are muted; silence them or let them through again |
-| `worktree list` | List app-kept Git workspaces on the caller's host, with host, workspace, path, branch and linked-checkout status; unopened Git checkouts are in the Existing picker |
+| `worktree list` | List app-kept Git workspaces on the caller's host, with host, workspace, path, branch and linked-checkout status; unopened Git checkouts are in the Existing picker. A workspace on a main checkout another one already uses gets a fifth column, `shared:checkout`, or `shared:contended` while agents work in both; JSON has it as `shared_checkout` |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
 | `worktree create [BRANCH] [--backend BACKEND]`, `worktree open`, `worktree delete` | Open the caller's Herdr 2 new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend. Host identity follows the caller, including SSH, cloud and WSL devices |
 | `feedback [--wait S]` | Notes the user sent your pane from pages, reviews, or terminals |
@@ -252,9 +252,9 @@ not take it either.
 | --- | --- |
 | `host [list]`, `host select ID` | The window's hosts, with their tags and, for an SSH or cloud host whose own Sheprd offers a newer release, that release (`update` in `--json`); show another one |
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
-| `host pause\|resume HOST` | Pause a saved SSH or cloud host by ID or label, as its menu's **Pause device** does: it stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 8 for this computer or a WSL distribution |
+| `host pause\|resume HOST \| --tag TAG` | Pause a saved SSH or cloud host by ID or label, as its menu's **Pause device** does, or every saved host carrying `TAG`, as a sidebar tag section's pause button does: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, or a tag with no pausable hosts |
 | `host tag ID [TAG...]` | Replace the tags that group a host in the sidebar and on paired phones; with no tags, clear them. Each computer's daemon keeps its own tags, so a host away gets the edit once it is back |
-| `host update [HOST]` | Ask in the app to update the Sheprd app running on an SSH or cloud host, by ID or label (default: your workspace's host), as its header's Update pill does; the user confirms there (see [Updating Sheprd on other machines](#updating-sheprd-on-other-machines)). Exits 4 with the reason when it offers no newer release, 5 when no connected host has that name, 6 while a dialog is open, 8 for this computer, which `update` covers |
+| `host update [HOST \| --all]` | Ask in the app to update the Sheprd app running on an SSH or cloud host, by ID or label (default: your workspace's host), as its header's Update pill does, or with `--all` across every connected host running Sheprd and this computer; the user confirms once there (see [Updating Sheprd on other machines](#updating-sheprd-on-other-machines)). Exits 4 with the reason when nothing can update, 5 when no connected host has that name, 6 while a dialog is open, 8 for this computer without `--all`, which `update` covers |
 | `pr [status]\|checks\|comments\|open` | Your branch's pull request, on the window's selected host. `comments` needs your workspace focused. `status` also says where it sits in a GitHub stack and what merging there would do (`stack` in `--json`: its layers bottom first with a status word each, a `verdict` of `merged`, `ready`, `blocked`, or `unread` when a layer below it was not read, and for `blocked` the lowest layer read in the way and why), and its place in the merge queue (`queue`: `position`, `state`, `eta_seconds`); both are `null` when it is in none |
 | `pr create` | Open the Git popup on Create pull request for your focused local checkout. A core terminal must itself be the focused pane, not just share its workspace. The user confirms with a click; Enter cannot submit a command-opened popup, and changing checkouts cancels it. Only then does the existing native action push the branch and create the pull request using Sheprd's GitHub sign-in, with the latest commit's subject as its title. No `gh` login or exported token is needed. The command returns when the popup opens, not when a pull request is created; follow with `pr status` after confirmation. Exits 1 when signed out, not focused, already open, or still checking the checkout, 6 while another menu, dialog, or Git operation is open, 8 for unsupported remote/non-Git checkouts |
 | `pr merge` | Open the Git popup's merge dialog for your branch's pull request, which must be your focused workspace's. On a GitHub stack it lands the open pull requests below it too, bottom first, through GitHub's asynchronous merge API. Only the dialog opens: the user picks the method and confirms with a click, since Enter is ignored in a dialog a command opened, so a keystroke meant for a terminal cannot confirm it. Exits 1 with the reason when it is not open, a draft, already queued, or its stack is blocked (`The stack cannot merge yet: #1362 is checks failed`), 6 while a menu or dialog is open |
@@ -290,6 +290,7 @@ not take it either.
 | --- | --- |
 | `config [path]` | The settings files (no app needed) |
 | `config get\|set\|unset KEY [VALUE]` | Read or change `config-gpui.local.toml`, keeping its comments. A value that would not load, or an unknown key, is refused and nothing is written; the app applies the rest at once (no app needed) |
+| `config set sidebar.show_agent_tab_names true` | Show tab names beside agents in Spaces when `agents_placement` is `nested` |
 | `config check` | Report invalid settings, exit 1 if any |
 | `config get\|set\|unset link_handlers [ARRAY]` | Read or configure explicit [Herdr 2 link-handler adapters](link-handlers.md); execution still requires a terminal link click |
 | `config get\|set\|unset link_plugins [ARRAY]` | Opt in to installed plugin directories on exact hosts; read only link actions with manifest platform filtering, never startup/build/event hooks |
@@ -629,6 +630,7 @@ command line.
 | `fleet scrub MACHINE` | Ask in Settings > Fleet to remove every way a fleet reaches a machine this Sheprd connects to, named by its device ID or name: `sheprd-remote-control fleet scrub` and `sheprd-relay-agent fleet scrub` over SSH, each when installed, remove its `sheprd-fleet:` lines and the agent's entries. The last resort for a host no member can reach or a fleet that is gone; nothing is signed, and the user confirms there |
 | `fleet invite MACHINE`, `fleet invite --all` | Ask in Settings > Fleet to invite a computer this Sheprd reaches over SSH that is in no fleet, named by its device ID or name, or, with `--all`, offer to invite every such computer at once; the user confirms there. Refused when this computer is no member |
 | `fleet join [MACHINE]` | Offer in Settings > Fleet to join the fleet a computer this Sheprd reaches over SSH is a member of, while this computer is in none; MACHINE, by device ID or name, must be one. The member admits it over SSH once the user clicks Join there. Refused when this computer is in a fleet already |
+| `fleet update` | Ask in Sheprd to update the Sheprd app across every reachable computer and Sheprd host in the fleet, plus this computer; the user confirms once there. Each machine checks or downloads the signed release, installs it, and restarts (this computer updates after the remote requests go out). Exits 4 when nothing can update, 5 when this computer is in no fleet, 6 while a dialog is open |
 
 `--json` for `status` gives the daemon's view: `fleet`, `me`, `members`,
 `hosts` (each with `grants` and an optional `target`), `removed`,
@@ -642,6 +644,7 @@ sheprd fleet status --json
 sheprd fleet remove "old laptop"
 sheprd fleet invite --all
 sheprd fleet join studio
+sheprd fleet update
 ```
 
 ### Mods
@@ -655,14 +658,14 @@ sheprd fleet join studio
 | `mod logs NAME [--lines N]` | The last lines (default 50, at most 200) the mod wrote with `herdr.log`. Exits 4 when there are none |
 | `mod check DIR` | Load a mod folder, run its `init` and `view` once against an empty state, and report what it draws. Runs here; Sheprd need not run. Exits 1 with the error and its line when the mod is invalid |
 
-Mods are folders of sandboxed Luau in `<config>/herdr/gpui-mods/` that add
+Mods are folders of sandboxed Luau in `<config>/sheprd/gpui-mods/` that add
 status bar items, sidebar sections, and palette commands; saving a file
 reloads its mod. See [Mods](mods.md). `--json` gives `{"dir", "mods": [...]}`
 for `list`, each with `name`, `places`, `commands`, `drawn`, and `error`, and
 `{"name", "valid", "elements", "places", "hash", "log"}` for `check`.
 
 ```sh
-sheprd mod check ~/.config/herdr/gpui-mods/agents
+sheprd mod check ~/.config/sheprd/gpui-mods/agents
 sheprd mod logs agents --lines 20
 ```
 
@@ -722,8 +725,9 @@ its later steps are in [MCP plan](mcp-plan.md).
 
 `events` prints what happened in the app: windows opening, closing, and
 gaining focus; the app's tabs opening and closing; notes kept for a pane;
-worktree notes changing; host status changes; and cloud batches moving on
-(`cloud_batch`, with the batch and its phase: `confirming`, `running`,
+worktree notes changing; host status changes; file locks (`lock`, when
+acquired, released, expired, force-unlocked, or deadlocked); and cloud batches
+moving on (`cloud_batch`, with the batch and its phase: `confirming`, `running`,
 `done`, or `cancelled`). Each event has a sequence
 number; pass back the `INSTANCE:SEQ` cursor a call prints with `--after` to
 get only newer events. A cursor from an earlier run of the app gets every
@@ -735,25 +739,48 @@ sheprd wait tab-closed 12 --timeout 600
 sheprd wait window            # also waits for the app to start
 ```
 
+### File locks
+
+`lock` coordinates concurrent agents working in multiple tabs of the same checkout with path-scoped advisory leases, atomic multi-path claims, FIFO starvation barriers, and exact Wait-For Graph deadlock detection.
+
+Two paths on the same host conflict when one is equal to or a component-prefix ancestor of the other (so `src/foo` does not conflict with `src/foobar`, while claiming `.` or `--all` locks the entire checkout). Every command accepts `--json` and `--window`.
+
+| Command | What it does |
+| --- | --- |
+| `lock claim [PATH... \| --all] [--wait S] [--reason TEXT] [--hook]` | Atomically claim one or more files or folders (or the checkout root with `--all`) for 15 idle minutes; repeat to renew. `--wait` (1–600s) parks for instant wakeup and reports progress on stderr every 5s, including when a holder is blocked waiting on user input. Exact Wait-For Graph cycle detection rejects deadlocks immediately (exit 6, JSON `error.code = "deadlock"` with the cycle). `--hook` marks the lease turn-scoped (auto-released at turn end). |
+| `lock release [PATH... \| --all] [--hook-only]` | Release this pane's own locks (`--hook-only` keeps manual claims). Attempting to release another pane's lock exits 6. |
+| `lock [list] [--all]` | List active locks and parked waiters in the caller's checkout (or across all checkouts with `--all`). Exits 4 when there are none. |
+| `lock check PATH...` | Non-mutating conflict check; exits 0 when available or owned by this pane, 6 when held by another pane. |
+| `lock unlock --force PATH...` | Open a confirmation dialog in Sheprd to break another pane's lock on `PATH...` (breaks immediately if all matching locks belong to the caller). |
+| `lock hook pre-tool-use [--wait S]` | Managed `PreToolUse` hook handler: claims files for edit tools and the checkout root for mutating Git commands in `Bash`, fails open outside Sheprd or when `locks.auto_hooks` is off, blocks with exit 2 on deadlock/timeout, and blocks with a re-read reminder if a file changed while waiting. |
+| `lock hook release-turn` | Managed `Stop` / `SessionEnd` hook handler: releases turn-scoped (`--hook`) locks for this pane while keeping manual leases. |
+| `lock hooks install claude\|codex\|opencode` | Install opt-in file-lock hooks for an agent without replacing user hooks. Enable automatic locking with `sheprd config set locks.auto_hooks true`. |
+
 ### Persistent modals & agent interactions
 
 `modal` triggers persistent in-window modals, always-on-top global HUD alerts (such as YubiKey touch prompts), secret-safe vault injection (`0600` `.env` file or private vault without entering chat history or LLM context), the floating Dynamic Progress Pill, shared human + agent runbooks, drop-zones, focused mini-diffs, spotlights, and semantic audio + Edge Light cues. Every subcommand accepts `--json` and `--window`.
 
 ```sh
 sheprd modal [list]
-sheprd modal show|urgent --title TITLE [--scope window|all] [--choices 'A|B'] [--quick-reply] [--cue CUE] [BODY...]
-sheprd modal countdown --title TITLE [--seconds N] [--scope window|all] [BODY...]
-sheprd modal otp [--title TITLE] [BODY...]
-sheprd modal oauth --url URL [--code CODE] [--title TITLE] [BODY...]
+sheprd modal show|urgent --title TITLE [--scope window|all] [--choices 'A|B'] [--quick-reply] [--cue CUE] [--spaces current|all] [BODY...]
+sheprd modal countdown --title TITLE [--seconds N] [--scope window|all] [--spaces current|all] [BODY...]
+sheprd modal otp [--title TITLE] [--spaces current|all] [BODY...]
+sheprd modal oauth --url URL [--code CODE] [--title TITLE] [--spaces current|all] [BODY...]
 sheprd modal secret --key NAME --dest env-file:PATH|keychain:NAME [--title TITLE] [--reason TEXT] [--save-keychain]
-sheprd modal progress --title TITLE [--percent 0..100] [--step TEXT] [--done]
+sheprd modal progress --title TITLE [--percent 0..100] [--step TEXT] [--done] [--spaces current|all]
 sheprd modal runbook --title TITLE 'agent: Step 1 | you: Tap YubiKey'
-sheprd modal drop [--title TITLE] [--accept '.png,.ips'] [--scope all|window]
+sheprd modal drop [--title TITLE] [--accept '.png,.ips'] [--scope all|window] [--spaces current|all]
 sheprd modal diff [--title TITLE] [--file PATH] DIFF...
 sheprd modal spotlight --title TITLE --target TARGET [--step '1/2'] [BODY...]
 sheprd modal cue yubikey|decision|secret|countdown|done
 sheprd modal clear [--id ID | --all]
 ```
+
+The floating HUD and progress pill stay on the macOS Space they opened on.
+`urgent`, `otp`, and `oauth` follow the person to every Space so a blocker
+such as a YubiKey touch is never missed. Pass `--spaces all` (or the
+`spaces: all` header in a chat directive) to show anything on every Space,
+or `--spaces current` to keep a blocker on its Space.
 
 ## Updating Sheprd on other machines
 
@@ -768,7 +795,15 @@ shows nothing.
 
 When that app offers a newer release, the host's sidebar header shows an
 **Update** pill. Clicking it, or `sheprd host update HOST`, opens a
-confirmation naming the machine and both versions. `HOST` accepts any enabled
+confirmation naming the machine and both versions. To update an entire fleet
+or every connected Sheprd (including this computer) at once, use
+**Settings > Fleet**, **Update All Sheprd…** in the app menu or App Updates
+dialog, `sheprd fleet update`, or `sheprd host update --all`: one confirmation
+lists every computer that will update and any that are offline or skipped
+(confirm with a click; Enter is ignored for batch confirmations), dispatches
+`sheprd update install --confirmed --json` to each remote host first, and
+starts this computer's own update only after every in-flight remote install
+request across all windows has returned. `HOST` accepts any enabled
 saved profile's ID or label from `host list`; profiles for different sessions on
 the same SSH machine share its update state. Confirming runs
 `sheprd update install --confirmed --json` there. The remote app's own

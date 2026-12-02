@@ -157,7 +157,7 @@ struct ChatScreen: View {
         }
         .sheet(isPresented: $showingSession) {
             if let store {
-                SessionSheet(key: key, store: store, name: name) {
+                SessionSheet(key: key, store: store, name: name, backend: item?.chat.backendName) {
                     showingSession = false
                     dismiss()
                 }
@@ -717,11 +717,21 @@ private struct ChatTitleRibbon: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .chatBarGlass(.rect(cornerRadius: 18))
         .frame(maxWidth: ChatDocument.readableWidth + 40)
         .padding(.horizontal, 14)
         .padding(.top, 4)
         .padding(.bottom, 2)
+    }
+}
+
+private extension View {
+    /// Glass for the bars over the top of the chat. Plain glass over a white
+    /// page all but vanishes, so a hairline and a soft shadow outline it.
+    func chatBarGlass(_ shape: some InsettableShape) -> some View {
+        glassEffect(.regular, in: shape)
+            .overlay(shape.strokeBorder(.separator, lineWidth: 1))
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
     }
 }
 
@@ -741,7 +751,7 @@ struct PinnedPrompt: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 10)
-            .glassEffect(.regular, in: .rect(cornerRadius: 16))
+            .chatBarGlass(.rect(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .frame(maxWidth: ChatDocument.readableWidth + 40)

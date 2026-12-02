@@ -21,6 +21,7 @@ pub(super) fn fleet(command: FleetCommand, context: &Context) -> crate::Result<O
         FleetCommand::Scrub { machine } => (FleetOp::Scrub { machine }, Part::All),
         FleetCommand::Invite { machine } => (FleetOp::Invite { machine }, Part::All),
         FleetCommand::Join { machine } => (FleetOp::Join { machine }, Part::All),
+        FleetCommand::Update => (FleetOp::Update, Part::All),
     };
     match context.call(Request::Fleet, op)? {
         Response::Done { message } => Ok(Output::message(message)),
@@ -39,7 +40,18 @@ pub(super) enum Part {
 
 /// What a reply prints, as text and as JSON.
 pub(super) fn output(reply: &Reply, part: Part) -> crate::Result<Output> {
-    let Reply::Status { view, error } = reply;
+    let (view, error) = match reply {
+        Reply::Status { view, error } => (view, error),
+        Reply::Update { targets, skipped } => {
+            let json = serde_json::json!({ "targets": targets, "skipped": skipped });
+            let out = Output::data(super::hosts::update_batch(targets, skipped, true), &json)?;
+            return Ok(if targets.is_empty() {
+                out.nothing()
+            } else {
+                out
+            });
+        }
+    };
     let Some(view) = view else {
         let json = serde_json::json!({ "fleet": null, "error": error });
         // A daemon that could not be read is a failure, not an answer that

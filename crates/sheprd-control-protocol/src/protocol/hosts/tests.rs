@@ -5,6 +5,7 @@ use crate::protocol::{Call, Caller, MAX_WAIT_SECONDS, Request, Response};
 mod automation;
 mod create;
 mod local_ports;
+mod pause_tag;
 mod quota;
 mod security;
 mod stack;
@@ -38,6 +39,7 @@ fn host_requests_have_a_stable_wire_form() {
         HostOp::Security,
         HostOp::Cloud,
         HostOp::CloudSetup { id: "w1".into() },
+        HostOp::UpdateAll,
     ] {
         let request = Request::Host(Call {
             caller: Caller::default(),
@@ -167,6 +169,19 @@ fn host_replies_round_trip() {
         Reply::System {
             load: None,
             note: Some("Not sampled".into()),
+        },
+        Reply::UpdateAll {
+            targets: vec![UpdateTarget {
+                host: "Studio".into(),
+                local: false,
+                current: Some("20261101.1".into()),
+                latest: Some("20261109.2".into()),
+                offered: true,
+            }],
+            skipped: vec![UpdateSkipped {
+                host: "Dev".into(),
+                reason: "updates are off in that build".into(),
+            }],
         },
     ] {
         let response = Response::Host { reply };

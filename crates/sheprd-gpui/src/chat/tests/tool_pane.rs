@@ -40,8 +40,13 @@ fn repeated_calls_share_one_live_row_and_fold_after_the_reply(cx: &mut TestAppCo
         },
         cx,
     );
-    let group = cx.debug_bounds("chat-tools-group-8").unwrap();
     assert!(cx.debug_bounds("chat-tool-1").is_none());
+    assert!(cx.debug_bounds("chat-tools-group-8").is_none());
+    assert!(cx.debug_bounds("chat-tools-call-8").is_some());
+    let grouped = cx.debug_bounds("chat-tools-mode-false").unwrap();
+    cx.simulate_click(grouped.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    let group = cx.debug_bounds("chat-tools-group-8").unwrap();
     cx.simulate_click(group.center(), Modifiers::default());
     poll(&view, &program, cx);
     let expanded = cx.debug_bounds("chat-tool-pane").unwrap();
@@ -104,9 +109,6 @@ fn reading_earlier_calls_pauses_the_live_timeline(cx: &mut TestAppContext) {
         },
         cx,
     );
-    let timeline = cx.debug_bounds("chat-tools-mode-true").unwrap();
-    cx.simulate_click(timeline.center(), Modifiers::default());
-    poll(&view, &program, cx);
     let position = cx.debug_bounds("chat-tools-call-11").unwrap().center();
     cx.simulate_event(ScrollEvent {
         position,
@@ -150,7 +152,7 @@ fn reading_earlier_calls_pauses_the_live_timeline(cx: &mut TestAppContext) {
 #[test]
 fn grouped_status_keeps_live_work_and_failures_when_a_newer_call_finishes() {
     use crate::chat::{
-        tool_pane::{Row, ToolPane, View},
+        tool_pane::{Row, Tally, ToolPane, View},
         tool_state::ToolState,
     };
     use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState};
@@ -171,30 +173,39 @@ fn grouped_status_keeps_live_work_and_failures_when_a_newer_call_finishes() {
         stoppable: false,
     });
     let mut pane = ToolPane::default();
-    let view = View::default();
-    pane.sync(&transcript);
+    let view = View {
+        timeline: false,
+        ..View::default()
+    };
     let key = EntryId(1);
-    assert_eq!(
-        pane.turns[&key].row(0, &view),
-        Some(Row::Group(
-            ToolKind::Read,
-            3,
-            2,
-            &[ToolState::Running, ToolState::Failed]
-        ))
-    );
+    let tally = |pane: &ToolPane| match pane.turns[&key].row(0, &view) {
+        Some(Row::Group(group, 3, 2, tally)) if group.kind == ToolKind::Read => tally,
+        row => panic!("unexpected first row {row:?}"),
+    };
+    pane.sync(&transcript);
+    let both = Tally {
+        done: 1,
+        failed: 1,
+        running: 1,
+        ..Tally::default()
+    };
+    assert_eq!(tally(&pane), both);
+    assert_eq!(both.standing(), ToolState::Running);
     transcript.activities[0].state = ActivityState::Finished;
     pane.sync(&transcript);
-    assert_eq!(
-        pane.turns[&key].row(0, &view),
-        Some(Row::Group(ToolKind::Read, 3, 2, &[ToolState::Failed]))
-    );
+    let failed = tally(&pane);
+    assert_eq!((failed.running, failed.failed, failed.done), (0, 1, 2));
+    assert_eq!(failed.standing(), ToolState::Failed);
     if let EntryKind::Tool(tool) = &mut transcript.entries[1].kind {
         tool.status = ToolStatus::Completed;
     }
     pane.sync(&transcript);
     assert_eq!(
-        pane.turns[&key].row(0, &view),
-        Some(Row::Group(ToolKind::Read, 3, 2, &[]))
+        tally(&pane),
+        Tally {
+            done: 3,
+            ..Tally::default()
+        }
     );
+    assert_eq!(pane.turns[&key].tally, tally(&pane));
 }

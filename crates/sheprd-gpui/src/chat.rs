@@ -102,6 +102,11 @@ const MAX_CHATS: usize = 256;
 /// few sessions, those are refused. With the multiplexer up, all of them
 /// share one channel, and the host takes [`sheprd_chat_protocol::mux::MAX_STREAMS`].
 const MAX_SSH_CHATS: usize = 16;
+/// Direct chats attached at once on a relay SSH host. All lanes share one
+/// 8-channel master there so the host stays within the relay's per-key
+/// session cap; capping direct chats leaves channels free for short scripts
+/// and the chat multiplexer itself.
+const MAX_RELAY_DIRECT_CHATS: usize = 6;
 /// Chat panes attached at once on a cloud machine or WSL distribution, each
 /// of which runs a process of its own through the machine's connector.
 const MAX_REMOTE_CHATS: usize = 16;
@@ -298,6 +303,9 @@ impl Route {
     /// and the multiplexer, while `multiplexed`, takes one of them too.
     pub(crate) fn max_direct_chats(&self, multiplexed: bool) -> usize {
         match self {
+            Self::Ssh(host) if sheprd_client::relay_host::is_relay_target(host) => {
+                MAX_RELAY_DIRECT_CHATS - usize::from(multiplexed)
+            }
             Self::Ssh(_) => MAX_SSH_CHATS - usize::from(multiplexed),
             Self::Remote(_) => MAX_REMOTE_CHATS,
             Self::Local => MAX_CHATS,
@@ -319,20 +327,24 @@ impl Route {
 /// The remote `/bin/sh` script that runs the first `sheprd-acp` found with
 /// `args`, or says where it looked and exits 127. `args` must be shell-safe;
 /// callers nesting this script in another shell must quote the complete script.
+/// Static paths are checked before `command -v` so normal launches fork no
+/// subshells.
 pub(crate) fn remote_program_script(args: &str) -> String {
     let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
-    let candidates: String = ["sheprd-acp", "herdr-acp"]
-        .into_iter()
-        .flat_map(|program| {
-            REMOTE_PROGRAM_DIRS
-                .iter()
-                .map(move |dir| format!("\"{dir}/{program}\" "))
-                .chain(std::iter::once(format!("\"$(command -v {program})\" ")))
-        })
-        .collect();
+    let dirs = |program: &str| -> String {
+        REMOTE_PROGRAM_DIRS
+            .iter()
+            .map(|dir| format!("\"{dir}/{program}\" "))
+            .collect()
+    };
+    let sheprd_dirs = dirs("sheprd-acp");
+    let herdr_dirs = dirs("herdr-acp");
     format!(
         // i18n: data
-        "for p in {installed} {candidates}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
+        "for p in {installed} {sheprd_dirs}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
+         p=\"$(command -v sheprd-acp)\" && [ -x \"$p\" ] && exec \"$p\" {args}; \
+         for p in {herdr_dirs}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
+         p=\"$(command -v herdr-acp)\" && [ -x \"$p\" ] && exec \"$p\" {args}; \
          echo \"sheprd-acp is not installed here: install it in ~/.herdr/bin\" >&2; exit 127"
     )
 }

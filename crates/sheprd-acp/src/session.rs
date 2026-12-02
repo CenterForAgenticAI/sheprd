@@ -9,6 +9,7 @@ mod briefs;
 mod carry;
 mod checkpoint;
 mod commands;
+mod compact;
 mod guests;
 mod harness;
 mod keep;
@@ -16,6 +17,7 @@ mod known;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod sign_in;
 mod steer;
 mod thread;
 mod watchdog;
@@ -224,12 +226,17 @@ pub(crate) struct Session<R: FnMut(Update)> {
     /// ACP authentication methods advertised in `initialize`.
     auth_methods: Vec<wire::AuthMethod>,
     briefs: briefs::Briefs,
+    /// When to say the agent waits on a browser sign-in, if it still does.
+    explain_sign_in_at: Option<std::time::Instant>,
     /// Whether this harness advertised `loadSession` in `initialize`.
     can_load_session: bool,
     /// Whether this harness takes prompts into a running turn.
     can_steer: bool,
     /// The whole commands of shell calls, which their titles cut short.
     commands: pull_requests::Commands,
+    /// Whether old tool output is being clipped, so the replacements that
+    /// clip it do not start clipping again.
+    compacting: bool,
     checkpoint: Option<checkpoint::Checkpoint>,
     config: Config,
     /// What the agent has been told besides the person's words.
@@ -371,9 +378,11 @@ impl<R: FnMut(Update)> Session<R> {
             auth_attempted: false,
             auth_methods: Vec::new(),
             briefs: briefs::Briefs::default(),
+            explain_sign_in_at: None,
             can_load_session: false,
             can_steer: false,
             commands: pull_requests::Commands::default(),
+            compacting: false,
             config,
             context,
             deferred: Vec::new(),
@@ -478,13 +487,16 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The next time the session thread should call [`Self::tick`], if any.
     pub(crate) fn next_tick(&self) -> Option<std::time::Instant> {
-        self.watchdog
-            .next_deadline(self.antigravity_quiet_after_reply())
+        let watchdog = self
+            .watchdog
+            .next_deadline(self.antigravity_quiet_after_reply());
+        watchdog.into_iter().chain(self.explain_sign_in_at).min()
     }
 
     /// Runs periodic session checks (such as the Antigravity silent-turn
     /// watchdog) as of `now`.
     pub(crate) fn tick(&mut self, now: std::time::Instant) {
+        self.explain_sign_in(now);
         let eligible = self.antigravity_quiet_after_reply();
         match self.watchdog.poll(now, eligible) {
             Some(watchdog::Action::Warn(after)) => {
@@ -575,6 +587,9 @@ impl<R: FnMut(Update)> Session<R> {
         if let Change::Truncate { before } = &change {
             self.keep_before_truncate(*before);
         }
+        // Clipped output is only the transcript's copy: the kept thread
+        // holds the whole entry, written before it was clipped.
+        self.keep_clipping(&change, self.compacting);
         if self.transcript.apply(&change).is_err() {
             // The session only emits changes made from its own transcript, so
             // one that does not fit is a bug; dropping it keeps every client
@@ -587,7 +602,9 @@ impl<R: FnMut(Update)> Session<R> {
         if let Some(checkpoint) = &mut self.checkpoint {
             checkpoint.changed(&change);
         }
-        self.keep_mark(&change);
+        if !self.compacting {
+            self.keep_mark(&change);
+        }
         self.seq += 1;
         let size = change_size(&change);
         while self.log.len() == LOG || (self.log_bytes + size > LOG_BYTES && !self.log.is_empty()) {
@@ -623,7 +640,10 @@ impl<R: FnMut(Update)> Session<R> {
         }
         self.report_activity();
         self.pictures_after(&change);
-        self.find_pull_requests(&change);
+        // Clipping an old call is no new work: it announces no pull request.
+        if !self.compacting {
+            self.find_pull_requests(&change);
+        }
         self.keep_after(&change);
         self.find_brief(&change);
     }
@@ -634,8 +654,23 @@ impl<R: FnMut(Update)> Session<R> {
         }
     }
 
-    /// Drops the oldest entries once the transcript holds too many or too much.
+    /// Keeps the transcript within its bounds: clips old tool output first,
+    /// then drops the oldest entries if it still holds too many or too much.
     fn bound(&mut self) {
+        if self.compacting {
+            return;
+        }
+        let clipped = compact::compacted(&self.transcript.entries);
+        if let Some(last) = clipped.last() {
+            // The kept thread holds every entry whole: those still waiting
+            // to be written go before their output is clipped.
+            self.keep_before_truncate(sheprd_chat_protocol::EntryId(last.id.0 + 1));
+            self.compacting = true;
+            for entry in clipped {
+                self.emit(Change::Replace { entry });
+            }
+            self.compacting = false;
+        }
         let drop = keep_from(&self.transcript.entries);
         if drop > 0 {
             let before = self.transcript.entries[drop].id;
@@ -790,6 +825,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The session cannot continue: say why, and stop taking prompts.
     fn fail(&mut self, message: &str) {
+        self.explain_sign_in_at = None;
         let notice = self
             .projector
             .notice(sheprd_chat_protocol::NoticeLevel::Error, message);

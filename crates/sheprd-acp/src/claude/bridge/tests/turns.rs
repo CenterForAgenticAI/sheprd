@@ -363,6 +363,34 @@ fn stop_reasons_and_failures_end_the_turn() {
 }
 
 #[test]
+fn a_turn_refused_signed_out_fails_as_needing_sign_in() {
+    let mut bridge = opened();
+    prompt(&mut bridge, 2, "hi");
+    // What Claude Code 2.1 answers with no credentials.
+    let text = "Not logged in · Please run /login";
+    let reply = json!({"type": "assistant", "error": "authentication_failed",
+        "parent_tool_use_id": null, "message": {"id": "m1", "model": "<synthetic>",
+        "role": "assistant", "content": [{"type": "text", "text": text}]}});
+    assert!(
+        bridge.on_harness(&reply).is_empty(),
+        "its advice is not shown"
+    );
+    let mut failure = result("success", None);
+    failure["is_error"] = json!(true);
+    failure["result"] = json!(text);
+    let outs = bridge.on_harness(&failure);
+    let error = response(outs.last().unwrap(), 2).as_ref().unwrap_err();
+    assert_eq!(error.code, wire::Error::auth_required().code);
+    assert_eq!(error.message, "Not logged in");
+    // Signed in again, the next failure is an ordinary one.
+    prompt(&mut bridge, 3, "again");
+    failure["result"] = json!("API Error: overloaded");
+    let outs = bridge.on_harness(&failure);
+    let error = response(outs.last().unwrap(), 3).as_ref().unwrap_err();
+    assert_eq!(error.message, "API Error: overloaded");
+}
+
+#[test]
 fn cancelling_interrupts_claude_and_ends_the_turn_as_cancelled() {
     let mut bridge = opened();
     assert!(

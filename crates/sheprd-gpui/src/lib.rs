@@ -159,6 +159,7 @@ mod settings_panel;
 mod settings_window;
 #[cfg(unix)]
 mod setup_relay;
+mod shared_checkout;
 mod sidebar;
 mod smooth_scroll;
 mod sound;
@@ -252,7 +253,7 @@ use sheprd_remote::sprites;
 pub(crate) use {
     actions::{
         CheckForUpdates, Hide, HideOthers, Minimize, PlaySound, Quit, RunCommand, ShowAll,
-        ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, ZoomWindow, bind_keys,
+        ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, UpdateAllSheprd, ZoomWindow, bind_keys,
     },
     app::open_additional_window,
     constants::{APP_VERSION, RELEASE_BUILD, TAB_HEIGHT, TAB_WIDTH, WINDOW_TITLE},

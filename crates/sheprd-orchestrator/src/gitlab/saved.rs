@@ -268,9 +268,8 @@ pub fn now() -> u64 {
 
 /// The folder the GUI config, and so the private credential file, lives in.
 fn directory() -> Result<PathBuf, Error> {
-    Ok(sheprd_client::local_path::config_root()
-        .map_err(Error::Directory)?
-        .join("herdr"))
+    sheprd_client::config_migration::prepare_credential_dir(ENTRY.file.to_str().ok())
+        .map_err(Error::Directory)
 }
 
 /// Every kept sign-in in `store`.

@@ -27,9 +27,19 @@ fn installation_cli_accepts_only_supported_agents_and_help() {
     ] {
         assert_eq!(
             parse(["session-install".into(), name.into()]).unwrap(),
-            Parsed::Session(Command::Install(agent))
+            Parsed::Session(Command::Install {
+                agent,
+                locks: false
+            })
         );
     }
+    assert_eq!(
+        parse(["session-install".into(), "claude".into(), "--locks".into()]).unwrap(),
+        Parsed::Session(Command::Install {
+            agent: AgentKind::Claude,
+            locks: true
+        })
+    );
     assert_eq!(
         parse(["session-install".into(), "--help".into()]).unwrap(),
         Parsed::Help

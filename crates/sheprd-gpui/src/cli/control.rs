@@ -9,6 +9,7 @@ mod chat;
 mod exec;
 mod fleet;
 mod hosts;
+mod locks;
 mod machine_agent;
 #[cfg(feature = "mcp")]
 mod mcp;
@@ -36,6 +37,7 @@ pub use fleet::FleetCommand;
 pub use hosts::{
     AutomationCommand, CloudCommand, HostCommand, PortsCommand, PrCommand, SecurityCommand,
 };
+pub use locks::{LockCommand, LockHookCommand, LockHooksCommand};
 #[cfg(feature = "mcp")]
 pub use mcp::{McpClient, McpCommand};
 pub use memory::{MemoryAdd, MemoryCommand};
@@ -86,6 +88,8 @@ pub enum ControlCommand {
     Chat(ChatCommand),
     Px0,
     Labels(sheprd_remote_control::control::labels::Command),
+    /// Path-scoped tab file locks and managed agent lock hooks.
+    Lock(LockCommand),
     Notes(NotesCommand),
     Memory(MemoryCommand),
     /// `sheprd mcp`: an MCP server on stdio, or a client's configuration.
@@ -214,6 +218,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "labels",
         "Manage agent and worktree tags shown on paired phones",
+    ),
+    (
+        "lock",
+        "Path-scoped file locks across tabs sharing a checkout",
     ),
     ("notes", "Notes kept on worktrees"),
     (
@@ -423,6 +431,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
                 |_| CliError::InvalidValue(sheprd_remote_control::control::labels::USAGE),
             )?,
         ),
+        "lock" => ControlCommand::Lock(locks::command(args)?),
         "notes" => ControlCommand::Notes(work::notes(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
         #[cfg(feature = "mcp")]
