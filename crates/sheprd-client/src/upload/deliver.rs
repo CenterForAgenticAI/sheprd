@@ -127,7 +127,10 @@ mod posix {
         fs::{self, File},
         io::Read,
         net::Shutdown,
-        os::{fd::OwnedFd, unix::net::UnixStream},
+        os::{
+            fd::OwnedFd,
+            unix::{fs::PermissionsExt, net::UnixStream},
+        },
         path::Path,
         process::Stdio,
         time::{Duration, Instant},
@@ -143,11 +146,13 @@ mod posix {
             file: File,
             name: String,
             len: u64,
+            mode: u32,
         },
         Directory {
             dir: PathBuf,
             name: String,
             est_bytes: u64,
+            mode: u32,
         },
     }
 
@@ -217,16 +222,28 @@ mod posix {
             let metadata = file.metadata().map_err(|e| {
                 Error::storage(StorageOperation::Metadata, path, Error::UploadIo(e))
             })?;
+            let raw_mode = metadata.permissions().mode() & 0o777;
             if metadata.is_file() {
                 let len = metadata.len();
+                let mode = if name.starts_with('.') {
+                    0o600
+                } else {
+                    (raw_mode & 0o644) | 0o600
+                };
                 sizes.push(len);
                 sources.push(Source::File {
                     file,
                     name: name.to_owned(),
                     len,
+                    mode,
                 });
             } else if metadata.is_dir() {
                 drop(file);
+                let mode = if name.starts_with('.') {
+                    0o700
+                } else {
+                    (raw_mode & 0o755) | 0o700
+                };
                 let dir = if path.is_relative() {
                     PathBuf::from(".").join(path)
                 } else {
@@ -239,6 +256,7 @@ mod posix {
                     dir,
                     name: name.to_owned(),
                     est_bytes: est,
+                    mode,
                 });
             } else {
                 return Err(Error::UploadNotFile);
@@ -254,7 +272,7 @@ mod posix {
             DeliveryDestination::Inbox => {
                 r#"home=$(CDPATH= cd -P -- "${HOME:-}" && pwd -P) || exit 1
 dest="${home%/}/sheprd-inbox"
-mkdir -p -- "$dest" || exit 1
+(umask 077 && mkdir -p -- "$dest") || exit 1
 dest=$(CDPATH= cd -P -- "$dest" && pwd -P) || exit 1"#
                     .to_owned()
             }
@@ -270,18 +288,21 @@ dest=$(CDPATH= cd -P -- "$raw" && pwd -P) || exit 1"#,
         }
     }
 
-    fn receive_file_command(destination: &DeliveryDestination, name: &str, len: u64) -> String {
+    fn receive_file_command(
+        destination: &DeliveryDestination,
+        name: &str,
+        len: u64,
+        mode: u32,
+    ) -> String {
         let (stem, ext) = split_keep_both(name, false);
-        let umask_line = if name.starts_with('.') {
-            "umask 077"
-        } else {
-            "umask 022"
-        };
+        let octal_mode = format!("{mode:04o}");
         shell(&format!(
-            r#"{umask_line}
+            r#"umask 077
 part=
+lock=
+locked=0
 complete=0
-trap 'if [ "$complete" != 1 ] && [ -n "$part" ]; then rm -f -- "$part"; fi' 0
+trap 'if [ "$locked" = 1 ] && [ -n "$lock" ]; then rmdir -- "$lock" 2>/dev/null || true; fi; if [ "$complete" != 1 ] && [ -n "$part" ]; then rm -f -- "$part"; fi' 0
 trap 'exit 1' HUP INT TERM
 {resolve}
 part=$(mktemp "${{dest%/}}/.sheprd-part.XXXXXXXXXXXX") || exit 1
@@ -289,6 +310,7 @@ printf 'sheprd-deliver-ready:1\n%s\n' "$dest" || exit 1
 cat > "$part" || exit 1
 bytes=$(wc -c < "$part" | tr -d '[:space:]') || exit 1
 [ "$bytes" = {len} ] || exit 1
+chmod {octal_mode} "$part" || exit 1
 name={name}
 stem={stem}
 ext={ext}
@@ -296,6 +318,11 @@ has_link=0
 if command -v link >/dev/null 2>&1; then
   has_link=1
 fi
+has_perl=0
+if command -v perl >/dev/null 2>&1; then
+  has_perl=1
+fi
+lock="${{dest%/}}/.sheprd-publish.lock"
 n=1
 final=
 while [ "$n" -le 999 ]; do
@@ -309,26 +336,40 @@ while [ "$n" -le 999 ]; do
     final="$cand"
     break
   fi
+  if ln -T -- "$part" "$cand" 2>/dev/null; then
+    rm -f -- "$part"
+    final="$cand"
+    break
+  fi
   if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
-    if (set -C; {{ cat -- "$part" || exit 42; }} > "$cand") 2>/dev/null; then
-      cbytes=$(wc -c < "$cand" | tr -d '[:space:]') || {{ rm -f -- "$cand"; exit 1; }}
-      if [ "$cbytes" != {len} ]; then
-        rm -f -- "$cand"
-        exit 1
-      fi
-      rm -f -- "$part"
-      final="$cand"
-      break
-    else
-      rc=$?
-      if [ "$rc" -eq 42 ]; then
-        rm -f -- "$cand"
-        exit 1
+    if [ "$locked" -eq 0 ]; then
+      tries=0
+      while ! mkdir -m 0700 -- "$lock" 2>/dev/null; do
+        tries=$((tries + 1))
+        [ "$tries" -le 300 ] || exit 1
+        sleep 0.05 2>/dev/null || sleep 1
+      done
+      locked=1
+    fi
+    if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
+      if mv -n -T -- "$part" "$cand" 2>/dev/null && [ ! -e "$part" ]; then
+        final="$cand"
+        break
+      elif [ "$has_perl" -eq 1 ] && perl -e 'exit 1 if -e $ARGV[1] || -l $ARGV[1]; rename($ARGV[0], $ARGV[1]) or exit 1' "$part" "$cand" 2>/dev/null && [ ! -e "$part" ]; then
+        final="$cand"
+        break
+      elif [ "$has_perl" -eq 0 ] && mv -n -- "$part" "$cand" 2>/dev/null && [ ! -e "$part" ]; then
+        final="$cand"
+        break
       fi
     fi
   fi
   n=$((n + 1))
 done
+if [ "$locked" -eq 1 ]; then
+  rmdir -- "$lock" 2>/dev/null || true
+  locked=0
+fi
 [ -n "$final" ] || exit 1
 printf 'sheprd-deliver-complete:1\n%s\n' "$final" || exit 1
 complete=1
@@ -340,7 +381,8 @@ complete=1
         ))
     }
 
-    fn receive_dir_command(destination: &DeliveryDestination, name: &str) -> String {
+    fn receive_dir_command(destination: &DeliveryDestination, name: &str, mode: u32) -> String {
+        let octal_mode = format!("{mode:04o}");
         let umask_line = if name.starts_with('.') {
             "umask 077"
         } else {
@@ -349,17 +391,39 @@ complete=1
         shell(&format!(
             r#"{umask_line}
 stage=
-created=
+lock=
+locked=0
 complete=0
-trap 'if [ "$complete" != 1 ]; then if [ -n "$created" ]; then chmod -R u+w "$created" 2>/dev/null || true; rm -rf -- "$created"; fi; if [ -n "$stage" ]; then chmod -R u+w "$stage" 2>/dev/null || true; rm -rf -- "$stage"; fi; fi' 0
+trap 'if [ "$locked" = 1 ] && [ -n "$lock" ]; then rmdir -- "$lock" 2>/dev/null || true; fi; if [ "$complete" != 1 ] && [ -n "$stage" ]; then chmod -R u+w "$stage" 2>/dev/null || true; rm -rf -- "$stage"; fi' 0
 trap 'exit 1' HUP INT TERM
 {resolve}
 stage=$(mktemp -d "${{dest%/}}/.sheprd-part.XXXXXXXXXXXX") || exit 1
-mkdir -- "$stage/payload" || exit 1
+mkdir -m 0700 -- "$stage/payload" || exit 1
 printf 'sheprd-deliver-ready:1\n%s\n' "$dest" || exit 1
 tar -xzf - -C "$stage/payload" || exit 1
 cat >/dev/null 2>&1 || true
-chmod u+rwx "$stage/payload" || exit 1
+chmod {octal_mode} "$stage/payload" || exit 1
+has_mv_nt=0
+if mkdir -- "$stage/.probe-src" 2>/dev/null; then
+  if mv -n -T -- "$stage/.probe-src" "$stage/.probe-dst" 2>/dev/null && [ -d "$stage/.probe-dst" ]; then
+    has_mv_nt=1
+    rmdir -- "$stage/.probe-dst" 2>/dev/null || true
+  else
+    rmdir -- "$stage/.probe-src" "$stage/.probe-dst" 2>/dev/null || true
+  fi
+fi
+has_perl=0
+if command -v perl >/dev/null 2>&1; then
+  has_perl=1
+fi
+lock="${{dest%/}}/.sheprd-publish.lock"
+tries=0
+while ! mkdir -m 0700 -- "$lock" 2>/dev/null; do
+  tries=$((tries + 1))
+  [ "$tries" -le 300 ] || exit 1
+  sleep 0.05 2>/dev/null || sleep 1
+done
+locked=1
 name={name}
 n=1
 final=
@@ -369,21 +433,25 @@ while [ "$n" -le 999 ]; do
   else
     cand="${{dest%/}}/$name ($n)"
   fi
-  if mkdir -- "$cand" 2>/dev/null; then
-    created="$cand"
-    (cd -- "$stage/payload" && for entry in * .[!.]* ..?*; do
-      [ -e "$entry" ] || [ -L "$entry" ] || continue
-      mv -- "$entry" "$cand/" || exit 1
-    done) || exit 1
-    chmod -R u+w "$stage" 2>/dev/null || true
-    rm -rf -- "$stage"
-    stage=
-    final="$cand"
-    break
+  if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
+    if [ "$has_mv_nt" -eq 1 ] && mv -n -T -- "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
+      final="$cand"
+      break
+    elif [ "$has_mv_nt" -eq 0 ] && [ "$has_perl" -eq 1 ] && perl -e 'exit 1 if -e $ARGV[1] || -l $ARGV[1]; rename($ARGV[0], $ARGV[1]) or exit 1' "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
+      final="$cand"
+      break
+    elif [ "$has_mv_nt" -eq 0 ] && [ "$has_perl" -eq 0 ] && mv -n -- "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
+      final="$cand"
+      break
+    fi
   fi
   n=$((n + 1))
 done
+rmdir -- "$lock" 2>/dev/null || true
+locked=0
 [ -n "$final" ] || exit 1
+rmdir -- "$stage" 2>/dev/null || rm -rf -- "$stage"
+stage=
 printf 'sheprd-deliver-complete:1\n%s\n' "$final" || exit 1
 complete=1
 "#,
@@ -519,8 +587,9 @@ complete=1
                         mut file,
                         name,
                         len,
+                        mode,
                     } => {
-                        let script = receive_file_command(destination, &name, len);
+                        let script = receive_file_command(destination, &name, len, mode);
                         let (mut stream, mut child) = spawn(command(&script)?)?;
                         if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-ready:1" {
                             return Err(Error::UploadResponse);
@@ -546,8 +615,9 @@ complete=1
                         dir,
                         name,
                         est_bytes,
+                        mode,
                     } => {
-                        let script = receive_dir_command(destination, &name);
+                        let script = receive_dir_command(destination, &name, mode);
                         let (mut stream, mut child) = spawn(command(&script)?)?;
                         if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-ready:1" {
                             return Err(Error::UploadResponse);

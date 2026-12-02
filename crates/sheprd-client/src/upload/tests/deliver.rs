@@ -227,8 +227,10 @@ fn noclobber_fallback_without_link_utility_preserves_existing_entries() {
     )
     .unwrap();
 
-    // Build a minimal PATH directory with cat, mktemp, rm, tr, wc, mkdir — intentionally omitting `link`.
-    for tool in ["cat", "mktemp", "rm", "tr", "wc", "mkdir"] {
+    // Build a minimal PATH directory with standard utilities, intentionally omitting `link`.
+    for tool in [
+        "cat", "chmod", "ln", "mktemp", "mv", "rm", "rmdir", "sleep", "tr", "wc", "mkdir",
+    ] {
         for dir in ["/bin", "/usr/bin"] {
             let candidate = Path::new(dir).join(tool);
             if candidate.exists() {
@@ -237,6 +239,7 @@ fn noclobber_fallback_without_link_utility_preserves_existing_entries() {
             }
         }
     }
+    fs::set_permissions(&incoming, fs::Permissions::from_mode(0o644)).unwrap();
 
     let cancelled = AtomicBool::new(false);
     let delivered = deliver_to_host_with(
@@ -257,6 +260,10 @@ fn noclobber_fallback_without_link_utility_preserves_existing_entries() {
         "expected slot 4, got {delivered:?}"
     );
     assert_eq!(fs::read(&delivered[0]).unwrap(), b"fresh");
+    assert_eq!(
+        fs::metadata(&delivered[0]).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
     assert_eq!(fs::read(dest.path().join("note.txt")).unwrap(), b"keep-1");
     assert_eq!(
         fs::read_dir(dest.path().join("note (2).txt"))
@@ -265,6 +272,100 @@ fn noclobber_fallback_without_link_utility_preserves_existing_entries() {
         0
     );
     assert!(!dest.path().join("nonexistent").exists());
+    assert!(!dest.path().join(".sheprd-publish.lock").exists());
+}
+
+#[test]
+fn private_folders_and_files_preserve_restrictive_permissions_and_inbox_is_private() {
+    let src = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let shared_dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(shared_dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let private_dir = src.path().join("secrets");
+    fs::create_dir(&private_dir).unwrap();
+    fs::write(private_dir.join("token.txt"), b"top-secret").unwrap();
+    fs::set_permissions(
+        private_dir.join("token.txt"),
+        fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    fs::set_permissions(&private_dir, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let private_file = src.path().join("key.pem");
+    fs::write(&private_file, b"PRIVATE KEY").unwrap();
+    fs::set_permissions(&private_file, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let normal_file = src.path().join("readme.txt");
+    fs::write(&normal_file, b"hello").unwrap();
+    fs::set_permissions(&normal_file, fs::Permissions::from_mode(0o644)).unwrap();
+
+    let cancelled = AtomicBool::new(false);
+    let inbox_delivered = deliver_to_host_with(
+        &[private_dir.clone(), private_file, normal_file],
+        &DeliveryDestination::Inbox,
+        &cancelled,
+        |_, _| {},
+        |script| Ok(local_shell(home.path(), script)),
+    )
+    .unwrap();
+
+    let inbox_mode = fs::metadata(home.path().join("sheprd-inbox"))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(inbox_mode, 0o700, "newly created inbox must be 0700");
+    assert_eq!(
+        fs::metadata(&inbox_delivered[0])
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700,
+        "0700 local folder must stay 0700 in inbox"
+    );
+    assert_eq!(
+        fs::metadata(&inbox_delivered[1])
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600,
+        "0600 local file must stay 0600"
+    );
+    assert_eq!(
+        fs::metadata(&inbox_delivered[2])
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o644,
+        "0644 local file must land 0644"
+    );
+
+    let shared_delivered = deliver_to_host_with(
+        std::slice::from_ref(&private_dir),
+        &DeliveryDestination::Directory(shared_dir.path().to_string_lossy().into_owned()),
+        &cancelled,
+        |_, _| {},
+        |script| Ok(local_shell(home.path(), script)),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::metadata(&shared_delivered[0])
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700,
+        "0700 local folder must stay 0700 inside a 0755 destination"
+    );
+    assert_eq!(
+        fs::read(Path::new(&shared_delivered[0]).join("token.txt")).unwrap(),
+        b"top-secret"
+    );
+    assert!(!shared_dir.path().join(".sheprd-publish.lock").exists());
 }
 
 #[test]
