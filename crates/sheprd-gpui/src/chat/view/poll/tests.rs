@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
-use super::*;
+use super::{scan::duration, *};
 
 fn poll(command: &str) -> Option<Poll> {
     Poll::of(command)
@@ -128,4 +128,62 @@ fn spans_read_briefly() {
     assert_eq!(bare(span(300_000)), "5m");
     assert_eq!(bare(span(90_000)), "1m 30s");
     assert_eq!(bare(span(7_200_000)), "2h");
+}
+
+#[core::prelude::v1::test]
+fn a_shell_run_by_its_path_is_read_through() {
+    assert_eq!(
+        poll_target("/bin/zsh -lc 'gh pr checks 1827 --watch'"),
+        Some(Target::Checks(Some(1827)))
+    );
+    assert_eq!(poll_target("/bin/bash -c 'sleep 60'"), Some(Target::Pause));
+    assert_eq!(poll_target("/bin/bash -c 'cargo test'"), None);
+}
+
+#[core::prelude::v1::test]
+fn quoted_text_is_not_a_command() {
+    assert_eq!(
+        poll(r"printf '%s\n' 'echo ready; sleep 60; gh pr checks 1827' > wait.sh && cargo test"),
+        None
+    );
+    assert_eq!(poll(r#"git commit -m "fix: wait (sleep 60) for CI""#), None);
+    // A redirection's `&` and a `${…}` stay inside their words.
+    let poll =
+        poll("while true; do sleep ${DELAY:-30}; gh run view 5 2>&1 | tail -1; done").unwrap();
+    assert_eq!(poll.target, Target::Run(Some("5".into())));
+}
+
+#[core::prelude::v1::test]
+fn option_values_are_not_the_number() {
+    assert_eq!(
+        poll_target("gh pr checks --watch --interval 30 1827"),
+        Some(Target::Checks(Some(1827)))
+    );
+    assert_eq!(
+        poll_target("gh run watch -i 30 -R o/r 9988"),
+        Some(Target::Run(Some("9988".into())))
+    );
+    assert_eq!(
+        poll_target("sleep 20; gh pr view --json state -q .state 7"),
+        Some(Target::Pull(7))
+    );
+}
+
+#[core::prelude::v1::test]
+fn a_loop_that_ended_is_not_the_wait() {
+    // It only works, then the command pauses once.
+    let poll = poll(r#"for i in $(seq 1 3); do echo "$i"; done; sleep 60"#).unwrap();
+    assert_eq!(poll.every_ms, None);
+    assert_eq!(poll.limit_ms, Some(60_000));
+    assert_eq!(poll.target, Target::Pause);
+    // A loop that waited keeps its count, and what follows reads its result.
+    let poll =
+        Poll::of("for i in {1..3}; do sleep 10; gh pr checks 4; done; sleep 30; ./report.sh")
+            .unwrap();
+    assert_eq!(poll.every_ms, Some(10_000));
+    assert_eq!(poll.limit_ms, Some(30_000));
+    assert_eq!(poll.target, Target::Checks(Some(4)));
+    // A count inside the body is not the loop's.
+    let poll = Poll::of("while true; do seq 1 5; sleep 3; done").unwrap();
+    assert_eq!(poll.limit_ms, None);
 }

@@ -363,3 +363,35 @@ fn an_ordinary_command_still_runs() {
     assert_eq!(working.phase, Phase::Running);
     assert_eq!(working.wait, None);
 }
+
+#[core::prelude::v1::test]
+fn a_wait_below_the_first_line_is_read_from_the_whole_command() {
+    let whole = "export GH_TOKEN=\"$(gh auth token)\"\nfor i in $(seq 1 9); do\n  sleep 60\n  gh pr checks 1827\ndone";
+    // As the bridges title a command of many lines.
+    let mut wait = tool(
+        ToolKind::Execute,
+        "`export GH_TOKEN=\"$(gh auth token)\"` (+4 more lines)",
+        ToolStatus::InProgress,
+    );
+    wait.content = vec![ToolContent::Text { text: whole.into() }];
+    assert_eq!(command(&wait), whole);
+    let transcript = working(vec![prompt(), EntryKind::Tool(wait.clone())]);
+    assert_eq!(Working::of(&transcript, 0).unwrap().phase, Phase::Polling);
+
+    // Output in place of the command is not read as it.
+    wait.content = vec![ToolContent::Text {
+        text: "sleep 60\nok".into(),
+    }];
+    assert_eq!(command(&wait), "export GH_TOKEN=\"$(gh auth token)\"");
+    wait.content.clear();
+    assert_eq!(command(&wait), "export GH_TOKEN=\"$(gh auth token)\"");
+    // A one-line command keeps its ticks off.
+    assert_eq!(
+        command(&tool(
+            ToolKind::Execute,
+            "`sleep 60`",
+            ToolStatus::InProgress
+        )),
+        "sleep 60"
+    );
+}

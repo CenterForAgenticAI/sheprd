@@ -18,7 +18,9 @@ use crate::{
     notifications::safe_text,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::{EntryKind, Status, Tool, ToolKind, ToolStatus, Transcript};
+use sheprd_chat_protocol::{
+    EntryKind, Status, Tool, ToolContent, ToolKind, ToolStatus, Transcript,
+};
 use std::time::Duration;
 
 /// One beat of the dot's pulse.
@@ -186,7 +188,7 @@ impl Working {
         let poll = running
             .first()
             .filter(|tool| matches!(tool.kind, ToolKind::Execute | ToolKind::Other))
-            .and_then(|tool| Poll::of(plain(&tool.title)));
+            .and_then(|tool| Poll::of(command(tool)));
         let step_ms = running
             .first()
             .and_then(|tool| tool.started_ms)
@@ -346,6 +348,29 @@ fn step_title(title: &str) -> String {
         fl!("chat-working")
     } else {
         line
+    }
+}
+
+/// The command a step runs, whole when its card keeps it: a bridge titles a
+/// command of many lines by its first, as "`first` (+2 more lines)", and
+/// puts the whole command first in the call's content.
+fn command(tool: &Tool) -> &str {
+    let title = tool.title.trim();
+    let first = title.strip_prefix('`').and_then(|inner| {
+        let end = inner.rfind('`')?;
+        let more = inner[end + 1..].trim();
+        (more.starts_with("(+") && more.ends_with(')')).then(|| &inner[..end])
+    });
+    let Some(first) = first else {
+        return plain(title);
+    };
+    match tool.content.first() {
+        Some(ToolContent::Text { text })
+            if text.lines().next().map(str::trim_end) == Some(first.trim_end()) =>
+        {
+            text
+        }
+        _ => first,
     }
 }
 
