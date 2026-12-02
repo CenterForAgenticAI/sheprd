@@ -141,11 +141,14 @@ impl Localize for Error {
             Self::ScriptConnect(error) => {
                 fl!("error-client-script-connect", error = error.to_string())
             }
-            Self::ScriptExit { status, stderr } => fl!(
-                "error-client-script-exit",
-                status = status.to_string(),
-                stderr = stderr.as_str()
-            ),
+            Self::ScriptExit { status, stderr } => match herdr_message(stderr) {
+                Some(message) => message,
+                None => fl!(
+                    "error-client-script-exit",
+                    status = status.to_string(),
+                    stderr = stderr.as_str()
+                ),
+            },
             Self::ScriptInput(_) => fl!("error-client-script-input"),
             Self::ScriptIo(_) => fl!("error-client-script-io"),
             Self::ScriptOutput(_) => fl!("error-client-script-output"),
@@ -204,4 +207,21 @@ impl Localize for Error {
             // keep-sorted end
         }
     }
+}
+
+/// The message of the JSON error Herdr's CLI prints, as
+/// `{"error":{"code":…,"message":…},"id":…}`: the reason in Herdr's own
+/// words, rather than the exit status and raw JSON around it.
+pub(super) fn herdr_message(stderr: &str) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Reply {
+        error: Body,
+    }
+    #[derive(serde::Deserialize)]
+    struct Body {
+        message: String,
+    }
+    let reply: Reply = serde_json::from_str(stderr.trim()).ok()?;
+    let message = reply.error.message.trim();
+    (!message.is_empty()).then(|| message.to_owned())
 }
