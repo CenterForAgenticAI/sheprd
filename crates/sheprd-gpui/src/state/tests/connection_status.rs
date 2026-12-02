@@ -123,3 +123,19 @@ fn connection_status_and_error_priority_follow_lifecycle() {
         "Connected; waiting for snapshot"
     );
 }
+
+#[test]
+fn multiline_errors_collapse_to_a_single_status_line() {
+    let state = LiveState {
+        status: ConnectionStatus::Connected,
+        ..LiveState::default()
+    };
+    let multiline = "Could not start Pi in the new worktree: host script failed (exit status: 255): relay-connect: Limited\r\nConnection closed by UNKNOWN port 65535\n";
+    let status = state.status_text(Some(multiline));
+    assert!(!status.contains(['\n', '\r']));
+    assert_eq!(
+        status,
+        "\u{2068}Connected\u{2069}: \u{2068}Could not start Pi in the new worktree: host script failed (exit status: 255): relay-connect: Limited Connection closed by UNKNOWN port 65535\u{2069}"
+    );
+    assert_eq!(state.status_text(Some(" \n\r\n ")), "Connected");
+}

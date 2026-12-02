@@ -119,12 +119,16 @@ impl SheprdWindow {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .when_some(status, |row, status| {
+                        let tooltip = crate::truncate::one_line(&status, 300);
                         row.child(
                             div()
                                 .id("connection-message")
                                 .debug_selector(|| "connection-message".into())
                                 .role(Role::Label)
                                 .aria_value(status.clone())
+                                .min_w_0()
+                                .truncate()
+                                .tooltip(self.hint(tooltip))
                                 .child(status),
                         )
                     }),
