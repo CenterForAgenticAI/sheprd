@@ -301,6 +301,44 @@ fn file_named_publish_lock_does_not_block_later_folder_drops() {
 }
 
 #[test]
+fn folder_delivery_falls_back_to_tmpdir_lock_when_home_is_readonly() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let folder = src.path().join("bundle");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("item.txt"), b"ok").unwrap();
+
+    // Readable but non-writable HOME: creating `$HOME/.cache/sheprd/locks` must
+    // fail and cleanly fall back to `$TMPDIR`.
+    fs::set_permissions(home.path(), fs::Permissions::from_mode(0o555)).unwrap();
+
+    let cancelled = AtomicBool::new(false);
+    let result = deliver_to_host_with(
+        std::slice::from_ref(&folder),
+        &DeliveryDestination::Directory(dest.path().to_string_lossy().into_owned()),
+        &cancelled,
+        |_, _| {},
+        |script| {
+            let mut cmd = local_shell(home.path(), script);
+            cmd.env("TMPDIR", tmp.path());
+            Ok(cmd)
+        },
+    );
+    // Restore permissions before asserting so tempdir cleanup always succeeds.
+    fs::set_permissions(home.path(), fs::Permissions::from_mode(0o755)).unwrap();
+
+    let delivered = result.unwrap();
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0].ends_with("/bundle"));
+    assert_eq!(
+        fs::read(Path::new(&delivered[0]).join("item.txt")).unwrap(),
+        b"ok"
+    );
+}
+
+#[test]
 fn private_folders_and_files_preserve_restrictive_permissions_and_inbox_is_private() {
     let src = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();

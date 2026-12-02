@@ -384,6 +384,21 @@ complete=0
 trap 'if [ "$locked" = 1 ] && [ -n "$lock" ]; then rmdir -- "$lock" 2>/dev/null || true; fi; if [ "$complete" != 1 ] && [ -n "$stage" ]; then chmod -R u+w "$stage" 2>/dev/null || true; rm -rf -- "$stage"; fi' 0
 trap 'exit 1' HUP INT TERM
 {resolve}
+lock_root=
+if [ -n "${{HOME:-}}" ] && lock_home=$(CDPATH= cd -P -- "$HOME" 2>/dev/null && pwd -P); then
+  cand_lock_root="${{lock_home%/}}/.cache/sheprd/locks"
+  if (umask 077 && mkdir -p -- "$cand_lock_root" 2>/dev/null) && [ -d "$cand_lock_root" ] && [ ! -L "$cand_lock_root" ] && [ -w "$cand_lock_root" ]; then
+    lock_root="$cand_lock_root"
+  fi
+fi
+if [ -z "$lock_root" ]; then
+  lock_tmp=$(CDPATH= cd -P -- "${{TMPDIR:-/tmp}}" && pwd -P) || exit 1
+  cand_lock_root="${{lock_tmp%/}}/sheprd-locks-$(id -u)"
+  if (umask 077 && mkdir -p -- "$cand_lock_root" 2>/dev/null) && [ -d "$cand_lock_root" ] && [ ! -L "$cand_lock_root" ] && [ -w "$cand_lock_root" ]; then
+    lock_root="$cand_lock_root"
+  fi
+fi
+[ -n "$lock_root" ] || exit 1
 stage=$(mktemp -d "${{dest%/}}/.sheprd-part.XXXXXXXXXXXX") || exit 1
 mkdir -m 0700 -- "$stage/payload" || exit 1
 printf 'sheprd-deliver-ready:1\n%s\n' "$dest" || exit 1
@@ -406,15 +421,6 @@ if [ -z "$publish_mode" ] && command -v perl >/dev/null 2>&1; then
   publish_mode=perl
 fi
 [ -n "$publish_mode" ] || exit 1
-lock_root=
-if [ -n "${{HOME:-}}" ] && lock_home=$(CDPATH= cd -P -- "$HOME" 2>/dev/null && pwd -P); then
-  lock_root="${{lock_home%/}}/.cache/sheprd/locks"
-else
-  lock_tmp=$(CDPATH= cd -P -- "${{TMPDIR:-/tmp}}" && pwd -P) || exit 1
-  lock_root="${{lock_tmp%/}}/sheprd-locks-$(id -u)"
-fi
-(umask 077 && mkdir -p -- "$lock_root") || exit 1
-[ -d "$lock_root" ] && [ ! -L "$lock_root" ] || exit 1
 cksum_out=$(printf '%s' "$dest" | cksum) || exit 1
 set -- $cksum_out
 lock="${{lock_root%/}}/publish-${{1}}-${{2}}.lock"
