@@ -275,6 +275,13 @@ impl Fleet {
             .map_or(Standing::Unknown, |link| link.standing)
     }
 
+    /// The fleet host ID `machine` last proved to be, if known.
+    pub(crate) fn host_id(cx: &App, machine: &str) -> Option<String> {
+        cx.try_global::<Self>()
+            .and_then(|fleet| fleet.links.get(machine))
+            .and_then(|link| link.host.clone())
+    }
+
     /// Whether an invitation or share runs for `machine`.
     pub(crate) fn acting(cx: &App, machine: &str) -> bool {
         cx.try_global::<Self>()

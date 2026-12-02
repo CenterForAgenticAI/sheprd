@@ -12,6 +12,7 @@
 //! request does. The machine's terminals and agents keep running.
 // i18n: migrated
 
+mod batch;
 mod dialog;
 mod error;
 mod fetch;
@@ -19,6 +20,7 @@ mod fetch;
 mod tests;
 mod window;
 
+pub(crate) use batch::{Batch, BatchItem, FleetUpdateSummary, Scope};
 pub use error::Error;
 /// The script that runs another machine's Sheprd command line.
 pub(crate) use fetch::script;
@@ -291,12 +293,26 @@ impl HostUpdate {
     }
 }
 
+/// What the open remote-update confirmation dialog is asking about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Dialog {
+    /// One remote machine (sidebar pill or `sheprd host update HOST`).
+    One(Machine),
+    /// A batch across the fleet or every connected machine (`sheprd fleet
+    /// update`, `sheprd host update --all`, or the UI's Update all action).
+    All(Batch),
+}
+
 /// Every machine's Sheprd in a window.
 #[derive(Default)]
 pub(crate) struct RemoteUpdates {
     hosts: Vec<HostUpdate>,
-    /// The machine the open confirmation is about.
-    pub(crate) dialog: Option<Machine>,
+    /// What the open confirmation is about.
+    pub(crate) dialog: Option<Dialog>,
+    /// Remote machines whose install requests must return before this
+    /// computer starts its own update and restarts, so quitting never aborts
+    /// an in-flight SSH request.
+    pub(crate) pending_local: Option<std::collections::HashSet<Machine>>,
     /// Tells reads in flight to stop when the window goes.
     cancelled: Arc<AtomicBool>,
 }
@@ -344,12 +360,24 @@ impl RemoteUpdates {
                 },
             )
             .collect();
-        if self
-            .dialog
-            .as_ref()
-            .is_some_and(|machine| self.host(machine).is_none())
-        {
-            self.dialog = None;
+        let hosts = &self.hosts;
+        let has_host = |machine: &Machine| hosts.iter().any(|host| host.machine == *machine);
+        if let Some(waiting) = self.pending_local.as_mut() {
+            waiting.retain(|machine| has_host(machine));
+        }
+        match &mut self.dialog {
+            Some(Dialog::One(machine)) if !has_host(machine) => {
+                self.dialog = None;
+            }
+            Some(Dialog::All(batch)) => {
+                batch
+                    .items
+                    .retain(|item| item.machine.is_local() || has_host(&item.machine));
+                if batch.items.is_empty() {
+                    self.dialog = None;
+                }
+            }
+            _ => {}
         }
         true
     }

@@ -60,6 +60,9 @@ pub(super) fn serve(
         HostOp::Update { host } => in_window(caller, cx, |view, window, cx| {
             update::ask(view, caller, host.as_deref(), window, cx)
         }),
+        HostOp::UpdateAll => in_window(caller, cx, |view, window, cx| {
+            update::ask_all(view, window, cx)
+        }),
         HostOp::Pr => in_window(caller, cx, |view, _, _| pr::status(view, caller)),
         HostOp::PrQuota => in_window(caller, cx, |view, _, _| pr::quota(view)),
         HostOp::PrComments => return pr::comments(call.caller, incoming, watches, cx),
