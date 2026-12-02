@@ -58,7 +58,14 @@ fn the_general_page_picks_a_language(cx: &mut TestAppContext) {
     cx.run_until_parked();
     draw(cx);
     let options = view.read_with(cx, |view, _| {
-        view.dropdown.as_ref().unwrap().options.clone()
+        view.dropdown
+            .as_ref()
+            .unwrap()
+            .list
+            .choices
+            .iter()
+            .map(|choice| choice.label.clone())
+            .collect::<Vec<_>>()
     });
     assert_eq!(
         options.len(),

@@ -421,12 +421,12 @@ impl SettingsWindow {
             cx.stop_propagation();
             let field = open.field;
             match open.key(event) {
-                Some(usize::MAX) => self.close_dropdown(window, cx),
-                Some(index) => {
+                crate::dropdown::Key::Dismissed => self.close_dropdown(window, cx),
+                crate::dropdown::Key::Picked(index) => {
                     self.pick_dropdown(field, index, cx);
                     window.focus(&self.focus, cx);
                 }
-                None => cx.notify(),
+                crate::dropdown::Key::Moved | crate::dropdown::Key::Ignored => cx.notify(),
             }
             return;
         }
