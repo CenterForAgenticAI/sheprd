@@ -79,20 +79,27 @@ impl Scan {
         words::commands(script, MAX_WORDS, &mut |words| self.part(words, depth));
     }
 
-    fn part(&mut self, words: &[&str], depth: u8) {
+    /// Returns `true` when `words` unwrapped a shell wrapper script so the
+    /// caller does not re-read double-quoted `$(…)` substitutions from it.
+    fn part(&mut self, words: &[&str], depth: u8) -> bool {
         let mut words = self.strip_words(words);
-        let Some(&first) = words.first() else { return };
+        let Some(&first) = words.first() else {
+            return false;
+        };
         match first {
             "for" => {
                 self.open_loop();
                 // Its words are what it counts, which follow in their own parts.
-                return;
+                return false;
             }
             "while" | "until" => {
                 self.open_loop();
                 words = self.strip_words(&words[1..]);
             }
-            "done" => return self.close_loop(),
+            "done" => {
+                self.close_loop();
+                return false;
+            }
             _ => {}
         }
         // A limit or a shell around the script: what it runs comes after.
@@ -106,7 +113,7 @@ impl Scan {
                 if depth < MAX_DEPTH {
                     self.read(script, depth + 1);
                 }
-                return;
+                return true;
             }
             break;
         }
@@ -116,10 +123,10 @@ impl Scan {
             && let (Ok(from), Ok(to)) = (from.parse::<u64>(), to.parse::<u64>())
         {
             self.count(Some(from.abs_diff(to).saturating_add(1)));
-            return;
+            return false;
         }
         let Some(&first) = words.first() else {
-            return;
+            return false;
         };
         let name = program(first);
         match name {
@@ -171,6 +178,7 @@ impl Scan {
             }
             _ => {}
         }
+        false
     }
 
     /// Strips shell keywords, `env`, and leading variable assignments, noting

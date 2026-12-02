@@ -173,6 +173,40 @@ fn quoted_text_comments_and_heredocs_are_not_commands() {
 }
 
 #[core::prelude::v1::test]
+fn double_quoted_command_substitutions_are_read_but_literals_are_not() {
+    // Greptile's case: double-quoted `$(...)` inside an assignment.
+    let found = poll(
+        r#"while true; do sleep 60; out="$(gh pr checks 1827)"; echo "$out" | grep -q pending || break; done"#,
+    )
+    .unwrap();
+    assert_eq!(found.target, Target::Checks(Some(1827)));
+    assert_eq!(found.every_ms, Some(60_000));
+
+    // Double-quoted `$(...)` in a `while` condition.
+    let found = poll(
+        r#"while [ "$(gh pr view 42 --json state -q .state)" != "MERGED" ]; do sleep 30; done"#,
+    )
+    .unwrap();
+    assert_eq!(found.target, Target::Pull(42));
+    assert_eq!(found.every_ms, Some(30_000));
+
+    // Single-quoted or escaped `$(...)` stays literal, and arithmetic `$((...))`
+    // does not steal the check's command name.
+    assert_eq!(poll("echo '$(sleep 60; gh pr checks 1827)'"), None);
+    assert_eq!(poll(r#"echo "\$(sleep 60; gh pr checks 1827)""#), None);
+    assert_eq!(
+        poll(r#"echo "$(printf '%s\n' 'sleep 60; gh pr checks 1827')""#),
+        None
+    );
+    let found = poll(r#"while true; do sleep 5; echo "$((count + 1))"; ./check.sh; done"#).unwrap();
+    assert_eq!(found.target, Target::Command("./check.sh".into()));
+
+    // A shell wrapper's double-quoted script is not counted twice.
+    let found = poll(r#"bash -c "echo $(sleep 60)""#).unwrap();
+    assert_eq!(found.limit_ms, Some(60_000));
+}
+
+#[core::prelude::v1::test]
 fn option_values_are_not_the_number() {
     assert_eq!(
         poll_target("gh pr checks --watch --interval 30 1827"),
