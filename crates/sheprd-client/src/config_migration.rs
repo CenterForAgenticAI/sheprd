@@ -20,6 +20,8 @@ use rustix::process::geteuid;
 use std::io::{Read, Write};
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
+#[cfg(unix)]
+use zeroize::Zeroizing;
 
 /// Upper bound matching `sheprd_credentials::LIMIT`.
 #[cfg(unix)]
@@ -201,8 +203,9 @@ pub fn migrate_credential_file(old_dir: &Path, new_dir: &Path, name: &str) -> io
     }
 
     // Cross-device fallback: read from the already-validated file descriptor
-    // rather than reopening by path so another writer cannot swap it.
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    // rather than reopening by path so another writer cannot swap it, and wipe
+    // the buffer on drop.
+    let mut bytes = Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
     source_file
         .take(MAX_CREDENTIAL_BYTES + 1)
         .read_to_end(&mut bytes)?;
