@@ -27,6 +27,10 @@ struct PullRequestDetailScreen: View {
     @State private var showingCheckouts = false
     /// A workspace on the pull request, opened from the "Checked out on" sheet.
     @State private var opened: WorkspaceKey?
+    @State private var merging = false
+    @State private var mergeError: String?
+    /// Bumped by each merge GitHub accepted, for its haptic.
+    @State private var merges = 0
 
     /// How often the screen reads again while it stays in front.
     static let refresh: Duration = .seconds(60)
@@ -47,6 +51,9 @@ struct PullRequestDetailScreen: View {
     private func list(_ proxy: ScrollViewProxy) -> some View {
         List {
             Section { titleBlock }
+            if let detail = reading?.detail, detail.offersMerge {
+                PullRequestMergeSection(detail: detail, merging: merging, error: mergeError, onMerge: merge)
+            }
             if let detail = reading?.detail {
                 PullRequestConversation(
                     detail: detail,
@@ -94,6 +101,7 @@ struct PullRequestDetailScreen: View {
         }
         .navigationDestination(item: $opened) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .refreshable { await load() }
+        .haptic(.success, trigger: merges)
         .onAppear {
             GitHubDirect.shared.watchSignIn()
             #if DEBUG
@@ -111,6 +119,7 @@ struct PullRequestDetailScreen: View {
                 tried = false
                 reactions.reset()
                 reactionError = nil
+                mergeError = nil
             }
             guard phase == .active else { return }
             while !Task.isCancelled {
@@ -224,6 +233,45 @@ struct PullRequestDetailScreen: View {
                 }
             }
         }
+    }
+
+    /// Merges the pull request with `method` at the head commit the screen
+    /// read, as the account that read it, then reads it again.
+    private func merge(_ method: PullRequestMergeMethod) {
+        guard let target, let current = reading, current.detail.offersMerge,
+              current.detail.mergeBlocker == nil, !merging
+        else { return }
+        let signOuts = GitHubDirect.shared.signOuts
+        merging = true
+        mergeError = nil
+        Task {
+            defer { merging = false }
+            #if DEBUG
+            if let demo = await PullRequestDemo.merge(target) {
+                markMerged(demo, signOuts: signOuts)
+                return
+            }
+            #endif
+            let result = await GitHubReads.reader.merge(
+                current.detail, method: method, host: target.host,
+                asLogin: current.viewerLogin, source: model.fleet.gitHubLenders
+            )
+            guard signOuts == GitHubDirect.shared.signOuts else { return }
+            switch result {
+            case let .success(state):
+                markMerged(state, signOuts: signOuts)
+                await load()
+            case let .failure(error):
+                mergeError = error.localizedDescription
+            }
+        }
+    }
+
+    private func markMerged(_ state: GitHubPullRequest.State, signOuts: Int) {
+        merges += 1
+        guard var latest = held, latest.signOuts == signOuts else { return }
+        latest.reading.detail.state = state == .unknown ? .merged : state
+        held = latest
     }
 
     /// Merges GitHub's authoritative reaction group for `content` alone so
