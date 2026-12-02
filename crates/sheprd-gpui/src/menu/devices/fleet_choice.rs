@@ -1,6 +1,7 @@
-//! The Add Device form's choice to merge the new SSH host into this
-//! computer's fleet once saved: ticked by default whenever this computer is
-//! a live fleet member, and disabled when host key verification is skipped.
+//! The Add Device form's opt-in to merge the new SSH host into this
+//! computer's fleet once saved: shown unchecked by default whenever this
+//! computer is a live fleet member, and disabled when host key verification
+//! is skipped.
 
 use super::add_device::{Setup, Step};
 use crate::SheprdWindow;

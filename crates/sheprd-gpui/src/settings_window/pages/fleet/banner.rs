@@ -171,27 +171,25 @@ impl SettingsWindow {
             return None;
         }
         let theme = &self.theme;
-        let eligible: Vec<(String, Machine, String)> = Fleet::machines(cx)
+        let eligible: Vec<(String, Machine)> = Fleet::machines(cx)
             .into_iter()
             .filter(|(id, _)| Fleet::standing(cx, id) == Standing::NoDaemon)
-            .filter_map(|(id, machine)| {
-                let target = plain::strict_target(&machine.target).ok()?;
-                (!sheprd_client::relay_host::is_relay_target(&target))
-                    .then_some((id, machine, target))
+            .filter(|(_, machine)| {
+                plain::strict_target(&machine.target)
+                    .is_ok_and(|target| !sheprd_client::relay_host::is_relay_target(&target))
             })
             .collect();
         if eligible.is_empty() {
             return None;
         }
-        let sharing = eligible.iter().any(|(id, _, _)| Fleet::acting(cx, id));
+        let sharing = eligible.iter().any(|(id, _)| Fleet::acting(cx, id));
         let busy = Fleet::busy(cx);
         let count = eligible.len();
         let names = eligible
             .iter()
-            .map(|(_, machine, _)| crate::notifications::safe_text(&machine.label, 80))
+            .map(|(_, machine)| crate::notifications::safe_text(&machine.label, 80))
             .collect::<Vec<_>>()
             .join(", ");
-        let targets: Vec<String> = eligible.into_iter().map(|(_, _, target)| target).collect();
         let share = primary(
             theme,
             "fleet-share-plain-card-share",
@@ -207,9 +205,13 @@ impl SettingsWindow {
                 this.fleet.error = None;
                 this.fleet.sharing = None;
                 this.fleet.sharing_plain = false;
-                for target in &targets {
-                    Fleet::approve_merge(cx, target.clone());
-                }
+                let view = cx.entity().downgrade();
+                plain::share_all(cx, eligible.clone(), move |failure, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.fleet.error = failure;
+                        cx.notify();
+                    });
+                });
                 cx.notify();
             }))
         });

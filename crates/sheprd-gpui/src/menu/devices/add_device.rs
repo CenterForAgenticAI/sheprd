@@ -246,7 +246,7 @@ impl SheprdWindow {
             error: None,
             ssh_failure: None,
             host_keys: HostKeys::Verify,
-            add_to_fleet: crate::fleet::Fleet::member_of(cx).is_some(),
+            add_to_fleet: false,
         });
         self.menu.page = Some(Page::AddDevice);
         self.start_device_discovery(cx);

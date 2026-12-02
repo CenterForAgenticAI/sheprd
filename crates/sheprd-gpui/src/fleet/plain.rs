@@ -158,6 +158,65 @@ pub(crate) fn share(
     .detach();
 }
 
+/// Shares each plain SSH machine in `machines` in turn, as [`share`] does one
+/// (with no member denied), which a person here approved as one change. A
+/// failure does not stop the others; `done` gets the first, naming its machine
+/// when there were several.
+pub(crate) fn share_all(
+    cx: &mut App,
+    machines: Vec<(String, Machine)>,
+    done: impl FnOnce(Option<String>, &mut App) + 'static,
+) {
+    let (Some(client), Some(view)) = (
+        crate::remote::Supervisor::client(cx),
+        Fleet::view(cx).cloned(),
+    ) else {
+        done(Some(Error::NoDaemon.to_string()), cx);
+        return;
+    };
+    if Fleet::busy(cx) {
+        done(Some(Error::Busy.to_string()), cx);
+        return;
+    }
+    for (id, _) in &machines {
+        Fleet::set_acting(cx, id, true);
+    }
+    let executor = cx.background_executor().clone();
+    let several = machines.len() > 1;
+    cx.spawn(async move |cx| {
+        let mut failure = None;
+        for (id, machine) in machines {
+            let outcome = share_one(&client, &executor, &machine, &view, Vec::new()).await;
+            if let Err(error) = &outcome {
+                tracing::debug!(%error, "Could not share a plain host with the fleet");
+                let message = shown(error);
+                failure.get_or_insert_with(|| {
+                    if several {
+                        format!("{}: {message}", machine.label)
+                    } else {
+                        message
+                    }
+                });
+            }
+            cx.update(|cx| {
+                Fleet::set_acting(cx, &id, false);
+                if let Ok(host) = &outcome {
+                    let host = host.clone();
+                    Fleet::set_link(cx, &id, |link| {
+                        link.standing = Standing::Agent;
+                        link.host = Some(host);
+                    });
+                }
+            });
+        }
+        cx.update(|cx| {
+            Fleet::refresh(cx);
+            done(failure, cx);
+        });
+    })
+    .detach();
+}
+
 /// What a person reads when sharing fails: why no agent build could go to
 /// the host in their language, the rest as the fleet words it.
 pub(crate) fn shown(error: &Error) -> String {

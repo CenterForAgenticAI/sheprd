@@ -30,27 +30,30 @@ fn add_device_approves_fleet_merge_only_when_checked_and_verified(cx: &mut gpui:
         Fleet::install(cx);
         Fleet::set_view(cx, Some(member_view()));
         view.update(cx, |view, cx| {
-            // Live fleet member: "Add to your fleet" starts checked by default.
+            // Live fleet member: "Add to your fleet" starts unchecked by default
+            // so adding an arbitrary SSH host never silently merges it.
             view.open_add_device(window, cx);
-            assert!(view.menu.device_setup.as_ref().unwrap().add_to_fleet);
-
-            // Saving with the box ticked and strict host keys approves merging.
-            let request = setup::Request::new("deploy@build-01", "Build", "").unwrap();
-            view.menu.device_setup.as_mut().unwrap().step = Step::Saving(request, HostProbe::Core);
-            view.device_save_succeeded(setup::SaveOutcome::Ready, cx);
-            assert!(Fleet::has_merge_approval(cx, "deploy@build-01"));
-
-            // Unticking the box saves the device without approving a fleet merge.
-            view.open_add_device(window, cx);
-            view.toggle_fleet_choice(cx);
             assert!(!view.menu.device_setup.as_ref().unwrap().add_to_fleet);
+
+            // Saving without ticking the box leaves the host unapproved.
             let request = setup::Request::new("colleague@laptop", "Colleague", "").unwrap();
             view.menu.device_setup.as_mut().unwrap().step = Step::Saving(request, HostProbe::Core);
             view.device_save_succeeded(setup::SaveOutcome::Ready, cx);
             assert!(!Fleet::has_merge_approval(cx, "colleague@laptop"));
 
-            // Skipping host key verification prevents fleet merge approval.
+            // Ticking the box with strict host keys approves merging on save.
             view.open_add_device(window, cx);
+            view.toggle_fleet_choice(cx);
+            assert!(view.menu.device_setup.as_ref().unwrap().add_to_fleet);
+            let request = setup::Request::new("deploy@build-01", "Build", "").unwrap();
+            view.menu.device_setup.as_mut().unwrap().step = Step::Saving(request, HostProbe::Core);
+            view.device_save_succeeded(setup::SaveOutcome::Ready, cx);
+            assert!(Fleet::has_merge_approval(cx, "deploy@build-01"));
+
+            // Skipping host key verification prevents fleet merge approval even
+            // if the user ticked "Add to your fleet" first.
+            view.open_add_device(window, cx);
+            view.toggle_fleet_choice(cx);
             view.toggle_host_key_choice(cx);
             assert_eq!(
                 view.menu.device_setup.as_ref().unwrap().host_keys,
