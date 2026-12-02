@@ -5,11 +5,13 @@ use crate::{
     endpoint::Endpoint,
     sidebar::layout_tests::{SidebarFixture, fixture_window, full_draw},
 };
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use gpui::Modifiers;
 use gpui::{
-    AppContext, ExternalPaths, FileDropEvent, Modifiers, TestAppContext, VisualTestContext, point,
-    px, size,
+    AppContext, ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext, point, px, size,
 };
 use sheprd_client::ConnectTarget;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::sync::atomic::AtomicBool;
 
 fn remote_endpoint(
@@ -90,15 +92,23 @@ fn dragging_over_sidebar_shows_d2_remote_drop_cards_and_hides_local(cx: &mut Tes
     cx.run_until_parked();
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
 
-    // D2 drop zones replace the list, Local is hidden, remote hosts appear,
-    // and worktree pills are capped at MAX_WORKTREE_PILLS (3 of 4).
+    // D2 drop zones replace the list, Local is hidden, and remote hosts appear.
+    // On Linux/macOS, worktree pills are capped at MAX_WORKTREE_PILLS (3 of 4);
+    // on Windows, SSH delivery is unsupported so the card stays disabled without pills.
     assert!(cx.debug_bounds("host-drop-zones").is_some());
     assert!(cx.debug_bounds("host-drop-card-local").is_none());
     assert!(cx.debug_bounds("host-drop-card-build-box").is_some());
     assert!(cx.debug_bounds("host-drop-card-paused-box").is_some());
-    assert!(cx.debug_bounds("host-drop-ws-build-box-ws-1").is_some());
-    assert!(cx.debug_bounds("host-drop-ws-build-box-ws-3").is_some());
-    assert!(cx.debug_bounds("host-drop-ws-build-box-ws-4").is_none());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        assert!(cx.debug_bounds("host-drop-ws-build-box-ws-1").is_some());
+        assert!(cx.debug_bounds("host-drop-ws-build-box-ws-3").is_some());
+        assert!(cx.debug_bounds("host-drop-ws-build-box-ws-4").is_none());
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        assert!(cx.debug_bounds("host-drop-ws-build-box-ws-1").is_none());
+    }
 
     // Exiting the drag restores the normal sidebar immediately.
     cx.simulate_event(FileDropEvent::Exited);
@@ -107,6 +117,31 @@ fn dragging_over_sidebar_shows_d2_remote_drop_cards_and_hides_local(cx: &mut Tes
     assert!(cx.debug_bounds("host-drop-zones").is_none());
 }
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[gpui::test]
+fn unsupported_platform_refuses_to_start_host_drop(cx: &mut TestAppContext) {
+    let (view, cx) = open_multi_host(cx);
+    let key = DropRowKey::Host("build-box".into());
+
+    view.update(cx, |view, cx| {
+        view.start_host_drop_with(
+            HostDropTarget::Host {
+                endpoint_id: "build-box".into(),
+            },
+            vec![PathBuf::from("C:\\temp\\config.toml")],
+            |_, _, _, _, _| panic!("delivery worker must not start on unsupported platforms"),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+
+    view.read_with(cx, |view, _| {
+        assert!(!view.host_drops.any_running());
+        assert!(view.host_drops.job(&key).is_none());
+    });
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
 fn host_drop_completes_renders_inline_controls_and_copies_path(cx: &mut TestAppContext) {
     let (view, cx) = open_multi_host(cx);
@@ -158,6 +193,7 @@ fn host_drop_completes_renders_inline_controls_and_copies_path(cx: &mut TestAppC
     );
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
 fn worktree_drop_uses_checkout_directory_and_cancel_stops_job(cx: &mut TestAppContext) {
     let (view, cx) = open_multi_host(cx);
@@ -224,6 +260,7 @@ fn worktree_drop_uses_checkout_directory_and_cancel_stops_job(cx: &mut TestAppCo
     });
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
 fn failed_drop_shows_retry_and_dismiss_clears_row(cx: &mut TestAppContext) {
     let (view, cx) = open_multi_host(cx);
@@ -260,6 +297,7 @@ fn failed_drop_shows_retry_and_dismiss_clears_row(cx: &mut TestAppContext) {
     });
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
 fn retry_sends_only_unfinished_paths_and_merges_delivered_prefix(cx: &mut TestAppContext) {
     let (view, cx) = open_multi_host(cx);
@@ -352,6 +390,7 @@ fn copy_path_refuses_to_write_unescaped_paths_when_quoting_fails(cx: &mut TestAp
     });
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[gpui::test]
 fn dropping_from_collapsed_rail_expands_sidebar_to_show_controls(cx: &mut TestAppContext) {
     let (view, cx) = open_multi_host(cx);
