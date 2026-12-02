@@ -72,6 +72,7 @@ fn every_layout_draws_its_tabs_as_wide_as_it_measures_them(cx: &mut TestAppConte
                         lead: herdr_mark(snapshot, tab).lead(),
                         zoomed: tab.zoomed,
                         muted: false,
+                        locked: false,
                         selected: tab.focused,
                     };
                     let label = SharedString::from(tab.label.clone());
@@ -85,6 +86,7 @@ fn every_layout_draws_its_tabs_as_wide_as_it_measures_them(cx: &mut TestAppConte
                     lead: Lead::Icon,
                     zoomed: false,
                     muted: false,
+                    locked: false,
                     selected: false,
                 };
                 let width = view.tab_width(&label, shape, indicators, window);

@@ -1828,3 +1828,10 @@ message_effects = true
 #   api.xkiro.com; reading usage spends no tokens.
 # api_key = ""  # or XKIRO_API_KEY
 # --- end usage providers ---
+
+[locks]
+# Automatically claim path-scoped file locks from managed agent PreToolUse hooks
+# (Edit/Write/MultiEdit/NotebookEdit and mutating Git commands in Bash).
+auto_hooks = false
+# Maximum seconds an automatic PreToolUse hook waits for a conflicting lock.
+hook_wait_seconds = 60
