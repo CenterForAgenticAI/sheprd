@@ -8,16 +8,27 @@
 use crate::local_path::{self, PathError};
 use std::{
     fs,
-    io::{self, ErrorKind, Read, Write},
-    path::{Path, PathBuf},
+    io::{self, ErrorKind},
+    path::{Component, Path, PathBuf},
 };
 
+#[cfg(unix)]
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, statat, unlinkat};
+#[cfg(unix)]
+use rustix::process::geteuid;
+#[cfg(unix)]
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
+
 /// Upper bound matching `sheprd_credentials::LIMIT`.
+#[cfg(unix)]
 const MAX_CREDENTIAL_BYTES: u64 = 64 * 1024;
 /// Maximum directory depth when copying across filesystems.
 const MAX_COPY_DEPTH: usize = 32;
 
 /// Fixed private credential filenames stored beside the GUI config.
+#[cfg(unix)]
 const CREDENTIAL_FILES: &[&str] = &[
     // keep-sorted start
     "azure-client-secret",
@@ -35,6 +46,7 @@ const CREDENTIAL_FILES: &[&str] = &[
 ];
 
 /// Prefix for per-host, additional, and enterprise GitHub credential files.
+#[cfg(unix)]
 const GITHUB_CREDENTIAL_PREFIX: &str = "github-credentials-";
 
 /// Creates `dir` and any missing parent directories. On Unix, a newly created
@@ -65,8 +77,11 @@ pub fn create_config_dir(dir: &Path) -> io::Result<()> {
 /// Moves `src` to `dst` if `src` exists and `dst` does not exist (including
 /// dangling symlinks). Returns `Ok(true)` if an entry was moved.
 ///
-/// Uses an atomic rename when both paths live on the same filesystem, falling
-/// back to a durable copy-and-remove when moving across filesystems (`EXDEV`).
+/// Relative symlinks whose resolution would change after moving to `dst`'s
+/// directory have their targets adjusted so they keep pointing to the same
+/// original path. Regular files and directories use an atomic rename when both
+/// paths live on the same filesystem, falling back to a durable copy-and-remove
+/// when moving across filesystems (`EXDEV`).
 pub fn move_entry(src: &Path, dst: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(dst) {
         Ok(_) => return Ok(false),
@@ -78,17 +93,26 @@ pub fn move_entry(src: &Path, dst: &Path) -> io::Result<bool> {
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    let parent = dst
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = parent_dir(dst);
     create_config_dir(parent)?;
+    if src_meta.file_type().is_symlink() {
+        return move_symlink(src, dst, parent);
+    }
     match fs::rename(src, dst) {
         Ok(()) => {
             sync_dir(parent);
             return Ok(true);
         }
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
+        Err(error)
+            if matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::AlreadyExists | ErrorKind::DirectoryNotEmpty
+            ) && fs::symlink_metadata(dst).is_ok() =>
+        {
+            // Another concurrent migrator already moved this entry into place.
+            return Ok(false);
+        }
         Err(error) => return Err(error),
     }
     move_cross_device(src, dst, &src_meta, parent)?;
@@ -102,41 +126,132 @@ pub fn migrate_entry(old_dir: &Path, new_dir: &Path, name: &str) -> io::Result<b
 }
 
 /// Moves a single private credential file `old_dir/name` to `new_dir/name` if
-/// it is a regular file within the credential size limit and `new_dir/name`
-/// does not exist. Symlinks and directories are skipped.
+/// both directories and the opened source file pass the same ownership,
+/// permissions (`0o600`, `nlink == 1`), non-symlink, and size checks enforced
+/// by `sheprd-credentials`, and `new_dir/name` does not exist.
+///
+/// Off Unix, plaintext credential files are not used by `sheprd-credentials`,
+/// so this is a no-op returning `Ok(false)`.
+#[cfg(not(unix))]
+pub fn migrate_credential_file(_old_dir: &Path, _new_dir: &Path, _name: &str) -> io::Result<bool> {
+    Ok(false)
+}
+
+/// Moves a single private credential file `old_dir/name` to `new_dir/name` if
+/// both directories and the opened source file pass the same ownership,
+/// permissions (`0o600`, `nlink == 1`), non-symlink, and size checks enforced
+/// by `sheprd-credentials`, and `new_dir/name` does not exist.
+#[cfg(unix)]
 pub fn migrate_credential_file(old_dir: &Path, new_dir: &Path, name: &str) -> io::Result<bool> {
-    let src = old_dir.join(name);
-    let dst = new_dir.join(name);
-    match fs::symlink_metadata(&dst) {
-        Ok(_) => return Ok(false),
-        Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    let meta = match fs::symlink_metadata(&src) {
-        Ok(meta) => meta,
+    let old_dir_fd = match open_trusted_dir(old_dir) {
+        Ok(dir) => dir,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    if !meta.file_type().is_file() || meta.len() > MAX_CREDENTIAL_BYTES {
-        return Ok(false);
+    let source_file = match openat(
+        &old_dir_fd,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    ) {
+        Ok(fd) => fs::File::from(fd),
+        Err(rustix::io::Errno::NOENT) => return Ok(false),
+        Err(rustix::io::Errno::LOOP) => {
+            return Err(io::Error::new(
+                ErrorKind::PermissionDenied,
+                "refusing to migrate symlinked credential file",
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = source_file.metadata()?;
+    let uid = geteuid().as_raw();
+    if !metadata.is_file()
+        || metadata.uid() != uid
+        || metadata.mode() & 0o777 != 0o600
+        || metadata.nlink() != 1
+        || metadata.len() > MAX_CREDENTIAL_BYTES
+    {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "refusing to migrate credential file that fails privacy checks",
+        ));
     }
+
     create_config_dir(new_dir)?;
-    match fs::rename(&src, &dst) {
+    let new_dir_fd = open_trusted_dir(new_dir)?;
+    match statat(&new_dir_fd, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => return Ok(false),
+        Err(rustix::io::Errno::NOENT) => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    match renameat(&old_dir_fd, name, &new_dir_fd, name) {
         Ok(()) => {
-            sync_dir(new_dir);
+            let _ = new_dir_fd.sync_all();
             return Ok(true);
         }
-        Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
-        Err(error) => return Err(error),
+        Err(rustix::io::Errno::XDEV) => {}
+        Err(rustix::io::Errno::NOENT)
+            if statat(&new_dir_fd, name, AtFlags::SYMLINK_NOFOLLOW).is_ok() =>
+        {
+            return Ok(false);
+        }
+        Err(error) => return Err(error.into()),
     }
-    copy_file_noclobber(&src, &dst, new_dir, Some(MAX_CREDENTIAL_BYTES))?;
-    sync_dir(new_dir);
-    fs::remove_file(&src)?;
+
+    // Cross-device fallback: read from the already-validated file descriptor
+    // rather than reopening by path so another writer cannot swap it.
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    source_file
+        .take(MAX_CREDENTIAL_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_CREDENTIAL_BYTES {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            "credential file exceeds size limit",
+        ));
+    }
+    let mut temp = tempfile::NamedTempFile::new_in(new_dir)?;
+    temp.write_all(&bytes)?;
+    temp.as_file().sync_all()?;
+    let dst = new_dir.join(name);
+    match temp.persist_noclobber(&dst) {
+        Ok(_) => {}
+        Err(error) if error.error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) => return Err(error.error),
+    }
+    let _ = new_dir_fd.sync_all();
+    match unlinkat(&old_dir_fd, name, AtFlags::empty()) {
+        Ok(()) | Err(rustix::io::Errno::NOENT) => {}
+        Err(error) => return Err(error.into()),
+    }
     Ok(true)
+}
+
+#[cfg(unix)]
+fn open_trusted_dir(path: &Path) -> io::Result<fs::File> {
+    let dir = fs::File::from(
+        open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?,
+    );
+    let metadata = dir.metadata()?;
+    if metadata.uid() != geteuid().as_raw() || metadata.mode() & 0o022 != 0 {
+        return Err(io::Error::new(
+            ErrorKind::PermissionDenied,
+            "refusing to migrate credentials from or into an untrusted directory",
+        ));
+    }
+    Ok(dir)
 }
 
 /// Migrates all known Sheprd credential files from `old_dir` to `new_dir`.
 /// Failures are logged and do not block migrating remaining entries.
+#[cfg(unix)]
 pub fn migrate_all_credentials(old_dir: &Path, new_dir: &Path) {
     if !old_dir.is_dir() {
         return;
@@ -161,6 +276,9 @@ pub fn migrate_all_credentials(old_dir: &Path, new_dir: &Path) {
         }
     }
 }
+
+#[cfg(not(unix))]
+pub fn migrate_all_credentials(_old_dir: &Path, _new_dir: &Path) {}
 
 /// Migrates Sheprd's non-TOML support entries (`gpui-mods`, `chat-prompts`,
 /// `chat-system-prompt.md`, and private credential files) from `old_dir` to
@@ -213,6 +331,98 @@ pub fn prepare_credential_dir(file_name: Option<&str>) -> Result<PathBuf, PathEr
     Ok(dir)
 }
 
+fn move_symlink(src: &Path, dst: &Path, dst_parent: &Path) -> io::Result<bool> {
+    let original = fs::read_link(src)?;
+    let adjusted = adjusted_symlink_target(parent_dir(src), dst_parent, &original);
+    if adjusted == original {
+        match fs::rename(src, dst) {
+            Ok(()) => {
+                sync_dir(dst_parent);
+                return Ok(true);
+            }
+            Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::AlreadyExists)
+                    && fs::symlink_metadata(dst).is_ok() =>
+            {
+                return Ok(false);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    match create_symlink(&adjusted, src, dst) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    sync_dir(dst_parent);
+    match fs::remove_file(src) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    Ok(true)
+}
+
+/// Recomputes `target` so a symlink moved from `old_dir` to `new_dir` still
+/// resolves to the same path. Absolute targets and relative targets whose
+/// resolution from `new_dir` is unchanged are returned as-is.
+fn adjusted_symlink_target(old_dir: &Path, new_dir: &Path, target: &Path) -> PathBuf {
+    if target.is_absolute() {
+        return target.to_path_buf();
+    }
+    let old_base = fs::canonicalize(old_dir).unwrap_or_else(|_| old_dir.to_path_buf());
+    let new_base = fs::canonicalize(new_dir).unwrap_or_else(|_| new_dir.to_path_buf());
+    let resolved_old = lexical_normalize(&old_base.join(target));
+    let resolved_new = lexical_normalize(&new_base.join(target));
+    if resolved_old == resolved_new {
+        return target.to_path_buf();
+    }
+    relative_path(&new_base, &resolved_old).unwrap_or(resolved_old)
+}
+
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match normalized.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    normalized.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => normalized.push(component.as_os_str()),
+            },
+            _ => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
+}
+
+fn relative_path(from: &Path, to: &Path) -> Option<PathBuf> {
+    let from_parts: Vec<Component<'_>> = from.components().collect();
+    let to_parts: Vec<Component<'_>> = to.components().collect();
+    let common = from_parts
+        .iter()
+        .zip(&to_parts)
+        .take_while(|(a, b)| a == b)
+        .count();
+    if common == 0 {
+        return None;
+    }
+    let mut result = PathBuf::new();
+    for _ in common..from_parts.len() {
+        result.push(Component::ParentDir.as_os_str());
+    }
+    for component in &to_parts[common..] {
+        result.push(component.as_os_str());
+    }
+    if result.as_os_str().is_empty() {
+        result.push(Component::CurDir.as_os_str());
+    }
+    Some(result)
+}
+
 fn move_cross_device(
     src: &Path,
     dst: &Path,
@@ -220,13 +430,8 @@ fn move_cross_device(
     dst_parent: &Path,
 ) -> io::Result<()> {
     let file_type = src_meta.file_type();
-    if file_type.is_symlink() {
-        copy_symlink(src, dst)?;
-        fs::remove_file(src)?;
-        return Ok(());
-    }
     if file_type.is_file() {
-        copy_file_noclobber(src, dst, dst_parent, None)?;
+        copy_file_noclobber(src, dst, dst_parent)?;
         fs::remove_file(src)?;
         return Ok(());
     }
@@ -234,7 +439,8 @@ fn move_cross_device(
         let staging = tempfile::Builder::new()
             .prefix(".migrate-")
             .tempdir_in(dst_parent)?;
-        copy_dir_recursive(src, staging.path(), 0)?;
+        let src_root = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+        copy_dir_recursive(src, staging.path(), &src_root, dst, 0)?;
         let staged_path = staging.keep();
         if let Err(error) = fs::rename(&staged_path, dst) {
             let _ = fs::remove_dir_all(&staged_path);
@@ -245,50 +451,39 @@ fn move_cross_device(
     Ok(())
 }
 
-fn copy_file_noclobber(
-    src: &Path,
-    dst: &Path,
-    dst_parent: &Path,
-    limit: Option<u64>,
-) -> io::Result<()> {
+fn copy_file_noclobber(src: &Path, dst: &Path, dst_parent: &Path) -> io::Result<()> {
     let mut reader = fs::File::open(src)?;
-    // NamedTempFile creates a 0o600 file on Unix, keeping credentials private.
+    // NamedTempFile creates a 0o600 file on Unix, keeping copied files private.
     let mut temp = tempfile::NamedTempFile::new_in(dst_parent)?;
-    if let Some(max) = limit {
-        let mut bytes = Vec::new();
-        reader.take(max + 1).read_to_end(&mut bytes)?;
-        if bytes.len() as u64 > max {
-            return Err(io::Error::new(
-                ErrorKind::InvalidData,
-                "credential file exceeds size limit",
-            ));
-        }
-        temp.write_all(&bytes)?;
-    } else {
-        io::copy(&mut reader, &mut temp)?;
-    }
+    io::copy(&mut reader, &mut temp)?;
     temp.as_file().sync_all()?;
     temp.persist_noclobber(dst).map_err(|error| error.error)?;
     Ok(())
 }
 
-fn copy_symlink(src: &Path, dst: &Path) -> io::Result<()> {
-    let target = fs::read_link(src)?;
+fn create_symlink(target: &Path, src_hint: &Path, dst: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(&target, dst)
+        let _ = src_hint;
+        std::os::unix::fs::symlink(target, dst)
     }
     #[cfg(windows)]
     {
-        if fs::metadata(src).is_ok_and(|meta| meta.is_dir()) {
-            std::os::windows::fs::symlink_dir(&target, dst)
+        if fs::metadata(src_hint).is_ok_and(|meta| meta.is_dir()) {
+            std::os::windows::fs::symlink_dir(target, dst)
         } else {
-            std::os::windows::fs::symlink_file(&target, dst)
+            std::os::windows::fs::symlink_file(target, dst)
         }
     }
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> io::Result<()> {
+fn copy_dir_recursive(
+    src: &Path,
+    staging_dst: &Path,
+    src_root: &Path,
+    final_dst_root: &Path,
+    depth: usize,
+) -> io::Result<()> {
     if depth >= MAX_COPY_DEPTH {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
@@ -298,18 +493,40 @@ fn copy_dir_recursive(src: &Path, dst: &Path, depth: usize) -> io::Result<()> {
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let src_path = entry.path();
-        let dst_path = dst.join(entry.file_name());
+        let name = entry.file_name();
+        let dst_path = staging_dst.join(&name);
         let file_type = entry.file_type()?;
         if file_type.is_symlink() {
-            copy_symlink(&src_path, &dst_path)?;
+            let original = fs::read_link(&src_path)?;
+            let target = if original.is_relative() {
+                let src_dir = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+                let resolved = lexical_normalize(&src_dir.join(&original));
+                if resolved.starts_with(src_root) {
+                    // Internal link within the moved tree stays relative.
+                    original
+                } else {
+                    let rel = src_dir.strip_prefix(src_root).unwrap_or(Path::new(""));
+                    let final_dir = final_dst_root.join(rel);
+                    adjusted_symlink_target(&src_dir, &final_dir, &original)
+                }
+            } else {
+                original
+            };
+            create_symlink(&target, &src_path, &dst_path)?;
         } else if file_type.is_dir() {
             fs::create_dir(&dst_path)?;
-            copy_dir_recursive(&src_path, &dst_path, depth + 1)?;
+            copy_dir_recursive(&src_path, &dst_path, src_root, final_dst_root, depth + 1)?;
         } else if file_type.is_file() {
             fs::copy(&src_path, &dst_path)?;
         }
     }
     Ok(())
+}
+
+fn parent_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
 }
 
 fn sync_dir(dir: &Path) {

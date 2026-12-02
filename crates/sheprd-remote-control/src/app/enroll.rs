@@ -281,8 +281,10 @@ impl SettingsChange {
 /// missing. A personal `path` from before overrides, which Sheprd moves
 /// into them, takes it instead. Writes nothing. Blocking.
 fn plan_settings(path: &Path) -> super::Result<SettingsPlan> {
-    let effective = effective_settings_path(path);
-    let path = effective.as_path();
+    plan_settings_for(&effective_settings_path(path))
+}
+
+fn plan_settings_for(path: &Path) -> super::Result<SettingsPlan> {
     let local = settings_files::overrides_path(path);
     let original = settings_files::read(path).map_err(io_error("read", path))?;
     let personal = original.as_deref().and_then(settings_files::personal);
@@ -342,26 +344,38 @@ fn plan_settings(path: &Path) -> super::Result<SettingsPlan> {
 /// Sheprd's own lock, waited for up to `wait`, keeps its saves and moves
 /// apart from this. Blocking.
 fn enable_settings_at(path: &Path, wait: Duration) -> super::Result<RemoteConfig> {
-    let effective = effective_settings_path(path);
-    let path = effective.as_path();
-    let parent = path.parent().unwrap_or(Path::new("."));
-    sheprd_client::config_migration::create_config_dir(parent)
-        .map_err(io_error("create", parent))?;
-    let _lock = lock_settings(path, wait)?;
-    let plan = plan_settings(path)?;
-    for change in &plan.changes {
-        change.apply()?;
+    let deadline = Instant::now() + wait;
+    for _ in 0..4 {
+        let effective = effective_settings_path(path);
+        let parent = effective.parent().unwrap_or(Path::new("."));
+        sheprd_client::config_migration::create_config_dir(parent)
+            .map_err(io_error("create", parent))?;
+        let lock = lock_settings_until(&effective, deadline)?;
+        // Recheck against the canonical `path` under the lock: if Sheprd
+        // migrated `herdr/` into `sheprd/` while we waited, retry against the
+        // current location instead of creating fresh legacy overrides.
+        if effective_settings_path(path) != effective {
+            drop(lock);
+            continue;
+        }
+        let plan = plan_settings_for(&effective)?;
+        for change in &plan.changes {
+            change.apply()?;
+        }
+        return Ok(plan.config);
     }
-    Ok(plan.config)
+    Err(Error::SettingsLocked {
+        path: settings_files::lock_path(path),
+    }
+    .into())
 }
 
 /// Takes Sheprd's lock on the settings at `path`, held until the file
 /// returned is dropped. Sheprd may be stopped while holding it, so this
-/// gives up after `wait` rather than outlasting the SSH job that ran it.
-fn lock_settings(path: &Path, wait: Duration) -> super::Result<fs::File> {
+/// gives up after `deadline` rather than outlasting the SSH job that ran it.
+fn lock_settings_until(path: &Path, deadline: Instant) -> super::Result<fs::File> {
     let lock_path = settings_files::lock_path(path);
     let lock = settings_files::open_lock(&lock_path).map_err(io_error("open", &lock_path))?;
-    let deadline = Instant::now() + wait;
     loop {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),

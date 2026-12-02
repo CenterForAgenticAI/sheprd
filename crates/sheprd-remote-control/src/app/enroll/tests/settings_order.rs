@@ -159,3 +159,39 @@ fn overrides_behind_a_link_are_changed_where_they_live() {
         "theme = \"dark\"\n\n[remote]\nenabled = true\n"
     );
 }
+
+#[test]
+fn migration_while_waiting_for_legacy_lock_retries_against_sheprd() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_dir = dir.path().join("herdr");
+    let new_dir = dir.path().join("sheprd");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy_local = legacy_dir.join("config-gpui.local.toml");
+    fs::write(&legacy_local, "theme = \"Nord\"\n").unwrap();
+
+    // Hold the legacy lock while enrollment begins so it picks `herdr/` first
+    // and blocks waiting on `herdr/config-gpui.lock`.
+    let legacy_lock = fs::File::create(legacy_dir.join("config-gpui.lock")).unwrap();
+    legacy_lock.lock().unwrap();
+
+    let sheprd_path = new_dir.join("config-gpui.toml");
+    let worker_path = sheprd_path.clone();
+    let worker = thread::spawn(move || enable_settings_at(&worker_path, SETTINGS_LOCK_WAIT));
+
+    thread::sleep(Duration::from_millis(120));
+
+    // Simulate Sheprd finishing migration from `herdr/` to `sheprd/` before
+    // releasing the legacy lock.
+    fs::create_dir_all(&new_dir).unwrap();
+    let new_local = new_dir.join("config-gpui.local.toml");
+    fs::rename(&legacy_local, &new_local).unwrap();
+    drop(legacy_lock);
+
+    let config = worker.join().unwrap().unwrap();
+    assert!(config.enabled);
+    assert_eq!(
+        fs::read_to_string(&new_local).unwrap(),
+        "theme = \"Nord\"\n\n[remote]\nenabled = true\n"
+    );
+    assert!(!legacy_local.exists());
+}

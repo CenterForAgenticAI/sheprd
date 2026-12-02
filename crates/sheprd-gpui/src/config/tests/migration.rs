@@ -6,6 +6,11 @@ fn migrates_local_overrides_and_support_files_from_herdr_to_sheprd() -> anyhow::
     let legacy_dir = temp.0.join("herdr");
     let new_dir = temp.0.join("sheprd");
     fs::create_dir_all(legacy_dir.join("gpui-mods/agents"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&legacy_dir, fs::Permissions::from_mode(0o700))?;
+    }
     fs::write(
         legacy_dir.join("gpui-mods/agents/mod.toml"),
         "name = 'agents'\n",
@@ -19,7 +24,13 @@ fn migrates_local_overrides_and_support_files_from_herdr_to_sheprd() -> anyhow::
         "layout = 'compact'\ntheme = 'Nord'\n",
     )?;
     fs::write(legacy_dir.join("config.toml"), "theme = 'dracula'\n")?;
-    fs::write(legacy_dir.join("github-credentials"), "ghp_token")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let cred = legacy_dir.join("github-credentials");
+        fs::write(&cred, "ghp_token")?;
+        fs::set_permissions(&cred, fs::Permissions::from_mode(0o600))?;
+    }
 
     let path = new_dir.join("config-gpui.toml");
     let local = new_dir.join("config-gpui.local.toml");
@@ -49,11 +60,14 @@ fn migrates_local_overrides_and_support_files_from_herdr_to_sheprd() -> anyhow::
     assert!(!legacy_dir.join("config-gpui.toml").exists());
     assert!(new_dir.join("gpui-mods/agents/mod.toml").is_file());
     assert!(!legacy_dir.join("gpui-mods").exists());
-    assert_eq!(
-        fs::read_to_string(new_dir.join("github-credentials"))?,
-        "ghp_token"
-    );
-    assert!(!legacy_dir.join("github-credentials").exists());
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            fs::read_to_string(new_dir.join("github-credentials"))?,
+            "ghp_token"
+        );
+        assert!(!legacy_dir.join("github-credentials").exists());
+    }
     // Herdr's own daemon config stays untouched in `herdr/`.
     assert_eq!(
         fs::read_to_string(legacy_dir.join("config.toml"))?,
@@ -204,6 +218,33 @@ fn symlinked_legacy_overrides_preserve_their_symlink_on_migration() -> anyhow::R
     assert_eq!(Config::load_path(&path, &daemon)?.theme, "Nord");
     assert_eq!(fs::read_link(&local)?, target);
     assert!(fs::symlink_metadata(legacy_dir.join("config-gpui.local.toml")).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn relative_symlink_into_herdr_subdirectory_still_loads_after_migration() -> anyhow::Result<()> {
+    let temp = TempDirectory::new()?;
+    let legacy_dir = temp.0.join("herdr");
+    let new_dir = temp.0.join("sheprd");
+    fs::create_dir_all(legacy_dir.join("settings"))?;
+    fs::write(legacy_dir.join("settings/local.toml"), "theme = 'Nord'\n")?;
+    std::os::unix::fs::symlink(
+        "settings/local.toml",
+        legacy_dir.join("config-gpui.local.toml"),
+    )?;
+
+    let path = new_dir.join("config-gpui.toml");
+    let local = new_dir.join("config-gpui.local.toml");
+    let daemon = legacy_dir.join("config.toml");
+
+    assert_eq!(Config::load_path(&path, &daemon)?.theme, "Nord");
+    assert_eq!(
+        fs::read_link(&local)?,
+        Path::new("../herdr/settings/local.toml")
+    );
+    assert!(fs::symlink_metadata(legacy_dir.join("config-gpui.local.toml")).is_err());
+    assert_eq!(Config::load_path(&path, &daemon)?.theme, "Nord");
     Ok(())
 }
 

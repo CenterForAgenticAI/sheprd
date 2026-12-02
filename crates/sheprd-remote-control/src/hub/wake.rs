@@ -146,10 +146,10 @@ fn read_settings(path: &std::path::Path) -> (Option<toml::Table>, Option<toml::T
             .parse()
             .ok()
     }
-    let overrides = read(&sheprd_client::settings_files::overrides_path(path));
-    let settings = read(path);
-    if overrides.is_none()
-        && settings.is_none()
+    let overrides_path = sheprd_client::settings_files::overrides_path(path);
+    let new_exists = std::fs::symlink_metadata(&overrides_path).is_ok()
+        || std::fs::symlink_metadata(path).is_ok();
+    if !new_exists
         && let Some(legacy_dir) = path
             .parent()
             .and_then(sheprd_client::local_path::legacy_config_dir_for)
@@ -160,7 +160,7 @@ fn read_settings(path: &std::path::Path) -> (Option<toml::Table>, Option<toml::T
             read(&legacy),
         );
     }
-    (overrides, settings)
+    (read(&overrides_path), read(path))
 }
 
 /// Whether the settings at `path` say new terminals use Herdr 2: the
