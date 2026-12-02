@@ -362,3 +362,56 @@ fn rows_fit_the_list_and_details_line_up_at_its_edge(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// In a right-to-left language the button and every row mirror: the label
+/// starts at the right-hand edge, and the chevron and details sit at the
+/// left-hand one.
+#[gpui::test]
+fn the_button_and_rows_mirror_right_to_left(cx: &mut TestAppContext) {
+    struct Mirrored(Option<Dropdown>);
+    impl Render for Mirrored {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().p(px(40.)).child(
+                dropdown(
+                    &Theme::default(),
+                    "mirrored",
+                    div()
+                        .debug_selector(|| "mirrored-label".into())
+                        .child("main"),
+                    true,
+                    self.0.as_ref(),
+                    |_, _| {},
+                    |_, _, _| {},
+                    |_, _| {},
+                )
+                .w(px(300.)),
+            )
+        }
+    }
+    crate::i18n::show(&sheprd_i18n::Pseudo::Bidi.locale());
+    let (view, cx) = cx.add_window_view(|_, _| Mirrored(None));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let choices = vec![Choice {
+                label: "main".into(),
+                detail: Some("7b42d25".into()),
+            }];
+            view.0 = Some(Dropdown::open("mirrored", choices, 0, window, cx));
+        })
+    });
+    draw(cx);
+    draw(cx);
+    let label = cx.debug_bounds("mirrored-label").unwrap();
+    let chevron = cx.debug_bounds("mirrored-chevron").unwrap();
+    let row_label = cx.debug_bounds("mirrored-option-0-label").unwrap();
+    let detail = cx.debug_bounds("mirrored-option-0-detail").unwrap();
+    crate::i18n::show(&sheprd_i18n::Locale::FALLBACK);
+    assert!(
+        chevron.right() <= label.left(),
+        "{chevron:?} before {label:?}"
+    );
+    assert!(
+        detail.right() <= row_label.left(),
+        "{detail:?} before {row_label:?}"
+    );
+}

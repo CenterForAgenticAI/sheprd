@@ -7,6 +7,7 @@
 use super::{Page, WorkspaceAction, worktree_source::Tab};
 use crate::{
     SheprdWindow,
+    direction::Logical,
     dropdown::{self, Choice, Dropdown, Key},
     i18n::{Localize, fl},
     repo_items::{self, Bases, Commit, Tip},
@@ -417,7 +418,7 @@ impl SheprdWindow {
         let note = self.worktree_base_note();
         let enabled = !busy && note.is_none();
         let label = div()
-            .flex()
+            .row()
             .items_center()
             .gap(px(8.))
             .child(div().flex_1().min_w_0().truncate().child(picker.label()))

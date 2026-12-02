@@ -171,8 +171,7 @@ pub(crate) fn dropdown(
         .id(id)
         .debug_selector(move || id.to_string())
         .relative()
-        .flex()
-        .flex_row()
+        .row()
         .items_center()
         .justify_between()
         .gap(px(8.))
@@ -334,7 +333,7 @@ impl RowStyle {
         let detail_selector = selector.map(|row| format!("{row}-detail"));
         div()
             .w_full()
-            .flex()
+            .row()
             .items_center()
             .gap(px(16.))
             .px(px(8.))
