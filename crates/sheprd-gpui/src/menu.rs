@@ -18,6 +18,8 @@ mod git;
 mod git_restack;
 mod github;
 pub(crate) mod gitlab;
+pub(crate) mod lock_inspect;
+mod lock_unlock;
 mod mute;
 mod open_checkout;
 mod open_link;

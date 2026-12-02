@@ -2,6 +2,7 @@ use super::*;
 use anyhow::Context as _;
 
 mod app_store;
+mod auto_update;
 mod channels;
 mod packages;
 mod progress;

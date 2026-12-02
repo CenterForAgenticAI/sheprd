@@ -22,18 +22,60 @@ use std::{
 const QUEUE: usize = 16;
 
 /// Lets `ssh` reach machines added over Bluetooth, through
-/// `sheprd-remote-control relay-connect`, once it is found beside the app.
+/// `sheprd-remote-control relay-connect`, once it is found beside the app, and
+/// keeps a warm QUIC relay broker running for the life of the app on Unix.
 pub(crate) fn install(cx: &mut gpui::App) {
     cx.background_executor()
         .spawn(async {
             let program = crate::bundled::locate(crate::remote::service::PROGRAM);
             let state_dir = crate::remote::state_dir().ok();
             let proxy = program.zip(state_dir).map(|(program, state_dir)| {
+                #[cfg(unix)]
+                start_broker(&program, &state_dir);
                 sheprd_client::relay_host::RelayProxy { program, state_dir }
             });
             sheprd_client::relay_host::set_relay_proxy(proxy);
         })
         .detach();
+}
+
+/// Starts `sheprd-remote-control relay-broker` once per app process, holding
+/// its stdin pipe open so it exits cleanly when Sheprd quits.
+#[cfg(unix)]
+fn start_broker(program: &std::path::Path, state_dir: &std::path::Path) {
+    use std::sync::{Mutex, OnceLock};
+    static BROKER: OnceLock<Mutex<Option<(Child, std::process::ChildStdin)>>> = OnceLock::new();
+    let slot = BROKER.get_or_init(|| Mutex::new(None));
+    let mut guard = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if guard
+        .as_mut()
+        .is_some_and(|(child, _)| matches!(child.try_wait(), Ok(None)))
+    {
+        return;
+    }
+    let mut command = sheprd_client::new_command(program);
+    command
+        .arg("relay-broker")
+        .arg("--state-dir")
+        .arg(state_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match command.spawn() {
+        Ok(mut child) => {
+            if let Some(stdin) = child.stdin.take() {
+                *guard = Some((child, stdin));
+            } else {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+        Err(error) => {
+            tracing::debug!(%error, "Could not start relay broker; relay-connect will dial directly");
+        }
+    }
 }
 
 /// A running `desktop-pair`: its lines arrive on `outputs`. Dropping it

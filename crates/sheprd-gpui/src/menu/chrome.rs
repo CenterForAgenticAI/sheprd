@@ -3,6 +3,7 @@
 //! here is the same geometry used for hit testing and IME placement.
 
 // i18n: migrated
+mod install;
 mod keys;
 
 use super::{MENU_MARGIN, Page, WorkspaceAction, devices::rail};
@@ -577,6 +578,8 @@ impl SheprdWindow {
                         | Page::VersionMismatch
                         | Page::OpenCheckout
                         | Page::OpenLink
+                        | Page::LockInspect
+                        | Page::LockUnlock
                         | Page::PortSignal
                         | Page::RemoteUpdate
                 ) || self.cloud_batch_open()
@@ -780,6 +783,10 @@ impl SheprdWindow {
             panel = panel.child(self.render_open_link(cx));
         } else if page == Page::PortSignal {
             panel = panel.child(self.render_port_signal(cx));
+        } else if page == Page::LockInspect {
+            panel = panel.child(self.render_lock_inspect(cx));
+        } else if page == Page::LockUnlock {
+            panel = panel.child(self.render_lock_unlock(cx));
         } else if page == Page::RemoteUpdate {
             panel = panel.child(self.render_remote_update(cx));
         } else if let Some(body) = self.cloud_batch_page(cx) {
@@ -791,44 +798,7 @@ impl SheprdWindow {
         } else if page == Page::OpenCheckout {
             panel = panel.child(self.render_open_checkout(cx));
         } else if page == Page::Install {
-            panel = panel
-                .child(div().p(px(8.)).child(fl!("menu-chrome-install-title")))
-                .child(div().p(px(8.)).child(fl!("menu-chrome-install-note")))
-                .child(
-                    div()
-                        .row()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .p(px(8.))
-                        .child(
-                            div()
-                                .id("menu-install")
-                                .debug_selector(|| "menu-install".into())
-                                .p(px(8.))
-                                .rounded(px(crate::config::corners::CONTROL))
-                                .bg(rgb(theme.active))
-                                .cursor_pointer()
-                                .child(fl!("menu-chrome-install"))
-                                .on_click(|_, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.open_url(crate::about::WEBSITE);
-                                }),
-                        )
-                        .child(
-                            div()
-                                .id("menu-dismiss")
-                                .debug_selector(|| "menu-dismiss".into())
-                                .p(px(8.))
-                                .rounded(px(crate::config::corners::CONTROL))
-                                .hover(|button| button.bg(rgb(theme.active)))
-                                .cursor_pointer()
-                                .child(fl!("menu-chrome-dismiss"))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.dismiss_menu(window, cx);
-                                })),
-                        ),
-                );
+            panel = panel.child(self.render_install_page(cx));
         } else {
             panel = panel.child(self.render_release_notes(cx));
         }

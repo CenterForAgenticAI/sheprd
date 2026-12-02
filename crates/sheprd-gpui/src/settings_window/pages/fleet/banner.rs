@@ -162,7 +162,7 @@ impl SettingsWindow {
 
 /// A button filled with the theme's primary color: the card's main
 /// action. Built as [`ui::button`] is, with its own fill and hover.
-fn primary(
+pub(super) fn primary(
     theme: &crate::config::Theme,
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -196,7 +196,7 @@ fn primary(
 }
 
 /// A tinted card: a title, what follows, and the actions.
-fn card(
+pub(super) fn card(
     theme: &crate::config::Theme,
     id: String,
     title: String,

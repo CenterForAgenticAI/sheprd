@@ -9,6 +9,7 @@ pub mod events;
 pub mod fleet;
 pub mod hosts;
 pub mod lend;
+pub mod locks;
 pub mod modal;
 pub mod mods;
 pub mod phone;
@@ -46,7 +47,9 @@ pub enum Placement {
 /// runbooks, drop-zones, mini-diffs, spotlights, and semantic cues).
 /// 24: scoped `tab list --workspace` with per-pane lifecycle metadata and
 /// `tab close-finished` (local and remote Herdr 2).
-pub const PROTOCOL_VERSION: u32 = 24;
+/// 25: path-scoped tab file locks (`lock` family, `ErrorCode::Deadlock`,
+/// `EventKind::Lock`).
+pub const PROTOCOL_VERSION: u32 = 25;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -78,6 +81,7 @@ macro_rules! relay {
             Request::Settings(call) => $($borrow)+ call.caller.via,
             Request::Events(call) => $($borrow)+ call.caller.via,
             Request::Link(call) => $($borrow)+ call.caller.via,
+            Request::Lock(call) => $($borrow)+ call.caller.via,
             Request::Chat(call) => $($borrow)+ call.caller.via,
             Request::Cloud(call) => $($borrow)+ call.caller.via,
             Request::Remote(call) => $($borrow)+ call.caller.via,
@@ -122,6 +126,8 @@ pub enum Request {
     Events(Call<events::EventsOp>),
     #[serde(rename = "link")]
     Link(Call<LinkOp>),
+    #[serde(rename = "lock")]
+    Lock(Call<locks::LockOp>),
     #[serde(rename = "chat")]
     Chat(Call<chat::ChatOp>),
     #[serde(rename = "cloud")]
@@ -161,6 +167,7 @@ impl Request {
         let wait = match self {
             Self::Feedback(request) => request.wait_seconds,
             Self::Events(call) => call.op.wait_seconds(),
+            Self::Lock(call) => call.op.wait_seconds(),
             Self::Tab(call) => call.op.wait_seconds(),
             Self::Host(call) => call.op.wait_seconds(),
             Self::Settings(call) => call.op.wait_seconds(),
@@ -347,6 +354,8 @@ pub enum ErrorCode {
     Failed,
     /// A dialog or menu holds the window, so it takes no commands now.
     WindowBusy,
+    /// Waiting for a file lock would form a cycle in the Wait-For Graph.
+    Deadlock,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -392,6 +401,9 @@ pub enum Response {
     },
     Events {
         reply: events::Reply,
+    },
+    Lock {
+        reply: locks::Reply,
     },
     Chat {
         reply: chat::Reply,

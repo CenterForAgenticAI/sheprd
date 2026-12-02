@@ -19,6 +19,7 @@ mod fleet_needs_remote;
 mod fleet_plain;
 mod fleet_removal;
 mod fleet_unsaved;
+mod fleet_updates;
 mod gpu_settings;
 mod guidance;
 mod language_picker;

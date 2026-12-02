@@ -108,7 +108,8 @@ pub(super) struct Hit {
 pub(super) struct Device<'a> {
     pub id: &'a str,
     pub label: &'a str,
-    /// Each of its sessions' workspaces: Herdr 1's, then Herdr 2's.
+    /// Its workspaces, each list laid out on its own: the window passes
+    /// both keepers' as one ([`crate::session_model::Sessions::merged`]).
     pub workspaces: Vec<&'a [Workspace]>,
     pub notes: Option<&'a crate::worktree_notes::Notes>,
 }
@@ -274,15 +275,19 @@ impl SheprdWindow {
             .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
             .map(|(index, endpoint)| (endpoint, self.sidebar_sessions(index, cx)))
             .collect();
+        // Each host's workspaces as the sidebar lays them out: both
+        // keepers' as one list.
+        let merged: Vec<_> = listed
+            .iter()
+            .map(|(_, sessions)| sessions.merged())
+            .collect();
         let devices: Vec<_> = listed
             .iter()
-            .map(|(endpoint, sessions)| Device {
+            .zip(&merged)
+            .map(|((endpoint, _), session)| Device {
                 id: &endpoint.id,
                 label: &endpoint.label,
-                workspaces: sessions
-                    .each()
-                    .map(|session| session.workspaces.as_slice())
-                    .collect(),
+                workspaces: vec![session.workspaces.as_slice()],
                 notes,
             })
             .collect();

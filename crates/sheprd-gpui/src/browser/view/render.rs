@@ -76,11 +76,14 @@ impl SheprdWindow {
                     .as_ref()
                     .map_or((false, false), |core| (core.zoomed, core.muted));
                 let core = core.is_some();
+                let label = tab_label(&tab.label());
+                let lock = self.core_tab_lock_badge(&tab, label.as_ref(), cx);
                 let face = TabFace {
-                    label: tab_label(&tab.label()),
+                    label,
                     mark,
                     zoomed,
                     muted,
+                    lock,
                     probe: Probe::Page(id),
                     // Split, the page closes in its group alone.
                     close: Box::new(cx.listener(move |this, _, window, cx| {

@@ -3,6 +3,7 @@ use sheprd_session::{Keeper, Worktree};
 
 mod folder_drop;
 mod host_drop;
+mod keepers;
 mod single_move;
 
 fn workspace(id: &str, tree: Option<(&str, bool)>) -> Workspace {

@@ -2,6 +2,19 @@
 //! is the one a drag of the window's own row to that gap sends.
 use super::*;
 
+/// The move dropping `workspace` on `target` makes, read as the window does.
+fn landing(
+    workspaces: &[Workspace],
+    live_len: usize,
+    roots: &WorkspaceGroups,
+    workspace: &str,
+    target: &str,
+    after: bool,
+) -> Option<MoveBlock> {
+    KeeperPlan::new(workspaces, Keeper::Herdr1, |_| live_len, roots, workspace)?
+        .landing(target, after)
+}
+
 #[test]
 fn dropping_on_a_row_lands_before_or_after_its_unit() {
     let list = list();

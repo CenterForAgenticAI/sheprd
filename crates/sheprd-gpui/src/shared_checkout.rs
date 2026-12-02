@@ -40,9 +40,10 @@ fn main_checkout(workspace: &Workspace) -> Option<&str> {
         .then_some(tree.key.as_str())
 }
 
-/// The later workspaces on shared main checkouts among one session's
-/// workspaces, which the sidebar lists under the first one there. Rows of
-/// another session are laid out apart, so [`HostSharing`] marks those.
+/// The later workspaces on shared main checkouts among one list of
+/// workspaces, which the sidebar lists under the first one there. The
+/// sidebar lays out both of a host's sessions as one list; [`HostSharing`]
+/// marks rows across sessions for readers that walk them apart.
 #[derive(Debug, Default)]
 pub(crate) struct SharedCheckouts {
     later: HashSet<usize>,
