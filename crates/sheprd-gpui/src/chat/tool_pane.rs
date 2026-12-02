@@ -144,12 +144,22 @@ impl Calls {
     }
 }
 
-#[derive(Default)]
 pub(super) struct View {
     pub(super) timeline: bool,
     pub(super) group: Option<GroupKey>,
     pub(super) scroll: UniformListScrollHandle,
     pub(super) open: bool,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            timeline: true,
+            group: None,
+            scroll: UniformListScrollHandle::default(),
+            open: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
