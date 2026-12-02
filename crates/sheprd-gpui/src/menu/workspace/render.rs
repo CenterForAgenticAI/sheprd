@@ -94,6 +94,10 @@ impl SheprdWindow {
             }
             _ => None,
         };
+        // The form's chosen base, else what the daemon starts from.
+        let base_label = self
+            .form_base_label()
+            .unwrap_or_else(|| target.base_label().to_owned());
         // Until the daemon names the checkout there is nothing to confirm, and a
         // request already in flight leaves nothing to press either.
         let armed = (action != WorkspaceAction::DeleteWorktree
@@ -257,6 +261,10 @@ impl SheprdWindow {
                     fl!("workspace-dialog-branch").into(),
                     self.render_dialog_input(cx).into_any_element(),
                 ))
+                .child(row(
+                    fl!("workspace-dialog-base").into(),
+                    self.render_worktree_base(creating, cx),
+                ))
                 .children(self.menu.dispatch.as_ref().map(|picker| {
                     // The picker's own captions, in English until dispatch's
                     // text is messages.
@@ -292,21 +300,21 @@ impl SheprdWindow {
                 .child(match (dispatched, &sandbox) {
                     (Some(host), _) if clones(host) => fl!(
                         "workspace-dialog-creates-on-clone",
-                        base = target.base_label(),
+                        base = base_label.as_str(),
                         host = host.label.as_str(),
                     ),
                     (Some(host), _) => fl!(
                         "workspace-dialog-creates-on",
-                        base = target.base_label(),
+                        base = base_label.as_str(),
                         host = host.label.as_str(),
                     ),
                     (None, Some(machine)) => fl!(
                         "workspace-dialog-creates-in",
                         machine = machine.as_str(),
-                        base = target.base_label(),
+                        base = base_label.as_str(),
                     ),
                     (None, None) => {
-                        fl!("workspace-dialog-creates-here", base = target.base_label())
+                        fl!("workspace-dialog-creates-here", base = base_label.as_str())
                     }
                 })
                 .child(

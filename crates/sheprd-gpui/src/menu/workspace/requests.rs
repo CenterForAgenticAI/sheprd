@@ -514,6 +514,11 @@ impl SheprdWindow {
             {
                 params["label"] = name.into();
             }
+            // The commit the form showed, so a branch that moved or went
+            // since cannot change where the checkout starts.
+            if new_form && let Some(base) = self.form_base() {
+                params["base"] = base.into();
+            }
             if matches!(
                 action,
                 WorkspaceAction::NewTab | WorkspaceAction::NewWorkspace

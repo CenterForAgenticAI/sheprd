@@ -170,6 +170,8 @@ pub(crate) struct WorktreeSource {
     pub(super) lookup: repo_items::Lookup,
     pub(super) checkouts: Checkouts,
     pub(super) branches: Branches,
+    /// The branch form's base: the commit a typed branch starts from.
+    pub(crate) base: super::worktree_base::BasePicker,
     /// The row a creation is running for, kept from the moment it is picked
     /// until the daemon answers.
     pub(super) pending: Option<Pending>,
@@ -398,6 +400,12 @@ impl SheprdWindow {
             .as_ref()
             .map(|input| input.text.clone())
             .unwrap_or_default();
+        let linked = self
+            .menu
+            .target
+            .as_ref()
+            .and_then(|target| target.base.clone());
+        let base = super::worktree_base::BasePicker::new(linked, cx);
         self.menu.worktree = Some(WorktreeSource {
             tab: Tab::New,
             backend: None,
@@ -413,6 +421,7 @@ impl SheprdWindow {
             lookup: Default::default(),
             checkouts: Default::default(),
             branches: Default::default(),
+            base,
             pending: None,
             checking: None,
             create_branch: None,
@@ -425,6 +434,7 @@ impl SheprdWindow {
         // issues without one, and its tab can only open once that is known.
         self.list_checkouts(cx);
         self.list_branches(cx);
+        self.list_worktree_bases(cx);
         if !self.pr_signed_in() {
             self.list_repo_items();
         }

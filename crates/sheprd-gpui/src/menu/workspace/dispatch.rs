@@ -109,7 +109,7 @@ impl SheprdWindow {
                 crate::worktree::validate_branch(text)?;
             }
             crate::dispatch::Then::Worktree {
-                base: target.base_ref()?,
+                base: self.form_base().map_or_else(|| target.base_ref(), Ok)?,
                 naming: Naming {
                     branch: (!text.is_empty()).then(|| text.to_owned()),
                     label: name,
