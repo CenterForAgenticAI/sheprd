@@ -1,9 +1,15 @@
 //! The config files on disk: locking, migration, managed defaults refresh,
 //! and targeted edits to the local overrides file.
 use super::Error;
-use super::{Config, DEFAULT_CONFIG, Daemon, FONT_SIZE_RANGE, FontFace, LOCAL_CONFIG, LayoutMode};
+use super::{
+    Config, DEFAULT_CONFIG, Daemon, FONT_SIZE_RANGE, FontFace, LOCAL_CONFIG, LayoutMode,
+    MANAGED_HEADER,
+};
 use crate::{Result, contrast::Contrast};
-use sheprd_client::settings_files::{self, State};
+use sheprd_client::{
+    config_migration, local_path,
+    settings_files::{self, State},
+};
 use std::{
     fs,
     io::ErrorKind,
@@ -11,6 +17,45 @@ use std::{
 };
 
 impl Config {
+    /// The user's overrides as the app reads them now, and the file they
+    /// come from, without writing anything. When `<root>/sheprd/` has no
+    /// settings yet, falls back to reading `<root>/herdr/` so first-frame
+    /// startup and read-only CLI commands see unmigrated settings.
+    pub(super) fn overrides_text(path: &Path) -> Result<(String, PathBuf)> {
+        let local = path.with_extension("local.toml");
+        match fs::read_to_string(&local) {
+            Ok(text) => return Ok((text, local)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(crate::Error::from(error).at_path(&local)),
+        }
+        match fs::read_to_string(path) {
+            Ok(text) if text.lines().next() != Some(MANAGED_HEADER) => {
+                return Ok((text, path.to_owned()));
+            }
+            Ok(_) => return Ok((LOCAL_CONFIG.into(), local)),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => return Err(crate::Error::from(error).at_path(path)),
+        }
+        if let Some(legacy_dir) = path.parent().and_then(local_path::legacy_config_dir_for) {
+            let legacy_path = legacy_dir.join("config-gpui.toml");
+            let legacy_local = settings_files::overrides_path(&legacy_path);
+            match fs::read_to_string(&legacy_local) {
+                Ok(text) => return Ok((text, legacy_local)),
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(crate::Error::from(error).at_path(&legacy_local)),
+            }
+            match fs::read_to_string(&legacy_path) {
+                Ok(text) if text.lines().next() != Some(MANAGED_HEADER) => {
+                    return Ok((text, legacy_path));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == ErrorKind::NotFound => {}
+                Err(error) => return Err(crate::Error::from(error).at_path(&legacy_path)),
+            }
+        }
+        Ok((LOCAL_CONFIG.into(), local))
+    }
+
     /// Serialize migration, defaults refresh, and theme saves across GUI windows
     /// and processes. This is only called by background config workers.
     pub(super) fn prepare_files(path: &Path) -> Result<(fs::File, PathBuf)> {
@@ -18,7 +63,8 @@ impl Config {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        fs::create_dir_all(parent).map_err(|error| crate::Error::from(error).at_path(parent))?;
+        config_migration::create_config_dir(parent)
+            .map_err(|error| crate::Error::from(error).at_path(parent))?;
         let lock_path = settings_files::lock_path(path);
         let lock = settings_files::open_lock(&lock_path)
             .inspect_err(|error| {
@@ -31,6 +77,7 @@ impl Config {
             })
             .map_err(|error| crate::Error::from(error).at_path(&lock_path))?;
         let local = settings_files::overrides_path(path);
+        Self::migrate_from_legacy_dir(path, &local, parent)?;
         let original =
             settings_files::read(path).map_err(|error| crate::Error::from(error).at_path(path))?;
         let legacy = original.as_deref().and_then(settings_files::personal);
@@ -56,24 +103,97 @@ impl Config {
             State::Moving | State::Overrides => {}
         }
         if legacy.is_some() {
-            // Windows FlushFileBuffers requires write access, including when
-            // resuming a migration whose local copy already exists. Never truncate.
-            fs::OpenOptions::new()
-                .write(true)
-                .open(&local)
-                .and_then(|file| file.sync_all())
-                .map_err(|error| crate::Error::from(error).at_path(&local))?;
-            // Publish the migration copy durably before replacing the only old
-            // copy. Windows does not expose directory sync through std::fs.
-            #[cfg(unix)]
-            fs::File::open(parent)
-                .and_then(|directory| directory.sync_all())
-                .map_err(|error| crate::Error::from(error).at_path(parent))?;
+            sync_file_and_dir(&local, parent)?;
         }
         if original.as_deref() != Some(DEFAULT_CONFIG) {
             write_config(path, DEFAULT_CONFIG)?;
         }
         Ok((lock, local))
+    }
+
+    /// Migrates Sheprd's config and support files from `<root>/herdr/` into
+    /// `<root>/sheprd/` when `parent` is `sheprd` and `<root>/herdr` exists.
+    /// Caller holds the lock on `path`.
+    fn migrate_from_legacy_dir(path: &Path, local: &Path, parent: &Path) -> Result<()> {
+        let Some(legacy_dir) = local_path::legacy_config_dir_for(parent) else {
+            return Ok(());
+        };
+        if !legacy_dir.is_dir() {
+            return Ok(());
+        }
+        let new_has_settings =
+            fs::symlink_metadata(path).is_ok() || fs::symlink_metadata(local).is_ok();
+        if !new_has_settings {
+            Self::migrate_legacy_settings(&legacy_dir, local, parent)?;
+        }
+        config_migration::migrate_support_files(&legacy_dir, parent);
+        Ok(())
+    }
+
+    fn migrate_legacy_settings(legacy_dir: &Path, new_local: &Path, new_dir: &Path) -> Result<()> {
+        let old_path = legacy_dir.join("config-gpui.toml");
+        let old_local = settings_files::overrides_path(&old_path);
+        if fs::symlink_metadata(&old_path).is_err() && fs::symlink_metadata(&old_local).is_err() {
+            return Ok(());
+        }
+        let old_lock_path = settings_files::lock_path(&old_path);
+        let old_lock = settings_files::open_lock(&old_lock_path)
+            .map_err(|error| crate::Error::from(error).at_path(&old_lock_path))?;
+        old_lock
+            .lock()
+            .map_err(|error| crate::Error::from(error).at_path(&old_lock_path))?;
+
+        let old_original = settings_files::read(&old_path)
+            .map_err(|error| crate::Error::from(error).at_path(&old_path))?;
+        let old_personal = old_original.as_deref().and_then(settings_files::personal);
+        let old_local_present = fs::symlink_metadata(&old_local).is_ok();
+        let old_overrides = settings_files::read(&old_local)
+            .map_err(|error| crate::Error::from(error).at_path(&old_local))?;
+
+        match (old_personal, old_overrides.as_deref(), old_local_present) {
+            (Some(personal), Some(overrides), _) if personal != overrides => {
+                return Err(Error::MigrationConflict {
+                    original: old_path,
+                    local: old_local,
+                }
+                .into());
+            }
+            (Some(_), None, true) => {
+                return Err(Error::MigrationConflict {
+                    original: old_path,
+                    local: old_local,
+                }
+                .into());
+            }
+            (Some(personal), None, false) => {
+                Self::parse_over(personal, &Daemon::default())
+                    .map_err(|error| error.at_path(&old_path))?;
+                settings_files::create(new_local, personal)
+                    .map_err(|error| crate::Error::from(error).at_path(new_local))?;
+                sync_file_and_dir(new_local, new_dir)?;
+                let _ = fs::remove_file(&old_path);
+            }
+            (Some(_), Some(_), _) => {
+                config_migration::move_entry(&old_local, new_local)
+                    .map_err(|error| crate::Error::from(error).at_path(new_local))?;
+                let _ = fs::remove_file(&old_path);
+            }
+            (None, Some(_), _) | (None, None, true) => {
+                config_migration::move_entry(&old_local, new_local)
+                    .map_err(|error| crate::Error::from(error).at_path(new_local))?;
+                if old_original.is_some() {
+                    let _ = fs::remove_file(&old_path);
+                }
+            }
+            (None, None, false) => {
+                if old_original.is_some() {
+                    let _ = fs::remove_file(&old_path);
+                }
+            }
+        }
+        drop(old_lock);
+        let _ = fs::remove_file(&old_lock_path);
+        Ok(())
     }
 
     /// Persist only the theme selection, retaining the latest on-disk settings.
@@ -382,6 +502,25 @@ impl Config {
         })();
         result.map_err(|error| error.at_path(path))
     }
+}
+
+fn sync_file_and_dir(file: &Path, dir: &Path) -> Result<()> {
+    // Windows FlushFileBuffers requires write access, including when
+    // resuming a migration whose local copy already exists. Never truncate.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(file)
+        .and_then(|handle| handle.sync_all())
+        .map_err(|error| crate::Error::from(error).at_path(file))?;
+    // Publish the migration copy durably before replacing the only old
+    // copy. Windows does not expose directory sync through std::fs.
+    #[cfg(unix)]
+    fs::File::open(dir)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|error| crate::Error::from(error).at_path(dir))?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
 }
 
 pub(super) fn write_config(path: &Path, text: &str) -> Result<()> {

@@ -351,6 +351,7 @@ fn macos_menus_carry_hide_and_minimize(cx: &mut gpui::TestAppContext) {
             "Settings",
             "Keyboard Shortcuts",
             "Check for Updates...",
+            "Update All Sheprd...",
             "Hide Sheprd",
             "Hide Others",
             "Show All",
@@ -407,6 +408,7 @@ fn hide_and_minimize_are_macos_only() {
             "Settings",
             "Keyboard Shortcuts",
             "Check for Updates...",
+            "Update All Sheprd...",
             "Quit Sheprd",
         ]
     );

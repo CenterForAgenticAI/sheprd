@@ -381,7 +381,7 @@ fn every_connection_is_named() {
 /// A context with built-in templates but `intro` and `instructions`.
 fn custom(intro: &str, instructions: &str) -> Context {
     let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("herdr/chat-prompts");
+    let folder = dir.path().join("sheprd/chat-prompts");
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(folder.join("intro.md"), intro).unwrap();
     std::fs::write(folder.join("instructions.md"), instructions).unwrap();

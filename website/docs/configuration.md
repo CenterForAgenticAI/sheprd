@@ -9,13 +9,13 @@ Sheprd keeps its own settings in TOML files next to Herdr's, and shares a few wi
 
 ## Where the files are
 
-Settings live in `$XDG_CONFIG_HOME/herdr/`, which is `~/.config/herdr/` by default and `%APPDATA%\herdr\` on Windows. There are three files that matter:
+Sheprd's own settings live in `$XDG_CONFIG_HOME/sheprd/`, which is `~/.config/sheprd/` by default and `%APPDATA%\sheprd\` on Windows (existing Sheprd files in `~/.config/herdr/` are migrated automatically). Herdr's shared `config.toml` stays in `~/.config/herdr/`. There are three files that matter:
 
 | File | What it is |
 | --- | --- |
-| `config-gpui.toml` | Sheprd's managed defaults, with comments documenting each setting. Its first line says **DO NOT EDIT -- WILL BE OVERWRITTEN**: every start and reload replaces it with the current release's defaults, so new settings show up there. |
-| `config-gpui.local.toml` | Your Sheprd overrides. Edit this one. The Settings window and the theme picker save here too. |
-| `config.toml` | Herdr's shared config, read by both Herdr's terminal client and Sheprd for the settings they share. |
+| `sheprd/config-gpui.toml` | Sheprd's managed defaults, with comments documenting each setting. Its first line says **DO NOT EDIT -- WILL BE OVERWRITTEN**: every start and reload replaces it with the current release's defaults, so new settings show up there. |
+| `sheprd/config-gpui.local.toml` | Your Sheprd overrides. Edit this one. The Settings window and the theme picker save here too. |
+| `herdr/config.toml` | Herdr's shared config, read by both Herdr's terminal client and Sheprd for the settings they share. |
 
 The files are created for you. To print their paths, run:
 

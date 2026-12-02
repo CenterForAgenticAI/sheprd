@@ -46,6 +46,7 @@ fn every_error_code_has_one_exit_status() {
         (ErrorCode::Busy, exit::BUSY),
         (ErrorCode::WindowBusy, exit::BUSY),
         (ErrorCode::TabLimit, exit::BUSY),
+        (ErrorCode::Deadlock, exit::BUSY),
         (ErrorCode::Timeout, exit::TIMEOUT),
         (ErrorCode::Unsupported, exit::UNSUPPORTED),
         (ErrorCode::InvalidRequest, exit::REFUSED),

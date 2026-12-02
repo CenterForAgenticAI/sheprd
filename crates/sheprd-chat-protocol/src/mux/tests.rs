@@ -374,3 +374,55 @@ fn closed_streams_data_counts_against_the_queue() {
     assert!(second.clone().write_all(&vec![2; WINDOW as usize]).is_err());
     assert!(host.is_ended());
 }
+
+#[test]
+fn small_reads_batch_credit_grants_until_threshold() {
+    let host = Mux::host(MAX_STREAMS);
+    let (mut from_host, mut to_host) = wire(&host);
+    assert_eq!(
+        Frame::read_from(&mut from_host).unwrap(),
+        Some(Frame::hello(MAX_STREAMS))
+    );
+    let threshold = (WINDOW / 4) as usize;
+    let mut frames = vec![Frame::Open {
+        stream: 1,
+        endpoint: endpoint(ID),
+    }];
+    // Send `threshold` bytes in MAX_DATA chunks.
+    let mut remaining = threshold;
+    while remaining > 0 {
+        let len = remaining.min(MAX_DATA);
+        frames.push(Frame::Data {
+            stream: 1,
+            bytes: vec![0xab; len],
+        });
+        remaining -= len;
+    }
+    to_host.write_all(&encoded(&frames)).unwrap();
+    let (_, mut stream) = host.accept().unwrap();
+    // Read all but 1 byte of the threshold in small reads: no credit frame yet.
+    let mut small = [0u8; 64];
+    let mut read_total = 0;
+    while read_total + small.len() < threshold {
+        let n = stream.read(&mut small).unwrap();
+        read_total += n;
+    }
+    let left = threshold - read_total;
+    if left > 1 {
+        let mut buf = vec![0u8; left - 1];
+        stream.read_exact(&mut buf).unwrap();
+        read_total += left - 1;
+    }
+    // Reading the final byte crosses CREDIT_THRESHOLD and emits one batched Credit frame.
+    let mut last = [0u8; 1];
+    stream.read_exact(&mut last).unwrap();
+    read_total += 1;
+    assert_eq!(read_total, threshold);
+    assert_eq!(
+        Frame::read_from(&mut from_host).unwrap(),
+        Some(Frame::Credit {
+            stream: 1,
+            bytes: threshold as u32,
+        })
+    );
+}

@@ -1,6 +1,6 @@
 //! Compact tool activity shared by every desktop chat layout: a card whose
-//! header counts the turn's calls and where they stand and switches By tool /
-//! Timeline, over up to five rows of calls.
+//! header counts the turn's calls and where they stand and switches Timeline /
+//! By tool, over up to five rows of calls.
 mod marks;
 
 use super::{ChatPane, disclosure::chevron, entries::tool_kind};
@@ -151,8 +151,8 @@ impl SheprdWindow {
         }
         let mut switch = segments(self.chat_small_text(), theme);
         for (timeline, label) in [
-            (false, fl!("chat-activity-tools-grouped")),
             (true, fl!("chat-activity-tools-timeline")),
+            (false, fl!("chat-activity-tools-grouped")),
         ] {
             let option = self
                 .tool_pane_control(pane, key, Action::Timeline(timeline), cx)

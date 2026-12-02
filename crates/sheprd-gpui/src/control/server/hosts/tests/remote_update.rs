@@ -6,9 +6,10 @@ use crate::automations::{Machine, Wanted};
 use crate::control::protocol::hosts::Reply;
 use crate::control::server::hosts::update::ask;
 use crate::menu::Page;
-use crate::remote_update::{Error, Phase, Remote};
+use crate::remote_update::{Dialog, Error, Phase, Remote};
 use crate::teleport::Host;
 
+mod all;
 mod profiles;
 
 fn profile(view: &mut SheprdWindow, id: &str, label: &str, target: &str, session: &str) {
@@ -90,7 +91,10 @@ fn an_offered_release_opens_the_confirmation_and_nothing_runs(cx: &mut TestAppCo
     view.read_with(cx, |view, _| {
         assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
         let machine = Machine::Ssh("studio".into());
-        assert_eq!(view.remote_updates.dialog, Some(machine.clone()));
+        assert_eq!(
+            view.remote_updates.dialog,
+            Some(Dialog::One(machine.clone()))
+        );
         // Asking is all the command does: the machine is not updating.
         let pill = view.remote_updates.host(&machine).unwrap().pill();
         assert!(

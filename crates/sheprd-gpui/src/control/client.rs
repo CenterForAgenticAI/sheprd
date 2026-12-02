@@ -10,6 +10,7 @@ mod help;
 mod hosts;
 mod labels;
 mod local;
+mod locks;
 mod modal;
 mod mods;
 mod open;
@@ -381,7 +382,9 @@ pub(crate) fn status(error: &crate::Error) -> u8 {
             ErrorCode::NotFound | ErrorCode::WorkspaceNotFound | ErrorCode::NoWindow => {
                 exit::NOT_FOUND
             }
-            ErrorCode::Busy | ErrorCode::WindowBusy | ErrorCode::TabLimit => exit::BUSY,
+            ErrorCode::Busy | ErrorCode::WindowBusy | ErrorCode::TabLimit | ErrorCode::Deadlock => {
+                exit::BUSY
+            }
             ErrorCode::Timeout => exit::TIMEOUT,
             ErrorCode::Unsupported => exit::UNSUPPORTED,
             ErrorCode::InvalidRequest | ErrorCode::Failed => exit::REFUSED,
@@ -414,6 +417,15 @@ fn chat_pull_requests_status(error: &crate::chat::pull_requests::Error) -> u8 {
 
 /// The error's code as JSON names it.
 pub(crate) fn code(error: &crate::Error) -> &'static str {
+    if matches!(
+        error,
+        crate::Error::Control(crate::control::Error::Rejected {
+            code: ErrorCode::Deadlock,
+            ..
+        })
+    ) {
+        return "deadlock";
+    }
     match status(error) {
         exit::USAGE => "usage",
         exit::NOT_RUNNING => "not_running",
@@ -535,6 +547,9 @@ pub(crate) fn run(invocation: Invocation) -> ExitCode {
         }
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(crate::cli::control::McpCommand::Serve) => return crate::mcp::serve(),
+        ControlCommand::Lock(crate::cli::control::LockCommand::Hook(hook)) => {
+            return locks::hook::run(hook, &context);
+        }
         command => dispatch(command, &context),
     };
     finish(result, context.json)
@@ -571,6 +586,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Chat(command) => chat::chat(command, context),
         ControlCommand::Px0 => tabs::px0(context),
         ControlCommand::Labels(command) => labels::run(command),
+        ControlCommand::Lock(command) => locks::run(command, context),
         ControlCommand::Notes(command) => work::notes(command, context),
         ControlCommand::Memory(command) => work::memory(command, context),
         #[cfg(feature = "mcp")]

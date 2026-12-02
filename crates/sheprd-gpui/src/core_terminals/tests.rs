@@ -24,6 +24,7 @@ mod history;
 mod images;
 mod kept_chat;
 mod kept_checkouts;
+mod kept_nesting;
 mod kept_ports;
 mod kept_workspaces;
 mod keys;

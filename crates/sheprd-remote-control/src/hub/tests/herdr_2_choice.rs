@@ -83,3 +83,26 @@ fn scrollback_reads_overrides_then_settings_and_clamps() {
     std::fs::write(&overrides, "herdr_2_scrollback = -5\n").unwrap();
     assert_eq!(scrollback(&path), DEFAULT_SCROLLBACK);
 }
+
+#[test]
+fn unmigrated_herdr_settings_apply_until_sheprd_settings_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_dir = dir.path().join("herdr");
+    std::fs::create_dir_all(&legacy_dir).unwrap();
+    std::fs::write(
+        legacy_dir.join("config-gpui.local.toml"),
+        "terminal_backend = 'herdr'\n",
+    )
+    .unwrap();
+
+    let sheprd_path = dir.path().join("sheprd/config-gpui.toml");
+    assert_eq!(chosen(&sheprd_path), TerminalBackend::Herdr);
+
+    std::fs::create_dir_all(dir.path().join("sheprd")).unwrap();
+    std::fs::write(
+        dir.path().join("sheprd/config-gpui.local.toml"),
+        "terminal_backend = 'herdr-core'\n",
+    )
+    .unwrap();
+    assert_eq!(chosen(&sheprd_path), TerminalBackend::Core);
+}

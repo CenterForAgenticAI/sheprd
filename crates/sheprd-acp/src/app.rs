@@ -254,10 +254,15 @@ fn start(
     inputs: &Sender<Input>,
     harness: HarnessId,
     chat: Option<&EndpointId>,
+    sheprd: Option<&std::path::Path>,
 ) -> crate::Result<Started> {
+    let lock_env = crate::locks::child_env(sheprd);
     let mut env = start.env.clone();
     if let Some(chat) = chat {
         env.push((sheprd_chat_protocol::AGENT_CHAT_ENV, chat.as_str()));
+    }
+    for (key, value) in &lock_env {
+        env.push((key, value.as_str()));
     }
     let spawned = process::spawn(&start.program, &start.args, &env, cwd)?;
     let process = spawned.process.clone();
@@ -425,12 +430,14 @@ pub(crate) fn run_owned(
         .as_ref()
         .and_then(|address| address.as_ref().ok())
         .map(|(_, id)| id.clone());
+    let sheprd_bin = crate::context::sheprd_executable();
     let first = start(
         agent.start,
         &cwd,
         &inputs,
         HarnessId::default(),
         chat.as_ref(),
+        sheprd_bin.as_deref(),
     )?;
     let agent_process = first.process.clone();
     // Stops the first agent on every early return; a switch stops it sooner.
@@ -505,6 +512,10 @@ pub(crate) fn run_owned(
         None => None,
     };
     let report = reporter.as_ref().map(Reporter::handle);
+    let lock_releaser = crate::locks::TurnLockReleaser::start(sheprd_bin.clone());
+    let lock_release = lock_releaser
+        .as_ref()
+        .map(crate::locks::TurnLockReleaser::handle);
     let mut session_keeper = keeper.as_ref().map(|k| k.copy());
     let keep_history = keeper.is_some();
     let switch_keeper = keeper.as_ref().map(|k| k.copy());
@@ -570,14 +581,16 @@ pub(crate) fn run_owned(
         prompts,
         require_load: options.require_load,
         settings,
-        sheprd: crate::context::sheprd_executable(),
+        sheprd: sheprd_bin.clone(),
         thread,
     };
     let launcher = inputs.clone();
     let mut relaunch = Relaunch::new(&options.agent);
+    let switch_sheprd = sheprd_bin.clone();
     let session_thread = thread::Builder::new()
         .name("acp-session".to_owned())
         .spawn(move || {
+            let mut had_working_turn = false;
             let mut session = Session::new(config, first.outbox, move |update| match update {
                 Update::Harness(agent) => {
                     if let Some(keeper) = &mut session_keeper {
@@ -602,6 +615,14 @@ pub(crate) fn run_owned(
                     crate::resume::with(session_resumer.as_ref(), |resumer| resumer.opened(&id));
                 }
                 Update::Activity(activity) => {
+                    if activity == crate::session::Activity::Working {
+                        had_working_turn = true;
+                    } else if had_working_turn && activity == crate::session::Activity::Idle {
+                        had_working_turn = false;
+                        if let Some(release) = &lock_release {
+                            release.release_turn();
+                        }
+                    }
                     if let Some(report) = &report {
                         report.report(activity);
                     }
@@ -680,7 +701,14 @@ pub(crate) fn run_owned(
                         }
                         let mut next = builtin(agent, load.as_deref(), adapter, &cwd, &servers);
                         next.start.args.extend(relaunch.args(agent));
-                        match start(next.start, &cwd, &launcher, harness, chat.as_ref()) {
+                        match start(
+                            next.start,
+                            &cwd,
+                            &launcher,
+                            harness,
+                            chat.as_ref(),
+                            switch_sheprd.as_deref(),
+                        ) {
                             Ok(started) => {
                                 let pid = started.process.id();
                                 current = Some(started.process);
@@ -721,6 +749,9 @@ pub(crate) fn run_owned(
     drop(owned_agent);
     if let Some(reporter) = reporter {
         reporter.close();
+    }
+    if let Some(lock_releaser) = lock_releaser {
+        lock_releaser.close();
     }
     if options.headless {
         return headless_result(ended);

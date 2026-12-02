@@ -13,7 +13,10 @@ use std::{
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
-    Install(AgentKind),
+    Install {
+        agent: AgentKind,
+        locks: bool,
+    },
     Report(AgentKind),
     Discover {
         terminal: String,
@@ -73,7 +76,7 @@ pub(crate) fn run(command: Command) -> crate::Result<()> {
 }
 
 fn execute(command: Command) -> Result<(), Error> {
-    if let Command::Install(agent) = command {
+    if let Command::Install { agent, locks } = command {
         let home = std::env::home_dir().ok_or(Error::NoHome)?;
         let program = std::env::current_exe()?;
         sheprd_client::herdr::sessions::install::run(agent, &home, |key| {
@@ -83,6 +86,16 @@ fn execute(command: Command) -> Result<(), Error> {
                 std::env::var_os(key)
             }
         })?;
+        if locks {
+            let sheprd = crate::context::sheprd_executable().map(OsString::from);
+            sheprd_client::herdr::sessions::install::run_locks(agent, &home, |key| {
+                if key == "SHEPRD_BINARY" {
+                    std::env::var_os(key).or_else(|| sheprd.clone())
+                } else {
+                    std::env::var_os(key)
+                }
+            })?;
+        }
         return Ok(());
     }
     // Resolve and validate the report's environment before reading stdin or
@@ -114,7 +127,7 @@ fn execute(command: Command) -> Result<(), Error> {
         return Err(Error::CoreIdentity);
     }
     match command {
-        Command::Install(_) => unreachable!("installation returned before connecting"),
+        Command::Install { .. } => unreachable!("installation returned before connecting"),
         Command::Report(agent) => {
             let (terminal, bytes) = report.ok_or(Error::MissingTerminal)?;
             sheprd_core_client::sessions::report(&core, &terminal, agent, &bytes)?;

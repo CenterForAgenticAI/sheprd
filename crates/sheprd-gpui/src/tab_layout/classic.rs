@@ -2,8 +2,8 @@
 //! one washed in the accent while its group has the keyboard.
 
 use super::{
-    Lead, TabContext, TabFace, TabLayout, TabShape, TabState, close_button, lead_mark, mute_mark,
-    zoom_mark,
+    Lead, TabContext, TabFace, TabLayout, TabShape, TabState, close_button, lead_mark, lock_mark,
+    mute_mark, zoom_mark,
 };
 use crate::{
     config::{FontConfig, Theme},
@@ -87,6 +87,7 @@ impl TabLayout for Classic {
             mark,
             zoomed,
             muted,
+            lock,
             probe,
             close,
         } = face;
@@ -113,7 +114,8 @@ impl TabLayout for Classic {
                     .children(lead_mark(&mark, &probe, ICON, text, cx))
                     .child(label)
                     .children(zoom_mark(zoomed, &probe, text, cx))
-                    .children(mute_mark(muted, &probe, text, cx)),
+                    .children(mute_mark(muted, &probe, text, cx))
+                    .children(lock_mark(lock, &probe, text, cx)),
             )
             .child(close_button(close, &probe, CLOSE, text, cx))
     }

@@ -98,6 +98,10 @@ pub(crate) struct MenuState {
     pub(super) open_link: Option<crate::terminal::ExternalUrl>,
     /// The signal the Ports question is about.
     pub(super) port_signal: Option<crate::local_ports::Pending>,
+    /// The file locks the force-unlock question is about.
+    pub(super) lock_unlock: Option<crate::control::server::locks::PendingUnlock>,
+    /// The tab whose file locks the inspector popover shows.
+    pub(super) lock_inspect: Option<super::lock_inspect::LockInspectTarget>,
     /// The batch the destroy-cloud-devices question is about. Dropping it
     /// unanswered cancels the batch.
     /// The batch the create-cloud-machines question is about.
@@ -416,6 +420,8 @@ impl MenuState {
             open_checkout: None,
             open_link: None,
             port_signal: None,
+            lock_unlock: None,
+            lock_inspect: None,
             #[cfg(feature = "cloud")]
             cloud_create: None,
             #[cfg(feature = "cloud")]
@@ -521,6 +527,8 @@ impl MenuState {
         self.open_checkout = None;
         self.open_link = None;
         self.port_signal = None;
+        self.lock_unlock = None;
+        self.lock_inspect = None;
         #[cfg(feature = "cloud")]
         {
             self.cloud_create = None;

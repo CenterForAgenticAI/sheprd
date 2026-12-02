@@ -21,6 +21,7 @@ mod loading;
 mod pane_menu;
 mod panels;
 mod pinned;
+mod poll;
 mod rail;
 mod rich;
 pub(crate) mod running;

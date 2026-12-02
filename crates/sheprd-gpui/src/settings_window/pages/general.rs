@@ -36,6 +36,7 @@ impl SettingsWindow {
         let position_names = position_names(&CLIPBOARD_POSITIONS);
         let base_position = position_name(&CLIPBOARD_POSITIONS, &base.1);
         let merged = self.config.remove_merged_worktrees;
+        let auto_update = self.config.updates.auto_update;
         let beta = self.config.updates.channel == UpdateChannel::Beta;
         let installed = AgentSkill::choice(cx) == Some(Choice::Installed);
         let (skill_id, skill_label, choice) = if installed {
@@ -212,25 +213,40 @@ impl SettingsWindow {
             ),
         );
 
-        let updates_card = ui::card(theme).child(
-            ui::row(
-                theme,
-                "general-update-beta",
-                fl!("settings-general-update-beta"),
+        let updates_card = ui::card(theme)
+            .child(
+                ui::row(
+                    theme,
+                    "general-auto-update",
+                    fl!("settings-general-auto-update"),
+                )
+                .description(fl!("settings-general-auto-update-description"))
+                .switch(self.preference_toggle(
+                    "general-auto-update-toggle",
+                    auto_update,
+                    Preference::AutoUpdate(!auto_update),
+                    cx,
+                )),
             )
-            .description(fl!("settings-general-update-beta-description"))
-            .last()
-            .switch(self.preference_toggle(
-                "general-update-beta-toggle",
-                beta,
-                Preference::UpdateChannel(if beta {
-                    UpdateChannel::Stable
-                } else {
-                    UpdateChannel::Beta
-                }),
-                cx,
-            )),
-        );
+            .child(
+                ui::row(
+                    theme,
+                    "general-update-beta",
+                    fl!("settings-general-update-beta"),
+                )
+                .description(fl!("settings-general-update-beta-description"))
+                .last()
+                .switch(self.preference_toggle(
+                    "general-update-beta-toggle",
+                    beta,
+                    Preference::UpdateChannel(if beta {
+                        UpdateChannel::Stable
+                    } else {
+                        UpdateChannel::Beta
+                    }),
+                    cx,
+                )),
+            );
 
         div()
             .flex()

@@ -494,3 +494,175 @@ fn reconnects_and_new_host_keys_advance_the_generation() {
     // Another target's is its own.
     assert_eq!(super::super::generation("generation-other-host"), 0);
 }
+
+#[test]
+fn relay_lanes_share_one_master() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("relay-shared", READY);
+    let quick = registry
+        .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+        .unwrap();
+    let bulk = registry
+        .open(relay, Lane::Bulk, Instant::now() + WAIT, || false)
+        .unwrap();
+    let stream = registry
+        .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+        .unwrap();
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(quick.socket, bulk.socket);
+    assert_eq!(quick.socket, stream.socket);
+}
+
+#[test]
+fn relay_commands_wait_for_a_freed_channel_on_the_single_master() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("relay-wait", READY);
+    let mut held: Vec<Channel> = (0..Lane::Quick.channels())
+        .map(|_| {
+            registry
+                .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+                .unwrap()
+        })
+        .collect();
+    let socket = held[0].socket.clone();
+    let waiter = thread::spawn({
+        let registry = registry.clone();
+        move || {
+            registry
+                .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+                .unwrap()
+        }
+    });
+    thread::sleep(Duration::from_millis(80));
+    // Free one channel: the waiting stream command reuses the same master.
+    held.pop();
+    let reused = waiter.join().unwrap();
+    assert_eq!(reused.socket, socket);
+    assert_eq!(fixture.starts(), 1);
+}
+
+#[test]
+fn bridge_connected_clears_master_start_backoff() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("bridge-connected", "exit 255");
+    assert!(
+        registry
+            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+            .is_none()
+    );
+    assert_eq!(fixture.starts(), 1);
+    // Still in backoff without a bridge connect.
+    assert!(
+        registry
+            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+            .is_none()
+    );
+    assert_eq!(fixture.starts(), 1);
+    // Once a bridge connects, the backoff clears and the next open retries.
+    registry.bridge_connected(relay);
+    assert!(
+        registry
+            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+            .is_none()
+    );
+    assert_eq!(fixture.starts(), 2);
+}
+
+#[test]
+fn relay_master_backoff_stays_short() {
+    assert_eq!(relay_backoff(1), RELAY_BACKOFF);
+    assert_eq!(relay_backoff(2), RELAY_BACKOFF * 2);
+    assert_eq!(relay_backoff(10), MAX_RELAY_BACKOFF);
+    assert!(MAX_RELAY_BACKOFF < MAX_BACKOFF);
+}
+
+#[test]
+fn relay_master_launch_skips_user_master_check() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    // Even if `ssh -O check` would answer 0, relay targets never ride a user master.
+    let (registry, fixture) = fake_with("relay-skip-check", "exit 0", READY, IDLE);
+    let channel = registry
+        .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+        .unwrap();
+    assert_eq!(fixture.starts(), 1);
+    drop(channel);
+}
+
+#[test]
+fn warm_starts_a_master_in_the_background_once() {
+    let (registry, fixture) = fake("warm", READY);
+    registry.warm("devbox");
+    registry.warm("devbox");
+    wait_until(|| fixture.starts() == 1);
+    let channel = open(&registry, Lane::Quick).unwrap();
+    assert_eq!(fixture.starts(), 1);
+    // Calling warm while a master is live starts nothing more.
+    registry.warm("devbox");
+    assert_eq!(fixture.starts(), 1);
+    drop(channel);
+}
+
+#[test]
+fn forward_leases_share_the_master_without_consuming_session_channels() {
+    let idle = Duration::from_millis(500);
+    let (registry, fixture) = fake_with("forward-lease", "exit 255", READY, idle);
+    let channels: Vec<Channel> = (0..Lane::Quick.channels())
+        .map(|_| {
+            registry
+                .open("devbox", Lane::Quick, Instant::now() + WAIT, || false)
+                .unwrap()
+        })
+        .collect();
+    // Even with all 8 session channels busy, a forward lease attaches to the same master.
+    let lease = registry
+        .open_forward("devbox", Instant::now() + WAIT, || false)
+        .unwrap();
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(lease.socket, channels[0].socket);
+    assert!(lease.master_alive());
+    let pid = fixture.pid(&lease.socket);
+    drop(channels);
+    // The forward lease keeps the master alive past the idle timeout.
+    thread::sleep(idle * 2);
+    assert!(alive(&pid));
+    assert!(lease.master_alive());
+    drop(lease);
+    wait_until(|| !alive(&pid));
+}
+
+#[test]
+fn relay_stream_channels_leave_headroom_for_quick_commands() {
+    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
+    let (registry, fixture) = fake("relay-stream-cap", READY);
+    let streams: Vec<Channel> = (0..RELAY_STREAM_CHANNELS)
+        .map(|_| {
+            registry
+                .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(fixture.starts(), 1);
+    // Stream channels are capped process-wide below the 8-channel master limit.
+    assert!(
+        registry
+            .open(
+                relay,
+                Lane::Stream,
+                Instant::now() + Duration::from_millis(120),
+                || false,
+            )
+            .is_none()
+    );
+    // Quick commands still get the reserved channels on the same shared master.
+    let quick: Vec<Channel> = (0..(Lane::Quick.channels() - RELAY_STREAM_CHANNELS))
+        .map(|_| {
+            registry
+                .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(quick[0].socket, streams[0].socket);
+    drop(quick);
+    drop(streams);
+}
