@@ -151,7 +151,7 @@ impl Registry {
             .contains(host)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     fn open(
         &self,
         host: &str,
@@ -400,7 +400,7 @@ fn start(host: &str) -> Result<Mux, Failed> {
 /// Runs `command` as a multiplexer's transport: its stdin and stdout carry
 /// the frames. `keep` (the master's channel) lives until the child is
 /// reaped.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn spawn(command: Command, keep: impl Send + 'static) -> Result<Mux, Failed> {
     spawn_with_diagnostics(command, keep).map_err(|failure| failure.failed)
 }
