@@ -237,6 +237,11 @@ impl Peer {
         .unwrap();
         view.live.snapshot = Some(Arc::new(snapshot.clone()));
         view.live.status = ConnectionStatus::Connected;
+        // The retired attempt to the nonexistent socket can fail before
+        // `reconnect` reads its first state, racing the error into `live`.
+        // It is not this peer's, and would take the status bar's message
+        // from what a test draws there.
+        view.live.error = None;
         view.live.surface = Some(Arc::new(PaneSurfaceFrame {
             boot_id: snapshot.boot_id,
             projection_revision: snapshot.revision,
