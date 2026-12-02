@@ -1,3 +1,7 @@
+mod deliver;
+
+pub use deliver::{DeliveryDestination, deliver_to_host, deliver_to_host_with};
+
 use crate::{Error, Result, catalog::validate_target};
 use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};
 
@@ -281,7 +285,7 @@ mod posix {
         len: u64,
     }
 
-    fn check(cancelled: &AtomicBool, last: Instant) -> Result<()> {
+    pub(super) fn check(cancelled: &AtomicBool, last: Instant) -> Result<()> {
         if cancelled.load(Ordering::Acquire) {
             return Err(Error::UploadCancelled);
         }
@@ -332,7 +336,7 @@ mod posix {
         Ok((sources, total))
     }
 
-    fn total_size(sizes: impl IntoIterator<Item = u64>) -> Result<u64> {
+    pub(super) fn total_size(sizes: impl IntoIterator<Item = u64>) -> Result<u64> {
         sizes.into_iter().try_fold(0u64, |total, size| {
             total.checked_add(size).ok_or(Error::UploadSizeOverflow)
         })
@@ -367,11 +371,11 @@ complete=1
         ))
     }
 
-    fn shell(script: &str) -> String {
+    pub(super) fn shell(script: &str) -> String {
         format!("/bin/sh -c {}", quote(script))
     }
 
-    fn spawn(mut command: Command) -> Result<(UnixStream, ChildGuard)> {
+    pub(super) fn spawn(mut command: Command) -> Result<(UnixStream, ChildGuard)> {
         let (stream, child_stream) = UnixStream::pair().map_err(Error::UploadIo)?;
         stream.set_nonblocking(true).map_err(Error::UploadIo)?;
         command
@@ -385,14 +389,18 @@ complete=1
         Ok((stream, child))
     }
 
-    fn retry(error: &io::Error) -> bool {
+    pub(super) fn retry(error: &io::Error) -> bool {
         matches!(
             error.kind(),
             io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
         )
     }
 
-    fn line(stream: &mut impl Read, cancelled: &AtomicBool, last: &mut Instant) -> Result<String> {
+    pub(super) fn line(
+        stream: &mut impl Read,
+        cancelled: &AtomicBool,
+        last: &mut Instant,
+    ) -> Result<String> {
         let mut bytes = Vec::new();
         loop {
             check(cancelled, *last)?;
@@ -415,7 +423,7 @@ complete=1
         }
     }
 
-    fn write_bytes(
+    pub(super) fn write_bytes(
         writer: &mut impl Write,
         mut bytes: &[u8],
         cancelled: &AtomicBool,
@@ -438,7 +446,7 @@ complete=1
         Ok(())
     }
 
-    fn copy(
+    pub(super) fn copy(
         source: &mut impl Read,
         writer: &mut impl Write,
         len: u64,
@@ -467,7 +475,7 @@ complete=1
         }
     }
 
-    fn finish(
+    pub(super) fn finish(
         stream: &mut UnixStream,
         child: &mut ChildGuard,
         cancelled: &AtomicBool,

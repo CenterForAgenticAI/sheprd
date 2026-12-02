@@ -228,6 +228,45 @@ pub(crate) fn can_upload(target: &ConnectTarget) -> bool {
     }
 }
 
+/// Deliver local files or directories directly to `destination` on `target`,
+/// using atomic staging and `keep_both` auto-renaming. Blocking; call only on
+/// a background worker.
+pub(crate) fn deliver(
+    target: &ConnectTarget,
+    paths: &[PathBuf],
+    destination: &sheprd_client::DeliveryDestination,
+    cancelled: &AtomicBool,
+    progress: impl FnMut(u64, u64),
+) -> Result<Vec<String>> {
+    quote_paths(paths)?;
+    match target {
+        ConnectTarget::Ssh { target, .. } => Ok(sheprd_client::deliver_to_host(
+            target,
+            paths,
+            destination,
+            cancelled,
+            progress,
+        )?),
+        ConnectTarget::Wsl { distro, .. } => {
+            Ok(sheprd_client::wsl_paths(distro, paths, cancelled)?)
+        }
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud {
+            provider,
+            account,
+            id,
+            ..
+        } => sheprd_remote::cloud::with_command(*provider, account, id, cancelled, |command| {
+            sheprd_client::deliver_to_host_with(paths, destination, cancelled, progress, |script| {
+                Ok(command_for(&command, script))
+            })
+        })
+        .map_err(sheprd_client::Error::UploadIo)?
+        .map_err(Into::into),
+        _ => Err(crate::window::file_drop::Error::OtherHost.into()),
+    }
+}
+
 pub(crate) fn cleanup(target: &ConnectTarget, paths: &[String]) -> Result<()> {
     match target {
         ConnectTarget::Local => {

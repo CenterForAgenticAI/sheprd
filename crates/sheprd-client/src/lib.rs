@@ -121,7 +121,8 @@ pub use transport::Stream;
 #[cfg(windows)]
 pub use transport::{overlapped_output, pipe_available};
 pub use upload::{
-    remove_uploaded_files, remove_uploaded_files_with, upload_files, upload_files_with,
+    DeliveryDestination, deliver_to_host, deliver_to_host_with, remove_uploaded_files,
+    remove_uploaded_files_with, upload_files, upload_files_with,
 };
 pub use wsl::{
     WslHost, WslHosts, add_wsl_host, delete_distro_session, list_distro_sessions, list_distros,
