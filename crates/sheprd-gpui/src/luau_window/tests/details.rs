@@ -36,6 +36,10 @@ fn shown(shared: Option<&str>) -> Vec<String> {
         ("id", "w9".into()),
         ("endpoint", "local".into()),
         ("label", "relay fix".into()),
+        (
+            "local_folder",
+            fixture.path().to_string_lossy().to_string().into(),
+        ),
         ("focused", true.into()),
         ("shared_with", "sheprd".into()),
     ];
