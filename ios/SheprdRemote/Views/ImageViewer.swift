@@ -39,7 +39,8 @@ struct ImageViewer: View {
     /// opens that tab.
     var openTab: ((GalleryPicture) -> Void)?
     @State private var selection: String
-    /// Where the pages are scrolled to, starting on `selection`.
+    /// Where the pages start: on `selection`. After that, `selection`
+    /// follows the page on screen.
     @State private var scrolled: ScrollPosition
     @State private var chromeHidden = false
     /// The viewer's height, which bounds an opened caption.
@@ -85,8 +86,10 @@ struct ImageViewer: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition($scrolled)
-        .onChange(of: scrolled.viewID(type: String.self)) { _, id in
-            if let id { selection = id }
+        // The page more than half on screen is the one shown, whatever the
+        // scroll position says once the person has scrolled.
+        .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.5) { visible in
+            if let id = visible.first { selection = id }
         }
         .scrollIndicators(.hidden)
         .ignoresSafeArea()

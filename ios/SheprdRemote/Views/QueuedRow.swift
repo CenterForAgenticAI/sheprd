@@ -12,31 +12,57 @@ struct QueuedRow: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
             bubble
-            HStack(spacing: 8) {
+            // A steered prompt is already with the agent.
+            if queued.steered {
                 status
-                // A steered prompt is already with the agent.
-                if !queued.steered {
-                    Spacer(minLength: 0)
-                    Button(action: remove) {
-                        Label("Remove", systemImage: "xmark")
-                            .font(.subheadline.weight(.medium))
-                            .lineLimit(1).fixedSize()
-                            .padding(.horizontal, 4).frame(minHeight: 30)
+            } else {
+                // One line when it fits; at large text sizes the buttons
+                // go under the status, then under each other.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        status
+                        Spacer(minLength: 0)
+                        removeButton
+                        sendButton
                     }
-                    .buttonStyle(.glass)
-                    .accessibilityLabel("Remove from the queue")
-                    Button(action: sendNow) {
-                        // A held prompt waits for no turn: it starts one.
-                        Label(queued.held ? "Send now" : "Steer now", systemImage: "arrow.up")
-                            .font(.subheadline.weight(.semibold))
-                            .lineLimit(1).fixedSize()
-                            .padding(.horizontal, 4).frame(minHeight: 30)
+                    VStack(alignment: .trailing, spacing: 8) {
+                        status
+                        HStack(spacing: 8) {
+                            removeButton
+                            sendButton
+                        }
                     }
-                    .buttonStyle(.glassProminent)
+                    VStack(alignment: .trailing, spacing: 8) {
+                        status
+                        sendButton
+                        removeButton
+                    }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var removeButton: some View {
+        Button(action: remove) {
+            Label("Remove", systemImage: "xmark")
+                .font(.subheadline.weight(.medium))
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 4).frame(minHeight: 30)
+        }
+        .buttonStyle(.glass)
+        .accessibilityLabel("Remove from the queue")
+    }
+
+    private var sendButton: some View {
+        Button(action: sendNow) {
+            // A held prompt waits for no turn: it starts one.
+            Label(queued.held ? "Send now" : "Steer now", systemImage: "arrow.up")
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1).fixedSize()
+                .padding(.horizontal, 4).frame(minHeight: 30)
+        }
+        .buttonStyle(.glassProminent)
     }
 
     private var bubble: some View {
