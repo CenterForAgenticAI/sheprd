@@ -45,11 +45,20 @@ const SSH_FAILED: i32 = 255;
 
 static HOSTS: LazyLock<Registry> = LazyLock::new(Registry::default);
 
+/// Outcome of asking a host's multiplexer for a stream, with timing for logs.
+pub(super) struct Opened {
+    pub(super) stream: Option<Stream>,
+    pub(super) lock_wait_ms: u64,
+    pub(super) started_mux: bool,
+    pub(super) mux_streams: usize,
+    pub(super) reason: &'static str,
+}
+
 /// A stream to `endpoint`'s chat over `host`'s multiplexer, started if it
-/// has none. `None` means dial the chat on a channel of its own.
-pub(super) fn open(host: &str, endpoint: &EndpointId) -> Option<Stream> {
+/// has none. `stream: None` means dial the chat on a channel of its own.
+pub(super) fn open(host: &str, endpoint: &EndpointId) -> Opened {
     let generation = sheprd_client::shared_generation(host);
-    HOSTS.open(host, endpoint, generation, || start(host))
+    HOSTS.open_detailed(host, endpoint, generation, || start(host))
 }
 
 /// Whether `host`'s chats last reached it over its multiplexer, so as many
@@ -102,6 +111,7 @@ impl Registry {
             .contains(host)
     }
 
+    #[cfg(test)]
     fn open(
         &self,
         host: &str,
@@ -109,25 +119,36 @@ impl Registry {
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
     ) -> Option<Stream> {
-        let (stream, up) = self.open_on(host, endpoint, generation, start);
+        self.open_detailed(host, endpoint, generation, start).stream
+    }
+
+    fn open_detailed(
+        &self,
+        host: &str,
+        endpoint: &EndpointId,
+        generation: u64,
+        start: impl Fn() -> Result<Mux, Failed>,
+    ) -> Opened {
+        let (opened, up) = self.open_on(host, endpoint, generation, start);
         let mut multiplexed = (self.multiplexed.lock()).unwrap_or_else(PoisonError::into_inner);
         if up {
             multiplexed.insert(host.to_owned());
         } else {
             multiplexed.remove(host);
         }
-        stream
+        opened
     }
 
-    /// [`Self::open`], and whether the host's multiplexer is up after it: a
-    /// full one still is, though this chat dials on its own.
+    /// [`Self::open_detailed`], and whether the host's multiplexer is up after
+    /// it: a full one still is, though this chat dials on its own.
     fn open_on(
         &self,
         host: &str,
         endpoint: &EndpointId,
         generation: u64,
         start: impl Fn() -> Result<Mux, Failed>,
-    ) -> (Option<Stream>, bool) {
+    ) -> (Opened, bool) {
+        let lock_started = Instant::now();
         let slot = self
             .hosts
             .lock()
@@ -136,22 +157,58 @@ impl Registry {
             .or_default()
             .clone();
         let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let lock_wait_ms = super::super::millis_since(lock_started);
+        let mut started_mux = false;
         // A multiplexer that ended since it was last used is started again,
         // once.
         for _ in 0..2 {
             match &*slot {
-                Slot::Direct(until) if Instant::now() < *until => return (None, false),
+                Slot::Direct(until) if Instant::now() < *until => {
+                    return (
+                        Opened {
+                            stream: None,
+                            lock_wait_ms,
+                            started_mux,
+                            mux_streams: 0,
+                            reason: "direct_backoff",
+                        },
+                        false,
+                    );
+                }
                 Slot::Up {
                     mux,
                     generation: started,
                 } if *started == generation => match mux.open(endpoint) {
-                    Ok(stream) => return (Some(stream), true),
+                    Ok(stream) => {
+                        return (
+                            Opened {
+                                stream: Some(stream),
+                                lock_wait_ms,
+                                started_mux,
+                                mux_streams: mux.streams(),
+                                reason: "opened",
+                            },
+                            true,
+                        );
+                    }
                     Err(mux::Error::Ended) => {}
                     // Full: this chat dials on its own.
-                    Err(_) => return (None, true),
+                    Err(_) => {
+                        return (
+                            Opened {
+                                stream: None,
+                                lock_wait_ms,
+                                started_mux,
+                                mux_streams: mux.streams(),
+                                reason: "mux_full",
+                            },
+                            true,
+                        );
+                    }
                 },
                 Slot::Up { .. } | Slot::Direct(_) | Slot::None => {}
             }
+            started_mux = true;
             *slot = match start() {
                 Ok(mux) => Slot::Up { mux, generation },
                 Err(failed) => {
@@ -164,8 +221,25 @@ impl Registry {
                 }
             };
         }
-        (None, false)
+        (
+            Opened {
+                stream: None,
+                lock_wait_ms,
+                started_mux,
+                mux_streams: 0,
+                reason: "start_failed",
+            },
+            false,
+        )
     }
+}
+
+/// Diagnostic details when starting the host multiplexer fails.
+struct SpawnFailure {
+    failed: Failed,
+    error: String,
+    exit_code: Option<i32>,
+    said: Option<String>,
 }
 
 /// Starts `sheprd-acp multiplex` on `host` over its stream master, and
@@ -173,35 +247,92 @@ impl Registry {
 fn start(host: &str) -> Result<Mux, Failed> {
     let asked = Instant::now();
     let script = super::super::remote_program_script("multiplex");
+    let ssh_started = Instant::now();
     let (command, channel) =
-        sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Stream)
-            .map_err(|_| Failed::Unreachable)?;
-    let started = spawn(command, channel);
-    tracing::info!(
-        host,
-        up = started.is_ok(),
-        start_ms = super::super::millis_since(asked),
-        "Chat multiplexer start"
-    );
-    started
+        match sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Stream) {
+            Ok(parts) => parts,
+            Err(error) => {
+                tracing::info!(
+                    host,
+                    up = false,
+                    start_ms = super::super::millis_since(asked),
+                    ssh_wait_ms = super::super::millis_since(ssh_started),
+                    %error,
+                    "Chat multiplexer start"
+                );
+                return Err(Failed::Unreachable);
+            }
+        };
+    let ssh_wait_ms = super::super::millis_since(ssh_started);
+    let shared = channel.is_some();
+    let hello_started = Instant::now();
+    match spawn_with_diagnostics(command, channel) {
+        Ok(mux) => {
+            tracing::info!(
+                host,
+                up = true,
+                shared,
+                start_ms = super::super::millis_since(asked),
+                ssh_wait_ms,
+                hello_ms = super::super::millis_since(hello_started),
+                "Chat multiplexer start"
+            );
+            Ok(mux)
+        }
+        Err(failure) => {
+            tracing::info!(
+                host,
+                up = false,
+                shared,
+                failed = ?failure.failed,
+                error = %failure.error,
+                exit_code = failure.exit_code,
+                said = failure.said.as_deref(),
+                start_ms = super::super::millis_since(asked),
+                ssh_wait_ms,
+                hello_ms = super::super::millis_since(hello_started),
+                "Chat multiplexer start"
+            );
+            Err(failure.failed)
+        }
+    }
 }
 
 /// Runs `command` as a multiplexer's transport: its stdin and stdout carry
 /// the frames. `keep` (the master's channel) lives until the child is
 /// reaped.
-fn spawn(mut command: Command, keep: impl Send + 'static) -> Result<Mux, Failed> {
+#[cfg(test)]
+fn spawn(command: Command, keep: impl Send + 'static) -> Result<Mux, Failed> {
+    spawn_with_diagnostics(command, keep).map_err(|failure| failure.failed)
+}
+
+fn spawn_with_diagnostics(
+    mut command: Command,
+    keep: impl Send + 'static,
+) -> Result<Mux, SpawnFailure> {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|_| Failed::Unreachable)?;
+        .map_err(|error| SpawnFailure {
+            failed: Failed::Unreachable,
+            error: error.to_string(),
+            exit_code: None,
+            said: None,
+        })?;
+    let tail = child.stderr.take().and_then(super::stderr::Tail::watch);
     let streams = child.stdout.take().zip(child.stdin.take());
     let mux = Mux::client();
     let exited = reaper(mux.clone(), child, keep);
     let Some((stdout, stdin)) = streams else {
         mux.shutdown();
-        return Err(Failed::Unreachable);
+        return Err(SpawnFailure {
+            failed: Failed::Unreachable,
+            error: "missing child stdio".into(),
+            exit_code: None,
+            said: tail.and_then(super::stderr::Tail::said),
+        });
     };
     let receiver = mux.clone();
     let sender = mux.clone();
@@ -218,9 +349,14 @@ fn spawn(mut command: Command, keep: impl Send + 'static) -> Result<Mux, Failed>
                     sender.shutdown();
                 })
         });
-    if threads.is_err() {
+    if let Err(error) = threads {
         mux.shutdown();
-        return Err(Failed::Unreachable);
+        return Err(SpawnFailure {
+            failed: Failed::Unreachable,
+            error: error.to_string(),
+            exit_code: None,
+            said: tail.and_then(super::stderr::Tail::said),
+        });
     }
     match mux.wait_hello(HELLO_TIMEOUT) {
         Ok(_) => Ok(mux),
@@ -229,7 +365,13 @@ fn spawn(mut command: Command, keep: impl Send + 'static) -> Result<Mux, Failed>
             let code = exited
                 .and_then(|exited| exited.recv_timeout(EXIT_WAIT * 2).ok())
                 .flatten();
-            Err(classify(&error, code))
+            let said = tail.and_then(super::stderr::Tail::said);
+            Err(SpawnFailure {
+                failed: classify(&error, code),
+                error: error.to_string(),
+                exit_code: code,
+                said,
+            })
         }
     }
 }

@@ -80,6 +80,51 @@ impl Resting {
 }
 
 impl super::Chats {
+    /// Releases textures/pages of panes outside `targets`, resting those still
+    /// in `known` and dropping the rest. Returns whether the pane count fell.
+    pub(super) fn detach_unmatched(
+        &mut self,
+        targets: &[Target],
+        known: &[Target],
+        now: Instant,
+    ) -> bool {
+        let before = self.panes.len();
+        let mut kept = Vec::with_capacity(before);
+        let mut dropped = 0;
+        let mut remote_dropped = 0;
+        let mut rested = 0;
+        for mut pane in std::mem::take(&mut self.panes) {
+            if targets.contains(&pane.target) {
+                kept.push(pane);
+                continue;
+            }
+            pane.prepared.visuals.clear();
+            self.released.extend(pane.prepared.visuals.take_released());
+            #[cfg(any(target_os = "macos", windows))]
+            self.closed_pages
+                .extend(pane.pages.drain(..).map(|page| page.id));
+            if known.contains(&pane.target) {
+                rested += 1;
+                self.set_aside(pane, now);
+            } else {
+                dropped += 1;
+                if !pane.target.is_local() {
+                    remote_dropped += 1;
+                }
+            }
+        }
+        super::diagnostics::dropped(
+            dropped,
+            remote_dropped,
+            rested,
+            kept.len(),
+            targets.len(),
+            known.len(),
+        );
+        self.panes = kept;
+        self.panes.len() != before
+    }
+
     /// Sets aside `pane`, which the bound let go though its program still
     /// runs. One that cannot rest, or the oldest one it pushes out, gives
     /// its unsent files to [`super::Chats::parked`] instead.

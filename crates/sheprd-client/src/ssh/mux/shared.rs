@@ -229,6 +229,8 @@ impl Registry {
         deadline: Instant,
         cancelled: impl Fn() -> bool,
     ) -> Option<Channel> {
+        let asked = Instant::now();
+        let mut waited = false;
         let key = (target.to_owned(), lane);
         let mut hosts = self.lock();
         loop {
@@ -243,6 +245,15 @@ impl Registry {
             {
                 master.channels += 1;
                 master.last_used = now;
+                tracing::debug!(
+                    category = "ssh_mux",
+                    ?lane,
+                    wait_ms = elapsed_ms(asked),
+                    waited,
+                    channels = master.channels,
+                    masters = live,
+                    "SSH shared channel opened"
+                );
                 return Some(Channel {
                     registry: self.clone(),
                     id: master.id,
@@ -251,10 +262,30 @@ impl Registry {
                 });
             }
             if live >= lane.masters() {
+                tracing::debug!(
+                    category = "ssh_mux",
+                    ?lane,
+                    reason = "full",
+                    wait_ms = elapsed_ms(asked),
+                    waited,
+                    masters = live,
+                    "SSH shared channel unavailable; connecting directly"
+                );
                 return None;
             }
             match host.phase {
-                Phase::Direct { until } if now < until => return None,
+                Phase::Direct { until } if now < until => {
+                    tracing::debug!(
+                        category = "ssh_mux",
+                        ?lane,
+                        reason = "backoff",
+                        wait_ms = elapsed_ms(asked),
+                        waited,
+                        user_master = host.user_master,
+                        "SSH shared channel unavailable; connecting directly"
+                    );
+                    return None;
+                }
                 Phase::Starting => {}
                 Phase::Free | Phase::Direct { .. } => {
                     host.phase = Phase::Starting;
@@ -262,14 +293,39 @@ impl Registry {
                         host.phase = Phase::Direct {
                             until: now + BACKOFF,
                         };
+                        tracing::debug!(
+                            category = "ssh_mux",
+                            ?lane,
+                            reason = "spawn_failed",
+                            wait_ms = elapsed_ms(asked),
+                            "SSH shared channel unavailable; connecting directly"
+                        );
                         return None;
                     }
                 }
             }
             if cancelled() {
+                tracing::debug!(
+                    category = "ssh_mux",
+                    ?lane,
+                    reason = "cancelled",
+                    wait_ms = elapsed_ms(asked),
+                    waited,
+                    "SSH shared channel wait ended"
+                );
                 return None;
             }
-            let left = deadline.checked_duration_since(now)?;
+            let Some(left) = deadline.checked_duration_since(now) else {
+                tracing::info!(
+                    category = "ssh_mux",
+                    ?lane,
+                    reason = "timeout",
+                    wait_ms = elapsed_ms(asked),
+                    "SSH shared channel timed out waiting for master; connecting directly"
+                );
+                return None;
+            };
+            waited = true;
             hosts = self
                 .changed
                 .wait_timeout(hosts, left.min(POLL))
@@ -332,38 +388,58 @@ impl Registry {
         thread::Builder::new()
             .name("herdr-ssh-mux".into())
             .spawn(move || {
-                let started = launch(&registry.program, &key.0, key.1, id);
+                let (started, timing) = launch_timed(&registry.program, &key.0, key.1, id);
                 let mut hosts = registry.lock();
                 let host = hosts.entry(key.clone()).or_default();
                 match started {
                     Ok(stale) if host.generation != generation => {
                         // A waiting command starts another on the host's
                         // current network path.
-                        tracing::info!(category = "ssh_mux", lane = ?key.1, "SSH master retired while starting");
+                        tracing::info!(
+                            category = "ssh_mux",
+                            lane = ?key.1,
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            "SSH master retired while starting"
+                        );
                         drop(stale);
                         host.phase = Phase::Free;
                     }
                     Ok(master) => {
-                        tracing::info!(category = "ssh_mux", lane = ?key.1, "SSH master ready");
                         host.masters.push(master);
+                        let masters = host.masters.iter().filter(|m| !m.retired).count();
+                        tracing::info!(
+                            category = "ssh_mux",
+                            lane = ?key.1,
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            masters,
+                            "SSH master ready"
+                        );
                         host.phase = Phase::Free;
                         host.failures = 0;
                         host.user_master = false;
                         registry.watch_idle();
                     }
                     Err(error) => {
-                        tracing::info!(
-                            category = "ssh_mux",
-                            lane = ?key.1,
-                            %error,
-                            "SSH master unavailable; connecting directly"
-                        );
                         // The user's own master is no failed login: look
                         // again at the base interval.
                         host.user_master = matches!(error, StartError::UserMaster);
                         if !host.user_master {
                             host.failures = host.failures.saturating_add(1);
                         }
+                        tracing::info!(
+                            category = "ssh_mux",
+                            lane = ?key.1,
+                            %error,
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            failures = host.failures,
+                            "SSH master unavailable; connecting directly"
+                        );
                         host.phase = Phase::Direct {
                             until: Instant::now() + backoff(host.failures),
                         };
@@ -457,15 +533,60 @@ fn user_master_alive(program: &OsString, target: &str) -> bool {
     matches!(checked, Ok((status, _)) if status.success())
 }
 
+/// Milliseconds since `since`, saturated to `u64::MAX`.
+fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct LaunchTiming {
+    check_ms: u64,
+    socket_ms: u64,
+    total_ms: u64,
+}
+
+#[cfg(test)]
+fn launch(program: &OsString, target: &str, lane: Lane, id: u64) -> Result<Master, StartError> {
+    launch_timed(program, target, lane, id).0
+}
+
 /// Starts a master and waits until it has authenticated, which is when it
 /// creates its control socket. A host with a live master from the user's own
 /// config gets none: commands connecting directly ride that one, which may
 /// have been authenticated interactively where this master cannot be.
-fn launch(program: &OsString, target: &str, lane: Lane, id: u64) -> Result<Master, StartError> {
-    if user_master_alive(program, target) {
-        return Err(StartError::UserMaster);
+fn launch_timed(
+    program: &OsString,
+    target: &str,
+    lane: Lane,
+    id: u64,
+) -> (Result<Master, StartError>, LaunchTiming) {
+    let started = Instant::now();
+    let check_started = Instant::now();
+    let user_alive = user_master_alive(program, target);
+    let check_ms = elapsed_ms(check_started);
+    if user_alive {
+        return (
+            Err(StartError::UserMaster),
+            LaunchTiming {
+                check_ms,
+                socket_ms: 0,
+                total_ms: elapsed_ms(started),
+            },
+        );
     }
-    let dir = ControlDir::create("herdr-mux").map_err(StartError::Directory)?;
+    let dir = match ControlDir::create("herdr-mux") {
+        Ok(dir) => dir,
+        Err(error) => {
+            return (
+                Err(StartError::Directory(error)),
+                LaunchTiming {
+                    check_ms,
+                    socket_ms: 0,
+                    total_ms: elapsed_ms(started),
+                },
+            );
+        }
+    };
     let socket = dir.socket();
     let mut command = crate::environment::command("/bin/sh");
     command
@@ -477,7 +598,19 @@ fn launch(program: &OsString, target: &str, lane: Lane, id: u64) -> Result<Maste
         // Stderr can carry banners or secrets; nothing reads it.
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let mut child = command.spawn().map_err(StartError::Spawn)?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return (
+                Err(StartError::Spawn(error)),
+                LaunchTiming {
+                    check_ms,
+                    socket_ms: 0,
+                    total_ms: elapsed_ms(started),
+                },
+            );
+        }
+    };
     let stdin = child.stdin.take();
     let mut master = Master {
         id,
@@ -491,17 +624,39 @@ fn launch(program: &OsString, target: &str, lane: Lane, id: u64) -> Result<Maste
             dir: Some(dir),
         },
     };
-    let deadline = Instant::now() + READY_TIMEOUT;
+    let socket_started = Instant::now();
+    let deadline = socket_started + READY_TIMEOUT;
     loop {
         if let Some(Ok(Some(status))) = master.process.child.as_mut().map(Child::try_wait) {
-            return Err(StartError::Exited(status));
+            return (
+                Err(StartError::Exited(status)),
+                LaunchTiming {
+                    check_ms,
+                    socket_ms: elapsed_ms(socket_started),
+                    total_ms: elapsed_ms(started),
+                },
+            );
         }
         if master.socket.exists() {
             master.last_used = Instant::now();
-            return Ok(master);
+            return (
+                Ok(master),
+                LaunchTiming {
+                    check_ms,
+                    socket_ms: elapsed_ms(socket_started),
+                    total_ms: elapsed_ms(started),
+                },
+            );
         }
         if Instant::now() >= deadline {
-            return Err(StartError::Timeout);
+            return (
+                Err(StartError::Timeout),
+                LaunchTiming {
+                    check_ms,
+                    socket_ms: elapsed_ms(socket_started),
+                    total_ms: elapsed_ms(started),
+                },
+            );
         }
         thread::sleep(POLL);
     }

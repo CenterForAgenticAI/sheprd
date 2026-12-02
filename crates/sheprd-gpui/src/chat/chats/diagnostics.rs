@@ -3,11 +3,92 @@
 //! Each line says how long the focused pane has waited since focus reached
 //! it, so `native_chat_available` records how long switching to a chat took.
 
-use super::Chats;
-use crate::chat::{MAX_CHATS, Route, Target};
+use super::{ChatPane, Chats};
+use crate::chat::{Error, MAX_CHATS, Route, Target};
 use sheprd_chat_protocol::TOKEN;
 use sheprd_client::protocol::ClientShellSnapshot;
 use std::time::Instant;
+
+/// Slow-frame threshold above which even incremental `sync_view` calls log.
+const SLOW_SYNC_MS: u64 = 20;
+
+pub(super) fn connecting(pane: &ChatPane, resumes: bool, order: usize, total: usize) {
+    tracing::debug!(
+        pane = %pane.target.pane_id,
+        transport = pane.target.route.transport_label(),
+        multiplexed = pane.target.route.multiplexed(),
+        existing = pane.target.existing.is_some(),
+        attempt = pane.generation,
+        resumes,
+        shown = pane.available(),
+        order,
+        total,
+        "Chat connecting"
+    );
+}
+
+pub(super) fn ended(pane: &ChatPane, error: &Error, before_live_ms: Option<u64>) {
+    tracing::debug!(
+        %error,
+        pane = %pane.target.pane_id,
+        transport = pane.target.route.transport_label(),
+        welcomed = pane.session.welcomed(),
+        had_transcript = pane.session.synced(),
+        before_live_ms,
+        "Chat connection ended"
+    );
+}
+
+pub(super) fn live(pane: &ChatPane, connect_ms: u64, snapshot: bool, shown: bool) {
+    tracing::info!(
+        pane = %pane.target.pane_id,
+        transport = pane.target.route.transport_label(),
+        multiplexed = pane.target.route.multiplexed(),
+        attempt = pane.generation,
+        connect_ms,
+        snapshot,
+        entries = pane.session.transcript().entries.len(),
+        shown,
+        "Chat connection live"
+    );
+}
+
+pub(super) fn view_synced(pane: &ChatPane, history: bool, sync_ms: u64, text_ms: u64) {
+    if !history && sync_ms < SLOW_SYNC_MS {
+        return;
+    }
+    tracing::info!(
+        pane = %pane.target.pane_id,
+        transport = pane.target.route.transport_label(),
+        history,
+        entries = pane.session.transcript().entries.len(),
+        sync_ms,
+        text_ms,
+        "Chat view synced"
+    );
+}
+
+pub(super) fn dropped(
+    dropped: usize,
+    remote_dropped: usize,
+    rested: usize,
+    kept: usize,
+    targets: usize,
+    known: usize,
+) {
+    if dropped == 0 {
+        return;
+    }
+    tracing::info!(
+        dropped,
+        remote_dropped,
+        rested,
+        kept,
+        targets,
+        known,
+        "Chats dropped on reconcile"
+    );
+}
 
 pub(super) struct Decision {
     host_index: usize,
@@ -90,6 +171,10 @@ impl Chats {
             host_index,
             reason,
             transport,
+            multiplexed = route.is_some_and(Route::multiplexed),
+            existing = self
+                .pane(pane)
+                .is_some_and(|chat| chat.target.existing.is_some()),
             waited_ms = crate::chat::millis_since(since),
             targets = self.panes.len(),
             resting = self.resting.len(),
