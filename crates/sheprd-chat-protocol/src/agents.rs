@@ -15,6 +15,10 @@ macro_rules! agents {
         impl Agent {
             pub const ALL: &[Self] = &[$(Self::$variant,)+];
 
+            /// Each agent's [`Self::name`], in [`Self::ALL`] order, for errors
+            /// that list the names a setting may hold.
+            pub const NAMES: &[&str] = &[$($name,)+];
+
             pub fn name(self) -> &'static str {
                 match self {
                     $(Self::$variant => $name,)+
@@ -47,7 +51,7 @@ macro_rules! agents {
 agents! {
     // keep-sorted start
     Antigravity => "antigravity", "Antigravity", "run `agy acp --login` to sign in with Google", [("agy", "acp")];
-    Claude => "claude", "Claude", "run `claude` and use /login", [("claude-agent-acp"), ("npx", "-y", "@agentclientprotocol/claude-agent-acp")];
+    Claude => "claude", "Claude", "open a terminal, run `claude`, and use /login", [("claude-agent-acp"), ("npx", "-y", "@agentclientprotocol/claude-agent-acp")];
     Codex => "codex", "Codex", "run `codex login`", [("codex-acp"), ("npx", "-y", "@agentclientprotocol/codex-acp")];
     Copilot => "copilot", "Copilot", "run `copilot` and use /login, or for GitHub Enterprise `copilot login --host HOST` with GH_HOST set", [("copilot", "--acp")];
     Gemini => "gemini", "Gemini", "run `gemini` once to sign in", [("gemini", "--acp")];

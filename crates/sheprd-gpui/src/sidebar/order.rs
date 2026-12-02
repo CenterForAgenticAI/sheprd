@@ -74,7 +74,7 @@ impl SheprdWindow {
 
     pub(crate) fn sidebar_fold_key(&self, id: &str, cx: &App) -> Option<String> {
         let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
-        let session = sessions.each().find(|s| s.workspace(id).is_some())?;
+        let session = sessions.merged();
         visible_workspace_entries(
             &session.workspaces,
             &Default::default(),
@@ -85,14 +85,23 @@ impl SheprdWindow {
         .2
     }
 
-    /// Whether `id` names a retained project rather than a live daemon space.
-    pub(crate) fn is_closed_project_row(&self, endpoint: &str, id: &str, cx: &App) -> bool {
-        let Some(endpoint) = self.endpoints.iter().find(|host| host.id == endpoint) else {
-            return false;
-        };
+    /// The retained project record for `id`, if it is a closed folder row.
+    pub(crate) fn closed_project(
+        &self,
+        endpoint: &str,
+        id: &str,
+        cx: &App,
+    ) -> Option<crate::browser::ClosedProject> {
+        let endpoint = self.endpoints.iter().find(|host| host.id == endpoint)?;
         let scope = crate::browser::scope(endpoint);
         cx.try_global::<crate::browser::Store>()
-            .is_some_and(|store| store.closed_project(&scope, id).is_some())
+            .and_then(|store| store.closed_project(&scope, id))
+            .cloned()
+    }
+
+    /// Whether `id` names a retained project rather than a live daemon space.
+    pub(crate) fn is_closed_project_row(&self, endpoint: &str, id: &str, cx: &App) -> bool {
+        self.closed_project(endpoint, id, cx).is_some()
     }
 
     /// Opens a retained project from its Spaces row, or focuses a live space.
@@ -168,19 +177,15 @@ impl SheprdWindow {
                     &self.endpoints[index].collapsed_repos
                 };
                 let sessions = self.sidebar_sessions(index, cx);
-                sessions
-                    .each()
-                    .flat_map(|session| {
-                        visible_workspace_entries(
-                            &session.workspaces,
-                            collapsed,
-                            &self.config.sidebar_style.workspace_groups,
-                        )
-                        .into_iter()
-                        .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
-                        .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>()
+                let session = sessions.merged();
+                visible_workspace_entries(
+                    &session.workspaces,
+                    collapsed,
+                    &self.config.sidebar_style.workspace_groups,
+                )
+                .into_iter()
+                .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
+                .collect::<Vec<_>>()
             })
             .collect()
     }

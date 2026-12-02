@@ -14,6 +14,7 @@ mod deadline;
 mod error;
 pub mod fanout;
 mod inspect;
+mod output;
 pub mod owned_agent;
 mod reuse;
 
@@ -23,6 +24,7 @@ pub use fanout::checkouts as owned_checkout;
 
 pub use deadline::identity_before;
 pub use inspect::{git, identity, open};
+pub use output::{Output, recent_output};
 
 pub use error::{Error, Result, Step};
 pub use reuse::pull_existing;
@@ -317,8 +319,9 @@ pub fn prompt(host: &Host, started: &Started, prompt: &str, cancelled: &AtomicBo
     match started {
         // The pane is the target: an agent name could match one elsewhere.
         Started::Herdr1 { pane_id } => host
-            .capture(
-                &Host::herdr_line(&["agent", "prompt", pane_id, &not_an_option(prompt)]),
+            .herdr_exec(
+                &["agent", "prompt", pane_id, &not_an_option(prompt)],
+                Host::QUERY_IDLE,
                 cancelled,
             )
             .map(drop)

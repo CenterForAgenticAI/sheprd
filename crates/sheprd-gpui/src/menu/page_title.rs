@@ -77,6 +77,8 @@ impl Page {
             Self::Install => fl!("menu-page-install"),
             Self::Keybinds => fl!("menu-page-keyboard-shortcuts"),
             Self::KillProcesses => fl!("menu-page-end-processes"),
+            Self::LockInspect => fl!("menu-page-file-locks"),
+            Self::LockUnlock => fl!("menu-page-file-locks"),
             Self::Menu => fl!("menu-page-menu"),
             Self::MovePane => fl!("menu-page-move-pane"),
             Self::MoveTab => fl!("menu-page-move-tab"),

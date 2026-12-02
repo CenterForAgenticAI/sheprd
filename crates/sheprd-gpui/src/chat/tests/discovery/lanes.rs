@@ -4,12 +4,13 @@
 use super::*;
 use crate::chat::existing::Binding;
 
+const SSH: &str = "penso@devbox";
 const RELAY: &str = "penso@r-c83c5296e5b87858.sheprd.invalid";
 
 /// A native chat in `native`, and an observed existing agent in each of
-/// `observed`, all on the relay host.
-fn targets(native: &str, observed: &[String]) -> Vec<Target> {
-    let route = Route::Ssh(RELAY.into());
+/// `observed`, all on `host`.
+fn targets(host: &str, native: &str, observed: &[String]) -> Vec<Target> {
+    let route = Route::Ssh(host.into());
     let mut targets = discovery::targets(&snapshot(&[(native, ID)]), Some(&route));
     targets.extend(observed.iter().map(|pane| Target {
         endpoint: ID.parse().unwrap(),
@@ -34,7 +35,7 @@ fn observers_keep_to_the_channels_the_multiplexer_leaves() {
     let observed: Vec<String> = (0..20).map(|n| format!("o{n}")).collect();
     let focused = observed[19].clone();
     let kept = discovery::bounded_with(
-        targets("native", &observed),
+        targets(SSH, "native", &observed),
         |pane| u8::from(pane != focused),
         |_| true,
     );
@@ -52,6 +53,29 @@ fn observers_keep_to_the_channels_the_multiplexer_leaves() {
 #[test]
 fn without_a_multiplexer_every_chat_shares_the_channels() {
     let observed: Vec<String> = (0..20).map(|n| format!("o{n}")).collect();
-    let kept = discovery::bounded_with(targets("native", &observed), |_| 3, |_| false);
+    let kept = discovery::bounded_with(targets(SSH, "native", &observed), |_| 3, |_| false);
     assert_eq!(kept.len(), 16);
+}
+
+#[test]
+fn relay_hosts_leave_channels_free_on_their_single_shared_master() {
+    let observed: Vec<String> = (0..20).map(|n| format!("o{n}")).collect();
+    let focused = observed[19].clone();
+    let kept = discovery::bounded_with(
+        targets(RELAY, "native", &observed),
+        |pane| u8::from(pane != focused),
+        |_| true,
+    );
+    let direct = kept
+        .iter()
+        .filter(|target| target.existing.is_some())
+        .count();
+    // One shared master carries 8 channels across all lanes; direct chats stay
+    // below that so quick scripts and the multiplexer keep room.
+    assert_eq!(direct, 5);
+    assert!(kept.iter().any(|target| target.pane_id == "native"));
+    assert!(kept.iter().any(|target| target.pane_id == focused));
+
+    let unmuxed = discovery::bounded_with(targets(RELAY, "native", &observed), |_| 3, |_| false);
+    assert_eq!(unmuxed.len(), 6);
 }

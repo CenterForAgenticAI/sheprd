@@ -59,6 +59,8 @@ fn every_page_title_is_a_message_under_en_xa() {
             Page::Install,
             Page::Keybinds,
             Page::KillProcesses,
+            Page::LockInspect,
+            Page::LockUnlock,
             Page::Menu,
             Page::MovePane,
             Page::MoveTab,

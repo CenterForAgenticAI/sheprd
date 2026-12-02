@@ -61,6 +61,7 @@ fn every_layout_draws_a_muted_tab_as_wide_as_it_measures_it(cx: &mut TestAppCont
                         lead: herdr_mark(snapshot, tab).lead(),
                         zoomed: tab.zoomed,
                         muted: tab.tab_id != "plain",
+                        locked: false,
                         selected: tab.focused,
                     };
                     let label = SharedString::from(tab.label.clone());

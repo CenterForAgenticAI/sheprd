@@ -52,3 +52,42 @@ fn dropping_a_disconnected_job_cancels_its_transport() {
     drop(job);
     assert!(cancelled.load(Ordering::Acquire));
 }
+
+#[test]
+fn recv_until_stops_promptly_on_timeout_and_cancellation() {
+    let (_tx, rx) = mpsc::sync_channel::<()>(1);
+    let cancelled = AtomicBool::new(false);
+    let timed_out = recv_until(&rx, Instant::now() + Duration::from_millis(40), &cancelled);
+    assert!(matches!(timed_out, Err(StreamWaitError::TimedOut)));
+
+    cancelled.store(true, Ordering::Release);
+    let stopped = recv_until(&rx, Instant::now() + Duration::from_secs(10), &cancelled);
+    assert!(matches!(stopped, Err(StreamWaitError::Cancelled)));
+}
+
+#[cfg(unix)]
+#[test]
+fn stream_child_guard_kills_and_reaps_child_on_drop() {
+    let child = std::process::Command::new("/bin/sleep")
+        .arg("60")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id().to_string();
+    let guard = StreamChild {
+        child,
+        write_tx: None,
+        graceful: false,
+    };
+    drop(guard);
+    // The child has been killed and reaped, so `kill -0` no longer finds it.
+    let alive = std::process::Command::new("/bin/kill")
+        .args(["-0", &pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success();
+    assert!(!alive);
+}

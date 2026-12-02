@@ -10,6 +10,7 @@ mod events;
 mod fleet;
 mod hosts;
 mod links;
+pub(crate) mod locks;
 mod modal;
 mod mods;
 mod phone;
@@ -38,7 +39,7 @@ use std::{
 
 /// Requests parked at once, besides feedback waiters; the socket's own
 /// connection bound keeps the real number lower.
-const MAX_WATCHES: usize = 16;
+const MAX_WATCHES: usize = 64;
 
 /// Looks for a parked request's answer; `None` keeps it waiting.
 type Check = Box<dyn FnMut(&mut App) -> Option<Response>>;
@@ -289,6 +290,7 @@ fn named_window(request: &Request) -> Option<u64> {
         Request::Settings(call) => call.caller.window,
         Request::Events(call) => call.caller.window,
         Request::Link(call) => call.caller.window,
+        Request::Lock(call) => call.caller.window,
         Request::Chat(call) => call.caller.window,
         Request::Cloud(call) => call.caller.window,
         Request::Remote(call) => call.caller.window,
@@ -307,6 +309,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
             | Request::Host(_)
             | Request::Settings(_)
             | Request::Events(_)
+            | Request::Lock(_)
             | Request::Cloud(_)
             | Request::Remote(_)
             | Request::Fleet(_)
@@ -359,6 +362,7 @@ fn serve(incoming: socket::Incoming, state: &mut State, cx: &mut App) {
         Request::Settings(call) => settings::serve(call, incoming, &mut state.watches, cx),
         Request::Events(call) => events::serve(call, incoming, &mut state.watches, cx),
         Request::Link(call) => incoming.respond(links::serve(call, cx)),
+        Request::Lock(call) => locks::serve(call, incoming, &mut state.watches, cx),
         Request::Chat(call) => chat::serve_parked(call, incoming, &mut state.watches, cx),
         Request::Cloud(call) => cloud::serve(call, incoming, &mut state.watches, cx),
         Request::Remote(call) => remote::serve(call, incoming, &mut state.watches, cx),
@@ -407,6 +411,7 @@ pub(crate) fn install(cx: &mut App) {
         loop {
             timer.timer(Duration::from_millis(50)).await;
             cx.update(|cx| {
+                locks::tick(cx);
                 events::record(cx);
                 serve_waiters(&mut state.waiters, cx);
                 for event in server.drain() {
@@ -422,6 +427,7 @@ pub(crate) fn install(cx: &mut App) {
                 }
                 serve_waiters(&mut state.waiters, cx);
                 state.watches.serve(cx);
+                events::record(cx);
             });
         }
     })

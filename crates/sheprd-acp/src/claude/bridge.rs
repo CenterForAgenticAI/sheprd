@@ -91,6 +91,8 @@ pub(super) struct Bridge {
     /// The running `session/prompt`, answered by Claude's `result`.
     prompt: Option<wire::RequestId>,
     session: String,
+    /// Claude answered the running turn that it is not signed in.
+    signed_out: bool,
     /// Prompts steered into the turn that Claude has not taken yet.
     steers: Vec<uuid::Uuid>,
     /// Messages whose text came in pieces, so the whole message that follows
@@ -115,6 +117,7 @@ impl Bridge {
             progress: progress::Progress::default(),
             prompt: None,
             session,
+            signed_out: false,
             steers: Vec::new(),
             streamed: HashSet::new(),
             tasks: Tasks::default(),
@@ -185,6 +188,12 @@ impl Translator for Bridge {
                 .get("event")
                 .map(|event| self.stream(event))
                 .unwrap_or_default(),
+            // Its "Please run /login" cannot be done in a chat; the turn's
+            // failure says how to sign in instead.
+            Some("assistant") if field("error") == Some(SIGNED_OUT) => {
+                self.signed_out = true;
+                Vec::new()
+            }
             Some("assistant") => self.assistant(message.get("message")),
             Some("user") => self.user(message),
             Some("result") => self.result(message),
@@ -776,6 +785,7 @@ impl Bridge {
         };
         let continues = self.turn_continues();
         self.interrupted = false;
+        let signed_out = std::mem::take(&mut self.signed_out);
         // A background task can outlive this prompt; a call's heartbeat cannot.
         outs.extend(self.progress.flush(&self.session));
         for id in self.calls.keys() {
@@ -802,6 +812,7 @@ impl Bridge {
                 }
                 response
             }),
+            Err(message) if signed_out => Err(out::sign_in(signed_out_reason(&message))),
             Err(message) => Err(failure(message)),
         };
         outs.push(reply(id, result));
@@ -828,6 +839,19 @@ fn local_output(text: &str) -> Option<&str> {
         .strip_suffix("</local-command-stdout>")?
         .trim();
     (!inner.is_empty()).then_some(inner)
+}
+
+/// The `error` of the reply Claude makes up when it has no credentials, or
+/// they were refused.
+const SIGNED_OUT: &str = "authentication_failed";
+
+/// Why Claude is signed out, without its advice to run `/login`.
+fn signed_out_reason(text: &str) -> &str {
+    text.split(" · ")
+        .next()
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or("Not logged in")
 }
 
 fn error_text(message: &Value, subtype: Option<&str>) -> String {

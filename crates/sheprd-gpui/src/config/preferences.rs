@@ -7,6 +7,8 @@ pub(crate) enum Preference {
     AgentsPlacement(AgentsPlacement),
     /// `[chat] agent_modals`: whether agents can trigger persistent window modals.
     ChatAgentModals(bool),
+    /// `[chat] agents`: the installed agents chats are offered with.
+    ChatAgents(ChatAgents),
     /// `[chat] auto_convert`: whether new terminal agents move into chats.
     ChatAutoConvert(bool),
     /// `[chat] code_line_numbers`: whether code blocks number their lines.
@@ -118,8 +120,12 @@ pub(crate) enum Preference {
     /// `[sidebar] ports_count`: whether the bar counts the servers this
     /// computer's user runs on the Ports icon.
     SidebarPortsCount(bool),
+    /// `[sidebar] auto_workspace_groups`: whether open folders group the Git
+    /// projects open beneath them without being listed.
+    SidebarAutoWorkspaceGroups(bool),
     /// `[sidebar] device_footer`: when the sidebar draws its device footer.
     SidebarDeviceFooter(DeviceFooter),
+    SidebarAgentTabNames(bool),
     /// `[sidebar] change_counts`: whose line counts a worktree row shows.
     SidebarChangeCounts(ChangeCounts),
     /// `None` removes the host's colour.
@@ -171,6 +177,7 @@ impl Config {
                 Preference::ChatAgentModals(value) => {
                     (Some("chat"), "agent_modals", Some(value.into()))
                 }
+                Preference::ChatAgents(agents) => (Some("chat"), "agents", agents.value()),
                 Preference::ChatAutoConvert(value) => {
                     (Some("chat"), "auto_convert", Some(value.into()))
                 }
@@ -382,11 +389,17 @@ impl Config {
                 Preference::SidebarPortsCount(value) => {
                     (Some("sidebar"), "ports_count", Some(value.into()))
                 }
+                Preference::SidebarAutoWorkspaceGroups(value) => {
+                    (Some("sidebar"), "auto_workspace_groups", Some(value.into()))
+                }
                 Preference::SidebarDeviceFooter(footer) => (
                     Some("sidebar"),
                     "device_footer",
                     Some(toml_edit::Value::from(footer.as_str())),
                 ),
+                Preference::SidebarAgentTabNames(value) => {
+                    (Some("sidebar"), "show_agent_tab_names", Some(value.into()))
+                }
                 Preference::SidebarChangeCounts(counts) => (
                     Some("sidebar"),
                     "change_counts",
