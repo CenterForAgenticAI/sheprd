@@ -142,6 +142,22 @@ fn authentication_errors_say_how_to_sign_in() {
 }
 
 #[test]
+fn a_turn_refused_signed_out_says_how_to_sign_in() {
+    let mut harness = ready();
+    let id = prompt(&mut harness, 0, "hi");
+    let mut error = wire::Error::auth_required();
+    error.message = "Not logged in".to_owned();
+    harness.fail(id, error);
+    let (level, text) = &harness.notices()[0];
+    assert_eq!(*level, NoticeLevel::Error);
+    assert_eq!(
+        text,
+        "Claude needs you to sign in: open a terminal, run `claude`, and use /login (Not logged in)"
+    );
+    assert_eq!(harness.transcript().status, Status::Idle);
+}
+
+#[test]
 fn load_continues_a_session_when_the_agent_supports_it() {
     let mut harness = harness_with(Config {
         load: Some("old".to_owned()),
