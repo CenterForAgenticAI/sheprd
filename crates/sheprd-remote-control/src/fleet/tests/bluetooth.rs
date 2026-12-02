@@ -447,7 +447,6 @@ async fn a_handover_naming_one_fleet_never_adopts_another() {
     // took that log.
     let Answer::Bundle { bundle, signature } = a.ask(Ask::Bundle {
         fleet: other.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };
@@ -473,7 +472,6 @@ async fn a_handover_naming_one_fleet_never_adopts_another() {
     // The fleet it named, once that admits it, is taken.
     let Answer::Bundle { bundle, signature } = a.ask(Ask::Bundle {
         fleet: fleet.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };

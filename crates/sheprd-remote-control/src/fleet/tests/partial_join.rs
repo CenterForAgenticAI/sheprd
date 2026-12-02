@@ -12,7 +12,6 @@ async fn a_history_in_parts_joins_once_it_admits() {
     let fleet = a.view().fleet;
     let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };

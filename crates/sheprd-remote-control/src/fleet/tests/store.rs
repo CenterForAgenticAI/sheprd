@@ -26,7 +26,6 @@ async fn fleet_apply_with_no_daemon_running_keeps_the_log() {
     let fleet = a.view().fleet;
     let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };

@@ -112,7 +112,6 @@ async fn two_fleets_handing_over_at_once_keep_their_own_history() {
     for (by, fleet) in [(&a, &first), (&c, &second)] {
         let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
             fleet: fleet.clone(),
-            auto: false,
         }) else {
             panic!("no bundle");
         };
@@ -190,7 +189,6 @@ async fn an_invitation_cut_off_after_admission_resumes() {
     let fleet = a.view().fleet;
     let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };
@@ -214,7 +212,6 @@ async fn an_invitation_cut_off_after_admission_resumes() {
         &b.fleet,
         Ask::Bundle {
             fleet: fleet.clone(),
-            auto: false,
         },
         now_ms() + 60_000,
     )
@@ -279,7 +276,6 @@ async fn a_scrubbed_fleet_is_not_restored_by_unsolicited_apply_until_reinvited()
     // and resumes admission + handover.
     let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };
@@ -304,7 +300,6 @@ async fn a_members_own_host_record_never_admits_a_different_fleet_key_as_shared(
     let fleet = a.view().fleet;
     let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };
@@ -340,7 +335,6 @@ async fn scrubbing_an_interrupted_join_blocks_automatic_handover() {
     let fleet = a.view().fleet;
     let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };
@@ -540,9 +534,8 @@ async fn automatic_bundle_keeps_a_saved_scrub_guard_intact() {
         ask::answer(
             &b.state,
             &b.fleet,
-            Ask::Bundle {
+            Ask::AutoBundle {
                 fleet: first.clone(),
-                auto: true,
             },
             now_ms(),
         ),
@@ -560,9 +553,8 @@ async fn automatic_bundle_keeps_a_saved_scrub_guard_intact() {
             ask::answer(
                 &b.state,
                 &b.fleet,
-                Ask::Bundle {
+                Ask::AutoBundle {
                     fleet: fleet.clone(),
-                    auto: true,
                 },
                 now_ms(),
             ),
@@ -580,10 +572,9 @@ async fn automatic_bundle_keeps_a_saved_scrub_guard_intact() {
     let reloaded = Fleet::load(b.dir.path(), now_ms()).unwrap();
     assert!(reloaded.apply(&handover, now_ms()).is_err());
 
-    // An explicit invitation (`auto: false`) still lifts the guard for `second`.
+    // An explicit invitation (`Ask::Bundle`) still lifts the guard for `second`.
     let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
         fleet: second.clone(),
-        auto: false,
     }) else {
         panic!("no bundle");
     };

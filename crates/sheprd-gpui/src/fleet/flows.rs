@@ -66,15 +66,26 @@ pub(super) enum Asked {
 }
 
 /// Classifies a machine's `fleet apply` probe answer `theirs` against
-/// `nonce`, our `fleet`, our `live_hosts`, and our `removed` hosts.
+/// `nonce`, our `fleet`, our `live_hosts`, `removed` hosts (for `hand_removal`),
+/// and `removed_members` (tombstoned members' host ids, which are never
+/// handed the log or auto-invited).
 fn classify_answer(
     theirs: Applied,
     nonce: &str,
     fleet: &str,
     live_hosts: &[String],
     removed: &[String],
+    removed_members: &[String],
 ) -> Result<Asked, Error> {
-    classify_answer_with(theirs, nonce, fleet, live_hosts, removed, sync::proven_host)
+    classify_answer_with(
+        theirs,
+        nonce,
+        fleet,
+        live_hosts,
+        removed,
+        removed_members,
+        sync::proven_host,
+    )
 }
 
 pub(super) fn classify_answer_with(
@@ -83,6 +94,7 @@ pub(super) fn classify_answer_with(
     fleet: &str,
     live_hosts: &[String],
     removed: &[String],
+    removed_members: &[String],
     prove: impl Fn(&Applied, &str, &[String]) -> Option<String>,
 ) -> Result<Asked, Error> {
     if theirs.fleet == fleet {
@@ -96,7 +108,9 @@ pub(super) fn classify_answer_with(
         if let Some(host) = prove(&theirs, nonce, live_hosts) {
             return Ok(Asked::MissingLog(host));
         }
-        if let Some(host) = prove(&theirs, nonce, removed) {
+        if let Some(host) =
+            prove(&theirs, nonce, removed).or_else(|| prove(&theirs, nonce, removed_members))
+        {
             return Ok(Asked::Removed(host));
         }
         return Err(Error::NotInFleet);
@@ -108,8 +122,10 @@ pub(super) fn classify_answer_with(
 /// fleet and with a fresh nonce: [`Asked::Fleet`] when it answers for
 /// `fleet` and proves to be one of `live_hosts` or `removed`;
 /// [`Asked::MissingLog`] when it holds no fleet yet and proves to be one of
-/// `live_hosts`; [`Asked::Unproven`] or [`Error::NotInFleet`] otherwise,
-/// which learns nothing; and [`Error::OtherFleet`] for another fleet.
+/// `live_hosts`; [`Asked::Removed`] when it holds no fleet and proves to be
+/// one of `removed` or `removed_members`; [`Asked::Unproven`] or
+/// [`Error::NotInFleet`] otherwise, which learns nothing; and
+/// [`Error::OtherFleet`] for another fleet.
 async fn ask_proven(
     executor: &BackgroundExecutor,
     target: &ConnectTarget,
@@ -117,6 +133,7 @@ async fn ask_proven(
     fleet: &str,
     live_hosts: &[String],
     removed: &[String],
+    removed_members: &[String],
 ) -> Result<Asked, Error> {
     let nonce = uuid::Uuid::new_v4().simple().to_string();
     let ask = Apply {
@@ -129,7 +146,7 @@ async fn ask_proven(
     let theirs = executor
         .spawn(async move { remote::apply(&target, &ask, &AtomicBool::new(false)) })
         .await?;
-    classify_answer(theirs, &nonce, fleet, live_hosts, removed)
+    classify_answer(theirs, &nonce, fleet, live_hosts, removed, removed_members)
 }
 
 /// Hands this computer's whole log to `target`, which is in no fleet yet,
@@ -307,13 +324,24 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 .collect();
             // A host the fleet removed still proves itself, so it is
             // handed its removal, and nothing else. Auto-merge runs only
-            // when the removed list was read cleanly, so a removed host is
-            // never brought back on a transient daemon failure.
+            // when both removed lists (removed hosts and removed members'
+            // own hosts) were read cleanly, so a removed host or member is
+            // never brought back on a transient failure or older daemon.
             let (removed, known_removed) = match daemon(&client, Ask::RemovedHosts).await {
                 Ok(Answer::Hosts { hosts }) => (hosts, true),
                 _ => (Vec::new(), false),
             };
-            let auto_merge = auto_merge && known_removed;
+            let (removed_members, known_removed_members) =
+                match daemon(&client, Ask::RemovedMemberHosts).await {
+                    Ok(Answer::Hosts { hosts }) => (hosts, true),
+                    _ => (Vec::new(), false),
+                };
+            let auto_merge = auto_merge && known_removed && known_removed_members;
+            let removed_all: Vec<String> = removed
+                .iter()
+                .chain(removed_members.iter())
+                .cloned()
+                .collect();
             let is_member = view.members.iter().any(|member| member.id == view.me);
             let target = &machine.target;
             let (mut theirs, proven) = match ask_proven(
@@ -323,6 +351,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 &fleet,
                 &live_hosts,
                 &removed,
+                &removed_members,
             )
             .await
             {
@@ -331,13 +360,13 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 Err(Error::NoProgram) => {
                     let can_auto_share = auto_merge
                         && is_member
-                        && was.as_ref().is_none_or(|host| !removed.contains(host));
+                        && was.as_ref().is_none_or(|host| !removed_all.contains(host));
                     let (plain_outcome, host) = super::plain::sync(
                         &client,
                         &executor,
                         &machine,
                         &view,
-                        &removed,
+                        &removed_all,
                         can_auto_share,
                     )
                     .await?;
@@ -403,6 +432,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                                 &fleet,
                                 &live_hosts,
                                 &removed,
+                                &removed_members,
                             )
                             .await
                                 && again == proven
@@ -414,17 +444,23 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                         Err(Error::NoProgram) => {}
                         Err(error) => return Err(error),
                     }
-                    let (plain_outcome, host) =
-                        super::plain::sync(&client, &executor, &machine, &view, &removed, false)
-                            .await?;
+                    let (plain_outcome, host) = super::plain::sync(
+                        &client,
+                        &executor,
+                        &machine,
+                        &view,
+                        &removed_all,
+                        false,
+                    )
+                    .await?;
                     let super::plain::SyncOutcome::Settled(standing) = plain_outcome else {
                         return Ok((Standing::Outside, Vec::new(), view.heads.clone()));
                     };
                     proven_as = host;
                     return Ok((beside_daemon(standing), Vec::new(), view.heads.clone()));
                 }
-                // Removed host that already forgot the fleet: never handed
-                // the log and never auto-invited.
+                // Removed host or member that already forgot the fleet: never
+                // handed the log and never auto-invited.
                 Ok(Asked::Removed(proven)) => {
                     proven_as = Some(proven);
                     return Ok((Standing::Removed, Vec::new(), Vec::new()));
@@ -433,9 +469,15 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 // already one of ours; otherwise automatically invite it
                 // as a member when eligible.
                 Err(Error::NotInFleet) => {
-                    let (plain_outcome, host) =
-                        super::plain::sync(&client, &executor, &machine, &view, &removed, false)
-                            .await?;
+                    let (plain_outcome, host) = super::plain::sync(
+                        &client,
+                        &executor,
+                        &machine,
+                        &view,
+                        &removed_all,
+                        false,
+                    )
+                    .await?;
                     let standing = match plain_outcome {
                         super::plain::SyncOutcome::Settled(standing) => beside_daemon(standing),
                         super::plain::SyncOutcome::AutoShare => Standing::Outside,
@@ -444,7 +486,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                         proven_as = host;
                         return Ok((standing, Vec::new(), view.heads.clone()));
                     }
-                    if should_auto_invite(&view, auto_merge, target, was.as_deref(), &removed)
+                    if should_auto_invite(&view, auto_merge, target, was.as_deref(), &removed_all)
                         && cx.update(|cx| Fleet::begin_auto_merge(cx, &id, &fleet))
                     {
                         let invited = invite_one(&client, &executor, &machine, &fleet, true).await;
@@ -467,10 +509,10 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     proven_as = host;
                     return Ok((standing, Vec::new(), view.heads.clone()));
                 }
-                // A host the fleet removed that is in another fleet
+                // A host or member the fleet removed that is in another fleet
                 // now has forgotten this one.
                 Err(Error::OtherFleet) => {
-                    let standing = if was.as_ref().is_some_and(|host| removed.contains(host)) {
+                    let standing = if was.as_ref().is_some_and(|host| removed_all.contains(host)) {
                         Standing::Removed
                     } else {
                         Standing::Elsewhere
@@ -478,7 +520,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     return Ok((standing, Vec::new(), Vec::new()));
                 }
                 Ok(Asked::Unproven) => {
-                    let standing = if was.as_ref().is_some_and(|host| removed.contains(host)) {
+                    let standing = if was.as_ref().is_some_and(|host| removed_all.contains(host)) {
                         Standing::Removed
                     } else {
                         Standing::Outside
@@ -521,6 +563,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     &fleet,
                     &live_hosts,
                     &removed,
+                    &removed_members,
                 )
                 .await
                 {

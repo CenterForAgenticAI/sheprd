@@ -344,7 +344,6 @@ pub(crate) fn join(
                 &client,
                 Ask::Bundle {
                     fleet: fleet.clone(),
-                    auto: false,
                 },
             )
             .await?

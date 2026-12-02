@@ -53,12 +53,7 @@ async fn a_member_is_in_one_fleet() {
     assert_eq!(b.ask(Ask::Found), Answer::Done);
     let fleet = a.view().fleet;
     assert!(matches!(
-        ask::answer(
-            &b.state,
-            &b.fleet,
-            Ask::Bundle { fleet, auto: false },
-            now_ms(),
-        ),
+        ask::answer(&b.state, &b.fleet, Ask::Bundle { fleet }, now_ms()),
         Err(Error::InFleet)
     ));
     assert!(matches!(

@@ -209,13 +209,13 @@ pub enum Ask {
     /// Founds a fleet with this computer as its only member.
     Found,
     /// This computer's bundle, signed for `fleet`, for a member that is
-    /// about to admit it. When `auto` is set, a saved scrub guard blocks
-    /// signing rather than being lifted; only an explicit invitation lifts it.
-    Bundle {
-        fleet: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        auto: bool,
-    },
+    /// about to admit it after an explicit user action.
+    Bundle { fleet: String },
+    /// This computer's bundle, signed for `fleet`, for an automatic
+    /// invitation: refuses signing while a saved scrub guard blocks joining
+    /// rather than lifting it. A separate variant so older running daemons
+    /// reject it instead of treating it as an explicit `Bundle`.
+    AutoBundle { fleet: String },
     /// This computer's bundle signed for `fleet` and bound to a Bluetooth
     /// pairing whose token hashes to `pairing`, base64url
     /// (`bluetooth::pairing_digest`), for a claim that joins it.
@@ -286,6 +286,10 @@ pub enum Ask {
     /// The hosts removed from the fleet ([`removed_hosts`]): Sheprd still
     /// reaches them, to hand each its removal and nothing else.
     RemovedHosts,
+    /// Host ids belonging to removed members ([`removed_member_hosts`]):
+    /// each tombstoned member's CA host id and plain SSH host key ids, so
+    /// automatic merging never re-invites or re-shares a removed member.
+    RemovedMemberHosts,
     /// What the removed `host`, whose heads are `heads`, lacks of its
     /// removal ([`removal_for`]), as an [`Answer::Applied`].
     RemovalFor { host: String, heads: Vec<String> },
@@ -421,6 +425,41 @@ pub fn removed_hosts(log: &Log) -> Vec<String> {
         .filter(|host| !live.contains_key(host))
         .map(ToString::to_string)
         .collect()
+}
+
+/// Host ids belonging to members removed from `log` (`state.tombstones`)
+/// that are no longer live: each tombstoned computer's CA host id and the
+/// plain host ids derived from its recorded SSH host keys. Used by
+/// automatic merging so a removed member is never auto-invited back or
+/// auto-shared as a plain host.
+#[must_use]
+pub fn removed_member_hosts(log: &Log) -> Vec<String> {
+    let state = log.state();
+    let mut hosts = std::collections::BTreeSet::new();
+    for op in log.ops() {
+        let bundle = match op.body() {
+            Body::Found(bundle) | Body::Rotate(bundle) => bundle,
+            Body::Admit(admit) => &admit.bundle,
+            _ => continue,
+        };
+        if !state.tombstones.contains(&bundle.id()) {
+            continue;
+        }
+        if let Some(intro) = &bundle.host {
+            if let Ok(id) = intro.id()
+                && !state.hosts.contains_key(&id)
+            {
+                hosts.insert(id);
+            }
+            for key in &intro.record.ssh_host_keys {
+                let plain = HostId::plain(key);
+                if !state.hosts.contains_key(&plain) {
+                    hosts.insert(plain);
+                }
+            }
+        }
+    }
+    hosts.iter().map(ToString::to_string).collect()
 }
 
 /// What a host `log` removed, whose heads are `heads`, lacks of its

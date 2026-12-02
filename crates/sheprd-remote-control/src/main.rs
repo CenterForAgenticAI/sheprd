@@ -115,7 +115,11 @@ fn main() -> ExitCode {
                     print_json(&fleet::run_apply(state_dir, apply)?)
                 }
                 FleetAction::Bundle { fleet: id, auto } => {
-                    let ask = control::fleet::sync::Ask::Bundle { fleet: id, auto };
+                    let ask = if auto {
+                        control::fleet::sync::Ask::AutoBundle { fleet: id }
+                    } else {
+                        control::fleet::sync::Ask::Bundle { fleet: id }
+                    };
                     print_json(&fleet::run_ask(state_dir, ask)?)
                 }
                 FleetAction::Intro => print_json(&fleet::run_ask(
