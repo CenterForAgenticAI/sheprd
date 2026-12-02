@@ -33,4 +33,5 @@ settings-code-px0-note = Leave the address empty to discover a local workbench o
 settings-code-px0-invalid = Use a loopback HTTP workbench address without credentials, query or fragment.
 settings-code-px0-apply = Apply px0 address
 # Under the address field when [code] token_file is set; $path is that file.
-settings-code-token-file = Token read from { $path }
+# Neutral: the file may be missing, and the config warning card says so.
+settings-code-token-file = Token file: { $path }
