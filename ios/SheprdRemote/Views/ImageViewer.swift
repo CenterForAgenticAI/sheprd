@@ -39,6 +39,8 @@ struct ImageViewer: View {
     /// opens that tab.
     var openTab: ((GalleryPicture) -> Void)?
     @State private var selection: String
+    /// Where the pages are scrolled to, starting on `selection`.
+    @State private var scrolled: ScrollPosition
     @State private var chromeHidden = false
     /// The viewer's height, which bounds an opened caption.
     @State private var height: CGFloat = 0
@@ -51,29 +53,42 @@ struct ImageViewer: View {
         self.pictures = pictures
         self.openTab = openTab
         _selection = State(initialValue: selection)
+        _scrolled = State(initialValue: ScrollPosition(id: selection))
         _decoded = State(initialValue: first.map { [selection: $0] } ?? [:])
     }
 
     var body: some View {
-        TabView(selection: $selection) {
-            ForEach(pictures) { picture in
-                Group {
-                    if let image = decoded[picture.id] {
-                        ZoomableImage(image: image, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
-                    } else {
-                        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        // A paging scroll view, not a paged `TabView`: that one could leave
+        // a swipe resting between two pictures. Paging here always lands on
+        // a page, each exactly as wide as the screen.
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 0) {
+                ForEach(pictures) { picture in
+                    Group {
+                        if let image = decoded[picture.id] {
+                            ZoomableImage(image: image, tapped: { chromeHidden.toggle() }, closed: { dismiss() })
+                        } else {
+                            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                    .containerRelativeFrame([.horizontal, .vertical])
+                    .id(picture.id)
+                    // Again once `forgetFarPictures` let it go and it comes
+                    // back into view.
+                    .task(id: decoded[picture.id] == nil) {
+                        guard decoded[picture.id] == nil, let image = await picture.image.decoded() else { return }
+                        decoded[picture.id] = image
                     }
                 }
-                .tag(picture.id)
-                // Again once `forgetFarPictures` let it go and it comes
-                // back into view.
-                .task(id: decoded[picture.id] == nil) {
-                    guard decoded[picture.id] == nil, let image = await picture.image.decoded() else { return }
-                    decoded[picture.id] = image
-                }
             }
+            .scrollTargetLayout()
         }
-        .tabViewStyle(.page(indexDisplayMode: .never))
+        .scrollTargetBehavior(.paging)
+        .scrollPosition($scrolled)
+        .onChange(of: scrolled.viewID(type: String.self)) { _, id in
+            if let id { selection = id }
+        }
+        .scrollIndicators(.hidden)
         .ignoresSafeArea()
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .background(.black)
