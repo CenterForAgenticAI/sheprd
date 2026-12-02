@@ -143,11 +143,10 @@ fn direct_delivery_rejects_wsl_and_local_targets() {
         &AtomicBool::new(false),
         |_, _| {},
     )
-    .err()
-    .expect("WSL delivery must report unsupported instead of faking a copy");
+    .expect_err("WSL delivery must report unsupported instead of faking a copy");
     assert!(err.delivered.is_empty());
     assert!(matches!(
-        err.error,
+        *err.error,
         crate::Error::Client(sheprd_client::Error::UploadUnsupported)
     ));
 }

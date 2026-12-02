@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use super::*;
 use crate::{
@@ -275,7 +275,7 @@ fn retry_sends_only_unfinished_paths_and_merges_delivered_prefix(cx: &mut TestAp
                 assert_eq!(paths.len(), 2);
                 Err(crate::core_terminals::files::DeliverFailure {
                     delivered: vec!["/home/user/sheprd-inbox/a.txt".into()],
-                    error: sheprd_client::Error::UploadTimeout.into(),
+                    error: Box::new(sheprd_client::Error::UploadTimeout.into()),
                 })
             },
             cx,

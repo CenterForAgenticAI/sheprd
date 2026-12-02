@@ -243,21 +243,21 @@ pub(crate) fn can_deliver(target: &ConnectTarget) -> bool {
 /// landed on the host so a retry only sends the remaining paths.
 pub(crate) struct DeliverFailure {
     pub(crate) delivered: Vec<String>,
-    pub(crate) error: crate::Error,
+    pub(crate) error: Box<crate::Error>,
 }
 
 impl DeliverFailure {
     pub(crate) fn none(error: impl Into<crate::Error>) -> Self {
         Self {
             delivered: Vec::new(),
-            error: error.into(),
+            error: Box::new(error.into()),
         }
     }
 
     fn from_delivery(err: sheprd_client::DeliveryError) -> Self {
         Self {
             delivered: err.delivered,
-            error: err.source.into(),
+            error: Box::new(err.source.into()),
         }
     }
 }

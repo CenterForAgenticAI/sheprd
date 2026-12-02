@@ -95,6 +95,7 @@ pub fn deliver_to_host_with(
 
 /// Split a basename into `(stem, ext)` for `keep_both` suffixes (`stem (2)ext`).
 /// Directories keep the whole name as `stem` so `v1.0` becomes `v1.0 (2)`.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn split_keep_both(name: &str, is_dir: bool) -> (&str, &str) {
     if is_dir {
         return (name, "");
