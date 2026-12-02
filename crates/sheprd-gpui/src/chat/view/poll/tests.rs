@@ -204,6 +204,35 @@ fn double_quoted_command_substitutions_are_read_but_literals_are_not() {
     // A shell wrapper's double-quoted script is not counted twice.
     let found = poll(r#"bash -c "echo $(sleep 60)""#).unwrap();
     assert_eq!(found.limit_ms, Some(60_000));
+
+    // A per-check `timeout` inside a loop (quoted or unquoted) does not set
+    // the whole loop's bound, while an outer `timeout` still does.
+    let found =
+        poll(r#"while true; do sleep 30; out="$(timeout 5 gh pr checks 1827)"; done"#).unwrap();
+    assert_eq!(found.target, Target::Checks(Some(1827)));
+    assert_eq!(found.every_ms, Some(30_000));
+    assert_eq!(found.limit_ms, None);
+    let found = poll(
+        r#"timeout 300 bash -c 'while true; do sleep 30; out="$(timeout 5 gh pr checks 1827)"; done'"#,
+    )
+    .unwrap();
+    assert_eq!(found.target, Target::Checks(Some(1827)));
+    assert_eq!(found.limit_ms, Some(300_000));
+    let found = poll("sleep 30; timeout 5 gh pr view 7").unwrap();
+    assert_eq!(found.target, Target::Pull(7));
+    assert_eq!(found.limit_ms, Some(30_000));
+
+    // A quoted `"$(seq 1 9)"` expands to a single item in the shell, not nine
+    // iterations, while an unquoted `$(seq 1 9)` inside a substituted loop
+    // still counts.
+    let found = poll(r#"for i in "$(seq 1 9)"; do sleep 60; gh pr checks 1827; done"#).unwrap();
+    assert_eq!(found.target, Target::Checks(Some(1827)));
+    assert_eq!(found.every_ms, Some(60_000));
+    assert_eq!(found.limit_ms, None);
+    let found =
+        poll(r#"out="$(for i in $(seq 1 9); do sleep 60; gh pr checks 1827; done)""#).unwrap();
+    assert_eq!(found.target, Target::Checks(Some(1827)));
+    assert_eq!(found.limit_ms, Some(540_000));
 }
 
 #[core::prelude::v1::test]

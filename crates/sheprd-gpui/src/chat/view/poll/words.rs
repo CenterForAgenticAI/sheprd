@@ -7,15 +7,16 @@
 /// Maximum nesting of double-quoted `$(…)` command substitutions read.
 const MAX_SUBST_DEPTH: u8 = 4;
 
-/// Reads `script`, handing each simple command's words to `command` until
-/// `budget` words have been read, and returns the words left. When `command`
-/// returns `true`, it already parsed the command's script text (such as
-/// `bash -c "…"`), so double-quoted `$(…)` substitutions from that command
-/// are not read a second time.
+/// Reads `script`, handing each simple command's words and its double-quoted
+/// `$(…)` substitution nesting depth (`0` for top-level/unquoted commands) to
+/// `command` until `budget` words have been read, and returns the words left.
+/// When `command` returns `true`, it already parsed the command's script text
+/// (such as `bash -c "…"`), so double-quoted `$(…)` substitutions from that
+/// command are not read a second time.
 pub(super) fn commands(
     script: &str,
     budget: usize,
-    command: &mut impl FnMut(&[&str]) -> bool,
+    command: &mut impl FnMut(&[&str], u8) -> bool,
 ) -> usize {
     commands_inner(script, budget, 0, command)
 }
@@ -24,7 +25,7 @@ fn commands_inner(
     script: &str,
     budget: usize,
     depth: u8,
-    command: &mut impl FnMut(&[&str]) -> bool,
+    command: &mut impl FnMut(&[&str], u8) -> bool,
 ) -> usize {
     let cleaned = script
         .contains("<<")
@@ -255,11 +256,11 @@ impl Reader {
         self.quoted = false;
     }
 
-    fn end_command(&mut self, depth: u8, command: &mut impl FnMut(&[&str]) -> bool) {
+    fn end_command(&mut self, depth: u8, command: &mut impl FnMut(&[&str], u8) -> bool) {
         let subs = std::mem::take(&mut self.substitutions);
         let skip_subs = if !self.words.is_empty() {
             let words: Vec<&str> = self.words.iter().map(String::as_str).collect();
-            let skip = command(&words);
+            let skip = command(&words, depth);
             self.words.clear();
             skip
         } else {

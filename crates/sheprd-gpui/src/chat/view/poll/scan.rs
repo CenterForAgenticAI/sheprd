@@ -49,8 +49,10 @@ const GH_VALUES: &[&str] = &[
 pub(super) struct Scan {
     /// Loops open at this point: `for`, `while`, or `until` not yet `done`.
     open: u32,
-    /// Between a loop's keyword and its `do`, where a `for` counts.
-    header: bool,
+    /// Between a loop's keyword and its `do`, where an unquoted `for` header
+    /// counts, storing the double-quoted substitution depth at which the loop
+    /// opened so a quoted `"$(seq …)"` does not count as multiple iterations.
+    header: Option<u8>,
     /// A `sleep` ran inside the outermost loop open, or one that ended.
     slept: bool,
     /// A loop that slept has ended: what follows reads its result.
@@ -76,25 +78,27 @@ pub(super) struct Scan {
 impl Scan {
     /// Reads `script`, a shell wrapper's at `depth`.
     pub(super) fn read(&mut self, script: &str, depth: u8) {
-        words::commands(script, MAX_WORDS, &mut |words| self.part(words, depth));
+        words::commands(script, MAX_WORDS, &mut |words, subst_depth| {
+            self.part(words, depth, subst_depth)
+        });
     }
 
     /// Returns `true` when `words` unwrapped a shell wrapper script so the
     /// caller does not re-read double-quoted `$(…)` substitutions from it.
-    fn part(&mut self, words: &[&str], depth: u8) -> bool {
-        let mut words = self.strip_words(words);
+    fn part(&mut self, words: &[&str], depth: u8, subst_depth: u8) -> bool {
+        let mut words = self.strip_words(words, subst_depth);
         let Some(&first) = words.first() else {
             return false;
         };
         match first {
             "for" => {
-                self.open_loop();
+                self.open_loop(subst_depth);
                 // Its words are what it counts, which follow in their own parts.
                 return false;
             }
             "while" | "until" => {
-                self.open_loop();
-                words = self.strip_words(&words[1..]);
+                self.open_loop(subst_depth);
+                words = self.strip_words(&words[1..], subst_depth);
             }
             "done" => {
                 self.close_loop();
@@ -105,8 +109,12 @@ impl Scan {
         // A limit or a shell around the script: what it runs comes after.
         loop {
             if let Some((limit, rest)) = timeout_args(words) {
-                self.timeout_ms = self.timeout_ms.or(limit);
-                words = self.strip_words(rest);
+                // Only a top-level `timeout` bounds the whole wait; one inside
+                // a loop or after a pause bounds only that single check.
+                if self.open == 0 && !self.polled && self.before_ms == 0 {
+                    self.timeout_ms = self.timeout_ms.or(limit);
+                }
+                words = self.strip_words(rest, subst_depth);
                 continue;
             }
             if let Some(script) = shell_script(words) {
@@ -117,8 +125,9 @@ impl Scan {
             }
             break;
         }
+        let in_header = self.header == Some(subst_depth);
         if let [range] = words
-            && self.header
+            && in_header
             && let Some((from, to)) = range.split_once("..")
             && let (Ok(from), Ok(to)) = (from.parse::<u64>(), to.parse::<u64>())
         {
@@ -131,7 +140,7 @@ impl Scan {
         let name = program(first);
         match name {
             "sleep" => self.sleep(&words[1..]),
-            "seq" if self.header => {
+            "seq" if in_header => {
                 let numbers: Vec<u64> = words[1..]
                     .iter()
                     .map_while(|word| word.parse().ok())
@@ -183,10 +192,12 @@ impl Scan {
 
     /// Strips shell keywords, `env`, and leading variable assignments, noting
     /// `do` so a loop's header ends even when `do` precedes a nested loop.
-    fn strip_words<'a, 'b>(&mut self, mut words: &'b [&'a str]) -> &'b [&'a str] {
+    fn strip_words<'a, 'b>(&mut self, mut words: &'b [&'a str], subst_depth: u8) -> &'b [&'a str] {
         while let Some((first, rest)) = words.split_first() {
             if *first == "do" {
-                self.header = false;
+                if self.header == Some(subst_depth) {
+                    self.header = None;
+                }
                 words = rest;
                 continue;
             }
@@ -202,19 +213,19 @@ impl Scan {
         words
     }
 
-    fn open_loop(&mut self) {
+    fn open_loop(&mut self, subst_depth: u8) {
         if self.open == 0 && !self.polled {
             self.saved = Some((self.target.clone(), self.command.clone(), self.watches));
         }
         self.open = self.open.saturating_add(1);
-        self.header = true;
+        self.header = Some(subst_depth);
     }
 
     /// A `done`: once the outermost loop ends, it either waited, and what
     /// follows only reads its result, or it did not, and is forgotten.
     fn close_loop(&mut self) {
         self.open = self.open.saturating_sub(1);
-        self.header = false;
+        self.header = None;
         if self.open > 0 || self.polled {
             return;
         }
