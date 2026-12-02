@@ -69,6 +69,10 @@ final class PullRequestsProvider: Provider {
         last.pulls[id].map(PullRequestRoute.init)
     }
 
+    func republish() {
+        publish()
+    }
+
     /// Publishes now, and again whenever what it read changes.
     private func follow() {
         withObservationTracking { publish() } onChange: { [weak self] in
@@ -107,7 +111,7 @@ final class PullRequestsProvider: Provider {
         guard let link else { return }
         last = PullRequestsSnapshot(
             lists: direct.lists, loading: direct.loadingLists, refreshing: refreshing, query: query, sort: sort,
-            device: UIDevice.current.model, computers: computers
+            filter: filter, device: UIDevice.current.model, computers: computers
         )
         link.publish(last.value)
     }
@@ -123,9 +127,10 @@ struct PullRequestsSnapshot {
 
     init(
         lists: GitHubDirect.Lists, loading: Bool, refreshing: Bool, query: String, sort: PullRequestSort,
+        filter: PullRequestFilter = PullRequestFilter(),
         device: String, computers: [ComputerWorkspaces], now: Date = .now
     ) {
-        let shown = lists.lists?.matching(query).sorted(sort)
+        let shown = lists.lists?.filtered(filter).matching(query).sorted(sort)
         let requested = shown?.reviewRequested ?? [], mine = shown?.mine ?? []
         var rows: [String: LuauValue] = [:]
         for pull in requested + mine where pulls[pull.id] == nil {
