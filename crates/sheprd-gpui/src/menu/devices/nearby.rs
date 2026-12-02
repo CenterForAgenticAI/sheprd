@@ -12,6 +12,7 @@
 //! computer's daemon do.
 
 mod fleet;
+mod hosts;
 pub(super) mod link;
 mod render;
 
@@ -25,7 +26,13 @@ use sheprd_remote_control::control::{
     desktop::{PairOutput, frame_bytes},
     fleet::bluetooth::ApprovedFleet,
 };
-use std::time::Duration;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 /// How often the page reads what the helper and the child said.
 const POLL: Duration = Duration::from_millis(100);
@@ -41,6 +48,17 @@ pub(in crate::menu) struct NearbySetup {
     attempt: u64,
     /// Computers showing Pair device, in the order they were found.
     found: Vec<Found>,
+    /// Hosts saved on other connected computers (e.g. `studio` on `m4max`)
+    /// that can be added directly through relays.
+    remote_hosts: Vec<hosts::DiscoveredHost>,
+    /// Connected peers still being queried for their saved hosts.
+    remote_searching: usize,
+    /// Cancels in-flight peer host discovery when the page closes.
+    discovery_cancel: Arc<AtomicBool>,
+    /// Cancels an in-flight peer-mediated enrollment when cancelled or closed.
+    enroll_cancel: Option<Arc<AtomicBool>>,
+    /// Keeps discovery and enrollment tasks alive while the page lives.
+    _remote_tasks: Vec<Task<()>>,
     /// Why the last attempt stopped, in the person's words.
     error: Option<String>,
     /// The running `desktop-pair`, while one does.
@@ -54,6 +72,15 @@ pub(in crate::menu) struct NearbySetup {
     step: Step,
     /// Reads the helper and the child until the page goes.
     _poll: Option<Task<()>>,
+}
+
+impl Drop for NearbySetup {
+    fn drop(&mut self) {
+        self.discovery_cancel.store(true, Ordering::Release);
+        if let Some(cancel) = &self.enroll_cancel {
+            cancel.store(true, Ordering::Release);
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +113,12 @@ enum Step {
         code: String,
         claimed: bool,
     },
+    /// Enrolling this computer on `computer` through the connected host `via`
+    /// so this computer reaches it through relays.
+    Enrolling {
+        computer: String,
+        via: String,
+    },
     /// Allowed: checking the machine through its relays, then saving it.
     Saving(String),
 }
@@ -94,7 +127,7 @@ enum Step {
 /// pages share it.
 pub(super) fn next_attempt() -> u64 {
     static ATTEMPTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    ATTEMPTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ATTEMPTS.fetch_add(1, Ordering::Relaxed)
 }
 
 /// What became of saving a paired machine.
@@ -104,9 +137,10 @@ enum Outcome {
 }
 
 impl NearbySetup {
-    /// How many computers it found, for the rail.
+    /// How many computers it found (over Bluetooth or on other connected
+    /// hosts), for the rail.
     pub(in crate::menu) fn found(&self) -> usize {
-        self.found.len()
+        self.found.len() + self.remote_hosts.len()
     }
 }
 
@@ -116,13 +150,13 @@ impl Step {
         match self {
             Self::Connecting(found) | Self::Exchanging(found) => Some(found),
             Self::Code { computer, .. } => Some(computer),
-            Self::Looking | Self::Saving(_) => None,
+            Self::Looking | Self::Enrolling { .. } | Self::Saving(_) => None,
         }
     }
 }
 
 impl SheprdWindow {
-    /// Shows the page and starts scanning.
+    /// Shows the page and starts scanning Bluetooth and connected peers.
     pub(super) fn open_add_nearby(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let scanner = Station::scan(cx);
         let link = link::input(self, cx);
@@ -135,9 +169,18 @@ impl SheprdWindow {
                 }
             }
         });
+        let discovery_cancel = Arc::new(AtomicBool::new(false));
+        let peers = self.nearby_peer_hosts();
+        let known = self.nearby_known_local();
+        let remote_searching = if cfg!(test) { 0 } else { peers.len() };
         self.menu.nearby_setup = Some(NearbySetup {
             attempt: next_attempt(),
             found: Vec::new(),
+            remote_hosts: Vec::new(),
+            remote_searching,
+            discovery_cancel: Arc::clone(&discovery_cancel),
+            enroll_cancel: None,
+            _remote_tasks: Vec::new(),
             error: None,
             pairing: None,
             radio: None,
@@ -146,8 +189,174 @@ impl SheprdWindow {
             step: Step::Looking,
             _poll: Some(poll),
         });
+        if !cfg!(test) && !peers.is_empty() {
+            self.start_remote_host_discovery(peers, known, discovery_cancel, cx);
+        }
         window.focus(&self.menu.focus.clone(), cx);
         self.menu.page = Some(Page::AddNearby);
+    }
+
+    /// Enabled remote hosts on this computer whose saved devices can be
+    /// queried, connected ones first, deduplicated by machine.
+    fn nearby_peer_hosts(&self) -> Vec<hosts::PeerHost> {
+        let mut machines = Vec::new();
+        let mut connected = Vec::new();
+        let mut others = Vec::new();
+        for (index, endpoint) in self.endpoints.iter().enumerate() {
+            if !endpoint.enabled || endpoint.id == crate::endpoint::LOCAL {
+                continue;
+            }
+            let target = &endpoint.connection.target;
+            let Some(machine) =
+                crate::automations::Machine::of(target).filter(|machine| !machine.is_local())
+            else {
+                continue;
+            };
+            if machines.contains(&machine) {
+                continue;
+            }
+            machines.push(machine);
+            let live = if index == self.selected_endpoint {
+                &self.live
+            } else {
+                &endpoint.live
+            };
+            let core = crate::core_terminals::Host::Remote(crate::browser::scope(endpoint));
+            let online = live.status.is_connected() || self.core_terminals.is_connected(&core);
+            let peer = hosts::PeerHost {
+                id: endpoint.id.clone(),
+                label: crate::notifications::safe_text(&endpoint.label, 64),
+                target: target.clone(),
+            };
+            if online {
+                connected.push(peer);
+            } else {
+                others.push(peer);
+            }
+        }
+        connected.extend(others);
+        connected.truncate(hosts::MAX_PEERS);
+        connected
+    }
+
+    /// Snapshot of this computer and all saved endpoints for filtering peer
+    /// discovery results.
+    fn nearby_known_local(&self) -> hosts::KnownLocal {
+        let local_name = nearby::host_name();
+        let saved = self.endpoints.iter().filter_map(|endpoint| {
+            let (target, _) = endpoint.saved_ssh()?;
+            Some((endpoint.label.as_str(), target))
+        });
+        hosts::KnownLocal::from_endpoints(&local_name, saved)
+    }
+
+    /// Queries every connected peer in parallel on the background executor
+    /// and merges discovered hosts as each peer answers.
+    fn start_remote_host_discovery(
+        &mut self,
+        peers: Vec<hosts::PeerHost>,
+        mut known: hosts::KnownLocal,
+        cancel: Arc<AtomicBool>,
+        cx: &mut Context<Self>,
+    ) {
+        let executor = cx.background_executor().clone();
+        let enriched = executor.spawn(async move {
+            known.enrich_blocking();
+            Arc::new(known)
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let known = enriched.await;
+            for peer in peers {
+                let cancel = Arc::clone(&cancel);
+                let known = Arc::clone(&known);
+                let found = executor.spawn(async move { hosts::discover_peer(&peer, &cancel) });
+                let this = this.clone();
+                cx.spawn(async move |cx| {
+                    let candidates = found.await;
+                    let _ = this.update(cx, |this, cx| {
+                        let Some(setup) = &mut this.menu.nearby_setup else {
+                            return;
+                        };
+                        setup.remote_searching = setup.remote_searching.saturating_sub(1);
+                        hosts::merge_discovered(&mut setup.remote_hosts, &known, candidates);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        });
+        if let Some(setup) = &mut self.menu.nearby_setup {
+            setup._remote_tasks.push(task);
+        }
+    }
+
+    /// Adds the host at `index` in `remote_hosts` by enrolling this computer
+    /// through its connected peer and then connecting directly over relays.
+    pub(super) fn add_remote_host(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(setup) = &mut self.menu.nearby_setup else {
+            return;
+        };
+        if setup.step != Step::Looking {
+            return;
+        }
+        let Some(host) = setup.remote_hosts.get(index).cloned() else {
+            return;
+        };
+        if let Some(old) = setup.enroll_cancel.take() {
+            old.store(true, Ordering::Release);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        setup.enroll_cancel = Some(Arc::clone(&cancel));
+        setup.error = None;
+        setup.attempt = next_attempt();
+        let attempt = setup.attempt;
+        setup.step = Step::Enrolling {
+            computer: host.label.clone(),
+            via: host.via_label.clone(),
+        };
+        let relays: Vec<String> = self
+            .config
+            .remote
+            .relays
+            .iter()
+            .map(|relay| relay.endpoint.clone())
+            .collect();
+        let enrolled = cx
+            .background_executor()
+            .spawn(async move { hosts::enroll_via_peer(&host, &relays, &cancel) });
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let outcome = enrolled.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(setup) = &mut this.menu.nearby_setup else {
+                    return;
+                };
+                if setup.attempt != attempt {
+                    return;
+                }
+                setup.enroll_cancel = None;
+                match outcome {
+                    Ok(saved) => {
+                        let label = crate::notifications::safe_text(&saved.label, 64);
+                        setup.step = Step::Saving(label.clone());
+                        this.save_nearby_with_retries(saved.target, label, None, true, window, cx);
+                    }
+                    Err(message) => {
+                        setup.step = Step::Looking;
+                        setup.error = Some(message);
+                        cx.notify();
+                    }
+                }
+            });
+        });
+        if let Some(setup) = &mut self.menu.nearby_setup {
+            setup._remote_tasks.push(task);
+        }
+        cx.notify();
     }
 
     /// Reads what the helper and the child said; whether to keep polling.
@@ -392,6 +601,9 @@ impl SheprdWindow {
         let Some(setup) = &mut self.menu.nearby_setup else {
             return;
         };
+        if let Some(cancel) = setup.enroll_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
         if let Some(peripheral) = setup.step.computer().and_then(Found::bluetooth) {
             Station::send(cx, nearby::disconnect(peripheral));
         }
@@ -417,6 +629,18 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.save_nearby_with_retries(target, label, fleet, false, window, cx);
+    }
+
+    fn save_nearby_with_retries(
+        &mut self,
+        target: String,
+        label: String,
+        fleet: Option<ApprovedFleet>,
+        retry_relay: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let attempt = self
             .menu
             .nearby_setup
@@ -426,7 +650,7 @@ impl SheprdWindow {
         let saving = target.clone();
         let saved = cx
             .background_executor()
-            .spawn(async move { save(&saving, &label, tmux) });
+            .spawn(async move { save(&saving, &label, tmux, retry_relay) });
         cx.spawn_in(window, async move |this, cx| {
             let outcome = saved.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -499,14 +723,31 @@ impl SheprdWindow {
 /// Checks Herdr on the paired machine through its relays and saves it when
 /// a compatible copy, or herdr-core, answers. A stopped server is fine: the
 /// bridge starts it on the first connection. The same machine paired again
-/// keeps its device. Blocking: runs on the background executor.
-fn save(target: &str, label: &str, tmux: bool) -> Outcome {
-    match sheprd_client::ssh::probe_terminals(
+/// keeps its device. When `retry_relay` is set (after enrolling through
+/// another host), retries briefly while the target's relay listener or relay
+/// agent registers this computer's dial key. Blocking: runs on the background
+/// executor.
+fn save(target: &str, label: &str, tmux: bool, retry_relay: bool) -> Outcome {
+    let attempts = if retry_relay { 4 } else { 1 };
+    let mut probe = sheprd_client::ssh::probe_terminals(
         target,
         SESSION,
         sheprd_client::HostKeys::of(target),
         tmux,
-    ) {
+    );
+    for _ in 1..attempts {
+        if !matches!(probe, Ok(HostProbe::SshFailed(_))) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1_500));
+        probe = sheprd_client::ssh::probe_terminals(
+            target,
+            SESSION,
+            sheprd_client::HostKeys::of(target),
+            tmux,
+        );
+    }
+    match probe {
         Ok(HostProbe::Tmux | HostProbe::Core | HostProbe::Running | HostProbe::Stopped) => {
             let host = SavedHost {
                 id: uuid::Uuid::new_v4().simple().to_string(),

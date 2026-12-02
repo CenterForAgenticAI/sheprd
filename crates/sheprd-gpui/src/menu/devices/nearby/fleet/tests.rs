@@ -76,6 +76,11 @@ mod page {
         view.menu.nearby_setup = Some(NearbySetup {
             attempt: crate::menu::devices::nearby::next_attempt(),
             found: Vec::new(),
+            remote_hosts: Vec::new(),
+            remote_searching: 0,
+            discovery_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            enroll_cancel: None,
+            _remote_tasks: Vec::new(),
             error: None,
             pairing: None,
             radio: None,

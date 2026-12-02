@@ -309,6 +309,7 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
                 .collect();
             Response::Enrolled(enrolled(state, device, &pairs))
         }),
+        Request::DesktopEnroll(enroll) => return desktop_enroll(state, *enroll, now),
         Request::HostRelays => Ok(Response::HostRelays {
             jobs: state.auth().take_host_relays(now),
         }),
@@ -584,6 +585,86 @@ fn relay_enroll(state: &State, request: &control::host_relay::Request, now: u64)
         proof.signature = crate::auth::encode(&signature);
     }
     Response::Relayed(outcome)
+}
+
+/// Admits a desktop over SSH (`desktop-enroll`), returning this computer's
+/// relay record and SSH login details so the desktop reaches it through its
+/// relays without direct SSH.
+fn desktop_enroll(state: &State, enroll: control::desktop::DesktopEnroll, now: u64) -> Response {
+    // Check SSH server and host keys without holding the auth lock.
+    let access = match state.auth().ssh_access() {
+        Ok(access) => access.clone(),
+        Err(error) => {
+            return Response::Error {
+                code: ErrorCode::Unsupported,
+                message: error.to_string(),
+            };
+        }
+    };
+    if !access.server_listening() {
+        return Response::Error {
+            code: ErrorCode::Other,
+            message: crate::ssh_access::Error::ServerOff.to_string(),
+        };
+    }
+    let login = match crate::ssh_access::Login::here(&access.host_key_dir) {
+        Ok(login) if !login.host_keys.is_empty() => login,
+        Ok(_) => {
+            return Response::Error {
+                code: ErrorCode::Unsupported,
+                message: "this computer has no SSH host keys to pin".into(),
+            };
+        }
+        Err(error) => {
+            return Response::Error {
+                code: ErrorCode::Other,
+                message: error.to_string(),
+            };
+        }
+    };
+    let Some(relay) = &state.relay else {
+        return Response::Error {
+            code: ErrorCode::NoRelays,
+            message: "this computer listens on no relay".into(),
+        };
+    };
+    let info = match relay.info() {
+        Some(info) => info,
+        None => {
+            if let Some(offer) = enroll.relay_offer.clone()
+                && let Err(error) = relay.share(offer)
+            {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: error.to_string(),
+                };
+            }
+            match relay.info() {
+                Some(info) => info,
+                None => {
+                    return Response::Error {
+                        code: ErrorCode::NoRelays,
+                        message: "this computer listens on no relay".into(),
+                    };
+                }
+            }
+        }
+    };
+    if let Err(error) = state.auth().enroll_desktop(&enroll, now) {
+        return Response::Error {
+            code: ErrorCode::Other,
+            message: error.to_string(),
+        };
+    }
+    relay.devices_changed();
+    Response::DesktopEnrolled(control::desktop::DesktopEnrolled {
+        computer: state.computer.clone(),
+        identity: info.identity,
+        relays: info.relays,
+        route: info.route,
+        user: login.user,
+        host_keys: login.host_keys,
+    })
 }
 
 /// A nonce for the phone whose hint is `hint`, signed with this computer's

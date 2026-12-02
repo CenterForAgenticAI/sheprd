@@ -85,7 +85,11 @@ fn execute(command: Command, state_dir: &Path) -> Result<()> {
             fleet::Held::scrub(state_dir, Some(&keys))?;
             print_json(state_dir, &Report::read(state_dir, SystemTime::now())?)
         }
-        Command::Authorize(entry) => {
+        Command::Authorize {
+            entry,
+            ssh_key,
+            authorized_keys,
+        } => {
             let path = state_dir.join(sheprd_relay_agent::authorized::FILE);
             let (dial, tunnel) = (entry.dial, entry.tunnel);
             Authorized::update(state_dir, |authorized| {
@@ -98,6 +102,11 @@ fn execute(command: Command, state_dir: &Path) -> Result<()> {
                 fleet::fits(authorized, held.access.as_ref())?;
                 Ok(true)
             })?;
+            if let Some(ssh_key) = ssh_key {
+                let keys = keys_path(authorized_keys)?;
+                let tag: String = dial[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+                authorized_keys::allow_desktop(&keys, &tag, &ssh_key)?;
+            }
             // A person enrolled it again: a removed member's having named
             // its keys no longer cuts it off.
             fleet::Held::release(state_dir, dial, tunnel)

@@ -17,6 +17,7 @@
 
 mod claim;
 pub(crate) mod connect;
+mod enroll;
 mod error;
 mod exchange;
 pub(crate) mod files;
@@ -25,6 +26,7 @@ pub(crate) mod keys;
 mod pair;
 pub(crate) mod record;
 
+pub use enroll::{run_keys, run_save};
 pub use error::{Error, Result};
 
 /// The steps `desktop-pair` takes, for other modules' tests to run them

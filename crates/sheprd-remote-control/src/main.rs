@@ -146,6 +146,15 @@ fn main() -> ExitCode {
         }) => {
             return desktop::run_pair(state_dir.as_deref(), name, link);
         }
+        Ok(Invocation::DesktopKeys { state_dir }) => {
+            return desktop::run_keys(state_dir.as_deref());
+        }
+        Ok(Invocation::DesktopSave { state_dir }) => {
+            return desktop::run_save(state_dir.as_deref());
+        }
+        Ok(Invocation::DesktopEnroll { state_dir }) => {
+            return host(state_dir, run_desktop_enroll);
+        }
         Ok(Invocation::RelayConnect { state_dir, host }) => {
             return desktop::run_connect(state_dir.as_deref(), &host);
         }
@@ -212,6 +221,16 @@ fn run_enroll(state_dir: &std::path::Path) -> sheprd_remote_control::Result<()> 
         serde_json::to_string(&enrolled).map_err(std::io::Error::from)?
     );
     Ok(())
+}
+
+fn run_desktop_enroll(state_dir: &std::path::Path) -> sheprd_remote_control::Result<()> {
+    let mut text = String::new();
+    std::io::stdin().take(MAX_INPUT).read_to_string(&mut text)?;
+    let input: control::desktop::DesktopEnroll =
+        serde_json::from_str(&text).map_err(std::io::Error::from)?;
+    let program = std::env::current_exe()?;
+    let enrolled = enroll::enroll_desktop(&input, state_dir, program)?;
+    print_json(&enrolled)
 }
 
 /// `relays`: shares `offer` with the daemon, or with no offer reads what it

@@ -122,3 +122,20 @@ fn lines_in_another_encoding_are_kept_byte_for_byte() {
     set_fleet(&path, "aaaa", &[]).unwrap();
     assert_eq!(fs::read(&path).unwrap(), user);
 }
+
+#[test]
+fn desktop_lines_stay_apart_from_user_and_fleet_lines_and_update_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("authorized_keys");
+    let mine = format!("{} me@laptop", key(5));
+    fs::write(&path, format!("{mine}\n")).unwrap();
+    set_fleet(&path, "aaaa", &[member("m1", 1)]).unwrap();
+    allow_desktop(&path, "0102030405060708", &key(2)).unwrap();
+    allow_desktop(&path, "0102030405060708", &key(3)).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0], mine);
+    assert_eq!(lines[1], fleet_line("aaaa:m1", &key(1)));
+    assert_eq!(lines[2], desktop_line("0102030405060708", &key(3)));
+}

@@ -29,3 +29,16 @@ devices-nearby-save-failed = { $computer } was paired, but could not be saved: {
 devices-nearby-link-intro = Out of Bluetooth range? On the other computer, open Remote control > Pair device, click Copy link, and paste the link here.
 devices-nearby-link-placeholder = Pairing link
 devices-nearby-link-pair = Pair
+
+## Hosts discovered from other connected computers, added directly through relays.
+
+devices-nearby-hosts-heading = From your other hosts
+devices-nearby-hosts-checking = Checking your other hosts…
+devices-nearby-host-via = on { $host }
+devices-nearby-host-add = Add
+devices-nearby-enrolling = Adding { $computer } via { $via }…
+devices-nearby-enroll-ssh = Could not reach { $computer } from { $via }: { $error }
+devices-nearby-enroll-outdated = Update Sheprd on { $computer } before adding it through { $via }.
+devices-nearby-enroll-no-relay = { $computer } is not listening on a relay. Turn on Remote control relays or run sheprd-relay-agent there.
+devices-nearby-enroll-peer-missing = { $via } does not have sheprd-remote-control installed to reach { $computer } through its relay.
+devices-nearby-enroll-failed = Could not add { $computer } via { $via }: { $error }

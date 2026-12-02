@@ -45,6 +45,7 @@ impl SheprdWindow {
             );
         body = match &setup.step {
             Step::Looking => body
+                .children(self.nearby_remote_hosts(setup, cx))
                 .child(self.nearby_list(setup, cx))
                 .child(self.nearby_link(setup, cx)),
             Step::Connecting(found) | Step::Exchanging(found) => body.child(
@@ -61,6 +62,16 @@ impl SheprdWindow {
                 code,
                 claimed,
             } => body.child(self.nearby_code(computer, code, nearby_status(computer, *claimed))),
+            Step::Enrolling { computer, via } => body.child(
+                div()
+                    .debug_selector(|| "nearby-setup-status".into())
+                    .text_color(rgb(theme.muted))
+                    .child(fl!(
+                        "devices-nearby-enrolling",
+                        computer = computer.as_str(),
+                        via = via.as_str()
+                    )),
+            ),
             Step::Saving(name) => body.child(
                 div()
                     .debug_selector(|| "nearby-setup-status".into())
@@ -108,6 +119,79 @@ impl SheprdWindow {
                 .child(footer),
             cx,
         )
+    }
+
+    /// Hosts saved on other connected computers, added directly through relays.
+    fn nearby_remote_hosts(&self, setup: &NearbySetup, cx: &mut Context<Self>) -> Option<Div> {
+        if setup.remote_hosts.is_empty() && setup.remote_searching == 0 {
+            return None;
+        }
+        let theme = &self.theme;
+        let mut section = div()
+            .debug_selector(|| "nearby-setup-remote-hosts".into())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .pb(px(8.))
+            .border_b_1()
+            .border_color(rgb(theme.active))
+            .child(
+                div()
+                    .text_color(rgb(theme.subtext()))
+                    .child(fl!("devices-nearby-hosts-heading")),
+            );
+        for (index, host) in setup.remote_hosts.iter().enumerate() {
+            section = section.child(
+                div()
+                    .id(("nearby-remote-host", index))
+                    .debug_selector(move || format!("nearby-remote-host-{index}"))
+                    .px(px(8.))
+                    .py(px(6.))
+                    .rounded(px(crate::config::corners::CONTROL))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(rgb(theme.active)))
+                    .child(
+                        svg()
+                            .path("icons/computer.svg")
+                            .size(px(self.config.ui.size + 2.))
+                            .flex_none()
+                            .text_color(rgb(theme.subtext())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(host.label.clone()),
+                    )
+                    .child(div().flex_none().text_color(rgb(theme.muted)).child(fl!(
+                        "devices-nearby-host-via",
+                        host = host.via_label.as_str()
+                    )))
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(rgb(theme.muted))
+                            .child(fl!("devices-nearby-host-add")),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.add_remote_host(index, window, cx);
+                    })),
+            );
+        }
+        if setup.remote_searching > 0 {
+            section = section.child(
+                div()
+                    .debug_selector(|| "nearby-setup-remote-checking".into())
+                    .text_color(rgb(theme.muted))
+                    .child(fl!("devices-nearby-hosts-checking")),
+            );
+        }
+        Some(section)
     }
 
     /// The computers found, or why none can be.

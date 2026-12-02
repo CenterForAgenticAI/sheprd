@@ -12,6 +12,11 @@ pub(super) fn open(view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
     view.menu.nearby_setup = Some(NearbySetup {
         attempt: super::next_attempt(),
         found: Vec::new(),
+        remote_hosts: Vec::new(),
+        remote_searching: 0,
+        discovery_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        enroll_cancel: None,
+        _remote_tasks: Vec::new(),
         error: None,
         pairing: None,
         radio: None,
@@ -209,4 +214,55 @@ fn a_reopened_page_never_reuses_an_attempt() {
     let closed = super::next_attempt();
     let reopened = super::next_attempt();
     assert_ne!(closed, reopened);
+}
+
+#[gpui::test]
+fn remote_hosts_count_for_the_rail_and_render_and_cancel_enrolling(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    view.update_in(cx, |view, _, cx| {
+        let setup = view.menu.nearby_setup.as_mut().unwrap();
+        setup.remote_hosts.push(super::hosts::DiscoveredHost {
+            via_id: "ssh:m4max".into(),
+            via_label: "m4max".into(),
+            via_target: sheprd_client::ConnectTarget::Ssh {
+                target: "penso@m4max".into(),
+                session: "default".into(),
+            },
+            profile_id: "0123456789abcdef0123456789abcdef".into(),
+            label: "studio".into(),
+            target: "penso@studio".into(),
+            session: "default".into(),
+        });
+        assert_eq!(setup.found(), 1);
+        view.nearby_event(found(STUDIO, "Studio BT"), cx);
+        assert_eq!(super::tests::setup(view).found(), 2);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("nearby-setup-remote-hosts").is_some());
+    assert!(cx.debug_bounds("nearby-remote-host-0").is_some());
+
+    // Pressing Escape during Step::Enrolling cancels and returns to Step::Looking.
+    view.update_in(cx, |view, window, cx| {
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let setup = view.menu.nearby_setup.as_mut().unwrap();
+        setup.enroll_cancel = Some(std::sync::Arc::clone(&cancel));
+        setup.step = Step::Enrolling {
+            computer: "studio".into(),
+            via: "m4max".into(),
+        };
+        let escape = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: gpui::Modifiers::default(),
+                key: "escape".into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        view.add_nearby_key(&escape, window, cx);
+        assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
+        assert_eq!(super::tests::setup(view).step, Step::Looking);
+        assert_eq!(view.menu.page, Some(Page::AddNearby));
+    });
 }

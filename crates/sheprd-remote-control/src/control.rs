@@ -288,6 +288,10 @@ pub enum Request {
     /// `herdr-remote-control enroll` asks. Sheprd never sends it to its
     /// own daemon.
     Enroll(hosts::Enroll),
+    /// On a host: adds a desktop another computer reached over SSH, as
+    /// `sheprd-remote-control desktop-enroll` asks. Sheprd never sends it to
+    /// its own daemon.
+    DesktopEnroll(Box<desktop::DesktopEnroll>),
     /// The fleet (`fleet::sync::Ask`): its state, founding it, admitting
     /// and removing members, sharing hosts, and operations carried from
     /// another member.
@@ -448,6 +452,7 @@ pub enum Response {
         revokes: Vec<hosts::HostRevoke>,
     },
     Enrolled(hosts::Enrolled),
+    DesktopEnrolled(desktop::DesktopEnrolled),
     Fleet(Box<fleet::sync::Answer>),
     Tags(tags::ComputerTags),
     Labels {
