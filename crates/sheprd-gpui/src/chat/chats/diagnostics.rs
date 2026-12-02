@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn observed_existing_agents_are_not_reported_as_multiplexed() {
         let mut target = Target {
-            endpoint: "0123456789abcdef0123456789abcdef".parse().unwrap(),
+            endpoint: sheprd_chat_protocol::EndpointId::random(),
             existing: None,
             pane_id: "p1".into(),
             route: Route::Ssh("user@studio".into()),
