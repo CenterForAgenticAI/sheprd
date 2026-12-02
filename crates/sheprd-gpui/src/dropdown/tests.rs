@@ -264,3 +264,78 @@ fn a_long_list_draws_only_its_visible_rows_with_their_details(cx: &mut TestAppCo
     let list = cx.debug_bounds("long-list").unwrap();
     assert!(last.bottom() <= list.bottom() + px(1.), "{last:?} {list:?}");
 }
+
+/// The list is as wide as its widest row, every detail sits at the trailing
+/// edge, and the button's chevron is centred on its height.
+#[gpui::test]
+fn rows_fit_the_list_and_details_line_up_at_its_edge(cx: &mut TestAppContext) {
+    struct Rows(Option<Dropdown>);
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().p(px(40.)).child(
+                dropdown(
+                    &Theme::default(),
+                    "rows",
+                    "HEAD (feat/worktree-base)",
+                    true,
+                    self.0.as_ref(),
+                    |_, _| {},
+                    |_, _, _| {},
+                    |_, _| {},
+                )
+                .w(px(500.)),
+            )
+        }
+    }
+    let (view, cx) = cx.add_window_view(|_, _| Rows(None));
+    draw(cx);
+    let button = cx.debug_bounds("rows").unwrap();
+    let chevron = cx.debug_bounds("rows-chevron").unwrap();
+    assert!(
+        (chevron.center().y - button.center().y).abs() <= px(1.),
+        "{chevron:?} {button:?}"
+    );
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let choices = [
+                ("HEAD (feat/a-rather-long-worktree-branch-name)", "5089d38"),
+                ("feat/a-rather-long-worktree-branch-name", "5089d38"),
+                ("main", "7b42d25"),
+            ]
+            .into_iter()
+            .map(|(label, detail)| Choice {
+                label: label.into(),
+                detail: Some(detail.into()),
+            })
+            .collect();
+            view.0 = Some(Dropdown::open("rows", choices, 0, window, cx));
+        })
+    });
+    draw(cx);
+    draw(cx);
+    let list = cx.debug_bounds("rows-list").unwrap();
+    let rows: Vec<_> = (0..3)
+        .map(|index| {
+            cx.debug_bounds(format!("rows-option-{index}").leak())
+                .unwrap()
+        })
+        .collect();
+    let details: Vec<_> = (0..3)
+        .map(|index| {
+            cx.debug_bounds(format!("rows-option-{index}-detail").leak())
+                .unwrap()
+        })
+        .collect();
+    for (row, detail) in rows.iter().zip(&details) {
+        assert!(row.right() <= list.right(), "{row:?} inside {list:?}");
+        assert_eq!(row.size.width, rows[0].size.width, "rows span the list");
+        assert!(
+            detail.right() <= row.right(),
+            "{detail:?} cut off in {row:?}"
+        );
+        assert!(
+            (detail.right() - details[0].right()).abs() <= px(1.),
+            "details line up at the trailing edge"
+        );
+    }
+}

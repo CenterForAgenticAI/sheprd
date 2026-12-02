@@ -183,7 +183,14 @@ pub(crate) fn dropdown(
                 })
         })
         .child(div().flex_1().min_w_0().child(label))
-        .child(div().text_color(rgb(theme.subtext())).child("⌄"))
+        .child(
+            svg()
+                .debug_selector(move || format!("{id}-chevron"))
+                .path("icons/chevron-down.svg")
+                .size(px(12.))
+                .flex_none()
+                .text_color(rgb(theme.subtext())),
+        )
         .children(open.map(|open| {
             deferred(
                 anchored()
@@ -208,10 +215,27 @@ pub(crate) fn popover_list(
 ) -> Stateful<Div> {
     let id = open.id;
     let on_pick = Rc::new(on_pick);
-    let choices = open.choices.clone();
+    let choices = Rc::new(open.choices.clone());
     let selected = open.selected;
-    let detail_font = open.detail_font.clone();
-    let (foreground, muted, active) = (theme.foreground, theme.muted, theme.active);
+    let style = RowStyle {
+        foreground: theme.foreground,
+        muted: theme.muted,
+        active: theme.active,
+        detail_font: open.detail_font.clone(),
+    };
+    // The list draws only the rows in view, so it cannot measure the rest:
+    // an invisible copy of the widest row gives it the width they all need.
+    let sizer = open
+        .widest()
+        .and_then(|index| choices.get(index))
+        .map(|choice| {
+            style
+                .row(choice, false, None)
+                .h(px(0.))
+                .py(px(0.))
+                .overflow_hidden()
+        });
+    let rows = choices.clone();
     div()
         .id(SharedString::from(format!("{id}-list")))
         .debug_selector(move || format!("{id}-list"))
@@ -231,6 +255,7 @@ pub(crate) fn popover_list(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(|_, _, cx| cx.stop_propagation())
         .on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx))
+        .children(sizer)
         .child(
             uniform_list(
                 SharedString::from(format!("{id}-options")),
@@ -238,33 +263,19 @@ pub(crate) fn popover_list(
                 move |range: std::ops::Range<usize>, _, _| {
                     range
                         .filter_map(|index| {
-                            let choice = choices.get(index)?;
+                            let choice = rows.get(index)?;
                             let on_pick = on_pick.clone();
                             Some(
-                                div()
+                                style
+                                    .row(
+                                        choice,
+                                        index == selected,
+                                        Some(format!("{id}-option-{index}-detail")),
+                                    )
                                     .id((id, index))
                                     .debug_selector(move || format!("{id}-option-{index}"))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(16.))
-                                    .px(px(8.))
-                                    .py(px(4.))
-                                    .rounded(px(corners::SMALL))
-                                    .whitespace_nowrap()
                                     .cursor_pointer()
-                                    .text_color(rgb(foreground))
-                                    .when(index == selected, |item| item.bg(rgb(active)))
                                     .on_click(move |_, window, cx| on_pick(index, window, cx))
-                                    .child(div().flex_1().child(choice.label.clone()))
-                                    .children(choice.detail.clone().map(|detail| {
-                                        div()
-                                            .flex_none()
-                                            .text_color(rgb(muted))
-                                            .when_some(detail_font.clone(), |text, family| {
-                                                text.font_family(family)
-                                            })
-                                            .child(detail)
-                                    }))
                                     .into_any_element(),
                             )
                         })
@@ -272,10 +283,50 @@ pub(crate) fn popover_list(
                 },
             )
             .with_sizing_behavior(ListSizingBehavior::Infer)
-            .with_width_from_item(open.widest())
+            .w_full()
             .max_h(px(LIST_MAX_HEIGHT))
             .track_scroll(&open.scroll),
         )
+}
+
+/// How a row of the list looks, shared by its rows and its sizer.
+#[derive(Clone)]
+struct RowStyle {
+    foreground: u32,
+    muted: u32,
+    active: u32,
+    detail_font: Option<SharedString>,
+}
+
+impl RowStyle {
+    /// A row spanning the list: its label at the leading edge and its
+    /// detail at the trailing one, as on the button.
+    fn row(&self, choice: &Choice, selected: bool, detail_selector: Option<String>) -> Div {
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(16.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(corners::SMALL))
+            .whitespace_nowrap()
+            .text_color(rgb(self.foreground))
+            .when(selected, |item| item.bg(rgb(self.active)))
+            .child(div().flex_1().child(choice.label.clone()))
+            .children(choice.detail.clone().map(|detail| {
+                div()
+                    .when_some(detail_selector, |text, selector| {
+                        text.debug_selector(move || selector)
+                    })
+                    .flex_none()
+                    .text_color(rgb(self.muted))
+                    .when_some(self.detail_font.clone(), |text, family| {
+                        text.font_family(family)
+                    })
+                    .child(detail)
+            }))
+    }
 }
 
 #[cfg(test)]
