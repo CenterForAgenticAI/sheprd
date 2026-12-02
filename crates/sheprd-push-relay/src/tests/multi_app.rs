@@ -8,6 +8,7 @@ use super::{
 use crate::{
     credential::LIFETIME_S,
     relay::{AttestRequest, Reply, RevokeRequest},
+    shared::{Groups, MAX_CARDS},
 };
 use base64::engine::general_purpose::STANDARD;
 
@@ -201,4 +202,38 @@ async fn one_group_id_in_two_apps_makes_two_cards() {
         fixture.apple.apps(),
         [AppId::of(APP_ID), AppId::of(SECOND_APP)]
     );
+}
+
+#[test]
+fn one_app_filling_its_cards_leaves_the_others_theirs() {
+    let groups = Groups::default();
+    let first = Some(AppId::of(APP_ID));
+    let second = Some(AppId::of(SECOND_APP));
+    for index in 0..MAX_CARDS {
+        assert!(
+            groups
+                .entry(first, &format!("{index:032x}"), NOW_S)
+                .is_some()
+        );
+    }
+    let fresh = "f".repeat(32);
+    assert!(
+        groups.entry(first, &fresh, NOW_S).is_none(),
+        "the first app is full"
+    );
+    assert!(
+        groups.entry(first, &format!("{:032x}", 0), NOW_S).is_some(),
+        "its own cards still answer"
+    );
+    assert!(groups.entry(second, &fresh, NOW_S).is_some());
+    assert!(groups.entry(None, &fresh, NOW_S).is_some(), "nor is FCM's");
+    // The same group id in two apps is two cards.
+    let (a, b) = (
+        groups.entry(first, &format!("{:032x}", 1), NOW_S).unwrap(),
+        groups.entry(second, &format!("{:032x}", 1), NOW_S).unwrap(),
+    );
+    assert!(!Arc::ptr_eq(&a, &b));
+    // An idle app's cards expire, and free its budget.
+    let later = NOW_S + 8 * 3600;
+    assert!(groups.entry(first, &fresh, later).is_some());
 }

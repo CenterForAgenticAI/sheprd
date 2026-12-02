@@ -653,12 +653,9 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         request: PushRequest,
         now: u64,
     ) -> Reply {
-        // Each app's cards apart, so no handle reaches another app's card.
-        let key = match app {
-            Some(app) => format!("{app}:{group}"),
-            None => group.to_owned(),
-        };
-        let Some(entry) = self.shared.entry(&key, now) else {
+        // Each app's cards apart, with a budget of their own, so no handle
+        // reaches another app's card and no app's users can fill another's.
+        let Some(entry) = self.shared.entry(app, group, now) else {
             return Reply::Limited;
         };
         let mut card = entry.lock().await;

@@ -611,8 +611,9 @@ selected slot, decrypts its state, and checks the focused computer against
 that pairing before displaying a link or permission action.
 
 Coordination lives in one relay process per APNs environment. No coordination
-state goes to disk or logs. The cache admits up to 1,024 generations of
-32 slots and expires idle entries after eight hours on access. A restart
+state goes to disk or logs. The cache admits up to 1,024 generations of 32 slots
+for each app, and as many for Android, so one app cannot fill another's.
+It expires idle entries after eight hours on access. A restart
 loses pending reports and tokens. A subsequent active snapshot can start
 a replacement card. Changes to grouping membership and entering Private
 retire the previous phone generation, invalidate its widget content, and
