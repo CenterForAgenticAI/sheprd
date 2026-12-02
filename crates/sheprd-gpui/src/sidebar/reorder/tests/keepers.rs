@@ -166,3 +166,59 @@ fn a_block_moves_only_with_the_keeper_of_the_member_that_places_it() {
     let folded = visible_workspace_rows(workspaces, &["repo-c".to_owned()].into(), &roots);
     assert_eq!(plan.units(&folded), [Some(0), Some(1), None]);
 }
+
+/// Herdr 1 rows `[b, c1, c2, e]` and a kept checkout `c` show as
+/// `[b, c, c1, c2, e]`. The group shows at its earliest worktree, so a move
+/// past `e` takes both: one left behind would hold the group in place.
+#[test]
+fn a_group_moves_with_every_member_that_could_place_it() {
+    let mut sessions = sessions();
+    sessions.herdr_1 = Some(Arc::new(Session {
+        workspaces: vec![
+            workspace("b", None),
+            workspace("c1", Some(("repo-c", true))),
+            workspace("c2", Some(("repo-c", true))),
+            workspace("e", None),
+        ],
+        ..Session::default()
+    }));
+    sessions.core = Some(Arc::new(Session {
+        workspaces: vec![kept("c", Some(("repo-c", false)))],
+        ..Session::default()
+    }));
+    let merged = sessions.merged();
+    let workspaces = &merged.workspaces;
+    assert_eq!(
+        rows(workspaces),
+        [("b", 0), ("c", 0), ("c1", 1), ("c2", 1), ("e", 0)]
+    );
+    let roots = Default::default();
+    let own = crate::sidebar::reorder::keepers::own_rows(workspaces, Keeper::Herdr1, &roots);
+    assert_eq!(
+        own.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
+        ["b", "c1", "c2", "e"]
+    );
+    let entries = visible_workspace_rows(workspaces, &Default::default(), &roots);
+    for pressed in ["c1", "c2"] {
+        let plan =
+            KeeperPlan::new(workspaces, Keeper::Herdr1, <[_]>::len, &roots, pressed).unwrap();
+        assert_eq!(plan.len(), 3, "{pressed}");
+        assert_eq!(plan.dragged(), 1, "{pressed}");
+        assert_eq!(
+            plan.units(&entries),
+            [Some(0), Some(1), Some(1), Some(1), Some(2)],
+            "{pressed}: the checkout and both worktrees move as one"
+        );
+        assert_eq!(
+            plan.requests()[3],
+            request(&["c1", "c2"], None),
+            "{pressed}: past `e`, both worktrees go"
+        );
+        // Dropped on a row, as a host's drag sends it, the same.
+        assert_eq!(
+            plan.landing("e", true),
+            request(&["c1", "c2"], None),
+            "{pressed}"
+        );
+    }
+}

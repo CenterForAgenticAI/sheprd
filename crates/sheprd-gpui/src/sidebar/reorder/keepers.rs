@@ -22,6 +22,11 @@ pub(in crate::sidebar) struct Layout {
     /// list puts the block where it is, as a repository group shows at its
     /// earliest member. Only the anchor's keeper can move the block.
     pub(in crate::sidebar) anchors: Vec<usize>,
+    /// Rows that could place their block: its head and its repository's
+    /// members right under it. The block shows at the earliest of them, so a
+    /// move of the anchor's keeper takes along those it holds, or one left
+    /// behind keeps the block where it was.
+    pub(in crate::sidebar) holders: HashSet<usize>,
 }
 
 impl Layout {
@@ -42,35 +47,41 @@ impl Layout {
             parents.push((depth, index, moved));
         }
         let mut anchors: Vec<usize> = (0..workspaces.len()).collect();
+        let mut holders = HashSet::new();
         let key = |index: usize| workspaces[index].worktree.as_ref().map(|tree| &tree.key);
         // Each top-level row with the rows under it.
         for block in rows.chunk_by(|_, &(_, depth, _)| depth > 0) {
             let head = block[0].0;
             // A group shows at its earliest member; a folder hub at its own
             // repository's, whatever its child projects.
-            let anchor = block
+            let placing: Vec<usize> = block
                 .iter()
                 .filter(|&&(index, depth, _)| {
                     index == head || (depth == 1 && key(head).is_some() && key(index) == key(head))
                 })
                 .map(|&(index, ..)| index)
-                .min()
-                .unwrap_or(head);
+                .collect();
+            let anchor = placing.iter().copied().min().unwrap_or(head);
             for &(index, ..) in block {
                 anchors[index] = anchor;
             }
+            holders.extend(placing);
         }
-        Self { carried, anchors }
+        Self {
+            carried,
+            anchors,
+            holders,
+        }
     }
 
     /// Whether a drag of `keeper`'s rows reorders `index`: its own row,
     /// in a block it places, and not carried under the other keeper's row
-    /// unless it is what places that block.
+    /// unless it could place that block.
     fn reorders(&self, workspaces: &[Workspace], keeper: Keeper, index: usize) -> bool {
         let anchor = self.anchors[index];
         workspaces[index].keeper == keeper
             && workspaces[anchor].keeper == keeper
-            && (index == anchor || !self.carried.contains(&index))
+            && (self.holders.contains(&index) || !self.carried.contains(&index))
     }
 }
 
@@ -96,7 +107,8 @@ fn own(
     (rows, of_row, layout)
 }
 
-/// [`own`]'s rows alone, for a drag that only asks for its move.
+/// [`own`]'s rows alone.
+#[cfg(test)]
 pub(in crate::sidebar) fn own_rows(
     workspaces: &[Workspace],
     keeper: Keeper,
@@ -126,7 +138,19 @@ impl KeeperPlan {
     ) -> Option<Self> {
         let (rows, of_row, layout) = own(workspaces, keeper, roots);
         let live_len = live_len(&rows);
-        let plan = Plan::new(&rows, live_len, roots, workspace)?;
+        // Rows of one laid-out block move as one, though this keeper's own
+        // list may set them apart: worktrees under the other keeper's
+        // checkout, which would hold the block where one was left.
+        let laid_out: Vec<usize> = of_row
+            .iter()
+            .enumerate()
+            .filter_map(|(index, own)| own.map(|_| index))
+            .collect();
+        let plan = Plan::new(&rows, live_len, roots, workspace)?.tied(|own| {
+            laid_out
+                .get(own)
+                .and_then(|&index| layout.anchors.get(index).copied())
+        })?;
         Some(Self {
             plan,
             rows,
@@ -151,6 +175,15 @@ impl KeeperPlan {
             .collect()
     }
 
+    /// The move that dropping the pressed row before `target` (after it with
+    /// `after`) makes, as [`super::landing`] does for one keeper's list.
+    pub(in crate::sidebar) fn landing(&self, target: &str, after: bool) -> Option<MoveBlock> {
+        let index = self.rows.iter().position(|row| row.id == target)?;
+        let unit = self.plan.unit_of(index)?;
+        self.plan
+            .request(&self.rows[..self.live_len], unit + usize::from(after))
+    }
+
     /// The unit of each laid-out row, given as `(index, depth, _)` into the
     /// list the plan was made from. A row the plan does not reorder, of the
     /// other keeper or carried under its row, moves with the row it hangs
@@ -170,8 +203,9 @@ impl KeeperPlan {
                 let unit = match own(index) {
                     Some(own) => self.plan.unit_of(own),
                     // A head the other keeper's member places moves with
-                    // that member, folded under it or not.
-                    None if depth == 0 => self
+                    // that member, folded under it or not, when the drag
+                    // moves blocks rather than one group's children.
+                    None if depth == 0 && !self.plan.children => self
                         .anchors
                         .get(index)
                         .and_then(|&anchor| own(anchor))

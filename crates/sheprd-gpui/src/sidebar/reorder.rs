@@ -280,6 +280,37 @@ impl Plan {
         })
     }
 
+    /// Joins the top-level units `tie` gives the same key (`None` ties none), at the first of
+    /// them, as rows another list lays out together must move together.
+    /// `None` when that leaves the carried unit nowhere to go.
+    pub(super) fn tied(mut self, tie: impl Fn(usize) -> Option<usize>) -> Option<Self> {
+        if self.children {
+            return Some(self);
+        }
+        let pressed = *self.units[self.dragged].first()?;
+        let mut keys = Vec::new();
+        let mut units: Vec<Vec<usize>> = Vec::new();
+        let mut anchors = Vec::new();
+        for (unit, anchor) in self.units.into_iter().zip(self.anchors) {
+            let key = unit.first().and_then(|&index| tie(index));
+            match keys.iter().position(|known| key.is_some() && *known == key) {
+                Some(at) => {
+                    units[at].extend(unit);
+                    anchors[at] = anchor.min(anchors[at]);
+                }
+                None => {
+                    keys.push(key);
+                    units.push(unit);
+                    anchors.push(anchor);
+                }
+            }
+        }
+        self.dragged = units.iter().position(|unit| unit.contains(&pressed))?;
+        self.units = units;
+        self.anchors = anchors;
+        (self.units.len() > 1).then_some(self)
+    }
+
     pub(super) fn len(&self) -> usize {
         self.units.len()
     }
@@ -348,7 +379,6 @@ impl SheprdWindow {
             return;
         };
         let roots = &self.config.sidebar_style.workspace_groups;
-        let rows = keepers::own_rows(&merged.workspaces, keeper, roots);
         let boot = match keeper {
             Keeper::Herdr1 => match &self.live.snapshot {
                 Some(snapshot) if self.live.status.is_connected() => snapshot.boot_id.clone(),
@@ -357,9 +387,10 @@ impl SheprdWindow {
             Keeper::App => String::new(),
         };
         if self.menu.page.is_some()
-            || Plan::new(
-                &rows,
-                self.live_workspace_count(&rows, cx),
+            || KeeperPlan::new(
+                &merged.workspaces,
+                keeper,
+                |rows| self.live_workspace_count(rows, cx),
                 roots,
                 workspace,
             )
@@ -511,10 +542,15 @@ impl SheprdWindow {
             let merged = sessions.merged();
             merged.workspace(workspace).and_then(|pressed| {
                 let roots = &self.config.sidebar_style.workspace_groups;
-                let rows = keepers::own_rows(&merged.workspaces, pressed.keeper, roots);
-                let live_len = self.live_workspace_count(&rows, cx);
-                landing(&rows, live_len, roots, workspace, target, after)
-                    .map(|request| (pressed.keeper, request))
+                KeeperPlan::new(
+                    &merged.workspaces,
+                    pressed.keeper,
+                    |rows| self.live_workspace_count(rows, cx),
+                    roots,
+                    workspace,
+                )?
+                .landing(target, after)
+                .map(|request| (pressed.keeper, request))
             })
         };
         let Some((keeper, request)) = found else {
@@ -556,23 +592,6 @@ impl SheprdWindow {
         cx.notify();
         true
     }
-}
-
-/// The move that dropping `workspace` before `target` (after it with
-/// `after`) makes: `None` when `target` is not one of its places, or when it
-/// would land where it is.
-pub(super) fn landing(
-    workspaces: &[Workspace],
-    live_len: usize,
-    roots: &WorkspaceGroups,
-    workspace: &str,
-    target: &str,
-    after: bool,
-) -> Option<MoveBlock> {
-    let plan = Plan::new(workspaces, live_len, roots, workspace)?;
-    let index = workspaces.iter().position(|w| w.id == target)?;
-    let unit = plan.unit_of(index)?;
-    plan.request(workspaces, unit + usize::from(after))
 }
 
 /// Resolves the pointer to a gap, from each unit's rows and the move for every
