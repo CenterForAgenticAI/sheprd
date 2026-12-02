@@ -64,6 +64,15 @@ pub(crate) fn failure(message: impl Into<String>) -> wire::Error {
     wire::Error::new(-32603, message)
 }
 
+/// The failure of a turn the agent could not take signed out, which the
+/// session words with how to sign in. `reason` is why, in the agent's words;
+/// its own advice, such as a `/login` a chat cannot run, is left out.
+pub(crate) fn sign_in(reason: impl Into<String>) -> wire::Error {
+    let mut error = wire::Error::auth_required();
+    error.message = reason.into();
+    error
+}
+
 /// A text block of tool call content.
 pub(crate) fn text(text: &str) -> wire::ToolCallContent {
     wire::ToolCallContent::Content(wire::Content::new(wire::ContentBlock::Text(
