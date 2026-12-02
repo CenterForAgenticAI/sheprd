@@ -121,6 +121,37 @@ Use actual absolute paths and shell-escape apostrophes when needed. Restart the
 agent after installation. `HC_TERMINAL_ID` must be present for reports to bind
 to a core terminal; installing a reporter does not create session evidence.
 
+### Hook-based mid-turn steering (`steer-install` / `steer-pop`)
+
+Native bridges (Claude, Codex, Pi) steer a running turn directly. ACP agents
+such as Antigravity, Gemini CLI, and Copilot CLI have no standard ACP steering
+request, so clicking **Send now** cancels the running turn unless a steering
+hook is configured.
+
+Run `sheprd-acp steer-install antigravity|claude|copilot|gemini` explicitly on
+each host to install an owned hook that calls `sheprd-acp steer-pop --format …`
+at the agent's next tool or invocation boundary (pass `--uninstall` to remove
+it). Normal startup never installs or modifies hook files:
+
+- **Antigravity**: installs an owned plugin at
+  `~/.gemini/config/plugins/sheprd-steer/` (`plugin.json` + `hooks.json`) using
+  `PreInvocation` and `PostInvocation` (`injectSteps` with `userMessage`, plus
+  `force_continue` on `PostInvocation`).
+- **Gemini CLI**: adds an `AfterTool` hook in `~/.gemini/settings.json`
+  returning `hookSpecificOutput.additionalContext`.
+- **Copilot CLI**: installs an owned hook file at
+  `$COPILOT_HOME/hooks/sheprd-steer.json` (`postToolUse` returning
+  `additionalContext`).
+- **Claude (`--acp`)**: adds a `PostToolUse` hook in
+  `$CLAUDE_CONFIG_DIR/settings.json` returning
+  `hookSpecificOutput.additionalContext` (native Claude keeps its own steering).
+
+When `sheprd-acp` detects an installed hook (or receives any `steer-pop` probe
+on the chat's private `SHEPRD_CHAT_ENDPOINT` socket, including from a custom
+workspace hook or plugin), the chat enables steering automatically without
+cancelling the active turn. Outside a Sheprd chat (`SHEPRD_CHAT_ENDPOINT`
+unset), `steer-pop` returns `{}` immediately.
+
 ## Why a program in the pane
 
 Herdr owns terminals, not conversations. The agent's structured conversation

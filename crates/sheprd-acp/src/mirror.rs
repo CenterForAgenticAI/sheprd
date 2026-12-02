@@ -112,6 +112,9 @@ impl Mirror {
                 // old log records never become actionable permission requests.
                 self.ack(conn, id, Some(Rejection::NotReady));
             }
+            Input::SteerPop { reply } => {
+                let _ = reply.send(Vec::new());
+            }
             Input::Agent(..) | Input::AgentExited { .. } | Input::Shutdown => {}
         }
     }

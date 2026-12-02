@@ -117,25 +117,42 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     reader.set_timeout(Some(HELLO_TIMEOUT))?;
     let mut reader = BufReader::new(reader);
     let mut writer = BufWriter::new(writer);
+    let first = match read_frame::<_, serde_json::Value>(&mut reader) {
+        Ok(Some(frame)) => frame,
+        Ok(None) => return Ok(()),
+        Err(_) => {
+            let reason = ByeReason::Handshake;
+            return Ok(write_frame(&mut writer, &ServerMessage::Bye { reason })?);
+        }
+    };
+    if first.get("type").and_then(serde_json::Value::as_str) == Some(crate::steer_hook::POP_TYPE) {
+        let (reply, answer) = bounded::<Vec<String>>(1);
+        let messages = if inputs.send(Input::SteerPop { reply }).is_ok() {
+            answer.recv_timeout(HELLO_TIMEOUT).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let payload = crate::steer_hook::PopReply::new(messages);
+        return Ok(write_frame(&mut writer, &payload)?);
+    }
     let mut downgrade;
-    let since = match read_frame::<_, ClientMessage>(&mut reader) {
-        Ok(Some(ClientMessage::Hello {
+    let since = match serde_json::from_value::<ClientMessage>(first) {
+        Ok(ClientMessage::Hello {
             revision,
             since,
             version,
             ..
-        })) if version == VERSION => {
+        }) if version == VERSION => {
             downgrade = Downgrade::new(revision);
             // An older client starts from a snapshot, which tells its
             // downgrade what the client holds.
             since.filter(|_| downgrade.current())
         }
-        Ok(Some(ClientMessage::Hello { .. })) => {
+        Ok(ClientMessage::Hello { .. }) => {
             let reason = ByeReason::Version { supported: VERSION };
             return Ok(write_frame(&mut writer, &ServerMessage::Bye { reason })?);
         }
-        Ok(None) => return Ok(()),
-        Ok(Some(_)) | Err(_) => {
+        Ok(_) | Err(_) => {
             let reason = ByeReason::Handshake;
             return Ok(write_frame(&mut writer, &ServerMessage::Bye { reason })?);
         }

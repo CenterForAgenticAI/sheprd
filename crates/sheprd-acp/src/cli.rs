@@ -51,6 +51,16 @@ pub enum Error {
     InvalidMcpServer(String),
     #[error("`--mcp-server` names `{0}` twice")]
     DuplicateMcpServer(String),
+    #[error(
+        "unknown steer-pop format `{0}`; expected {names}",
+        names = crate::steer_hook::Format::NAMES
+    )]
+    InvalidSteerFormat(String),
+    #[error(
+        "unknown steer-install agent `{0}`; expected {names}",
+        names = crate::steer_hook::Target::NAMES
+    )]
+    InvalidSteerTarget(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -83,6 +93,10 @@ pub(crate) enum Parsed {
     Traces(crate::traces::Command),
     /// Serve a thread's transcript file to its agent over MCP on stdio.
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
+    /// Pop any pending hook-steered prompts from the active chat endpoint.
+    SteerPop(crate::steer_hook::PopOptions),
+    /// Install or remove this host's hook-based steering integration.
+    SteerInstall(crate::steer_hook::InstallOptions),
     Help,
     Version,
 }
@@ -234,6 +248,12 @@ Usage:
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
+  sheprd-acp steer-pop [--format antigravity|claude|copilot|gemini|plain] [--endpoint ID]
+                        Pop pending steered prompts from SHEPRD_CHAT_ENDPOINT
+                        and print them in the agent hook's format.
+  sheprd-acp steer-install [--uninstall] antigravity|claude|copilot|gemini
+                        Explicitly install (or remove) this host's hook for
+                        mid-turn steering without cancelling the running turn.
   sheprd-acp mirror codex|claude FILE [--pane ID] [--endpoint ID]
                         Watch an existing JSONL transcript, read-only; starts
                         no agent and changes no Herdr pane metadata. Prints
@@ -376,6 +396,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         Some(crate::thread_mcp::COMMAND) => {
             args.next();
             return crate::thread_mcp::parse(args).map(Parsed::ThreadMcp);
+        }
+        Some(crate::steer_hook::POP_COMMAND) => {
+            args.next();
+            return crate::steer_hook::parse_pop(args);
+        }
+        Some(crate::steer_hook::INSTALL_COMMAND) => {
+            args.next();
+            return crate::steer_hook::parse_install(args);
         }
         Some("observe") => {
             args.next();

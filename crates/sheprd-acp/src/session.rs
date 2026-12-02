@@ -84,6 +84,10 @@ pub(crate) enum Input {
     },
     Detach(ConnId),
     Shutdown,
+    /// A hook process asking for any pending hook-steered prompt text.
+    SteerPop {
+        reply: Sender<Vec<String>>,
+    },
     /// A command this version does not know, from a newer client: refused
     /// with an acknowledgement rather than by dropping the connection.
     Unsupported {
@@ -250,6 +254,8 @@ pub(crate) struct Session<R: FnMut(Update)> {
     handled: VecDeque<(CommandId, Option<Rejection>)>,
     /// The agent process heard now.
     harness: HarnessId,
+    /// Hook-based mid-turn steering state for ACP agents without native steering.
+    hook_steer: steer::HookSteer,
     /// The thread kept on disk, while it can be.
     keep: Option<keep::Keep>,
     /// Why the thread stopped being kept, until the chat says so.
@@ -387,6 +393,7 @@ impl<R: FnMut(Update)> Session<R> {
             guests: guests::Guests::default(),
             handled: VecDeque::new(),
             harness: HarnessId::default(),
+            hook_steer: steer::HookSteer::default(),
             keep,
             keep_failure: None,
             launch: None,
@@ -460,6 +467,7 @@ impl<R: FnMut(Update)> Session<R> {
             Input::Attach(attach) => self.attach(attach),
             Input::Command { command, conn, id } => self.command(conn, id, command),
             Input::Detach(conn) => self.detach(conn),
+            Input::SteerPop { reply } => self.steer_pop(reply),
             Input::Unsupported { conn, id } => {
                 self.ack(conn, id, Some(Rejection::Unsupported));
             }
@@ -703,6 +711,7 @@ impl<R: FnMut(Update)> Session<R> {
         // it was prepared with.
         self.steering
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
+        self.hook_steer.retain_queued(&queued);
         self.emit(Change::Queue { queued });
     }
 
@@ -831,6 +840,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     fn clear_queue(&mut self) {
         self.steering.clear();
+        self.hook_steer.clear_pending();
         if !self.transcript.queued.is_empty() {
             self.queue_changed(Vec::new());
         }
