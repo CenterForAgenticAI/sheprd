@@ -101,6 +101,8 @@ pub(crate) enum Preference {
     Remote(remote::Edit),
     /// `[usage] inline`: whether the sidebar draws the daemon's configured rows.
     UsageInline(bool),
+    /// `[updates] auto_update`: whether the updater installs and restarts into new releases on its own.
+    AutoUpdate(bool),
     /// `[updates] channel`: whether the updater also offers beta releases.
     UpdateChannel(UpdateChannel),
     /// One `[features]` flag.
@@ -448,6 +450,9 @@ impl Config {
                     (Some("sound"), "volume", Some(i64::from(value).into()))
                 }
                 Preference::UsageInline(value) => (Some("usage"), "inline", Some(value.into())),
+                Preference::AutoUpdate(value) => {
+                    (Some("updates"), "auto_update", Some(value.into()))
+                }
                 Preference::UpdateChannel(channel) => {
                     (Some("updates"), "channel", Some(channel.as_str().into()))
                 }

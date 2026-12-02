@@ -473,6 +473,12 @@ pub(super) const CATALOG: &[Entry] = &[
     .only(Availability::Windows),
     entry(
         Section::General,
+        "general-auto-update",
+        "settings-general-auto-update",
+        "settings-general-auto-update-description",
+    ),
+    entry(
+        Section::General,
         "general-update-beta",
         "settings-general-update-beta",
         "settings-general-update-beta-description",

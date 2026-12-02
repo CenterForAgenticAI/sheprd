@@ -642,6 +642,8 @@ impl SheprdWindow {
 
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.updater.set_channel(self.config.updates.channel);
+        self.updater
+            .set_auto_update(self.config.updates.auto_update);
         if self.updater.poll() {
             match self.updater.commit_restart() {
                 Ok(true) => {
