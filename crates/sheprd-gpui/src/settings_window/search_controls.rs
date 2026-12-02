@@ -63,6 +63,7 @@ impl SettingsWindow {
             "sidebar-host-gap" => c.sidebar_style.overrides.host_gap.is_some(),
             "sidebar-host-colours" => !c.sidebar_style.hosts.is_empty(),
             "indicators-edge-rail" => c.edge_rail != d.edge_rail,
+            "indicators-edge-light-enabled" => c.edge_light.enabled != d.edge_light.enabled,
             "indicators-edge-light-color" => c.edge_light.color != d.edge_light.color,
             "indicators-edge-light-width" => c.edge_light.width != d.edge_light.width,
             "indicators-edge-light-trail" => c.edge_light.trail != d.edge_light.trail,
@@ -252,6 +253,10 @@ impl SettingsWindow {
                         Preference::ShowSidebarGpuLoad(!c.show_sidebar_gpu_load),
                     ),
                     "indicators-edge-rail" => (c.edge_rail, Preference::EdgeRail(!c.edge_rail)),
+                    "indicators-edge-light-enabled" => (
+                        c.edge_light.enabled,
+                        Preference::EdgeLightEnabled(!c.edge_light.enabled),
+                    ),
                     "status-system-load" => (
                         c.show_system_load,
                         Preference::ShowSystemLoad(!c.show_system_load),

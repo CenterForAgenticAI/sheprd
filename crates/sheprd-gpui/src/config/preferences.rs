@@ -77,6 +77,8 @@ pub(crate) enum Preference {
     TabLayout(TabLayoutMode),
     /// `[undo_close_tab] enabled`: closed tabs wait before Herdr closes them.
     UndoCloseTab(bool),
+    /// `[edge_light] enabled`: whether the perimeter light draws at all.
+    EdgeLightEnabled(bool),
     EdgeLightColor(Option<u32>),
     EdgeLightWidth(u8),
     EdgeLightTrail(u8),
@@ -296,6 +298,9 @@ impl Config {
                 Preference::SmoothScroll(value) => (None, "smooth_scroll", Some(value.into())),
                 Preference::StatusIcons(value) => {
                     (None, "status_icons", Some(value.as_str().into()))
+                }
+                Preference::EdgeLightEnabled(value) => {
+                    (Some("edge_light"), "enabled", Some(value.into()))
                 }
                 Preference::EdgeLightColor(color) => (
                     Some("edge_light"),
