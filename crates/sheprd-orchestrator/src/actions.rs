@@ -117,13 +117,17 @@ pub enum Action {
         source: SourceKey,
         id: String,
     },
+    /// Start the Dolt server a Beads source reads from.
+    StartDolt {
+        source: SourceKey,
+    },
 }
 
 impl Action {
     /// Whether it changes a source's items, which the next sync then shows.
     pub(crate) fn changes_items(&self) -> bool {
         match self {
-            Self::DeleteBead { .. } => true,
+            Self::DeleteBead { .. } | Self::StartDolt { .. } => true,
             Self::Dispatch(request) => request.bead().is_some(),
             Self::Adopt { .. }
             | Self::Stop { .. }
@@ -131,6 +135,14 @@ impl Action {
             | Self::Remove { .. }
             | Self::Recover { .. }
             | Self::Restart { .. } => false,
+        }
+    }
+
+    /// The source it fixes, which syncs again at once when it succeeds.
+    pub(crate) fn repairs(&self) -> Option<&SourceKey> {
+        match self {
+            Self::StartDolt { source } => Some(source),
+            _ => None,
         }
     }
 
@@ -145,6 +157,7 @@ impl Action {
             Self::Send { .. } => Done::Sent,
             Self::Remove { .. } => Done::Removed,
             Self::DeleteBead { .. } => Done::BeadDeleted,
+            Self::StartDolt { .. } => Done::DoltStarted,
         }
     }
 }
@@ -155,6 +168,7 @@ pub enum Done {
     // keep-sorted start
     Adopted,
     BeadDeleted,
+    DoltStarted,
     Recovered,
     Removed,
     Sent,
@@ -234,6 +248,7 @@ pub fn perform(site: &Site, action: &Action, cancelled: &AtomicBool) -> Result<D
             store.delete_run(&found.id)?;
         }
         Action::DeleteBead { source, id } => beads::delete(&site.host, source, id, cancelled)?,
+        Action::StartDolt { source } => beads::start_dolt(&site.host, source, cancelled)?,
     }
     Ok(action.done())
 }
