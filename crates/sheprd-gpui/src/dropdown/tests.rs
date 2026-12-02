@@ -297,10 +297,14 @@ fn rows_fit_the_list_and_details_line_up_at_its_edge(cx: &mut TestAppContext) {
     );
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
+            // Invisible marks, such as Fluent's isolation marks around a
+            // translated label's branch, make the first row count the most
+            // characters, while the last is the wider one in any font.
+            let marked = format!("HEAD ({})", "\u{2068}\u{2069}".repeat(8));
             let choices = [
-                ("HEAD (feat/a-rather-long-worktree-branch-name)", "5089d38"),
-                ("feat/a-rather-long-worktree-branch-name", "5089d38"),
+                (marked.as_str(), "7b080f2"),
                 ("main", "7b42d25"),
+                ("MMMMMMMMMMMMMM", "7b42d25"),
             ]
             .into_iter()
             .map(|(label, detail)| Choice {
@@ -326,6 +330,25 @@ fn rows_fit_the_list_and_details_line_up_at_its_edge(cx: &mut TestAppContext) {
                 .unwrap()
         })
         .collect();
+    let labels: Vec<_> = (0..3)
+        .map(|index| {
+            cx.debug_bounds(format!("rows-option-{index}-label").leak())
+                .unwrap()
+        })
+        .collect();
+    // As wide as its widest row and no wider, whatever room it is given:
+    // the row's label, gap, and detail, the row's padding, and the list's
+    // padding and border.
+    let widest = labels
+        .iter()
+        .zip(&details)
+        .map(|(label, detail)| label.size.width + px(16.) + detail.size.width)
+        .fold(px(0.), |widest, width| widest.max(width));
+    let frame = px(8. * 2. + 4. * 2. + 2.);
+    assert!(
+        (list.size.width - (widest + frame)).abs() <= px(2.),
+        "{list:?} for rows needing {widest:?}"
+    );
     for (row, detail) in rows.iter().zip(&details) {
         assert!(row.right() <= list.right(), "{row:?} inside {list:?}");
         assert_eq!(row.size.width, rows[0].size.width, "rows span the list");

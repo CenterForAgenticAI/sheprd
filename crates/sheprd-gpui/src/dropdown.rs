@@ -19,6 +19,25 @@ thread_local! {
 
 /// The tallest the list grows before it scrolls.
 const LIST_MAX_HEIGHT: f32 = 260.;
+/// The longest rows measured for the list's width.
+const SIZERS: usize = 8;
+
+/// The characters of `text` that take room: Unicode's invisible formatting
+/// marks, such as the isolation marks Fluent puts around a translated
+/// message's arguments, take none.
+fn visible(text: &str) -> usize {
+    text.chars()
+        .filter(|ch| {
+            !matches!(
+                ch,
+                '\u{200b}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{2069}'
+                    | '\u{feff}'
+            )
+        })
+        .count()
+}
 
 /// One row of the list: its label, and a detail shown at the trailing edge.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,19 +131,22 @@ impl Dropdown {
         Key::Moved
     }
 
-    /// The row whose text is longest, which sizes the list's width.
-    fn widest(&self) -> Option<usize> {
-        self.choices
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, choice)| {
-                choice.label.chars().count()
+    /// The rows with the most visible characters, which size the list's
+    /// width. Several are measured, since in a proportional face the most
+    /// characters need not be the widest.
+    fn widest(&self) -> Vec<&Choice> {
+        let mut choices: Vec<&Choice> = self.choices.iter().collect();
+        choices.sort_by_key(|choice| {
+            std::cmp::Reverse(
+                visible(&choice.label)
                     + choice
                         .detail
                         .as_ref()
-                        .map_or(0, |detail| detail.chars().count() + 2)
-            })
-            .map(|(index, _)| index)
+                        .map_or(0, |detail| visible(detail) + 2),
+            )
+        });
+        choices.truncate(SIZERS);
+        choices
     }
 }
 
@@ -224,17 +246,18 @@ pub(crate) fn popover_list(
         detail_font: open.detail_font.clone(),
     };
     // The list draws only the rows in view, so it cannot measure the rest:
-    // an invisible copy of the widest row gives it the width they all need.
-    let sizer = open
+    // invisible copies of the widest rows give it the width they all need.
+    let sizers: Vec<Div> = open
         .widest()
-        .and_then(|index| choices.get(index))
+        .into_iter()
         .map(|choice| {
             style
                 .row(choice, false, None)
                 .h(px(0.))
                 .py(px(0.))
                 .overflow_hidden()
-        });
+        })
+        .collect();
     let rows = choices.clone();
     div()
         .id(SharedString::from(format!("{id}-list")))
@@ -255,37 +278,41 @@ pub(crate) fn popover_list(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(|_, _, cx| cx.stop_propagation())
         .on_mouse_down_out(move |_, window, cx| on_dismiss(window, cx))
-        .children(sizer)
+        .children(sizers)
+        // No width of its own: a virtual list reports the room it is given,
+        // which would make the list as wide as that room, not its rows.
         .child(
-            uniform_list(
-                SharedString::from(format!("{id}-options")),
-                choices.len(),
-                move |range: std::ops::Range<usize>, _, _| {
-                    range
-                        .filter_map(|index| {
-                            let choice = rows.get(index)?;
-                            let on_pick = on_pick.clone();
-                            Some(
-                                style
-                                    .row(
-                                        choice,
-                                        index == selected,
-                                        Some(format!("{id}-option-{index}-detail")),
-                                    )
-                                    .id((id, index))
-                                    .debug_selector(move || format!("{id}-option-{index}"))
-                                    .cursor_pointer()
-                                    .on_click(move |_, window, cx| on_pick(index, window, cx))
-                                    .into_any_element(),
-                            )
-                        })
-                        .collect()
-                },
-            )
-            .with_sizing_behavior(ListSizingBehavior::Infer)
-            .w_full()
-            .max_h(px(LIST_MAX_HEIGHT))
-            .track_scroll(&open.scroll),
+            div().w(px(0.)).min_w_full().child(
+                uniform_list(
+                    SharedString::from(format!("{id}-options")),
+                    choices.len(),
+                    move |range: std::ops::Range<usize>, _, _| {
+                        range
+                            .filter_map(|index| {
+                                let choice = rows.get(index)?;
+                                let on_pick = on_pick.clone();
+                                Some(
+                                    style
+                                        .row(
+                                            choice,
+                                            index == selected,
+                                            Some(format!("{id}-option-{index}")),
+                                        )
+                                        .id((id, index))
+                                        .debug_selector(move || format!("{id}-option-{index}"))
+                                        .cursor_pointer()
+                                        .on_click(move |_, window, cx| on_pick(index, window, cx))
+                                        .into_any_element(),
+                                )
+                            })
+                            .collect()
+                    },
+                )
+                .with_sizing_behavior(ListSizingBehavior::Infer)
+                .w_full()
+                .max_h(px(LIST_MAX_HEIGHT))
+                .track_scroll(&open.scroll),
+            ),
         )
 }
 
@@ -301,7 +328,10 @@ struct RowStyle {
 impl RowStyle {
     /// A row spanning the list: its label at the leading edge and its
     /// detail at the trailing one, as on the button.
-    fn row(&self, choice: &Choice, selected: bool, detail_selector: Option<String>) -> Div {
+    /// `selector` names the row's label and detail for tests.
+    fn row(&self, choice: &Choice, selected: bool, selector: Option<String>) -> Div {
+        let label_selector = selector.as_ref().map(|row| format!("{row}-label"));
+        let detail_selector = selector.map(|row| format!("{row}-detail"));
         div()
             .w_full()
             .flex()
@@ -313,7 +343,14 @@ impl RowStyle {
             .whitespace_nowrap()
             .text_color(rgb(self.foreground))
             .when(selected, |item| item.bg(rgb(self.active)))
-            .child(div().flex_1().child(choice.label.clone()))
+            .child(
+                div()
+                    .when_some(label_selector, |text, selector| {
+                        text.debug_selector(move || selector)
+                    })
+                    .flex_1()
+                    .child(choice.label.clone()),
+            )
             .children(choice.detail.clone().map(|detail| {
                 div()
                     .when_some(detail_selector, |text, selector| {
