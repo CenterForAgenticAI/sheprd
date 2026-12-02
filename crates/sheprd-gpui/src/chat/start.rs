@@ -72,7 +72,7 @@ pub enum Error {
     Request(#[source] std::sync::Arc<crate::Error>),
     #[error("Herdr's answer did not name the chat's tab")]
     Response,
-    #[error("another tab is still opening")]
+    #[error("another tab operation is in progress; this chat has not started")]
     SlotBusy,
     #[error("Herdr did not open the chat's tab in time")]
     Timeout,
@@ -499,10 +499,13 @@ impl SheprdWindow {
     }
 
     fn flash_chat_error(&mut self, error: &Error, cx: &mut Context<Self>) {
-        self.show_flash(
-            Flash::warning(fl!("chat-start-failed", error = error.localize())),
-            cx,
-        );
+        let text = fl!("chat-start-failed", error = error.localize());
+        let flash = if matches!(error, Error::SlotBusy) {
+            Flash::hint(text)
+        } else {
+            Flash::warning(text)
+        };
+        self.show_flash(flash, cx);
     }
 
     /// Runs every tick: once the tab exists, types the line that starts the

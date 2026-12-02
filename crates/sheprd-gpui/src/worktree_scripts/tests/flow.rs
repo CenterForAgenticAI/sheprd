@@ -1,6 +1,34 @@
 use super::*;
 
 #[gpui::test]
+fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    write_scripts(dir.path(), "[scripts]\n");
+    let peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            connect(view, &peer, cx);
+            let launch = Launch {
+                requested: false,
+                ..launch(view, ScriptKind::Setup, Some(dir.path()))
+            };
+            view.start_worktree_script(launch, cx).unwrap();
+            assert_eq!(
+                view.script_slot_status().as_deref(),
+                Some("Checking worktree setup...")
+            );
+        })
+    });
+
+    cx.run_until_parked();
+    assert!(
+        view.read_with(cx, |view, _| view.script_slot_status())
+            .is_none()
+    );
+}
+
+#[gpui::test]
 fn a_run_script_is_located_reviewed_trusted_and_typed_into_a_new_tab(
     cx: &mut gpui::TestAppContext,
 ) {
