@@ -79,6 +79,16 @@ impl Resting {
     }
 }
 
+/// Outcome of offering a detached pane to [`Resting`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Aside {
+    /// Whether the offered pane was kept for reuse.
+    rested: bool,
+    /// Whether a pane was discarded (either refused or evicted as the oldest
+    /// resting pane), and whether that discarded pane was remote.
+    discarded_remote: Option<bool>,
+}
+
 impl super::Chats {
     /// Releases textures/pages of panes outside `targets`, resting those still
     /// in `known` and dropping the rest. Returns whether the pane count fell.
@@ -104,8 +114,16 @@ impl super::Chats {
             self.closed_pages
                 .extend(pane.pages.drain(..).map(|page| page.id));
             if known.contains(&pane.target) {
-                rested += 1;
-                self.set_aside(pane, now);
+                let aside = self.set_aside(pane, now);
+                if aside.rested {
+                    rested += 1;
+                }
+                if let Some(remote) = aside.discarded_remote {
+                    dropped += 1;
+                    if remote {
+                        remote_dropped += 1;
+                    }
+                }
             } else {
                 dropped += 1;
                 if !pane.target.is_local() {
@@ -128,10 +146,10 @@ impl super::Chats {
     /// Sets aside `pane`, which the bound let go though its program still
     /// runs. One that cannot rest, or the oldest one it pushes out, gives
     /// its unsent files to [`super::Chats::parked`] instead.
-    pub(super) fn set_aside(&mut self, pane: ChatPane, now: Instant) {
+    fn set_aside(&mut self, pane: ChatPane, now: Instant) -> Aside {
         let pane_id = pane.target.pane_id.clone();
         let transport = pane.target.route.transport_label();
-        let gone = match self.resting.put(pane, now) {
+        let (rested, gone) = match self.resting.put(pane, now) {
             Put::Kept(out) => {
                 tracing::info!(
                     pane = %pane_id,
@@ -139,18 +157,23 @@ impl super::Chats {
                     resting = self.resting.len(),
                     "Chat set aside to make room"
                 );
-                out
+                (true, out)
             }
             Put::Refused(pane) => {
                 tracing::debug!(pane = %pane_id, transport, "Chat let go to make room");
-                Some(pane)
+                (false, Some(pane))
             }
         };
+        let discarded_remote = gone.as_ref().map(|pane| !pane.target.is_local());
         if let Some(mut gone) = gone
             && !gone.attachments.is_empty()
         {
             self.parked
                 .insert(gone.target.clone(), std::mem::take(&mut gone.attachments));
+        }
+        Aside {
+            rested,
+            discarded_remote,
         }
     }
 

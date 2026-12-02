@@ -12,11 +12,28 @@ use std::time::Instant;
 /// Slow-frame threshold above which even incremental `sync_view` calls log.
 const SLOW_SYNC_MS: u64 = 20;
 
+/// Whether `target` (or, before tracking, `route`) uses the host's chat
+/// multiplexer; observed existing agents dial directly over SSH instead.
+fn uses_multiplexer(target: Option<&Target>, route: Option<&Route>) -> bool {
+    let route_multiplexed = target
+        .map(|target| &target.route)
+        .or(route)
+        .is_some_and(Route::multiplexed);
+    target_uses_multiplexer(target, route_multiplexed)
+}
+
+fn target_uses_multiplexer(target: Option<&Target>, route_multiplexed: bool) -> bool {
+    match target {
+        Some(target) => target.rides_multiplexer(route_multiplexed),
+        None => route_multiplexed,
+    }
+}
+
 pub(super) fn connecting(pane: &ChatPane, resumes: bool, order: usize, total: usize) {
     tracing::debug!(
         pane = %pane.target.pane_id,
         transport = pane.target.route.transport_label(),
-        multiplexed = pane.target.route.multiplexed(),
+        multiplexed = uses_multiplexer(Some(&pane.target), None),
         existing = pane.target.existing.is_some(),
         attempt = pane.generation,
         resumes,
@@ -43,7 +60,7 @@ pub(super) fn live(pane: &ChatPane, connect_ms: u64, snapshot: bool, shown: bool
     tracing::info!(
         pane = %pane.target.pane_id,
         transport = pane.target.route.transport_label(),
-        multiplexed = pane.target.route.multiplexed(),
+        multiplexed = uses_multiplexer(Some(&pane.target), None),
         attempt = pane.generation,
         connect_ms,
         snapshot,
@@ -128,8 +145,11 @@ impl Chats {
         };
         let core = pane.starts_with("core");
         // A core tab's chat has the route of its own host.
-        let route = (self.pane(pane).map(|chat| &chat.target))
-            .or_else(|| known.iter().find(|target| target.pane_id == pane))
+        let target = self
+            .pane(pane)
+            .map(|chat| &chat.target)
+            .or_else(|| known.iter().find(|target| target.pane_id == pane));
+        let route = target
             .map(|target| &target.route)
             .or(route.filter(|_| !core));
         let reason = if !enabled {
@@ -171,10 +191,8 @@ impl Chats {
             host_index,
             reason,
             transport,
-            multiplexed = route.is_some_and(Route::multiplexed),
-            existing = self
-                .pane(pane)
-                .is_some_and(|chat| chat.target.existing.is_some()),
+            multiplexed = uses_multiplexer(target, route),
+            existing = target.is_some_and(|target| target.existing.is_some()),
             waited_ms = crate::chat::millis_since(since),
             targets = self.panes.len(),
             resting = self.resting.len(),
@@ -222,6 +240,31 @@ fn untracked_reason(
 mod tests {
     use super::*;
     use crate::chat::discovery;
+
+    #[test]
+    fn observed_existing_agents_are_not_reported_as_multiplexed() {
+        let mut target = Target {
+            endpoint: "0123456789abcdef0123456789abcdef".parse().unwrap(),
+            existing: None,
+            pane_id: "p1".into(),
+            route: Route::Ssh("user@studio".into()),
+            surface: crate::chat::Surface::Herdr,
+        };
+        assert!(target_uses_multiplexer(Some(&target), true));
+        assert!(!target_uses_multiplexer(Some(&target), false));
+
+        target.existing = Some(crate::chat::existing::Binding {
+            pane_id: "p1".into(),
+            agent: sheprd_chat_protocol::Agent::Claude,
+            session_id: "01234567-89ab-cdef-0123-456789abcdef".into(),
+            herdr_session: None,
+            pid: 42,
+            shell_pid: 41,
+            started_ticks: 100,
+        });
+        assert!(!target_uses_multiplexer(Some(&target), true));
+        assert!(target_uses_multiplexer(None, true));
+    }
 
     #[test]
     fn paired_ssh_routes_have_a_distinct_transport_label() {

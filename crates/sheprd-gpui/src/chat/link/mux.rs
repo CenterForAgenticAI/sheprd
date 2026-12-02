@@ -206,116 +206,161 @@ impl Registry {
             .clone();
         let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
         let lock_wait_ms = super::super::millis_since(lock_started);
-        let mut started_mux = false;
-        // A multiplexer that ended since it was last used is started again,
-        // once.
-        for _ in 0..2 {
-            match &*slot {
-                Slot::Direct {
-                    until,
-                    generation: started,
-                } if Instant::now() < *until
-                    && started.is_none_or(|started| started == generation) =>
-                {
+        match &*slot {
+            Slot::Direct {
+                until,
+                generation: started,
+            } if Instant::now() < *until && started.is_none_or(|started| started == generation) => {
+                return (
+                    OpenReport {
+                        opened: Opened::Direct,
+                        lock_wait_ms,
+                        started_mux: false,
+                        mux_streams: 0,
+                        reason: if started.is_none() {
+                            "refused_backoff"
+                        } else {
+                            "direct_backoff"
+                        },
+                    },
+                    false,
+                    started.is_none(),
+                );
+            }
+            Slot::Wait {
+                until,
+                generation: started,
+            } if Instant::now() < *until && *started == generation => {
+                return (
+                    OpenReport {
+                        opened: Opened::WaitForShared,
+                        lock_wait_ms,
+                        started_mux: false,
+                        mux_streams: 0,
+                        reason: "wait_for_shared",
+                    },
+                    false,
+                    false,
+                );
+            }
+            Slot::Up {
+                mux,
+                generation: started,
+            } if *started == generation => match mux.open(endpoint) {
+                Ok(stream) => {
+                    return (
+                        OpenReport {
+                            opened: Opened::Stream(stream),
+                            lock_wait_ms,
+                            started_mux: false,
+                            mux_streams: mux.streams(),
+                            reason: "opened",
+                        },
+                        true,
+                        false,
+                    );
+                }
+                // Ended since it was last used: start a replacement once below.
+                Err(mux::Error::Ended) => {}
+                // Full: this chat dials on its own.
+                Err(_) => {
                     return (
                         OpenReport {
                             opened: Opened::Direct,
                             lock_wait_ms,
-                            started_mux,
-                            mux_streams: 0,
-                            reason: if started.is_none() {
-                                "refused_backoff"
-                            } else {
-                                "direct_backoff"
-                            },
+                            started_mux: false,
+                            mux_streams: mux.streams(),
+                            reason: "mux_full",
                         },
+                        true,
                         false,
-                        started.is_none(),
                     );
                 }
-                Slot::Wait {
-                    until,
-                    generation: started,
-                } if Instant::now() < *until && *started == generation => {
-                    return (
+            },
+            Slot::Up { .. } | Slot::Direct { .. } | Slot::Wait { .. } | Slot::None => {}
+        }
+        match start() {
+            Ok(mux) => {
+                let opened = mux.open(endpoint);
+                let mux_streams = mux.streams();
+                *slot = Slot::Up { mux, generation };
+                match opened {
+                    Ok(stream) => (
                         OpenReport {
-                            opened: Opened::WaitForShared,
+                            opened: Opened::Stream(stream),
                             lock_wait_ms,
-                            started_mux,
+                            started_mux: true,
+                            mux_streams,
+                            reason: "opened",
+                        },
+                        true,
+                        false,
+                    ),
+                    Err(mux::Error::Ended) => (
+                        OpenReport {
+                            opened: Opened::Direct,
+                            lock_wait_ms,
+                            started_mux: true,
                             mux_streams: 0,
-                            reason: "wait_for_shared",
+                            reason: "mux_ended",
                         },
                         false,
                         false,
-                    );
+                    ),
+                    Err(_) => (
+                        OpenReport {
+                            opened: Opened::Direct,
+                            lock_wait_ms,
+                            started_mux: true,
+                            mux_streams,
+                            reason: "mux_full",
+                        },
+                        true,
+                        false,
+                    ),
                 }
-                Slot::Up {
-                    mux,
-                    generation: started,
-                } if *started == generation => match mux.open(endpoint) {
-                    Ok(stream) => {
-                        return (
-                            OpenReport {
-                                opened: Opened::Stream(stream),
-                                lock_wait_ms,
-                                started_mux,
-                                mux_streams: mux.streams(),
-                                reason: "opened",
-                            },
-                            true,
-                            false,
-                        );
-                    }
-                    Err(mux::Error::Ended) => {}
-                    // Full: this chat dials on its own.
-                    Err(_) => {
-                        return (
-                            OpenReport {
-                                opened: Opened::Direct,
-                                lock_wait_ms,
-                                started_mux,
-                                mux_streams: mux.streams(),
-                                reason: "mux_full",
-                            },
-                            true,
-                            false,
-                        );
-                    }
-                },
-                Slot::Up { .. } | Slot::Direct { .. } | Slot::Wait { .. } | Slot::None => {}
             }
-            started_mux = true;
-            *slot = match start() {
-                Ok(mux) => Slot::Up { mux, generation },
-                Err(Failed::NoSharedLogin) => Slot::Wait {
+            Err(Failed::NoSharedLogin) => {
+                *slot = Slot::Wait {
                     until: Instant::now() + NO_SHARED_RETRY,
                     generation,
-                },
-                Err(failed) => {
-                    let (wait, started) = match failed {
-                        Failed::Refused => (FALLBACK, None),
-                        Failed::Unreachable => (RETRY, Some(generation)),
-                        Failed::NoSharedLogin => unreachable!(),
-                    };
-                    tracing::info!(host, ?failed, "Chats on this host dial one channel each");
-                    Slot::Direct {
-                        until: Instant::now() + wait,
-                        generation: started,
-                    }
-                }
-            };
+                };
+                (
+                    OpenReport {
+                        opened: Opened::WaitForShared,
+                        lock_wait_ms,
+                        started_mux: true,
+                        mux_streams: 0,
+                        reason: "no_shared_login",
+                    },
+                    false,
+                    false,
+                )
+            }
+            Err(failed) => {
+                let (wait, started, reason) = match failed {
+                    Failed::Refused => (FALLBACK, None, "start_refused"),
+                    Failed::Unreachable => (RETRY, Some(generation), "start_failed"),
+                    Failed::NoSharedLogin => unreachable!(),
+                };
+                tracing::info!(host, ?failed, "Chats on this host dial one channel each");
+                *slot = Slot::Direct {
+                    until: Instant::now() + wait,
+                    generation: started,
+                };
+                (
+                    OpenReport {
+                        opened: Opened::Direct,
+                        lock_wait_ms,
+                        started_mux: true,
+                        mux_streams: 0,
+                        reason,
+                    },
+                    false,
+                    started.is_none(),
+                )
+            }
         }
-        (
-            OpenReport {
-                opened: Opened::Direct,
-                lock_wait_ms,
-                started_mux,
-                mux_streams: 0,
-                reason: "start_failed",
-            },
-            false,
-            false,
-        )
     }
 }
 
