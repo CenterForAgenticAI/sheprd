@@ -656,14 +656,14 @@ sheprd fleet join studio
 | `mod logs NAME [--lines N]` | The last lines (default 50, at most 200) the mod wrote with `herdr.log`. Exits 4 when there are none |
 | `mod check DIR` | Load a mod folder, run its `init` and `view` once against an empty state, and report what it draws. Runs here; Sheprd need not run. Exits 1 with the error and its line when the mod is invalid |
 
-Mods are folders of sandboxed Luau in `<config>/herdr/gpui-mods/` that add
+Mods are folders of sandboxed Luau in `<config>/sheprd/gpui-mods/` that add
 status bar items, sidebar sections, and palette commands; saving a file
 reloads its mod. See [Mods](mods.md). `--json` gives `{"dir", "mods": [...]}`
 for `list`, each with `name`, `places`, `commands`, `drawn`, and `error`, and
 `{"name", "valid", "elements", "places", "hash", "log"}` for `check`.
 
 ```sh
-sheprd mod check ~/.config/herdr/gpui-mods/agents
+sheprd mod check ~/.config/sheprd/gpui-mods/agents
 sheprd mod logs agents --lines 20
 ```
 
@@ -723,8 +723,9 @@ its later steps are in [MCP plan](mcp-plan.md).
 
 `events` prints what happened in the app: windows opening, closing, and
 gaining focus; the app's tabs opening and closing; notes kept for a pane;
-worktree notes changing; host status changes; and cloud batches moving on
-(`cloud_batch`, with the batch and its phase: `confirming`, `running`,
+worktree notes changing; host status changes; file locks (`lock`, when
+acquired, released, expired, force-unlocked, or deadlocked); and cloud batches
+moving on (`cloud_batch`, with the batch and its phase: `confirming`, `running`,
 `done`, or `cancelled`). Each event has a sequence
 number; pass back the `INSTANCE:SEQ` cursor a call prints with `--after` to
 get only newer events. A cursor from an earlier run of the app gets every
@@ -735,6 +736,23 @@ sheprd events --follow --kind tab_closed
 sheprd wait tab-closed 12 --timeout 600
 sheprd wait window            # also waits for the app to start
 ```
+
+### File locks
+
+`lock` coordinates concurrent agents working in multiple tabs of the same checkout with path-scoped advisory leases, atomic multi-path claims, FIFO starvation barriers, and exact Wait-For Graph deadlock detection.
+
+Two paths on the same host conflict when one is equal to or a component-prefix ancestor of the other (so `src/foo` does not conflict with `src/foobar`, while claiming `.` or `--all` locks the entire checkout). Every command accepts `--json` and `--window`.
+
+| Command | What it does |
+| --- | --- |
+| `lock claim [PATH... \| --all] [--wait S] [--reason TEXT] [--hook]` | Atomically claim one or more files or folders (or the checkout root with `--all`) for 15 idle minutes; repeat to renew. `--wait` (1–600s) parks for instant wakeup and reports progress on stderr every 5s, including when a holder is blocked waiting on user input. Exact Wait-For Graph cycle detection rejects deadlocks immediately (exit 6, JSON `error.code = "deadlock"` with the cycle). `--hook` marks the lease turn-scoped (auto-released at turn end). |
+| `lock release [PATH... \| --all] [--hook-only]` | Release this pane's own locks (`--hook-only` keeps manual claims). Attempting to release another pane's lock exits 6. |
+| `lock [list] [--all]` | List active locks and parked waiters in the caller's checkout (or across all checkouts with `--all`). Exits 4 when there are none. |
+| `lock check PATH...` | Non-mutating conflict check; exits 0 when available or owned by this pane, 6 when held by another pane. |
+| `lock unlock --force PATH...` | Open a confirmation dialog in Sheprd to break another pane's lock on `PATH...` (breaks immediately if all matching locks belong to the caller). |
+| `lock hook pre-tool-use [--wait S]` | Managed `PreToolUse` hook handler: claims files for edit tools and the checkout root for mutating Git commands in `Bash`, fails open outside Sheprd or when `locks.auto_hooks` is off, blocks with exit 2 on deadlock/timeout, and blocks with a re-read reminder if a file changed while waiting. |
+| `lock hook release-turn` | Managed `Stop` / `SessionEnd` hook handler: releases turn-scoped (`--hook`) locks for this pane while keeping manual leases. |
+| `lock hooks install claude\|codex\|opencode` | Install opt-in file-lock hooks for an agent without replacing user hooks. Enable automatic locking with `sheprd config set locks.auto_hooks true`. |
 
 ### Persistent modals & agent interactions
 

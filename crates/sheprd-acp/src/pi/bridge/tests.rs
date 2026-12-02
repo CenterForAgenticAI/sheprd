@@ -151,6 +151,24 @@ fn a_refused_prompt_fails_at_once() {
 }
 
 #[test]
+fn a_prompt_refused_without_a_key_fails_as_needing_sign_in() {
+    let mut bridge = opened();
+    let outs = bridge.on_session(request(
+        2,
+        "session/prompt",
+        json!({"sessionId": SESSION, "prompt": [{"type": "text", "text": "x"}]}),
+    ));
+    let command = harness(&outs[0]);
+    // What pi 1.5 answers with no key or login for the model.
+    let error = "No API key found for the selected model.\n\nUse /login to log into a provider via OAuth or API key. See:\n  /pi/docs/providers.md";
+    let refusal = json!({"type": "response", "id": command["id"], "command": "prompt", "success": false, "error": error});
+    let outs = bridge.on_harness(&refusal);
+    let error = response(&outs[0], 2).as_ref().unwrap_err();
+    assert_eq!(error.code, wire::Error::auth_required().code);
+    assert_eq!(error.message, "No API key found for the selected model.");
+}
+
+#[test]
 fn a_turn_streams_and_ends_from_how_pi_stopped() {
     let mut bridge = opened();
     prompt(&mut bridge, 2);

@@ -6,7 +6,11 @@ use sheprd_client::herdr::AgentKind;
 fn traces_commands_and_their_options() {
     assert_eq!(
         parse(args(&["traces", "exchange"])),
-        Ok(Parsed::Traces(Command::Exchange))
+        Ok(Parsed::Traces(Command::Exchange { stream: false }))
+    );
+    assert_eq!(
+        parse(args(&["traces", "exchange", "--stream"])),
+        Ok(Parsed::Traces(Command::Exchange { stream: true }))
     );
     assert_eq!(
         parse(args(&["traces", "peers", "--json"])),

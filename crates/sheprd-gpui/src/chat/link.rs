@@ -289,9 +289,29 @@ fn run(
         .unwrap_or_else(Error::Connect);
     }
     if let Dial::Ssh(host, script) = dial {
+        // On a relay host, enforce the direct-chat budget across the entire
+        // process so multiple windows cannot fill all stream slots and starve
+        // `sheprd-acp multiplex` (or keep retrying against an exhausted master).
+        let _relay_slot = if sheprd_client::relay_host::is_relay_target(&host) {
+            let limit = super::MAX_RELAY_DIRECT_CHATS - usize::from(!mux::refused(&host));
+            match relay_direct_budget().try_acquire(&host, limit) {
+                Some(slot) => Some(slot),
+                None => return Error::NoSharedLogin,
+            }
+        } else {
+            None
+        };
         let asked = Instant::now();
-        let shared =
-            sheprd_client::shared_script_command(&host, &script, sheprd_client::SshLane::Stream);
+        let shared = sheprd_client::shared_script_command_until(
+            &host,
+            &script,
+            sheprd_client::SshLane::Stream,
+            Instant::now() + Duration::from_secs(20),
+            || socket.closed.load(Ordering::Acquire),
+        );
+        if socket.closed.load(Ordering::Acquire) {
+            return Error::Closed;
+        }
         tracing::debug!(
             shared = matches!(shared, Ok((_, Some(_)))),
             wait_ms = super::millis_since(asked),
@@ -316,15 +336,20 @@ fn run(
     }
     if let Dial::Mux(host, endpoint) = dial {
         let asked = Instant::now();
-        let stream = mux::open(&host, &endpoint);
+        let opened = mux::open(&host, &endpoint);
         tracing::debug!(
-            multiplexed = stream.is_some(),
+            multiplexed = matches!(opened, mux::Opened::Stream(_)),
+            wait_for_shared = matches!(opened, mux::Opened::WaitForShared),
             open_ms = super::millis_since(asked),
             "Chat asked for a stream on the host's multiplexer"
         );
-        let Some(stream) = stream else {
-            let script = super::remote_program_script(&format!("connect {endpoint}"));
-            return run(Dial::Ssh(host, script), since, queued, events, socket);
+        let stream = match opened {
+            mux::Opened::Stream(stream) => stream,
+            mux::Opened::WaitForShared => return Error::NoSharedLogin,
+            mux::Opened::Direct => {
+                let script = super::remote_program_script(&format!("connect {endpoint}"));
+                return run(Dial::Ssh(host, script), since, queued, events, socket);
+            }
         };
         let parts: Parts = (
             Box::new(stream.clone()),
@@ -412,6 +437,60 @@ fn waits_for_shared(host: &str, rides_own_master: bool) -> bool {
     sheprd_client::relay_host::is_relay_target(host) && !rides_own_master
 }
 
+/// Process-wide counter of active direct (non-multiplexed) chats per relay
+/// host, shared across every window so multi-window observed chats leave room
+/// for `sheprd-acp multiplex` and `Quick`/`Bulk` commands on the single shared
+/// SSH master.
+#[derive(Default)]
+struct RelayDirectBudget {
+    active: Mutex<std::collections::HashMap<String, usize>>,
+}
+
+struct RelayDirectSlot {
+    budget: &'static RelayDirectBudget,
+    host: String,
+}
+
+impl RelayDirectBudget {
+    fn try_acquire(&'static self, host: &str, limit: usize) -> Option<RelayDirectSlot> {
+        let mut active = self
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = active.entry(host.to_owned()).or_default();
+        if *count >= limit {
+            return None;
+        }
+        *count += 1;
+        Some(RelayDirectSlot {
+            budget: self,
+            host: host.to_owned(),
+        })
+    }
+}
+
+impl Drop for RelayDirectSlot {
+    fn drop(&mut self) {
+        let mut active = self
+            .budget
+            .active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = active.get_mut(&self.host) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                active.remove(&self.host);
+            }
+        }
+    }
+}
+
+fn relay_direct_budget() -> &'static RelayDirectBudget {
+    static BUDGET: std::sync::LazyLock<RelayDirectBudget> =
+        std::sync::LazyLock::new(RelayDirectBudget::default);
+    &BUDGET
+}
+
 /// The writer thread: the greeting, then each queued command in order,
 /// until the link is dropped or a write fails.
 fn write(
@@ -440,5 +519,24 @@ mod tests {
         // A master of the user's own carries it without another dial.
         assert!(!super::waits_for_shared(relay, true));
         assert!(!super::waits_for_shared("penso@studio.local", false));
+    }
+
+    #[test]
+    fn relay_direct_budget_caps_concurrent_direct_chats_across_windows() {
+        let budget: &'static super::RelayDirectBudget =
+            Box::leak(Box::new(super::RelayDirectBudget::default()));
+        let host = "penso@r-0123456789abcdef.sheprd.invalid";
+        let slots: Vec<_> = (0..5).filter_map(|_| budget.try_acquire(host, 5)).collect();
+        assert_eq!(slots.len(), 5);
+        // A 6th direct chat from another window is rejected, preserving a slot
+        // for the multiplexer and reserved Quick/Bulk channels.
+        assert!(budget.try_acquire(host, 5).is_none());
+        // A different host has its own independent budget.
+        let other = budget.try_acquire("penso@r-fedcba9876543210.sheprd.invalid", 5);
+        assert!(other.is_some());
+        drop(slots);
+        // Dropping frees the slots immediately.
+        assert!(budget.try_acquire(host, 5).is_some());
+        drop(other);
     }
 }

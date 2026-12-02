@@ -906,8 +906,9 @@ are refused, and a file the GUI creates is private (`0600`).
 
 ## Configuration
 
-GUI settings live in `$XDG_CONFIG_HOME/herdr/`, falling back to
-`~/.config/herdr/` and, on Windows, to `%APPDATA%\herdr\`. An app opened from
+GUI settings live in `$XDG_CONFIG_HOME/sheprd/`, falling back to
+`~/.config/sheprd/` and, on Windows, to `%APPDATA%\sheprd\` (existing Sheprd
+files in `herdr/` are migrated automatically). An app opened from
 Finder or a desktop launcher does not inherit a shell's `XDG_CONFIG_HOME`, so
 when it has none and no daemon answers at `~/.config/herdr/` (a socket file
 an exited daemon left behind does not count), it asks the login shell for its

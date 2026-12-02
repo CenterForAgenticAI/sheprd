@@ -74,7 +74,7 @@ impl SheprdWindow {
 
     pub(crate) fn sidebar_fold_key(&self, id: &str, cx: &App) -> Option<String> {
         let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
-        let session = sessions.each().find(|s| s.workspace(id).is_some())?;
+        let session = sessions.merged();
         visible_workspace_entries(
             &session.workspaces,
             &Default::default(),
@@ -177,19 +177,15 @@ impl SheprdWindow {
                     &self.endpoints[index].collapsed_repos
                 };
                 let sessions = self.sidebar_sessions(index, cx);
-                sessions
-                    .each()
-                    .flat_map(|session| {
-                        visible_workspace_entries(
-                            &session.workspaces,
-                            collapsed,
-                            &self.config.sidebar_style.workspace_groups,
-                        )
-                        .into_iter()
-                        .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
-                        .collect::<Vec<_>>()
-                    })
-                    .collect::<Vec<_>>()
+                let session = sessions.merged();
+                visible_workspace_entries(
+                    &session.workspaces,
+                    collapsed,
+                    &self.config.sidebar_style.workspace_groups,
+                )
+                .into_iter()
+                .map(|(row, _, _)| (index, session.workspaces[row].id.clone()))
+                .collect::<Vec<_>>()
             })
             .collect()
     }

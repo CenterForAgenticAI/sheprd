@@ -1,5 +1,10 @@
 use crate::{Error, Result, catalog::validate_target};
-use std::{path::PathBuf, process::Command, sync::atomic::AtomicBool};
+use std::{
+    path::PathBuf,
+    process::Command,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
 
 const LINE_LIMIT: usize = 4096;
 
@@ -26,8 +31,19 @@ pub fn upload_files(
     progress: impl FnMut(u64, u64),
 ) -> Result<Vec<String>> {
     validate_target(target)?;
+    let mut active: Option<crate::SshChannel> = None;
     upload_files_with(paths, cancelled, progress, |script| {
-        Ok(crate::ssh::command(target, script))
+        // Free the previous sequential file's channel before claiming the next.
+        active = None;
+        let (command, channel) = crate::ssh::shared_command_until(
+            target,
+            script,
+            crate::SshLane::Bulk,
+            Instant::now() + Duration::from_secs(20),
+            || cancelled.load(Ordering::Acquire),
+        )?;
+        active = channel;
+        Ok(command)
     })
 }
 
@@ -88,7 +104,13 @@ pub fn upload_files_with(
 /// timeout, without a cancellation flag. Empty batches do not spawn SSH.
 pub fn remove_uploaded_files(target: &str, paths: &[String]) -> Result<()> {
     validate_target(target)?;
-    remove_uploaded_files_with(paths, |script| Ok(crate::ssh::command(target, script)))
+    let mut active: Option<crate::SshChannel> = None;
+    remove_uploaded_files_with(paths, |script| {
+        active = None;
+        let (command, channel) = crate::ssh::shared_command(target, script, crate::SshLane::Quick)?;
+        active = channel;
+        Ok(command)
+    })
 }
 
 /// Remove successful uploads using their original command route.

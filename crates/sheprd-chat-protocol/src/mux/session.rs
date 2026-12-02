@@ -87,6 +87,12 @@ enum Out {
 /// Room in a connection's queue for frames other than data, beyond every
 /// stream's window: opens, grants, closes, and refusals.
 const MAX_CONTROL: usize = 64 * 1024;
+/// Consumed bytes accumulated before returning a `Credit` frame. Batching at
+/// a quarter of [`WINDOW`] avoids sending a control frame for every small read
+/// while keeping the peer's send window fed without stalling.
+const CREDIT_THRESHOLD: u32 = WINDOW / 4;
+/// Read buffer size for the multiplexed byte stream.
+const READ_BUFFER: usize = 64 * 1024;
 
 impl Out {
     /// Its bytes on the wire, which is what it holds while queued.
@@ -182,7 +188,8 @@ impl Mux {
 
     /// Reads frames from `reader` and applies them until the peer closes or
     /// breaks the protocol; either way the connection then ends.
-    pub fn receive_loop(&self, mut reader: impl Read) -> Result<()> {
+    pub fn receive_loop(&self, reader: impl Read) -> Result<()> {
+        let mut reader = io::BufReader::with_capacity(READ_BUFFER, reader);
         let result = loop {
             match Frame::read_from(&mut reader) {
                 Ok(Some(frame)) => {
@@ -541,7 +548,7 @@ impl Read for Stream {
                 entry.grant = entry
                     .grant
                     .saturating_add(u32::try_from(read).unwrap_or(u32::MAX));
-                if !entry.granting && ended.is_none() {
+                if !entry.granting && entry.grant >= CREDIT_THRESHOLD && ended.is_none() {
                     entry.granting = true;
                     state.queue(Out::Grant(self.id));
                     self.shared.changed.notify_all();

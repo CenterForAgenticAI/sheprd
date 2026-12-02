@@ -23,7 +23,12 @@ pub(super) fn parse(args: impl Iterator<Item = OsString>) -> Result<Parsed, Erro
                 ) => agent,
                 _ => return Err(Error::SessionAgent(name)),
             };
-            Command::Install(agent)
+            let locks = match args.next() {
+                None => false,
+                Some(flag) if flag == "--locks" => true,
+                Some(extra) => return Err(Error::UnknownOption(extra)),
+            };
+            Command::Install { agent, locks }
         }
         Some("session-discover") => Command::Discover {
             terminal: terminal(utf8(args.next(), "TERMINAL")?)?,

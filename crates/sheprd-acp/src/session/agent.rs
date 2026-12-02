@@ -198,18 +198,14 @@ impl<R: FnMut(Update)> Session<R> {
         if self.config.harness == Some(Agent::Antigravity)
             && let Some(method_id) = self.auth_method_for(Agent::Antigravity)
         {
-            self.auth_attempted = true;
-            self.request(
-                "authenticate",
-                &wire::AuthenticateRequest::new(method_id),
-                Pending::Authenticate { load_session },
-            );
+            self.authenticate(method_id, load_session);
         } else {
             self.open_session(load_session);
         }
     }
 
     fn authenticated(&mut self, load_session: bool, result: Result<Value, wire::Error>) {
+        self.explain_sign_in_at = None;
         match result {
             Ok(value) => match serde_json::from_value::<wire::AuthenticateResponse>(value) {
                 Ok(_) => self.open_session(load_session),
@@ -300,15 +296,8 @@ impl<R: FnMut(Update)> Session<R> {
                             .harness
                             .and_then(|agent| self.auth_method_for(agent))
                     {
-                        self.auth_attempted = true;
                         self.acp_session = None;
-                        self.request(
-                            "authenticate",
-                            &wire::AuthenticateRequest::new(method_id),
-                            Pending::Authenticate {
-                                load_session: self.can_load_session,
-                            },
-                        );
+                        self.authenticate(method_id, self.can_load_session);
                         return;
                     }
                     let message = self.auth_failed_message(&error);
@@ -678,6 +667,11 @@ impl<R: FnMut(Update)> Session<R> {
                 (end, tokens, None)
             }
             Ok(Err(_)) => (TurnEnd::Other, None, None),
+            Err(error) if error.code == wire::Error::auth_required().code => (
+                TurnEnd::Failed,
+                None,
+                Some(self.auth_failed_message(&error)),
+            ),
             Err(error) => (TurnEnd::Failed, None, Some(error.message)),
         };
         let ended =
@@ -732,6 +726,8 @@ impl<R: FnMut(Update)> Session<R> {
         for id in pending {
             self.emit(Change::PermissionResolved { id });
         }
+        self.explain_sign_in_at = None;
+        self.pending.clear();
         self.turn = None;
         self.watchdog.clear();
         self.ready = false;

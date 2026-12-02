@@ -168,3 +168,35 @@ fn core_agents_in_herdr_1_workspaces_bring_their_checkouts() {
     assert!(joined.workspace("w3").unwrap().worktree.is_some());
     assert!(core_with_checkouts(&Sessions::default()).is_none());
 }
+
+#[test]
+fn merged_sessions_list_herdr_1_then_the_core() {
+    let herdr_1 = Arc::new(of_snapshot(&snapshot(2)));
+    let mut kept = herdr_1.workspaces[0].clone();
+    kept.id = "kept".into();
+    kept.keeper = Keeper::App;
+    let core = Arc::new(Session {
+        workspaces: vec![kept],
+        ..Session::default()
+    });
+    let alone = Sessions {
+        herdr_1: Some(herdr_1.clone()),
+        ..Sessions::default()
+    };
+    assert!(
+        matches!(alone.merged(), Cow::Borrowed(_)),
+        "one session is read in place"
+    );
+    let both = Sessions {
+        core: Some(core),
+        herdr_1: Some(herdr_1),
+        core_answers: true,
+    };
+    let merged = both.merged();
+    let ids: Vec<_> = merged.workspaces.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, ["w0", "w1", "kept"]);
+    assert_eq!(merged.workspaces[2].keeper, Keeper::App);
+    assert_eq!(merged.focused.as_deref(), Some("w0"), "Herdr 1's focus");
+    assert_eq!(merged.agents.len(), 2);
+    assert!(Sessions::default().merged().workspaces.is_empty());
+}

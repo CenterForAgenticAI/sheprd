@@ -87,6 +87,7 @@ fn shape(lead: Lead, zoomed: bool) -> TabShape {
         lead,
         zoomed,
         muted: false,
+        locked: false,
         selected: false,
     }
 }
@@ -672,3 +673,6 @@ mod usage_pick;
 
 /// Where the agent buttons draw, and what a click on one starts.
 mod launcher;
+
+/// Tabs holding or waiting on file locks show their lock badge and inspector popover.
+mod locks;

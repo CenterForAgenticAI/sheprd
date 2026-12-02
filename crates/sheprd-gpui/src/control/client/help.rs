@@ -97,6 +97,35 @@ fn family(name: &str) -> &'static str {
     remote-control id. --worktree selects the agent’s checkout; --workspace selects
     a checkout by workspace id. Every agent in that checkout shows its labels.
     Requires the local remote-control daemon. --json returns the resulting tags.",
+        "lock" => {
+            "sheprd lock claim [PATH... | --all] [--wait S] [--reason TEXT] [--hook]
+    Atomically claim one or more files or folders (or the checkout root with
+    --all) for this pane for 15 idle minutes; repeat to renew. Component-aware
+    prefix matching prevents overlapping file/directory edits across tabs.
+    --wait (1-600) parks for instant wakeup and reports progress on stderr
+    every 5s, including when a holder is blocked waiting on user input.
+    Exact Wait-For Graph cycle detection rejects deadlocks immediately (exit 6,
+    JSON code \"deadlock\"). --hook marks the lease turn-scoped (auto-released
+    when the turn ends).
+sheprd lock release [PATH... | --all] [--hook-only]
+    Release this pane's locks (or only turn-scoped hook locks with --hook-only).
+    Attempting to release another pane's lock exits 6.
+sheprd lock [list] [--all]
+    List active locks and waiters in the caller's checkout (or across all
+    checkouts with --all). Exits 4 when there are none.
+sheprd lock check PATH...
+    Non-mutating conflict check; exits 0 when available or owned by this pane,
+    6 when held by another pane.
+sheprd lock unlock --force PATH...
+    Ask in Sheprd to break another pane's lock on PATH...; the user confirms
+    in the window.
+sheprd lock hook pre-tool-use [--wait S]
+sheprd lock hook release-turn
+    Managed agent hook entrypoints (fail-open outside Sheprd or when
+    locks.auto_hooks is off).
+sheprd lock hooks install claude|codex|opencode
+    Install opt-in file-lock hooks for an agent without replacing user hooks."
+        }
         "memory" => {
             "sheprd memory [list] [--all] [--limit N]\n    What agents learned about the current directory's repository: pinned\n    entries first, then the most recently used, of the repository and this\n    branch (--all: every branch's too).\nsheprd memory search WORDS... [--all] [--limit N]\n    Entries holding every word (as prefixes), else any, best first.\n    Search before starting a task.\nsheprd memory index [--chars N]\n    What an agent should see first, within N characters (default 3000):\n    pinned entries, this branch's, then the most recently used.\nsheprd memory get ID\n    One entry with its details.\nsheprd memory add [--branch] [--kind KIND] [--name NAME] [--pin]\n                  [--details TEXT] TEXT...\n    Keep TEXT (at most 500 bytes; more goes in --details, up to 16 KiB) for\n    the next agent in any worktree, tab, or chat of this repository, or with\n    --branch only for this branch's work. KIND is fact (default), gotcha,\n    command, decision, preference, or handoff. With --name, a later add of\n    that name updates the entry instead of adding another. Secrets, tokens,\n    and prompt markup are refused.\nsheprd memory pin|unpin ID\n    Pinned entries come first and are never dropped; at most 50.\nsheprd memory forget ID\n    Remove an entry that is wrong or no longer true.\n    These run here, on the host the repository is on; Sheprd need not run.\n    `list`, `search`, and `index` exit 4 when they find nothing."
         }
@@ -156,7 +185,7 @@ fn family(name: &str) -> &'static str {
             "sheprd fleet [status]\n    The fleet as this computer's daemon keeps it: members, hosts, who\n    admitted or added each, and how many computers may reach each host.\n    Exits 4 when this computer is in no fleet.\nsheprd fleet members|hosts\n    One of those lists.\nsheprd fleet open\n    Show Settings > Fleet, where computers this Sheprd reaches are\n    invited and hosts shared.\nsheprd fleet remove MEMBER\nsheprd fleet remove-host HOST\n    Ask in Settings > Fleet to remove a member (by ID or name; the user\n    picks why there, which decides what goes with it) or a host\n    everywhere. Nothing is removed until the user confirms there.\nsheprd fleet scrub MACHINE\n    Ask in Settings > Fleet to remove every way a fleet reaches a machine\n    this Sheprd connects to (by device ID or name): its authorized_keys\n    lines and the relay agent's entries, over SSH. The last resort for a\n    host no member can reach or a fleet that is gone; the user confirms\n    there.\nsheprd fleet invite MACHINE|--all\n    Ask in Settings > Fleet to invite a computer this Sheprd reaches that\n    is in no fleet (by device ID or name), or every such computer at once.\n    The user confirms there.\nsheprd fleet join [MACHINE]\n    Offer in Settings > Fleet to join the fleet a computer this Sheprd\n    reaches is a member of, while this computer is in none. The user\n    clicks Join there."
         }
         "mod" => {
-            "sheprd mod [list]\n    The mods the window runs, where each draws, and any error. Mods are\n    folders in <config>/herdr/gpui-mods; saving a file reloads its mod.\n    Exits 4 when there are none.\nsheprd mod reload NAME\n    Read a mod's files again now.\nsheprd mod open NAME\n    Show a mod's activity bar app in the window's body. Exits 5 when no\n    running mod of that name has one, 8 while the activity bar is off.\nsheprd mod panel [show|hide|toggle]\n    The panel of mod sections on the window's right: whether it shows and\n    which mods have a section, or show, hide, or toggle it.\nsheprd mod logs NAME [--lines N]\n    The last lines it wrote with herdr.log (default 50, at most 200).\nsheprd mod check DIR\n    Load a mod folder, run its init and view once, and report what it\n    draws. Runs here; Sheprd need not run. Exits 1 with the error and\n    its line when the mod is invalid."
+            "sheprd mod [list]\n    The mods the window runs, where each draws, and any error. Mods are\n    folders in <config>/sheprd/gpui-mods; saving a file reloads its mod.\n    Exits 4 when there are none.\nsheprd mod reload NAME\n    Read a mod's files again now.\nsheprd mod open NAME\n    Show a mod's activity bar app in the window's body. Exits 5 when no\n    running mod of that name has one, 8 while the activity bar is off.\nsheprd mod panel [show|hide|toggle]\n    The panel of mod sections on the window's right: whether it shows and\n    which mods have a section, or show, hide, or toggle it.\nsheprd mod logs NAME [--lines N]\n    The last lines it wrote with herdr.log (default 50, at most 200).\nsheprd mod check DIR\n    Load a mod folder, run its init and view once, and report what it\n    draws. Runs here; Sheprd need not run. Exits 1 with the error and\n    its line when the mod is invalid."
         }
         "modal" => {
             "sheprd modal [list]\n    List active persistent window/global modals and progress pills.\nsheprd modal show|urgent --title TITLE [--scope window|all] [--choices 'A|B'] [--quick-reply] [--cue CUE] [--spaces current|all] [BODY...]\n    Show a persistent modal in this window or floating above all apps (urgent follows every Space; --spaces sets which).\nsheprd modal countdown --title TITLE [--seconds N] [--scope window|all] [--spaces current|all] [BODY...]\n    Show a timed countdown brake-pedal confirmation modal.\nsheprd modal otp [--title TITLE] [--spaces current|all] [BODY...]\n    Ask for a masked 2FA/OTP code.\nsheprd modal oauth --url URL [--code CODE] [--title TITLE] [--spaces current|all] [BODY...]\n    Open a browser OAuth / device-code handoff HUD.\nsheprd modal secret --key NAME --dest env-file:PATH|keychain:NAME [--title TITLE] [--reason TEXT] [--save-keychain]\n    Request a secret injected directly into a private 0600 env file or vault, never entering chat history or LLM context.\nsheprd modal progress --title TITLE [--percent 0..100] [--step TEXT] [--done] [--spaces current|all]\n    Update the floating always-on-top Dynamic Progress Pill, shown on the current Space unless --spaces all.\nsheprd modal runbook --title TITLE 'agent: Step 1 | you: Tap YubiKey'\n    Pin a shared human + agent runbook checklist to this window.\nsheprd modal drop [--title TITLE] [--accept '.png,.ips'] [--scope all|window] [--spaces current|all]\n    Open a floating file drop-zone asking the user to attach a file.\nsheprd modal diff [--title TITLE] [--file PATH] DIFF...\n    Show a focused one-item diff approval sheet.\nsheprd modal spotlight --title TITLE --target TARGET [--step '1/2'] [BODY...]\n    Point a guided spotlight callout at a pane, line, or worktree.\nsheprd modal cue yubikey|decision|secret|countdown|done\n    Play a semantic audio + Edge Light cue.\nsheprd modal clear [--id ID | --all]\n    Clear active modals/pills for this pane (or --all)."
