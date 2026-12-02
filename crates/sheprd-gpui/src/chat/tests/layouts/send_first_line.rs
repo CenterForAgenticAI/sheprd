@@ -1,11 +1,11 @@
 use super::*;
+use gpui::px;
 use sheprd_chat_protocol::{Choice, ConfigOption, OptionCategory, OptionKind, Usage};
 
-/// When the settings need more than one line, as with a larger font or a
-/// narrow pane, they wrap on their own while context use and send stay at
-/// the end of the first line.
+/// Even in a narrow pane with long setting labels, the footer buttons stay on
+/// one line while context use and send stay anchored at the end.
 #[gpui::test]
-fn send_stays_on_the_first_line_when_settings_wrap(cx: &mut TestAppContext) {
+fn footer_buttons_stay_on_one_line_in_narrow_panes(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
     let mut transcript = Transcript::new("Claude");
@@ -56,6 +56,8 @@ fn send_stays_on_the_first_line_when_settings_wrap(cx: &mut TestAppContext) {
         ChatLayoutMode::Document,
         ChatLayoutMode::Cards,
         ChatLayoutMode::IA,
+        ChatLayoutMode::Bubbles,
+        ChatLayoutMode::IMessage,
     ] {
         switch(&view, mode, cx);
         view.update(cx, |view, cx| {
@@ -63,23 +65,47 @@ fn send_stays_on_the_first_line_when_settings_wrap(cx: &mut TestAppContext) {
             cx.notify();
         });
         poll(&view, &program, cx);
-        let attach = cx.debug_bounds("chat-attach").unwrap();
+        let footer = cx.debug_bounds("chat-settings").unwrap();
+        let options = cx.debug_bounds("chat-settings-options").unwrap();
+        let model = cx.debug_bounds("chat-setting-model").unwrap();
+        let effort = cx.debug_bounds("chat-setting-effort").unwrap();
         let mode_setting = cx.debug_bounds("chat-setting-mode").unwrap();
-        assert!(
-            mode_setting.top() > attach.bottom(),
-            "{mode:?}: the settings wrap"
-        );
-        let stop = cx.debug_bounds("chat-stop").unwrap();
         let usage = cx.debug_bounds("chat-usage").unwrap();
-        assert!(
-            stop.top() < attach.bottom(),
-            "{mode:?}: stop on the first line"
+        assert_eq!(
+            model.center().y,
+            mode_setting.center().y,
+            "{mode:?}: settings stay on one line"
         );
-        assert!(usage.top() < attach.bottom(), "{mode:?}: usage beside stop");
-        assert!(usage.right() <= stop.left(), "{mode:?}");
+        assert_eq!(
+            effort.center().y,
+            mode_setting.center().y,
+            "{mode:?}: effort stays on the same line"
+        );
         assert!(
-            mode_setting.right() <= usage.left(),
+            (usage.center().y - mode_setting.center().y).abs() <= px(1.),
+            "{mode:?}: usage stays on the same line"
+        );
+        assert!(
+            options.right() <= usage.left(),
             "{mode:?}: settings keep clear of usage"
         );
+        if !matches!(mode, ChatLayoutMode::Bubbles | ChatLayoutMode::IMessage) {
+            let attach = cx.debug_bounds("chat-attach").unwrap();
+            let stop = cx.debug_bounds("chat-stop").unwrap();
+            assert_eq!(attach.center().y, stop.center().y, "{mode:?}: one row");
+            assert!(
+                (usage.center().y - stop.center().y).abs() <= px(1.),
+                "{mode:?}: usage beside stop"
+            );
+            assert!(usage.right() <= stop.left(), "{mode:?}");
+            assert_eq!(
+                options.size.height, attach.size.height,
+                "{mode:?}: footer stays one line tall"
+            );
+            assert!(
+                footer.size.height <= stop.size.height + px(12.),
+                "{mode:?}: footer stays one line tall ({footer:?})"
+            );
+        }
     }
 }
