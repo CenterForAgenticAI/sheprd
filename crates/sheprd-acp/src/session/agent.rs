@@ -726,6 +726,8 @@ impl<R: FnMut(Update)> Session<R> {
         for id in pending {
             self.emit(Change::PermissionResolved { id });
         }
+        self.explain_sign_in_at = None;
+        self.pending.clear();
         self.turn = None;
         self.watchdog.clear();
         self.ready = false;

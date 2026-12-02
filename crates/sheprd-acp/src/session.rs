@@ -825,6 +825,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// The session cannot continue: say why, and stop taking prompts.
     fn fail(&mut self, message: &str) {
+        self.explain_sign_in_at = None;
         let notice = self
             .projector
             .notice(sheprd_chat_protocol::NoticeLevel::Error, message);
