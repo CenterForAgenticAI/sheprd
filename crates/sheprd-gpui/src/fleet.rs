@@ -75,6 +75,9 @@ pub(crate) struct Link {
     synced: Vec<String>,
     last: Option<Instant>,
     running: bool,
+    /// A pairing hold ended or relays arrived while a sync ran with auto-merge
+    /// disabled: retry once it finishes if it settles to `Outside` or `NoDaemon`.
+    retry_merge: bool,
     /// The host it last proved to be.
     host: Option<String>,
     pub(crate) standing: Standing,
@@ -122,12 +125,19 @@ impl Link {
         host: Option<String>,
     ) {
         self.running = false;
-        self.standing = standing;
-        self.heads = heads;
-        self.synced = synced;
         if host.is_some() {
             self.host = host;
         }
+        let retry = std::mem::take(&mut self.retry_merge);
+        if retry && matches!(standing, Standing::Outside | Standing::NoDaemon) {
+            let host = self.host.take();
+            self.restart();
+            self.host = host;
+            return;
+        }
+        self.standing = standing;
+        self.heads = heads;
+        self.synced = synced;
     }
 
     /// Starts over, as for a machine never asked; a sync running for it
@@ -476,6 +486,8 @@ impl Fleet {
             let ready_for_plain = gained_relays && link.standing == Standing::NoDaemon;
             if other || shared_again || ready_for_plain {
                 link.restart();
+            } else if gained_relays && link.running {
+                link.retry_merge = true;
             }
         }
     }

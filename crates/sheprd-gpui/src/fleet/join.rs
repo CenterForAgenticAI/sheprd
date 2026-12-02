@@ -149,7 +149,9 @@ impl Fleet {
                 this.pairing = None;
                 if this.member_fleet().is_some() {
                     for link in this.links.values_mut() {
-                        if matches!(link.standing, Standing::Outside | Standing::NoDaemon) {
+                        if link.running {
+                            link.retry_merge = true;
+                        } else if matches!(link.standing, Standing::Outside | Standing::NoDaemon) {
                             link.restart();
                         }
                     }
@@ -342,6 +344,7 @@ pub(crate) fn join(
                 &client,
                 Ask::Bundle {
                     fleet: fleet.clone(),
+                    auto: false,
                 },
             )
             .await?

@@ -225,3 +225,80 @@ fn auto_merge_allows_parallel_machines_but_respects_pairing_hold_and_membership(
         Fleet::set_acting(cx, "m3", false);
     });
 }
+
+#[gpui::test]
+fn releasing_a_pairing_hold_retries_running_syncs_that_settle_unmerged(
+    cx: &mut gpui::TestAppContext,
+) {
+    let view = member_view(&["https://relay.example"]);
+    cx.update(|cx| {
+        Fleet::install(cx);
+        Fleet::set_view(cx, Some(view));
+        assert!(Fleet::hold_for_pairing(cx, 9));
+        // A sync started during the pairing hold (running, still Unknown)
+        // and another already settled to Outside.
+        Fleet::set_link(cx, "in-flight", |link| {
+            link.running = true;
+            link.standing = Standing::Unknown;
+        });
+        Fleet::set_link(cx, "in-flight-member", |link| {
+            link.running = true;
+            link.standing = Standing::Unknown;
+        });
+        Fleet::set_link(cx, "settled", |link| {
+            link.standing = Standing::Outside;
+            link.last = Some(Instant::now());
+        });
+
+        Fleet::release_pairing(cx, 9);
+
+        // The already-settled link restarted immediately; running links
+        // keep a pending retry.
+        assert_eq!(Fleet::standing(cx, "settled"), Standing::Unknown);
+        Fleet::set_link(cx, "in-flight", |link| {
+            assert!(link.retry_merge);
+            link.settle(Standing::Outside, Vec::new(), Vec::new(), None);
+            assert_eq!(link.standing, Standing::Unknown);
+            assert!(!link.running);
+            assert!(!link.retry_merge);
+            assert!(link.due(&[], Instant::now()));
+        });
+        // A running sync that settles to Member clears the retry without restarting.
+        Fleet::set_link(cx, "in-flight-member", |link| {
+            assert!(link.retry_merge);
+            link.settle(
+                Standing::Member,
+                vec!["h1".into()],
+                vec!["h1".into()],
+                Some("host-1".into()),
+            );
+            assert_eq!(link.standing, Standing::Member);
+            assert!(!link.retry_merge);
+            assert_eq!(link.host.as_deref(), Some("host-1"));
+        });
+    });
+}
+
+#[test]
+fn gaining_relays_retries_running_syncs_that_settle_as_plain() {
+    let without_relays = member_view(&[]);
+    let with_relays = member_view(&["https://relay.example"]);
+    let mut fleet = Fleet {
+        view: Some(without_relays),
+        reads: 1,
+        ..Fleet::default()
+    };
+    fleet.links.insert(
+        "running-plain".into(),
+        Link {
+            running: true,
+            ..Link::default()
+        },
+    );
+    fleet.answered(1, Ok(Some(with_relays)));
+    let link = fleet.links.get_mut("running-plain").unwrap();
+    assert!(link.retry_merge);
+    link.settle(Standing::NoDaemon, Vec::new(), Vec::new(), None);
+    assert_eq!(link.standing, Standing::Unknown);
+    assert!(link.due(&[], Instant::now()));
+}

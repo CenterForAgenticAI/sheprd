@@ -12,6 +12,7 @@ async fn admitted() -> (Node, Node, Apply) {
     let fleet = a.view().fleet;
     let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
         fleet: fleet.clone(),
+        auto: false,
     }) else {
         panic!("no bundle");
     };

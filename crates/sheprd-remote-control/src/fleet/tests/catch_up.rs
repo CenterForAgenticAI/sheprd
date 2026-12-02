@@ -49,7 +49,7 @@ async fn a_large_update_applies_whole() {
     drop(inner);
     // c, admitted, joins from the same long log.
     let fleet = a.view().fleet;
-    let Answer::Bundle { bundle, signature } = c.ask(Ask::Bundle { fleet }) else {
+    let Answer::Bundle { bundle, signature } = c.ask(Ask::Bundle { fleet, auto: false }) else {
         panic!("no bundle");
     };
     a.ask(Ask::Admit {

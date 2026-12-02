@@ -447,7 +447,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     if should_auto_invite(&view, auto_merge, target, was.as_deref(), &removed)
                         && cx.update(|cx| Fleet::begin_auto_merge(cx, &id, &fleet))
                     {
-                        let invited = invite_one(&client, &executor, &machine, &fleet).await;
+                        let invited = invite_one(&client, &executor, &machine, &fleet, true).await;
                         cx.update(|cx| Fleet::set_acting(cx, &id, false));
                         match invited {
                             Ok((peer, theirs_heads, ours_heads)) => {
@@ -592,19 +592,25 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
         }
         .await;
         cx.update(|cx| {
+            let mut retry = false;
             match outcome {
                 Ok((standing, heads, synced)) => Fleet::set_link(cx, &id, |link| {
                     link.settle(standing, heads, synced, proven_as);
+                    retry = link.standing == Standing::Unknown;
                 }),
                 Err(error) => {
                     tracing::debug!(%error, "Could not sync the fleet with a machine");
                     Fleet::set_link(cx, &id, |link| {
                         link.running = false;
+                        link.retry_merge = false;
                         link.standing = Standing::Failed;
                     });
                 }
             }
             Fleet::refresh(cx);
+            if retry {
+                Fleet::tick(cx);
+            }
         });
     })
     .detach();
@@ -662,7 +668,7 @@ pub(crate) fn invite_all(
     cx.spawn(async move |cx| {
         let mut failure = None;
         for (id, machine) in machines {
-            let outcome = invite_one(&client, &executor, &machine, &fleet).await;
+            let outcome = invite_one(&client, &executor, &machine, &fleet, false).await;
             if let Err(error) = &outcome {
                 tracing::debug!(%error, "Could not invite a computer to the fleet");
                 failure.get_or_insert_with(|| {
@@ -694,11 +700,12 @@ async fn invite_one(
     executor: &BackgroundExecutor,
     machine: &Machine,
     fleet: &str,
+    auto: bool,
 ) -> Result<(Option<String>, Vec<String>, Vec<String>), Error> {
     let target = machine.target.clone();
     let named = fleet.to_owned();
     let (bundle, signature) = executor
-        .spawn(async move { remote::bundle(&target, &named, &AtomicBool::new(false)) })
+        .spawn(async move { remote::bundle(&target, &named, auto, &AtomicBool::new(false)) })
         .await?;
     let peer = sync::bytes(&bundle)
         .ok()

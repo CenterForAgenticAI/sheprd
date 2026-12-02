@@ -219,7 +219,8 @@ impl Node {
 /// fleet, `by` admits it, and `by`'s log is handed to it.
 fn join(by: &Node, joiner: &Node) {
     let fleet = by.view().fleet;
-    let Answer::Bundle { bundle, signature } = joiner.ask(Ask::Bundle { fleet }) else {
+    let Answer::Bundle { bundle, signature } = joiner.ask(Ask::Bundle { fleet, auto: false })
+    else {
         panic!("no bundle");
     };
     assert_eq!(

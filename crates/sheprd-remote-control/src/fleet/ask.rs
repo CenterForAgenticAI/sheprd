@@ -23,12 +23,16 @@ pub(crate) fn answer(state: &State, fleet: &Fleet, ask: Ask, now_ms: u64) -> Res
             fleet.found(me::bundle(state, fleet, now_ms)?, now_ms)?;
             Ok(Answer::Done)
         }
-        Ask::Bundle { fleet: id } => {
+        Ask::Bundle { fleet: id, auto } => {
             if fleet.in_fleet()? {
                 return Err(Error::InFleet);
             }
             let id = sync::fleet(&id)?;
-            fleet.allow_rejoin(id)?;
+            if auto {
+                fleet.check_not_scrubbed(id)?;
+            } else {
+                fleet.allow_rejoin(id)?;
+            }
             let bundle = me::bundle(state, fleet, now_ms)?;
             let message = bundle
                 .join_message(&id)

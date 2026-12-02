@@ -209,8 +209,13 @@ pub enum Ask {
     /// Founds a fleet with this computer as its only member.
     Found,
     /// This computer's bundle, signed for `fleet`, for a member that is
-    /// about to admit it.
-    Bundle { fleet: String },
+    /// about to admit it. When `auto` is set, a saved scrub guard blocks
+    /// signing rather than being lifted; only an explicit invitation lifts it.
+    Bundle {
+        fleet: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auto: bool,
+    },
     /// This computer's bundle signed for `fleet` and bound to a Bluetooth
     /// pairing whose token hashes to `pairing`, base64url
     /// (`bluetooth::pairing_digest`), for a claim that joins it.
