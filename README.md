@@ -29,7 +29,7 @@ Cursor, and Codex can use it too, through [`sheprd mcp`](docs/cli.md#mcp), once
 turned on in Settings. The iPhone and iPad app is in a
 [TestFlight beta](https://sheprd.org/testflight/).
 
-Choose **Herdr 1**, **Herdr 2** (herdr-core), or, with the optional `tmux` Cargo feature, **tmux** under **Settings → Tabs → Terminal backend**. With tmux installed, the desktop can run persistent local terminals without either Herdr daemon. Each pane keeps its original backend across app restarts. Releases bundle herdr-core. See the [terminal guide](website/docs/terminals.md) for setup and feature coverage.
+Choose **Herdr 1**, **Herdr 2** (herdr-core), or **tmux** under **Settings → Tabs → Terminal backend**. With tmux installed, the desktop can run persistent local terminals without either Herdr daemon. Each pane keeps its original backend across app restarts. Releases bundle herdr-core. See the [terminal guide](website/docs/terminals.md) for setup and feature coverage.
 
 > **Unaffiliated project.** Not affiliated with, endorsed by, or supported by
 > Herdr or [herdr.dev](https://herdr.dev/).

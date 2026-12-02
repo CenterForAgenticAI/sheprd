@@ -38,6 +38,7 @@ mod github;
 mod herdr_2;
 mod keybindings;
 mod layout;
+mod locks;
 mod machine;
 mod notifications;
 mod omarchy;
@@ -46,6 +47,7 @@ mod option_as_alt;
 mod padding;
 pub(crate) mod preferences;
 pub(crate) use sheprd_remote_control::app::config as remote;
+mod settings;
 pub(crate) mod sidebar;
 mod sidebar_style;
 mod sprites;
@@ -77,7 +79,7 @@ pub use accent::Accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use backdrop::{Backdrop, Material};
-pub use chat::{ChatLauncher, ChatLayoutMode, HtmlRender};
+pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, HtmlRender};
 pub use cloud::CloudConfig;
 #[cfg(test)]
 use daemon::MAX_DAEMON_CONFIG_BYTES;
@@ -100,6 +102,7 @@ pub(crate) use github::MAX_ACCOUNTS;
 pub use github::{EnterpriseAccount, GitHubAccount, GitHubConfig};
 pub(crate) use herdr_2::HERDR_2_SCROLLBACK;
 pub use layout::{Density, Layout, LayoutMode, Style};
+pub use locks::LocksConfig;
 pub use machine::MachineConfig;
 pub(crate) use notifications::NotificationDelivery;
 pub use notifications::{
@@ -143,7 +146,7 @@ pub(crate) use sidebar::{
     SidebarScope, SpaceLayout, SpaceToken, TokenStyle,
 };
 pub(crate) use sidebar_style::{ChangeCounts, DeviceFooter};
-pub use sidebar_style::{SelectMode, SidebarOverrides, SidebarStyle};
+pub use sidebar_style::{SelectMode, SidebarOverrides, SidebarStyle, WorkspaceGroups};
 pub use ssh_hosts::SshConfig;
 pub use status_bar::StatusBar;
 pub use status_icons::StatusIcons;
@@ -246,6 +249,8 @@ pub struct Config {
     pub layout: Layout,
     pub(crate) link_handlers: crate::link_handlers::Handlers,
     pub(crate) link_plugins: Vec<crate::link_handlers::Plugin>,
+    /// Path-scoped tab file locks and automatic agent tool hooks.
+    pub locks: LocksConfig,
     /// Lending virtual Macs to the user's other computers, and borrowing.
     pub machine: MachineConfig,
     /// Configured families, sorted, that font resolution found no installed
@@ -473,6 +478,7 @@ impl Default for Config {
             layout: Layout::default(),
             link_handlers: crate::link_handlers::Handlers::default(),
             link_plugins: Vec::new(),
+            locks: LocksConfig::default(),
             machine: MachineConfig::default(),
             missing_fonts: Vec::new(),
             missing_weight: None,
@@ -532,111 +538,27 @@ impl Default for Config {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Settings {
-    // keep-sorted start
-    accent: Accent,
-    agent_checkpoints: Option<bool>,
-    agent_skill: AgentSkillConfig,
-    agents_placement: AgentsPlacement,
-    azure: AzureConfig,
-    azure_devops: AzureDevOpsConfig,
-    backdrop: Backdrop,
-    bell: BellConfig,
-    boat: BoatConfig,
-    boxd: BoxdConfig,
-    chat: chat::ChatConfig,
-    clipboard_toast: ClipboardToastSettings,
-    cloud: CloudConfig,
-    code: CodeConfig,
-    coder: CoderConfig,
-    confirm_close_pane: Option<bool>,
-    confirm_close_tab: Option<bool>,
-    confirm_close_workspace: Option<bool>,
-    container: ContainerConfig,
-    contrast: Contrast,
-    daytona: DaytonaConfig,
-    devices: BTreeMap<String, DeviceSettings>,
-    edge_light: EdgeLight,
-    edge_rail: Option<bool>,
-    editor_command: Option<crate::editor::EditorCommand>,
-    favorite_themes: Vec<String>,
-    features: Features,
-    focus_follows_mouse: Option<bool>,
-    github: GitHubConfig,
-    gitlab: GitLabConfig,
-    herdr_2_scrollback: Option<usize>,
-    herdr_2_terminals: Option<bool>,
-    keep_selection_after_copy: Option<bool>,
-    keybindings: BTreeMap<String, Binding>,
-    language: Option<sheprd_i18n::Language>,
-    layout: Layout,
-    link_handlers: Vec<crate::link_handlers::Handler>,
-    link_plugins: Vec<crate::link_handlers::Plugin>,
-    machine: MachineConfig,
-    mods: crate::mods::Config,
-    notifications: NotificationSettings,
-    open_files_in: FileTarget,
-    open_links_in: LinkTarget,
-    opensandbox: OpenSandboxConfig,
-    option_as_alt: OptionAsAlt,
-    palette: crate::palette::PaletteConfig,
-    pane_keys: PaneKeys,
-    px0: crate::px0::Config,
-    remote: RemoteConfig,
-    remove_merged_worktrees: Option<bool>,
-    show_agents: Option<bool>,
-    show_agents_header: Option<bool>,
-    show_changes_panel: Option<bool>,
-    show_device_icons: Option<bool>,
-    show_gpu_load: Option<bool>,
-    show_listening_ports: Option<bool>,
-    show_menu_bar: Option<bool>,
-    show_network_quality: Option<bool>,
-    show_repository_icons: Option<bool>,
-    show_sidebar_gpu_load: Option<bool>,
-    show_sidebar_search: Option<bool>,
-    show_system_load: Option<bool>,
-    show_window_controls: Option<bool>,
-    sidebar: sidebar_style::SidebarSettings,
-    sidebar_load: Option<status_bar::Detail>,
-    smooth_scroll: Option<bool>,
-    sound: SoundConfig,
-    sprites: SpritesConfig,
-    ssh: SshConfig,
-    status_bar: StatusBar,
-    status_icons: Option<status_icons::SavedIcons>,
-    tab_labels: TabLabels,
-    tab_layout: TabLayoutMode,
-    tabs: FontSettings,
-    terminal: FontSettings,
-    terminal_backend: Option<TerminalBackend>,
-    theme: Option<String>,
-    ui: FontSettings,
-    undo_close_tab: undo_close::UndoCloseTabSettings,
-    updates: UpdatesConfig,
-    usage: crate::usage::UsageConfig,
-    worktrees: worktrees::WorktreeSettings,
-    zen: zen::ZenSettings,
-    // keep-sorted end
-}
+use settings::Settings;
 
 /// Windows sets `USERPROFILE` rather than `HOME`, and upstream Herdr reads both.
 pub(crate) fn home() -> Result<PathBuf> {
     sheprd_client::local_path::home_dir().ok_or(crate::Error::MissingHome)
 }
 
-/// The directory holding this app's `herdr` configuration directory. Upstream
-/// Herdr puts it under `%APPDATA%` on Windows, and the GUI config lives beside
-/// the daemon's, so the same root has to be used on both sides, including the
-/// login shell's `XDG_CONFIG_HOME` for a launch that did not inherit it.
+/// The directory holding `sheprd` (and sibling `herdr`) configuration
+/// directories, including the login shell's `XDG_CONFIG_HOME` for a launch
+/// that did not inherit it.
 fn config_root() -> Result<PathBuf> {
     use sheprd_client::local_path::PathError;
     sheprd_client::local_path::config_root().map_err(|error| match error {
         PathError::MissingHome => crate::Error::MissingHome,
         PathError::RelativeConfigRoot => crate::Error::RelativeConfigRoot,
     })
+}
+
+/// Sheprd's own configuration directory (`<config_root>/sheprd`).
+fn config_dir() -> Result<PathBuf> {
+    Ok(config_root()?.join(sheprd_client::local_path::CONFIG_DIR_NAME))
 }
 
 impl Config {
@@ -664,14 +586,13 @@ impl Config {
     }
 
     pub fn path() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/config-gpui.toml"))
+        Ok(config_dir()?.join("config-gpui.toml"))
     }
 
-    /// Where mods live, one folder each (`docs/mods-plan.md`). Beside this
-    /// app's config rather than at Herdr's top level, so a folder Herdr adds
-    /// later cannot collide with it.
+    /// Where mods live, one folder each (`docs/mods-plan.md`). Kept under
+    /// `gpui-mods` so it does not collide with Moonframe's `mods/` folder.
     pub fn mods_dir() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/gpui-mods"))
+        Ok(config_dir()?.join("gpui-mods"))
     }
 
     pub fn local_path() -> Result<PathBuf> {
@@ -699,24 +620,6 @@ impl Config {
         Self::parse_layers([DEFAULT_CONFIG, &text], &daemon_settings(daemon))
             .map_err(|error| error.at_path(&source))
             .map(|config| config.with_desktop_theme(&text))
-    }
-
-    /// The user's overrides as the app reads them now, and the file they
-    /// come from, without writing anything.
-    pub(super) fn overrides_text(path: &Path) -> Result<(String, PathBuf)> {
-        let local = path.with_extension("local.toml");
-        Ok(match fs::read_to_string(&local) {
-            Ok(text) => (text, local),
-            // Without overrides or a personal config to migrate, maintenance
-            // will seed the first-launch overrides; show them from frame one.
-            Err(error) if error.kind() == ErrorKind::NotFound => match fs::read_to_string(path) {
-                Ok(text) if text.lines().next() != Some(MANAGED_HEADER) => (text, path.to_owned()),
-                Ok(_) => (LOCAL_CONFIG.into(), local),
-                Err(error) if error.kind() == ErrorKind::NotFound => (LOCAL_CONFIG.into(), local),
-                Err(error) => return Err(crate::Error::from(error).at_path(path)),
-            },
-            Err(error) => return Err(crate::Error::from(error).at_path(&local)),
-        })
     }
 
     /// `daemon` is the herdr config whose settings this GUI also honors. It is
@@ -967,6 +870,7 @@ impl Config {
         config.link_handlers = crate::link_handlers::Handlers::compile(settings.link_handlers)?;
         crate::link_handlers::validate_plugins(&settings.link_plugins)?;
         config.link_plugins = settings.link_plugins;
+        config.locks = settings.locks.resolved();
         config.machine = settings.machine;
         config.code = settings.code;
         settings.px0.check()?;

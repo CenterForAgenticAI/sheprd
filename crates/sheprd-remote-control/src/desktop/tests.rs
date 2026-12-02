@@ -9,6 +9,8 @@ use crate::{
     web::{Shared, now_ms, tests::state},
 };
 
+#[cfg(unix)]
+mod broker;
 mod exchange;
 #[cfg(unix)]
 mod flow;

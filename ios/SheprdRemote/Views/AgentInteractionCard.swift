@@ -239,13 +239,16 @@ struct AgentInteractionCard: View {
     /// An answered or queued card's choice: a muted pill that still reads
     /// clearly, since the system's disabled button fades too far in light
     /// mode. A ✓ marks the one the person picked.
-    private func answeredChoice(_ choice: String, chosen: Bool) -> some View {
+    private func answeredChoice(_ choice: String, chosen: Bool, stacked: Bool) -> some View {
         HStack(spacing: 4) {
             if chosen {
                 Image(systemName: "checkmark").fontWeight(.semibold)
             }
             Text(choice)
+                .lineLimit(stacked ? nil : 1)
+                .multilineTextAlignment(.center)
         }
+        .frame(maxWidth: stacked ? .infinity : nil)
         .font(.subheadline)
         .foregroundStyle(chosen ? .primary : .secondary)
         .padding(.horizontal, 12)
@@ -255,24 +258,43 @@ struct AgentInteractionCard: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
+    /// A modal's choices, as one-line pills for a row or full-width,
+    /// wrapping buttons for a stack.
+    private func choiceButtons(_ choices: [String], chosen: String?, stacked: Bool) -> some View {
+        ForEach(choices, id: \.self) { choice in
+            if locked {
+                answeredChoice(choice, chosen: choice == chosen, stacked: stacked)
+            } else {
+                Button {
+                    sendChoice(choice, choice: choice, confirmation: "Sent: \(choice)")
+                } label: {
+                    Text(choice)
+                        .lineLimit(stacked ? nil : 1)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: stacked ? .infinity : nil)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(replySender == nil || sending)
+            }
+        }
+    }
+
     @ViewBuilder
     private var payloadView: some View {
         switch interaction.payload {
         case let .modal(_, choices, _):
             if !choices.isEmpty {
                 let chosen = cardState.chosen(among: choices, reply: reply)
-                HStack(spacing: 8) {
-                    ForEach(choices, id: \.self) { choice in
-                        if locked {
-                            answeredChoice(choice, chosen: choice == chosen)
-                        } else {
-                            Button(choice) {
-                                sendChoice(choice, choice: choice, confirmation: "Sent: \(choice)")
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(replySender == nil || sending)
-                        }
+                // One row while every choice fits on a single line; otherwise
+                // full-width buttons stacked, so long labels never squeeze
+                // into narrow, many-line pills.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        choiceButtons(choices, chosen: chosen, stacked: false)
+                    }
+                    VStack(spacing: 8) {
+                        choiceButtons(choices, chosen: chosen, stacked: true)
                     }
                 }
             }

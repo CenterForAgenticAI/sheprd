@@ -19,8 +19,9 @@ pub(super) fn with_command<T>(
     }
     match target {
         ConnectTarget::Ssh { target, .. } => {
-            let command =
-                sheprd_client::script_command(target, script).map_err(io::Error::other)?;
+            let (command, _channel) =
+                sheprd_client::shared_script_command(target, script, sheprd_client::SshLane::Quick)
+                    .map_err(io::Error::other)?;
             Ok(run(command))
         }
         ConnectTarget::Wsl { distro, .. } => {

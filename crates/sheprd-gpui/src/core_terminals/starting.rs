@@ -2,7 +2,7 @@
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
-    core_terminals::{Purpose, panes::Panes},
+    core_terminals::{Host, Purpose, panes::Panes},
     i18n::fl,
     window::Flash,
 };
@@ -17,8 +17,8 @@ impl SheprdWindow {
         let Some((_, _, started)) = &self.core_terminals.starting else {
             return;
         };
-        let outcome = match started.try_recv() {
-            Ok(outcome) => outcome.take(),
+        let mut outcome = match started.try_recv() {
+            Ok(outcome) => outcome,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                 self.core_terminals.starting = None;
@@ -28,6 +28,15 @@ impl SheprdWindow {
         let Some((purpose, host, _)) = self.core_terminals.starting.take() else {
             return;
         };
+        // The start restarted this computer's core, or found it restarted:
+        // the window's link to the old one is gone, so take the start's link
+        // to the new one before placing or ending the terminal through it.
+        if let Some(core) = outcome.replaced()
+            && host == Host::Local
+        {
+            self.adopt_local_core(core, cx);
+        }
+        let outcome = outcome.take();
         let info = match outcome {
             // Known at once, so a chat it labels attaches without waiting
             // for the next list.
@@ -36,11 +45,7 @@ impl SheprdWindow {
                 None => info,
             },
             Err(error) => {
-                let reason = error.to_string();
-                self.show_flash(
-                    Flash::warning(fl!("core-terminals-start-failed", reason = reason)),
-                    cx,
-                );
+                self.show_start_failure(&error, cx);
                 return;
             }
         };

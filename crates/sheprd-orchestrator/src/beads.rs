@@ -129,6 +129,33 @@ pub fn delete(host: &Host, source: &SourceKey, id: &str, cancelled: &AtomicBool)
     .map(drop)
 }
 
+/// Starts the project's Dolt server, which `bd` reads Beads from in server
+/// mode. A sandboxed read does not start it, so a stopped server stays
+/// stopped until asked: [`dolt_down`] says when it is.
+pub fn start_dolt(host: &Host, source: &SourceKey, cancelled: &AtomicBool) -> Result<()> {
+    run(
+        host,
+        &source.repository,
+        &[],
+        &["dolt", "start"],
+        "Starting Dolt",
+        cancelled,
+    )
+    .map(drop)
+}
+
+/// Whether reading Beads failed because its Dolt server is not running,
+/// which `bd` reports by suggesting `bd dolt start`.
+pub fn dolt_down(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Script {
+            source: sheprd_client::Error::ScriptExit { stderr, .. },
+            ..
+        } if stderr.contains("Dolt server unreachable") || stderr.contains("bd dolt start")
+    )
+}
+
 pub fn valid_id(id: &str) -> bool {
     id.len() <= 255
         && id.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric)

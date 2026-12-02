@@ -15,6 +15,7 @@
 use crate::i18n::fl;
 use crate::{
     SheprdWindow,
+    config::WorkspaceGroups,
     reorder::{LIFT_DELAY, LIFT_DISTANCE, SETTLE_TIMEOUT, SLIDE, Slide, slot_for},
 };
 use gpui::{Context, Pixels, Point, Task};
@@ -27,6 +28,10 @@ use std::{
 };
 
 use super::workspaces::visible_workspace_entries;
+
+mod keepers;
+
+pub(super) use keepers::KeeperPlan;
 
 /// A press on a workspace row that may become a reorder.
 pub(crate) struct WorkspaceDrag {
@@ -90,14 +95,13 @@ impl WorkspaceDrag {
 
     /// Whether the list should show the drop in place: while it floats, and
     /// after it is dropped until the daemon's order replaces the old one.
-    pub(super) fn previewing(&self, workspaces: &[Workspace]) -> bool {
+    /// `live` is the keeper's live order, as the list now has it.
+    pub(super) fn previewing<'a>(&self, live: impl IntoIterator<Item = &'a str>) -> bool {
         self.lifted
-            && self.dropped.as_ref().is_none_or(|order| {
-                order
-                    .iter()
-                    .map(String::as_str)
-                    .eq(workspaces.iter().map(|workspace| workspace.id.as_str()))
-            })
+            && self
+                .dropped
+                .as_ref()
+                .is_none_or(|order| order.iter().map(String::as_str).eq(live))
     }
 }
 
@@ -177,7 +181,7 @@ impl Plan {
     pub(super) fn new(
         workspaces: &[Workspace],
         live_len: usize,
-        roots: &[String],
+        roots: &WorkspaceGroups,
         workspace: &str,
     ) -> Option<Self> {
         let pressed = workspaces[..live_len]
@@ -202,6 +206,10 @@ impl Plan {
         let head = block[0];
         let tree = |i: usize| workspaces[i].worktree.as_ref();
         let linked = |i: usize| tree(i).is_some_and(|t| t.linked);
+        // A later workspace on a shared main checkout sits under its
+        // repository as a linked worktree does, among others like it.
+        let shared = crate::shared_checkout::SharedCheckouts::of(workspaces);
+        let child_row = |i: usize| linked(i) || shared.is_later(i);
         let folder_heads: HashSet<_> = entries
             .iter()
             .filter(|row| {
@@ -212,18 +220,22 @@ impl Plan {
             .map(|row| row.0)
             .collect();
         let is_folder = folder_heads.contains(&head);
-        let (units, anchors, children) = if pressed != head && linked(pressed) {
+        let (units, anchors, children) = if pressed != head && child_row(pressed) {
             let repo = tree(pressed)?;
             let siblings: Vec<_> = block
                 .iter()
                 .copied()
-                .filter(|&i| tree(i).is_some_and(|t| t.linked && t.key == repo.key))
+                .filter(|&i| {
+                    child_row(i)
+                        && linked(i) == linked(pressed)
+                        && tree(i).is_some_and(|t| t.key == repo.key)
+                })
                 .collect();
             (siblings.iter().map(|&i| vec![i]).collect(), siblings, true)
         } else if is_folder && pressed != head {
             let mut projects: Vec<Vec<usize>> = Vec::new();
             for &i in &block[1..] {
-                if !linked(i) {
+                if !child_row(i) {
                     projects.push(vec![i]);
                 } else if let Some(project) = projects.last_mut() {
                     project.push(i);
@@ -241,7 +253,7 @@ impl Plan {
                     let first = rows[0];
                     if folder_heads.contains(&first) {
                         std::iter::once(first)
-                            .chain(rows[1..].iter().copied().take_while(|&i| linked(i)))
+                            .chain(rows[1..].iter().copied().take_while(|&i| child_row(i)))
                             .min()
                             .unwrap_or(first)
                     } else {
@@ -266,6 +278,37 @@ impl Plan {
             children,
             live_len,
         })
+    }
+
+    /// Joins the top-level units `tie` gives the same key (`None` ties none), at the first of
+    /// them, as rows another list lays out together must move together.
+    /// `None` when that leaves the carried unit nowhere to go.
+    pub(super) fn tied(mut self, tie: impl Fn(usize) -> Option<usize>) -> Option<Self> {
+        if self.children {
+            return Some(self);
+        }
+        let pressed = *self.units[self.dragged].first()?;
+        let mut keys = Vec::new();
+        let mut units: Vec<Vec<usize>> = Vec::new();
+        let mut anchors = Vec::new();
+        for (unit, anchor) in self.units.into_iter().zip(self.anchors) {
+            let key = unit.first().and_then(|&index| tie(index));
+            match keys.iter().position(|known| key.is_some() && *known == key) {
+                Some(at) => {
+                    units[at].extend(unit);
+                    anchors[at] = anchor.min(anchors[at]);
+                }
+                None => {
+                    keys.push(key);
+                    units.push(unit);
+                    anchors.push(anchor);
+                }
+            }
+        }
+        self.dragged = units.iter().position(|unit| unit.contains(&pressed))?;
+        self.units = units;
+        self.anchors = anchors;
+        (self.units.len() > 1).then_some(self)
     }
 
     pub(super) fn len(&self) -> usize {
@@ -328,15 +371,14 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
-        let Some(session) = sessions
-            .each()
-            .find(|session| session.workspace(workspace).is_some())
+        let merged = sessions.merged();
+        let Some(keeper) = merged
+            .workspace(workspace)
+            .map(|workspace| workspace.keeper)
         else {
             return;
         };
-        let keeper = session
-            .workspace(workspace)
-            .map_or(Keeper::Herdr1, |workspace| workspace.keeper);
+        let roots = &self.config.sidebar_style.workspace_groups;
         let boot = match keeper {
             Keeper::Herdr1 => match &self.live.snapshot {
                 Some(snapshot) if self.live.status.is_connected() => snapshot.boot_id.clone(),
@@ -345,10 +387,11 @@ impl SheprdWindow {
             Keeper::App => String::new(),
         };
         if self.menu.page.is_some()
-            || Plan::new(
-                &session.workspaces,
-                self.live_workspace_count(&session.workspaces, cx),
-                &self.config.sidebar_style.workspace_groups,
+            || KeeperPlan::new(
+                &merged.workspaces,
+                keeper,
+                |rows| self.live_workspace_count(rows, cx),
+                roots,
                 workspace,
             )
             .is_none()
@@ -496,23 +539,19 @@ impl SheprdWindow {
         }
         let found = {
             let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
-            sessions
-                .each()
-                .find(|session| session.workspace(workspace).is_some())
-                .and_then(|session| {
-                    let keeper = session
-                        .workspace(workspace)
-                        .map_or(Keeper::Herdr1, |workspace| workspace.keeper);
-                    landing(
-                        &session.workspaces,
-                        self.live_workspace_count(&session.workspaces, cx),
-                        &self.config.sidebar_style.workspace_groups,
-                        workspace,
-                        target,
-                        after,
-                    )
-                    .map(|request| (keeper, request))
-                })
+            let merged = sessions.merged();
+            merged.workspace(workspace).and_then(|pressed| {
+                let roots = &self.config.sidebar_style.workspace_groups;
+                KeeperPlan::new(
+                    &merged.workspaces,
+                    pressed.keeper,
+                    |rows| self.live_workspace_count(rows, cx),
+                    roots,
+                    workspace,
+                )?
+                .landing(target, after)
+                .map(|request| (pressed.keeper, request))
+            })
         };
         let Some((keeper, request)) = found else {
             return;
@@ -553,23 +592,6 @@ impl SheprdWindow {
         cx.notify();
         true
     }
-}
-
-/// The move that dropping `workspace` before `target` (after it with
-/// `after`) makes: `None` when `target` is not one of its places, or when it
-/// would land where it is.
-pub(super) fn landing(
-    workspaces: &[Workspace],
-    live_len: usize,
-    roots: &[String],
-    workspace: &str,
-    target: &str,
-    after: bool,
-) -> Option<MoveBlock> {
-    let plan = Plan::new(workspaces, live_len, roots, workspace)?;
-    let index = workspaces.iter().position(|w| w.id == target)?;
-    let unit = plan.unit_of(index)?;
-    plan.request(workspaces, unit + usize::from(after))
 }
 
 /// Resolves the pointer to a gap, from each unit's rows and the move for every

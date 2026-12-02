@@ -221,7 +221,10 @@ pub(super) fn saved_token(store: Store, account: &Account) -> Result<Option<Secr
     match store {
         Store::Environment => Ok(None),
         Store::Keyring => keyring_token(account),
-        Store::File => credentials::read(&credential_directory()?, &account.file_name()),
+        Store::File => {
+            let name = account.file_name();
+            credentials::read(&credential_directory_for(&name)?, &name)
+        }
     }
 }
 
@@ -330,8 +333,10 @@ pub(super) fn save_github_cli(store: Store) -> Result<()> {
 }
 
 /// The directory the GUI config, and so the private credential file, lives in.
-pub(super) fn credential_directory() -> Result<std::path::PathBuf> {
-    Ok(sheprd_client::local_path::config_root()?.join("herdr"))
+pub(super) fn credential_directory_for(name: &std::ffi::CStr) -> Result<std::path::PathBuf> {
+    Ok(sheprd_client::config_migration::prepare_credential_dir(
+        name.to_str().ok(),
+    )?)
 }
 
 pub(super) fn save(token: Option<&SecretString>, store: Store, account: &Account) -> Result<()> {
@@ -344,8 +349,10 @@ fn save_unlocked(token: Option<&SecretString>, store: Store, account: &Account) 
         Store::Keyring => keyring_save_token(token, account),
         // Removal stays allowed without an opt-in, so a file written under an
         // earlier policy is still cleaned up by an explicit sign-out.
-        Store::Environment => credentials::store(&credential_directory()?, &name, token, false),
-        Store::File => credentials::store(&credential_directory()?, &name, token, true),
+        Store::Environment => {
+            credentials::store(&credential_directory_for(&name)?, &name, token, false)
+        }
+        Store::File => credentials::store(&credential_directory_for(&name)?, &name, token, true),
     }
 }
 

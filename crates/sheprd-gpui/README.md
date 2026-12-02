@@ -95,7 +95,7 @@ device picker. Startup, disconnection, and operation errors remain in the status
 
 ## Speaking voices
 
-Settings > Voice shows the active provider. Click Change to choose ElevenLabs, OpenAI, Deepgram or OpenRouter in the provider sheet and connect your account. Choose a voice, preview it and select Use This Voice. Read aloud beside a chat reply sends its text to the selected provider. Playback starts as MP3 packets arrive. Stop reading cancels both playback and the download. Selecting a different reply switches to that reply. Wispr Flow on Mac or Windows dictates into the focused composer using its configured shortcut.
+Settings > Voice shows the active provider. Click Change to choose ElevenLabs, OpenAI, Gemini, Deepgram or OpenRouter in the provider sheet and connect your account. Choose a voice, preview it and select Use This Voice. Read aloud beside a chat reply sends its text to the selected provider. Playback starts with the first audio to arrive. Each provider uses its quickest model, and OpenAI, Deepgram and Gemini send bare 16-bit samples, which start sooner than MP3. Stop reading cancels both playback and the download. Selecting a different reply switches to that reply. Wispr Flow on Mac or Windows dictates into the focused composer using its configured shortcut.
 
 OpenRouter supports browser sign-in with PKCE. The other speech APIs use a personal API key. New direct iOS pairings copy the active voice and credential if the other side has none. Disconnect removes the local copy. Revoke the key at the provider to invalidate all copies.
 
@@ -390,8 +390,11 @@ listed but stops connecting to it: its header turns grey and says *paused*,
 its workspaces leave the sidebar, and nothing on it notifies. Choosing it
 again resumes the connection. It is the catalog's `enabled` flag, so an SSH
 device's pause is `herdr machine disable` (resume, `enable`); the host's own
-Herdr and its terminals keep running either way. `sheprd host pause|resume
-HOST` does the same from a pane.
+Herdr and its terminals keep running either way. When devices are grouped by
+tag, each section heading also offers a pause/resume button that pauses or
+resumes every saved SSH and cloud device in that group at once.
+`sheprd host pause|resume HOST` and `sheprd host pause|resume --tag TAG` do
+the same from a pane.
 
 A cloud device's header (Azure, Boat, boxd, Coder, Container, Daytona,
 OpenSandbox, Railway, or Sprites) has a menu too: **Rename…** changes the name the sidebar
@@ -903,8 +906,9 @@ are refused, and a file the GUI creates is private (`0600`).
 
 ## Configuration
 
-GUI settings live in `$XDG_CONFIG_HOME/herdr/`, falling back to
-`~/.config/herdr/` and, on Windows, to `%APPDATA%\herdr\`. An app opened from
+GUI settings live in `$XDG_CONFIG_HOME/sheprd/`, falling back to
+`~/.config/sheprd/` and, on Windows, to `%APPDATA%\sheprd\` (existing Sheprd
+files in `herdr/` are migrated automatically). An app opened from
 Finder or a desktop launcher does not inherit a shell's `XDG_CONFIG_HOME`, so
 when it has none and no daemon answers at `~/.config/herdr/` (a socket file
 an exited daemon left behind does not count), it asks the login shell for its
@@ -1251,7 +1255,7 @@ header shown while that view is active.
 
 Spaces keeps a local Herdr 1 project in the list when its last terminal tab closes. Select the row to reopen its folder or use **Remove from list**. Explicitly closing a workspace through its menu forgets the project. App-kept workspaces continue to use their shared Spaces document.
 
-When a parent folder and two direct Git projects are open in the same session, their rows form a foldable group. Two child folder names starting with the parent name and an underscore also qualify. List additional parent paths under `[sidebar] workspace_groups` to group their direct children. Linked worktrees stay with their checkout. A folded group shows the most urgent status among its members.
+When a parent folder and two direct Git projects are open in the same session, their rows form a foldable group. Two child folder names starting with the parent name and an underscore also qualify. Turn off **Group folders automatically** in **Settings > Sidebar** (`[sidebar] auto_workspace_groups = false`) to group only the folders you list. List parent paths under `[sidebar] workspace_groups` to group their direct children either way. Linked worktrees stay with their checkout, one step under it when the checkout is itself in a folder group. A folded group shows the most urgent status among its members.
 
 Compact rows show local line counts when `[sidebar] change_counts = "local"`.
 
@@ -1268,6 +1272,11 @@ Agents list in their own section below Spaces by default. Set top-level
 placement** in **Settings > Sidebar**, to list each agent under the workspace
 it runs in instead; Spaces then takes the full sidebar height. The collapsed
 rail keeps its own agents section either way.
+
+Turn on **Show tab names in Spaces** in **Settings > Sidebar** to use
+each agent's tab label as its row title under the workspace. A distinct pane name
+is kept next to the tab name so agents in a split tab can be told apart.
+Custom agent row templates continue to control their own text.
 
 A search field at the top of the sidebar finds devices, worktrees, and
 branches by name; while it holds text, results grouped by kind replace the

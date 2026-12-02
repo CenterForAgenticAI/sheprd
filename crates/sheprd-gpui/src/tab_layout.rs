@@ -51,15 +51,18 @@ pub(crate) struct TabShape {
     pub(crate) zoomed: bool,
     /// The user muted the tab's notifications, or its workspace's.
     pub(crate) muted: bool,
+    /// The tab holds or is waiting on one or more path-scoped file locks.
+    pub(crate) locked: bool,
     /// A layout may name only the chosen tab.
     pub(crate) selected: bool,
 }
 
 impl TabShape {
-    /// How wide the marks after the title draw: Herdr's zoom, then this
-    /// client's mute, each `DOT_GAP` after what precedes it.
+    /// How wide the marks after the title draw: Herdr's zoom, this client's
+    /// mute, and the file-lock badge, each `DOT_GAP` after what precedes it.
     pub(crate) fn marks_width(self) -> f32 {
-        (usize::from(self.zoomed) + usize::from(self.muted)) as f32 * (DOT_GAP + ZOOM_ICON)
+        (usize::from(self.zoomed) + usize::from(self.muted) + usize::from(self.locked)) as f32
+            * (DOT_GAP + ZOOM_ICON)
     }
 }
 
@@ -124,6 +127,19 @@ impl Probe {
         move || slot.selector(&name)
     }
 
+    fn lock(&self, slot: Slot) -> (SharedString, String) {
+        match self {
+            Self::Herdr(id) => (
+                SharedString::from(format!("tab-lock-{id}")),
+                slot.selector(&format!("tab-lock-{id}")),
+            ),
+            Self::Page(id) => (
+                SharedString::from(format!("browser-tab-lock-{id}")),
+                slot.selector(&format!("browser-tab-lock-{id}")),
+            ),
+        }
+    }
+
     fn favicon(&self, slot: Slot) -> impl Fn() -> String + 'static {
         let name = match self {
             Self::Herdr(id) => format!("tab-favicon-{id}"),
@@ -161,6 +177,16 @@ impl Probe {
 /// A click listener, erased so Herdr and browser tabs share one type.
 pub(crate) type ClickHandler = dyn Fn(&ClickEvent, &mut Window, &mut App);
 
+/// File-lock indicator drawn on a tab holding or waiting on locks.
+pub(crate) struct LockBadge {
+    /// True while the tab is parked waiting for a conflicting lock.
+    pub(crate) waiting: bool,
+    /// Multi-line tooltip listing held paths/TTLs or waiters.
+    pub(crate) tooltip: SharedString,
+    /// Opens the interactive File Locks popover for this tab.
+    pub(crate) on_click: Box<ClickHandler>,
+}
+
 /// What one tab shows. The strip owns what closing it does.
 pub(crate) struct TabFace {
     pub(crate) label: SharedString,
@@ -169,6 +195,8 @@ pub(crate) struct TabFace {
     pub(crate) zoomed: bool,
     /// The user muted the tab's notifications, or its workspace's.
     pub(crate) muted: bool,
+    /// Active file locks held or awaited by panes in this tab.
+    pub(crate) lock: Option<LockBadge>,
     pub(crate) probe: Probe,
     pub(crate) close: Box<ClickHandler>,
 }
@@ -438,6 +466,65 @@ fn mute_mark(muted: bool, probe: &Probe, text: u32, cx: &TabContext<'_>) -> Opti
             .size(px(ZOOM_ICON))
             .text_color(rgb(text))
     })
+}
+
+/// Interactive lock badge after a tab's title: shows a hover tooltip with held
+/// or awaited paths/TTLs and opens the File Locks popover on click.
+fn lock_mark(
+    lock: Option<LockBadge>,
+    probe: &Probe,
+    text: u32,
+    cx: &TabContext<'_>,
+) -> Option<Stateful<Div>> {
+    let badge = lock?;
+    let (id, selector) = probe.lock(cx.slot);
+    let color = if badge.waiting {
+        crate::menu::tint(cx.theme, 3)
+    } else {
+        rgb(text)
+    };
+    let aria = if badge.waiting {
+        fl!("locks-badge-waiting-aria")
+    } else {
+        fl!("locks-badge-holding-aria")
+    };
+    let (foreground, surface) = (cx.theme.foreground, cx.theme.active);
+    let tooltip = badge.tooltip;
+    let on_click = badge.on_click;
+    Some(
+        div()
+            .id(id)
+            .debug_selector(move || selector.clone())
+            .role(Role::Button)
+            .aria_label(aria)
+            .flex_none()
+            .size(px(ZOOM_ICON))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(2.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(rgba((text << 8) | 0x24)))
+            .child(
+                svg()
+                    .path("icons/lock.svg")
+                    .size(px(ZOOM_ICON))
+                    .text_color(color),
+            )
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::menu::SettingsHint {
+                    text: tooltip.clone(),
+                    foreground,
+                    surface,
+                })
+                .into()
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |event, window, cx| {
+                cx.stop_propagation();
+                on_click(event, window, cx);
+            }),
+    )
 }
 
 /// A tooltip standing in for a tab's title: the title, and the mute its

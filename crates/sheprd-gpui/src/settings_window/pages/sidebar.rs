@@ -322,6 +322,28 @@ impl SettingsWindow {
             .child(
                 ui::row(
                     theme,
+                    "sidebar-auto-workspace-groups",
+                    fl!("settings-sidebar-auto-workspace-groups-title"),
+                )
+                .description(fl!("settings-sidebar-auto-workspace-groups-hint"))
+                .switch(
+                    ui::toggle(
+                        theme,
+                        "sidebar-auto-workspace-groups-toggle",
+                        self.config.sidebar_style.workspace_groups.automatic,
+                        ready,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let mut intent = SidebarIntent::of(&this.config);
+                        let groups = &mut intent.style.workspace_groups;
+                        groups.automatic = !groups.automatic;
+                        this.commit_sidebar(intent, cx);
+                    })),
+                ),
+            )
+            .child(
+                ui::row(
+                    theme,
                     "sidebar-show-changes-panel",
                     fl!("settings-sidebar-show-changes-panel"),
                 )
@@ -392,6 +414,22 @@ impl SettingsWindow {
                     on_value(cx, |this, placement, _, cx| {
                         this.save_preference(Preference::AgentsPlacement(placement), cx);
                     }),
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "sidebar-agent-tab-names",
+                    fl!("settings-sidebar-agent-tab-names"),
+                )
+                .description(fl!("settings-sidebar-agent-tab-names-description"))
+                .switch(self.preference_toggle(
+                    "sidebar-agent-tab-names-toggle",
+                    self.config.sidebar_style.show_agent_tab_names,
+                    Preference::SidebarAgentTabNames(
+                        !self.config.sidebar_style.show_agent_tab_names,
+                    ),
+                    cx,
                 )),
             )
             .child(

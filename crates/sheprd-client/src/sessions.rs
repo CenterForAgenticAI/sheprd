@@ -1,7 +1,9 @@
 //! The named local sessions one machine's Herdr installation owns, and which of
 //! them is running. A session socket outlives the daemon that created it, so a
 //! session's state can only come from a connect attempt, never the file itself.
-use crate::ssh::{self, CANDIDATES, script_command};
+#[cfg(any(windows, test))]
+use crate::ssh::script_command;
+use crate::ssh::{self, CANDIDATES};
 use crate::{
     Result, Stream,
     catalog::validate_target,
@@ -46,10 +48,9 @@ pub fn delete_local_session(executable: &Path, name: &str) -> Result<()> {
 pub fn delete_remote_session(target: &str, name: &str) -> Result<()> {
     validate_target(target)?;
     validate_delete(name)?;
-    delete_command(
-        script_command(target, &delete_script(name))?,
-        Duration::from_secs(45),
-    )
+    let (command, _channel) =
+        ssh::shared_script_command(target, &delete_script(name), crate::SshLane::Quick)?;
+    delete_command(command, Duration::from_secs(45))
 }
 
 fn stop_then_delete(

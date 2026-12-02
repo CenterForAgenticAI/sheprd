@@ -50,6 +50,7 @@ impl SettingsWindow {
             }
             "sidebar-show-agents" => c.show_agents != d.show_agents,
             "sidebar-agents-placement" => c.agents_placement != d.agents_placement,
+            "sidebar-agent-tab-names" => c.sidebar_style.show_agent_tab_names,
             "sidebar-show-agents-header" => c.show_agents_header != d.show_agents_header,
             "sidebar-show-search" => c.show_sidebar_search != d.show_sidebar_search,
             "sidebar-repository-icons" => c.show_repository_icons != d.show_repository_icons,
@@ -97,6 +98,7 @@ impl SettingsWindow {
             "general-copied-toast" => c.clipboard_overrides.enabled().is_some(),
             "general-clipboard-position" => c.clipboard_overrides.position().is_some(),
             "general-merged-worktrees" => c.remove_merged_worktrees != d.remove_merged_worktrees,
+            "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-update-beta" => c.updates.channel != d.updates.channel,
             "tabs-layout" => c.tab_layout != d.tab_layout,
             "tabs-position" => {
@@ -113,6 +115,7 @@ impl SettingsWindow {
             "tabs-pane-history" => shared.is_some_and(|s| s.pane_history),
             "chat-layout" => c.chat.layout != d.chat.layout,
             "chat-full-width" | "chat-width" => c.chat.max_width != d.chat.max_width,
+            "chat-agents" => c.chat.agents != d.chat.agents,
             "chat-launcher" => c.chat.launcher != d.chat.launcher,
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
             "chat-glide" => c.chat.glide != d.chat.glide,
@@ -212,6 +215,10 @@ impl SettingsWindow {
                     "general-merged-worktrees" => (
                         c.remove_merged_worktrees,
                         Preference::RemoveMergedWorktrees(!c.remove_merged_worktrees),
+                    ),
+                    "general-auto-update" => (
+                        c.updates.auto_update,
+                        Preference::AutoUpdate(!c.updates.auto_update),
                     ),
                     "general-update-beta" => {
                         let beta = c.updates.channel == crate::config::UpdateChannel::Beta;

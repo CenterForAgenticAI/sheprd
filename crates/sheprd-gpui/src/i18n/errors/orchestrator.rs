@@ -88,6 +88,27 @@ impl Localize for Error {
             Self::HostCannotTake => fl!("error-orchestrator-host-cannot-take"),
             Self::Teleport(error) => fl!("error-orchestrator-teleport", error = error.localize()),
             Self::PullRequestChanged => fl!("error-orchestrator-pull-request-changed"),
+            Self::ModelRefused {
+                agent,
+                model: Some(model),
+                detail,
+            } => fl!(
+                "error-orchestrator-model-refused-named",
+                agent = agent.as_str(),
+                model = model.as_str(),
+                detail = detail.as_str()
+            ),
+            Self::PromptNotTaken { agent } => {
+                fl!(
+                    "error-orchestrator-prompt-not-taken",
+                    agent = agent.as_str()
+                )
+            }
+            Self::ModelRefused { agent, detail, .. } => fl!(
+                "error-orchestrator-model-refused",
+                agent = agent.as_str(),
+                detail = detail.as_str()
+            ),
             Self::Work(error) => error.localize(),
             Self::OwnedAgent(error) => match error {
                 sheprd_remote::work::owned_agent::Error::Uncertain => {
@@ -125,6 +146,7 @@ fn step(operation: &str) -> &'static str {
         "Resolving the Beads folder" => "resolve-beads-folder", // i18n: data
         "Sending the message" => "send-message", // i18n: data
         "Sending the prompt" => "send-prompt", // i18n: data
+        "Starting Dolt" => "start-dolt",     // i18n: data
         "Starting the agent" => "start-agent", // i18n: data
         "Stopping the agent" => "stop-agent", // i18n: data
         // keep-sorted end
