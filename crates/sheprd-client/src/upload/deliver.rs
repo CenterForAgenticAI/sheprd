@@ -296,13 +296,15 @@ dest=$(CDPATH= cd -P -- "$raw" && pwd -P) || exit 1"#,
     ) -> String {
         let (stem, ext) = split_keep_both(name, false);
         let octal_mode = format!("{mode:04o}");
+        // Files publish strictly through atomic `link(2)` (`link` or GNU `ln -T`),
+        // never a check-then-rename fallback, so a concurrent writer's file can
+        // never be clobbered and an existing directory is never entered.
         shell(&format!(
             r#"umask 077
 part=
-lock=
-locked=0
+probe=
 complete=0
-trap 'if [ "$locked" = 1 ] && [ -n "$lock" ]; then rmdir -- "$lock" 2>/dev/null || true; fi; if [ "$complete" != 1 ] && [ -n "$part" ]; then rm -f -- "$part"; fi' 0
+trap 'if [ -n "$probe" ]; then rm -f -- "$probe"; fi; if [ "$complete" != 1 ] && [ -n "$part" ]; then rm -f -- "$part"; fi' 0
 trap 'exit 1' HUP INT TERM
 {resolve}
 part=$(mktemp "${{dest%/}}/.sheprd-part.XXXXXXXXXXXX") || exit 1
@@ -311,18 +313,22 @@ cat > "$part" || exit 1
 bytes=$(wc -c < "$part" | tr -d '[:space:]') || exit 1
 [ "$bytes" = {len} ] || exit 1
 chmod {octal_mode} "$part" || exit 1
+probe="${{part}}.hl"
+link_mode=
+if command -v link >/dev/null 2>&1 && link "$part" "$probe" 2>/dev/null; then
+  rm -f -- "$probe"
+  probe=
+  link_mode=link
+elif ln -T -- "$part" "$probe" 2>/dev/null; then
+  rm -f -- "$probe"
+  probe=
+  link_mode=ln_t
+else
+  exit 1
+fi
 name={name}
 stem={stem}
 ext={ext}
-has_link=0
-if command -v link >/dev/null 2>&1; then
-  has_link=1
-fi
-has_perl=0
-if command -v perl >/dev/null 2>&1; then
-  has_perl=1
-fi
-lock="${{dest%/}}/.sheprd-publish.lock"
 n=1
 final=
 while [ "$n" -le 999 ]; do
@@ -331,45 +337,19 @@ while [ "$n" -le 999 ]; do
   else
     cand="${{dest%/}}/$stem ($n)$ext"
   fi
-  if [ "$has_link" -eq 1 ] && link "$part" "$cand" 2>/dev/null; then
+  if [ "$link_mode" = link ]; then
+    if link "$part" "$cand" 2>/dev/null; then
+      rm -f -- "$part"
+      final="$cand"
+      break
+    fi
+  elif ln -T -- "$part" "$cand" 2>/dev/null; then
     rm -f -- "$part"
     final="$cand"
     break
-  fi
-  if ln -T -- "$part" "$cand" 2>/dev/null; then
-    rm -f -- "$part"
-    final="$cand"
-    break
-  fi
-  if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
-    if [ "$locked" -eq 0 ]; then
-      tries=0
-      while ! mkdir -m 0700 -- "$lock" 2>/dev/null; do
-        tries=$((tries + 1))
-        [ "$tries" -le 300 ] || exit 1
-        sleep 0.05 2>/dev/null || sleep 1
-      done
-      locked=1
-    fi
-    if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
-      if mv -n -T -- "$part" "$cand" 2>/dev/null && [ ! -e "$part" ]; then
-        final="$cand"
-        break
-      elif [ "$has_perl" -eq 1 ] && perl -e 'exit 1 if -e $ARGV[1] || -l $ARGV[1]; rename($ARGV[0], $ARGV[1]) or exit 1' "$part" "$cand" 2>/dev/null && [ ! -e "$part" ]; then
-        final="$cand"
-        break
-      elif [ "$has_perl" -eq 0 ] && mv -n -- "$part" "$cand" 2>/dev/null && [ ! -e "$part" ]; then
-        final="$cand"
-        break
-      fi
-    fi
   fi
   n=$((n + 1))
 done
-if [ "$locked" -eq 1 ]; then
-  rmdir -- "$lock" 2>/dev/null || true
-  locked=0
-fi
 [ -n "$final" ] || exit 1
 printf 'sheprd-deliver-complete:1\n%s\n' "$final" || exit 1
 complete=1
@@ -388,6 +368,13 @@ complete=1
         } else {
             "umask 022"
         };
+        // Directories extract hidden inside a 0700 staging dir, apply the
+        // preserved root permissions, and publish via a single rename:
+        // - GNU `mv --update=none-fail -T` / `mv -n -T` (RENAME_NOREPLACE on Linux)
+        // - `perl` `rename(2)` on BSD/macOS (atomic against files/symlinks via
+        //   ENOTDIR and non-empty dirs via ENOTEMPTY, and never nests)
+        // Concurrent Sheprd drops serialize on a lock outside `$dest` so no
+        // delivered filename in `$dest` can ever collide with the lock.
         shell(&format!(
             r#"{umask_line}
 stage=
@@ -403,20 +390,34 @@ printf 'sheprd-deliver-ready:1\n%s\n' "$dest" || exit 1
 tar -xzf - -C "$stage/payload" || exit 1
 cat >/dev/null 2>&1 || true
 chmod {octal_mode} "$stage/payload" || exit 1
-has_mv_nt=0
+publish_mode=
 if mkdir -- "$stage/.probe-src" 2>/dev/null; then
-  if mv -n -T -- "$stage/.probe-src" "$stage/.probe-dst" 2>/dev/null && [ -d "$stage/.probe-dst" ]; then
-    has_mv_nt=1
+  if mv --update=none-fail -T -- "$stage/.probe-src" "$stage/.probe-dst" 2>/dev/null && [ -d "$stage/.probe-dst" ]; then
+    publish_mode=mv_none_fail
+    rmdir -- "$stage/.probe-dst" 2>/dev/null || true
+  elif mv -n -T -- "$stage/.probe-src" "$stage/.probe-dst" 2>/dev/null && [ -d "$stage/.probe-dst" ]; then
+    publish_mode=mv_nt
     rmdir -- "$stage/.probe-dst" 2>/dev/null || true
   else
     rmdir -- "$stage/.probe-src" "$stage/.probe-dst" 2>/dev/null || true
   fi
 fi
-has_perl=0
-if command -v perl >/dev/null 2>&1; then
-  has_perl=1
+if [ -z "$publish_mode" ] && command -v perl >/dev/null 2>&1; then
+  publish_mode=perl
 fi
-lock="${{dest%/}}/.sheprd-publish.lock"
+[ -n "$publish_mode" ] || exit 1
+lock_root=
+if [ -n "${{HOME:-}}" ] && lock_home=$(CDPATH= cd -P -- "$HOME" 2>/dev/null && pwd -P); then
+  lock_root="${{lock_home%/}}/.cache/sheprd/locks"
+else
+  lock_tmp=$(CDPATH= cd -P -- "${{TMPDIR:-/tmp}}" && pwd -P) || exit 1
+  lock_root="${{lock_tmp%/}}/sheprd-locks-$(id -u)"
+fi
+(umask 077 && mkdir -p -- "$lock_root") || exit 1
+[ -d "$lock_root" ] && [ ! -L "$lock_root" ] || exit 1
+cksum_out=$(printf '%s' "$dest" | cksum) || exit 1
+set -- $cksum_out
+lock="${{lock_root%/}}/publish-${{1}}-${{2}}.lock"
 tries=0
 while ! mkdir -m 0700 -- "$lock" 2>/dev/null; do
   tries=$((tries + 1))
@@ -434,13 +435,13 @@ while [ "$n" -le 999 ]; do
     cand="${{dest%/}}/$name ($n)"
   fi
   if [ ! -e "$cand" ] && [ ! -L "$cand" ]; then
-    if [ "$has_mv_nt" -eq 1 ] && mv -n -T -- "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
+    if [ "$publish_mode" = mv_none_fail ] && mv --update=none-fail -T -- "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
       final="$cand"
       break
-    elif [ "$has_mv_nt" -eq 0 ] && [ "$has_perl" -eq 1 ] && perl -e 'exit 1 if -e $ARGV[1] || -l $ARGV[1]; rename($ARGV[0], $ARGV[1]) or exit 1' "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
+    elif [ "$publish_mode" = mv_nt ] && mv -n -T -- "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
       final="$cand"
       break
-    elif [ "$has_mv_nt" -eq 0 ] && [ "$has_perl" -eq 0 ] && mv -n -- "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
+    elif [ "$publish_mode" = perl ] && perl -e 'exit 1 if -e $ARGV[1] || -l $ARGV[1]; rename($ARGV[0], $ARGV[1]) or exit 1' "$stage/payload" "$cand" 2>/dev/null && [ ! -e "$stage/payload" ]; then
       final="$cand"
       break
     fi

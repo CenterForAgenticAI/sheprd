@@ -210,69 +210,94 @@ fn file_never_lands_inside_existing_directory_or_symlink_to_directory() {
 }
 
 #[test]
-fn noclobber_fallback_without_link_utility_preserves_existing_entries() {
+fn refuses_file_publish_without_atomic_hardlink_instead_of_racy_rename() {
     let src = tempfile::tempdir().unwrap();
     let dest = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
-    let empty_bin = tempfile::tempdir().unwrap();
+    let no_link_bin = tempfile::tempdir().unwrap();
     let incoming = src.path().join("note.txt");
     fs::write(&incoming, b"fresh").unwrap();
-
-    // Occupy slot 1 with a file, slot 2 with a dir, slot 3 with a dangling symlink.
     fs::write(dest.path().join("note.txt"), b"keep-1").unwrap();
-    fs::create_dir(dest.path().join("note (2).txt")).unwrap();
-    std::os::unix::fs::symlink(
-        dest.path().join("nonexistent"),
-        dest.path().join("note (3).txt"),
-    )
-    .unwrap();
 
-    // Build a minimal PATH directory with standard utilities, intentionally omitting `link`.
-    for tool in [
-        "cat", "chmod", "ln", "mktemp", "mv", "rm", "rmdir", "sleep", "tr", "wc", "mkdir",
-    ] {
+    // Build a PATH that has standard utilities plus a stub `ln` that fails on
+    // `-T` and intentionally omits `link`, simulating a host/FS without atomic hardlinks.
+    for tool in ["cat", "chmod", "mktemp", "rm", "tr", "wc", "mkdir"] {
         for dir in ["/bin", "/usr/bin"] {
             let candidate = Path::new(dir).join(tool);
             if candidate.exists() {
-                std::os::unix::fs::symlink(&candidate, empty_bin.path().join(tool)).unwrap();
+                std::os::unix::fs::symlink(&candidate, no_link_bin.path().join(tool)).unwrap();
                 break;
             }
         }
     }
-    fs::set_permissions(&incoming, fs::Permissions::from_mode(0o644)).unwrap();
+    let stub_ln = no_link_bin.path().join("ln");
+    fs::write(&stub_ln, "#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&stub_ln, fs::Permissions::from_mode(0o755)).unwrap();
 
     let cancelled = AtomicBool::new(false);
-    let delivered = deliver_to_host_with(
+    let result = deliver_to_host_with(
         std::slice::from_ref(&incoming),
         &DeliveryDestination::Directory(dest.path().to_string_lossy().into_owned()),
         &cancelled,
         |_, _| {},
         |script| {
             let mut cmd = local_shell(home.path(), script);
-            cmd.env("PATH", empty_bin.path());
+            cmd.env("PATH", no_link_bin.path());
             Ok(cmd)
         },
-    )
-    .unwrap();
+    );
 
     assert!(
-        delivered[0].ends_with("/note (4).txt"),
-        "expected slot 4, got {delivered:?}"
-    );
-    assert_eq!(fs::read(&delivered[0]).unwrap(), b"fresh");
-    assert_eq!(
-        fs::metadata(&delivered[0]).unwrap().permissions().mode() & 0o777,
-        0o644
+        result.is_err(),
+        "must fail instead of falling back to racy rename"
     );
     assert_eq!(fs::read(dest.path().join("note.txt")).unwrap(), b"keep-1");
+    for entry in fs::read_dir(dest.path()).unwrap() {
+        let name = entry.unwrap().file_name().to_string_lossy().into_owned();
+        assert!(!name.starts_with(".sheprd-part"), "leftover {name}");
+    }
+}
+
+#[test]
+fn file_named_publish_lock_does_not_block_later_folder_drops() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let lock_file = src.path().join(".sheprd-publish.lock");
+    fs::write(&lock_file, b"just a user file").unwrap();
+    let folder = src.path().join("assets");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("logo.txt"), b"ok").unwrap();
+
+    let cancelled = AtomicBool::new(false);
+    let dest_dir = DeliveryDestination::Directory(dest.path().to_string_lossy().into_owned());
+    let first = deliver_to_host_with(
+        std::slice::from_ref(&lock_file),
+        &dest_dir,
+        &cancelled,
+        |_, _| {},
+        |script| Ok(local_shell(home.path(), script)),
+    )
+    .unwrap();
+    assert!(first[0].ends_with("/.sheprd-publish.lock"));
+
+    let second = deliver_to_host_with(
+        std::slice::from_ref(&folder),
+        &dest_dir,
+        &cancelled,
+        |_, _| {},
+        |script| Ok(local_shell(home.path(), script)),
+    )
+    .unwrap();
+    assert!(second[0].ends_with("/assets"));
     assert_eq!(
-        fs::read_dir(dest.path().join("note (2).txt"))
-            .unwrap()
-            .count(),
-        0
+        fs::read(Path::new(&second[0]).join("logo.txt")).unwrap(),
+        b"ok"
     );
-    assert!(!dest.path().join("nonexistent").exists());
-    assert!(!dest.path().join(".sheprd-publish.lock").exists());
+    assert_eq!(
+        fs::read(dest.path().join(".sheprd-publish.lock")).unwrap(),
+        b"just a user file"
+    );
 }
 
 #[test]
