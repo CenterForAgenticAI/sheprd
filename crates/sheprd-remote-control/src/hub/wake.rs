@@ -135,8 +135,8 @@ const MAX_SCROLLBACK: usize = 100_000;
 
 /// Sheprd's settings on this computer.
 pub(super) fn settings_path() -> Option<PathBuf> {
-    let root = sheprd_client::local_path::config_root().ok()?;
-    Some(root.join("herdr/config-gpui.toml"))
+    let dir = sheprd_client::local_path::config_dir().ok()?;
+    Some(dir.join("config-gpui.toml"))
 }
 
 fn read_settings(path: &std::path::Path) -> (Option<toml::Table>, Option<toml::Table>) {
@@ -146,10 +146,21 @@ fn read_settings(path: &std::path::Path) -> (Option<toml::Table>, Option<toml::T
             .parse()
             .ok()
     }
-    (
-        read(&sheprd_client::settings_files::overrides_path(path)),
-        read(path),
-    )
+    let overrides_path = sheprd_client::settings_files::overrides_path(path);
+    let new_exists = std::fs::symlink_metadata(&overrides_path).is_ok()
+        || std::fs::symlink_metadata(path).is_ok();
+    if !new_exists
+        && let Some(legacy_dir) = path
+            .parent()
+            .and_then(sheprd_client::local_path::legacy_config_dir_for)
+    {
+        let legacy = legacy_dir.join("config-gpui.toml");
+        return (
+            read(&sheprd_client::settings_files::overrides_path(&legacy)),
+            read(&legacy),
+        );
+    }
+    (read(&overrides_path), read(path))
 }
 
 /// Whether the settings at `path` say new terminals use Herdr 2: the

@@ -24,8 +24,8 @@ Herdr 2's.
 1. Ask only what you cannot infer: what it shows, where (`status_bar`,
    `sidebar`, `panel` beside the terminals, or its own app in the activity
    bar), and what a click does.
-2. Create `~/.config/herdr/gpui-mods/NAME/` (`$XDG_CONFIG_HOME/herdr/gpui-mods`
-   when that is set; `%APPDATA%\herdr\gpui-mods` on Windows) with `mod.toml`
+2. Create `~/.config/sheprd/gpui-mods/NAME/` (`$XDG_CONFIG_HOME/sheprd/gpui-mods`
+   when that is set; `%APPDATA%\sheprd\gpui-mods` on Windows) with `mod.toml`
    and `main.luau`. The folder name must equal `name`.
 3. Run `sheprd mod check DIR` and fix every error it names, until it says
    the mod is valid. It runs the mod once without the app.

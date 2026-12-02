@@ -3,7 +3,7 @@
 # Put your overrides in config-gpui.local.toml beside this file.
 # Sheprd settings. Independent of the daemon config, except where a setting
 # below says it starts from one the daemon config already carries.
-# Save at $XDG_CONFIG_HOME/herdr/config-gpui.toml (default ~/.config/herdr/).
+# Save at $XDG_CONFIG_HOME/sheprd/config-gpui.toml (default ~/.config/sheprd/).
 # Omitted settings use defaults. Keys this build does not know, such as ones a
 # newer build reads, are ignored and named in a dismissible warning instead of
 # failing the load. [github] credentials are still refused.
@@ -868,7 +868,7 @@ message_effects = true
 # shortcuts = "label"
 # report_issue = "label"
 
-# Mods: sandboxed Luau folders in <config>/herdr/gpui-mods that add status
+# Mods: sandboxed Luau folders in <config>/sheprd/gpui-mods that add status
 # bar items, sidebar sections, and palette commands (docs/mods.md).
 # [mods]
 # false runs none.

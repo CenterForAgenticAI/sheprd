@@ -9,6 +9,7 @@ pub mod agent_choice;
 mod catalog;
 pub mod clipboard;
 mod compat;
+pub mod config_migration;
 mod connect;
 #[cfg(unix)]
 mod control_dir;

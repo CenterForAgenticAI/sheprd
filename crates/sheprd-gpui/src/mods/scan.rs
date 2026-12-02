@@ -29,6 +29,7 @@ impl Scanner {
         let spawned = thread::Builder::new()
             .name("herdr-mods-scan".into())
             .spawn(move || {
+                migrate_legacy_mods_dir(&dir);
                 loop {
                     let found = list(&dir);
                     *thread_names.lock().unwrap_or_else(PoisonError::into_inner) = found;
@@ -54,6 +55,23 @@ impl Scanner {
 impl Drop for Scanner {
     fn drop(&mut self) {
         self.stop.stop();
+    }
+}
+
+/// Migrates `<root>/herdr/gpui-mods` into `<root>/sheprd/gpui-mods` on first
+/// scan in case the scanner thread starts before `Config::load` completes.
+fn migrate_legacy_mods_dir(dir: &Path) {
+    let Some(parent) = dir.parent() else {
+        return;
+    };
+    let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    let Some(legacy_dir) = sheprd_client::local_path::legacy_config_dir_for(parent) else {
+        return;
+    };
+    if let Err(error) = sheprd_client::config_migration::migrate_entry(&legacy_dir, parent, name) {
+        tracing::warn!(%error, "could not migrate legacy mods directory");
     }
 }
 
