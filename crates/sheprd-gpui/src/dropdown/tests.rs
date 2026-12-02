@@ -415,3 +415,36 @@ fn the_button_and_rows_mirror_right_to_left(cx: &mut TestAppContext) {
         "{detail:?} before {row_label:?}"
     );
 }
+
+/// Rows rank by their width, not their characters: nine long rows of
+/// narrow letters do not crowd a shorter, wider row out of the measure,
+/// and an invisible mark takes no room.
+#[test]
+fn rows_rank_by_their_width() {
+    let choice = |label: &str| Choice {
+        label: label.to_owned().into(),
+        detail: Some("7b42d25".into()),
+    };
+    let choices: Vec<Choice> = std::iter::once(choice("WWWWWWWWWWWW"))
+        .chain((0..9).map(|index| choice(&format!("{}{index}", "i".repeat(30)))))
+        .chain([choice(&format!("i{}", "\u{2068}\u{2069}".repeat(40)))])
+        .collect();
+    // As a proportional face measures: W is four times as wide as i.
+    let width = |run: &str, _detail: bool| -> f32 {
+        run.chars()
+            .map(|ch| match ch {
+                'W' => 4.,
+                'i' | '0'..='9' => 1.,
+                _ => 1.,
+            })
+            .sum()
+    };
+    let ranked = by_width(&choices, width);
+    assert_eq!(ranked[0], 0, "the wide row leads: {ranked:?}");
+    assert_eq!(ranked.last(), Some(&10), "invisible marks take no room");
+    assert!(
+        by_characters(&choices)[..SIZERS]
+            .iter()
+            .all(|index| *index != 0)
+    );
+}

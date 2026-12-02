@@ -22,21 +22,56 @@ const LIST_MAX_HEIGHT: f32 = 260.;
 /// The longest rows measured for the list's width.
 const SIZERS: usize = 8;
 
+/// Row indices by their width, widest first, as `width` measures a run of
+/// text: a label, or a detail when its flag is set. Invisible marks are
+/// left out, as they take no room.
+fn by_width(choices: &[Choice], width: impl Fn(&str, bool) -> f32) -> Vec<usize> {
+    let visible_run =
+        |text: &str| -> String { text.chars().filter(|ch| !invisible(*ch)).collect() };
+    let widths: Vec<f32> = choices
+        .iter()
+        .map(|choice| {
+            width(&visible_run(&choice.label), false)
+                + choice
+                    .detail
+                    .as_ref()
+                    .map_or(0., |detail| width(&visible_run(detail), true))
+        })
+        .collect();
+    let mut ranked: Vec<usize> = (0..choices.len()).collect();
+    ranked.sort_by(|a, b| widths[*b].total_cmp(&widths[*a]));
+    ranked
+}
+
+/// Row indices by their visible characters, most first: the ranking of a
+/// list whose face is not known, as in a monospace one.
+fn by_characters(choices: &[Choice]) -> Vec<usize> {
+    let mut ranked: Vec<usize> = (0..choices.len()).collect();
+    ranked.sort_by_key(|index| {
+        std::cmp::Reverse(choices.get(*index).map_or(0, |choice| {
+            visible(&choice.label)
+                + choice
+                    .detail
+                    .as_ref()
+                    .map_or(0, |detail| visible(detail) + 2)
+        }))
+    });
+    ranked
+}
+
 /// The characters of `text` that take room: Unicode's invisible formatting
 /// marks, such as the isolation marks Fluent puts around a translated
 /// message's arguments, take none.
 fn visible(text: &str) -> usize {
-    text.chars()
-        .filter(|ch| {
-            !matches!(
-                ch,
-                '\u{200b}'..='\u{200f}'
-                    | '\u{202a}'..='\u{202e}'
-                    | '\u{2060}'..='\u{2069}'
-                    | '\u{feff}'
-            )
-        })
-        .count()
+    text.chars().filter(|ch| !invisible(*ch)).count()
+}
+
+/// Whether `ch` is one of Unicode's invisible formatting marks.
+fn invisible(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}'
+    )
 }
 
 /// One row of the list: its label, and a detail shown at the trailing edge.
@@ -77,6 +112,10 @@ pub(crate) struct Dropdown {
     /// The font of the details, such as a monospace face for hashes; the
     /// list's own when `None`.
     detail_font: Option<SharedString>,
+    /// The face the labels render in, which ranks the rows by their width.
+    font: Option<Font>,
+    /// Row indices, widest first, the head of which sizes the list.
+    ranked: Vec<usize>,
     focus: FocusHandle,
     scroll: UniformListScrollHandle,
 }
@@ -95,11 +134,14 @@ impl Dropdown {
         window.focus(&focus, cx);
         let scroll = UniformListScrollHandle::new();
         scroll.scroll_to_item(selected, ScrollStrategy::Center);
+        let ranked = by_characters(&choices);
         Self {
             id,
             choices,
             selected,
             detail_font: None,
+            font: None,
+            ranked,
             focus,
             scroll,
         }
@@ -108,6 +150,41 @@ impl Dropdown {
     pub(crate) fn with_detail_font(mut self, family: SharedString) -> Self {
         self.detail_font = Some(family);
         self
+    }
+
+    /// Rank the rows by their width in `font`, the face their labels render
+    /// in, and the details' own face, instead of by their characters.
+    pub(crate) fn measured_in(mut self, font: Font, cx: &App) -> Self {
+        self.font = Some(font);
+        self.rank(cx);
+        self
+    }
+
+    /// Show `choices` instead, with `selected` highlighted.
+    pub(crate) fn set_choices(&mut self, choices: Vec<Choice>, selected: usize, cx: &App) {
+        self.choices = choices;
+        self.selected = selected;
+        self.rank(cx);
+    }
+
+    fn rank(&mut self, cx: &App) {
+        let Some(face) = &self.font else {
+            self.ranked = by_characters(&self.choices);
+            return;
+        };
+        let text = cx.text_system();
+        let label_font = text.resolve_font(face);
+        let detail_font = self.detail_font.as_ref().map_or(label_font, |family| {
+            text.resolve_font(&font(family.clone()))
+        });
+        // Glyphs scale with the size alike, so any size ranks the same.
+        self.ranked = by_width(&self.choices, |run, detail| {
+            let font_id = if detail { detail_font } else { label_font };
+            run.chars()
+                .filter_map(|ch| text.advance(font_id, px(16.), ch).ok())
+                .map(|advance| f32::from(advance.width))
+                .sum()
+        });
     }
 
     pub(crate) fn focus(&self) -> &FocusHandle {
@@ -131,22 +208,14 @@ impl Dropdown {
         Key::Moved
     }
 
-    /// The rows with the most visible characters, which size the list's
-    /// width. Several are measured, since in a proportional face the most
-    /// characters need not be the widest.
+    /// The widest rows, which size the list's width. Several are laid out,
+    /// since the ranking by advances leaves out kerning and fallback faces.
     fn widest(&self) -> Vec<&Choice> {
-        let mut choices: Vec<&Choice> = self.choices.iter().collect();
-        choices.sort_by_key(|choice| {
-            std::cmp::Reverse(
-                visible(&choice.label)
-                    + choice
-                        .detail
-                        .as_ref()
-                        .map_or(0, |detail| visible(detail) + 2),
-            )
-        });
-        choices.truncate(SIZERS);
-        choices
+        self.ranked
+            .iter()
+            .take(SIZERS)
+            .filter_map(|index| self.choices.get(*index))
+            .collect()
     }
 }
 

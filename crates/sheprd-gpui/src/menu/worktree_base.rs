@@ -184,19 +184,7 @@ impl BasePicker {
                 }
                 self.bases = Some(bases);
                 self.unavailable = None;
-                let missing = self.apply_wanted();
-                // An open list shows the fresh rows, keeping its selection
-                // on the same name where it still is.
-                let choices = self.choices();
-                let chosen = self.chosen_row();
-                if let Some(list) = &mut self.list {
-                    let label = list.choices.get(list.selected).map(|row| row.label.clone());
-                    list.selected = label
-                        .and_then(|label| choices.iter().position(|row| row.label == label))
-                        .unwrap_or(chosen);
-                    list.choices = choices;
-                }
-                missing
+                self.apply_wanted()
             }
             Err(error) => {
                 tracing::warn!(%error, "Could not list the bases for a new worktree");
@@ -207,6 +195,20 @@ impl BasePicker {
                 }
                 None
             }
+        }
+    }
+
+    /// Show the latest listing in the open list, keeping its selection on
+    /// the same name where it still is.
+    fn refresh_list(&mut self, cx: &App) {
+        let choices = self.choices();
+        let chosen = self.chosen_row();
+        if let Some(list) = &mut self.list {
+            let label = list.choices.get(list.selected).map(|row| row.label.clone());
+            let selected = label
+                .and_then(|label| choices.iter().position(|row| row.label == label))
+                .unwrap_or(chosen);
+            list.set_choices(choices, selected, cx);
         }
     }
 
@@ -275,7 +277,9 @@ impl SheprdWindow {
                 else {
                     return;
                 };
-                if let Some(missing) = source.base.listed(result) {
+                let missing = source.base.listed(result);
+                source.base.refresh_list(cx);
+                if let Some(missing) = missing {
                     this.menu.error = Some(fl!("worktree-base-missing", branch = missing));
                 }
                 cx.notify();
@@ -340,6 +344,7 @@ impl SheprdWindow {
             return;
         }
         let mono = self.config.terminal.family.clone();
+        let ui = self.config.ui.family.clone();
         let Some(picker) = self.menu.worktree.as_mut().map(|source| &mut source.base) else {
             return;
         };
@@ -349,7 +354,8 @@ impl SheprdWindow {
         }
         picker.list = Some(
             Dropdown::open(ID, picker.choices(), picker.chosen_row(), window, cx)
-                .with_detail_font(mono.into()),
+                .with_detail_font(mono.into())
+                .measured_in(font(ui), cx),
         );
         // Opening reads the branches again, so the hashes shown are current.
         self.list_worktree_bases(cx);
