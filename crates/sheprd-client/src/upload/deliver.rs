@@ -122,7 +122,7 @@ mod posix {
     use crate::{
         StorageOperation,
         ssh::{ChildGuard, quote},
-        upload::posix::{check, copy, finish, line, retry, shell, spawn, total_size, write_bytes},
+        upload::posix::{check, copy, finish, retry, shell, spawn, total_size, write_bytes},
     };
     use std::{
         fs::{self, File},
@@ -575,6 +575,60 @@ complete=1
         Ok(())
     }
 
+    fn read_line(
+        stream: &mut UnixStream,
+        child: &mut ChildGuard,
+        cancelled: &AtomicBool,
+        last: &mut Instant,
+    ) -> Result<String> {
+        let mut bytes = Vec::new();
+        loop {
+            check(cancelled, *last)?;
+            let mut byte = [0];
+            match stream.read(&mut byte) {
+                Ok(0) => return Err(Error::UploadResponse),
+                Ok(_) => {
+                    *last = Instant::now();
+                    if byte[0] == b'\n' {
+                        return String::from_utf8(bytes).map_err(|_| Error::UploadResponse);
+                    }
+                    if bytes.len() >= LINE_LIMIT {
+                        return Err(Error::UploadResponse);
+                    }
+                    bytes.push(byte[0]);
+                }
+                Err(e) if retry(&e) => {
+                    if let Some(status) = child.0.try_wait().map_err(Error::UploadIo)? {
+                        loop {
+                            match stream.read(&mut byte) {
+                                Ok(0) => break,
+                                Ok(_) => {
+                                    *last = Instant::now();
+                                    if byte[0] == b'\n' {
+                                        return String::from_utf8(bytes)
+                                            .map_err(|_| Error::UploadResponse);
+                                    }
+                                    if bytes.len() >= LINE_LIMIT {
+                                        return Err(Error::UploadResponse);
+                                    }
+                                    bytes.push(byte[0]);
+                                }
+                                Err(e) if retry(&e) => break,
+                                Err(e) => return Err(Error::UploadIo(e)),
+                            }
+                        }
+                        if !status.success() {
+                            return Err(Error::UploadExit { status });
+                        }
+                        return Err(Error::UploadResponse);
+                    }
+                    std::thread::sleep(POLL);
+                }
+                Err(e) => return Err(Error::UploadIo(e)),
+            }
+        }
+    }
+
     pub(super) fn deliver(
         paths: &[PathBuf],
         destination: &DeliveryDestination,
@@ -599,20 +653,24 @@ complete=1
                     } => {
                         let script = receive_file_command(destination, &name, len, mode);
                         let (mut stream, mut child) = spawn(command(&script)?)?;
-                        if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-ready:1" {
+                        if read_line(&mut stream, &mut child, cancelled, &mut last)?
+                            != "sheprd-deliver-ready:1"
+                        {
                             return Err(Error::UploadResponse);
                         }
-                        let dest = line(&mut stream, cancelled, &mut last)?;
+                        let dest = read_line(&mut stream, &mut child, cancelled, &mut last)?;
                         copy(&mut file, &mut stream, len, cancelled, &mut last, |n| {
                             sent = sent.saturating_add(n);
                             progress(sent.min(total), total);
                         })?;
                         check(cancelled, last)?;
                         stream.shutdown(Shutdown::Write).map_err(Error::UploadIo)?;
-                        if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-complete:1" {
+                        if read_line(&mut stream, &mut child, cancelled, &mut last)?
+                            != "sheprd-deliver-complete:1"
+                        {
                             return Err(Error::UploadResponse);
                         }
-                        let final_path = line(&mut stream, cancelled, &mut last)?;
+                        let final_path = read_line(&mut stream, &mut child, cancelled, &mut last)?;
                         if !valid_remote_result(&dest, &final_path) {
                             return Err(Error::UploadResponse);
                         }
@@ -627,10 +685,12 @@ complete=1
                     } => {
                         let script = receive_dir_command(destination, &name, mode);
                         let (mut stream, mut child) = spawn(command(&script)?)?;
-                        if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-ready:1" {
+                        if read_line(&mut stream, &mut child, cancelled, &mut last)?
+                            != "sheprd-deliver-ready:1"
+                        {
                             return Err(Error::UploadResponse);
                         }
-                        let dest = line(&mut stream, cancelled, &mut last)?;
+                        let dest = read_line(&mut stream, &mut child, cancelled, &mut last)?;
                         let start_sent = sent;
                         let ceiling = start_sent.saturating_add(est_bytes).min(total);
                         let mut streamed = 0u64;
@@ -641,10 +701,12 @@ complete=1
                         })?;
                         check(cancelled, last)?;
                         stream.shutdown(Shutdown::Write).map_err(Error::UploadIo)?;
-                        if line(&mut stream, cancelled, &mut last)? != "sheprd-deliver-complete:1" {
+                        if read_line(&mut stream, &mut child, cancelled, &mut last)?
+                            != "sheprd-deliver-complete:1"
+                        {
                             return Err(Error::UploadResponse);
                         }
-                        let final_path = line(&mut stream, cancelled, &mut last)?;
+                        let final_path = read_line(&mut stream, &mut child, cancelled, &mut last)?;
                         if !valid_remote_result(&dest, &final_path) {
                             return Err(Error::UploadResponse);
                         }

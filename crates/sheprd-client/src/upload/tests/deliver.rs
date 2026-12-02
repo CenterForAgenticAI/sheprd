@@ -571,8 +571,11 @@ fn stalled_folder_stream_cancels_promptly() {
         std::thread::sleep(Duration::from_millis(40));
         trigger.store(true, std::sync::atomic::Ordering::Release);
     });
-    let mut stalled = Command::new("/bin/sh");
-    stalled.args(["-c", "sleep 30"]);
+    // Spawn `sleep` directly rather than `/bin/sh -c "sleep 30"` so ChildGuard
+    // kills the sleeping process itself instead of leaving a 30s orphan that
+    // could hold an inherited UnixStream fd open on macOS during parallel tests.
+    let mut stalled = Command::new("sleep");
+    stalled.arg("30");
     let started = Instant::now();
     let mut last = Instant::now();
     let result = stream_tar_command(stalled, &mut writer, &cancelled, &mut last, |_| {});
