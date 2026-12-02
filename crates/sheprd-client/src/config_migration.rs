@@ -13,7 +13,9 @@ use std::{
 };
 
 #[cfg(unix)]
-use rustix::fs::{AtFlags, Mode, OFlags, open, openat, renameat, statat, unlinkat};
+use rustix::fs::{AtFlags, Mode, OFlags, open, openat, statat, unlinkat};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 #[cfg(unix)]
 use rustix::process::geteuid;
 #[cfg(unix)]
@@ -100,11 +102,12 @@ pub fn move_entry(src: &Path, dst: &Path) -> io::Result<bool> {
     if src_meta.file_type().is_symlink() {
         return move_symlink(src, dst, parent);
     }
-    match fs::rename(src, dst) {
-        Ok(()) => {
+    match rename_noreplace(src, dst) {
+        Ok(true) => {
             sync_dir(parent);
             return Ok(true);
         }
+        Ok(false) => return Ok(false),
         Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
         Err(error)
             if matches!(
@@ -188,12 +191,19 @@ pub fn migrate_credential_file(old_dir: &Path, new_dir: &Path, name: &str) -> io
         Err(error) => return Err(error.into()),
     }
 
-    match renameat(&old_dir_fd, name, &new_dir_fd, name) {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    match renameat_with(&old_dir_fd, name, &new_dir_fd, name, RenameFlags::NOREPLACE) {
         Ok(()) => {
             let _ = new_dir_fd.sync_all();
             return Ok(true);
         }
-        Err(rustix::io::Errno::XDEV) => {}
+        Err(rustix::io::Errno::EXIST) => return Ok(false),
+        Err(
+            rustix::io::Errno::XDEV
+            | rustix::io::Errno::NOSYS
+            | rustix::io::Errno::OPNOTSUPP
+            | rustix::io::Errno::INVAL,
+        ) => {}
         Err(rustix::io::Errno::NOENT)
             if statat(&new_dir_fd, name, AtFlags::SYMLINK_NOFOLLOW).is_ok() =>
         {
@@ -202,9 +212,10 @@ pub fn migrate_credential_file(old_dir: &Path, new_dir: &Path, name: &str) -> io
         Err(error) => return Err(error.into()),
     }
 
-    // Cross-device fallback: read from the already-validated file descriptor
-    // rather than reopening by path so another writer cannot swap it, and wipe
-    // the buffer on drop.
+    // Fallback (cross-device or filesystems without RENAME_NOREPLACE): read
+    // from the already-validated file descriptor into a zeroizing buffer and
+    // publish via atomic noclobber persist so an existing destination is never
+    // overwritten.
     let mut bytes = Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
     source_file
         .take(MAX_CREDENTIAL_BYTES + 1)
@@ -338,11 +349,12 @@ fn move_symlink(src: &Path, dst: &Path, dst_parent: &Path) -> io::Result<bool> {
     let original = fs::read_link(src)?;
     let adjusted = adjusted_symlink_target(parent_dir(src), dst_parent, &original);
     if adjusted == original {
-        match fs::rename(src, dst) {
-            Ok(()) => {
+        match rename_noreplace(src, dst) {
+            Ok(true) => {
                 sync_dir(dst_parent);
                 return Ok(true);
             }
+            Ok(false) => return Ok(false),
             Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
             Err(error)
                 if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::AlreadyExists)
@@ -445,9 +457,16 @@ fn move_cross_device(
         let src_root = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
         copy_dir_recursive(src, staging.path(), &src_root, dst, 0)?;
         let staged_path = staging.keep();
-        if let Err(error) = fs::rename(&staged_path, dst) {
-            let _ = fs::remove_dir_all(&staged_path);
-            return Err(error);
+        match rename_noreplace(&staged_path, dst) {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = fs::remove_dir_all(&staged_path);
+                return Ok(());
+            }
+            Err(error) => {
+                let _ = fs::remove_dir_all(&staged_path);
+                return Err(error);
+            }
         }
         fs::remove_dir_all(src)?;
     }
@@ -524,6 +543,23 @@ fn copy_dir_recursive(
         }
     }
     Ok(())
+}
+
+/// Atomically renames `src` to `dst` without overwriting an existing `dst`
+/// where the OS provides `RENAME_NOREPLACE`/`RENAME_EXCL` (`Ok(false)` when
+/// `dst` already exists). Falls back to `fs::rename` on platforms or
+/// filesystems without no-replace rename support.
+fn rename_noreplace(src: &Path, dst: &Path) -> io::Result<bool> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    match renameat_with(CWD, src, CWD, dst, RenameFlags::NOREPLACE) {
+        Ok(()) => return Ok(true),
+        Err(rustix::io::Errno::EXIST) => return Ok(false),
+        Err(rustix::io::Errno::NOSYS | rustix::io::Errno::OPNOTSUPP | rustix::io::Errno::INVAL) => {
+        }
+        Err(error) => return Err(error.into()),
+    }
+    fs::rename(src, dst)?;
+    Ok(true)
 }
 
 fn parent_dir(path: &Path) -> &Path {

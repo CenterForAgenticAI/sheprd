@@ -257,6 +257,26 @@ fn migrate_credential_file_enforces_directory_mode_file_mode_links_and_symlinks(
 }
 
 #[test]
+fn rename_noreplace_never_overwrites_an_existing_file() {
+    let root = tempfile::tempdir().unwrap();
+    let src = root.path().join("src");
+    let dst = root.path().join("dst");
+    fs::write(&src, "stale").unwrap();
+    fs::write(&dst, "fresh").unwrap();
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        assert!(!rename_noreplace(&src, &dst).unwrap());
+        assert_eq!(fs::read_to_string(&dst).unwrap(), "fresh");
+        assert_eq!(fs::read_to_string(&src).unwrap(), "stale");
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (&src, &dst);
+    }
+}
+
+#[test]
 fn legacy_config_dir_for_matches_only_sheprd_directory() {
     assert_eq!(
         local_path::legacy_config_dir_for(Path::new("/home/me/.config/sheprd")),
