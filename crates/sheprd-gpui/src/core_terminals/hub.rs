@@ -281,15 +281,15 @@ pub(super) fn restarts() -> u64 {
 }
 
 /// Blocking: a fresh link to this computer's core for a start that began
-/// after `seen` restarts and failed. A `stale` core, which starts no
-/// terminals because its executable was replaced while it ran, is restarted
+/// after `seen` restarts and found the core stale, starting no terminals
+/// because its executable was replaced while it ran. The core is restarted
 /// from the same `herdr-core` a start would use, unless another start
-/// already restarted it since; programs in its terminals keep running. A
-/// start whose link was lost only joins the core running now.
-pub(super) fn repair(seen: u64, stale: bool) -> Result<CoreBackend, Error> {
+/// already restarted it since, when this only joins the new one; programs
+/// in its terminals keep running.
+pub(super) fn repair(seen: u64) -> Result<CoreBackend, Error> {
     let _restart = restart_lock();
     let endpoint = Endpoint::resolve(sheprd_client::login_env::var)?;
-    if restarts_now(stale, seen, RESTARTS.load(Ordering::Acquire)) {
+    if restarts_now(seen, RESTARTS.load(Ordering::Acquire)) {
         let binary = crate::bundled::locate(PROGRAM).ok_or(Error::NotBundled)?;
         sheprd_core_client::restart(&binary, sheprd_client::login_env::apply, START_TIMEOUT)?;
         RESTARTS.fetch_add(1, Ordering::Release);
@@ -297,10 +297,10 @@ pub(super) fn repair(seen: u64, stale: bool) -> Result<CoreBackend, Error> {
     dial_started(&endpoint)
 }
 
-/// Whether `repair` restarts the core: only a stale one, and only when no
-/// restart happened since the start began.
-pub(super) fn restarts_now(stale: bool, seen: u64, now: u64) -> bool {
-    stale && seen == now
+/// Whether `repair` restarts the core: only when no restart happened since
+/// the start began.
+pub(super) fn restarts_now(seen: u64, now: u64) -> bool {
+    seen == now
 }
 
 /// Joins a core `server start` or `server restart` just reported listening.

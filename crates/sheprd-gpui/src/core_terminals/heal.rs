@@ -29,7 +29,7 @@ pub(super) fn spawn(
         provider,
         repairs,
         |provider| provider.spawn(spawn),
-        |stale| super::hub::repair(seen, stale).map(Provider::Core),
+        || super::hub::repair(seen).map(Provider::Core),
     );
     let core = match provider {
         Provider::Core(core) if replaced => Some(core.clone()),
@@ -39,38 +39,34 @@ pub(super) fn spawn(
 }
 
 /// What [`spawn`] decides, over any provider: `start` once, and when the
-/// core is stale or the link to it was lost and `repairs`, ask `repair` for
-/// a provider on a fresh link (`true` when the core is stale and must be
-/// restarted) and `start` again there. True when `provider` was replaced.
+/// core is stale and `repairs`, ask `repair` for a provider on a fresh link
+/// to the restarted core and `start` again there. True when `provider` was
+/// replaced. Only a stale core's refusal is retried: the core ran nothing
+/// then, while a start whose link was lost may have started its program.
 pub(super) fn retry<P, T>(
     provider: &mut P,
     repairs: bool,
     start: impl Fn(&P) -> Result<T, Error>,
-    repair: impl FnOnce(bool) -> Result<P, Error>,
+    repair: impl FnOnce() -> Result<P, Error>,
 ) -> (Result<T, Error>, bool) {
     let stale = |error: Error| match error.stale_core() {
         true => Error::StaleCore(Box::new(error)),
         false => error,
     };
     let error = match start(provider) {
-        Err(error) if error.stale_core() || error.lost() => error,
+        Err(error) if error.stale_core() => error,
         started => return (started, false),
     };
     if !repairs {
         return (Err(stale(error)), false);
     }
-    let restart = error.stale_core();
-    if restart {
-        tracing::warn!(%error, "Restarting this computer's herdr-core, which cannot start terminals");
-    }
-    match repair(restart) {
+    tracing::warn!(%error, "Restarting this computer's herdr-core, which cannot start terminals");
+    match repair() {
         Ok(fresh) => {
             *provider = fresh;
             (start(provider).map_err(stale), true)
         }
-        Err(failed) if restart => (Err(Error::StaleCoreRestart(Box::new(failed))), false),
-        // A lost link with no core to join: the start fails as it did.
-        Err(_) => (Err(error), false),
+        Err(failed) => (Err(Error::StaleCoreRestart(Box::new(failed))), false),
     }
 }
 

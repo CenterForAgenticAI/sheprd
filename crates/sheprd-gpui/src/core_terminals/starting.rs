@@ -34,7 +34,7 @@ impl SheprdWindow {
         if let Some(core) = outcome.replaced()
             && host == Host::Local
         {
-            self.core_terminals.hub.adopt(core);
+            self.adopt_local_core(core, cx);
         }
         let outcome = outcome.take();
         let info = match outcome {

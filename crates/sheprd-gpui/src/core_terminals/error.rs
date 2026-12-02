@@ -44,12 +44,6 @@ impl Error {
         matches!(self, Self::Core(error) if error.stale_core())
     }
 
-    /// Whether the link to the core was lost, as when another start
-    /// restarted it.
-    pub(crate) fn lost(&self) -> bool {
-        matches!(self, Self::Core(sheprd_core_client::Error::Lost))
-    }
-
     /// Whether the host has no herdr-core installed, so its tabs stay with
     /// its Herdr until one is.
     pub(crate) fn core_missing(&self) -> bool {

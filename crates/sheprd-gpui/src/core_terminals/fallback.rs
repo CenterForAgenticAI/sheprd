@@ -133,7 +133,7 @@ impl SheprdWindow {
                     // take its link to the new core in place of the window's
                     // to the old one, then show, end, or report as usual.
                     if let Some(core) = replaced {
-                        self.core_terminals.hub.adopt(core);
+                        self.adopt_local_core(core, cx);
                     }
                     self.fallback_shell_started(found, kept, cx);
                 }
