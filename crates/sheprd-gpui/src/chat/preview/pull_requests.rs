@@ -1,7 +1,7 @@
 //! The `pull-requests` and `pull-requests-before` cases: an agent that
 //! pushed a branch, opened a pull request, and merged and commented on
 //! others, with the rail open. The first lists them in the rail's Pull
-//! requests section; the second is the same chat without that list.
+//! requests section, above the file it changed; the second is the same chat without that list.
 //! With the `mockup` feature, the app's pull request lookups know three of
 //! them, so their rows show titles and badge colors; the fourth, reviewed
 //! on an enterprise managed user's fork, shows as one no lookup knows.
@@ -44,6 +44,23 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
                 files: 0,
                 note: None,
             },
+        },
+        Entry {
+            id: EntryId(7),
+            kind: EntryKind::Tool(Tool {
+                call_id: "edit".into(),
+                content: vec![ToolContent::Diff {
+                    path: "/work/crates/sheprd-gpui/src/chat/view/rail.rs".into(), // i18n: data
+                    old: Some("work\nplan\nfiles\n".into()), // i18n: data
+                    new: "pulls\nwork\nplan\nfiles\n".into(), // i18n: data
+                }],
+                kind: ToolKind::Edit,
+                locations: Vec::new(),
+                parent: None,
+                started_ms: None,
+                status: ToolStatus::Completed,
+                title: "Edit rail.rs".into(), // i18n: data
+            }),
         },
         shell(2, "push", "`git push -u origin feat/chat-rail-pull-requests`", "To github.com:sheprd-labs/sheprd.git\n * [new branch] feat/chat-rail-pull-requests"), // i18n: data
         shell(3, "create", "`gh pr create --fill`", "https://github.com/sheprd-labs/sheprd/pull/1455"), // i18n: data
