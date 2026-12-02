@@ -192,11 +192,11 @@ impl SheprdWindow {
         app.spawn(async move |cx| {
             let answer = work.await;
             let updated = this.update(cx, |this, cx| {
-                this.remote_update_requested(&followed, answer, cx);
+                this.remote_update_requested(&followed, request_id, answer, cx);
                 cx.notify();
             });
             if updated.is_err() {
-                let _ = cx.update(|cx| super::batch::finish_in_flight(request_id, cx));
+                cx.update(|cx| super::batch::finish_in_flight(request_id, cx));
             }
         })
         .detach();
@@ -211,19 +211,23 @@ impl SheprdWindow {
     }
 
     /// What the install request answered: the updater's state, which the
-    /// following reads take on from, or why the machine refused.
+    /// following reads take on from, or why the machine refused. Always
+    /// finishes `request_id` even if the host was dropped, settled by a
+    /// status read, or started a newer request, and mutates the host only
+    /// when its current install still matches `request_id`.
     fn remote_update_requested(
         &mut self,
         machine: &Machine,
+        request_id: u64,
         answer: Result<super::Remote, Error>,
         cx: &mut Context<Self>,
     ) {
-        let mut request_id = None;
         if let Some(host) = self.remote_updates.host_mut(machine)
             && let Some(install) = host.install.as_mut()
+            && install.request_id == Some(request_id)
         {
             install.task = None;
-            request_id = install.request_id.take();
+            install.request_id = None;
             match answer {
                 Ok(remote) => {
                     host.read = Some(Ok(remote));
@@ -233,9 +237,7 @@ impl SheprdWindow {
                 Err(error) => install.failed = Some(std::sync::Arc::new(error)),
             }
         }
-        if let Some(id) = request_id {
-            super::batch::finish_in_flight(id, cx);
-        }
+        super::batch::finish_in_flight(request_id, cx);
     }
 
     /// Forgets a failed update, so the pill offers the release again.

@@ -4,7 +4,7 @@
 //! Settings > Fleet asking, where the user picks why and confirms; updating
 //! opens the batch confirmation dialog in the window. Nothing is signed or
 //! installed from here.
-use super::{Watches, in_window, settings::answer_when_done, socket, window_for};
+use super::{Watches, in_free_window, in_window, settings::answer_when_done, socket, window_for};
 use crate::{
     control::protocol::{
         Call, ErrorCode, Response,
@@ -151,7 +151,7 @@ pub(super) fn ask_fleet_update(
     view: &View,
     cx: &mut App,
 ) -> Response {
-    in_window(caller, cx, move |win, window, cx| {
+    in_free_window(caller, cx, move |win, window, cx| {
         let batch =
             win.plan_batch_remote_update(crate::remote_update::Scope::Fleet, Some(view), cx);
         let (targets, skipped) = batch.to_protocol();

@@ -55,3 +55,55 @@ fn host_update_all_with_nothing_eligible_opens_nothing(cx: &mut TestAppContext) 
     assert!(skipped.iter().any(|s| s.host == "Studio"));
     view.read_with(cx, |view, _| assert_eq!(view.menu.page, None));
 }
+
+#[gpui::test]
+fn mcp_host_update_and_update_all_announce_in_window(cx: &mut TestAppContext) {
+    use crate::control::protocol::{Call, Request, Via, hosts::HostOp};
+    use crate::control::server::{Watches, socket};
+
+    let (view, cx) = window(cx);
+    install(&view, cx, Ok(read(Phase::Offered)));
+    let address = socket::test_address();
+    let server = socket::Server::bind(&address.path).unwrap();
+    let mcp_caller = Caller {
+        via: Some(Via::Mcp {
+            client: Some("Cursor".into()),
+        }),
+        ..Caller::default()
+    };
+
+    for op in [
+        HostOp::UpdateAll,
+        HostOp::Update {
+            host: Some("Studio".into()),
+        },
+    ] {
+        let call = Call {
+            caller: mcp_caller.clone(),
+            op,
+        };
+        let path = server.path().to_owned();
+        let req = Request::Host(call.clone());
+        let handle = std::thread::spawn(move || socket::call(&path, &req));
+        let incoming = server.next().unwrap();
+        let mut watches = Watches::default();
+        cx.cx.update(|cx| serve(call, incoming, &mut watches, cx));
+        let response = handle.join().unwrap().unwrap();
+        assert!(!matches!(response, Response::Error { .. }), "{response:?}");
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
+            let flash = view
+                .flash
+                .as_ref()
+                .map(|(flash, _)| flash.text.to_string())
+                .unwrap();
+            assert!(flash.contains("Cursor") && flash.contains("MCP"), "{flash}");
+        });
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.dismiss_menu(window, cx);
+                view.flash = None;
+            });
+        });
+    }
+}

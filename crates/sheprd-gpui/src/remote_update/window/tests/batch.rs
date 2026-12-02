@@ -244,7 +244,7 @@ fn pending_local_waits_for_earlier_single_host_and_other_window_requests(
     let (win_b, cx) = cx.add_window_view(fixture_window);
 
     // Window A has an earlier single-host install request already in flight.
-    let m1 = cx.update(|_, cx| {
+    let (m1, id1) = cx.update(|_, cx| {
         win_a.update(cx, |view, cx| {
             let m1 = add_ssh(
                 view,
@@ -257,7 +257,7 @@ fn pending_local_waits_for_earlier_single_host_and_other_window_requests(
             let mut install = Install::new(Some("20261101.1".into()), Instant::now());
             install.request_id = Some(id1);
             view.remote_updates.host_mut(&m1).unwrap().install = Some(install);
-            m1
+            (m1, id1)
         })
     });
 
@@ -293,10 +293,120 @@ fn pending_local_waits_for_earlier_single_host_and_other_window_requests(
     // Window A's earlier request finishes: local update now triggers and clears.
     cx.update(|_, cx| {
         win_a.update(cx, |view, cx| {
-            view.remote_update_requested(&m1, Ok(offered("20261101.1", "20261109.2")), cx);
+            view.remote_update_requested(&m1, id1, Ok(offered("20261101.1", "20261109.2")), cx);
             assert_eq!(in_flight_count(cx), 0);
             assert!(!local_update_pending(cx));
         });
+    });
+}
+
+#[gpui::test]
+fn stale_install_answer_finishes_its_own_id_without_clobbering_a_newer_request(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::remote_update::batch::{
+        begin_in_flight, in_flight_count, local_update_pending, request_local_when_idle,
+    };
+    let (view, cx) = cx.add_window_view(fixture_window);
+
+    // 1) Host is removed, reconnected, and updated again before the old request returns.
+    view.update_in(cx, |view, window, cx| {
+        let m = add_ssh(
+            view,
+            "ssh:studio",
+            "Studio",
+            "me@studio",
+            Ok(offered("20261101.1", "20261109.2")),
+        );
+        let id1 = begin_in_flight(cx);
+        let mut first = Install::new(Some("20261101.1".into()), Instant::now());
+        first.request_id = Some(id1);
+        first.task = Some(gpui::Task::ready(()));
+        view.remote_updates.host_mut(&m).unwrap().install = Some(first);
+
+        // Host removed, then re-added and updated again with id2.
+        view.endpoints.pop();
+        view.poll_remote_updates(window, cx);
+        assert_eq!(in_flight_count(cx), 0);
+
+        add_ssh(
+            view,
+            "ssh:studio",
+            "Studio",
+            "me@studio",
+            Ok(offered("20261101.1", "20261109.2")),
+        );
+        let id2 = begin_in_flight(cx);
+        let mut second = Install::new(Some("20261101.1".into()), Instant::now());
+        second.request_id = Some(id2);
+        second.task = Some(gpui::Task::ready(()));
+        view.remote_updates.host_mut(&m).unwrap().install = Some(second);
+        request_local_when_idle(cx);
+        assert_eq!(in_flight_count(cx), 1);
+        assert!(local_update_pending(cx));
+
+        // Late answer for id1 must NOT touch id2's state or finish id2.
+        view.remote_update_requested(&m, id1, Err(Error::NotRunning), cx);
+        let install = view
+            .remote_updates
+            .host(&m)
+            .unwrap()
+            .install
+            .as_ref()
+            .unwrap();
+        assert_eq!(install.request_id, Some(id2));
+        assert!(install.task.is_some());
+        assert!(install.failed.is_none());
+        assert_eq!(in_flight_count(cx), 1);
+        assert!(local_update_pending(cx));
+
+        // Now id2 returns: clears host install request and unblocks local update.
+        view.remote_update_requested(&m, id2, Ok(offered("20261101.1", "20261109.2")), cx);
+        let install = view
+            .remote_updates
+            .host(&m)
+            .unwrap()
+            .install
+            .as_ref()
+            .unwrap();
+        assert_eq!(install.request_id, None);
+        assert!(install.task.is_none());
+        assert_eq!(in_flight_count(cx), 0);
+        assert!(!local_update_pending(cx));
+
+        // 2) An already-running status read settles host.install = None before id3 returns.
+        let id3 = begin_in_flight(cx);
+        let mut third = Install::new(Some("20261101.1".into()), Instant::now());
+        third.request_id = Some(id3);
+        third.task = Some(gpui::Task::ready(()));
+        view.remote_updates.host_mut(&m).unwrap().install = Some(third);
+        request_local_when_idle(cx);
+        assert_eq!(in_flight_count(cx), 1);
+        assert!(local_update_pending(cx));
+
+        view.remote_updates.host_mut(&m).unwrap().take(
+            Ok(Remote {
+                phase: Phase::Current,
+                latest: None,
+                current: Some("20261109.2".into()),
+                detail: None,
+            }),
+            Instant::now(),
+        );
+        assert!(view.remote_updates.host(&m).unwrap().install.is_none());
+
+        // When id3 later completes, it still finishes id3 and does not overwrite the settled read.
+        view.remote_update_requested(&m, id3, Ok(offered("20261101.1", "20261109.2")), cx);
+        assert_eq!(
+            view.remote_updates
+                .host(&m)
+                .unwrap()
+                .remote()
+                .and_then(|r| r.current.as_deref()),
+            Some("20261109.2")
+        );
+        assert_eq!(in_flight_count(cx), 0);
+        assert!(!local_update_pending(cx));
     });
 }
 
