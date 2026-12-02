@@ -109,6 +109,13 @@ impl<R: FnMut(Update)> Session<R> {
         if !self.transcript.status.accepts_prompts() {
             return Err(Rejection::NotReady);
         }
+        // The agent exited: it starts again, and the prompt waits for it.
+        if matches!(self.transcript.status, Status::Exited { .. }) {
+            if !self.restarts() {
+                return Err(Rejection::NotReady);
+            }
+            self.restart();
+        }
         if self.turn.is_some() || !self.ready || self.carrying() {
             let waiting = &self.transcript.queued;
             let text_size: usize = waiting.iter().map(|queued| queued.text.len()).sum();

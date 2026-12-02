@@ -6,6 +6,9 @@
 //! the new agent ([`super::Flow::Launch`]). Once a prompt has reached an
 //! agent, the one taking over gets the conversation with the user's next
 //! prompt ([`super::thread`]). A switch waits for a running turn to end.
+//!
+//! An agent that exited starts again the same way when the person prompts
+//! the chat, continuing its own session.
 
 use sheprd_chat_protocol::{
     Agent, Change, Cursor, Harnesses, Rejection, ServerMessage, Status, Transcript,
@@ -39,18 +42,46 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::AgentMissing);
         }
         if harnesses.current != Some(agent) {
-            self.switch(agent, harnesses.available.clone());
+            self.switch(agent, harnesses.available.clone(), false);
         }
         Ok(())
     }
 
-    fn switch(&mut self, agent: Agent, available: Vec<Agent>) {
+    /// Whether a prompt can start the chat's built-in agent again once it
+    /// has exited. A headless chat ends with its agent instead, and a
+    /// custom command is not one the chat can start.
+    pub(super) fn restarts(&self) -> bool {
+        !self.config.exit_with_agent
+            && !self.transcript.read_only
+            && self.transcript.harnesses.as_ref().is_some_and(|harnesses| {
+                harnesses.current.is_some() && harnesses.current == self.config.harness
+            })
+    }
+
+    /// Starts the agent that exited again, continuing its session, so the
+    /// prompt that asked for it waits until it is ready.
+    pub(super) fn restart(&mut self) {
+        let Some(harnesses) = self.transcript.harnesses.as_ref() else {
+            return;
+        };
+        let Some(agent) = harnesses.current else {
+            return;
+        };
+        let available = harnesses.available.clone();
+        self.switch(agent, available, true);
+    }
+
+    /// Hands the conversation to `agent`; `restart` when it is the one
+    /// that held it, started again after it exited.
+    fn switch(&mut self, agent: Agent, available: Vec<Agent>, restart: bool) {
         let leaving = self
             .config
             .harness
             .zip(self.acp_session.as_ref().map(|id| id.0.to_string()));
         self.keep_leaving();
-        self.thread.leaving(self.config.harness);
+        if !restart {
+            self.thread.leaving(self.config.harness);
+        }
         self.keep_switched(agent);
         let resume = self
             .thread
@@ -137,7 +168,13 @@ impl<R: FnMut(Update)> Session<R> {
             });
         }
         self.thread_changed();
-        if self.thread.started() {
+        if restart {
+            let notice = self.projector.notice(
+                sheprd_chat_protocol::NoticeLevel::Info,
+                format!("Starting {} again.", agent.display_name()),
+            );
+            self.emit(notice);
+        } else if self.thread.started() {
             let notice = self.projector.notice(
                 sheprd_chat_protocol::NoticeLevel::Info,
                 format!("Switched to {}.", agent.display_name()),

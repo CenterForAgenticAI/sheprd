@@ -38,6 +38,7 @@ mod picks;
 mod prompt_titles;
 mod pull_requests;
 mod questions;
+mod restart;
 mod resume;
 mod send_now;
 mod sent_notes;

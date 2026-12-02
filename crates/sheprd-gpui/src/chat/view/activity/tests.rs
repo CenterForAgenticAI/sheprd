@@ -113,6 +113,7 @@ fn waiting_outranks_working_but_not_a_dead_agent() {
     let exited = with(
         Status::Exited {
             message: String::new(),
+            restarts: false,
         },
         Vec::new(),
     );

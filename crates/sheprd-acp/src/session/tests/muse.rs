@@ -40,7 +40,7 @@ fn muse_exiting_with_a_closed_acp_gate_explains_the_build_check() {
         harness: HarnessId(0),
         stderr: vec!["muse acp is not available in this build".into()],
     });
-    let Status::Exited { message } = &harness.transcript().status else {
+    let Status::Exited { message, .. } = &harness.transcript().status else {
         panic!("expected exit guidance");
     };
     assert!(message.contains("muse acp --help"), "{message}");

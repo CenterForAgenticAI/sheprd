@@ -748,7 +748,11 @@ impl<R: FnMut(Update)> Session<R> {
         };
         let notice = self.projector.notice(level, message);
         self.emit(notice);
-        self.status(Status::Exited { message: summary });
+        let restarts = self.restarts();
+        self.status(Status::Exited {
+            message: summary,
+            restarts,
+        });
         self.keep_entries();
     }
 }
