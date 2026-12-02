@@ -361,12 +361,12 @@ impl Scan {
         if !waits {
             return None;
         }
-        let natural_limit = if self.slept {
+        let natural_limit = if self.watches {
+            None
+        } else if self.slept {
             self.tries
                 .zip(self.every_ms)
                 .map(|(tries, every)| tries.saturating_mul(every).saturating_add(self.before_ms))
-        } else if self.watches {
-            None
         } else {
             Some(self.before_ms)
         };
