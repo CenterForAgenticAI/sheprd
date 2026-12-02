@@ -321,3 +321,45 @@ fn quiet_turn_after_assistant_reply_shows_waiting_instead_of_writing() {
     assert_eq!(quiet.phase, Phase::Working);
     assert_eq!(quiet.doing, "Waiting for background work");
 }
+
+#[core::prelude::v1::test]
+fn a_step_that_waits_says_what_for_how_often_and_how_far_along() {
+    let bare = |text: &str| text.replace(['\u{2068}', '\u{2069}'], "");
+    let mut wait = tool(
+        ToolKind::Execute,
+        "`for i in $(seq 1 9); do sleep 60; gh pr checks 1827 | grep -q pending || break; done`",
+        ToolStatus::InProgress,
+    );
+    wait.started_ms = Some(1_000);
+    let transcript = working(vec![prompt(), EntryKind::Tool(wait)]);
+    let working = Working::of(&transcript, 1_000 + 270_000).unwrap();
+    assert_eq!(working.phase, Phase::Polling);
+    assert_eq!(bare(&working.doing), "Waiting for CI checks on #1827");
+    assert_eq!(bare(working.step.as_deref().unwrap()), "4m 30s of 9m");
+    let wait_row = working.wait.unwrap();
+    assert_eq!(bare(wait_row.cadence.as_deref().unwrap()), "every 1m");
+    assert_eq!(wait_row.progress, Some(500));
+
+    // Past its bound, it says how long it has run, with no bar.
+    let over = Working::of(&transcript, 1_000 + 600_000).unwrap();
+    assert_eq!(bare(over.step.as_deref().unwrap()), "10m 0s");
+    assert_eq!(over.wait.unwrap().progress, None);
+
+    // Waiting on the user, nothing says how it checks.
+    let asked = Working::of(&transcript, 2_000)
+        .unwrap()
+        .waiting(ChatInput::Composer);
+    assert_eq!(asked.phase, Phase::Waiting);
+    assert_eq!(asked.wait, None);
+}
+
+#[core::prelude::v1::test]
+fn an_ordinary_command_still_runs() {
+    let transcript = working(vec![
+        prompt(),
+        step("`cargo test -p sheprd-gpui`", ToolStatus::InProgress),
+    ]);
+    let working = Working::of(&transcript, 0).unwrap();
+    assert_eq!(working.phase, Phase::Running);
+    assert_eq!(working.wait, None);
+}
