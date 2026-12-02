@@ -56,6 +56,47 @@ enum GitHubSample {
         )
     }
 
+    static var issueLists: IssueLists {
+        func issue(
+            _ owner: String, _ repo: String, _ number: UInt64, _ title: String, ago: TimeInterval,
+            state: GitHubIssueState = .open, stateReason: GitHubIssueStateReason = .none,
+            author: String = "octocat", assignees: [String] = [],
+            labels: [(String, String)] = [], comments: Int = 0,
+            assigned: Bool = false, created: Bool = false
+        ) -> GitHubSearchIssue {
+            GitHubSearchIssue(
+                host: host, owner: owner, repo: repo, number: number, title: title,
+                state: state, stateReason: stateReason, author: author, assignees: assignees,
+                labels: labels.map { GitHubIssueLabel(name: $0.0, color: $0.1) },
+                commentCount: comments, updatedAt: .now.addingTimeInterval(-ago),
+                isAssignedToMe: assigned, isCreatedByMe: created
+            )
+        }
+        return IssueLists(
+            items: [
+                issue("sheprd-labs", "sheprd", 1408, "Add GitHub issues tab and worktree creation on iOS", ago: 1500,
+                      author: "octocat", assignees: ["octocat"], labels: [("ios", "0a84ff"), ("enhancement", "a371f7")],
+                      comments: 4, assigned: true, created: true),
+                issue("sheprd-labs", "sheprd", 1402, "Search field loses focus when computer reconnects", ago: 3600,
+                      author: "hubot", labels: [("bug", "d73a4a"), ("ios", "0a84ff")], comments: 2),
+                issue("sheprd-labs", "sheprd", 1395, "Relay reconnect drops queued terminal resize on wake", ago: 3 * 3600,
+                      author: "hubot", assignees: ["octocat"], labels: [("bug", "d73a4a"), ("relay", "fbca04")],
+                      comments: 7, assigned: true),
+                issue("sheprd-labs", "herdr-site", 221, "Document private relay token rotation", ago: 86400,
+                      author: "monalisa", assignees: ["octocat"], labels: [("docs", "0075ca")],
+                      comments: 1, assigned: true),
+                issue("sheprd-labs", "sheprd", 1389, "Surface VM reservation owner in machine list", ago: 2 * 86400,
+                      author: "octocat", labels: [("enhancement", "a371f7")], comments: 3, created: true),
+                issue("sheprd-labs", "sheprd-apns", 61, "Alert when APNs signing key is within 30 days", ago: 4 * 86400,
+                      author: "octocat", labels: [("ops", "e99695")], comments: 0, created: true),
+                issue("sheprd-labs", "sheprd", 1360, "Keep pull request filter selection across restarts", ago: 6 * 86400,
+                      state: .closed, stateReason: .completed, author: "octocat", labels: [("ios", "0a84ff")],
+                      comments: 5, created: true),
+            ],
+            states: Set(IssueFilter.State.allCases)
+        )
+    }
+
     /// Workspaces carrying some of the sample branches.
     static var computers: [ComputerWorkspaces] {
         guard enabled else { return [] }

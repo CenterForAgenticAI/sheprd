@@ -15,9 +15,15 @@ final class GitHubDirect {
     /// thread; a read that answered first wins.
     private init() {
         Task {
-            let cached = await Task.detached(priority: .userInitiated) { Cache.shared.pullRequestLists() }.value
-            guard let cached, case .unread = lists else { return }
-            lists = .read(cached)
+            let (cachedPulls, cachedIssues) = await Task.detached(priority: .userInitiated) {
+                (Cache.shared.pullRequestLists(), Cache.shared.issueLists())
+            }.value
+            if let cachedPulls, case .unread = lists {
+                lists = .read(cachedPulls)
+            }
+            if let cachedIssues, case .unread = issueLists {
+                issueLists = .read(cachedIssues)
+            }
         }
     }
 
@@ -38,23 +44,50 @@ final class GitHubDirect {
         }
     }
 
+    /// The issue lists, as last read.
+    enum IssueListsState: Equatable {
+        case unread
+        case noAccount
+        /// GitHub could not be read; `last` stays shown when there was one.
+        case failed(last: IssueLists?)
+        case read(IssueLists)
+
+        var lists: IssueLists? {
+            switch self {
+            case let .read(lists): lists
+            case let .failed(last): last
+            case .unread, .noAccount: nil
+            }
+        }
+    }
+
     private(set) var badges = DirectBadges()
     private(set) var lists = Lists.unread
+    private(set) var issueLists = IssueListsState.unread
     /// Whether a read the person is waiting on runs: the first since the
     /// lists appeared, not the quiet one each minute after it.
     private(set) var loadingLists = false
+    private(set) var loadingIssueLists = false
     /// The phone's own github.com login, while signed in.
     private(set) var ownLogin: String?
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored private var readingBadges = false
     /// The lists' read under way, by what its answer depends on.
     @ObservationIgnored private let listReads = LatestRead<ListRead>()
+    @ObservationIgnored private let issueListReads = LatestRead<IssueListReadKey>()
 
     /// What a lists read's answer depends on: the states asked for, and the
     /// account read with, so signing in or out replaces a read under way
     /// rather than joining it.
     private struct ListRead: Equatable {
         var states: Set<PullRequestFilter.State>
+        var login: String?
+        var signOuts: Int
+    }
+
+    private struct IssueListReadKey: Equatable {
+        var states: Set<IssueFilter.State>
+        var repositories: [String]
         var login: String?
         var signOuts: Int
     }
@@ -82,6 +115,11 @@ final class GitHubDirect {
     func listed(_ route: PullRequestRoute) -> GitHubSearchPull? {
         let all = (lists.lists?.mine ?? []) + (lists.lists?.reviewRequested ?? [])
         return all.first { $0.names(route) }
+    }
+
+    /// The listed issue `route` names.
+    func listedIssue(_ route: IssueRoute) -> GitHubSearchIssue? {
+        issueLists.lists?.items.first { $0.names(route) }
     }
 
     /// Follows the phone's own sign-in, once, to drop what was read with
@@ -116,7 +154,9 @@ final class GitHubDirect {
         signOuts += 1
         badges = DirectBadges()
         lists = .unread
+        issueLists = .unread
         Cache.shared.save(pullRequestLists: nil)
+        Cache.shared.save(issueLists: nil)
         Task { await reader.forgetAnswers() }
     }
 
@@ -164,10 +204,47 @@ final class GitHubDirect {
         }
     }
 
+    /// Reads the issue lists in `states`; `shown` when the person is waiting
+    /// on it, so the list shows its refresh spinner.
+    func refreshIssueLists(
+        source: Lenders,
+        states: Set<IssueFilter.State>,
+        repositories: [String] = [],
+        shown: Bool = false
+    ) async {
+        if shown { loadingIssueLists = true }
+        let normalized = Array(Set(repositories.map { $0.lowercased() })).sorted()
+        await issueListReads.run(
+            IssueListReadKey(states: states, repositories: normalized, login: ownLogin, signOuts: signOuts)
+        ) { [weak self] in
+            await self?.readIssueLists(source: source, states: states, repositories: normalized)
+        }
+        if !issueListReads.isRunning { loadingIssueLists = false }
+    }
+
+    private func readIssueLists(source: Lenders, states: Set<IssueFilter.State>, repositories: [String]) async {
+        let mine = signOuts
+        let read = await reader.issueLists(source: source, states: states, repositories: repositories)
+        guard mine == signOuts, !Task.isCancelled else { return }
+        switch read {
+        case let .found(found):
+            issueLists = .read(found)
+            Cache.shared.save(issueLists: found)
+        case .noAccount:
+            issueLists = .noAccount
+            Cache.shared.save(issueLists: nil)
+        case .failed: issueLists = .failed(last: issueLists.lists)
+        }
+    }
+
     #if DEBUG
     /// Sample answers for screenshots, with no computer or account.
     func showSample(_ lists: PullRequestLists) {
         self.lists = .read(lists)
+    }
+
+    func showSampleIssues(_ lists: IssueLists) {
+        issueLists = .read(lists)
     }
 
     /// Holds the lists as loading for `seconds`, as a read would.
@@ -190,6 +267,16 @@ extension Fleet {
     /// checked out.
     var computerWorkspaces: [ComputerWorkspaces] {
         machines.map { ComputerWorkspaces(device: $0.id, computer: $0.computer.name, workspaces: $0.home?.workspaces ?? []) }
+    }
+
+    /// Unique `owner/repo` names on `github.com` checked out across paired
+    /// computers, sorted for stable queries.
+    var gitHubRepositories: [String] {
+        let names = machines.flatMap { $0.home?.workspaces ?? [] }.compactMap { workspace -> String? in
+            guard let github = workspace.github, GitHubHost(github.host)?.name == "github.com" else { return nil }
+            return "\(github.owner)/\(github.repo)".lowercased()
+        }
+        return Array(Set(names)).sorted()
     }
 }
 
@@ -243,9 +330,54 @@ private struct GitHubRefresh: ViewModifier {
     }
 }
 
+private struct GitHubIssueRefresh: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    @AppStorage(IssueFilter.key) private var filter = IssueFilter()
+
+    private struct Key: Equatable {
+        var active: Bool
+        var login: String?
+        var states: Set<IssueFilter.State>
+        var repositories: [String]
+    }
+
+    func body(content: Content) -> some View {
+        let direct = GitHubDirect.shared
+        let repositories = model.fleet.gitHubRepositories
+        content
+            .onAppear { direct.watchSignIn() }
+            .task(id: Key(active: phase == .active, login: direct.ownLogin, states: filter.states, repositories: repositories)) {
+                guard phase == .active else { return }
+                #if DEBUG
+                if GitHubSample.enabled {
+                    direct.showSampleIssues(GitHubSample.issueLists)
+                    return
+                }
+                #endif
+                var first = true
+                while !Task.isCancelled {
+                    await direct.refreshIssueLists(
+                        source: model.fleet.gitHubLenders,
+                        states: filter.states,
+                        repositories: repositories,
+                        shown: first
+                    )
+                    first = false
+                    try? await Task.sleep(for: GitHubDirect.refresh)
+                }
+            }
+    }
+}
+
 extension View {
     /// Keeps the Workspaces tab's GitHub reads fresh while it is in front.
     func gitHubRefresh(showsLists: Bool) -> some View {
         modifier(GitHubRefresh(showsLists: showsLists))
+    }
+
+    /// Keeps the Issues list fresh while it is in front.
+    func gitHubIssueRefresh() -> some View {
+        modifier(GitHubIssueRefresh())
     }
 }

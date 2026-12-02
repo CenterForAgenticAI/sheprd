@@ -15,10 +15,10 @@ final class LuauPullRequestsTabTests: XCTestCase {
         app.launch()
 
         choose("Luau", in: app)
-        app.buttons["PRs"].firstMatch.tap()
+        app.buttons["GitHub"].firstMatch.tap()
         let teleport = app.staticTexts["Teleport: carry checkpoints across hosts"]
         XCTAssertTrue(teleport.waitForExistence(timeout: 10))
-        attach(app, "Luau PRs tab")
+        attach(app, "Luau GitHub tab")
 
         teleport.tap()
         XCTAssertTrue(app.navigationBars["#1345"].waitForExistence(timeout: 5))
@@ -35,7 +35,7 @@ final class LuauPullRequestsTabTests: XCTestCase {
         // Back to SwiftUI, live: the same rows.
         app.buttons["Settings"].firstMatch.tap()
         choose("SwiftUI", in: app)
-        app.buttons["PRs"].firstMatch.tap()
+        app.buttons["GitHub"].firstMatch.tap()
         XCTAssertTrue(teleport.waitForExistence(timeout: 10))
     }
 
