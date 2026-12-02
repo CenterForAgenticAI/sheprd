@@ -130,8 +130,12 @@ enum Command {
     /// Do what the user asked, on a thread of its own.
     Act(Action),
     /// An action finished: read the database again, and sync when it changed
-    /// a source.
-    Acted { resync: bool },
+    /// a source. `repaired` is a source it fixed, read again without waiting
+    /// out its last failure's backoff.
+    Acted {
+        resync: bool,
+        repaired: Option<SourceKey>,
+    },
     /// Look up a pull request's status, checks, and merge state by number.
     LoadPullRequest(u64),
     LoadAgents {
@@ -456,7 +460,10 @@ impl Worker {
                     }
                     self.publish();
                 }
-                Ok(Command::Acted { resync }) => {
+                Ok(Command::Acted { resync, repaired }) => {
+                    if let Some(key) = repaired {
+                        self.repaired(&key);
+                    }
                     if resync {
                         let token = self.request.token.clone();
                         self.sync(token.as_ref());
@@ -490,6 +497,13 @@ impl Worker {
         self.checks.clear();
     }
 
+    /// Forgets `key`'s failures, which an action just fixed, so the next
+    /// sync reads it rather than waiting out their backoff.
+    fn repaired(&mut self, key: &SourceKey) {
+        self.retry.retain(|(waiting, _)| waiting != key);
+        self.failures.remove(key);
+    }
+
     /// Reads pasted tokens from `stores`, forgetting those read from the old
     /// ones, and everything else [`Self::refreshed`] does.
     fn stores_changed(&mut self, stores: Stores) {
@@ -520,6 +534,7 @@ impl Worker {
             return;
         }
         let resync = action.changes_items();
+        let repaired = action.repairs().cloned();
         let (notices, commands, actions) = (
             self.notices.clone(),
             self.commands.clone(),
@@ -527,9 +542,11 @@ impl Worker {
         );
         let spawned = spawn_action(move |cancelled| {
             let outcome = super::actions::perform(&site, &action, cancelled).map_err(Arc::new);
+            let outcome_ok = outcome.is_ok();
             push(&notices, Notice { outcome });
             actions.fetch_sub(1, Ordering::SeqCst);
-            let _ = commands.try_send(Command::Acted { resync });
+            let repaired = repaired.filter(|_| outcome_ok);
+            let _ = commands.try_send(Command::Acted { resync, repaired });
         });
         if let Err(error) = spawned {
             self.actions.fetch_sub(1, Ordering::SeqCst);

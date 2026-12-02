@@ -203,6 +203,18 @@ impl OrchestratorView {
         frame: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.drop_down_at(menu, Anchor::TopRight, frame, cx)
+    }
+
+    /// [`Self::drop_down`] hung by `anchor`'s corner: `TopLeft` for a
+    /// control near the left edge, whose menu opens rightward.
+    pub(super) fn drop_down_at(
+        &self,
+        menu: Menu,
+        anchor: Anchor,
+        frame: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let shut = cx.listener(move |this, event: &MouseDownEvent, _, cx| {
             let on_control = this
                 .menu_room
@@ -215,10 +227,16 @@ impl OrchestratorView {
             this.menu = None;
             cx.notify();
         });
-        div().absolute().top_full().right_0().child(
+        let edge = div().absolute().top_full();
+        let edge = if anchor == Anchor::TopLeft {
+            edge.left_0()
+        } else {
+            edge.right_0()
+        };
+        edge.child(
             deferred(
                 anchored()
-                    .anchor(Anchor::TopRight)
+                    .anchor(anchor)
                     .offset(point(px(0.), px(MENU_DROP)))
                     .snap_to_window_with_margin(px(MENU_GAP))
                     .child(div().on_mouse_down_out(shut).child(frame)),
