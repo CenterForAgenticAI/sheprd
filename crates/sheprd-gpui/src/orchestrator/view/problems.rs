@@ -49,10 +49,10 @@ pub(super) enum Fix {
 pub(super) struct Problem {
     pub(super) kind: Kind,
     pub(super) hue: usize,
-    /// The project's name.
+    /// The project's name, which two projects may share.
     pub(super) project: String,
-    /// What it concerns, to tell when it is new: the repository's key and
-    /// the source, if it is one source's.
+    /// What it concerns: the repository's key, which tells projects apart,
+    /// and the source, if it is one source's.
     pub(super) at: (String, Option<SourceKey>),
     /// The full message, led by the project, for Copy details.
     pub(super) text: String,
@@ -63,19 +63,33 @@ pub(super) struct Problem {
 pub(super) struct Group {
     pub(super) kind: Kind,
     pub(super) hue: usize,
+    /// The projects' names, one per project even when two share a name.
     pub(super) projects: Vec<String>,
+    /// The projects' repository keys, which tell them apart.
+    keys: Vec<String>,
     /// The Beads sources a Start Dolt button starts, by repository key.
     pub(super) sources: Vec<(String, SourceKey)>,
 }
 
+/// A problem as seen or dismissed: where it is, and what it said there.
+pub(super) type ProblemId = (String, Option<SourceKey>, String);
+
 /// Which problems were seen in the problems list, which banners were
-/// dismissed, and what synced, so a problem there later is new.
+/// dismissed, and what synced, so a problem there later is new. What syncs
+/// again forgets that its old problem was seen or dismissed, so the same
+/// failure returning shows again.
 #[derive(Default)]
 pub(super) struct ProblemState {
-    /// What each problem was seen as when the list was last opened.
-    pub(super) seen: HashSet<String>,
-    pub(super) dismissed: HashSet<String>,
+    /// Each problem as it was when the list was last opened.
+    pub(super) seen: HashSet<ProblemId>,
+    pub(super) dismissed: HashSet<ProblemId>,
     healthy: HashSet<(String, Option<SourceKey>)>,
+}
+
+impl Problem {
+    pub(super) fn id(&self) -> ProblemId {
+        (self.at.0.clone(), self.at.1.clone(), self.text.clone())
+    }
 }
 
 impl Kind {
@@ -155,11 +169,11 @@ impl OrchestratorView {
             let project = repo.name();
             let snapshot = &repo.snapshot;
             let mut push = |kind: Kind, hue, source: Option<&SourceKey>, text: String| {
-                // Worktrees of one repository each read the same sources.
+                // One project's sources failing alike are one problem.
                 let at = (repo.key.clone(), source.cloned());
                 if problems
                     .iter()
-                    .any(|seen| seen.kind == kind && seen.project == project)
+                    .any(|seen| seen.kind == kind && seen.at.0 == repo.key)
                 {
                     return;
                 }
@@ -235,13 +249,15 @@ impl OrchestratorView {
                         kind: problem.kind.clone(),
                         hue: problem.hue,
                         projects: Vec::new(),
+                        keys: Vec::new(),
                         sources: Vec::new(),
                     });
                     groups.len() - 1
                 }
             };
             let group = &mut groups[index];
-            if !group.projects.contains(&problem.project) {
+            if !group.keys.contains(&problem.at.0) {
+                group.keys.push(problem.at.0.clone());
                 group.projects.push(problem.project.clone());
             }
             if let (Kind::DoltDown, (repo, Some(source))) = (&problem.kind, &problem.at) {
@@ -263,26 +279,35 @@ impl OrchestratorView {
                 !problem.kind.urgent()
                     && problem.hue == RED
                     && state.healthy.contains(&problem.at)
-                    && !state.dismissed.contains(&problem.text)
-                    && !state.seen.contains(&problem.text)
+                    && !state.dismissed.contains(&problem.id())
+                    && !state.seen.contains(&problem.id())
             })
             .collect()
     }
 
-    /// Notes what reads cleanly now, after the workers reported.
+    /// Notes what reads cleanly now, after the workers reported, and
+    /// forgets that its old problems were seen or dismissed. One still
+    /// listed there, such as read-only shared data, is kept.
     pub(super) fn note_healthy(&mut self) {
-        let healthy = &mut self.problem_state.healthy;
+        let mut now = HashSet::new();
         for repo in &self.repos {
             let snapshot = &repo.snapshot;
             if snapshot.repo.is_some() && snapshot.error.is_none() {
-                healthy.insert((repo.key.clone(), None));
+                now.insert((repo.key.clone(), None));
             }
             for status in &snapshot.sources {
                 if matches!(status.state, SyncState::Synced { .. }) {
-                    healthy.insert((repo.key.clone(), Some(status.key.clone())));
+                    now.insert((repo.key.clone(), Some(status.key.clone())));
                 }
             }
         }
+        let current: HashSet<ProblemId> = self.problems().iter().map(Problem::id).collect();
+        let state = &mut self.problem_state;
+        let recovered =
+            |id: &ProblemId| !current.contains(id) && now.contains(&(id.0.clone(), id.1.clone()));
+        state.seen.retain(|id| !recovered(id));
+        state.dismissed.retain(|id| !recovered(id));
+        state.healthy.extend(now);
     }
 
     /// Starts each Dolt server in `sources` from its own checkout's worker.

@@ -6,7 +6,7 @@
 use super::{
     Event, Menu, OrchestratorView,
     look::{Look, RED, YELLOW},
-    problems::{Fix, Group, Kind, first_line},
+    problems::{Fix, Group, Kind, ProblemId, first_line},
 };
 use crate::{config::corners, i18n::fl, orchestrator::Provider};
 use gpui::{prelude::*, *};
@@ -24,15 +24,16 @@ impl OrchestratorView {
         }
         let look = &self.look;
         let theme = &look.theme;
+        // Projects by repository key: two may share a name.
         let mut projects: Vec<&str> = Vec::new();
         for problem in &problems {
-            if !projects.contains(&problem.project.as_str()) {
-                projects.push(&problem.project);
+            if !projects.contains(&problem.at.0.as_str()) {
+                projects.push(&problem.at.0);
             }
         }
         let unseen = problems
             .iter()
-            .filter(|problem| !self.problem_state.seen.contains(&problem.text));
+            .filter(|problem| !self.problem_state.seen.contains(&problem.id()));
         let hue = unseen.fold(None, |hue, problem| match hue {
             Some(RED) => Some(RED),
             _ => Some(problem.hue),
@@ -78,7 +79,7 @@ impl OrchestratorView {
             self.problem_state.seen = self
                 .problems()
                 .into_iter()
-                .map(|problem| problem.text)
+                .map(|problem| problem.id())
                 .collect();
         }
     }
@@ -197,7 +198,7 @@ impl OrchestratorView {
         let mut banners: Vec<AnyElement> = problems
             .iter()
             .filter(|problem| {
-                problem.kind.urgent() && !self.problem_state.dismissed.contains(&problem.text)
+                problem.kind.urgent() && !self.problem_state.dismissed.contains(&problem.id())
             })
             .enumerate()
             .map(|(index, problem)| {
@@ -212,7 +213,7 @@ impl OrchestratorView {
                 .cursor_pointer()
                 .child(self.dismiss(
                     format!("orchestrator-banner-sign-in-dismiss-{index}"),
-                    vec![problem.text.clone()],
+                    vec![problem.id()],
                     cx,
                 ))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::SignIn(Provider::Azure))))
@@ -224,9 +225,11 @@ impl OrchestratorView {
             let text = match fresh.as_slice() {
                 [only] => first_line(&only.text),
                 many => {
+                    let mut keys: Vec<&str> = Vec::new();
                     let mut projects: Vec<&str> = Vec::new();
                     for problem in many {
-                        if !projects.contains(&problem.project.as_str()) {
+                        if !keys.contains(&problem.at.0.as_str()) {
+                            keys.push(&problem.at.0);
                             projects.push(&problem.project);
                         }
                     }
@@ -237,13 +240,13 @@ impl OrchestratorView {
                     )
                 }
             };
-            let texts = fresh.iter().map(|problem| problem.text.clone()).collect();
+            let ids = fresh.iter().map(|problem| problem.id()).collect();
             banners.push(
                 banner(look, first.hue, "icons/error.svg", text)
                     .debug_selector(|| "orchestrator-banner".into())
                     .id("orchestrator-banner")
                     .cursor_pointer()
-                    .child(self.dismiss("orchestrator-banner-dismiss".into(), texts, cx))
+                    .child(self.dismiss("orchestrator-banner-dismiss".into(), ids, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.menu != Some(Menu::Problems) {
                             this.toggle_problems();
@@ -256,8 +259,9 @@ impl OrchestratorView {
         banners
     }
 
-    /// A banner's ×, which hides the problems `texts` until they change.
-    fn dismiss(&self, id: String, texts: Vec<String>, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// A banner's ×, which hides the problems `ids` until they change or
+    /// their source syncs again.
+    fn dismiss(&self, id: String, ids: Vec<ProblemId>, cx: &mut Context<Self>) -> Stateful<Div> {
         let selector = id.clone();
         self.look
             .icon_button(
@@ -268,7 +272,7 @@ impl OrchestratorView {
             .debug_selector(move || selector)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
-                this.problem_state.dismissed.extend(texts.iter().cloned());
+                this.problem_state.dismissed.extend(ids.iter().cloned());
                 cx.notify();
             }))
     }
