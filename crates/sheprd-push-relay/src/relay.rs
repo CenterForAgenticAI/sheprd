@@ -3,6 +3,7 @@
 //! so tests can stand in for both.
 
 use crate::{
+    apps::{self, AppId},
     attest::{self, AndroidVerifier, Environment, KeyId, Verifier},
     credential::{Credential, DeviceId, Issuer, Spent},
     fcm::FcmSender,
@@ -30,8 +31,10 @@ const MAX_ANDROID_CHAIN_BYTES: usize = 24 * 1024;
 
 /// Where pushes go: APNs and/or FCM, or a stand-in in tests.
 pub trait Gateway: Send + Sync + 'static {
+    /// Sends a push to an APNs token of `app`, with that app's topic and key.
     fn post(
         &self,
+        app: AppId,
         token: &DeviceToken,
         push: &Push,
         now_s: u64,
@@ -54,39 +57,43 @@ pub trait Gateway: Send + Sync + 'static {
     }
 }
 
-impl Gateway for Sender {
-    async fn post(
-        &self,
-        token: &DeviceToken,
-        push: &Push,
-        now_s: u64,
-    ) -> sheprd_apns::Result<Outcome> {
-        Sender::post(self, token, push, now_s).await
-    }
-}
-
-/// Routes APNs handles to Apple and FCM handles to Google, allowing a relay to
-/// serve iOS only, Android only, or both simultaneously.
+/// Routes APNs handles to Apple, each with its app's sender, and FCM handles
+/// to Google, allowing a relay to serve iOS only, Android only, or both
+/// simultaneously.
 pub struct DualGateway {
-    apns: Option<Sender>,
+    /// One sender per app, each with that app's topic and key.
+    apns: Vec<(AppId, Sender)>,
     fcm: Option<FcmSender>,
 }
 
 impl DualGateway {
     #[must_use]
-    pub fn new(apns: Option<Sender>, fcm: Option<FcmSender>) -> Self {
+    pub fn new(apns: impl IntoIterator<Item = Sender>, fcm: Option<FcmSender>) -> Self {
+        let apns = apns
+            .into_iter()
+            .map(|sender| (AppId::of(&apps::name(sender.config())), sender))
+            .collect();
         Self { apns, fcm }
+    }
+
+    /// The sender for `app`'s pushes, if this relay serves it.
+    #[must_use]
+    pub fn apns_sender(&self, app: AppId) -> Option<&Sender> {
+        self.apns
+            .iter()
+            .find_map(|(id, sender)| (*id == app).then_some(sender))
     }
 }
 
 impl Gateway for DualGateway {
     async fn post(
         &self,
+        app: AppId,
         token: &DeviceToken,
         push: &Push,
         now_s: u64,
     ) -> sheprd_apns::Result<Outcome> {
-        match &self.apns {
+        match self.apns_sender(app) {
             Some(sender) => sender.post(token, push, now_s).await,
             None => Ok(Outcome::Rejected {
                 reason: Some("ApnsDisabled".to_owned()),
@@ -202,9 +209,12 @@ struct Limits {
 }
 
 /// One relay instance serves one push environment (production or sandbox)
-/// for APNs, FCM, or both.
+/// for APNs, FCM, or both, and on APNs one or more apps.
 pub struct Relay<G, S = Memory> {
     android: Option<AndroidVerifier>,
+    /// The APNs apps the verifier takes, in order: a credential naming no app
+    /// is the first's.
+    apps: Vec<AppId>,
     attestations: Option<Verifier>,
     environment: Host,
     gateway: G,
@@ -251,8 +261,13 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         attestations: Option<Verifier>,
         android: Option<AndroidVerifier>,
     ) -> Self {
+        let apps = attestations
+            .as_ref()
+            .map(|verifier| verifier.apps().collect())
+            .unwrap_or_default();
         Self {
             android,
+            apps,
             attestations,
             environment,
             gateway,
@@ -398,7 +413,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             Host::Production => Environment::Production,
             Host::Sandbox => Environment::Development,
         };
-        if attested.environment != expected {
+        if attested.environment != expected || !self.apps.contains(&attested.app) {
             return Err(Reply::Refused);
         }
         // Last, once the attestation is good, so a bad one spends nothing.
@@ -409,7 +424,9 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         let device = self.issuer.device(&key_id);
         self.metrics.attested(&device);
         Ok(Issued {
-            credential: self.issuer.issue(device, self.environment, now_s),
+            credential: self
+                .issuer
+                .issue_app(device, attested.app, self.environment, now_s),
             expires_s: now_s + crate::credential::LIFETIME_S,
             relay_key_id,
             relay_key,
@@ -491,10 +508,10 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         })
     }
 
-    /// The opened handle and its credential, or the reply that ends the
-    /// request. A revoked handle is checked by [`Self::push`] alone: revoking
-    /// one twice should not fail.
-    fn opened(&self, text: &str) -> Result<(Handle, Credential), Reply> {
+    /// The opened handle, its credential, and the APNs app it pushes to
+    /// (`None` for FCM), or the reply that ends the request. A revoked handle
+    /// is checked by [`Self::push`] alone: revoking one twice should not fail.
+    fn opened(&self, text: &str) -> Result<(Handle, Credential, Option<AppId>), Reply> {
         let handle = self.keys.open(text).ok_or(Reply::Refused)?;
         let credential = self
             .issuer
@@ -503,7 +520,15 @@ impl<G: Gateway, S: Store> Relay<G, S> {
                 credential.environment == self.environment && credential.platform == handle.platform
             })
             .ok_or(Reply::Refused)?;
-        Ok((handle, credential))
+        let app = match (handle.platform, credential.app) {
+            (Platform::Fcm, None) => None,
+            (Platform::Fcm, Some(_)) => return Err(Reply::Refused),
+            // Issued before relays served several apps: the first app's.
+            (Platform::Apns, None) => Some(*self.apps.first().ok_or(Reply::Refused)?),
+            (Platform::Apns, Some(app)) if self.apps.contains(&app) => Some(app),
+            (Platform::Apns, Some(_)) => return Err(Reply::Refused),
+        };
+        Ok((handle, credential, app))
     }
 
     /// Sends one push, at `now_ms`, for a caller at `source`.
@@ -518,7 +543,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         if !self.source_allowed(source, now_ms) {
             return Reply::Limited;
         }
-        let (handle, credential) = match self.opened(request.handle.expose_secret()) {
+        let (handle, credential, app) = match self.opened(request.handle.expose_secret()) {
             Ok(opened) => opened,
             Err(reply) => return reply,
         };
@@ -557,7 +582,9 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         self.metrics.pushed(&credential.device, now_s);
         self.metrics.platform(handle.platform);
         if let (Some(group), Some(slot)) = (&handle.group, &handle.slot) {
-            return self.shared_push(group, slot, &handle, request, now_s).await;
+            return self
+                .shared_push(app, group, slot, &handle, request, now_s)
+                .await;
         }
         let push = Push {
             body: request.payload.into_bytes(),
@@ -565,22 +592,24 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             priority: request.priority,
             push_type: request.push_type,
         };
-        self.deliver(&handle.token, &push, now_s).await
+        self.deliver(app, &handle.token, &push, now_s).await
     }
 
-    async fn deliver(&self, token: &PushToken, push: &Push, now_s: u64) -> Reply {
+    /// Sends `push` to `token`, an APNs one with `app`'s topic and key.
+    async fn deliver(
+        &self,
+        app: Option<AppId>,
+        token: &PushToken,
+        push: &Push,
+        now_s: u64,
+    ) -> Reply {
         match token {
-            PushToken::Apns(token) => match self.gateway.post(token, push, now_s).await {
-                Ok(Outcome::RateLimited) => {
-                    self.metrics.limited(Limit::Apns);
-                    Reply::Limited
-                }
-                Ok(outcome) => reply(Platform::Apns, outcome),
-                Err(error) => {
-                    tracing::warn!(%error, "could not reach APNs");
-                    Reply::Unavailable
-                }
-            },
+            PushToken::Apns(token) => {
+                let Some(app) = app else {
+                    return Reply::Refused;
+                };
+                self.deliver_apns(app, token, push, now_s).await
+            }
             PushToken::Fcm(token) => match self.gateway.post_fcm(token, push, now_s).await {
                 Ok(Outcome::RateLimited) => {
                     self.metrics.limited(Limit::Fcm);
@@ -595,15 +624,38 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         }
     }
 
+    async fn deliver_apns(
+        &self,
+        app: AppId,
+        token: &DeviceToken,
+        push: &Push,
+        now_s: u64,
+    ) -> Reply {
+        match self.gateway.post(app, token, push, now_s).await {
+            Ok(Outcome::RateLimited) => {
+                self.metrics.limited(Limit::Apns);
+                Reply::Limited
+            }
+            Ok(outcome) => reply(Platform::Apns, outcome),
+            Err(error) => {
+                tracing::warn!(%error, "could not reach APNs");
+                Reply::Unavailable
+            }
+        }
+    }
+
     async fn shared_push(
         &self,
+        app: Option<AppId>,
         group: &str,
         slot: &str,
         handle: &Handle,
         request: PushRequest,
         now: u64,
     ) -> Reply {
-        let Some(entry) = self.shared.entry(group, now) else {
+        // Each app's cards apart, with a budget of their own, so no handle
+        // reaches another app's card and no app's users can fill another's.
+        let Some(entry) = self.shared.entry(app, group, now) else {
             return Reply::Limited;
         };
         let mut card = entry.lock().await;
@@ -618,13 +670,13 @@ impl<G: Gateway, S: Store> Relay<G, S> {
             Err(reply) => return reply,
         };
         let bound;
-        let target = if start {
-            &handle.token
+        let (target_app, target) = if start {
+            (app, &handle.token)
         } else {
             let Some(text) = &card.token else {
                 return Reply::Delivered;
             };
-            let Ok((opened, credential)) = self.opened(text.expose_secret()) else {
+            let Ok((opened, credential, bound_app)) = self.opened(text.expose_secret()) else {
                 return Reply::Refused;
             };
             if credential.expires_s <= now {
@@ -636,13 +688,13 @@ impl<G: Gateway, S: Store> Relay<G, S> {
                 Err(_) => return Reply::Unavailable,
             }
             bound = opened;
-            &bound.token
+            (bound_app, &bound.token)
         };
         let push = match card.push(group, start, now) {
             Ok(push) => push,
             Err(reply) => return reply,
         };
-        let result = self.deliver(target, &push, now).await;
+        let result = self.deliver(target_app, target, &push, now).await;
         if result == Reply::Delivered {
             card.delivered(start);
         }
@@ -666,7 +718,7 @@ impl<G: Gateway, S: Store> Relay<G, S> {
         if !self.source_allowed(source, now_ms) {
             return Reply::Limited;
         }
-        let (handle, credential) = match self.opened(request.handle.expose_secret()) {
+        let (handle, credential, _) = match self.opened(request.handle.expose_secret()) {
             Ok(opened) => opened,
             Err(reply) => return reply,
         };

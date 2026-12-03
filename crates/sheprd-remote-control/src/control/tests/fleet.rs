@@ -11,6 +11,21 @@ fn fleet_requests_keep_their_wire_names() {
         json!({"request": "fleet", "ask": "status"})
     );
     assert_eq!(
+        serde_json::to_value(Request::Fleet(Box::new(Ask::Bundle { fleet: "f".into() }))).unwrap(),
+        json!({"request": "fleet", "ask": "bundle", "fleet": "f"})
+    );
+    assert_eq!(
+        serde_json::to_value(Request::Fleet(Box::new(Ask::AutoBundle {
+            fleet: "f".into(),
+        })))
+        .unwrap(),
+        json!({"request": "fleet", "ask": "auto_bundle", "fleet": "f"})
+    );
+    assert_eq!(
+        serde_json::to_value(Request::Fleet(Box::new(Ask::RemovedMemberHosts))).unwrap(),
+        json!({"request": "fleet", "ask": "removed_member_hosts"})
+    );
+    assert_eq!(
         serde_json::to_value(Request::Fleet(Box::new(Ask::Admit {
             bundle: "b".into(),
             signature: "s".into(),

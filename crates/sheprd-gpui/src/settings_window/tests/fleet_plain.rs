@@ -2,7 +2,7 @@
 //! "Share as a plain host", which says the relay agent is installed and
 //! installs nothing until a person confirms; a plain host already in the
 //! fleet shows as one.
-use super::fleet::{ASKED, page, serial};
+use super::fleet::{ASKED, REMOVED_HOSTS, page, serial};
 use super::remote_control::{click, draw};
 use super::*;
 use crate::{
@@ -95,5 +95,88 @@ fn sharing_a_machine_whose_key_is_not_checked_stops_before_reaching_it(cx: &mut 
     sheprd_client::set_host_keys("deploy@build-01", sheprd_client::HostKeys::Verify);
     assert!(cx.debug_bounds("fleet-error").is_some());
     assert!(!cx.update(|_, cx| Fleet::acting(cx, "build-01")));
+    assert!(ASKED.lock().unwrap().is_empty());
+}
+
+#[gpui::test]
+fn plain_host_share_card_appears_with_relays_and_runs_explicit_share(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let cx = page(cx, true);
+    reach(cx, Standing::NoDaemon);
+    // Without relays on this computer's host record, the bulk-share card stays hidden.
+    assert!(cx.debug_bounds("fleet-share-plain-card").is_none());
+
+    // Once this computer has a relay, the card offers to share the plain host.
+    cx.update(|_, cx| {
+        let mut view = Fleet::view(cx).cloned().unwrap();
+        view.hosts[0]
+            .relays
+            .push("https://relay.example.com".into());
+        Fleet::set_view(cx, Some(view));
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("fleet-share-plain-card").is_some());
+    assert!(cx.debug_bounds("fleet-share-plain-card-share").is_some());
+
+    // Pressing Share starts `plain::share_all` directly and surfaces errors
+    // (switch host keys to Skip between mouse-down and mouse-up so the card
+    // stays mounted for the click, then `share_one` stops before SSH).
+    let point = cx
+        .debug_bounds("fleet-share-plain-card-share")
+        .unwrap()
+        .center();
+    cx.simulate_mouse_down(point, MouseButton::Left, Default::default());
+    sheprd_client::set_host_keys("deploy@build-01", sheprd_client::HostKeys::Skip);
+    cx.simulate_mouse_up(point, MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    draw(cx);
+    sheprd_client::set_host_keys("deploy@build-01", sheprd_client::HostKeys::Verify);
+    assert!(cx.debug_bounds("fleet-error").is_some());
+    assert!(!cx.update(|_, cx| Fleet::acting(cx, "build-01")));
+    assert!(ASKED.lock().unwrap().is_empty());
+
+    // Re-add the relay (the stand-in daemon's refresh clears it) and verify
+    // Not now hides the card for this visit without acting.
+    cx.update(|_, cx| {
+        let mut view = Fleet::view(cx).cloned().unwrap();
+        view.hosts[0]
+            .relays
+            .push("https://relay.example.com".into());
+        Fleet::set_view(cx, Some(view));
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("fleet-share-plain-card").is_some());
+    click(cx, "fleet-share-plain-card-later");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("fleet-share-plain-card").is_none());
+}
+
+#[gpui::test]
+fn plain_host_share_card_skips_removed_hosts_and_marks_them_removed(cx: &mut TestAppContext) {
+    let _serial = serial();
+    let cx = page(cx, true);
+    reach(cx, Standing::NoDaemon);
+    REMOVED_HOSTS.lock().unwrap().push("gone-plain-host".into());
+    cx.update(|_, cx| {
+        Fleet::set_link_host(cx, "build-01", Some("gone-plain-host".into()));
+        let mut view = Fleet::view(cx).cloned().unwrap();
+        view.hosts[0]
+            .relays
+            .push("https://relay.example.com".into());
+        Fleet::set_view(cx, Some(view));
+    });
+    draw(cx);
+    assert!(cx.debug_bounds("fleet-share-plain-card-share").is_some());
+
+    click(cx, "fleet-share-plain-card-share");
+    cx.run_until_parked();
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| Fleet::standing(cx, "build-01")),
+        Standing::Removed
+    );
+    assert!(!cx.update(|_, cx| Fleet::acting(cx, "build-01")));
+    assert!(cx.debug_bounds("fleet-error").is_none());
     assert!(ASKED.lock().unwrap().is_empty());
 }

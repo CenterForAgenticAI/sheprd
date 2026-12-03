@@ -60,6 +60,9 @@ pub(in crate::menu) struct Setup {
     pub(super) suggestion_scroll: ScrollHandle,
     /// Whether the host's key is checked; see `host_key_choice`.
     pub(super) host_keys: HostKeys,
+    /// Whether saving this SSH host approves merging it into the fleet; see
+    /// `fleet_choice`.
+    pub(super) add_to_fleet: bool,
 }
 
 /// Cancels a background `herdr-core` install if the dialog leaves `Step::Installing`.
@@ -129,6 +132,7 @@ impl Setup {
             error: None,
             ssh_failure: None,
             host_keys: HostKeys::Verify,
+            add_to_fleet: false,
         }
     }
 }
@@ -242,6 +246,7 @@ impl SheprdWindow {
             error: None,
             ssh_failure: None,
             host_keys: HostKeys::Verify,
+            add_to_fleet: false,
         });
         self.menu.page = Some(Page::AddDevice);
         self.start_device_discovery(cx);
@@ -386,7 +391,9 @@ impl SheprdWindow {
                 body = body.child(self.render_device_suggestions(setup, discovery, cx));
             }
         }
-        body = body.child(self.render_host_key_choice(setup, cx));
+        body = body
+            .child(self.render_host_key_choice(setup, cx))
+            .children(self.render_fleet_choice(setup, cx));
         if let Some(error) = setup.error() {
             // A check Tailscale refused says so in its own words, and comes with
             // the address that answers it. That check died with the connection

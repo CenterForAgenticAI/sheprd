@@ -74,11 +74,11 @@ struct PullRequestsList: View {
             if let section {
                 ToolbarItem(placement: .principal) { GitHubSectionPicker(selection: section) }
                 ToolbarItem(placement: .topBarTrailing) {
-                    PullRequestFilterMenu(filter: $filter, owners: direct.lists.lists?.owners ?? [])
+                    PullRequestFilterMenu()
                 }
             } else {
                 ToolbarItem(placement: .topBarLeading) {
-                    PullRequestFilterMenu(filter: $filter, owners: direct.lists.lists?.owners ?? [])
+                    PullRequestFilterMenu()
                 }
             }
         }

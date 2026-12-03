@@ -2,6 +2,7 @@
 
 use crate::{
     Backend, Error, Options, Result,
+    apps::{self, Apps},
     attest::{AndroidVerifier, Verifier},
     credential::Issuer,
     fcm::{FcmConfig, FcmSender},
@@ -14,7 +15,7 @@ use crate::{
 #[cfg(feature = "postgres")]
 use secrecy::SecretString;
 use secrecy::{ExposeSecret, SecretSlice};
-use sheprd_apns::{Config, Host, Sender, is_private, load_secret_key};
+use sheprd_apns::{Host, is_private, load_secret_key};
 use sheprd_relay::ops::auth::Account;
 use std::{
     fs,
@@ -32,7 +33,11 @@ const MIN_SECRET: usize = 32;
 /// secrets and stops without opening a store or a socket.
 pub async fn serve(options: Options) -> Result<()> {
     if options.check {
-        return Secrets::load(&options.secrets).map(drop);
+        let secrets = Secrets::load(&options.secrets)?;
+        for app in &secrets.apps {
+            tracing::info!(app, host = secrets.environment.name(), "would push for");
+        }
+        return Ok(());
     }
     match &options.backend {
         Backend::Memory => run(&options, Memory::default()).await,
@@ -63,6 +68,8 @@ async fn postgres(_: &Options) -> Result<()> {
 /// the relay uses it. Supports APNs only, FCM only, or both together.
 pub(crate) struct Secrets {
     android: Option<AndroidVerifier>,
+    /// Each APNs app, as `TEAM_ID.bundle.id`, in order.
+    pub(crate) apps: Vec<String>,
     attestations: Option<Verifier>,
     /// The dashboard's and `/metrics`'s token, when the operator set one.
     dashboard: Option<Account>,
@@ -75,16 +82,16 @@ pub(crate) struct Secrets {
 
 impl Secrets {
     pub(crate) fn load(dir: &Path) -> Result<Self> {
-        let apns_config = Config::load(dir)?;
+        let apns_config = Apps::load(dir)?;
         let fcm_config = FcmConfig::load(dir)?;
         let (environment, platforms) = match (&apns_config, &fcm_config) {
             (Some(apns), Some(fcm)) => {
-                if apns.host != fcm.host {
+                if apns.environment() != fcm.host {
                     return Err(Error::EnvironmentMismatch);
                 }
-                (apns.host, "apns+fcm")
+                (apns.environment(), "apns+fcm")
             }
-            (Some(apns), None) => (apns.host, "apns"),
+            (Some(apns), None) => (apns.environment(), "apns"),
             (None, Some(fcm)) => (fcm.host, "fcm"),
             (None, None) => {
                 return Err(Error::NoApnsConfig {
@@ -92,12 +99,17 @@ impl Secrets {
                 });
             }
         };
-        // The app App Attest names: the APNs topic is its bundle id.
-        let attestations = apns_config
+        // The apps App Attest names: each APNs topic is its app's bundle id.
+        let attestations = apns_config.as_ref().map(Apps::verifier);
+        let apps = apns_config
             .as_ref()
-            .map(|config| Verifier::apple(&format!("{}.{}", config.team_id, config.topic)));
+            .map(|config| config.configs().iter().map(apps::name).collect())
+            .unwrap_or_default();
         let android = fcm_config.as_ref().map(FcmConfig::verifier);
-        let apns_sender = apns_config.map(Sender::new).transpose()?;
+        let apns_senders = apns_config
+            .map(Apps::into_senders)
+            .transpose()?
+            .unwrap_or_default();
         let fcm_sender = fcm_config
             .map(|config| FcmSender::new(config.service_account))
             .transpose()?;
@@ -115,10 +127,11 @@ impl Secrets {
             .ok_or(Error::SecretSize { path: secret })?;
         Ok(Self {
             android,
+            apps,
             attestations,
             dashboard: read_dashboard_token(&dir.join("dashboard-token"))?,
             environment,
-            gateway: DualGateway::new(apns_sender, fcm_sender),
+            gateway: DualGateway::new(apns_senders, fcm_sender),
             issuer,
             keys,
             platforms,
@@ -129,6 +142,7 @@ impl Secrets {
 async fn run(options: &Options, store: impl Store) -> Result<()> {
     let Secrets {
         android,
+        apps,
         attestations,
         dashboard,
         environment,
@@ -164,10 +178,14 @@ async fn run(options: &Options, store: impl Store) -> Result<()> {
     } else {
         tracing::info!("the dashboard and /metrics are off: add dashboard-token to the secrets");
     }
+    for app in &apps {
+        tracing::info!(app, "pushes for");
+    }
     tracing::info!(
         address = %options.listen,
         host = environment.name(),
         platforms,
+        apps = apps.len(),
         "the relay is listening"
     );
     axum::serve(

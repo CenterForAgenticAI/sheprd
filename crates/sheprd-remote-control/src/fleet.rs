@@ -430,6 +430,19 @@ impl Fleet {
         Ok(())
     }
 
+    /// Refuses an automatic invitation while a scrub guard blocks joining
+    /// `fleet`: only an explicit invitation lifts a saved scrub guard.
+    pub(crate) fn check_not_scrubbed(&self, fleet: FleetId) -> Result<()> {
+        if self
+            .inner()
+            .scrubbed
+            .is_some_and(|scrubbed| scrubbed.blocks_member(fleet))
+        {
+            return Err(Error::Scrubbed);
+        }
+        Ok(())
+    }
+
     /// Narrows an active scrub guard to allow joining `fleet` once a person
     /// explicitly signs a bundle for it, keeping every other fleet blocked
     /// until a fleet is adopted. Blocking.

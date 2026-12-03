@@ -11,6 +11,7 @@ pub(super) mod coder;
 pub(crate) use add_device::enter;
 mod discover;
 mod error;
+mod fleet_choice;
 mod host_key;
 mod host_key_choice;
 mod host_menu;

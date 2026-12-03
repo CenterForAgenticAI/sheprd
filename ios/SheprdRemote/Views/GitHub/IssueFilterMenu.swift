@@ -2,10 +2,16 @@ import SheprdGitHub
 import SwiftUI
 
 /// Narrows the GitHub tab's Issues segment: scope (all recent, assigned to me,
-/// created by me), open/closed state, and repository.
+/// created by me), open/closed state, and repository. It reads the filter and
+/// the lists itself, taking nothing from the list it sits over: a menu drawn
+/// again while open jumps back to its top, so it must not be redrawn each
+/// time the list is.
 struct IssueFilterMenu: View {
-    @Binding var filter: IssueFilter
-    var owners: [(owner: String, repositories: [String])]
+    @AppStorage(IssueFilter.key) private var filter = IssueFilter()
+
+    private var owners: [(owner: String, repositories: [String])] {
+        GitHubDirect.shared.issueLists.lists?.owners ?? []
+    }
 
     var body: some View {
         let filtered = !filter.isStandard
@@ -36,10 +42,17 @@ struct IssueFilterMenu: View {
         .accessibilityLabel(filtered ? "Filter issues, filtered" : "Filter issues")
     }
 
-    @ViewBuilder private var repositories: some View {
+    /// Whether recent issues come only from repositories the account
+    /// contributes to, then an owner's repositories under it, with all of
+    /// them first.
+    private var repositories: some View {
+        let owners = self.owners
         let names = Set(owners.flatMap { [$0.owner] + $0.repositories })
-        if owners.count > 1 || owners.first.map({ $0.repositories.count > 1 }) == true || filter.repository != nil {
-            Section("Repositories") {
+        return Section("Repositories") {
+            toggle("Contributed To", systemImage: "person.crop.circle.badge.checkmark", on: filter.contributedOnly) { value in
+                change { $0.contributedOnly = value }
+            }
+            if owners.count > 1 || owners.first.map({ $0.repositories.count > 1 }) == true || filter.repository != nil {
                 if let chosen = filter.repository, !names.contains(chosen) {
                     repository(chosen, title: chosen)
                 }
