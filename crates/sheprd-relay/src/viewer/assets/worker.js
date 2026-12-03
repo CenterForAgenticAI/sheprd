@@ -1,7 +1,7 @@
 import init, { Guest } from "./guest.js";
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
-const report = state => postMessage({state});
+const report = (state, extra) => postMessage(extra ? { state, ...extra } : { state });
 const MAX_RESPONSE = 256 * 1024;
 
 // TCP chunks arriving as WebSocket messages can split or combine Noise frames.
@@ -12,10 +12,14 @@ class Socket {
     this.queue = [];
     this.size = 0;
     this.bytes = new Uint8Array();
-    this.ws.onmessage = ({data}) => {
+    this.ws.onmessage = ({ data }) => {
       const size = typeof data === "string" ? data.length : data.byteLength;
-      if (!size || (typeof data === "string" && size > 8192) ||
-          this.size + size > 2 * MAX_RESPONSE || this.queue.length >= 256) {
+      if (
+        !size ||
+        (typeof data === "string" && size > 8192) ||
+        this.size + size > 2 * MAX_RESPONSE ||
+        this.queue.length >= 256
+      ) {
         this.close();
         return;
       }
@@ -39,7 +43,10 @@ class Socket {
     if (!this.queue.length && !this.closed) {
       await new Promise(resolve => {
         const timer = setTimeout(resolve, remaining);
-        this.wake = () => { clearTimeout(timer); resolve(); };
+        this.wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
       });
       this.wake = null;
     }
@@ -72,7 +79,8 @@ class Socket {
   async response(guest, deadline, limit) {
     // The u32 prefix itself may span encrypted records.
     const header = new Uint8Array(4);
-    let position = 0, body;
+    let position = 0;
+    let body;
     while (!body || position < body.length) {
       let part = guest.open(await this.record(deadline));
       if (!body) {
@@ -103,7 +111,9 @@ class Socket {
     }
     this.ws.send(guest.begin());
     this.ws.send(guest.admit(await this.record(deadline), enrollment));
-    const reply = JSON.parse(new TextDecoder().decode(await this.response(guest, deadline, 128)));
+    const reply = JSON.parse(
+      new TextDecoder().decode(await this.response(guest, deadline, 128))
+    );
     if (reply.version !== 0) throw Error("version");
     if (reply.type !== (enrollment ? "registered" : "ready")) throw Error("invalid");
   }
@@ -116,52 +126,74 @@ function present(transcript) {
       self.onmessage = null;
       reject(Error("timeout"));
     }, 5000);
-    self.onmessage = ({data}) => {
+    self.onmessage = ({ data }) => {
       if (data !== "rendered") return;
       clearTimeout(timer);
       self.onmessage = null;
       resolve();
     };
-    postMessage({state:"live", transcript});
+    postMessage({ state: "live", transcript, ts: Date.now() });
   });
 }
 
-self.onmessage = async ({data: {landing, fragment}}) => {
+self.onmessage = async ({ data: { landing, fragment } }) => {
   self.onmessage = null;
   let previouslyLive = false;
+  let failures = 0;
   try {
     await init();
-    for (let attempt = 0; attempt < 3; attempt++) {
+    while (failures < 3) {
       const guest = new Guest(landing, fragment);
       const expiry = Number(guest.expiry());
       let socket;
       try {
-        if (Date.now() >= expiry) { report("expired"); return; }
-        postMessage({expiry});
-        if (attempt) { report("reconnecting"); await pause(500 * attempt); }
+        if (Date.now() >= expiry) {
+          report("expired");
+          return;
+        }
+        postMessage({ expiry });
+        if (failures > 0) {
+          report("reconnecting");
+          await pause(500 * failures);
+        }
         for (const enrollment of [true, false]) {
           socket = new Socket(guest.url());
           await socket.admit(guest, enrollment);
           if (enrollment) socket.close();
         }
+        let activeState = "idle";
         while (Date.now() < expiry) {
           socket.ws.send(guest.read());
-          const update = guest.update(await socket.response(guest, performance.now() + 5000, MAX_RESPONSE));
+          const update = guest.update(
+            await socket.response(guest, performance.now() + 5000, MAX_RESPONSE)
+          );
+          failures = 0;
           if (update) {
             const transcript = JSON.parse(update);
-            if (["exited", "failed"].includes(transcript.status.state)) { report("ended"); return; }
+            activeState = transcript.status?.state || "idle";
+            if (activeState === "exited" || activeState === "failed") {
+              report("ended", { transcript, ts: Date.now() });
+              return;
+            }
             previouslyLive = true;
             await present(transcript);
+          } else if (previouslyLive) {
+            postMessage({ heartbeat: Date.now() });
           }
-          await pause(500);
+          // Stay above the host's 250ms rate gate while keeping streaming responsive.
+          const cadence = activeState === "working" || activeState === "starting" ? 300 : 500;
+          await pause(cadence);
         }
         report("expired");
         return;
       } catch (err) {
-        if (["invalid", "version"].includes(err.message)) throw err;
-        if (attempt === 2) {
+        if (err.message === "invalid" || err.message === "version") throw err;
+        failures += 1;
+        if (failures >= 3) {
           report(previouslyLive && err.message === "unavailable" ? "withdrawn" : "offline");
-        } else report("reconnecting");
+        } else {
+          report("reconnecting");
+        }
       } finally {
         socket?.close();
         guest.free();
