@@ -87,7 +87,8 @@ final class IssuesProvider: Provider {
             await direct.refreshIssueLists(
                 source: model.fleet.gitHubLenders,
                 states: filter.states,
-                repositories: model.fleet.gitHubRepositories
+                repositories: model.fleet.gitHubRepositories,
+                contributedOnly: filter.contributedOnly
             )
             refreshing = false
             publish()
