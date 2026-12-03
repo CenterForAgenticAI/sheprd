@@ -367,32 +367,8 @@ private struct ChatDocument: View {
                     ForEach(rows) { row in
                         rowView(row, allTurns: turns)
                     }
-                    if !transcript.queued.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Queued").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            ForEach(transcript.queued, id: \.id) { queued in
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Image(systemName: queued.steered ? "arrow.turn.down.right" : queued.held ? "pause.circle" : "clock").foregroundStyle(.secondary)
-                                        .accessibilityLabel(queued.steered ? "Steering" : queued.held ? "Held" : "Queued")
-                                    Text(queued.text).font(.subheadline).lineLimit(3)
-                                    if !queued.attachments.isEmpty {
-                                        Label("\(queued.attachments.count)", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    // A steered prompt is already with the agent.
-                                    if !queued.steered {
-                                        Button { sendNow(queued) } label: { Image(systemName: "arrow.up.circle.fill").foregroundStyle(.tint) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel("Send now")
-                                        Button { unqueue(queued) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel("Remove from the queue")
-                                    }
-                                }
-                                .padding(10)
-                                .background(.fill.quinary, in: .rect(cornerRadius: 12))
-                            }
-                        }
+                    ForEach(transcript.queued, id: \.id) { queued in
+                        QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) })
                     }
                     ForEach(store.outgoing) { outgoing in
                         OutgoingRow(outgoing: outgoing, computer: computerName, agent: transcript.agent)
