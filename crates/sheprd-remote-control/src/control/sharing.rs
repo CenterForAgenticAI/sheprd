@@ -1,7 +1,9 @@
 //! Control-socket types for read-only shared sessions, shared between
 //! `sheprd-gpui` and `sheprd-remote-control` without pulling Tokio into the GUI.
 
+use super::{ErrorCode, RelayState, Status};
 use serde::{Deserialize, Serialize};
+use sheprd_chat_protocol::EndpointId;
 use std::fmt;
 use uuid::Uuid;
 
@@ -81,4 +83,128 @@ pub struct ShareCreated {
     pub share: ShareSummary,
     pub grant: Uuid,
     pub link: ShareLink,
+}
+
+/// How the local daemon reaches a remote machine when hosting a fallback share
+/// for a chat running on another connected host.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "transport")]
+pub enum ShareTransport {
+    Ssh { target: String },
+    Wsl { distro: String },
+}
+
+/// How to attach read-only to a remote chat on the host named by
+/// [`ShareTransport`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ShareAttach {
+    Connect {
+        endpoint: EndpointId,
+    },
+    Observe {
+        agent: String,
+        session_id: String,
+        pid: u32,
+        started_ticks: u64,
+        pane: String,
+    },
+}
+
+/// Explicit remote chat target for a fallback share hosted by this machine's
+/// daemon when the remote host's own daemon cannot host the share.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct ShareSource {
+    pub transport: ShareTransport,
+    pub attach: ShareAttach,
+}
+
+/// A structured error returned over `sheprd-remote-control share` on a remote host.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct HostError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+/// Request sent over stdin to `sheprd-remote-control share` on a remote host.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "action")]
+pub enum HostRequest {
+    /// Checks whether this host's daemon can share `pane`: returns configured
+    /// HTTPS relays, active shares for `pane`, and an initial guest preview.
+    Probe {
+        pane: String,
+        #[serde(default)]
+        history: ShareHistory,
+        #[serde(default)]
+        include_tools: bool,
+    },
+    /// Lists all active shares on this host.
+    List,
+    /// Computes the guest preview for `pane` under the chosen policy.
+    Preview {
+        pane: String,
+        #[serde(default)]
+        history: ShareHistory,
+        #[serde(default)]
+        include_tools: bool,
+    },
+    /// Creates an expiring share and invitation link on this host.
+    Create {
+        pane: String,
+        #[serde(default)]
+        history: ShareHistory,
+        #[serde(default)]
+        include_tools: bool,
+        lifetime_secs: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<String>,
+    },
+    /// Revokes one grant on `share`, or stops the whole share when `grant` is
+    /// omitted.
+    Revoke {
+        share: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        grant: Option<Uuid>,
+    },
+}
+
+/// Response printed as one JSON line by `sheprd-remote-control share`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "result")]
+pub enum HostResponse {
+    Probe {
+        relays: Vec<String>,
+        active: Vec<ShareSummary>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<SharePreview>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_error: Option<HostError>,
+    },
+    List {
+        shares: Vec<ShareSummary>,
+    },
+    Preview(SharePreview),
+    Created(ShareCreated),
+    Done,
+    Error(HostError),
+}
+
+/// Configured HTTPS relays in `status`, listening ones first.
+#[must_use]
+pub fn listening_relays(status: &Status) -> Vec<String> {
+    let mut listening = Vec::new();
+    let mut configured = Vec::new();
+    for (endpoint, relay) in &status.relays {
+        if !endpoint.starts_with("https://") {
+            continue;
+        }
+        if matches!(relay.state, RelayState::Listening { .. }) {
+            listening.push(endpoint.clone());
+        } else {
+            configured.push(endpoint.clone());
+        }
+    }
+    listening.extend(configured);
+    listening
 }

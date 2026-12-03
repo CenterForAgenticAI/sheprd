@@ -83,12 +83,15 @@ pub(super) fn serve(
                     "No chat pane is open in this window to share",
                 );
             };
-            let agent = view
-                .chats
-                .pane(&pane_id)
-                .map(|chat| chat.session.agent().to_owned())
-                .unwrap_or_default();
-            if view.open_share_session(pane_id, agent, window, cx) {
+            let (target, agent) = match view.chats.pane(&pane_id) {
+                Some(chat) => (Some(chat.target.clone()), chat.session.agent().to_owned()),
+                None => (None, String::new()),
+            };
+            let opened = match target {
+                Some(target) => view.open_share_session_for(&target, agent, window, cx),
+                None => view.open_share_session(pane_id, agent, window, cx),
+            };
+            if opened {
                 Response::done("Showing the Share this session dialog in Sheprd; confirm there")
             } else {
                 Response::error(

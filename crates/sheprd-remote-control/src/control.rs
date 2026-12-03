@@ -41,6 +41,9 @@ use std::{
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a client waits for the daemon's answer.
 pub const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a client waits for a share operation that may dial a relay or
+/// attach to a remote host over SSH.
+const SHARE_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long `Request::ChangeAsks` waits for a phone's question: within
 /// [`RESPONSE_TIMEOUT`], so an empty answer is not taken for a dead daemon.
 pub const ASK_WAIT: Duration = Duration::from_secs(4);
@@ -84,13 +87,23 @@ pub fn answers(address: &Path, limit: Duration) -> bool {
     sheprd_client::private_endpoint::Connection::connect(address, limit).is_ok()
 }
 
+fn response_timeout(request: &Request) -> Duration {
+    match request {
+        Request::ShareCreate { .. }
+        | Request::SharePreview {
+            source: Some(_), ..
+        } => SHARE_TIMEOUT,
+        _ => RESPONSE_TIMEOUT,
+    }
+}
+
 /// Sends one request and waits for its response. Blocking.
 pub fn request(address: &Path, request: &Request) -> Result<Response, Error> {
     let connection = sheprd_client::private_endpoint::Connection::connect(address, CONNECT_TIMEOUT)
         .map_err(Error::Connect)?;
     let (mut reader, writer, closer) = connection.split().map_err(Error::Connect)?;
     reader
-        .set_timeout(Some(RESPONSE_TIMEOUT))
+        .set_timeout(Some(response_timeout(request)))
         .map_err(Error::Connect)?;
     let mut writer = BufWriter::new(writer);
     write_frame(&mut writer, request)?;
@@ -378,6 +391,8 @@ pub enum Request {
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<sharing::ShareSource>,
     },
     /// Owner-confirmed creation of a read-only share for `pane` and its first
     /// single-relay HTTPS invitation link.
@@ -390,6 +405,8 @@ pub enum Request {
         lifetime_secs: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source: Option<sharing::ShareSource>,
     },
     /// Revokes one grant on `share`, or stops the whole share when `grant` is
     /// omitted.

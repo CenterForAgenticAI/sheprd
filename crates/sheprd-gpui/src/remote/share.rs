@@ -1,18 +1,39 @@
 //! The "Share this session" modal dialog: lets an owner configure read-only
 //! sharing defaults (history boundary, tool opt-in, expiry, trusted relay),
 //! inspect the exact host-side guest preview, mint a one-time HTTPS fragment
-//! invitation link, and stop active shares. All daemon calls run on the
-//! background executor via `Supervisor::client`.
+//! invitation link, and stop active shares.
+//!
+//! For remote hosts, the dialog first probes the remote host's own
+//! `sheprd-remote-control` daemon over SSH (delegating the share to run on the
+//! remote host), and automatically falls back to hosting the share through this
+//! computer's daemon attached read-only to the remote chat when the remote host
+//! cannot host it. All daemon and SSH calls run on the background executor.
 // i18n: migrated
 
+pub(crate) mod host;
 mod render;
 
+pub(crate) use host::pane_key;
+
 use super::supervisor::{Client, Health, Lease, Supervisor};
-use crate::{SheprdWindow, menu::Page};
+use crate::{
+    SheprdWindow,
+    chat::{self, Route, Surface},
+    menu::Page,
+};
 use gpui::{ClipboardItem, Context, KeyDownEvent, Modifiers, ScrollHandle, Task, Window};
+use host::{Delegation, RemoteTarget};
+use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::{
-    RelayState, Request, Response,
-    sharing::{ShareCreated, ShareHistory, SharePreview, ShareSummary},
+    Request, Response,
+    sharing::{
+        HostRequest, HostResponse, ShareCreated, ShareHistory, SharePreview, ShareSource,
+        ShareSummary, listening_relays as status_relays,
+    },
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use uuid::Uuid;
 
@@ -36,11 +57,36 @@ pub(super) enum BusyState {
     Stopping,
 }
 
+/// Which daemon hosts this share.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum ShareBackend {
+    /// Local chat hosted by this machine's daemon.
+    Local,
+    /// Checking whether the remote host's own daemon can host the share.
+    Probing { host_name: String },
+    /// Delegated to the remote host's own daemon over SSH.
+    Delegated {
+        host_name: String,
+        connect: ConnectTarget,
+        remote_pane: String,
+    },
+    /// Fallback: hosted by this machine's daemon attached read-only to the
+    /// remote chat.
+    Relayed {
+        host_name: String,
+        source: ShareSource,
+    },
+    /// Remote host could not host the share and local relay fallback does not
+    /// support this transport.
+    Unsupported { host_name: String },
+}
+
 /// State of the open Share this session dialog. Dropping it cancels any
-/// in-flight preview or action tasks without touching active shares on the daemon.
+/// in-flight probe, preview, or action tasks without touching active shares.
 pub(crate) struct ShareDialog {
-    pub(super) pane: String,
+    pub(super) share_key: String,
     pub(super) agent: String,
+    pub(super) backend: ShareBackend,
     pub(super) enabled: bool,
     pub(super) history: ShareHistory,
     pub(super) include_tools: bool,
@@ -55,7 +101,10 @@ pub(crate) struct ShareDialog {
     pub(super) error: Option<String>,
     pub(super) preview_scroll: ScrollHandle,
     client: Option<Client>,
+    host_run: host::Run,
+    cancelled: Arc<AtomicBool>,
     _lease: Option<Lease>,
+    _probe_task: Option<Task<()>>,
     _list_task: Option<Task<()>>,
     _preview_task: Option<Task<()>>,
     _action_task: Option<Task<()>>,
@@ -67,7 +116,9 @@ impl ShareDialog {
     }
 
     pub(crate) fn close(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
         self._lease = None;
+        self._probe_task = None;
         self._list_task = None;
         self._preview_task = None;
         self._action_task = None;
@@ -84,25 +135,12 @@ fn listening_relays(health: &Health) -> Vec<String> {
     let Health::Running(status) = health else {
         return Vec::new();
     };
-    let mut listening = Vec::new();
-    let mut configured = Vec::new();
-    for (endpoint, relay) in &status.relays {
-        if !endpoint.starts_with("https://") {
-            continue;
-        }
-        if matches!(relay.state, RelayState::Listening { .. }) {
-            listening.push(endpoint.clone());
-        } else {
-            configured.push(endpoint.clone());
-        }
-    }
-    listening.extend(configured);
-    listening
+    status_relays(status)
 }
 
 impl SheprdWindow {
-    /// Opens the Share this session dialog for `pane_id`, unless another modal
-    /// page already holds the window.
+    /// Opens the Share this session dialog for a local `pane_id`, unless
+    /// another modal page already holds the window.
     pub(crate) fn open_share_session(
         &mut self,
         pane_id: String,
@@ -110,15 +148,111 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.open_share_session_with(pane_id, agent, None, host::run, window, cx)
+    }
+
+    /// Opens the Share this session dialog for any attached chat `target`
+    /// (local or on a connected remote host).
+    pub(crate) fn open_share_session_for(
+        &mut self,
+        target: &chat::Target,
+        agent: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let remote = self.remote_share_target(target);
+        self.open_share_session_with(target.pane_id.clone(), agent, remote, host::run, window, cx)
+    }
+
+    fn remote_share_target(&self, target: &chat::Target) -> Option<RemoteTarget> {
+        if target.is_local() {
+            return None;
+        }
+        let endpoint = match &target.surface {
+            Surface::RemoteCore {
+                host: crate::core_terminals::Host::Remote(scope),
+                ..
+            } => self
+                .endpoints
+                .iter()
+                .find(|endpoint| endpoint.id == scope.as_str()),
+            _ => match &target.route {
+                Route::Remote(connect) => self
+                    .endpoints
+                    .iter()
+                    .find(|endpoint| endpoint.connection.target == *connect),
+                Route::Ssh(ssh_target) => self
+                    .endpoints
+                    .get(self.selected_endpoint)
+                    .filter(|endpoint| {
+                        matches!(
+                            &endpoint.connection.target,
+                            ConnectTarget::Ssh { target, .. } if target == ssh_target
+                        )
+                    })
+                    .or_else(|| {
+                        self.endpoints.iter().find(|endpoint| {
+                            matches!(
+                                &endpoint.connection.target,
+                                ConnectTarget::Ssh { target, .. } if target == ssh_target
+                            )
+                        })
+                    }),
+                Route::Local => return None,
+            },
+        };
+        let host_name = endpoint
+            .map(|endpoint| endpoint.label.clone())
+            .or_else(|| target.route.remote_name().map(str::to_owned))
+            .unwrap_or_else(|| "remote".to_owned());
+        let connect = match &target.route {
+            Route::Remote(connect) => connect.clone(),
+            Route::Ssh(ssh_target) => endpoint
+                .map(|endpoint| endpoint.connection.target.clone())
+                .filter(|connect| matches!(connect, ConnectTarget::Ssh { .. }))
+                .unwrap_or_else(|| ConnectTarget::Ssh {
+                    target: ssh_target.clone(),
+                    session: String::new(),
+                }),
+            Route::Local => return None,
+        };
+        Some(RemoteTarget::from_chat(target, host_name, connect))
+    }
+
+    pub(super) fn open_share_session_with(
+        &mut self,
+        pane_id: String,
+        agent: String,
+        remote: Option<RemoteTarget>,
+        host_run: host::Run,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.menu.page.is_some() || !self.open_menu(window, cx) {
             return false;
         }
-        let enabled = self.config.remote.enabled;
         let client = Supervisor::client(cx);
-        let relays = listening_relays(&Supervisor::health(cx));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (share_key, backend, enabled, relays) = match &remote {
+            Some(remote) => (
+                remote.share_key.clone(),
+                ShareBackend::Probing {
+                    host_name: remote.host_name.clone(),
+                },
+                true,
+                Vec::new(),
+            ),
+            None => (
+                pane_id.clone(),
+                ShareBackend::Local,
+                self.config.remote.enabled,
+                listening_relays(&Supervisor::health(cx)),
+            ),
+        };
         self.menu.remote_share = Some(ShareDialog {
-            pane: pane_id,
+            share_key,
             agent,
+            backend,
             enabled,
             // D5 deliberate defaults: FromNow, tool text excluded, 1 hour.
             history: ShareHistory::FromNow,
@@ -134,18 +268,103 @@ impl SheprdWindow {
             error: None,
             preview_scroll: ScrollHandle::new(),
             client,
+            host_run,
+            cancelled,
             _lease: Supervisor::lease(cx),
+            _probe_task: None,
             _list_task: None,
             _preview_task: None,
             _action_task: None,
         });
         self.menu.page = Some(Page::ShareSession);
-        if enabled {
+        if let Some(remote) = remote {
+            self.probe_remote_share(remote, cx);
+        } else if enabled {
             self.refresh_share_list(cx);
             self.refresh_share_preview(cx);
         }
         cx.notify();
         true
+    }
+
+    fn probe_remote_share(&mut self, remote: RemoteTarget, cx: &mut Context<Self>) {
+        let Some(dialog) = self.menu.remote_share.as_mut() else {
+            return;
+        };
+        let host_run = dialog.host_run;
+        let cancelled = Arc::clone(&dialog.cancelled);
+        let history = dialog.history;
+        let include_tools = dialog.include_tools;
+        let connect = remote.connect.clone();
+        let request = HostRequest::Probe {
+            pane: remote.remote_pane.clone(),
+            history,
+            include_tools,
+        };
+        let executor = cx.background_executor().clone();
+        dialog._probe_task = Some(cx.spawn(async move |this, cx| {
+            let answer = executor
+                .spawn(async move { host_run(&connect, &request, &cancelled) })
+                .await;
+            let decision = host::decide(answer);
+            let _ = this.update(cx, |view, cx| {
+                let fallback_enabled = view.config.remote.enabled;
+                let fallback_relays = listening_relays(&Supervisor::health(cx));
+                let Some(dialog) = view.menu.remote_share.as_mut() else {
+                    return;
+                };
+                if dialog.share_key != remote.share_key {
+                    return;
+                }
+                match decision {
+                    Delegation::UseHost {
+                        relays,
+                        active,
+                        preview,
+                    } => {
+                        let shared = !active.is_empty();
+                        dialog.backend = ShareBackend::Delegated {
+                            host_name: remote.host_name,
+                            connect: remote.connect,
+                            remote_pane: remote.remote_pane,
+                        };
+                        dialog.enabled = true;
+                        dialog.relays = relays;
+                        dialog.selected_relay = 0;
+                        dialog.active = active;
+                        dialog.preview = preview;
+                        Supervisor::set_pane_shared(cx, &remote.share_key, shared);
+                    }
+                    Delegation::Fallback => match remote.fallback {
+                        Some(source) => {
+                            dialog.backend = ShareBackend::Relayed {
+                                host_name: remote.host_name,
+                                source,
+                            };
+                            dialog.enabled = fallback_enabled;
+                            dialog.relays = fallback_relays;
+                            dialog.selected_relay = 0;
+                            if fallback_enabled {
+                                view.refresh_share_list(cx);
+                                view.refresh_share_preview(cx);
+                            }
+                        }
+                        None => {
+                            dialog.backend = ShareBackend::Unsupported {
+                                host_name: remote.host_name.clone(),
+                            };
+                            dialog.enabled = true;
+                            dialog.relays.clear();
+                            dialog.preview = PreviewState::Failed(crate::i18n::fl!(
+                                "remote-share-host-unsupported",
+                                host = remote.host_name
+                            ));
+                        }
+                    },
+                }
+                cx.notify();
+            });
+        }));
     }
 
     pub(crate) fn share_session_key(
@@ -211,29 +430,35 @@ impl SheprdWindow {
         let Some(dialog) = self.menu.remote_share.as_mut() else {
             return;
         };
+        if !matches!(
+            dialog.backend,
+            ShareBackend::Local | ShareBackend::Relayed { .. }
+        ) {
+            return;
+        }
         let Some(client) = dialog.client.clone() else {
             return;
         };
-        let pane = dialog.pane.clone();
+        let share_key = dialog.share_key.clone();
         dialog._list_task = Some(cx.spawn(async move |this, cx| {
             let result = client.request(Request::ShareList).await;
             let _ = this.update(cx, |view, cx| {
                 let Some(dialog) = view.menu.remote_share.as_mut() else {
                     return;
                 };
-                if dialog.pane != pane {
+                if dialog.share_key != share_key {
                     return;
                 }
                 if let Ok(Response::Shares { shares }) = result {
                     dialog.active = shares
                         .into_iter()
-                        .filter(|share| share.pane == pane)
+                        .filter(|share| share.pane == share_key)
                         .collect();
                     let active = !dialog.active.is_empty();
                     if dialog.relays.is_empty() {
                         dialog.relays = listening_relays(&Supervisor::health(cx));
                     }
-                    Supervisor::set_pane_shared(cx, &pane, active);
+                    Supervisor::set_pane_shared(cx, &share_key, active);
                     cx.notify();
                 }
             });
@@ -244,27 +469,85 @@ impl SheprdWindow {
         let Some(dialog) = self.menu.remote_share.as_mut() else {
             return;
         };
+        let share_key = dialog.share_key.clone();
+        let history = dialog.history;
+        let include_tools = dialog.include_tools;
+        match &dialog.backend {
+            ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. } => return,
+            ShareBackend::Delegated {
+                connect,
+                remote_pane,
+                ..
+            } => {
+                let connect = connect.clone();
+                let host_run = dialog.host_run;
+                let cancelled = Arc::clone(&dialog.cancelled);
+                let request = HostRequest::Preview {
+                    pane: remote_pane.clone(),
+                    history,
+                    include_tools,
+                };
+                let executor = cx.background_executor().clone();
+                dialog.preview = PreviewState::Loading;
+                dialog._preview_task = Some(cx.spawn(async move |this, cx| {
+                    let result = executor
+                        .spawn(async move { host_run(&connect, &request, &cancelled) })
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        let Some(dialog) = view.menu.remote_share.as_mut() else {
+                            return;
+                        };
+                        if dialog.share_key != share_key
+                            || dialog.history != history
+                            || dialog.include_tools != include_tools
+                        {
+                            return;
+                        }
+                        dialog.preview = match result {
+                            Ok(Some(HostResponse::Preview(preview))) => {
+                                PreviewState::Ready(preview)
+                            }
+                            Ok(Some(HostResponse::Error(error))) => {
+                                PreviewState::Failed(error.message)
+                            }
+                            Ok(None) => {
+                                PreviewState::Failed(crate::i18n::fl!("remote-share-unavailable"))
+                            }
+                            Ok(_) => {
+                                PreviewState::Failed(crate::remote::Error::Unexpected.to_string())
+                            }
+                            Err(error) => PreviewState::Failed(error.to_string()),
+                        };
+                        cx.notify();
+                    });
+                }));
+                return;
+            }
+            ShareBackend::Local | ShareBackend::Relayed { .. } => {}
+        }
         let Some(client) = dialog.client.clone() else {
             dialog.preview = PreviewState::Failed(crate::i18n::fl!("remote-share-unavailable"));
             return;
         };
-        let pane = dialog.pane.clone();
-        let history = dialog.history;
-        let include_tools = dialog.include_tools;
+        let source = match &dialog.backend {
+            ShareBackend::Relayed { source, .. } => Some(source.clone()),
+            _ => None,
+        };
         dialog.preview = PreviewState::Loading;
         dialog._preview_task = Some(cx.spawn(async move |this, cx| {
             let result = client
                 .request(Request::SharePreview {
-                    pane: pane.clone(),
+                    pane: share_key.clone(),
                     history,
                     include_tools,
+                    source,
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 let Some(dialog) = view.menu.remote_share.as_mut() else {
                     return;
                 };
-                if dialog.pane != pane
+                if dialog.share_key != share_key
                     || dialog.history != history
                     || dialog.include_tools != include_tools
                 {
@@ -287,34 +570,99 @@ impl SheprdWindow {
         if dialog.busy != BusyState::Idle {
             return;
         }
+        let share_key = dialog.share_key.clone();
+        let history = dialog.history;
+        let include_tools = dialog.include_tools;
+        let lifetime_secs = dialog.lifetime_secs;
+        let relay = dialog.selected_relay().map(str::to_owned);
+        match &dialog.backend {
+            ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. } => return,
+            ShareBackend::Delegated {
+                connect,
+                remote_pane,
+                ..
+            } => {
+                let connect = connect.clone();
+                let host_run = dialog.host_run;
+                let cancelled = Arc::clone(&dialog.cancelled);
+                let request = HostRequest::Create {
+                    pane: remote_pane.clone(),
+                    history,
+                    include_tools,
+                    lifetime_secs,
+                    relay,
+                };
+                let executor = cx.background_executor().clone();
+                dialog.busy = BusyState::Creating;
+                dialog.error = None;
+                dialog.copied = false;
+                dialog._action_task = Some(cx.spawn(async move |this, cx| {
+                    let result = executor
+                        .spawn(async move { host_run(&connect, &request, &cancelled) })
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        let Some(dialog) = view.menu.remote_share.as_mut() else {
+                            return;
+                        };
+                        if dialog.share_key != share_key {
+                            return;
+                        }
+                        dialog.busy = BusyState::Idle;
+                        match result {
+                            Ok(Some(HostResponse::Created(created))) => {
+                                dialog.active.push(created.share.clone());
+                                dialog.created = Some(created);
+                                Supervisor::set_pane_shared(cx, &share_key, true);
+                            }
+                            Ok(Some(HostResponse::Error(error))) => {
+                                dialog.error = Some(error.message);
+                            }
+                            Ok(None) => {
+                                dialog.error = Some(crate::i18n::fl!("remote-share-unavailable"));
+                            }
+                            Ok(_) => {
+                                dialog.error = Some(crate::remote::Error::Unexpected.to_string());
+                            }
+                            Err(error) => {
+                                dialog.error = Some(error.to_string());
+                            }
+                        }
+                        cx.notify();
+                    });
+                }));
+                cx.notify();
+                return;
+            }
+            ShareBackend::Local | ShareBackend::Relayed { .. } => {}
+        }
         let Some(client) = dialog.client.clone() else {
             dialog.error = Some(crate::i18n::fl!("remote-share-unavailable"));
             cx.notify();
             return;
         };
-        let pane = dialog.pane.clone();
-        let history = dialog.history;
-        let include_tools = dialog.include_tools;
-        let lifetime_secs = dialog.lifetime_secs;
-        let relay = dialog.selected_relay().map(str::to_owned);
+        let source = match &dialog.backend {
+            ShareBackend::Relayed { source, .. } => Some(source.clone()),
+            _ => None,
+        };
         dialog.busy = BusyState::Creating;
         dialog.error = None;
         dialog.copied = false;
         dialog._action_task = Some(cx.spawn(async move |this, cx| {
             let result = client
                 .request(Request::ShareCreate {
-                    pane: pane.clone(),
+                    pane: share_key.clone(),
                     history,
                     include_tools,
                     lifetime_secs,
                     relay,
+                    source,
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
                 let Some(dialog) = view.menu.remote_share.as_mut() else {
                     return;
                 };
-                if dialog.pane != pane {
+                if dialog.share_key != share_key {
                     return;
                 }
                 dialog.busy = BusyState::Idle;
@@ -322,7 +670,7 @@ impl SheprdWindow {
                     Ok(Response::ShareCreated(created)) => {
                         dialog.active.push(created.share.clone());
                         dialog.created = Some(created);
-                        Supervisor::set_pane_shared(cx, &pane, true);
+                        Supervisor::set_pane_shared(cx, &share_key, true);
                     }
                     Ok(_) => {
                         dialog.error = Some(crate::remote::Error::Unexpected.to_string());
@@ -355,6 +703,50 @@ impl SheprdWindow {
         if dialog.busy != BusyState::Idle {
             return;
         }
+        let share_key = dialog.share_key.clone();
+        if let ShareBackend::Delegated { connect, .. } = &dialog.backend {
+            let connect = connect.clone();
+            let host_run = dialog.host_run;
+            let cancelled = Arc::clone(&dialog.cancelled);
+            let request = HostRequest::Revoke { share, grant: None };
+            let executor = cx.background_executor().clone();
+            dialog.busy = BusyState::Stopping;
+            dialog.error = None;
+            dialog._action_task = Some(cx.spawn(async move |this, cx| {
+                let result = executor
+                    .spawn(async move { host_run(&connect, &request, &cancelled) })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    let Some(dialog) = view.menu.remote_share.as_mut() else {
+                        return;
+                    };
+                    if dialog.share_key != share_key {
+                        return;
+                    }
+                    dialog.busy = BusyState::Idle;
+                    match result {
+                        Ok(Some(HostResponse::Done)) => {
+                            finish_stop(dialog, share, cx);
+                        }
+                        Ok(Some(HostResponse::Error(error))) => {
+                            dialog.error = Some(error.message);
+                        }
+                        Ok(None) => {
+                            dialog.error = Some(crate::i18n::fl!("remote-share-unavailable"));
+                        }
+                        Ok(_) => {
+                            dialog.error = Some(crate::remote::Error::Unexpected.to_string());
+                        }
+                        Err(error) => {
+                            dialog.error = Some(error.to_string());
+                        }
+                    }
+                    cx.notify();
+                });
+            }));
+            cx.notify();
+            return;
+        }
         let Some(client) = dialog.client.clone() else {
             return;
         };
@@ -368,21 +760,13 @@ impl SheprdWindow {
                 let Some(dialog) = view.menu.remote_share.as_mut() else {
                     return;
                 };
+                if dialog.share_key != share_key {
+                    return;
+                }
                 dialog.busy = BusyState::Idle;
                 match result {
                     Ok(Response::Done) => {
-                        dialog.active.retain(|entry| entry.share != share);
-                        let pane = dialog.pane.clone();
-                        let still_active = !dialog.active.is_empty();
-                        if dialog
-                            .created
-                            .as_ref()
-                            .is_some_and(|created| created.share.share == share)
-                        {
-                            dialog.created = None;
-                            dialog.copied = false;
-                        }
-                        Supervisor::set_pane_shared(cx, &pane, still_active);
+                        finish_stop(dialog, share, cx);
                     }
                     Ok(_) => {
                         dialog.error = Some(crate::remote::Error::Unexpected.to_string());
@@ -396,6 +780,21 @@ impl SheprdWindow {
         }));
         cx.notify();
     }
+}
+
+fn finish_stop(dialog: &mut ShareDialog, share: Uuid, cx: &mut Context<SheprdWindow>) {
+    dialog.active.retain(|entry| entry.share != share);
+    let share_key = dialog.share_key.clone();
+    let still_active = !dialog.active.is_empty();
+    if dialog
+        .created
+        .as_ref()
+        .is_some_and(|created| created.share.share == share)
+    {
+        dialog.created = None;
+        dialog.copied = false;
+    }
+    Supervisor::set_pane_shared(cx, &share_key, still_active);
 }
 
 #[cfg(test)]

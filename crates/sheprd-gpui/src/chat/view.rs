@@ -770,10 +770,11 @@ impl SheprdWindow {
                 .text_color(rgb(hues.yellow))
                 .child(fl!("chat-reconnecting"))
         });
-        let share = (self.selected_endpoint == 0 && chat.attached()).then(|| {
-            let pane_id = pane_id.clone();
+        let share = chat.attached().then(|| {
+            let target = chat.target.clone();
+            let share_key = crate::remote::share_pane_key(&target);
             let agent = chat.session.agent().to_owned();
-            let sharing = crate::remote::Supervisor::is_pane_shared(&pane_id, cx);
+            let sharing = crate::remote::Supervisor::is_pane_shared(&share_key, cx);
             let ink = if sharing {
                 crate::menu::accent(theme)
             } else {
@@ -795,7 +796,7 @@ impl SheprdWindow {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_share_session(pane_id.clone(), agent.clone(), window, cx);
+                    this.open_share_session_for(&target, agent.clone(), window, cx);
                 }))
         });
         let layout = {
