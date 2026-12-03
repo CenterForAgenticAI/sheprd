@@ -8,7 +8,7 @@
 mod enroll;
 
 #[cfg(test)]
-pub(super) use enroll::HostKeyFingerprint;
+pub(super) use enroll::{EnrollService, HostKeyFingerprint};
 pub(super) use enroll::{
     PendingInspection, enroll_confirmed_via_peer, inspect_via_peer, matches_confirmed_fingerprint,
 };
@@ -141,26 +141,47 @@ pub(super) fn merge_discovered(
     hosts.sort_by_cached_key(|host| host.label.to_ascii_lowercase());
 }
 
-/// Whether two peer-discovered entries refer to the same target host.
-/// Never compares display labels so distinct hosts with the same name stay
-/// visible.
+/// Whether two peer-discovered entries are proven to refer to the same target
+/// host.
+///
+/// - Relay targets (`r-ID.sheprd.invalid`) carry a globally unique route ID
+///   and deduplicate across peers.
+/// - Direct SSH targets depend on the reporting peer's network and SSH config
+///   context (such as private IPs, `.local` names, aliases, or port-forwarded
+///   servers), so they never collapse across different peers and deduplicate
+///   within the same peer only when user, port, and host all match.
 fn same_discovered(a: &DiscoveredHost, b: &DiscoveredHost) -> bool {
     match (target_relay_id(&a.target), target_relay_id(&b.target)) {
         (Some(id_a), Some(id_b)) => id_a == id_b,
         (Some(_), None) | (None, Some(_)) => false,
         (None, None) => {
-            let users_compatible = match (target_user(&a.target), target_user(&b.target)) {
-                (Some(ua), Some(ub)) => ua == ub,
-                _ => true,
-            };
-            if !users_compatible {
-                return false;
-            }
-            let keys_a = host_keys(&crate::endpoint::origin::host_name(&a.target));
-            let keys_b = host_keys(&crate::endpoint::origin::host_name(&b.target));
-            keys_a.iter().any(|key| keys_b.contains(key))
+            a.via_id == b.via_id
+                && target_user(&a.target) == target_user(&b.target)
+                && target_port(&a.target) == target_port(&b.target)
+                && crate::endpoint::origin::host_name(&a.target)
+                    .eq_ignore_ascii_case(&crate::endpoint::origin::host_name(&b.target))
         }
     }
+}
+
+/// Extracts the SSH port from `[ssh://][USER@]HOST[:PORT]`, defaulting to 22.
+fn target_port(target: &str) -> u16 {
+    let authority = target.strip_prefix("ssh://").unwrap_or(target);
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, rest)| rest);
+    let port = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split_once(']')
+            .and_then(|(_, after)| after.strip_prefix(':'))
+    } else if let Some((host, port)) = host_port.rsplit_once(':')
+        && !host.contains(':')
+    {
+        Some(port)
+    } else {
+        None
+    };
+    port.and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(22)
 }
 
 /// Extracts the SSH user from `[ssh://]USER@HOST[:PORT]`, if present.

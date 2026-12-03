@@ -120,27 +120,66 @@ fn filters_self_and_already_saved_hosts_and_deduplicates_across_peers() {
             target: "penso@r-5555666677778888.sheprd.invalid".into(),
             session: "default".into(),
         },
-        // New host studio -> included
+        // New relay host studio -> included
         DiscoveredHost {
             via_id: m4max.id.clone(),
             via_label: m4max.label.clone(),
             via_target: m4max.target.clone(),
             profile_id: "d".repeat(32),
             label: "Studio".into(),
-            target: "penso@studio".into(),
+            target: "penso@r-9999000011112222.sheprd.invalid".into(),
+            session: "default".into(),
+        },
+        // Second session on same peer for same direct SSH host/port -> deduplicated
+        DiscoveredHost {
+            via_id: m4max.id.clone(),
+            via_label: m4max.label.clone(),
+            via_target: m4max.target.clone(),
+            profile_id: "1".repeat(32),
+            label: "Lab".into(),
+            target: "penso@192.168.1.10".into(),
+            session: "main".into(),
+        },
+        DiscoveredHost {
+            via_id: m4max.id.clone(),
+            via_label: m4max.label.clone(),
+            via_target: m4max.target.clone(),
+            profile_id: "2".repeat(32),
+            label: "Lab 2".into(),
+            target: "penso@192.168.1.10:22".into(),
+            session: "other".into(),
+        },
+        // Different port on the same peer and IP -> distinct host, kept separate
+        DiscoveredHost {
+            via_id: m4max.id.clone(),
+            via_label: m4max.label.clone(),
+            via_target: m4max.target.clone(),
+            profile_id: "3".repeat(32),
+            label: "Lab Alt".into(),
+            target: "penso@192.168.1.10:2222".into(),
             session: "default".into(),
         },
     ];
 
     let from_work = vec![
-        // Duplicate of studio from another peer (same user + local hostname) -> deduplicated
+        // Duplicate of studio by globally unique relay route id -> deduplicated across peers
         DiscoveredHost {
             via_id: work.id.clone(),
             via_label: work.label.clone(),
             via_target: work.target.clone(),
             profile_id: "e".repeat(32),
             label: "Mac Studio".into(),
-            target: "penso@studio.local".into(),
+            target: "penso@r-9999000011112222.sheprd.invalid".into(),
+            session: "default".into(),
+        },
+        // Same private IP on a different peer's network -> distinct host, kept separate
+        DiscoveredHost {
+            via_id: work.id.clone(),
+            via_label: work.label.clone(),
+            via_target: work.target.clone(),
+            profile_id: "4".repeat(32),
+            label: "Office Lab".into(),
+            target: "penso@192.168.1.10".into(),
             session: "default".into(),
         },
         // Already saved m4max -> excluded
@@ -169,11 +208,20 @@ fn filters_self_and_already_saved_hosts_and_deduplicates_across_peers() {
     merge_discovered(&mut merged, &known, from_m4max);
     merge_discovered(&mut merged, &known, from_work);
 
-    assert_eq!(merged.len(), 2);
-    assert_eq!(merged[0].label, "Alpha");
-    assert_eq!(merged[0].via_label, "workbox");
-    assert_eq!(merged[1].label, "Studio");
-    assert_eq!(merged[1].via_label, "m4max");
+    let labels: Vec<(&str, &str)> = merged
+        .iter()
+        .map(|h| (h.label.as_str(), h.via_label.as_str()))
+        .collect();
+    assert_eq!(
+        labels,
+        vec![
+            ("Alpha", "workbox"),
+            ("Lab", "m4max"),
+            ("Lab Alt", "m4max"),
+            ("Office Lab", "workbox"),
+            ("Studio", "m4max"),
+        ]
+    );
 }
 
 #[test]
@@ -241,6 +289,7 @@ fn matching_display_labels_never_hide_distinct_targets() {
 fn hop_script_uses_relay_connect_only_for_relay_targets() {
     let direct = hop_enroll_script(
         "penso@studio",
+        EnrollService::Daemon,
         "DIAL",
         "TUNNEL",
         "ssh-ed25519 AAAA",
@@ -249,9 +298,11 @@ fn hop_script_uses_relay_connect_only_for_relay_targets() {
     assert!(!direct.contains("relay-connect"));
     assert!(direct.contains("StrictHostKeyChecking=yes"));
     assert!(direct.contains("'penso@studio'"));
+    assert!(direct.contains("desktop-enroll"));
 
     let relay = hop_enroll_script(
         "penso@r-0123456789abcdef.sheprd.invalid",
+        EnrollService::Daemon,
         "DIAL",
         "TUNNEL",
         "ssh-ed25519 AAAA",
@@ -260,6 +311,20 @@ fn hop_script_uses_relay_connect_only_for_relay_targets() {
     assert!(relay.contains("relay-connect"));
     assert!(relay.contains("known_hosts.d/%h"));
     assert!(relay.contains("'penso@r-0123456789abcdef.sheprd.invalid'"));
+    assert!(relay.contains("desktop-enroll"));
+    assert!(!relay.contains("sheprd-relay-agent"));
+
+    let agent_relay = hop_enroll_script(
+        "penso@r-0123456789abcdef.sheprd.invalid",
+        EnrollService::Agent,
+        "DIAL",
+        "TUNNEL",
+        "ssh-ed25519 AAAA",
+        "Laptop",
+    );
+    assert!(agent_relay.contains("relay-connect"));
+    assert!(agent_relay.contains("sheprd-relay-agent"));
+    assert!(!agent_relay.contains("desktop-enroll"));
 }
 
 #[test]
@@ -301,7 +366,9 @@ fn ssh_keygen_lookup_host_formats_direct_targets_with_and_without_ports() {
 #[test]
 fn parses_inspect_and_enroll_outputs_and_errors() {
     let inspect_json = serde_json::json!({
-        "mode": "daemon",
+        "daemon": "ready",
+        "agent": "ready",
+        "agent_route": "AGENT_ROUTE",
         "user": "penso",
         "computer": "Studio",
         "host_keys": ["ssh-ed25519 AAAA"]
@@ -311,6 +378,9 @@ fn parses_inspect_and_enroll_outputs_and_errors() {
     assert_eq!(inspected.computer, "Studio");
     assert_eq!(inspected.user, "penso");
     assert_eq!(inspected.host_keys, vec!["ssh-ed25519 AAAA"]);
+    assert!(inspected.daemon_ready);
+    assert!(inspected.agent_ready);
+    assert_eq!(inspected.agent_route.as_deref(), Some("AGENT_ROUTE"));
 
     assert!(parse_inspect_output(br#"{"error":"outdated"}"#, "studio", "m4max").is_err());
     assert!(parse_inspect_output(br#"{"error":"no_relay"}"#, "studio", "m4max").is_err());
@@ -411,9 +481,34 @@ fn two_phase_validation_requires_confirmed_fingerprint_and_route_attestation() {
         computer: "Studio".into(),
         user: "penso".into(),
         host_keys: vec![target_key.clone()],
+        daemon_ready: true,
+        agent_ready: true,
+        agent_route: Some(other_route.clone()),
     };
     let pending = validate_inspected(&host, &inspected, &forbidden_keys).unwrap();
+    assert_eq!(pending.service, EnrollService::Daemon);
     assert_eq!(pending.fingerprints.len(), 1);
+
+    // When both daemon and agent are installed and the agent owns the requested
+    // relay route, Phase 1 selects the agent so Phase 2 enrolls the matching route.
+    let agent_owned = InspectedHost {
+        agent_route: Some(target_route.clone()),
+        ..inspected.clone()
+    };
+    assert_eq!(
+        validate_inspected(&host, &agent_owned, &forbidden_keys)
+            .unwrap()
+            .service,
+        EnrollService::Agent
+    );
+    // If the agent owns the requested route but is outdated, refuse rather than
+    // enrolling the daemon's unrelated route.
+    let agent_outdated = InspectedHost {
+        agent_ready: false,
+        agent_route: Some(target_route.clone()),
+        ..inspected.clone()
+    };
+    assert!(validate_inspected(&host, &agent_outdated, &forbidden_keys).is_err());
     let confirmed_fp = pending.fingerprints[0].fingerprint.clone();
     assert!(confirmed_fp.starts_with("SHA256:"));
     assert_eq!(
@@ -606,6 +701,9 @@ fn validate_confirmed_enrolled_pins_only_the_verified_host_key() {
         computer: "Studio".into(),
         user: "penso".into(),
         host_keys: vec![verified_key.clone(), unverified_sibling_key.clone()],
+        daemon_ready: true,
+        agent_ready: false,
+        agent_route: None,
     };
     let forbidden_keys = BTreeSet::new();
     let pending = validate_inspected(&host, &inspected, &forbidden_keys).unwrap();

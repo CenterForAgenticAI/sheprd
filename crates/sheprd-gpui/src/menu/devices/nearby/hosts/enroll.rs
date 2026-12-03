@@ -16,6 +16,10 @@
 //!    attestation (signed by `sheprd-remote-control` or `sheprd-relay-agent`),
 //!    and writes the pinned relay record locally.
 
+mod scripts;
+
+pub(super) use scripts::{hop_enroll_script, hop_inspect_script};
+
 use super::{DiscoveredHost, target_relay_id, target_user};
 use crate::{
     i18n::fl,
@@ -28,7 +32,7 @@ use base64::{
 };
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
-use sheprd_client::{ConnectTarget, ScriptLimits, relay_host, shell_quote};
+use sheprd_client::{ConnectTarget, ScriptLimits, relay_host};
 use sheprd_relay::RouteId;
 use sheprd_remote_control::control::{
     desktop::{DesktopEnroll, DesktopEnrolled, DesktopKeys, DesktopSaved},
@@ -65,6 +69,13 @@ pub(in crate::menu::devices::nearby) struct HostKeyFingerprint {
     pub(in crate::menu::devices::nearby) host_file: String,
 }
 
+/// Which relay service on the target host owns the route to enroll against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::menu::devices::nearby) enum EnrollService {
+    Daemon,
+    Agent,
+}
+
 /// Read-only inspection result for a discovered host, awaiting out-of-band
 /// `SHA256:...` fingerprint entry and explicit confirmation before any desktop
 /// keys leave this computer.
@@ -75,6 +86,7 @@ pub(in crate::menu::devices::nearby) struct PendingInspection {
     pub(in crate::menu::devices::nearby) user: String,
     pub(in crate::menu::devices::nearby) host_keys: Vec<String>,
     pub(in crate::menu::devices::nearby) fingerprints: Vec<HostKeyFingerprint>,
+    pub(in crate::menu::devices::nearby) service: EnrollService,
 }
 
 /// Parsed answer from Phase 1 read-only inspection.
@@ -83,6 +95,9 @@ pub(super) struct InspectedHost {
     pub(super) computer: String,
     pub(super) user: String,
     pub(super) host_keys: Vec<String>,
+    pub(super) daemon_ready: bool,
+    pub(super) agent_ready: bool,
+    pub(super) agent_route: Option<String>,
 }
 
 /// Derives the 16-hex relay host id (`r-ID.sheprd.invalid`) from a base64url
@@ -325,6 +340,34 @@ pub(super) fn validate_inspected(
         }
     }
     let fingerprints = host_key_fingerprints(&normalized).ok_or_else(mismatch)?;
+    let agent_owns_target = target_relay_id(&host.target).is_some_and(|expected_id| {
+        inspected
+            .agent_route
+            .as_deref()
+            .and_then(route_host_id)
+            .is_some_and(|id| id.eq_ignore_ascii_case(expected_id))
+    });
+    let service = if agent_owns_target {
+        if inspected.agent_ready {
+            EnrollService::Agent
+        } else {
+            return Err(fl!(
+                "devices-nearby-enroll-outdated",
+                computer = host.label.as_str(),
+                via = host.via_label.as_str()
+            ));
+        }
+    } else if inspected.daemon_ready {
+        EnrollService::Daemon
+    } else if inspected.agent_ready {
+        EnrollService::Agent
+    } else {
+        return Err(fl!(
+            "devices-nearby-enroll-outdated",
+            computer = host.label.as_str(),
+            via = host.via_label.as_str()
+        ));
+    };
     let computer_name = crate::notifications::safe_text(inspected.computer.trim(), 64);
     let computer = if computer_name.is_empty() {
         host.label.clone()
@@ -337,6 +380,7 @@ pub(super) fn validate_inspected(
         user: user.to_owned(),
         host_keys: normalized,
         fingerprints,
+        service,
     })
 }
 
@@ -509,6 +553,7 @@ pub(in crate::menu::devices::nearby) fn enroll_confirmed_via_peer(
     })?;
     let script = hop_enroll_script(
         &host.target,
+        pending.service,
         &local_keys.dial,
         &local_keys.tunnel,
         &local_keys.ssh_key,
@@ -568,211 +613,6 @@ pub(in crate::menu::devices::nearby) fn enroll_confirmed_via_peer(
         saved.label = host.label.clone();
     }
     Ok(saved)
-}
-
-/// Wraps `target_script` in a peer-side SSH hop to `target`, using the peer's
-/// `relay-connect` when `target` is itself a relay host.
-fn hop_ssh_script(target: &str, target_script: &str) -> String {
-    let remote_cmd = format!("/bin/sh -c {}", shell_quote(target_script));
-    let q_target = shell_quote(target);
-    let q_cmd = shell_quote(&remote_cmd);
-    // i18n: data
-    let ssh_agent_setup = "\
-if [ -z \"${SSH_AUTH_SOCK:-}\" ] && command -v launchctl >/dev/null 2>&1; then
-  sock=$(launchctl getenv SSH_AUTH_SOCK 2>/dev/null || true)
-  if [ -n \"$sock\" ] && [ -S \"$sock\" ]; then SSH_AUTH_SOCK=\"$sock\"; export SSH_AUTH_SOCK; fi
-fi
-";
-    if relay_host::is_relay_target(target) {
-        let find = crate::remote::program::find_program!();
-        format!(
-            // i18n: data
-            "{ssh_agent_setup}{find}\
-if [ -z \"$program\" ] || [ ! -x \"$program\" ]; then
-  cat >/dev/null
-  printf '{{\"error\":\"peer_no_program\"}}\\n'
-  exit 0
-fi
-state=\"${{XDG_STATE_HOME:-$HOME/.local/state}}/herdr/gpui/remote\"
-case \"$program$state\" in *'\"'*|*'$'*|*'`'*|*'\\'*|*'%'*)
-  cat >/dev/null
-  printf '{{\"error\":\"peer_no_program\"}}\\n'
-  exit 0
-  ;;
-esac
-errfile=$(mktemp)
-if ssh -T -a -o BatchMode=yes \
-  -o \"ProxyCommand=\\\"$program\\\" relay-connect --state-dir \\\"$state\\\" %h\" \
-  -o \"IdentityFile=\\\"$state/desktop/id_ed25519\\\"\" \
-  -o IdentitiesOnly=yes \
-  -o IdentityAgent=none \
-  -o AddKeysToAgent=no \
-  -o \"UserKnownHostsFile=\\\"$state/desktop/known_hosts.d/%h\\\"\" \
-  -o GlobalKnownHostsFile=/dev/null \
-  -o StrictHostKeyChecking=yes \
-  -o CheckHostIP=no \
-  -o ProxyJump=none \
-  -o ConnectTimeout=15 \
-  -o ControlPersist=no \
-  -- {q_target} {q_cmd} 2>\"$errfile\"; then
-  rm -f \"$errfile\"
-  exit 0
-fi
-err=$(head -c 512 \"$errfile\" | tr '\\r\\n\"\\\\' '    ')
-rm -f \"$errfile\"
-cat >/dev/null
-printf '{{\"error\":\"ssh\",\"message\":\"%s\"}}\\n' \"$err\"
-"
-        )
-    } else {
-        format!(
-            // i18n: data
-            "{ssh_agent_setup}\
-errfile=$(mktemp)
-if ssh -T -a -o BatchMode=yes \
-  -o ConnectTimeout=10 \
-  -o StrictHostKeyChecking=yes \
-  -- {q_target} {q_cmd} 2>\"$errfile\"; then
-  rm -f \"$errfile\"
-  exit 0
-fi
-err=$(head -c 512 \"$errfile\" | tr '\\r\\n\"\\\\' '    ')
-rm -f \"$errfile\"
-cat >/dev/null
-printf '{{\"error\":\"ssh\",\"message\":\"%s\"}}\\n' \"$err\"
-"
-        )
-    }
-}
-
-/// Phase 1 read-only inspection script run on the peer: reads only the target's
-/// SSH host keys, user, hostname, and whether an attestation-capable daemon or
-/// relay agent is installed. Modifies nothing and carries no tokens or keys.
-pub(super) fn hop_inspect_script(target: &str) -> String {
-    let find = crate::remote::program::find_program!();
-    let target_script = format!(
-        // i18n: data
-        "{find}\
-mode=\"no_relay\"
-if [ -n \"$program\" ] && [ -x \"$program\" ]; then
-  usage=$(\"$program\" --help 2>&1 || true)
-  case \"$usage\" in
-    *'desktop-enroll'*) mode=\"daemon\" ;;
-    *) mode=\"outdated\" ;;
-  esac
-fi
-if [ \"$mode\" != \"daemon\" ]; then
-  agent=\"$HOME/.local/bin/sheprd-relay-agent\"
-  if [ ! -x \"$agent\" ]; then
-    agent=$(command -v sheprd-relay-agent || true)
-  fi
-  if [ -n \"$agent\" ] && [ -x \"$agent\" ]; then
-    agent_usage=$(\"$agent\" --help 2>&1 || true)
-    case \"$agent_usage\" in
-      *'--ssh-key'*'--json'*) mode=\"agent\" ;;
-      *) mode=\"outdated\" ;;
-    esac
-  fi
-fi
-if [ \"$mode\" = \"outdated\" ] || [ \"$mode\" = \"no_relay\" ]; then
-  printf '{{\"error\":\"%s\"}}\\n' \"$mode\"
-  exit 0
-fi
-user=$( (id -un 2>/dev/null || printf '%s' \"${{USER:-}}\") | tr '\\r\\n\"\\\\' '    ')
-host=$( (hostname -s 2>/dev/null || hostname 2>/dev/null || true) | tr '\\r\\n\"\\\\' '    ')
-keys=\"\"
-for f in /etc/ssh/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ecdsa_key.pub /etc/ssh/ssh_host_rsa_key.pub; do
-  if [ -r \"$f\" ]; then
-    line=$(head -n 1 \"$f\" 2>/dev/null | awk '{{if (NF >= 2) print $1 \" \" $2}}' | tr '\\r\\n\"\\\\' '    ')
-    if [ -n \"$line\" ]; then
-      if [ -n \"$keys\" ]; then keys=\"$keys,\"; fi
-      keys=\"$keys\\\"$line\\\"\"
-    fi
-  fi
-done
-printf '{{\"mode\":\"%s\",\"user\":\"%s\",\"computer\":\"%s\",\"host_keys\":[%s]}}\\n' \"$mode\" \"$user\" \"$host\" \"$keys\"
-"
-    );
-    hop_ssh_script(target, &target_script)
-}
-
-/// Phase 2 script run on the peer after out-of-band fingerprint confirmation:
-/// enrolls this desktop into the target's daemon (`desktop-enroll`) or
-/// `sheprd-relay-agent authorize --ssh-key --json` (both produce P-256
-/// route-key-attested `DesktopEnrolled` JSON).
-pub(super) fn hop_enroll_script(
-    target: &str,
-    dial: &str,
-    tunnel: &str,
-    ssh_key: &str,
-    label: &str,
-) -> String {
-    let target_script = target_enroll_script(dial, tunnel, ssh_key, label);
-    hop_ssh_script(target, &target_script)
-}
-
-/// Script executed on the target host (`studio`): tries `sheprd-remote-control
-/// desktop-enroll` first, then `sheprd-relay-agent authorize --ssh-key --json`.
-/// Refuses older agents that cannot sign a route-key attestation.
-pub(super) fn target_enroll_script(dial: &str, tunnel: &str, ssh_key: &str, label: &str) -> String {
-    let find = crate::remote::program::find_program!();
-    let q_dial = shell_quote(dial);
-    let q_tunnel = shell_quote(tunnel);
-    let q_label = shell_quote(label);
-    let q_ssh_key = shell_quote(ssh_key);
-    format!(
-        // i18n: data
-        "{find}\
-if [ -n \"$program\" ] && [ -x \"$program\" ]; then
-  usage=$(\"$program\" --help 2>&1 || true)
-  case \"$usage\" in
-    *'desktop-enroll'*)
-      errfile=$(mktemp)
-      if out=$(\"$program\" desktop-enroll 2>\"$errfile\"); then
-        rm -f \"$errfile\"
-        printf '%s\\n' \"$out\"
-        exit 0
-      fi
-      err=$(head -c 512 \"$errfile\" | tr '\\r\\n\"\\\\' '    ')
-      rm -f \"$errfile\"
-      printf '{{\"error\":\"daemon\",\"message\":\"%s\"}}\\n' \"$err\"
-      exit 0
-      ;;
-  esac
-fi
-cat >/dev/null
-agent=\"$HOME/.local/bin/sheprd-relay-agent\"
-if [ ! -x \"$agent\" ]; then
-  agent=$(command -v sheprd-relay-agent || true)
-fi
-if [ -n \"$agent\" ] && [ -x \"$agent\" ]; then
-  usage=$(\"$agent\" --help 2>&1 || true)
-  case \"$usage\" in
-    *'--ssh-key'*'--json'*)
-      errfile=$(mktemp)
-      if out=$(\"$agent\" authorize {q_dial} {q_tunnel} {q_label} --ssh-key {q_ssh_key} --json 2>\"$errfile\"); then
-        rm -f \"$errfile\"
-        printf '%s\\n' \"$out\"
-        exit 0
-      fi
-      err=$(head -c 512 \"$errfile\" | tr '\\r\\n\"\\\\' '    ')
-      rm -f \"$errfile\"
-      printf '{{\"error\":\"agent_authorize\",\"message\":\"%s\"}}\\n' \"$err\"
-      exit 0
-      ;;
-    *)
-      printf '{{\"error\":\"outdated\"}}\\n'
-      exit 0
-      ;;
-  esac
-fi
-if [ -n \"$program\" ] && [ -x \"$program\" ]; then
-  printf '{{\"error\":\"outdated\"}}\\n'
-else
-  printf '{{\"error\":\"no_relay\"}}\\n'
-fi
-"
-    )
 }
 
 #[derive(Deserialize)]
@@ -835,7 +675,12 @@ pub(super) fn parse_inspect_output(
 ) -> Result<InspectedHost, String> {
     #[derive(Deserialize)]
     struct InspectAnswer {
-        mode: String,
+        #[serde(default)]
+        daemon: String,
+        #[serde(default)]
+        agent: String,
+        #[serde(default)]
+        agent_route: String,
         #[serde(default)]
         user: String,
         #[serde(default)]
@@ -865,7 +710,17 @@ pub(super) fn parse_inspect_output(
             error = error.to_string()
         )
     })?;
-    if !matches!(answer.mode.as_str(), "daemon" | "agent") {
+    let valid_state = |s: &str| matches!(s, "ready" | "outdated" | "none");
+    if !valid_state(&answer.daemon) || !valid_state(&answer.agent) {
+        return Err(fl!(
+            "devices-nearby-enroll-mismatch",
+            computer = computer,
+            via = via
+        ));
+    }
+    let daemon_ready = answer.daemon == "ready";
+    let agent_ready = answer.agent == "ready";
+    if !daemon_ready && !agent_ready {
         return Err(fl!(
             "devices-nearby-enroll-mismatch",
             computer = computer,
@@ -880,10 +735,15 @@ pub(super) fn parse_inspect_output(
             error = fl!("devices-nearby-enroll-missing-login")
         ));
     }
+    let agent_route =
+        (!answer.agent_route.trim().is_empty()).then(|| answer.agent_route.trim().to_owned());
     Ok(InspectedHost {
         computer: answer.computer,
         user: answer.user,
         host_keys: answer.host_keys,
+        daemon_ready,
+        agent_ready,
+        agent_route,
     })
 }
 

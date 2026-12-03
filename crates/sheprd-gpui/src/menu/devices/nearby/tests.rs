@@ -343,6 +343,7 @@ fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut 
             fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
             host_file: "/etc/ssh/ssh_host_ed25519_key.pub".into(),
         }],
+        service: super::hosts::EnrollService::Daemon,
     };
     view.update_in(cx, |view, window, cx| {
         view.menu.nearby_setup.as_mut().unwrap().step = Step::ConfirmHostKey(Box::new(pending));
