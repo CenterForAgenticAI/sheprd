@@ -336,7 +336,6 @@ private struct ChatDocument: View {
     var body: some View {
         let snapshot = store.rowCache.snapshot(entries: transcript.entries, shownTurns: shownTurns, filter: filter)
         let turns = snapshot.turns
-        let promptCount = snapshot.promptCount
         let latestTurnId = snapshot.latestTurnId
         let rows = snapshot.rows
         let tools: [Tool] = (turns.last ?? []).compactMap { entry in
@@ -503,14 +502,7 @@ private struct ChatDocument: View {
                     title: LockState.shared.hidesNames ? "Sheprd" : name,
                     subtitle: subtitle,
                     canOpenSession: canOpenSession,
-                    promptsOnly: filter.promptsOnly,
-                    promptCount: promptCount,
-                    openSession: openSession,
-                    clearFilter: {
-                        withAnimation(.snappy(duration: 0.34)) {
-                            filter.clear()
-                        }
-                    }
+                    openSession: openSession
                 )
                 if !filter.promptsOnly, let prompt, promptAbove, let latestId = latestTurnId {
                     PinnedPrompt(text: String(InlineMarkdown.plainSized(prompt).characters)) {
@@ -667,16 +659,13 @@ private struct ActiveToolbarGlass: ViewModifier {
 }
 
 /// Full-width Liquid Glass ribbon directly under the navigation bar: gives the
-/// chat title and model line room to breathe, and merges the active prompts
-/// filter chip inline so filtering adds no third bar.
+/// chat title and model line room to breathe. The prompts filter shows only
+/// as the selected toolbar button, so filtering adds nothing here.
 private struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
     let canOpenSession: Bool
-    let promptsOnly: Bool
-    let promptCount: Int
     let openSession: () -> Void
-    let clearFilter: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
@@ -697,23 +686,6 @@ private struct ChatTitleRibbon: View {
             .accessibilityIdentifier("chat-session-title")
             .disabled(!canOpenSession)
             .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
-
-            if promptsOnly {
-                Button(action: clearFilter) {
-                    HStack(spacing: 4) {
-                        Text("\(promptCount) prompt\(promptCount == 1 ? "" : "s")")
-                        Image(systemName: "xmark").font(.caption2.weight(.bold))
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.tint, in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
-                .accessibilityLabel("Showing \(promptCount) prompt\(promptCount == 1 ? "" : "s"). Show all messages")
-            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
