@@ -1,9 +1,10 @@
 //! `fleet status`, `fleet open`, `fleet remove`, `fleet remove-host`,
-//! `fleet scrub`, `fleet invite`, and `fleet join`.
+//! `fleet scrub`, `fleet invite`, `fleet join`, and `fleet update`.
 //! The daemon is asked on the background executor. Removing opens
-//! Settings > Fleet asking, where the user picks why and confirms; nothing
-//! is signed from here.
-use super::{Watches, in_window, settings::answer_when_done, socket, window_for};
+//! Settings > Fleet asking, where the user picks why and confirms; updating
+//! opens the batch confirmation dialog in the window. Nothing is signed or
+//! installed from here.
+use super::{Watches, in_free_window, in_window, settings::answer_when_done, socket, window_for};
 use crate::{
     control::protocol::{
         Call, ErrorCode, Response,
@@ -42,6 +43,7 @@ pub(super) fn serve(
         }
         FleetOp::Remove { member } => Some(Target::Member(member)),
         FleetOp::RemoveHost { host } => Some(Target::Host(host)),
+        FleetOp::Update => Some(Target::Update),
         // Machines are this Sheprd's own: no daemon to ask.
         FleetOp::Scrub { machine } => {
             let machines = crate::fleet::Fleet::machines(cx);
@@ -108,6 +110,15 @@ pub(super) fn serve(
                 reply: Reply::Status { view, error },
             };
         };
+        if matches!(target, Target::Update) {
+            return match fleet_update_view(view.as_deref(), error) {
+                Ok(view) => {
+                    let view = view.clone();
+                    cx.update(|cx| ask_fleet_update(&caller, &view, cx))
+                }
+                Err(response) => response,
+            };
+        }
         match pending(view.as_deref(), error, target) {
             Ok(pending) => cx.update(|cx| open(&caller, pending, cx)),
             Err(response) => response,
@@ -116,11 +127,50 @@ pub(super) fn serve(
     answer_when_done(task, wait, incoming, watches, cx);
 }
 
-/// What `fleet remove` or `fleet remove-host` names.
+/// What `fleet remove`, `fleet remove-host`, or `fleet update` acts on after
+/// reading the daemon's view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Target {
     Member(String),
     Host(String),
+    Update,
+}
+
+fn fleet_update_view(view: Option<&View>, error: Option<String>) -> Result<&View, Response> {
+    if let Some(error) = error {
+        return Err(Response::error(
+            ErrorCode::Failed,
+            format!("Could not read the fleet: {error}"),
+        ));
+    }
+    view.ok_or_else(not_in_fleet)
+}
+
+pub(super) fn ask_fleet_update(
+    caller: &crate::control::protocol::Caller,
+    view: &View,
+    cx: &mut App,
+) -> Response {
+    in_free_window(caller, cx, move |win, window, cx| {
+        let batch =
+            win.plan_batch_remote_update(crate::remote_update::Scope::Fleet, Some(view), cx);
+        let (targets, skipped) = batch.to_protocol();
+        if targets.is_empty() {
+            return Response::Fleet {
+                reply: Reply::Update { targets, skipped },
+            };
+        }
+        if !win.open_remote_update_batch(batch, window, cx) {
+            return Response::error(
+                ErrorCode::WindowBusy,
+                "A dialog is open in the window; close it first",
+            );
+        }
+        super::work::bring_forward(window, cx);
+        Response::Fleet {
+            reply: Reply::Update { targets, skipped },
+        }
+    })
 }
 
 /// The question Settings > Fleet opens asking for `target`, resolved
@@ -140,6 +190,10 @@ pub(super) fn pending(
     match target {
         Target::Member(member) => pick_member(view, &member).map(FleetPending::Remove),
         Target::Host(host) => pick_host(view, &host).map(FleetPending::RemoveHost),
+        Target::Update => Err(Response::error(
+            ErrorCode::InvalidRequest,
+            "Invalid fleet request",
+        )),
     }
 }
 

@@ -4,8 +4,8 @@
 
 use super::{
     DOT_GAP, FLOATING_NEW_TAB_WIDTH, FLOATING_PADDING, Lead, TabContext, TabFace, TabLayout,
-    TabShape, TabState, close_button, floating_new_tab, lead_mark, mute_mark, status_width,
-    zoom_mark,
+    TabShape, TabState, close_button, floating_new_tab, lead_mark, lock_mark, mute_mark,
+    status_width, zoom_mark,
 };
 use crate::{
     config::{FontConfig, Theme},
@@ -71,6 +71,7 @@ impl TabLayout for Underline {
             mark,
             zoomed,
             muted,
+            lock,
             probe,
             close,
         } = face;
@@ -110,7 +111,8 @@ impl TabLayout for Underline {
                             .gap(px(DOT_GAP))
                             .child(label)
                             .children(zoom_mark(zoomed, &probe, text, cx))
-                            .children(mute_mark(muted, &probe, text, cx)),
+                            .children(mute_mark(muted, &probe, text, cx))
+                            .children(lock_mark(lock, &probe, text, cx)),
                     )
                     .child(
                         div()

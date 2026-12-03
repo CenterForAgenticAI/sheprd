@@ -159,8 +159,10 @@ impl ChatLayout for IMessage {
         look: &Look<'_>,
     ) -> Option<Div> {
         use super::super::working::{Phase, sign};
-        // Stopped on the user's answer, the other side is not typing.
-        let waiting = working.filter(|working| working.phase == Phase::Waiting);
+        // Stopped on the user's answer, or waiting on something outside,
+        // the other side is not typing.
+        let waiting =
+            working.filter(|working| matches!(working.phase, Phase::Waiting | Phase::Polling));
         Some(
             div()
                 .flex()
@@ -170,6 +172,8 @@ impl ChatLayout for IMessage {
                     row.debug_selector(|| {
                         if working.phase == Phase::Waiting {
                             "chat-waiting".into()
+                        } else if working.phase == Phase::Polling {
+                            "chat-polling".into()
                         } else {
                             "chat-typing".into()
                         }

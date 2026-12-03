@@ -32,14 +32,14 @@ fn the_input_is_the_enrollment_and_an_older_sheprds_apns_files_are_ignored() {
 #[test]
 fn a_host_without_sheprd_settings_turns_them_on_for_a_later_install() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
+    let path = dir.path().join("sheprd/config-gpui.toml");
     let config = enable(&path).unwrap();
     assert!(config.enabled);
     assert_eq!(config.port, crate::app::config::DEFAULT_PORT);
     // Sheprd installed here later reads its overrides, finds remote control
     // on, and keeps the daemon rather than removing its service. They hold
     // its first-launch seed too, which it no longer writes once they exist.
-    let local = dir.path().join("herdr/config-gpui.local.toml");
+    let local = dir.path().join("sheprd/config-gpui.local.toml");
     assert_eq!(
         fs::read_to_string(&local).unwrap(),
         format!("{OVERRIDES_SEED}\n[remote]\nenabled = true\n")
@@ -169,6 +169,23 @@ fn broken_settings_are_reported_not_overwritten() {
     ));
     assert_eq!(fs::read_to_string(&local).unwrap(), "[remote\n");
     assert_eq!(fs::read_to_string(&path).unwrap(), "theme = \"dark\"\n");
+}
+
+#[test]
+fn unmigrated_herdr_overrides_are_kept_and_turned_on_when_sheprd_has_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_dir = dir.path().join("herdr");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy_local = legacy_dir.join("config-gpui.local.toml");
+    fs::write(&legacy_local, "theme = \"Nord\"\n").unwrap();
+
+    let path = dir.path().join("sheprd/config-gpui.toml");
+    assert!(enable(&path).unwrap().enabled);
+    assert_eq!(
+        fs::read_to_string(&legacy_local).unwrap(),
+        "theme = \"Nord\"\n\n[remote]\nenabled = true\n"
+    );
+    assert!(!dir.path().join("sheprd/config-gpui.local.toml").exists());
 }
 
 mod settings_order;

@@ -37,6 +37,7 @@ error-orchestrator-failed = { $kind ->
     [resolve-beads-folder] Resolving the Beads folder failed: { $error }
     [send-message] Sending the message failed: { $error }
     [send-prompt] Sending the prompt failed: { $error }
+    [start-dolt] Starting Dolt failed: { $error }
     [start-agent] Starting the agent failed: { $error }
     [stop-agent] Stopping the agent failed: { $error }
    *[other] { $operation } failed: { $error }

@@ -1,7 +1,9 @@
 //! Explicit, host-local opt-in installation. No discovery or launch path calls this.
 
 mod error;
+mod locks;
 pub use error::{Error, Result};
+pub use locks::run_locks;
 
 use super::super::AgentKind;
 use crate::settings_files;

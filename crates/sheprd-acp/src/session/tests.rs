@@ -82,7 +82,7 @@ fn config() -> Config {
         known: Default::default(),
         listens: false,
         load: None,
-        login_hint: Some("run `claude` and use /login".to_owned()),
+        login_hint: Some(Agent::Claude.login_hint().to_owned()),
         pane: Some("p_1".to_owned()),
         prompts: Default::default(),
         require_load: false,

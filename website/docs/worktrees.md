@@ -10,7 +10,7 @@ This page covers how Sheprd shows your workspaces and Git worktrees, how to crea
 
 ## The sidebar
 
-Each Herdr workspace is a row in the sidebar's Spaces list. Linked Git worktrees nest under their repository's main checkout, and a repository groups its worktrees only while one of them is open. Each row shows:
+Each Herdr workspace is a row in the sidebar's Spaces list. Linked Git worktrees nest under their repository's main checkout, whichever backend runs each (Herdr, Herdr 2, tmux, or T3 Code), and a repository groups its worktrees only while one of them is open. Dragging reorders rows among those of the same backend; a worktree nested under another backend's checkout moves with that checkout. Each row shows:
 
 - the branch, and a dot for each agent's status (idle, working, waiting on you, done), taken from the daemon, so the terminal client and Sheprd always show the same dot
 - the pull request number for the branch, colored by its checks, reviews and merge state (needs a GitHub sign-in; see [Review and Git](review.md))
@@ -49,7 +49,7 @@ For moving a worktree to another machine, see [Teleport](teleport.md).
 Choose **New worktree** from a workspace's menu, or press Cmd-N (Ctrl+Shift+N on Linux and Windows) to open the New worktree dialog for the focused workspace. From a linked worktree, the new worktree starts from that worktree's branch.
 
 - The dialog opens on the **Branch** field with a proposed name selected, so typing replaces it. Characters Git does not allow in a branch name become a dash as you type.
-- **Backend** shows what will open the checkout. Choose **Herdr 1**, **Herdr 2**, **tmux**, or **T3 Code** before creating it. tmux requires a tmux-enabled build and tmux on the destination host. T3 Code opens a thread in the checkout through a paired server on that host. Pair once with `sheprd-t3 pair --token-file ~/.sheprd-t3-token`.
+- **Backend** shows what will open the checkout. Choose **Herdr 1**, **Herdr 2**, **tmux**, or **T3 Code** before creating it. tmux requires tmux on the destination host; a build without the `tmux` feature does not offer it. T3 Code opens a thread in the checkout through a paired server on that host. Pair once with `sheprd-t3 pair --token-file ~/.sheprd-t3-token`.
 - **Name** is optional. Left empty, the daemon picks the workspace name. A name you type also shapes the proposed branch: "Fix login" proposes `worktree/fix-login`, until you edit the branch yourself.
 - A branch that already exists is checked out as it is. One still checked out in another worktree is refused with Git's message.
 - The dialog also has pull request and issue tabs. Picking a pull request fetches its head and checks it out (a fork's pull request becomes a local `pr/<number>` branch); picking an issue creates a new branch named after it. These tabs need a GitHub account signed in to Sheprd. A GitLab project fills the issues tab without one; GitLab merge requests are not listed.

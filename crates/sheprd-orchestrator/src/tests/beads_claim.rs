@@ -1,4 +1,5 @@
-//! What `bd` says when it refuses a claim, as `bd` 1.3 words it.
+//! What `bd` says when it refuses a claim, as `bd` 1.3 words it, and when
+//! its Dolt server is not running.
 use crate::beads::claim::holder;
 
 #[test]
@@ -24,4 +25,21 @@ fn a_claim_refused_without_a_name_is_still_held() {
 fn other_failures_are_not_a_conflict() {
     assert_eq!(holder("issue not claimable: status closed\n"), None);
     assert_eq!(holder(""), None);
+}
+
+#[test]
+fn a_stopped_dolt_server_is_told_from_other_failures() {
+    let failed = |stderr: &str| crate::Error::Script {
+        operation: "Reading Beads",
+        source: sheprd_client::Error::ScriptExit {
+            status: std::process::ExitStatus::default(),
+            stderr: stderr.into(),
+        },
+    };
+    let down = "Error: failed to open database: Dolt server unreachable at 127.0.0.1:50548: \
+                connect: connection refused\n\nThe Dolt server may not be running. Try:\n  \
+                bd dolt start\n";
+    assert!(crate::beads::dolt_down(&failed(down)));
+    assert!(!crate::beads::dolt_down(&failed("permission denied")));
+    assert!(!crate::beads::dolt_down(&crate::Error::BeadsMissing));
 }

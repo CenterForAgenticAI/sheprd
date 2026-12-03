@@ -11,6 +11,7 @@ import SwiftUI
 /// in front, as the Workspaces tab reads its badges.
 struct PullRequestsList: View {
     @Environment(AppModel.self) private var model
+    var section: Binding<GitHubTabSection>? = nil
     /// A workspace opened from a row's menu.
     @State private var opened: WorkspaceKey?
     /// Words a pull request's title, repository, number, author, or branch
@@ -70,8 +71,15 @@ struct PullRequestsList: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .topBarLeading) { PullRequestSortMenu(sort: $sort) }
-            ToolbarItem(placement: .topBarLeading) {
-                PullRequestFilterMenu(filter: $filter, owners: direct.lists.lists?.owners ?? [])
+            if let section {
+                ToolbarItem(placement: .principal) { GitHubSectionPicker(selection: section) }
+                ToolbarItem(placement: .topBarTrailing) {
+                    PullRequestFilterMenu()
+                }
+            } else {
+                ToolbarItem(placement: .topBarLeading) {
+                    PullRequestFilterMenu()
+                }
             }
         }
         .gitHubRefresh(showsLists: true)

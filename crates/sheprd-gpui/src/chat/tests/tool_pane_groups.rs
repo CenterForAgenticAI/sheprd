@@ -25,7 +25,10 @@ fn groups(transcript: &Transcript) -> Vec<(ToolKind, usize, usize)> {
     let mut pane = ToolPane::default();
     pane.sync(transcript);
     let calls = &pane.turns[&EntryId(1)];
-    let view = View::default();
+    let view = View {
+        timeline: false,
+        ..View::default()
+    };
     (0..calls.len(&view))
         .filter_map(|row| match calls.row(row, &view) {
             Some(Row::Group(group, n, last, _)) => Some((group.kind, n, last)),

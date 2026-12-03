@@ -30,7 +30,10 @@ fn a_second_session_profile_opens_the_shared_update_by_id_or_label(cx: &mut Test
         view.read_with(cx, |view, _| {
             assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
             let machine = Machine::Ssh("studio".into());
-            assert_eq!(view.remote_updates.dialog.as_ref(), Some(&machine));
+            assert_eq!(
+                view.remote_updates.dialog,
+                Some(Dialog::One(machine.clone()))
+            );
             assert!(matches!(
                 view.remote_updates.host(&machine).unwrap().pill(),
                 Some(crate::remote_update::Pill::Offered { .. })

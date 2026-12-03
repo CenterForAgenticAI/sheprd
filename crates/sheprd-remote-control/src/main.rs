@@ -149,6 +149,9 @@ fn main() -> ExitCode {
         Ok(Invocation::RelayConnect { state_dir, host }) => {
             return desktop::run_connect(state_dir.as_deref(), &host);
         }
+        Ok(Invocation::RelayBroker { state_dir }) => {
+            return desktop::run_broker(state_dir.as_deref());
+        }
         Ok(Invocation::Help) => {
             print!("{}", server::USAGE);
             return ExitCode::SUCCESS;

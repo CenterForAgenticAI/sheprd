@@ -24,6 +24,7 @@ mod fallback;
 mod favorites;
 pub(crate) mod files;
 mod folders;
+mod heal;
 mod history;
 mod hosts;
 mod hub;

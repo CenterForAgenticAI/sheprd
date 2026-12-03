@@ -71,3 +71,21 @@ fn relay_connect_takes_one_host() {
         Err(ParseError::Unknown(_))
     ));
 }
+
+#[test]
+fn relay_broker_accepts_optional_state_dir() {
+    assert_eq!(
+        parse(args(&["relay-broker"])).unwrap(),
+        Invocation::RelayBroker { state_dir: None }
+    );
+    assert_eq!(
+        parse(args(&["relay-broker", "--state-dir", "/s"])).unwrap(),
+        Invocation::RelayBroker {
+            state_dir: Some(PathBuf::from("/s")),
+        }
+    );
+    assert!(matches!(
+        parse(args(&["relay-broker", "extra"])),
+        Err(ParseError::Unknown(_))
+    ));
+}

@@ -2,7 +2,7 @@ use super::{Batch, Error, MAX_EVENTS, MAX_RECORDS, PROTOCOL, Peer, storage, tags
 use crate::{Result, Store};
 use rusqlite::{OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 
 /// Bounds both stdin and stdout, including JSON escaping and metadata.
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -68,6 +68,40 @@ pub fn serve(store: &mut Store, input: impl Read, mut output: impl Write) -> Res
     output.write_all(&encode(&response)?).map_err(Error::Io)?;
     output.flush().map_err(Error::Io)?;
     Ok(())
+}
+
+/// Multiple exchanges over one long-lived authenticated channel, framed as
+/// newline-delimited JSON (one request line, one response line) until EOF.
+pub fn serve_stream(
+    store: &mut Store,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> Result<()> {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let read = (&mut input)
+            .take(MAX_BYTES as u64 + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(Error::Io)?;
+        if read == 0 {
+            return Ok(());
+        }
+        if line.len() > MAX_BYTES {
+            return Err(Error::Limit.into());
+        }
+        while matches!(line.last(), Some(b'\n' | b'\r')) {
+            line.pop();
+        }
+        if line.is_empty() {
+            continue;
+        }
+        let response = store.sync_respond(decode(&line)?)?;
+        let mut encoded = encode(&response)?;
+        encoded.push(b'\n');
+        output.write_all(&encoded).map_err(Error::Io)?;
+        output.flush().map_err(Error::Io)?;
+    }
 }
 
 impl Store {

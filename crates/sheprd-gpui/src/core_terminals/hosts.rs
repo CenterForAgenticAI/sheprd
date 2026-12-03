@@ -485,27 +485,7 @@ impl SheprdWindow {
             }
             changed = true;
             if connected && self.core_terminals.backend_of(&host).is_none() {
-                let terminals = &self.core_terminals;
-                let fallback = (host == Host::Local)
-                    .then(|| match &terminals.fallback {
-                        super::fallback::Fallback::Shown(_, view)
-                            if !view.read(cx).terminal().is_tmux() =>
-                        {
-                            Some(view.clone())
-                        }
-                        _ => None,
-                    })
-                    .flatten();
-                let views: Vec<_> = terminals
-                    .views
-                    .iter()
-                    .filter(|((tab, id), _)| terminals.host_of(*tab) == host && !id.is_tmux())
-                    .map(|(_, view)| view.clone())
-                    .chain(fallback)
-                    .collect();
-                for view in views {
-                    view.update(cx, |view, cx| view.set_stale(cx));
-                }
+                self.stale_core_views(&host, cx);
             }
             let failed = match self.core_terminals.hub_of(&host).map(Hub::state) {
                 Some(State::Unavailable(error)) => Some(std::sync::Arc::clone(error)),
@@ -529,6 +509,41 @@ impl SheprdWindow {
             self.start_core_shell();
             cx.notify();
         }
+    }
+
+    /// Marks every Herdr 2 view of `host`, the stand-in shell's included, as
+    /// on a link that ended, so each attaches again once the hub has a core.
+    fn stale_core_views(&mut self, host: &Host, cx: &mut Context<Self>) {
+        let terminals = &self.core_terminals;
+        let fallback = (*host == Host::Local)
+            .then(|| match &terminals.fallback {
+                super::fallback::Fallback::Shown(_, view)
+                    if !view.read(cx).terminal().is_tmux() =>
+                {
+                    Some(view.clone())
+                }
+                _ => None,
+            })
+            .flatten();
+        let views: Vec<_> = terminals
+            .views
+            .iter()
+            .filter(|((tab, id), _)| terminals.host_of(*tab) == *host && !id.is_tmux())
+            .map(|(_, view)| view.clone())
+            .chain(fallback)
+            .collect();
+        for view in views {
+            view.update(cx, |view, cx| view.set_stale(cx));
+        }
+    }
+
+    /// Takes `core`, a link a start made to the core it restarted or found
+    /// restarted (`super::heal`), as this computer's. The views on the old
+    /// link are marked stale first: it may have ended before a poll saw it,
+    /// and then none would notice, so they would never attach again.
+    pub(super) fn adopt_local_core(&mut self, core: CoreBackend, cx: &mut Context<Self>) {
+        self.stale_core_views(&Host::Local, cx);
+        self.core_terminals.hub.adopt(core);
     }
 
     /// Tells the user why a terminal wanted for `purpose` did not start. A
