@@ -300,6 +300,11 @@ jobs:
       - name: Test default features and executable CLI
         if: matrix.features == 'default' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}"
+      # Hosted ubuntu-24.04-arm runners OOM when Cargo compiles and links
+      # sheprd-gpui's lib, bin, and integration-test targets in parallel.
+      - name: Limit build jobs on hosted Linux ARM64 all-features
+        if: runner.environment != 'self-hosted' && matrix.runner == 'ubuntu-24.04-arm' && matrix.features == 'all'
+        run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
       - name: Test integration-feature build and executable CLI
         if: matrix.features == 'all' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}" --all-features
