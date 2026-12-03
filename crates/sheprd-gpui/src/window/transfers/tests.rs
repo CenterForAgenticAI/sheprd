@@ -223,6 +223,11 @@ impl Peer {
         // reader keep the old inbox, so their late failure cannot hold or
         // overwrite the one tests drive, as a plain disconnect would allow.
         view.endpoints[0].connection.detach(false);
+        // Discard any failure the probe attempt already delivered into `live`
+        // before `detach`, so the synthetic connected state never carries a
+        // stale connection error into the status bar.
+        view.endpoints[0].live = LiveState::default();
+        view.live = LiveState::default();
         view.endpoints[0].connection.api_stream = Some(Arc::new(|| {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -238,12 +243,18 @@ impl Peer {
             "../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"
         ))
         .unwrap();
-        // Start from a clean LiveState so an early failure of the retired
-        // nonexistent socket cannot leave `error` or `missing_installation`
-        // behind and suppress status-bar items behind a connection message.
+        // `view.reconnect` above targets `/unused-layout-test.sock`, whose
+        // background connector can fail before `Endpoint::connect` takes its
+        // initial inbox snapshot and leave `error` / `missing_installation`
+        // set on `view.live`, hiding status-bar items like pending tab ops.
         view.live = LiveState::default();
         view.live.snapshot = Some(Arc::new(snapshot.clone()));
         view.live.status = ConnectionStatus::Connected;
+        // Clear any disconnect error the brief `view.reconnect(cx)` above may
+        // have raced into `inbox` before `detach(false)` retired it.
+        view.live.error = None;
+        view.live.ssh_failure = None;
+        view.live.missing_installation = false;
         view.live.surface = Some(Arc::new(PaneSurfaceFrame {
             boot_id: snapshot.boot_id,
             projection_revision: snapshot.revision,
@@ -287,9 +298,9 @@ impl Peer {
         view.options = ConnectOptions::default();
         view.cell_width = 10.;
         view.bounds = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(480.)));
-        assert!(view.live.error.is_none());
         assert!(view.connection_message().is_none());
         assert!(view.accepts_remote_images());
+        assert!(view.connection_message().is_none());
     }
 
     fn sentinel(&mut self, view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {

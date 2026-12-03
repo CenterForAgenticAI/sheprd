@@ -183,11 +183,19 @@ impl<R: FnMut(Update)> Session<R> {
                 .is_some_and(|meta| {
                     meta.get(project::opencode::CAPABILITY) == Some(&Value::Bool(true))
                 });
-        self.can_steer = response
+        let native_steer = response
             .agent_capabilities
             .meta
             .as_ref()
             .is_some_and(|meta| meta.get(steer::CAPABILITY) == Some(&Value::Bool(true)));
+        let hook_steer = !native_steer
+            && self.config.listens
+            && self
+                .config
+                .harness
+                .is_some_and(crate::steer_hook::detect::installed);
+        self.hook_steer.reset(hook_steer);
+        self.can_steer = native_steer || hook_steer;
         self.accepts = crate::files::Accepts {
             embedded: prompts.embedded_context,
             image: prompts.image,
@@ -227,6 +235,7 @@ impl<R: FnMut(Update)> Session<R> {
             Some(id) if can_load => {
                 let id = wire::SessionId::new(id);
                 self.acp_session = Some(id.clone());
+                self.loading = Some(super::harness::Replay::after(&self.transcript));
                 self.request(
                     "session/load",
                     &wire::LoadSessionRequest::new(id, cwd).mcp_servers(self.mcp_servers()),
@@ -265,6 +274,7 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     fn session_opened(&mut self, loaded: bool, result: Result<Value, wire::Error>) {
+        self.loading = None;
         let mut value = match result {
             Ok(value) => value,
             // An agent switched back to that cannot continue its earlier
@@ -481,6 +491,15 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         let mut update = notification.update;
+        // A hook-steered prompt was already shown in the transcript when popped;
+        // suppress a mid-turn echo if the agent replays the injected user step.
+        if self.turn.is_some()
+            && let wire::SessionUpdate::UserMessageChunk(chunk) = &update
+            && let wire::ContentBlock::Text(content) = &chunk.content
+            && self.hook_steer.consume_echo(&content.text)
+        {
+            return;
+        }
         // A conversation the agent replays holds Sheprd's notes ahead of
         // the person's words: they are hidden, as when they were sent, and
         // say what the agent was already told.
@@ -744,7 +763,11 @@ impl<R: FnMut(Update)> Session<R> {
         };
         let notice = self.projector.notice(level, message);
         self.emit(notice);
-        self.status(Status::Exited { message: summary });
+        let restarts = self.restarts();
+        self.status(Status::Exited {
+            message: summary,
+            restarts,
+        });
         self.keep_entries();
     }
 }

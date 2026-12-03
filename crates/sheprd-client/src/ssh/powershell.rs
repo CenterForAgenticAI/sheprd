@@ -19,7 +19,7 @@ pub(crate) fn rejected_posix(code: Option<i32>) -> bool {
 }
 
 /// The probe for a Windows host: the same candidate blocks as
-/// [`super::probe_script`], each also naming its executable's path, then
+/// [`super::probe::probe_script`], each also naming its executable's path, then
 /// the core marker when herdr-core is where its bridge
 /// (`core_bridge::powershell_command`) looks.
 pub(super) fn probe_command(session: &str) -> String {

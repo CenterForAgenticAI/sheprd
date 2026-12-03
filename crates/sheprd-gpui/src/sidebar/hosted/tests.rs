@@ -2,6 +2,7 @@ use super::*;
 use gpui::TestAppContext;
 
 mod connection;
+mod device_disk;
 mod device_gpu;
 mod device_load;
 mod drafted;

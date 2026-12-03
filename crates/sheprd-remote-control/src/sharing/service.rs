@@ -7,7 +7,7 @@
 use crate::{
     control::sharing::{
         PreviewEntry, PreviewRole, ShareCreated, ShareHistory, ShareLink, SharePreview,
-        ShareSummary,
+        ShareSource, ShareSummary,
     },
     hub::{Chat, Event, Hub},
     relay::Relays,
@@ -16,6 +16,7 @@ use crate::{
         gateway::Route,
         link,
         projection::Projection,
+        remote,
         worker::{Feed, Owner, Snapshot},
     },
     web::now_ms,
@@ -47,10 +48,26 @@ pub(crate) enum ServiceError {
     NoRelays,
     #[error("no active share matches that identifier")]
     UnknownShare,
+    #[error("could not attach to the remote chat: {0}")]
+    RemoteAttach(String),
     #[error(transparent)]
     Sharing(#[from] Error),
     #[error(transparent)]
     Relay(#[from] client::Error),
+}
+
+struct RouteCleanup {
+    feed: tokio::task::AbortHandle,
+    remote_chat: Option<Arc<Chat>>,
+}
+
+impl Drop for RouteCleanup {
+    fn drop(&mut self) {
+        self.feed.abort();
+        if let Some(chat) = self.remote_chat.take() {
+            chat.close();
+        }
+    }
 }
 
 struct LiveShare {
@@ -64,6 +81,7 @@ struct LiveShare {
     stop: watch::Sender<bool>,
     feed_task: JoinHandle<()>,
     route_task: JoinHandle<()>,
+    remote_chat: Option<Arc<Chat>>,
 }
 
 impl LiveShare {
@@ -71,6 +89,9 @@ impl LiveShare {
         let _ = self.stop.send(true);
         self.feed_task.abort();
         self.route_task.abort();
+        if let Some(chat) = self.remote_chat {
+            chat.close();
+        }
     }
 
     fn summary(&self, share: ShareId) -> ShareSummary {
@@ -89,10 +110,12 @@ impl LiveShare {
 
 pub(crate) struct CreateRequest<'a> {
     pub(crate) pane: &'a str,
+    pub(crate) endpoint: Option<&'a EndpointId>,
     pub(crate) history: ShareHistory,
     pub(crate) include_tools: bool,
     pub(crate) lifetime: Duration,
     pub(crate) relay: Option<&'a str>,
+    pub(crate) source: Option<&'a ShareSource>,
 }
 
 pub(crate) struct Service {
@@ -133,13 +156,38 @@ impl Service {
         &self,
         hub: &Hub,
         pane: &str,
+        expected_endpoint: Option<&EndpointId>,
         history: ShareHistory,
         include_tools: bool,
     ) -> std::result::Result<SharePreview, ServiceError> {
-        let (_, chat) = hub
+        let (endpoint_id, chat) = hub
             .chat_with_endpoint(pane)
+            .filter(|(endpoint_id, _)| {
+                expected_endpoint.is_none_or(|expected| expected == endpoint_id)
+            })
             .ok_or_else(|| ServiceError::UnknownChat(pane.to_owned()))?;
+        let _ = endpoint_id;
         let (transcript, cursor) = chat.base();
+        if cursor.is_none() {
+            return Err(ServiceError::NotReady);
+        }
+        project_preview(&transcript, history, include_tools).map_err(ServiceError::Sharing)
+    }
+
+    /// Exact host-side allowlist projection for a remote chat reached via
+    /// `source`, without creating any share, grant, or relay connection.
+    pub(crate) async fn preview_remote(
+        &self,
+        source: &ShareSource,
+        pane: &str,
+        history: ShareHistory,
+        include_tools: bool,
+    ) -> std::result::Result<SharePreview, ServiceError> {
+        let (_, chat) = remote::attach(pane, source)
+            .await
+            .map_err(ServiceError::RemoteAttach)?;
+        let (transcript, cursor) = chat.base();
+        chat.close();
         if cursor.is_none() {
             return Err(ServiceError::NotReady);
         }
@@ -154,13 +202,38 @@ impl Service {
         relays: Option<&Relays>,
         request: CreateRequest<'_>,
     ) -> std::result::Result<ShareCreated, ServiceError> {
-        let (endpoint_id, chat) = hub
-            .chat_with_endpoint(request.pane)
-            .ok_or_else(|| ServiceError::UnknownChat(request.pane.to_owned()))?;
-        let relays = relays.ok_or(ServiceError::NoRelays)?;
-        let relay = relays
-            .share_relay(request.relay)
-            .ok_or(ServiceError::NoRelays)?;
+        let (endpoint_id, chat, remote_chat) = match request.source {
+            Some(source) => {
+                let (endpoint_id, chat) = remote::attach(request.pane, source)
+                    .await
+                    .map_err(ServiceError::RemoteAttach)?;
+                (endpoint_id, Arc::clone(&chat), Some(chat))
+            }
+            None => {
+                let (endpoint_id, chat) = hub
+                    .chat_with_endpoint(request.pane)
+                    .filter(|(endpoint_id, _)| {
+                        request
+                            .endpoint
+                            .is_none_or(|expected| expected == endpoint_id)
+                    })
+                    .ok_or_else(|| ServiceError::UnknownChat(request.pane.to_owned()))?;
+                (endpoint_id, chat, None)
+            }
+        };
+        let close_remote = |remote_chat: Option<Arc<Chat>>| {
+            if let Some(chat) = remote_chat {
+                chat.close();
+            }
+        };
+        let Some(relays) = relays else {
+            close_remote(remote_chat);
+            return Err(ServiceError::NoRelays);
+        };
+        let Some(relay) = relays.share_relay(request.relay) else {
+            close_remote(remote_chat);
+            return Err(ServiceError::NoRelays);
+        };
         let token = relays.token_for(&relay);
         let token_bytes = token
             .as_ref()
@@ -168,19 +241,22 @@ impl Service {
         let (feed, feed_task) = feed_from_chat(endpoint_id, chat);
         if feed.borrow().is_none() {
             feed_task.abort();
+            close_remote(remote_chat);
             return Err(ServiceError::NotReady);
         }
         let connection = match client::reach_share(&relay, relays.pin(&relay)).await {
             Ok(connection) => connection,
             Err(error) => {
                 feed_task.abort();
+                close_remote(remote_chat);
                 return Err(ServiceError::Relay(error));
             }
         };
-        self.create_on(
+        self.create_with_chat(
             request.pane,
             feed,
             feed_task,
+            remote_chat,
             &relay,
             connection,
             token_bytes,
@@ -191,6 +267,7 @@ impl Service {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn create_on(
         &self,
@@ -204,6 +281,40 @@ impl Service {
         include_tools: bool,
         lifetime: Duration,
     ) -> std::result::Result<ShareCreated, ServiceError> {
+        self.create_with_chat(
+            pane,
+            feed,
+            feed_task,
+            None,
+            relay,
+            connection,
+            token,
+            history,
+            include_tools,
+            lifetime,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn create_with_chat(
+        &self,
+        pane: &str,
+        feed: Feed,
+        feed_task: JoinHandle<()>,
+        remote_chat: Option<Arc<Chat>>,
+        relay: &Endpoint,
+        connection: quinn::Connection,
+        token: &[u8],
+        history: ShareHistory,
+        include_tools: bool,
+        lifetime: Duration,
+    ) -> std::result::Result<ShareCreated, ServiceError> {
+        let close_remote = |remote_chat: Option<Arc<Chat>>| {
+            if let Some(chat) = remote_chat {
+                chat.close();
+            }
+        };
         let lifetime = lifetime.min(MAX_LIFETIME);
         let share_history = to_history(history);
         let content = Content {
@@ -218,6 +329,7 @@ impl Service {
             Ok(id) => id,
             Err(error) => {
                 feed_task.abort();
+                close_remote(remote_chat);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -226,6 +338,7 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
+                close_remote(remote_chat);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -234,6 +347,7 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
+                close_remote(remote_chat);
                 return Err(ServiceError::Sharing(error));
             }
         };
@@ -245,13 +359,26 @@ impl Service {
             Err(error) => {
                 let _ = self.owner.stop(share).await;
                 feed_task.abort();
+                close_remote(remote_chat);
                 return Err(ServiceError::Sharing(error));
             }
         };
         let (stop, stopped) = watch::channel(false);
+        let route_cleanup = RouteCleanup {
+            feed: feed_task.abort_handle(),
+            remote_chat: remote_chat.clone(),
+        };
         let route_task = tokio::spawn(async move {
-            if let Err(error) = serving.run(stopped).await {
-                tracing::debug!(%error, "shared-session relay route ended");
+            let _cleanup = route_cleanup;
+            tokio::select! {
+                result = serving.run(stopped) => {
+                    if let Err(error) = result {
+                        tracing::debug!(%error, "shared-session relay route ended");
+                    }
+                }
+                _ = tokio::time::sleep(lifetime) => {
+                    tracing::debug!("shared-session relay route expired");
+                }
             }
         });
         let offer = match route.offer(invite.grant).await {
@@ -260,6 +387,7 @@ impl Service {
                 let _ = stop.send(true);
                 route_task.abort();
                 feed_task.abort();
+                close_remote(remote_chat);
                 let _ = self.owner.stop(share).await;
                 return Err(ServiceError::Sharing(error));
             }
@@ -270,6 +398,7 @@ impl Service {
                 let _ = stop.send(true);
                 route_task.abort();
                 feed_task.abort();
+                close_remote(remote_chat);
                 let _ = self.owner.stop(share).await;
                 return Err(ServiceError::Sharing(error));
             }
@@ -285,6 +414,7 @@ impl Service {
             stop,
             feed_task,
             route_task,
+            remote_chat,
         };
         let summary = entry.summary(share);
         self.live

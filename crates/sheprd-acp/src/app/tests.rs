@@ -105,3 +105,26 @@ fn a_custom_command_gets_the_chat_s_mcp_servers_in_its_session() {
     assert_eq!(given, crate::mcp::Given::InSession(vec![extra()]));
     assert!(!given.reads());
 }
+
+#[test]
+fn an_agent_started_again_keeps_its_arguments_and_a_switch_drops_them() {
+    use crate::agents::Agent;
+    let args = vec![
+        std::ffi::OsString::from("--model"),
+        std::ffi::OsString::from("m"),
+    ];
+    let mut relaunch = Relaunch::new(&AgentChoice::Builtin {
+        agent: Agent::Pi,
+        args: args.clone(),
+    });
+    assert_eq!(relaunch.args(Agent::Pi), args);
+    assert_eq!(relaunch.args(Agent::Pi), args);
+    assert!(relaunch.args(Agent::Claude).is_empty());
+    // Switching back does not bring them back.
+    assert!(relaunch.args(Agent::Pi).is_empty());
+    let mut command = Relaunch::new(&AgentChoice::Command {
+        program: "agent".into(),
+        args: vec!["x".into()],
+    });
+    assert!(command.args(Agent::Pi).is_empty());
+}

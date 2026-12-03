@@ -9,8 +9,10 @@
 //! - Payloads stay sealed by the daemon. Opted-in shared cards keep current
 //!   ciphertext and coordination metadata in bounded process memory. Nothing here may log a token, a handle, or a payload.
 //! - The APNs topic and host come from the relay's own config, never from a
-//!   caller.
+//!   caller. A relay may push for several apps, each with its own topic and
+//!   key; a credential names its app, so a handle reaches only that app's.
 //!
+//! - [`apps`]: the apps a relay pushes for, from its config.
 //! - [`attest`]: App Attest, which a phone passes once per key to get a
 //!   credential.
 //! - [`credential`]: what proves a device may push, valid for thirty days,
@@ -31,6 +33,7 @@
 //! key. Renewing a credential with an assertion, and the relay key signed by
 //! an offline root, are still to come (`docs/apns-relay-plan.md`, phase 2).
 
+pub mod apps;
 pub mod attest;
 pub mod credential;
 pub mod dashboard;

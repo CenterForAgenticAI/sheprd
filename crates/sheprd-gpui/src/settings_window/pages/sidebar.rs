@@ -485,6 +485,20 @@ impl SettingsWindow {
                     )),
             )
             .child(
+                ui::row(
+                    theme,
+                    "sidebar-disk-space",
+                    fl!("settings-sidebar-disk-space"),
+                )
+                .description(fl!("settings-sidebar-disk-space-description"))
+                .switch(self.preference_toggle(
+                    "sidebar-disk-space-toggle",
+                    self.config.show_sidebar_disk_space,
+                    Preference::ShowSidebarDiskSpace(!self.config.show_sidebar_disk_space),
+                    cx,
+                )),
+            )
+            .child(
                 ui::row(theme, "sidebar-load", fl!("settings-sidebar-load"))
                     .description(fl!("settings-sidebar-load-description"))
                     .last()

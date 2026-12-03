@@ -25,8 +25,9 @@ printf '%s\n' "$hello"
         .args(["-c", r#"eval "$1""#, "sh"])
         .env("PATH", &root)
         .env("HOME", &root);
-    let Bridge { mut stream, child } =
-        connect_command(command, "work", &AtomicBool::new(false)).unwrap();
+    let Bridge {
+        mut stream, child, ..
+    } = connect_command(command, "work", &AtomicBool::new(false)).unwrap();
     stream.write_all(b"hello\n").unwrap();
     stream
         .set_read_timeout(Some(Duration::from_secs(3)))

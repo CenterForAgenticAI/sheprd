@@ -5,6 +5,8 @@ pub enum Error {
     // keep-sorted start
     #[error(transparent)]
     Apns(#[from] sheprd_apns::Error),
+    #[error(transparent)]
+    Apps(#[from] crate::apps::Error),
     #[error("{argument:?} is not a valid argument")]
     Argument { argument: OsString },
     #[error(transparent)]

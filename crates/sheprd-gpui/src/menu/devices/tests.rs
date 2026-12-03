@@ -14,6 +14,7 @@ mod boat_rail;
 #[cfg(feature = "cloud")]
 mod cloud_providers;
 mod en_xa;
+mod fleet_choice;
 mod fold;
 #[cfg(unix)]
 mod gui_setup;

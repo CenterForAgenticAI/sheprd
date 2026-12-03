@@ -25,7 +25,8 @@ impl SheprdWindow {
             && self.showing_host_drop_zones(cx))
         .then(|| {
             let rail_width = sidebar.as_ref().map_or(0., |(_, width)| *width);
-            self.render_rail_drop_drawer(rail_width, cx)
+            let top_inset = if merged { self.tab_strip_height() } else { 0. };
+            self.render_rail_drop_drawer(rail_width, top_inset, cx)
         });
         let sidebar = sidebar.map(|(sidebar, width)| {
             let column = match merged {
@@ -54,7 +55,6 @@ impl SheprdWindow {
                 style
             })
             .children(sidebar)
-            .children(rail_drop)
             .child(
                 div()
                     .flex()
@@ -81,6 +81,9 @@ impl SheprdWindow {
                         column.children(self.zen_status_bar(cx))
                     }),
             )
+            // Paint the collapsed-rail pop-out drop drawer above the terminal
+            // area so it is never occluded by the content background.
+            .children(rail_drop)
             .into_any_element()
     }
 }

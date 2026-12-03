@@ -82,6 +82,7 @@ overview-meter-cpu = CPU
 overview-meter-memory = 内存
 overview-meter-gpu = GPU
 overview-meter-vram = 显存
+overview-meter-disk = 磁盘
 
 overview-session-gone = 智能体的原会话已断开
 overview-tab-opening = 另一个标签页正在打开

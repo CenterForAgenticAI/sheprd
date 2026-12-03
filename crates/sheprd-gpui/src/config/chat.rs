@@ -2,7 +2,7 @@
 //!
 //! ```toml
 //! [chat]
-//! agents = ["pi"] # offer only these installed agents; left out, all of them
+//! agents = ["pi"] # offer only these installed agents locally; left out, all of them
 //! auto_accept = false # opt in to allow permission requests in attached chats
 //! auto_convert = false
 //! glide = true
@@ -58,6 +58,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 
 pub use agents::ChatAgents;
+pub(crate) use agents::{host_key, route_host_key};
 pub use html::HtmlRender;
 pub use launcher::ChatLauncher;
 
@@ -79,8 +80,11 @@ const RESERVED: [&str; 1] = [crate::chat::PROGRAM_ENV];
 pub struct ChatConfig {
     /// Show persistent in-window modals, runbooks, diffs, and spotlights triggered by agents.
     pub agent_modals: bool,
-    /// The installed agents chats are offered with.
+    /// The installed agents local chats are offered with.
     pub agents: ChatAgents,
+    /// Per-host chat agent allowlists for remote hosts, keyed by machine route
+    /// (e.g. `"ssh:dev-box"`). Hosts absent here offer every installed agent.
+    pub host_agents: BTreeMap<String, ChatAgents>,
     pub auto_accept: bool,
     /// Newly started terminal agents move into chats once settled.
     pub auto_convert: bool,
@@ -147,6 +151,7 @@ impl Default for ChatConfig {
         Self {
             agent_modals: true,
             agents: ChatAgents::default(),
+            host_agents: BTreeMap::new(),
             auto_accept: false,
             auto_convert: false,
             code_line_numbers: false,
@@ -174,6 +179,16 @@ impl Default for ChatConfig {
 }
 
 impl ChatConfig {
+    /// The agent allowlist for `host`: `None` selects this machine (`[chat]
+    /// agents`); `Some(key)` selects a remote host (`[chat.host_agents]`),
+    /// defaulting to every agent installed there.
+    pub fn agents_for_host(&self, host: Option<&str>) -> &ChatAgents {
+        match host {
+            None => &self.agents,
+            Some(key) => self.host_agents.get(key).unwrap_or(&ChatAgents::All),
+        }
+    }
+
     /// The rule a paste into the composer must meet to attach as a file,
     /// or `None` when pastes always go in as text.
     pub fn long_paste(&self) -> Option<LongText> {

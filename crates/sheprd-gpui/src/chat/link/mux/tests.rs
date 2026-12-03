@@ -217,3 +217,39 @@ fn an_unreachable_multiplexer_retries_immediately_after_reconnect() {
     }));
     assert_eq!(starts.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn open_report_distinguishes_failed_starts_from_backoff() {
+    let registry = Registry::default();
+
+    let first_unreachable =
+        registry.open_detailed("unreachable", &endpoint(), 0, || Err(Failed::Unreachable));
+    assert!(first_unreachable.started_mux);
+    assert_eq!(first_unreachable.reason, "start_failed");
+    let second_unreachable =
+        registry.open_detailed("unreachable", &endpoint(), 0, || Ok(echoing()));
+    assert!(!second_unreachable.started_mux);
+    assert_eq!(second_unreachable.reason, "direct_backoff");
+
+    let first_refused = registry.open_detailed("old", &endpoint(), 0, || Err(Failed::Refused));
+    assert!(first_refused.started_mux);
+    assert_eq!(first_refused.reason, "start_refused");
+    let second_refused = registry.open_detailed("old", &endpoint(), 0, || Ok(echoing()));
+    assert!(!second_refused.started_mux);
+    assert_eq!(second_refused.reason, "refused_backoff");
+
+    let first_wait = registry.open_detailed("relay", &endpoint(), 0, || Err(Failed::NoSharedLogin));
+    assert!(first_wait.started_mux);
+    assert_eq!(first_wait.reason, "no_shared_login");
+    let second_wait = registry.open_detailed("relay", &endpoint(), 0, || Ok(echoing()));
+    assert!(!second_wait.started_mux);
+    assert_eq!(second_wait.reason, "wait_for_shared");
+
+    let ended = registry.open_detailed("ended", &endpoint(), 0, || {
+        let mux = echoing();
+        mux.shutdown();
+        Ok(mux)
+    });
+    assert!(ended.started_mux);
+    assert_eq!(ended.reason, "mux_ended");
+}

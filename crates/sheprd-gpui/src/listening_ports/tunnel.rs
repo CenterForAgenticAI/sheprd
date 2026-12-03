@@ -212,6 +212,9 @@ fn start(key: &Key, preferred: Option<u16>, attempt: &Attempt) -> Result<Tunnel>
         Err(sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Cancelled)) => {
             return Err(Error::Timeout.into());
         }
+        Err(error @ sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Refused(_))) => {
+            return Err(error.into());
+        }
         Err(_) => {}
     }
     let mut command = sheprd_client::forward_command(&key.target, local, key.address, key.port)?;
