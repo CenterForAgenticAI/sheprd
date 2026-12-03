@@ -48,17 +48,23 @@ fn ssh_attach_script_runs_on_the_named_host_without_opening_a_local_socket() {
         session: "default".into(),
     };
     let script = crate::chat::remote_program_script("connect 0123456789abcdef0123456789abcdef");
-    with_command(&target, &script, &AtomicBool::new(false), |command| {
-        let args: Vec<_> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert!(args.iter().any(|arg| arg == "example.test"));
-        assert!(
-            args.last()
-                .is_some_and(|arg| arg.contains("connect 0123456789abcdef0123456789abcdef"))
-        );
-    })
+    with_command_using(
+        &target,
+        &script,
+        &AtomicBool::new(false),
+        |host, script, _| sheprd_client::script_command(host, script).map(|cmd| (cmd, None)),
+        |command| {
+            let args: Vec<_> = command
+                .get_args()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            assert!(args.iter().any(|arg| arg == "example.test"));
+            assert!(
+                args.last()
+                    .is_some_and(|arg| arg.contains("connect 0123456789abcdef0123456789abcdef"))
+            );
+        },
+    )
     .unwrap();
 }
 

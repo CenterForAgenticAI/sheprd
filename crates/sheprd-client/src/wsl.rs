@@ -326,7 +326,11 @@ pub(crate) fn connect_quiet(
 pub fn wsl_api_bridge(distro: &str, session: &str) -> Result<Bridge> {
     validate(distro, session)?;
     let (stream, child) = spawn(command(distro, &api_bridge_script(session)))?;
-    Ok(Bridge { stream, child })
+    Ok(Bridge {
+        stream,
+        child,
+        channel: None,
+    })
 }
 
 #[cfg(not(windows))]

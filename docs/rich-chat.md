@@ -681,7 +681,11 @@ agent takes it, then the message appears in the conversation. If the turn
 ends first, the message goes as a follow-up.
 
 On other agents, **Send now** stops the running turn and sends the selected
-message first. With the agent idle, **Send now** starts a turn.
+message first. For ACP agents that support lifecycle hooks (Antigravity, Gemini
+CLI, Copilot CLI, or Claude via `--acp`), run
+`sheprd-acp steer-install <agent>` once on that host to steer on the next tool
+or invocation step without stopping the running turn. With the agent idle,
+**Send now** starts a turn.
 **Stop** keeps what you typed: queued prompts, and those still marked
 **Steering**, wait marked **Held**, and no later turn sends them on its own.
 Send one now, or withdraw it with ×; a new prompt goes at once meanwhile.

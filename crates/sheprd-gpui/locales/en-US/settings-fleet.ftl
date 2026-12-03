@@ -116,6 +116,22 @@ settings-fleet-invite-card-invite = { $count ->
 }
 settings-fleet-invite-card-later = Not now
 
+settings-fleet-share-plain-card = { $count ->
+    [one] A plain SSH host you reach is not in your fleet
+   *[other] { $count } plain SSH hosts you reach are not in your fleet
+}
+settings-fleet-share-plain-card-description = { $machines }. Sharing installs sheprd-relay-agent on { $count ->
+    [one] it
+   *[other] them
+} as a user service on this computer's relays, so your fleet can reach { $count ->
+    [one] it
+   *[other] them
+} over SSH.
+settings-fleet-share-plain-card-share = { $count ->
+    [one] Share it
+   *[other] Share all { $count }
+}
+
 settings-fleet-joins = Waiting to join
 settings-fleet-join-line = Phone · asked through { $device }
 settings-fleet-join-ask = Admit this phone? It will reach every Sheprd host in the fleet, and may approve computers joining it.

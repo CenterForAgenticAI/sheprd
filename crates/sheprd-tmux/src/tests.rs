@@ -282,6 +282,43 @@ fn chat_discovery_has_the_reporting_process_identity() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn persistent_control_terminal_keeps_host_lease_until_dropped() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct Lease(Arc<AtomicUsize>);
+    impl Drop for Lease {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+    let active = Arc::new(AtomicUsize::new(1));
+    let mut cmd = sheprd_client::new_command("/bin/sh");
+    cmd.args([
+        "-c",
+        "printf '%%begin 1 1 0\\n%%end 1 1 0\\n'; while IFS= read -r _; do :; done",
+    ]);
+    let host_cmd = HostCommand::with_lease(cmd, Lease(Arc::clone(&active)));
+    let size = Size::new(80, 24).unwrap();
+    let emulator = sheprd_terminal::Emulator::new(size, 100);
+    let terminal =
+        TmuxTerminal::control(host_cmd, "%1".into(), emulator, 100, size, Role::Active).unwrap();
+    assert_eq!(
+        active.load(Ordering::Acquire),
+        1,
+        "lease must stay alive while the persistent tmux child lives"
+    );
+    drop(terminal);
+    assert_eq!(
+        active.load(Ordering::Acquire),
+        0,
+        "lease must release once TmuxTerminal drops and reaps its child"
+    );
+}
+
 #[cfg(all(unix, feature = "integration-test"))]
 #[allow(dead_code, clippy::disallowed_methods)]
 #[path = "../../test-support/sandbox.rs"]

@@ -33,6 +33,7 @@ mod resume;
 mod rpc;
 mod session;
 mod session_helpers;
+mod steer_hook;
 mod t3;
 mod thread_mcp;
 mod traces;
@@ -120,6 +121,20 @@ fn main() -> ExitCode {
             }
         },
         Ok(cli::Parsed::ThreadMcp(id)) => match thread_mcp::run(id) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::SteerPop(options)) => match steer_hook::run_pop(options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::SteerInstall(options)) => match steer_hook::install::run(options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("sheprd-acp: {error:#}");
