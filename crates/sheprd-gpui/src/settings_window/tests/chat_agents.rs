@@ -238,3 +238,86 @@ fn multi_host_settings_shows_probed_agents_models_and_saves_per_host(cx: &mut Te
     click(cx, "chat-agents-claude-toggle");
     assert_eq!(edits.lock().unwrap().len(), count);
 }
+
+#[gpui::test]
+fn settings_redraws_when_main_window_switches_hosts_with_cached_inventories(
+    cx: &mut TestAppContext,
+) {
+    use crate::endpoint::Endpoint;
+    use sheprd_chat_protocol::{AgentInfo, HostAgents};
+    use sheprd_client::ConnectTarget;
+    use std::sync::atomic::AtomicBool;
+
+    let (source, view, cx) = {
+        let mut kept: Option<Entity<SheprdWindow>> = None;
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            let source = cx.new(|cx| {
+                let mut main = crate::sidebar::layout_tests::fixture_window(window, cx);
+                main.endpoints[0].connection.target = ConnectTarget::Local;
+                let local_id = main.endpoints[0].id.clone();
+                main.endpoints.push(Endpoint::new(
+                    "remote-dev".into(),
+                    "Dev Box".into(),
+                    ConnectTarget::Ssh {
+                        target: "dev-box".into(),
+                        session: "default".into(),
+                    },
+                    true,
+                ));
+                main.chats.agents.record_inventory(
+                    &local_id,
+                    HostAgents {
+                        agents: vec![AgentInfo::bare(Agent::Pi)],
+                    },
+                );
+                main.chats.agents.record_inventory(
+                    "remote-dev",
+                    HostAgents {
+                        agents: vec![AgentInfo::bare(Agent::Codex)],
+                    },
+                );
+                main
+            });
+            kept = Some(source.clone());
+            let mut settings = SettingsWindow::new(source.downgrade(), cx);
+            settings.config.features.acp_chats = true;
+            settings.section = Section::Chat;
+            settings.sync_chat_agents(&source, cx);
+            settings
+        });
+        (kept.unwrap(), view, cx)
+    };
+    cx.simulate_resize(size(px(960.), px(4000.)));
+    let draw = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    };
+
+    // Initially follows Local (Pi).
+    draw(cx);
+    assert!(cx.debug_bounds("chat-agents-pi").is_some());
+    assert!(cx.debug_bounds("chat-agents-codex").is_none());
+
+    // Switch the main window to Dev Box without bumping probe revision;
+    // sync_chat_agents must still detect the host switch and redraw Settings.
+    let notified = Arc::new(AtomicBool::new(false));
+    let observed = notified.clone();
+    let _sub = cx.update(|_, cx| {
+        cx.observe(&view, move |_, _| {
+            observed.store(true, Ordering::SeqCst);
+        })
+    });
+    source.update(cx, |main, cx| {
+        main.selected_endpoint = 1;
+        cx.notify();
+    });
+    view.update(cx, |settings, cx| {
+        settings.sync_chat_agents(&source, cx);
+    });
+    assert!(
+        notified.load(Ordering::SeqCst),
+        "Settings must redraw when the main window switches hosts even with unchanged probe revision"
+    );
+    draw(cx);
+    assert!(cx.debug_bounds("chat-agents-codex").is_some());
+    assert!(cx.debug_bounds("chat-agents-pi").is_none());
+}

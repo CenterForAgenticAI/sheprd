@@ -120,23 +120,45 @@ pub struct HostAgents {
     pub agents: Vec<AgentInfo>,
 }
 
-/// Raw wire shape used by [`HostAgents::parse`] so an unknown agent name from
-/// a newer `sheprd-acp` is skipped without failing the whole host report.
+/// Raw wire shape used by [`HostAgents::parse`] so each entry's agent name is
+/// inspected before decoding its capabilities: an unknown future agent (or an
+/// unknown future option shape) never discards models and modes for known
+/// agents.
 #[derive(Deserialize)]
 struct RawHostAgents {
     #[serde(default)]
-    agents: Vec<RawAgentInfo>,
+    agents: Vec<serde_json::Value>,
 }
 
-#[derive(Deserialize)]
-struct RawAgentInfo {
-    agent: String,
-    #[serde(default)]
-    modes: Option<Modes>,
-    #[serde(default)]
-    options: Vec<ConfigOption>,
-    #[serde(default)]
-    picked: Option<Settings>,
+fn decode_known_agent(mut entry: serde_json::Value) -> Option<AgentInfo> {
+    let map = entry.as_object_mut()?;
+    let agent = map.get("agent")?.as_str()?.parse::<Agent>().ok()?;
+    let modes = map
+        .remove("modes")
+        .and_then(|value| serde_json::from_value::<Option<Modes>>(value).ok())
+        .flatten();
+    let options = map
+        .remove("options")
+        .and_then(|value| match value {
+            serde_json::Value::Array(items) => Some(
+                items
+                    .into_iter()
+                    .filter_map(|item| serde_json::from_value::<ConfigOption>(item).ok())
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let picked = map
+        .remove("picked")
+        .and_then(|value| serde_json::from_value::<Option<Settings>>(value).ok())
+        .flatten();
+    Some(AgentInfo {
+        agent,
+        modes,
+        options,
+        picked,
+    })
 }
 
 impl HostAgents {
@@ -153,22 +175,14 @@ impl HostAgents {
         Self { agents }
     }
 
-    /// Decodes `sheprd-acp agents --json`, skipping unknown agent names and
-    /// deduplicating in [`Agent::ALL`] order.
+    /// Decodes `sheprd-acp agents --json`, skipping unknown agent names before
+    /// decoding their capabilities and deduplicating in [`Agent::ALL`] order.
     pub fn parse(bytes: &[u8]) -> serde_json::Result<Self> {
         let raw: RawHostAgents = serde_json::from_slice(bytes)?;
         let mut known: Vec<AgentInfo> = raw
             .agents
             .into_iter()
-            .filter_map(|entry| {
-                let agent = entry.agent.parse::<Agent>().ok()?;
-                Some(AgentInfo {
-                    agent,
-                    modes: entry.modes,
-                    options: entry.options,
-                    picked: entry.picked,
-                })
-            })
+            .filter_map(decode_known_agent)
             .collect();
         let mut ordered = Vec::with_capacity(known.len());
         for &agent in Agent::ALL {
@@ -226,13 +240,35 @@ mod tests {
         let json = br#"{
             "agents": [
                 {"agent": "pi"},
-                {"agent": "future-agent", "options": []},
-                {"agent": "claude", "options": []},
+                {
+                    "agent": "future-agent",
+                    "options": [{"id": "temp", "name": "Temp", "kind": {"type": "slider", "min": 0}}],
+                    "modes": {"unexpected": true}
+                },
+                {
+                    "agent": "claude",
+                    "options": [
+                        {"id": "future", "name": "Future", "kind": {"type": "slider", "min": 0}},
+                        {
+                            "category": "model",
+                            "id": "model",
+                            "name": "Model",
+                            "kind": {
+                                "type": "select",
+                                "current": "sonnet",
+                                "choices": [{"id": "sonnet", "name": "Claude Sonnet"}]
+                            }
+                        }
+                    ]
+                },
                 {"agent": "pi"}
             ]
         }"#;
         let parsed = HostAgents::parse(json).unwrap();
         assert_eq!(parsed.agent_list(), [Agent::Claude, Agent::Pi]);
+        let claude = parsed.get(Agent::Claude).unwrap();
+        assert_eq!(claude.current_model().as_deref(), Some("Claude Sonnet"));
+        assert_eq!(claude.model_choices().len(), 1);
     }
 
     #[test]

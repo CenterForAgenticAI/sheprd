@@ -55,6 +55,9 @@ struct Probe {
 pub(crate) struct Harnesses {
     probes: HashMap<String, Probe>,
     routes: HashMap<String, sheprd_client::ConnectTarget>,
+    /// A local probe requested while the local `sheprd-acp` binary was still
+    /// being located, retried once discovery finishes.
+    pending_local: Option<(String, bool)>,
     revision: u64,
 }
 
@@ -65,9 +68,34 @@ impl Harnesses {
         self.revision
     }
 
-    /// Whether a probe is currently in flight for `endpoint`.
+    /// Whether a probe is currently in flight (or waiting for local program
+    /// discovery) for `endpoint`.
     pub(crate) fn is_probing(&self, endpoint: &str) -> bool {
         self.probes.get(endpoint).is_some_and(|probe| probe.running)
+            || self
+                .pending_local
+                .as_ref()
+                .is_some_and(|(id, _)| id == endpoint)
+    }
+
+    fn defer_local(&mut self, endpoint: String, force: bool) {
+        let force = force
+            || self
+                .pending_local
+                .as_ref()
+                .is_some_and(|(id, pending_force)| *id == endpoint && *pending_force);
+        self.pending_local = Some((endpoint, force));
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn take_deferred_local(&mut self) -> Option<(String, bool)> {
+        self.pending_local.take()
+    }
+
+    pub(super) fn clear_deferred_local(&mut self) {
+        if self.pending_local.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
     }
 
     fn bind(&mut self, endpoint: &str, target: &sheprd_client::ConnectTarget) {
@@ -302,10 +330,15 @@ impl SheprdWindow {
         let Some(route) = route else {
             return;
         };
-        if route == Route::Local && self.chats.program == Program::Unknown {
-            self.locate_chat_program(cx);
-        }
         self.start_chat_agent_probe(endpoint_id.to_owned(), target, route, force, cx);
+    }
+
+    /// Retries a local probe that was requested while `locate_chat_program`
+    /// was still running.
+    pub(super) fn retry_deferred_local_chat_agents(&mut self, cx: &mut Context<Self>) {
+        if let Some((endpoint_id, force)) = self.chats.agents.take_deferred_local() {
+            self.probe_chat_agents_for(&endpoint_id, force, cx);
+        }
     }
 
     fn start_chat_agent_probe(
@@ -318,8 +351,22 @@ impl SheprdWindow {
     ) {
         let (probing, default_refresh) = match route {
             Route::Local => match &self.chats.program {
-                Program::Found(program) => (Probing::Local(program.clone()), LOCAL_REFRESH),
-                _ => return,
+                Program::Found(program) => {
+                    self.chats.agents.take_deferred_local();
+                    (Probing::Local(program.clone()), LOCAL_REFRESH)
+                }
+                Program::Unknown | Program::Looking => {
+                    self.chats.agents.defer_local(id, force);
+                    if self.chats.program == Program::Unknown {
+                        self.locate_chat_program(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                Program::Missing => {
+                    self.chats.agents.clear_deferred_local();
+                    return;
+                }
             },
             Route::Ssh(host) => (Probing::Ssh(host), REMOTE_REFRESH),
             Route::Remote(target) => (Probing::Remote(target), REMOTE_REFRESH),

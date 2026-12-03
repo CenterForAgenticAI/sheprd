@@ -13,6 +13,13 @@ use sheprd_chat_protocol::{Agent, AgentInfo, HostAgents};
 /// Maximum number of model or mode names shown inline on one agent row.
 const MAX_PREVIEW_NAMES: usize = 4;
 
+#[derive(Default, PartialEq, Eq)]
+struct ChatAgentsSnapshot {
+    revision: u64,
+    active_host: Option<String>,
+    hosts: Vec<(Option<String>, String, bool)>,
+}
+
 /// State owned by [`SettingsWindow`] for the multi-host Agents card.
 #[derive(Default)]
 pub(in crate::settings_window) struct ChatAgentsState {
@@ -21,8 +28,9 @@ pub(in crate::settings_window) struct ChatAgentsState {
     /// - `Some(None)`: Local (`[chat] agents`).
     /// - `Some(Some(key))`: a remote host (`[chat.host_agents]`).
     selected: Option<Option<String>>,
-    /// Last `Harnesses::revision()` observed from `SheprdWindow`.
-    seen: u64,
+    /// Last main-window state observed by Settings > Chat > Agents so host
+    /// switches, endpoint changes, and probe updates all trigger a redraw.
+    seen: Option<ChatAgentsSnapshot>,
 }
 
 struct ChatHost {
@@ -104,30 +112,54 @@ fn offline_host_label(key: &str) -> String {
 }
 
 impl SettingsWindow {
+    fn chat_agents_snapshot(source: &crate::SheprdWindow) -> ChatAgentsSnapshot {
+        let active_host = source
+            .endpoints
+            .get(source.selected_endpoint)
+            .and_then(|endpoint| host_key(&endpoint.connection.target));
+        let mut hosts = Vec::with_capacity(source.endpoints.len());
+        for endpoint in &source.endpoints {
+            let key = host_key(&endpoint.connection.target);
+            if hosts.iter().any(|(known, _, _)| *known == key) {
+                continue;
+            }
+            let probing = source.chats.agents.is_probing(&endpoint.id);
+            hosts.push((key, endpoint.label.clone(), probing));
+        }
+        ChatAgentsSnapshot {
+            revision: source.chats.agents.revision(),
+            active_host,
+            hosts,
+        }
+    }
+
     /// Probes the selected host when opening Settings > Chat if its inventory
     /// has not been loaded yet.
     pub(in crate::settings_window) fn open_chat_agents(&mut self, cx: &mut Context<Self>) {
         let (hosts, selected_index) = self.chat_agent_hosts(cx);
         let selected = &hosts[selected_index];
-        if selected.inventory.is_none()
-            && let Some(endpoint_id) = selected.endpoint_id.clone()
-            && let Some(source) = self.source.upgrade()
-        {
-            source.update(cx, |window, cx| {
-                window.probe_chat_agents_for(&endpoint_id, false, cx);
-            });
+        if let Some(source) = self.source.upgrade() {
+            if selected.inventory.is_none()
+                && let Some(endpoint_id) = selected.endpoint_id.clone()
+            {
+                source.update(cx, |window, cx| {
+                    window.probe_chat_agents_for(&endpoint_id, false, cx);
+                });
+            }
+            self.chat_agents.seen = Some(Self::chat_agents_snapshot(source.read(cx)));
         }
     }
 
-    /// Redraws Settings > Chat only when a host's `sheprd-acp` probe changes.
+    /// Redraws Settings > Chat whenever the main window's active host, host
+    /// list, or `sheprd-acp` probe state changes.
     pub(in crate::settings_window) fn sync_chat_agents(
         &mut self,
         source: &Entity<crate::SheprdWindow>,
         cx: &mut Context<Self>,
     ) {
-        let revision = source.read(cx).chats.agents.revision();
-        if revision != self.chat_agents.seen {
-            self.chat_agents.seen = revision;
+        let snapshot = Self::chat_agents_snapshot(source.read(cx));
+        if self.chat_agents.seen.as_ref() != Some(&snapshot) {
+            self.chat_agents.seen = Some(snapshot);
             cx.notify();
         }
     }
