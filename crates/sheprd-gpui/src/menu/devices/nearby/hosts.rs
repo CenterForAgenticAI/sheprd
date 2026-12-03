@@ -562,6 +562,7 @@ pub(super) fn hop_enroll_script(
     let remote_cmd = format!("/bin/sh -c {}", shell_quote(&target_script));
     let q_target = shell_quote(target);
     let q_cmd = shell_quote(&remote_cmd);
+    // i18n: data
     let ssh_agent_setup = "\
 if [ -z \"${SSH_AUTH_SOCK:-}\" ] && command -v launchctl >/dev/null 2>&1; then
   sock=$(launchctl getenv SSH_AUTH_SOCK 2>/dev/null || true)
@@ -571,6 +572,7 @@ fi
     if relay_host::is_relay_target(target) {
         let find = crate::remote::program::find_program!();
         format!(
+            // i18n: data
             "{ssh_agent_setup}{find}\
 if [ -z \"$program\" ] || [ ! -x \"$program\" ]; then
   cat >/dev/null
@@ -610,6 +612,7 @@ printf '{{\"error\":\"ssh\",\"message\":\"%s\"}}\\n' \"$err\"
         )
     } else {
         format!(
+            // i18n: data
             "{ssh_agent_setup}\
 errfile=$(mktemp)
 if ssh -T -a -o BatchMode=yes \
@@ -645,6 +648,7 @@ pub(super) fn target_enroll_script(dial: &str, tunnel: &str, ssh_key: &str, labe
     let loopback_line = sheprd_relay_agent::authorized_keys::desktop_line(&dial_tag, ssh_key);
     let q_loopback_line = shell_quote(&loopback_line);
     format!(
+        // i18n: data
         "{find}\
 if [ -n \"$program\" ] && [ -x \"$program\" ]; then
   usage=$(\"$program\" --help 2>&1 || true)
@@ -737,7 +741,7 @@ pub(super) fn parse_enroll_output(
             "devices-nearby-enroll-failed",
             computer = computer,
             via = via,
-            error = "empty answer"
+            error = fl!("devices-nearby-enroll-empty")
         ));
     }
     // Check structured error first.
@@ -761,6 +765,7 @@ pub(super) fn parse_enroll_output(
                 computer = computer,
                 via = via
             ),
+            // i18n: data
             "daemon" if message.contains("listens on no relay") => {
                 fl!("devices-nearby-enroll-no-relay", computer = computer)
             }
@@ -822,7 +827,7 @@ fn enrolled_from_agent(
             "devices-nearby-enroll-failed",
             computer = fallback_label,
             via = via,
-            error = "missing SSH login or host keys"
+            error = fl!("devices-nearby-enroll-missing-login")
         ));
     }
     let name = reported_computer.trim();

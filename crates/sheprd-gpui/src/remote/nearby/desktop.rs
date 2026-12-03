@@ -221,7 +221,7 @@ pub(crate) fn keys() -> Result<DesktopKeys, String> {
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if message.is_empty() {
-            "desktop-keys failed".to_owned()
+            crate::i18n::fl!("devices-nearby-desktop-keys-failed")
         } else {
             message
         });
@@ -257,7 +257,7 @@ pub(crate) fn save_enrolled(enrolled: &DesktopEnrolled) -> Result<DesktopSaved, 
     if !output.status.success() {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(if message.is_empty() {
-            "desktop-save failed".to_owned()
+            crate::i18n::fl!("devices-nearby-desktop-save-failed")
         } else {
             message
         });
