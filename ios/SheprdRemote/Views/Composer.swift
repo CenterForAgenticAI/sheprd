@@ -380,7 +380,9 @@ struct Composer: View {
     /// are shared, never the pictures.
     private func observeSharedDraft() {
         guard destination == .chat, !composing else { return }
-        if let text = shared.observe(transcript.draft, typed: draft) {
+        // From the store, which is current even in a task that outlived the
+        // view it began in; `transcript` is the value it was drawn with.
+        if let text = shared.observe(store.transcript?.draft ?? transcript.draft, typed: draft) {
             draft = text
         } else {
             // A draft restored here goes out once the program's is known.
