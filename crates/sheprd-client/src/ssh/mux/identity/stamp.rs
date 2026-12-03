@@ -5,14 +5,17 @@
 //! `Include` directory prefixes so config edits anywhere in the include tree
 //! invalidate cached identities immediately.
 use crate::ssh::{ChildGuard, PROBE_OUTPUT_LIMIT};
+use rustix::{
+    event::{PollFd, PollFlags, Timespec, poll},
+    fs::{OFlags, fcntl_getfl, fcntl_setfl},
+};
 use std::{
     collections::BTreeSet,
-    ffi::OsStr,
-    io::{BufRead, BufReader, Read},
-    os::unix::fs::MetadataExt,
+    ffi::{OsStr, OsString},
+    io::{ErrorKind, Read},
+    os::{fd::AsFd, unix::fs::MetadataExt},
     path::{Component, Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
-    sync::{Arc, Condvar, Mutex, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -24,10 +27,9 @@ const MAX_WATCHED_PATHS: usize = 256;
 const MAX_STDERR_LINE: usize = 16 * 1024;
 /// How long to wait for `stderr` EOF after `ssh -v -G` has exited and closed
 /// `stdout`. If a `Match exec` background helper keeps `stderr` open past this
-/// grace period, return the resolved output uncached instead of blocking.
+/// grace period, close the pipe and return the resolved output uncached.
 const STDERR_POST_EXIT_GRACE: Duration = Duration::from_millis(50);
-/// Poll interval for checking cancellation while waiting on `ssh -v -G` or its
-/// pipe readers.
+/// Poll interval for checking cancellation while waiting on `ssh -v -G`.
 const WAIT_POLL: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,43 +180,135 @@ pub(super) enum RunOutcome {
     Failed,
 }
 
-#[derive(Default)]
-struct ReaderState {
-    stdout: Option<std::io::Result<Vec<u8>>>,
-    stderr: Option<WatchedPaths>,
+enum Drain {
+    Open,
+    Eof,
+    Error,
 }
 
-struct ReaderDropGuard<'a> {
-    shared: &'a (Mutex<ReaderState>, Condvar),
-    is_stdout: bool,
-    completed: bool,
+struct StderrScanner {
+    line: Vec<u8>,
+    truncated: bool,
+    home: Option<OsString>,
+    watched: WatchedPaths,
 }
 
-impl Drop for ReaderDropGuard<'_> {
-    fn drop(&mut self) {
-        if !self.completed {
-            let (lock, cvar) = self.shared;
-            let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            if self.is_stdout {
-                state.stdout.get_or_insert_with(|| {
-                    Err(std::io::Error::other("ssh -G stdout reader stopped"))
-                });
-            } else {
-                state.stderr.get_or_insert_with(|| WatchedPaths {
-                    overflow: true,
-                    ..WatchedPaths::default()
-                });
+impl StderrScanner {
+    fn new() -> Self {
+        Self {
+            line: Vec::new(),
+            truncated: false,
+            home: std::env::var_os("HOME"),
+            watched: WatchedPaths::default(),
+        }
+    }
+
+    fn push(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            let (part, newline) = match bytes.iter().position(|&b| b == b'\n') {
+                Some(pos) => {
+                    let part = &bytes[..pos];
+                    bytes = &bytes[pos + 1..];
+                    (part, true)
+                }
+                None => {
+                    let part = bytes;
+                    bytes = &[];
+                    (part, false)
+                }
+            };
+            let room = MAX_STDERR_LINE.saturating_sub(self.line.len());
+            if room > 0 {
+                let take = part.len().min(room);
+                self.line.extend_from_slice(&part[..take]);
+                if take < part.len() {
+                    self.truncated = true;
+                }
+            } else if !part.is_empty() {
+                self.truncated = true;
             }
-            cvar.notify_all();
+            if newline {
+                self.flush_line();
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        if !self.line.is_empty() {
+            self.flush_line();
+        }
+    }
+
+    fn flush_line(&mut self) {
+        if let Ok(text) = std::str::from_utf8(&self.line) {
+            let line = text.trim_end_matches(['\r', '\n']);
+            if self.truncated {
+                if line.starts_with("debug1: Reading configuration data ")
+                    || line.contains(": include ")
+                {
+                    self.watched.overflow = true;
+                }
+            } else {
+                parse_debug_line(line, self.home.as_deref(), &mut self.watched);
+            }
+        }
+        self.line.clear();
+        self.truncated = false;
+    }
+}
+
+fn set_nonblocking(fd: &impl AsFd) -> bool {
+    let Ok(flags) = fcntl_getfl(fd) else {
+        return false;
+    };
+    fcntl_setfl(fd, flags | OFlags::NONBLOCK).is_ok()
+}
+
+fn drain_stdout(reader: &mut impl Read, out: &mut Vec<u8>, scratch: &mut [u8]) -> Drain {
+    loop {
+        match reader.read(scratch) {
+            Ok(0) => return Drain::Eof,
+            Ok(n) => {
+                out.extend_from_slice(&scratch[..n]);
+                if out.len() as u64 > PROBE_OUTPUT_LIMIT {
+                    return Drain::Error;
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return Drain::Open,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return Drain::Error,
         }
     }
 }
 
-/// Run `ssh -v -G` bounded by `timeout` and `cancelled`, returning stdout and
-/// the config paths parsed from OpenSSH's `-v` debug lines. Stderr text is
-/// scanned line-by-line and never logged or retained. Both pipe readers are
-/// waited on with the caller's deadline and cancellation so a background helper
-/// spawned by `Match exec` holding a pipe open can never hang a lookup.
+fn drain_stderr(reader: &mut impl Read, scanner: &mut StderrScanner, scratch: &mut [u8]) -> Drain {
+    loop {
+        match reader.read(scratch) {
+            Ok(0) => return Drain::Eof,
+            Ok(n) => scanner.push(&scratch[..n]),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return Drain::Open,
+            Err(error) if error.kind() == ErrorKind::Interrupted => {}
+            Err(_) => return Drain::Error,
+        }
+    }
+}
+
+fn poll_once(fds: &mut [PollFd<'_>], timeout: Duration) -> bool {
+    let ts = Timespec::try_from(timeout).unwrap_or(Timespec {
+        tv_sec: i64::MAX,
+        tv_nsec: 0,
+    });
+    match poll(fds, Some(&ts)) {
+        Ok(_) | Err(rustix::io::Errno::INTR) => true,
+        Err(_) => false,
+    }
+}
+
+/// Run `ssh -v -G` bounded by `timeout` and `cancelled` on the calling thread
+/// using non-blocking `poll`, returning stdout and the config paths parsed from
+/// OpenSSH's `-v` debug lines. Stderr text is scanned line-by-line and never
+/// logged or retained, and both pipes close immediately on return so background
+/// helpers spawned by `Match exec` never hang lookups or leak reader threads.
 pub(super) fn run_ssh_g(
     command: &mut Command,
     timeout: Duration,
@@ -229,192 +323,112 @@ pub(super) fn run_ssh_g(
         Ok(child) => ChildGuard(child),
         Err(_) => return RunOutcome::Failed,
     };
-    let (Some(stdout), Some(stderr)) = (child.0.stdout.take(), child.0.stderr.take()) else {
-        return RunOutcome::Failed;
+    let (mut stdout, mut stderr) = match (child.0.stdout.take(), child.0.stderr.take()) {
+        (Some(out), Some(err)) if set_nonblocking(&out) && set_nonblocking(&err) => {
+            (Some(out), Some(err))
+        }
+        _ => return RunOutcome::Failed,
     };
-
-    let shared = Arc::new((Mutex::new(ReaderState::default()), Condvar::new()));
-    let stdout_shared = Arc::clone(&shared);
-    if std::thread::Builder::new()
-        .name("herdr-ssh-g-out".into())
-        .spawn(move || {
-            let mut guard = ReaderDropGuard {
-                shared: &stdout_shared,
-                is_stdout: true,
-                completed: false,
-            };
-            let mut output = Vec::new();
-            let result = stdout
-                .take(PROBE_OUTPUT_LIMIT + 1)
-                .read_to_end(&mut output)
-                .map(|_| output);
-            let (lock, cvar) = &*stdout_shared;
-            lock.lock().unwrap_or_else(PoisonError::into_inner).stdout = Some(result);
-            guard.completed = true;
-            cvar.notify_all();
-        })
-        .is_err()
-    {
-        return RunOutcome::Failed;
-    }
-
-    let stderr_shared = Arc::clone(&shared);
-    if std::thread::Builder::new()
-        .name("herdr-ssh-g-err".into())
-        .spawn(move || {
-            let mut guard = ReaderDropGuard {
-                shared: &stderr_shared,
-                is_stdout: false,
-                completed: false,
-            };
-            let watched = collect_watched_paths(stderr);
-            let (lock, cvar) = &*stderr_shared;
-            lock.lock().unwrap_or_else(PoisonError::into_inner).stderr = Some(watched);
-            guard.completed = true;
-            cvar.notify_all();
-        })
-        .is_err()
-    {
-        return RunOutcome::Failed;
-    }
 
     let deadline = Instant::now() + timeout;
-    let mut stdout_done = false;
-    let status = loop {
-        match child.0.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => {}
-            Err(_) => return RunOutcome::Failed,
+    let mut status: Option<ExitStatus> = None;
+    let mut stderr_grace: Option<Instant> = None;
+    let mut out_buf = Vec::new();
+    let mut scratch = [0u8; 4096];
+    let mut scanner = StderrScanner::new();
+
+    loop {
+        if let Some(ref mut out) = stdout {
+            match drain_stdout(out, &mut out_buf, &mut scratch) {
+                Drain::Open => {}
+                Drain::Eof => stdout = None,
+                Drain::Error => return RunOutcome::Failed,
+            }
         }
+        if let Some(ref mut err) = stderr {
+            match drain_stderr(err, &mut scanner, &mut scratch) {
+                Drain::Open => {}
+                Drain::Eof => {
+                    scanner.finish();
+                    stderr = None;
+                }
+                Drain::Error => {
+                    scanner.watched.overflow = true;
+                    stderr = None;
+                }
+            }
+        }
+
+        if status.is_none() {
+            match child.0.try_wait() {
+                Ok(Some(code)) => status = Some(code),
+                Ok(None) => {}
+                Err(_) => return RunOutcome::Failed,
+            }
+        }
+
+        if let Some(code) = status {
+            if stdout.is_none() && stderr.is_none() {
+                return RunOutcome::Finished {
+                    status: code,
+                    stdout: out_buf,
+                    watched: scanner.watched,
+                };
+            }
+            if stdout.is_none() {
+                let grace = *stderr_grace
+                    .get_or_insert_with(|| deadline.min(Instant::now() + STDERR_POST_EXIT_GRACE));
+                if Instant::now() >= grace {
+                    drop(stderr);
+                    scanner.watched.overflow = true;
+                    return RunOutcome::Finished {
+                        status: code,
+                        stdout: out_buf,
+                        watched: scanner.watched,
+                    };
+                }
+            }
+        }
+
         if cancelled() {
             return RunOutcome::Cancelled;
         }
-        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+        let now = Instant::now();
+        let Some(left) = deadline.checked_duration_since(now) else {
             return RunOutcome::Timeout;
         };
-        if stdout_done {
-            std::thread::sleep(left.min(Duration::from_millis(2)));
-        } else {
-            let (lock, cvar) = &*shared;
-            let state = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            if state.stdout.is_some() {
-                stdout_done = true;
-            } else {
-                let (state, _) = cvar
-                    .wait_timeout(state, left.min(WAIT_POLL))
-                    .unwrap_or_else(|error| error.into_inner());
-                stdout_done = state.stdout.is_some();
+        let wait = match stderr_grace {
+            Some(grace) => left
+                .min(grace.saturating_duration_since(now))
+                .min(WAIT_POLL),
+            None => left.min(WAIT_POLL),
+        };
+
+        match (stdout.as_ref(), stderr.as_ref()) {
+            (Some(out), Some(err)) => {
+                let mut fds = [
+                    PollFd::new(out, PollFlags::IN),
+                    PollFd::new(err, PollFlags::IN),
+                ];
+                if !poll_once(&mut fds, wait) {
+                    return RunOutcome::Failed;
+                }
             }
-        }
-    };
-
-    // Wait for `stdout` within the caller's deadline/cancellation (a grandchild
-    // started by `Match exec` may still hold stdout open after `ssh` exits).
-    let (lock, cvar) = &*shared;
-    let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
-    while state.stdout.is_none() {
-        if cancelled() {
-            return RunOutcome::Cancelled;
-        }
-        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-            return RunOutcome::Timeout;
-        };
-        let (next, _) = cvar
-            .wait_timeout(state, left.min(WAIT_POLL))
-            .unwrap_or_else(|error| error.into_inner());
-        state = next;
-    }
-    let Some(Ok(stdout)) = state.stdout.take() else {
-        return RunOutcome::Failed;
-    };
-    if stdout.len() as u64 > PROBE_OUTPUT_LIMIT {
-        return RunOutcome::Failed;
-    }
-
-    // Wait briefly for `stderr` EOF (also bounded by caller deadline and
-    // cancellation). If a background helper still holds stderr open, mark the
-    // watch list overflowed so the lookup succeeds without caching stale data.
-    let stderr_deadline = deadline.min(Instant::now() + STDERR_POST_EXIT_GRACE);
-    while state.stderr.is_none() {
-        if cancelled() {
-            return RunOutcome::Cancelled;
-        }
-        let Some(left) = stderr_deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-        let (next, _) = cvar
-            .wait_timeout(state, left.min(WAIT_POLL))
-            .unwrap_or_else(|error| error.into_inner());
-        state = next;
-    }
-    let watched = state.stderr.take().unwrap_or_else(|| WatchedPaths {
-        overflow: true,
-        ..WatchedPaths::default()
-    });
-    RunOutcome::Finished {
-        status,
-        stdout,
-        watched,
-    }
-}
-
-/// Drain `ssh -v -G` stderr line-by-line, extracting only config paths.
-fn collect_watched_paths(stderr: impl Read) -> WatchedPaths {
-    let mut reader = BufReader::new(stderr);
-    let mut watched = WatchedPaths::default();
-    let mut buf = Vec::new();
-    let home = std::env::var_os("HOME");
-    loop {
-        buf.clear();
-        let mut truncated = false;
-        let read = read_bounded_line(&mut reader, &mut buf, &mut truncated);
-        if read == 0 {
-            break;
-        }
-        let Ok(line) = std::str::from_utf8(&buf) else {
-            continue;
-        };
-        let line = line.trim_end_matches(['\r', '\n']);
-        if truncated {
-            if line.starts_with("debug1: Reading configuration data ")
-                || line.contains(": include ")
-            {
-                watched.overflow = true;
+            (Some(out), None) => {
+                let mut fds = [PollFd::new(out, PollFlags::IN)];
+                if !poll_once(&mut fds, wait) {
+                    return RunOutcome::Failed;
+                }
             }
-            continue;
-        }
-        parse_debug_line(line, home.as_deref(), &mut watched);
-    }
-    watched
-}
-
-/// Read one line up to `MAX_STDERR_LINE` bytes, draining any excess bytes of
-/// the same line so the child never blocks on a full stderr pipe.
-fn read_bounded_line(reader: &mut impl BufRead, out: &mut Vec<u8>, truncated: &mut bool) -> usize {
-    let mut total = 0;
-    loop {
-        let Ok(available) = reader.fill_buf() else {
-            return total;
-        };
-        if available.is_empty() {
-            return total;
-        }
-        let newline_pos = available.iter().position(|&b| b == b'\n');
-        let take = newline_pos.map_or(available.len(), |pos| pos + 1);
-        let remaining_cap = MAX_STDERR_LINE.saturating_sub(out.len());
-        if remaining_cap > 0 {
-            let copy = take.min(remaining_cap);
-            out.extend_from_slice(&available[..copy]);
-            if copy < take {
-                *truncated = true;
+            (None, Some(err)) => {
+                let mut fds = [PollFd::new(err, PollFlags::IN)];
+                if !poll_once(&mut fds, wait) {
+                    return RunOutcome::Failed;
+                }
             }
-        } else {
-            *truncated = true;
-        }
-        reader.consume(take);
-        total += take;
-        if newline_pos.is_some() {
-            return total;
+            (None, None) => {
+                std::thread::sleep(wait.min(Duration::from_millis(2)));
+            }
         }
     }
 }

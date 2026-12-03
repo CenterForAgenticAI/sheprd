@@ -187,6 +187,18 @@ Host escaped-a escaped-b
     User alice
     IdentityFile ~/.ssh/literal-%%n
     IdentitiesOnly yes
+
+Host hardened-crypto
+    HostName m4-pro-4.example.invalid
+    User alice
+    Port 2222
+    IdentityFile ~/.ssh/id_sk_a
+    IdentitiesOnly yes
+    KexAlgorithms curve25519-sha256
+    Ciphers aes256-gcm@openssh.com
+    MACs hmac-sha2-512-etm@openssh.com
+    RequiredRSASize 4096
+    GSSAPIDelegateCredentials yes
 ",
     )
     .unwrap();
@@ -213,6 +225,7 @@ Host escaped-a escaped-b
     let key_token_b = resolve_alias("key-token-b");
     let escaped_a = resolve_alias("escaped-a");
     let escaped_b = resolve_alias("escaped-b");
+    let hardened_crypto = resolve_alias("hardened-crypto");
 
     assert_eq!(same_a, same_b, "identical aliases must share one identity");
     assert_ne!(same_a, diff_user, "different users must stay isolated");
@@ -221,6 +234,10 @@ Host escaped-a escaped-b
     assert_ne!(
         same_a, revoked_a,
         "different RevokedHostKeys policies must stay isolated"
+    );
+    assert_ne!(
+        same_a, hardened_crypto,
+        "pinned KexAlgorithms/Ciphers/MACs/RequiredRSASize/GSSAPIDelegateCredentials must stay isolated"
     );
     assert_ne!(
         prod_db, staging_db,
