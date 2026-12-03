@@ -265,6 +265,16 @@ jobs:
         with:
           key: checks-${{ matrix.features }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Hosted ARM64 Linux runners have 16 GB RAM; building and linking the
+      # all-features workspace tests at full parallelism OOM-kills the VM.
+      - name: Bound Cargo memory on hosted ARM64 all-features builds
+        if: runner.environment != 'self-hosted' && matrix.runner == 'ubuntu-24.04-arm' && matrix.features == 'all'
+        run: |
+          {
+            echo "CARGO_BUILD_JOBS=2"
+            echo "CARGO_PROFILE_DEV_CODEGEN_UNITS=4"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-Wl,--no-keep-memory"
+          } >> "$GITHUB_ENV"
       - name: Check formatting
         if: matrix.features == 'default'
         run: cargo fmt --all -- --check
