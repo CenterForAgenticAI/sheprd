@@ -12,7 +12,7 @@ use gpui::{prelude::*, *};
 
 const WIDTH: f32 = 290.;
 const STRIP: f32 = 40.;
-const METER: f32 = 120.;
+const METER: f32 = 108.;
 /// Ports a host card lists; the count says the rest.
 const PORTS: usize = 6;
 
