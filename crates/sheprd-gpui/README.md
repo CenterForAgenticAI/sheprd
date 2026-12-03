@@ -2206,6 +2206,20 @@ bridge files, they are not owned or deleted by Herdr on disconnect. Network loss
 can prevent cleanup, and kernel-blocked local filesystem operations cannot be
 forcibly interrupted. A copy stalls out after 30 seconds without progress.
 
+To deliver local files or folders directly to any connected SSH or cloud host
+(Linux and macOS clients) without switching panes, drag them over the **Spaces**
+sidebar (or the collapsed sidebar rail). `Local` is hidden while dragging and
+each remote host expands into a drop card with up to three of its open worktrees
+nested inside. Dropping onto a host card delivers to `~/sheprd-inbox/`; dropping
+onto a worktree pill delivers into that checkout's directory (and expands the
+rail when dropped from collapsed mode so inline controls remain visible). Files
+stream atomically via sibling `.sheprd-part.*` staging (dotfiles such as `.env`
+use mode `0600`), folders stream as compressed `tar` archives, and existing names
+are never overwritten (`name (2).ext` is picked instead). Progress sweeps inline
+across the target host or worktree row and survives switching hosts; click **Copy
+path** once finished, **Cancel** while running, or **Retry** if the transfer
+fails (retrying only the remaining undelivered items).
+
 ## Worktree Scripts
 
 Herdr 2 workspaces kept by the app can create, open, list and delete linked
