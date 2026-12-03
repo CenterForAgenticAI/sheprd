@@ -308,10 +308,9 @@ pub(super) fn summary_row(row: Row<'_>, look: &Look<'_>, above: f32) -> AnyEleme
     .into_any_element()
 }
 
-/// A composer's foot under the draft: its buttons and settings, which wrap
-/// onto more lines when a larger font or a narrow pane leaves too little
-/// width, then context use and send, which stay together at the end of the
-/// first line so sending never moves under the settings.
+/// A composer's foot under the draft: its buttons and settings on a single
+/// line, shrinking labels first and scrolling sideways only in narrow panes,
+/// with context use and send anchored at the end.
 pub(super) fn composer_foot(
     attach: Stateful<Div>,
     shortcuts: Stateful<Div>,
@@ -319,38 +318,25 @@ pub(super) fn composer_foot(
     usage: Option<Div>,
     send: Stateful<Div>,
 ) -> Div {
-    let gap = px(8.);
-    // The last setting takes what is left of its line, so it stays there,
-    // truncating its label, rather than wrapping while that leaves room for
-    // its narrowest. The line breaks on that floor, not the full label, and
-    // the button keeps its own width inside, so the rest stays empty.
-    let mut settings = settings;
-    let last = settings.pop().map(|last| {
-        div()
-            .flex_grow(1.)
-            .flex_basis(px(0.))
-            .min_w(px(super::settings::SHRUNK))
-            .flex()
-            .items_center()
-            .child(last)
-    });
+    let gap = px(4.);
     div()
         .debug_selector(|| "chat-settings".into())
         .flex()
-        .items_start()
+        .items_center()
         .gap(gap)
         .child(
             div()
+                .id("chat-settings-options")
+                .debug_selector(|| "chat-settings-options".into())
                 .flex_1()
                 .min_w_0()
                 .flex()
-                .flex_wrap()
+                .map(crate::chat::code_block::scroll_sideways)
                 .items_center()
                 .gap(gap)
                 .child(attach)
                 .child(shortcuts)
-                .children(settings)
-                .children(last),
+                .children(settings),
         )
         .child(
             div()

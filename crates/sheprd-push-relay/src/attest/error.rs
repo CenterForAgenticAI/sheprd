@@ -3,7 +3,7 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum Error {
     // keep-sorted start
-    #[error("the attestation's app is not this relay's app")]
+    #[error("the attestation's app is none of this relay's apps")]
     App,
     #[error("the attestation is not valid CBOR of the kind App Attest sends")]
     Cbor,

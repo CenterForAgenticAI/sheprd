@@ -86,6 +86,71 @@ fn an_ssh_host_offers_the_agents_it_has_once_it_answered(cx: &mut TestAppContext
     assert_eq!(chats(&actions(&view, cx, group)), [Agent::Claude]);
 }
 
+#[gpui::test]
+fn chat_agents_filter_applies_to_local_only_and_remote_hosts_list_their_own(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = window(cx);
+    let group = groups(&view, cx)[0];
+    local(&view, cx);
+    view.update(cx, |view, _| {
+        view.chats.program = Program::Found("/opt/herdr-acp".into());
+        view.config.chat.agents = crate::config::ChatAgents::only(&[Agent::Pi]);
+    });
+    installed(&view, cx, &[Agent::Claude, Agent::Codex, Agent::Pi]);
+    assert_eq!(
+        chats(&actions(&view, cx, group)),
+        [Agent::Pi],
+        "local endpoint respects [chat] agents"
+    );
+
+    // Switching to an SSH remote host ignores the local filter and offers
+    // every agent installed on that remote host.
+    view.update(cx, |view, _| {
+        view.endpoints[0].id = "remote-a".into();
+        view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Ssh {
+            target: "host-a".into(),
+            session: "default".into(),
+        };
+        view.live.local_daemon_peer = false;
+        view.live.status = crate::state::ConnectionStatus::Connected;
+    });
+    installed(&view, cx, &[Agent::Claude, Agent::Codex]);
+    assert_eq!(
+        chats(&actions(&view, cx, group)),
+        [Agent::Claude, Agent::Codex],
+        "remote host A offers its own agents without local filtering"
+    );
+
+    // Another remote host offers its own distinct set of installed agents.
+    view.update(cx, |view, _| {
+        view.endpoints[0].id = "remote-b".into();
+        view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Ssh {
+            target: "host-b".into(),
+            session: "default".into(),
+        };
+    });
+    installed(&view, cx, &[Agent::Gemini, Agent::Opencode]);
+    assert_eq!(
+        chats(&actions(&view, cx, group)),
+        [Agent::Gemini, Agent::Opencode],
+        "remote host B offers its own distinct agents"
+    );
+
+    // Adding a per-host filter for host-b narrows only host-b.
+    view.update(cx, |view, _| {
+        view.config.chat.host_agents.insert(
+            "ssh:host-b".into(),
+            crate::config::ChatAgents::only(&[Agent::Opencode]),
+        );
+    });
+    assert_eq!(
+        chats(&actions(&view, cx, group)),
+        [Agent::Opencode],
+        "host-b respects its own [chat.host_agents] entry"
+    );
+}
+
 #[test]
 fn each_headed_section_adds_one_child_before_its_rows() {
     let actions = [

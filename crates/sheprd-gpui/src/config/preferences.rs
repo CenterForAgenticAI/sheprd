@@ -7,8 +7,13 @@ pub(crate) enum Preference {
     AgentsPlacement(AgentsPlacement),
     /// `[chat] agent_modals`: whether agents can trigger persistent window modals.
     ChatAgentModals(bool),
-    /// `[chat] agents`: the installed agents chats are offered with.
+    /// `[chat] agents`: the installed agents local chats are offered with.
     ChatAgents(ChatAgents),
+    /// `[chat.host_agents]`: the installed agents a remote host offers.
+    ChatHostAgents {
+        host: String,
+        agents: ChatAgents,
+    },
     /// `[chat] auto_convert`: whether new terminal agents move into chats.
     ChatAutoConvert(bool),
     /// `[chat] code_line_numbers`: whether code blocks number their lines.
@@ -55,6 +60,8 @@ pub(crate) enum Preference {
     ShowNetworkQuality(bool),
     ShowGpuLoad(bool),
     ShowSidebarGpuLoad(bool),
+    ShowDiskSpace(bool),
+    ShowSidebarDiskSpace(bool),
     /// `sidebar_load`: each host's load in the Moonframe sidebar, compact or detailed.
     SidebarLoad(status_bar::Detail),
     AgentCheckpoints(bool),
@@ -182,6 +189,40 @@ impl Config {
                     (Some("chat"), "agent_modals", Some(value.into()))
                 }
                 Preference::ChatAgents(agents) => (Some("chat"), "agents", agents.value()),
+                Preference::ChatHostAgents { host, agents } => {
+                    let chat = document
+                        .entry("chat")
+                        .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+                        .as_table_like_mut()
+                        .ok_or(crate::herdr_settings::Error::Table("chat"))?;
+                    match agents.value() {
+                        Some(mut value) => {
+                            let hosts = chat
+                                .entry("host_agents")
+                                .or_insert(toml_edit::Item::Table(toml_edit::Table::new()))
+                                .as_table_like_mut()
+                                .ok_or(crate::herdr_settings::Error::Table("chat.host_agents"))?;
+                            if let Some(previous) =
+                                hosts.get(&host).and_then(toml_edit::Item::as_value)
+                            {
+                                *value.decor_mut() = previous.decor().clone();
+                            }
+                            hosts.insert(&host, toml_edit::Item::Value(value));
+                        }
+                        None => {
+                            if let Some(hosts) = chat
+                                .get_mut("host_agents")
+                                .and_then(toml_edit::Item::as_table_like_mut)
+                            {
+                                hosts.remove(&host);
+                                if hosts.is_empty() {
+                                    chat.remove("host_agents");
+                                }
+                            }
+                        }
+                    }
+                    return write_config(path, &document.to_string());
+                }
                 Preference::ChatAutoConvert(value) => {
                     (Some("chat"), "auto_convert", Some(value.into()))
                 }
@@ -260,6 +301,10 @@ impl Config {
                 Preference::ShowGpuLoad(value) => (None, "show_gpu_load", Some(value.into())),
                 Preference::ShowSidebarGpuLoad(value) => {
                     (None, "show_sidebar_gpu_load", Some(value.into()))
+                }
+                Preference::ShowDiskSpace(value) => (None, "show_disk_space", Some(value.into())),
+                Preference::ShowSidebarDiskSpace(value) => {
+                    (None, "show_sidebar_disk_space", Some(value.into()))
                 }
                 Preference::SidebarLoad(detail) => {
                     (None, "sidebar_load", Some(detail.name().into()))

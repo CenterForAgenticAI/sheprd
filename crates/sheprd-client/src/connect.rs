@@ -107,25 +107,36 @@ pub fn connect_with_connector<T: Into<Transport>>(
             let _entered = span.enter();
             tracing::info!(transport, "connection starting");
             let result = (|| {
-                let (stream, child) = match &target {
+                let (stream, child, channel) = match &target {
                     ConnectTarget::Ssh { target, session } => {
-                        let (stream, child) = ssh::connect(target, session, &worker_stop)?;
-                        (stream, Some(child))
+                        let Bridge {
+                            stream,
+                            child,
+                            channel,
+                        } = ssh::connect(target, session, &worker_stop)?;
+                        (stream, Some(child), channel)
                     }
                     ConnectTarget::Wsl { distro, session } => {
                         let (stream, child) = wsl::connect(distro, session, &worker_stop)?;
-                        (stream, Some(child))
+                        (stream, Some(child), None)
                     }
                     _ => match connector(&target, &worker_stop)?.into() {
-                        Transport::Local(stream) => (stream, None),
-                        Transport::Bridge(Bridge { stream, child }) => (stream, Some(child)),
+                        Transport::Local(stream) => (stream, None, None),
+                        Transport::Bridge(Bridge {
+                            stream,
+                            child,
+                            channel,
+                        }) => (stream, Some(child), channel),
                     },
                 };
+                let is_bridged = child.is_some();
+                // Tuple fields drop in order: kill/reap `child` before freeing `channel`.
+                let _bridge = (child, channel);
                 run_connection(
                     stream,
                     options,
                     surface_active,
-                    child.is_some(),
+                    is_bridged,
                     rx,
                     &tx,
                     Signals {

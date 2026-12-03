@@ -51,6 +51,8 @@ mod device_tag_pause;
 #[cfg(test)]
 mod devices_layout;
 #[cfg(test)]
+mod disk_line;
+#[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
 mod favorite_agents;
@@ -820,6 +822,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         landing_launch: None,
         key_layout: |_| None,
         file_transfer: None,
+        host_drops: crate::sidebar::HostDrops::default(),
         presentation: Default::default(),
         wake: crate::endpoint::WakeClock::new(
             std::time::Instant::now(),

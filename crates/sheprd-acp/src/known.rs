@@ -52,6 +52,30 @@ pub(crate) fn load(dir: &Path) -> Known {
         .collect()
 }
 
+/// Builds the host inventory for `sheprd-acp agents --json`, pairing each
+/// installed agent with its cached modes, options (models, thinking levels),
+/// and last picks from `dir`.
+pub(crate) fn inventory(
+    installed: Vec<Agent>,
+    dir: Option<&Path>,
+) -> sheprd_chat_protocol::HostAgents {
+    let mut known = dir.map(load).unwrap_or_default();
+    let agents = installed
+        .into_iter()
+        .map(|agent| {
+            let offered = known.remove(&agent).unwrap_or_default();
+            let picked = dir.and_then(|dir| picked(dir, agent));
+            sheprd_chat_protocol::AgentInfo {
+                agent,
+                modes: offered.modes,
+                options: offered.options,
+                picked,
+            }
+        })
+        .collect();
+    sheprd_chat_protocol::HostAgents { agents }
+}
+
 fn read(path: &Path) -> Option<Settings> {
     read_json::<Settings>(path).filter(|settings| !settings.is_empty())
 }

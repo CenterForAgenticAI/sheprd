@@ -187,6 +187,7 @@ struct SettingsWindow {
     code: controls::code::CodeSettings,
     px0: controls::px0::Px0Settings,
     chat_env: controls::chat_env::ChatEnvSettings,
+    chat_agents: pages::chat::ChatAgentsState,
     #[cfg(target_os = "macos")]
     machines: pages::machines::MachinesPage,
     remote: pages::remote_control::RemoteSettings,
@@ -363,6 +364,7 @@ impl SettingsWindow {
             code: Default::default(),
             px0: Default::default(),
             chat_env: Default::default(),
+            chat_agents: Default::default(),
             #[cfg(target_os = "macos")]
             machines: Default::default(),
             remote: Default::default(),
@@ -483,13 +485,17 @@ impl SettingsWindow {
     fn source_changed(&mut self, source: Entity<SheprdWindow>, cx: &mut Context<Self>) {
         #[cfg(feature = "cloud")]
         self.cloud_source_changed(&source, cx);
-        #[cfg(not(feature = "cloud"))]
-        let _ = source;
-        if matches!(self.section, Section::Integrations | Section::Plugins) {
+        if matches!(
+            self.section,
+            Section::Integrations | Section::Plugins | Section::Fleet
+        ) {
             cx.notify();
         }
         if matches!(self.section, Section::General | Section::Tabs) {
             self.sync_remote_history(false, cx);
+        }
+        if self.section == Section::Chat {
+            self.sync_chat_agents(&source, cx);
         }
     }
 
@@ -518,6 +524,9 @@ impl SettingsWindow {
         }
         if matches!(self.section, Section::General | Section::Tabs) {
             self.sync_remote_history(false, cx);
+        }
+        if self.section == Section::Chat {
+            self.sync_chat_agents(&owner, cx);
         }
         cx.notify();
     }
@@ -791,6 +800,7 @@ impl SettingsWindow {
         }
         if section == Section::Chat {
             self.open_chat_env_settings(cx);
+            self.open_chat_agents(cx);
         }
         #[cfg(target_os = "macos")]
         if section == Section::Machines {

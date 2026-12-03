@@ -555,7 +555,32 @@ impl SheprdWindow {
                             cx.open_url(&url);
                         }),
                 )
-            });
+            })
+            .when(
+                self.update_preview.is_none() && self.has_updatable_remote_hosts(),
+                |buttons| {
+                    buttons.child(
+                        div()
+                            .id("app-update-all")
+                            .debug_selector(|| "app-update-all".into())
+                            .px(px(12.))
+                            .py(px(8.))
+                            .rounded(px(crate::config::corners::CONTROL))
+                            .cursor_pointer()
+                            .text_color(rgb(theme.muted))
+                            .hover(|s| s.bg(rgb(theme.active)).text_color(rgb(theme.foreground)))
+                            .child(fl!("update-panel-update-all"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.ask_remote_update_all(
+                                    crate::remote_update::Scope::Everywhere,
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                },
+            );
         if let Some(action) = action {
             let label = match action {
                 UpdateAction::Check if matches!(state, State::Error(_)) => {

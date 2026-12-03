@@ -1,6 +1,7 @@
 //! What the status bar shows and how much room each item takes. Whether
-//! usage, CPU/memory and the GPU appear at all stays with `[usage] show`,
-//! `show_system_load` and `show_gpu_load`, which also gate their sampling.
+//! usage, CPU/memory, the GPU and disk space appear at all stays with
+//! `[usage] show`, `show_system_load`, `show_gpu_load` and `show_disk_space`,
+//! which also gate their sampling.
 use serde::Deserialize;
 
 /// How much of a reading an item spells out.
@@ -78,8 +79,12 @@ pub struct StatusBar {
     pub system_load: Detail,
     /// The selected host's GPU and video memory, while `show_gpu_load` is on.
     pub gpu_detail: Detail,
+    /// The selected host's home disk space, while `show_disk_space` is on.
+    pub disk_detail: Detail,
     pub keep_awake: bool,
     pub keep_awake_scope: AwakeScope,
+    /// Start an indefinite keep-awake hold when the personal app launches.
+    pub keep_awake_on_launch: bool,
     pub theme: Button,
     pub shortcuts: Button,
     pub report_issue: Button,
@@ -92,8 +97,10 @@ impl Default for StatusBar {
             usage: Detail::default(),
             system_load: Detail::default(),
             gpu_detail: Detail::default(),
+            disk_detail: Detail::default(),
             keep_awake: true,
             keep_awake_scope: AwakeScope::default(),
+            keep_awake_on_launch: false,
             theme: Button::default(),
             shortcuts: Button::default(),
             report_issue: Button::default(),
@@ -107,8 +114,10 @@ pub(crate) enum Edit {
     Usage(Detail),
     SystemLoad(Detail),
     GpuDetail(Detail),
+    DiskDetail(Detail),
     KeepAwake(bool),
     KeepAwakeScope(AwakeScope),
+    KeepAwakeOnLaunch(bool),
     Theme(Button),
     Shortcuts(Button),
     ReportIssue(Button),
@@ -120,8 +129,10 @@ impl Edit {
             Self::Usage(detail) => ("usage", detail.name().into()),
             Self::SystemLoad(detail) => ("system_load", detail.name().into()),
             Self::GpuDetail(detail) => ("gpu_detail", detail.name().into()),
+            Self::DiskDetail(detail) => ("disk_detail", detail.name().into()),
             Self::KeepAwake(shown) => ("keep_awake", shown.into()),
             Self::KeepAwakeScope(scope) => ("keep_awake_scope", scope.name().into()),
+            Self::KeepAwakeOnLaunch(enabled) => ("keep_awake_on_launch", enabled.into()),
             Self::Theme(button) => ("theme", button.name().into()),
             Self::Shortcuts(button) => ("shortcuts", button.name().into()),
             Self::ReportIssue(button) => ("report_issue", button.name().into()),

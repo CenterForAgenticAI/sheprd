@@ -139,7 +139,7 @@ fn forward_menu_actions(
     };
     use crate::{
         CheckForUpdates, Minimize, PlaySound, RunCommand, ShowHerdrNotDetected, ShowUpdatePreview,
-        ZoomWindow,
+        UpdateAllSheprd, ZoomWindow,
     };
     // keep-sorted start
     forward::<CheckForUpdates>(view.clone(), handle, cx);
@@ -156,6 +156,7 @@ fn forward_menu_actions(
     forward::<ShowUpdateDownloadPreview>(view.clone(), handle, cx);
     forward::<ShowUpdateHomebrewPreview>(view.clone(), handle, cx);
     forward::<ShowUpdatePreview>(view.clone(), handle, cx);
+    forward::<UpdateAllSheprd>(view.clone(), handle, cx);
     forward::<ZoomWindow>(view, handle, cx);
     // keep-sorted end
 }

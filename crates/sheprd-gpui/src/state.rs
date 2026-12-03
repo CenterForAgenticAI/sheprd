@@ -586,13 +586,13 @@ impl LiveState {
         } else {
             self.error.as_deref()
         };
-        match error {
-            Some(error) => fl!(
+        match error.map(single_line_status) {
+            Some(error) if !error.is_empty() => fl!(
                 "status-bar-status-error",
                 status = self.status.label(),
-                error = error
+                error = error.as_ref()
             ),
-            None => self.status.label(),
+            _ => self.status.label(),
         }
     }
 
@@ -960,6 +960,23 @@ fn sanitize_daemon_version(version: &str) -> Option<String> {
         .collect::<String>();
     let version = version.trim();
     (!version.is_empty()).then(|| version.to_owned())
+}
+
+/// Collapses line breaks in a status-bar diagnostic into single spaces so
+/// multi-line SSH or host-script stderr stays on one line instead of clipping
+/// vertically inside the single-row status bar.
+fn single_line_status(text: &str) -> std::borrow::Cow<'_, str> {
+    const BREAKS: [char; 5] = ['\n', '\r', '\u{0085}', '\u{2028}', '\u{2029}'];
+    if !text.contains(BREAKS) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let joined = text
+        .split(BREAKS)
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    std::borrow::Cow::Owned(joined)
 }
 
 fn coherent(snapshot: &ClientShellSnapshot, surface: &PaneSurfaceFrame) -> bool {

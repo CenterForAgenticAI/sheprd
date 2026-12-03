@@ -249,6 +249,12 @@ impl SheprdWindow {
                 }
             };
             let accepts = pane.session.transcript().status.accepts_prompts();
+            // An agent that exited starts again with the next prompt.
+            let restarts = matches!(
+                pane.session.transcript().status,
+                Status::Exited { restarts: true, .. }
+            )
+            .then(|| pane.session.transcript().agent.clone());
             // The selected command shows as ghost text after the typed name.
             let text = composer.read(cx).text().to_owned();
             let send = pane.send_button(&text);
@@ -277,7 +283,9 @@ impl SheprdWindow {
                 input.set_appearance(font.clone(), theme.clone(), cx);
                 input.set_placeholder_with(
                     move || {
-                        if accepts {
+                        if let Some(agent) = &restarts {
+                            fl!("chat-composer-restart", agent = agent.as_str())
+                        } else if accepts {
                             fl!("chat-composer-placeholder")
                         } else {
                             fl!("chat-composer-closed")
