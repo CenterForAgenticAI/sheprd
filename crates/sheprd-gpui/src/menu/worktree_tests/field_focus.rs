@@ -8,6 +8,8 @@ fn focused(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> &'static 
             "search"
         } else if view.worktree_name_focused(window, cx) {
             "name"
+        } else if view.worktree_base_focused(window) {
+            "base"
         } else if view.menu.focus.is_focused(window) {
             "branch"
         } else {
@@ -28,7 +30,7 @@ fn name(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> String {
 }
 
 /// Tab and Shift-Tab move typing through the form's fields in the order they
-/// are drawn (search, name, branch), wrapping at either end, and never leave
+/// are drawn (search, name, branch, base), wrapping at either end, and never leave
 /// the tab. The field Tab lands in has its text selected, so typing replaces
 /// it, as in a native form.
 #[gpui::test]
@@ -50,7 +52,10 @@ fn tab_moves_between_the_forms_fields(cx: &mut gpui::TestAppContext) {
         assert_eq!(input.selection, 0..input.text.len());
     });
 
-    // Past the branch, Tab wraps to the search above the tabs, then the name.
+    // Past the branch and the base below it, Tab wraps to the search above
+    // the tabs, then the name.
+    cx.simulate_keystrokes("tab");
+    assert_eq!(focused(&view, cx), "base");
     cx.simulate_keystrokes("tab");
     assert_eq!(focused(&view, cx), "search");
     cx.simulate_keystrokes("tab");
@@ -58,6 +63,8 @@ fn tab_moves_between_the_forms_fields(cx: &mut gpui::TestAppContext) {
     cx.simulate_input("Login");
     assert_eq!(name(&view, cx), "Login");
     cx.simulate_keystrokes("shift-tab shift-tab");
+    assert_eq!(focused(&view, cx), "base");
+    cx.simulate_keystrokes("shift-tab");
     assert_eq!(focused(&view, cx), "branch");
     assert_eq!(tab(&view, cx), Tab::New);
 
