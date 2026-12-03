@@ -230,3 +230,23 @@ fn desktop_agents_are_told_how_to_attach_arbitrary_files() {
     assert!(template.contains("[filename.ext](</absolute/path with spaces/filename.ext>)"));
     assert!(template.contains("keep it available at that path"));
 }
+
+#[test]
+fn legacy_herdr_chat_prompts_migrate_automatically_into_sheprd() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = root.path().join("herdr/chat-prompts");
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(legacy.join(INSTRUCTIONS), "From herdr.").unwrap();
+    std::fs::write(legacy.join("intro.md"), "Custom intro.").unwrap();
+
+    let dir = root.path().join(DIR);
+    let (prompts, problems) = Prompts::load(&dir);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(
+        prompts.instructions(&facts()).as_deref(),
+        Some("From herdr.")
+    );
+    assert_eq!(prompts.render(Kind::Intro, &facts(), None), "Custom intro.");
+    assert!(dir.join(INSTRUCTIONS).is_file());
+    assert!(!legacy.exists());
+}

@@ -5,7 +5,8 @@
 
 use super::{
     DOT_GAP, FLOATING_NEW_TAB_WIDTH, FLOATING_PADDING, TabContext, TabFace, TabLayout, TabShape,
-    TabState, close_button, floating_new_tab, kind_icon, mute_mark, status_mark, zoom_mark,
+    TabState, close_button, floating_new_tab, kind_icon, lock_mark, mute_mark, status_mark,
+    zoom_mark,
 };
 use crate::{
     config::{FontConfig, Theme, corners, mix},
@@ -65,6 +66,7 @@ impl TabLayout for Pills {
             mark,
             zoomed,
             muted,
+            lock,
             probe,
             close,
         } = face;
@@ -131,7 +133,8 @@ impl TabLayout for Pills {
                     .gap(px(DOT_GAP))
                     .child(label)
                     .children(zoom_mark(zoomed, &probe, text, cx))
-                    .children(mute_mark(muted, &probe, text, cx)),
+                    .children(mute_mark(muted, &probe, text, cx))
+                    .children(lock_mark(lock, &probe, text, cx)),
             )
             .child(end);
         base.px(px(MARGIN_X))

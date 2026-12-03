@@ -54,8 +54,9 @@ pub(super) fn reused_id(listed: &[TerminalInfo]) -> sheprd_backend::Result<Termi
 pub(crate) enum Fallback {
     #[default]
     Off,
-    /// The shell starting, or found by name.
-    Starting(mpsc::Receiver<Result<TerminalId, super::Error>>),
+    /// The shell starting, or found by name, and the link to the core its
+    /// start restarted or found restarted (`super::heal`).
+    Starting(mpsc::Receiver<(Result<TerminalId, super::Error>, Option<CoreBackend>)>),
     Retry(std::time::Instant),
     Shown(TerminalId, Entity<CoreTerminalView>),
 }
@@ -127,20 +128,14 @@ impl SheprdWindow {
             }
             Fallback::Retry(_) | Fallback::Off => {}
             Fallback::Starting(found) => match found.try_recv() {
-                Ok(Ok(terminal)) if !kept => {
-                    self.end_core_terminal(&Host::Local, terminal);
-                    self.core_terminals.fallback = Fallback::Off;
-                }
-                Ok(Ok(terminal)) => self.show_fallback_shell(terminal, cx),
-                Ok(Err(error)) => {
-                    self.show_flash(
-                        crate::window::Flash::warning(crate::i18n::fl!(
-                            "core-terminals-start-failed",
-                            reason = error.to_string()
-                        )),
-                        cx,
-                    );
-                    self.core_terminals.fallback = Fallback::Retry(std::time::Instant::now());
+                Ok((found, replaced)) => {
+                    // The start restarted the core, or found it restarted:
+                    // take its link to the new core in place of the window's
+                    // to the old one, then show, end, or report as usual.
+                    if let Some(core) = replaced {
+                        self.adopt_local_core(core, cx);
+                    }
+                    self.fallback_shell_started(found, kept, cx);
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -156,8 +151,27 @@ impl SheprdWindow {
         }
     }
 
+    fn fallback_shell_started(
+        &mut self,
+        found: Result<TerminalId, super::Error>,
+        kept: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match found {
+            Ok(terminal) if !kept => {
+                self.end_core_terminal(&Host::Local, terminal);
+                self.core_terminals.fallback = Fallback::Off;
+            }
+            Ok(terminal) => self.show_fallback_shell(terminal, cx),
+            Err(error) => {
+                self.show_start_failure(&error, cx);
+                self.core_terminals.fallback = Fallback::Retry(std::time::Instant::now());
+            }
+        }
+    }
+
     fn start_fallback_shell(&mut self) {
-        let Some(backend) = self.core_terminals.provider(
+        let Some(mut backend) = self.core_terminals.provider(
             &Host::Local,
             self.config.terminal_backend,
             self.config.herdr_2_scrollback,
@@ -169,7 +183,8 @@ impl SheprdWindow {
         let spawned = std::thread::Builder::new()
             .name("herdr-core-shell".into())
             .spawn(move || {
-                let found = match (&backend, backend.spawn(&spawn)) {
+                let (spawned, replaced) = super::heal::spawn(&mut backend, &Host::Local, &spawn);
+                let found = match (&backend, spawned) {
                     (_, Ok(info)) => Ok(info.id),
                     // An earlier launch's shell still runs: show it again.
                     (
@@ -185,7 +200,7 @@ impl SheprdWindow {
                     }
                     (_, Err(error)) => Err(error),
                 };
-                let _ = send.send(found);
+                let _ = send.send((found, replaced));
             });
         if spawned.is_ok() {
             self.core_terminals.fallback = Fallback::Starting(receive);

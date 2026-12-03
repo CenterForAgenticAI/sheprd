@@ -32,6 +32,8 @@ pub enum FleetCommand {
     Join {
         machine: Option<String>,
     },
+    /// Ask in Sheprd to update Sheprd across every computer in the fleet.
+    Update,
 }
 
 pub(super) fn fleet(args: &mut Args) -> Result<FleetCommand, CliError> {
@@ -77,6 +79,7 @@ pub(super) fn fleet(args: &mut Args) -> Result<FleetCommand, CliError> {
         Some("join") => FleetCommand::Join {
             machine: args.words()?,
         },
+        Some("update") => FleetCommand::Update,
         _ => return Err(unknown("fleet", verb)),
     })
 }

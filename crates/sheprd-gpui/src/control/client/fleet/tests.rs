@@ -86,3 +86,62 @@ fn a_daemon_that_cannot_be_read_fails_rather_than_saying_no_fleet() {
     assert_eq!(output.text, "Could not read the fleet: Connection refused");
     assert_eq!(output.status, crate::control::client::exit::REFUSED);
 }
+
+#[test]
+fn fleet_update_prints_targets_skipped_and_nothing_when_empty() {
+    let reply = Reply::Update {
+        targets: vec![
+            crate::control::protocol::hosts::UpdateTarget {
+                host: "Studio".into(),
+                local: false,
+                current: Some("20261101.1".into()),
+                latest: Some("20261109.2".into()),
+                offered: true,
+            },
+            crate::control::protocol::hosts::UpdateTarget {
+                host: "MacBook".into(),
+                local: true,
+                current: Some("20261101.1".into()),
+                latest: None,
+                offered: false,
+            },
+        ],
+        skipped: vec![crate::control::protocol::hosts::UpdateSkipped {
+            host: "Laptop".into(),
+            reason: "offline".into(),
+        }],
+    };
+    let out = output(&reply, Part::All).unwrap();
+    assert_eq!(out.status, 0);
+    assert!(
+        out.text.contains("Studio (20261101.1 -> 20261109.2)"),
+        "{}",
+        out.text
+    );
+    assert!(
+        out.text.contains(
+            "MacBook (20261101.1, check and update if newer) [this computer, updates last]"
+        ),
+        "{}",
+        out.text
+    );
+    assert!(out.text.contains("Laptop: offline"), "{}", out.text);
+
+    let empty = output(
+        &Reply::Update {
+            targets: Vec::new(),
+            skipped: vec![crate::control::protocol::hosts::UpdateSkipped {
+                host: "Laptop".into(),
+                reason: "offline".into(),
+            }],
+        },
+        Part::All,
+    )
+    .unwrap();
+    assert_eq!(empty.status, crate::control::client::exit::NOTHING);
+    assert!(
+        empty.text.contains("No Sheprd in the fleet can update"),
+        "{}",
+        empty.text
+    );
+}

@@ -125,8 +125,10 @@ test-case.workspace = true
 libc.workspace = true
 
 [features]
+# tmux as a terminal backend beside Herdr 1 and 2. On by default; a build
+# without it hides the choice and keeps saved tmux panes for a later build.
 tmux = ["dep:sheprd-tmux", "sheprd-commands/tmux", "sheprd-remote/tmux"]
-default = ["azure", "boat", "boxd", "coder", "container", "daytona", "diagram", "mcp", "moonframe", "opensandbox", "railway", "sprites"]
+default = ["azure", "boat", "boxd", "coder", "container", "daytona", "diagram", "mcp", "moonframe", "opensandbox", "railway", "sprites", "tmux"]
 # Machines from cloud providers as devices: the shared device list, background
 # jobs, and connector. Turned on by each provider below; not useful alone.
 cloud = ["sheprd-client/cloud", "sheprd-remote/cloud", "sheprd-usage/cloud", "sheprd-vcs/cloud"]

@@ -17,8 +17,8 @@ fn failed() -> crate::app::Error {
 #[test]
 fn settings_change_only_once_the_phone_is_added() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
-    let local = dir.path().join("herdr/config-gpui.local.toml");
+    let path = dir.path().join("sheprd/config-gpui.toml");
+    let local = dir.path().join("sheprd/config-gpui.local.toml");
     // A running Sheprd acts on a write, so neither step may see one.
     enroll_then_keep(
         Some(&path),
@@ -44,7 +44,7 @@ fn settings_change_only_once_the_phone_is_added() {
 #[test]
 fn a_failed_pairing_leaves_a_host_without_settings_as_it_was() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
+    let path = dir.path().join("sheprd/config-gpui.toml");
     let not_started = enroll_then_keep(
         Some(&path),
         dir.path(),
@@ -54,7 +54,7 @@ fn a_failed_pairing_leaves_a_host_without_settings_as_it_was() {
     assert!(not_started.is_err());
     let not_added = enroll_then_keep(Some(&path), dir.path(), |_| Ok(()), || Err(failed()));
     assert!(not_added.is_err());
-    assert!(!dir.path().join("herdr").exists());
+    assert!(!dir.path().join("sheprd").exists());
 }
 
 #[test]
@@ -78,16 +78,16 @@ fn broken_settings_stop_pairing_before_the_daemon_starts() {
 fn a_host_with_no_sheprd_files_pairs_even_when_settings_cannot_be_written() {
     let dir = tempfile::tempdir().unwrap();
     // A file where the settings' folder would be.
-    fs::write(dir.path().join("herdr"), "").unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
+    fs::write(dir.path().join("sheprd"), "").unwrap();
+    let path = dir.path().join("sheprd/config-gpui.toml");
     keep_settings(&path, State::Fresh, dir.path(), &enrolled()).unwrap();
 }
 
 #[test]
 fn a_host_with_sheprd_fails_when_its_settings_cannot_be_written() {
     let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("herdr"), "").unwrap();
-    let path = dir.path().join("herdr/config-gpui.toml");
+    fs::write(dir.path().join("sheprd"), "").unwrap();
+    let path = dir.path().join("sheprd/config-gpui.toml");
     let result = keep_settings(&path, State::Overrides, dir.path(), &enrolled());
     assert!(matches!(result, Err(crate::app::Error::Io { .. })));
 }
@@ -158,4 +158,40 @@ fn overrides_behind_a_link_are_changed_where_they_live() {
         fs::read_to_string(&target).unwrap(),
         "theme = \"dark\"\n\n[remote]\nenabled = true\n"
     );
+}
+
+#[test]
+fn migration_while_waiting_for_legacy_lock_retries_against_sheprd() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy_dir = dir.path().join("herdr");
+    let new_dir = dir.path().join("sheprd");
+    fs::create_dir_all(&legacy_dir).unwrap();
+    let legacy_local = legacy_dir.join("config-gpui.local.toml");
+    fs::write(&legacy_local, "theme = \"Nord\"\n").unwrap();
+
+    // Hold the legacy lock while enrollment begins so it picks `herdr/` first
+    // and blocks waiting on `herdr/config-gpui.lock`.
+    let legacy_lock = fs::File::create(legacy_dir.join("config-gpui.lock")).unwrap();
+    legacy_lock.lock().unwrap();
+
+    let sheprd_path = new_dir.join("config-gpui.toml");
+    let worker_path = sheprd_path.clone();
+    let worker = thread::spawn(move || enable_settings_at(&worker_path, SETTINGS_LOCK_WAIT));
+
+    thread::sleep(Duration::from_millis(120));
+
+    // Simulate Sheprd finishing migration from `herdr/` to `sheprd/` before
+    // releasing the legacy lock.
+    fs::create_dir_all(&new_dir).unwrap();
+    let new_local = new_dir.join("config-gpui.local.toml");
+    fs::rename(&legacy_local, &new_local).unwrap();
+    drop(legacy_lock);
+
+    let config = worker.join().unwrap().unwrap();
+    assert!(config.enabled);
+    assert_eq!(
+        fs::read_to_string(&new_local).unwrap(),
+        "theme = \"Nord\"\n\n[remote]\nenabled = true\n"
+    );
+    assert!(!legacy_local.exists());
 }

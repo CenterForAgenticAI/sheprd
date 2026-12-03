@@ -419,6 +419,7 @@ impl OrchestratorView {
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .children(sources)
             .children(no_github)
+            .children(self.render_problems_chip(cx))
             .child(div().flex_1())
             .child(self.render_refresh(cx))
             .when(dispatchable, |el| {
@@ -679,106 +680,6 @@ impl OrchestratorView {
             cx,
         )
     }
-
-    pub(super) fn render_banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let look = &self.look;
-        let mut banners = Vec::new();
-        // Worktrees of one repository each read the same sources, so one
-        // failure would otherwise repeat once per checkout listed.
-        let mut seen = std::collections::HashSet::new();
-        let named = self.projects_named().count() > 1;
-        for repo in self.projects_named() {
-            // With several projects listed, each says whose trouble it is.
-            let of = |text: String| {
-                if named {
-                    fl!("orchestrator-banner-of", project = repo.name(), text = text)
-                } else {
-                    text
-                }
-            };
-            let snapshot = &repo.snapshot;
-            if let Some(Access::ReadOnly { found }) = snapshot.access {
-                banners.push((
-                    banner(
-                        look,
-                        RED,
-                        "icons/lock.svg",
-                        of(fl!(
-                            "orchestrator-newer-schema",
-                            found = found,
-                            known = crate::orchestrator::SCHEMA_VERSION
-                        )),
-                    ),
-                    None,
-                ));
-            }
-            if let Some(error) = &snapshot.error {
-                let text = of(error.localize());
-                if seen.insert((None, text.clone())) {
-                    banners.push((banner(look, RED, "icons/error.svg", text), None));
-                }
-            }
-            for status in &snapshot.sources {
-                // Azure DevOps has no sign-in of its own in the title bar
-                // for most users, so its missing token says where to add one.
-                if status.key.provider == Provider::Azure
-                    && matches!(status.state, SyncState::SignIn)
-                {
-                    let text = fl!(
-                        "azure-devops-menu-connect-banner",
-                        repository = status.key.repository.as_str()
-                    );
-                    if !seen.insert((Some(status.key.clone()), text.clone())) {
-                        continue;
-                    }
-                    banners.push((
-                        banner(look, YELLOW, "icons/azure-devops.svg", of(text)),
-                        Some(Provider::Azure),
-                    ));
-                    continue;
-                }
-                let text = match &status.state {
-                    SyncState::Failed(error) => failure_text(status.key.provider, error),
-                    SyncState::Capped { count } => fl!(
-                        "orchestrator-capped",
-                        source = provider_name(status.key.provider),
-                        count = *count
-                    ),
-                    _ => continue,
-                };
-                if !seen.insert((Some(status.key.clone()), text.clone())) {
-                    continue;
-                }
-                let hue = if matches!(status.state, SyncState::Capped { .. }) {
-                    YELLOW
-                } else {
-                    RED
-                };
-                banners.push((banner(look, hue, "icons/refresh.svg", of(text)), None));
-            }
-        }
-        banners
-            .into_iter()
-            .enumerate()
-            .map(|(index, (banner, sign_in))| {
-                banner
-                    .debug_selector(move || match sign_in {
-                        Some(_) => "orchestrator-banner-sign-in".into(),
-                        None => "orchestrator-banner".into(),
-                    })
-                    .id(("orchestrator-banner", index))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        match sign_in {
-                            Some(provider) => cx.emit(Event::SignIn(provider)),
-                            None => this.ask_refresh(),
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect()
-    }
 }
 
 /// The filters' column width, and the most labels it offers.
@@ -857,8 +758,13 @@ pub(super) fn source_summary(states: &[(&SyncState, usize)]) -> (SourceState, St
 /// A failed sync's banner text, led by its backend's name unless the error
 /// already starts with it, as "Beads is not installed…" does.
 pub(super) fn failure_text(provider: Provider, error: &impl Localize) -> String {
+    led_by(provider, error.localize())
+}
+
+/// `error`, already in words, led by its backend's name as
+/// [`failure_text`] leads it.
+pub(super) fn led_by(provider: Provider, error: String) -> String {
     let name = provider_name(provider);
-    let error = error.localize();
     if error.starts_with(name) {
         error
     } else {
@@ -909,20 +815,4 @@ pub(super) fn provider_mark(look: &Look, provider: Provider) -> AnyElement {
             .into_any_element(),
         Provider::Beads => look.badge("bd", MAGENTA).into_any_element(),
     }
-}
-
-pub(super) fn banner(look: &Look, hue: usize, icon: &'static str, text: String) -> Div {
-    div()
-        .flex_none()
-        .mx_4()
-        .mb_2()
-        .flex()
-        .items_center()
-        .gap_2()
-        .px_3()
-        .py_2()
-        .rounded(px(corners::CONTROL))
-        .bg(rgb(look.wash(hue)))
-        .child(look.icon(icon, 13., look.hue(hue)))
-        .child(div().flex_1().min_w_0().text_size(look.small()).child(text))
 }

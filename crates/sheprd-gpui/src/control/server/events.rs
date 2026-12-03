@@ -196,12 +196,16 @@ fn compare(log: &mut Log, before: &Seen, now: &Seen) {
 /// Logs what changed since the last tick.
 pub(super) fn record(cx: &mut App) {
     let now = look(cx);
+    let lock_events = super::locks::drain_events(cx);
     let mut log = std::mem::take(cx.default_global::<Log>());
     // The first look is the baseline, not a burst of "opened" events.
     if let Some(before) = log.seen.take()
         && before != now
     {
         compare(&mut log, &before, &now);
+    }
+    for event in lock_events {
+        log.push(EventKind::Lock, event.subject, Some(event.detail));
     }
     log.seen = Some(now);
     *cx.global_mut::<Log>() = log;

@@ -5,7 +5,7 @@
 
 use sheprd_client::protocol::{ClientShellSnapshot, ClientShellWorkspace};
 use sheprd_session::{Agent, Keeper, Session, Tab, Workspace, Worktree};
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{borrow::Cow, cell::RefCell, collections::HashMap, sync::Arc};
 
 /// The checkouts Git found here for folders of Herdr 1 workspaces the daemon
 /// reports no worktree for, such as one made with `herdr workspace create`
@@ -132,7 +132,8 @@ impl SnapshotSession {
 }
 
 /// One host's sessions together: Herdr 1's, and on this computer the one
-/// over herdr-core. Readers walk both without merging them.
+/// over herdr-core. Readers walk both, or lay them out as one list with
+/// [`Sessions::merged`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sessions {
     pub(crate) core: Option<Arc<Session>>,
@@ -162,6 +163,26 @@ impl Sessions {
                 .then_some(session.focused.as_deref())
                 .flatten(),
             Keeper::App => kept_front,
+        }
+    }
+
+    /// Herdr 1's session, then herdr-core's, as one, so the sidebar lays out
+    /// a repository's checkouts together whichever backend keeps each: a
+    /// worktree kept for Herdr 2 nests under its Herdr 1 checkout. Each
+    /// workspace still names its keeper; Herdr 1's focus stands for both,
+    /// as [`Self::front_of`] reads it.
+    pub(crate) fn merged(&self) -> Cow<'_, Session> {
+        match (self.herdr_1.as_deref(), self.core.as_deref()) {
+            (Some(herdr_1), Some(core))
+                if !core.workspaces.is_empty() || !core.agents.is_empty() =>
+            {
+                let mut merged = herdr_1.clone();
+                merged.workspaces.extend(core.workspaces.iter().cloned());
+                merged.agents.extend(core.agents.iter().cloned());
+                Cow::Owned(merged)
+            }
+            (Some(session), _) | (None, Some(session)) => Cow::Borrowed(session),
+            (None, None) => Cow::Owned(Session::default()),
         }
     }
 

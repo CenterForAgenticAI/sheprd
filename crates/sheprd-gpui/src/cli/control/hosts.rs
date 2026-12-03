@@ -42,6 +42,8 @@ pub enum HostCommand {
     },
     /// Ask to update Sheprd on a host by ID or label; absent, the caller's.
     Update(Option<String>),
+    /// Ask to update Sheprd across every connected machine and this computer.
+    UpdateAll,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,7 +156,21 @@ pub(super) fn host(args: &mut Args) -> Result<HostCommand, CliError> {
             tags: std::iter::from_fn(|| args.optional_text().transpose())
                 .collect::<Result<_, _>>()?,
         },
-        Some("update") => HostCommand::Update(args.optional_text()?),
+        Some("update") => {
+            let all = args.flag("--all");
+            let host = args.optional_text()?;
+            if all {
+                if host.is_some() {
+                    return Err(CliError::MissingArgument {
+                        command: "host update",
+                        what: "HOST or --all",
+                    });
+                }
+                HostCommand::UpdateAll
+            } else {
+                HostCommand::Update(host)
+            }
+        }
         _ => return Err(unknown("host", verb)),
     })
 }

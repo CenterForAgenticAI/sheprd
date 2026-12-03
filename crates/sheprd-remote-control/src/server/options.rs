@@ -197,6 +197,11 @@ pub enum Invocation {
         state_dir: Option<PathBuf>,
         host: String,
     },
+    /// Keeps warm QUIC connections to relays for local `relay-connect` calls
+    /// until standard input closes.
+    RelayBroker {
+        state_dir: Option<PathBuf>,
+    },
     /// The fleet's halves Sheprd runs over SSH (`crate::fleet`).
     Fleet {
         state_dir: Option<PathBuf>,
@@ -253,6 +258,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control desktop-save [--state-dir DIR] < ENROLLED.json
        sheprd-remote-control desktop-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-connect [--state-dir DIR] HOST
+       sheprd-remote-control relay-broker [--state-dir DIR]
 
 Serves this computer's Herdr chats to paired phones over HTTPS. Sheprd
 starts it when Remote control is on.
@@ -426,6 +432,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("fleet") => return parse_fleet(args),
         Some(verb @ ("desktop-pair" | "relay-connect")) => {
             return parse_desktop(verb == "desktop-pair", args);
+        }
+        Some("relay-broker") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::RelayBroker { state_dir },
+                other => other,
+            });
         }
         Some("-h" | "--help") | None => return Ok(Invocation::Help),
         Some("-V" | "--version") => return Ok(Invocation::Version),

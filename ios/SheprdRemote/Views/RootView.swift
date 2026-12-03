@@ -212,7 +212,7 @@ struct RootView: View {
                     .slidesTabBar(hidden: !workspacesPath.isEmpty)
                     .connectionToast(pairing: $window.pairing)
             }
-            Tab("PRs", systemImage: "arrow.triangle.pull", value: RootTab.pullRequests) {
+            Tab("GitHub", image: "GitHubMark", value: RootTab.pullRequests) {
                 NavigationStack { PullRequestsTab().makesRoomForConnectionToast() }
                     .connectionToast(pairing: $window.pairing)
             }
