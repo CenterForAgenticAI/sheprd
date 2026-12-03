@@ -77,6 +77,20 @@ keeps beside its restore records, read through `sheprd_chat_protocol::picks`),
 and the dialog says which. With no pick, or on another host, the agent uses its
 own default.
 
+The dialog can start the agent in a chat instead (Terminal / Chat, under
+Agent), where the window can start one: ACP chats on, its `herdr-acp` found,
+and the dispatch going to this machine's Herdr 1 on the repository's own host.
+It offers the installed agents that have a chat `[chat] agents` allows, and
+hides the Model field, since a chat starts with the model last picked in its
+own picker. The worker (`actions/chat.rs`) writes the prompt to a private
+brief file, names the tab, and runs the chat's line in the new worktree's root
+pane with `herdr pane run`, as the new worktree dialog does, with
+`--brief-file` before the agent's name. `sheprd-acp` sends it as the chat's
+first prompt and deletes the file; a line Herdr refused removes it. The
+prompt is never typed into the chat afterwards, and its first answer is not
+watched. The worker refuses a chat for another host or Herdr 2, whose brief
+file would not be on that host.
+
 After a dispatch, with the actions' lease let go, the action thread watches
 what the agent does with its prompt (`actions/first_answer.rs`), reading its
 Herdr 1 pane or herdr-core terminal every two seconds for twenty:

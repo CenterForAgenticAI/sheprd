@@ -149,19 +149,29 @@ pub(crate) fn shell_line(
     choice: AgentChoice,
     env: &BTreeMap<String, String>,
 ) -> Option<String> {
-    let assignments: Vec<String> = env
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect();
-    let mut words = Vec::with_capacity(assignments.len() + 4);
-    if !assignments.is_empty() {
-        words.push("env");
-        words.extend(assignments.iter().map(String::as_str));
-    }
-    words.push(program.to_str()?);
-    words.extend(choice.option());
-    words.push(agent.name());
+    let words = shell_words(agent, program, choice, env)?;
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     sheprd_client::quoted_line(&words)
+}
+
+/// The words [`shell_line`] quotes: any `env` assignments, the program,
+/// its choice option, and the agent's name last, where options such as a
+/// brief go before it. `None` when the program's path is not UTF-8.
+pub(crate) fn shell_words(
+    agent: Agent,
+    program: &Path,
+    choice: AgentChoice,
+    env: &BTreeMap<String, String>,
+) -> Option<Vec<String>> {
+    let mut words = Vec::with_capacity(env.len() + 4);
+    if !env.is_empty() {
+        words.push("env".to_owned());
+        words.extend(env.iter().map(|(name, value)| format!("{name}={value}")));
+    }
+    words.push(program.to_str()?.to_owned());
+    words.extend(choice.option().map(str::to_owned));
+    words.push(agent.name().to_owned());
+    Some(words)
 }
 
 /// The line typed into a new tab on an SSH host: the first `herdr-acp`

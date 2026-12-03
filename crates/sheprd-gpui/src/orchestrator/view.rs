@@ -40,6 +40,7 @@ mod tasks;
 #[allow(clippy::unwrap_used)]
 mod tests;
 
+pub(crate) use dispatch::Chats;
 pub(crate) use look::Look;
 pub(crate) use markdown::without_html;
 pub(crate) use origin::{PaneQuery, WorkspaceQuery};
@@ -278,6 +279,10 @@ pub(crate) struct OrchestratorView {
     hosts: Arc<Vec<crate::dispatch::Candidate>>,
     /// Which Herdr starts a dispatch on this machine.
     terminals: Vec<(sheprd_client::ConnectTarget, super::Terminals)>,
+    /// How a dispatch starts a chat on this machine, where one can.
+    chats: Option<Chats>,
+    /// Whether the dispatch dialog last started its agent in a chat.
+    chat_dispatch: bool,
     /// Herdr 2 runs being removed here, by ID, with their checkouts, whose
     /// kept workspaces close once the worker forgot the run.
     core_removals: Vec<(String, core_removal::Checkout)>,
@@ -362,6 +367,8 @@ impl OrchestratorView {
             stack: stack::Popover::default(),
             hosts: Arc::default(),
             terminals: Vec::new(),
+            chats: None,
+            chat_dispatch: false,
             core_removals: Vec::new(),
             pending_core_open: None,
             adoption_pending: false,

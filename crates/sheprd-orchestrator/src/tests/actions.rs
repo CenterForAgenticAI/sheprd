@@ -11,6 +11,7 @@ use std::{
 mod agent_name;
 #[cfg(unix)]
 mod bead_dispatch;
+mod chat;
 mod cleanup_identity;
 mod first_answer;
 #[cfg(unix)]
@@ -154,6 +155,7 @@ fn request() -> DispatchRequest {
         base: None,
         elsewhere: None,
         terminals: Terminals::Herdr1,
+        chat: None,
     }
 }
 
