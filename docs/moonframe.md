@@ -16,12 +16,13 @@ usual behavior.
 On Windows, Moonframe needs `HOME` or the XDG variables to persist its files
 and window placement across launches.
 
-The two windows keep their state apart. The classic window's settings, log,
-and saved tabs stay under `herdr` as before; Moonframe keeps its own under
-the name `sheprd`: `~/.config/sheprd` (your copies of the layout's files),
-`~/.cache/sheprd` (the layout written out to run), and `~/.local/state/sheprd`
-(where the window was, and each mod's state). Both read the same settings
-file and talk to the same daemon.
+The two windows keep their window state apart while sharing Sheprd's settings
+in `~/.config/sheprd` (migrated automatically from `~/.config/herdr`). The
+classic window's log and saved tabs stay under `herdr`; Moonframe keeps its
+copies of the layout's files in `~/.config/sheprd`, `~/.cache/sheprd` (the
+layout written out to run), and `~/.local/state/sheprd` (where the window was,
+and each mod's state). Both read the same settings file and talk to the same
+daemon.
 
 ## Builds
 

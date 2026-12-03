@@ -21,6 +21,7 @@ actions!(
         ShowHerdrNotDetected,
         ShowLogs,
         CheckForUpdates,
+        UpdateAllSheprd,
         ShowUpdatePreview,
         ShowUpdateDownloadPreview,
         ShowUpdateHomebrewPreview,

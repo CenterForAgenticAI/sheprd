@@ -4,11 +4,17 @@ import SwiftUI
 /// Narrows the Pull Requests tab, from beside its sort menu as Home's
 /// filter is: to pull requests in some states, one section, and one
 /// owner's repositories or one. Filled while it lists other than the open
-/// pull requests of both sections on every repository.
+/// pull requests of both sections on every repository. It reads the filter
+/// and the lists itself, taking nothing from the list it sits over: a menu
+/// drawn again while open jumps back to its top, so it must not be redrawn
+/// each time the list is.
 struct PullRequestFilterMenu: View {
-    @Binding var filter: PullRequestFilter
+    @AppStorage(PullRequestFilter.key) private var filter = PullRequestFilter()
+
     /// The repositories the lists read hold, by owner.
-    var owners: [(owner: String, repositories: [String])]
+    private var owners: [(owner: String, repositories: [String])] {
+        GitHubDirect.shared.lists.lists?.owners ?? []
+    }
 
     var body: some View {
         let filtered = !filter.isStandard
@@ -44,6 +50,7 @@ struct PullRequestFilterMenu: View {
     /// An owner's repositories under it, with all of them first. One chosen
     /// that the lists no longer hold stays offered, so it can be cleared.
     @ViewBuilder private var repositories: some View {
+        let owners = self.owners
         let names = Set(owners.flatMap { [$0.owner] + $0.repositories })
         if owners.count > 1 || owners.first.map({ $0.repositories.count > 1 }) == true || filter.repository != nil {
             Section("Repositories") {

@@ -21,6 +21,7 @@
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
     <array>
         <string>/.config/herdr/</string>
+        <string>/.config/sheprd/</string>
         <string>/.local/state/herdr-core/</string>
         <string>/.local/state/herdr/gpui/</string>
     </array>

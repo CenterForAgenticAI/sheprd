@@ -38,6 +38,7 @@ menu-page-device = Device
 menu-page-install = Install
 menu-page-keyboard-shortcuts = Keyboard shortcuts
 menu-page-end-processes = End processes
+menu-page-file-locks = File locks
 menu-page-move-pane = Move pane
 menu-page-move-tab = Move tab
 menu-page-open-checkout = Open checkout

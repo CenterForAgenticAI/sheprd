@@ -485,7 +485,10 @@ impl SettingsWindow {
     fn source_changed(&mut self, source: Entity<SheprdWindow>, cx: &mut Context<Self>) {
         #[cfg(feature = "cloud")]
         self.cloud_source_changed(&source, cx);
-        if matches!(self.section, Section::Integrations | Section::Plugins) {
+        if matches!(
+            self.section,
+            Section::Integrations | Section::Plugins | Section::Fleet
+        ) {
             cx.notify();
         }
         if matches!(self.section, Section::General | Section::Tabs) {

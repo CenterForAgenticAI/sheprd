@@ -45,6 +45,9 @@ struct ComputersSettingsView: View {
                     Text("Forgetting a computer removes its chats from this \(UIDevice.current.model). It does not stop Sheprd there.")
                 }
             }
+            if model.computers.count > 1 {
+                FleetUpdateSection(computers: model.computers)
+            }
         }
         .refreshable { model.fleet.networkChanged() }
         .agentGuideScrolling()

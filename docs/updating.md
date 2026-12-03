@@ -3,8 +3,11 @@
 The updater authenticates a small JSON manifest using an Ed25519 public key
 embedded in the executable. macOS updates replace the installed app with the
 `Sheprd.app` payload, moving a standalone legacy `Herdr.app` to that name; the Linux archive
-contract replaces a standalone executable. Installation requires explicit user
-approval. Updating the GUI must not stop or upgrade the daemon or its terminals.
+contract replaces a standalone executable. By default (`[updates] auto_update = true`,
+Settings > General > Automatically install updates), new releases download, install,
+and restart Sheprd on their own with the same signature and digest checks; turning
+that setting off restores explicit approval in the update dialog. Updating the GUI
+must not stop or upgrade the daemon or its terminals.
 
 The protected release pipeline builds macOS on Apple Silicon and Intel, combining
 both executables into a universal app, and Linux on native Ubuntu 24.04 x86_64 and

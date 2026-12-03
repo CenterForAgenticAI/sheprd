@@ -457,7 +457,9 @@ composer shows that meter in its header, when the pane is wide enough.
 
 During a turn, the tool activity pane above the composer shows up to five rows.
 Its header counts the turn's calls and how many are running, waiting, failed,
-and done. **By tool** groups calls by kind, and commands by the program they
+and done. By default, **Timeline** shows calls in the order they started; scroll
+up to read earlier calls and click **Latest** to follow new calls again.
+**By tool** groups calls by kind, and commands by the program they
 run (`git`, `cargo`, `bun`), so an agent that runs everything through one shell
 tool still shows what it did. Each group shows its count and latest call, and
 a command that starts with `cd DIR &&` shows the folder as a tag before what
@@ -465,9 +467,7 @@ ran there. A group keeps pending, running, failed and stopped states visible eve
 when a newer call succeeds. Expand the group to inspect individual calls.
 A running call shows how long it has run.
 Screen readers can expand and collapse both groups and completed-turn summaries.
-**Timeline** shows calls in the order
-they started. Scroll up to read earlier calls and click **Latest** to follow
-new calls again. At the end of the turn, click the tool-call count beneath the
+At the end of the turn, click the tool-call count beneath the
 reply to reopen the pane. Selecting a call opens its original card at its place
 in the conversation. Permission requests stay beside the composer.
 

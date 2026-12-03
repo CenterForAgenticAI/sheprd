@@ -121,6 +121,27 @@ chat-working-hidden = { $count ->
     [one] { $count } more step not shown
    *[other] { $count } more steps not shown
 }
+# A step that waits on something by checking it again and again, such as a
+# loop that sleeps between runs of `gh pr checks`, says what it waits for.
+chat-poll-checks = Waiting for CI checks on #{ $number }
+chat-poll-checks-any = Waiting for CI checks
+# $run is a CI run's number.
+chat-poll-run = Waiting for CI run { $run }
+chat-poll-run-any = Waiting for a CI run
+chat-poll-pull = Waiting on pull request #{ $number }
+# $address is a server's host and path, such as localhost:8080/health.
+chat-poll-address = Waiting for { $address }
+chat-poll-path = Waiting for { $path }
+# $command is the check the agent repeats, in its own words.
+chat-poll-command = Waiting on { $command }
+# Nothing says what for: the step only pauses.
+chat-poll-pause = Waiting
+# How often it checks, as "every 1m".
+chat-poll-every = every { $interval }
+# How long it has waited of the most the command lets it, as "8m 25s of 9m".
+chat-poll-progress = { $elapsed } of { $limit }
+chat-poll-minutes = { $minutes }m
+chat-poll-hours = { $hours }h
 chat-answer-cut = The rest of this answer is too long to show here; Copy takes all of it.
 
 # Copy buttons and what their flash says.

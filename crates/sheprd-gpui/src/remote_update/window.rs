@@ -1,7 +1,7 @@
 //! The window's side: which machines are read and when, the pill a header
 //! shows, and the confirmed install.
 
-use super::{Error, HostUpdate, Install, Pill, fetch};
+use super::{Dialog, Error, HostUpdate, Install, Pill, fetch};
 use crate::{
     SheprdWindow,
     automations::{Machine, Wanted},
@@ -20,7 +20,11 @@ impl SheprdWindow {
     /// reads those that are due.
     pub(crate) fn poll_remote_updates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let wanted = self.remote_update_hosts();
-        if self.remote_updates.sync(wanted) {
+        let (changed, dropped) = self.remote_updates.sync(wanted);
+        for id in dropped {
+            super::batch::finish_in_flight(id, cx);
+        }
+        if changed {
             if self.remote_updates.dialog.is_none() && self.menu.page == Some(Page::RemoteUpdate) {
                 self.dismiss_menu(window, cx);
             }
@@ -45,19 +49,25 @@ impl SheprdWindow {
             .into_iter()
             .filter(|wanted| !wanted.machine.is_local())
             .collect();
-        // Terminal connectivity does not own an already confirmed update.
-        // Keep its reads and result through reconnects, but stop tracking a
-        // machine once all its endpoints are removed or disabled.
+        // Also track Herdr 2-only connected remote hosts, and keep already
+        // confirmed updates through temporary terminal disconnects; stop
+        // tracking a machine once all its endpoints are removed or disabled.
         for endpoint in self.endpoints.iter().filter(|endpoint| endpoint.enabled) {
-            let Some(machine) = Machine::of(&endpoint.connection.target) else {
+            let Some(machine) =
+                Machine::of(&endpoint.connection.target).filter(|machine| !machine.is_local())
+            else {
                 continue;
             };
-            if wanted.iter().any(|host| host.machine == machine)
-                || !self
-                    .remote_updates
-                    .host(&machine)
-                    .is_some_and(|host| host.install.is_some())
-            {
+            if wanted.iter().any(|host| host.machine == machine) {
+                continue;
+            }
+            let core = crate::core_terminals::Host::Remote(crate::browser::scope(endpoint));
+            let core_connected = self.core_terminals.is_connected(&core);
+            let installing = self
+                .remote_updates
+                .host(&machine)
+                .is_some_and(|host| host.install.is_some());
+            if !core_connected && !installing {
                 continue;
             }
             let Ok(host) = Host::new(&endpoint.connection.target) else {
@@ -125,63 +135,109 @@ impl SheprdWindow {
         {
             return false;
         }
-        self.remote_updates.dialog = Some(machine.clone());
+        self.remote_updates.dialog = Some(Dialog::One(machine.clone()));
         self.menu.page = Some(Page::RemoteUpdate);
         true
     }
 
-    /// The user confirmed: asks the machine's Sheprd to update, then
-    /// follows it until it runs the new release.
+    /// The user confirmed: asks the machine's (or batch's) Sheprd to update,
+    /// then follows each until it runs the new release.
     pub(in crate::remote_update) fn confirm_remote_update(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let machine = self.remote_updates.dialog.take();
+        let dialog = self.remote_updates.dialog.take();
         self.dismiss_menu(window, cx);
-        let Some(machine) = machine else {
-            return;
-        };
+        match dialog {
+            Some(Dialog::One(machine)) => {
+                self.start_remote_update(&machine, cx);
+            }
+            Some(Dialog::All(batch)) => {
+                self.start_batch_remote_update(batch, cx);
+            }
+            None => {}
+        }
+    }
+
+    /// Starts `update install --confirmed` on `machine` if tracked and not
+    /// already running. Returns whether the request was dispatched.
+    pub(super) fn start_remote_update(
+        &mut self,
+        machine: &Machine,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let cancelled = self.remote_updates.cancelled.clone();
-        let Some(host) = self.remote_updates.host_mut(&machine) else {
-            return;
+        let (from, script_host) = {
+            let Some(host) = self.remote_updates.host(machine) else {
+                return false;
+            };
+            if !host.startable() {
+                return false;
+            }
+            (
+                host.remote().and_then(|remote| remote.current.clone()),
+                host.host.clone(),
+            )
         };
-        let from = host.remote().and_then(|remote| remote.current.clone());
-        let script_host = host.host.clone();
+        let request_id = super::batch::begin_in_flight(cx);
         let work = cx
             .background_executor()
             .spawn(async move { fetch::run(&script_host, fetch::INSTALL, &cancelled) });
-        let mut install = Install::new(from, Instant::now());
+        let this = cx.entity().downgrade();
         let followed = machine.clone();
-        install.task = Some(cx.spawn(async move |this, cx| {
+        // Spawn on App so closing this window still clears the app-wide
+        // in-flight counter once the cancelled SSH command exits.
+        let app: &mut gpui::App = cx;
+        app.spawn(async move |cx| {
             let answer = work.await;
-            let _ = this.update(cx, |this, cx| {
-                this.remote_update_requested(&followed, answer);
+            let updated = this.update(cx, |this, cx| {
+                this.remote_update_requested(&followed, request_id, answer, cx);
                 cx.notify();
             });
-        }));
-        host.install = Some(install);
+            if updated.is_err() {
+                cx.update(|cx| super::batch::finish_in_flight(request_id, cx));
+            }
+        })
+        .detach();
+        let mut install = Install::new(from, Instant::now());
+        install.request_id = Some(request_id);
+        install.task = Some(gpui::Task::ready(()));
+        if let Some(host) = self.remote_updates.host_mut(machine) {
+            host.install = Some(install);
+        }
         cx.notify();
+        true
     }
 
     /// What the install request answered: the updater's state, which the
-    /// following reads take on from, or why the machine refused.
-    fn remote_update_requested(&mut self, machine: &Machine, answer: Result<super::Remote, Error>) {
-        let Some(host) = self.remote_updates.host_mut(machine) else {
-            return;
-        };
-        let Some(install) = host.install.as_mut() else {
-            return;
-        };
-        install.task = None;
-        match answer {
-            Ok(remote) => {
-                host.read = Some(Ok(remote));
-                // Read again soon, not a whole interval after the last read.
-                host.last = Some(Instant::now());
+    /// following reads take on from, or why the machine refused. Always
+    /// finishes `request_id` even if the host was dropped, settled by a
+    /// status read, or started a newer request, and mutates the host only
+    /// when its current install still matches `request_id`.
+    fn remote_update_requested(
+        &mut self,
+        machine: &Machine,
+        request_id: u64,
+        answer: Result<super::Remote, Error>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(host) = self.remote_updates.host_mut(machine)
+            && let Some(install) = host.install.as_mut()
+            && install.request_id == Some(request_id)
+        {
+            install.task = None;
+            install.request_id = None;
+            match answer {
+                Ok(remote) => {
+                    host.read = Some(Ok(remote));
+                    // Read again soon, not a whole interval after the last read.
+                    host.last = Some(Instant::now());
+                }
+                Err(error) => install.failed = Some(std::sync::Arc::new(error)),
             }
-            Err(error) => install.failed = Some(std::sync::Arc::new(error)),
         }
+        super::batch::finish_in_flight(request_id, cx);
     }
 
     /// Forgets a failed update, so the pill offers the release again.

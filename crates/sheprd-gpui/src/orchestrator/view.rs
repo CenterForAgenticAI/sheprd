@@ -8,6 +8,7 @@
 //! the theme, live agent statuses, and the GitHub account from its tick.
 
 mod adoption;
+mod banners;
 mod browse;
 mod by_url;
 mod conversation;
@@ -25,6 +26,7 @@ mod origin;
 pub(crate) mod pane;
 mod pills;
 mod pr_cells;
+mod problems;
 mod projects;
 mod pull;
 mod remote;
@@ -126,6 +128,8 @@ pub(crate) enum Menu {
     Projects,
     /// Which listed projects the list shows.
     Repos,
+    /// What keeps listed projects from syncing.
+    Problems,
 }
 
 /// The detail page of one item.
@@ -219,6 +223,8 @@ pub(crate) struct OrchestratorView {
     yours: rows::Yours,
     /// Whether the Issues filters' column is unfolded.
     filters_open: bool,
+    /// The sync problems seen, dismissed, and what synced before them.
+    problem_state: problems::ProblemState,
     /// Only issues with this label.
     label: Option<String>,
     /// What only the Tasks list narrows by.
@@ -326,6 +332,7 @@ impl OrchestratorView {
             filters: Filters::default(),
             yours: rows::Yours::default(),
             filters_open: false,
+            problem_state: problems::ProblemState::default(),
             label: None,
             task_filters: tasks::TaskFilters::default(),
             collapsed: HashSet::new(),
@@ -430,6 +437,7 @@ impl OrchestratorView {
         }
         if read {
             self.discard_non_projects();
+            self.note_healthy();
             self.sync_remotes();
             self.reconcile_agents();
             self.refresh_rows();

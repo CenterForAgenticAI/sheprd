@@ -450,10 +450,16 @@ impl Bridge {
                 wire::NoticeSeverity::Info,
                 "Codex compacted the conversation.",
             )],
+            // Refused for want of a login, the turn's failure says how to
+            // sign in; Codex's own reports of the refusal would only repeat it.
+            "warning" if text("message").is_some_and(|message| message.contains(UNAUTHORIZED)) => {
+                Vec::new()
+            }
             "warning" => text("message")
                 .map(|message| out::notice(&session, wire::NoticeSeverity::Warning, message))
                 .into_iter()
                 .collect(),
+            "error" if unauthorized(params.get("error")) => Vec::new(),
             "error" if params.get("willRetry") != Some(&Value::Bool(true)) => params
                 .pointer("/error/message")
                 .and_then(Value::as_str)
@@ -620,13 +626,16 @@ impl Bridge {
         let status = turn
             .and_then(|turn| turn.get("status"))
             .and_then(Value::as_str);
+        let error = turn.and_then(|turn| turn.get("error"));
         let result = match status {
             Some("interrupted") => Ok(wire::StopReason::Cancelled),
-            Some("failed") => Err(turn
-                .and_then(|turn| turn.pointer("/error/message"))
-                .and_then(Value::as_str)
-                .unwrap_or("Codex's turn failed.")
-                .to_owned()),
+            Some("failed") if unauthorized(error) => Err(out::sign_in(UNAUTHORIZED)),
+            Some("failed") => Err(out::failure(
+                error
+                    .and_then(|error| error.get("message"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("Codex's turn failed."),
+            )),
             _ => Ok(wire::StopReason::EndTurn),
         };
         let result = match result {
@@ -636,10 +645,25 @@ impl Bridge {
                 }
                 response
             }),
-            Err(message) => Err(out::failure(message)),
+            Err(error) => Err(error),
         };
         outs.push(out::reply(id, result));
         outs
+    }
+}
+
+/// What the model's server answers a request without a valid login.
+const UNAUTHORIZED: &str = "401 Unauthorized";
+
+/// Whether Codex's `error` is the model's server refusing its credentials:
+/// none signed in, or a login that expired or was revoked.
+fn unauthorized(error: Option<&Value>) -> bool {
+    match error.and_then(|error| error.get("codexErrorInfo")) {
+        Some(Value::String(kind)) => kind == "unauthorized",
+        Some(Value::Object(kinds)) => kinds
+            .values()
+            .any(|kind| kind.get("httpStatusCode").and_then(Value::as_u64) == Some(401)),
+        _ => false,
     }
 }
 
