@@ -2,6 +2,7 @@
 
 use crate::{
     FcmToken,
+    apps::AppId,
     attest::Verifier,
     credential::{DeviceId, Issuer},
     handle::{Keyring, key_id},
@@ -19,6 +20,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod apps;
 mod attest;
 mod attest_chain;
 mod attest_relay;
@@ -32,6 +34,7 @@ mod fcm;
 mod handle;
 mod handle_fixture;
 mod limit;
+mod multi_app;
 mod options;
 mod relay;
 mod serve;
@@ -108,6 +111,8 @@ fn request(handle: String, push_type: PushType) -> PushRequest {
 #[derive(Clone, Default)]
 struct Apple {
     answers: Arc<Mutex<VecDeque<sheprd_apns::Result<Outcome>>>>,
+    /// The app each APNs push in `sent` went with.
+    apps: Arc<Mutex<Vec<AppId>>>,
     fcm_answers: Arc<Mutex<VecDeque<crate::fcm::Result<Outcome>>>>,
     fcm_sent: Arc<Mutex<Vec<(FcmToken, Push)>>>,
     sent: Arc<Mutex<Vec<(DeviceToken, Push)>>>,
@@ -122,6 +127,10 @@ impl Apple {
         self.fcm_answers.lock().unwrap().push_back(answer);
     }
 
+    fn apps(&self) -> Vec<AppId> {
+        self.apps.lock().unwrap().clone()
+    }
+
     fn sent(&self) -> Vec<(DeviceToken, Push)> {
         self.sent.lock().unwrap().clone()
     }
@@ -134,10 +143,12 @@ impl Apple {
 impl Gateway for Apple {
     async fn post(
         &self,
+        app: AppId,
         token: &DeviceToken,
         push: &Push,
         _now_s: u64,
     ) -> sheprd_apns::Result<Outcome> {
+        self.apps.lock().unwrap().push(app);
         self.sent
             .lock()
             .unwrap()
