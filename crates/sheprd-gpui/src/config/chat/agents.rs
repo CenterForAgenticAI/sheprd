@@ -1,11 +1,18 @@
-//! `[chat] agents`: which installed agents the app offers for chats. Left
-//! out, every agent found on the host is offered; a list offers only those
-//! it names, so a person who uses one agent sees only that one in the
-//! launchers, the composer's agent menu, and the new worktree dialog.
+//! `[chat] agents` and `[chat.host_agents]`: which installed agents the app
+//! offers for chats on each host.
+//!
+//! - `[chat] agents` applies to this machine (local). Left out, every agent
+//!   found locally is offered.
+//! - `[chat.host_agents]` holds per-host overrides keyed by machine route
+//!   (such as `"ssh:dev-box"` or `"wsl:Ubuntu"`). A remote host without an
+//!   entry offers every agent its `sheprd-acp` reports installed.
 //!
 //! ```toml
 //! [chat]
 //! agents = ["pi"]
+//!
+//! [chat.host_agents]
+//! "ssh:dev-box" = ["claude", "codex"]
 //! ```
 //!
 //! The list only narrows what is offered: a chat started by name, as
@@ -13,6 +20,34 @@
 
 use serde::Deserialize;
 use sheprd_chat_protocol::Agent;
+use sheprd_client::ConnectTarget;
+
+/// Stable machine key for `[chat.host_agents]`: `None` for this computer
+/// (which uses `[chat] agents`), or `Some(...)` matching
+/// `sheprd_remote::teleport::Host::machine_identity()` for remote hosts.
+pub(crate) fn host_key(target: &ConnectTarget) -> Option<String> {
+    match target {
+        ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => None,
+        ConnectTarget::Ssh { target, .. } => Some(format!("ssh:{target}")),
+        ConnectTarget::Wsl { distro, .. } => Some(format!("wsl:{distro}")),
+        #[cfg(feature = "cloud")]
+        ConnectTarget::Cloud {
+            provider,
+            account,
+            id,
+            ..
+        } => Some(format!("cloud:{provider:?}:{account}:{id}")),
+    }
+}
+
+/// Stable machine key for a chat's [`crate::chat::Route`].
+pub(crate) fn route_host_key(route: &crate::chat::Route) -> Option<String> {
+    match route {
+        crate::chat::Route::Local => None,
+        crate::chat::Route::Ssh(target) => Some(format!("ssh:{target}")),
+        crate::chat::Route::Remote(target) => host_key(target),
+    }
+}
 
 /// The agents chats are offered with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,20 +92,41 @@ impl ChatAgents {
 
     /// The list with `agent` offered or not. The last agent offered stays,
     /// as a list of none would offer no chat at all.
+    #[cfg(test)]
     pub fn toggled(&self, agent: Agent) -> Self {
-        let mut agents = match self {
-            Self::All => Agent::ALL.to_vec(),
-            Self::Only(agents) => agents.clone(),
-        };
-        if agents.contains(&agent) {
-            if agents.len() == 1 {
+        self.toggled_among(agent, Agent::ALL)
+    }
+
+    /// The list with `agent` toggled among `available` (the agents installed
+    /// on a host). Keeps at least one agent in `available` enabled, and
+    /// collapses back to [`Self::All`] once every agent in `available` is on.
+    pub fn toggled_among(&self, agent: Agent, available: &[Agent]) -> Self {
+        let universe: Vec<Agent> = Agent::ALL
+            .iter()
+            .copied()
+            .filter(|known| available.contains(known))
+            .collect();
+        if universe.is_empty() || !universe.contains(&agent) {
+            return self.clone();
+        }
+        let mut active: Vec<Agent> = universe
+            .iter()
+            .copied()
+            .filter(|known| self.allows(*known))
+            .collect();
+        if active.contains(&agent) {
+            if active.len() == 1 {
                 return self.clone();
             }
-            agents.retain(|known| *known != agent);
+            active.retain(|known| *known != agent);
         } else {
-            agents.push(agent);
+            active.push(agent);
         }
-        Self::only(&agents)
+        if active.len() == universe.len() {
+            Self::All
+        } else {
+            Self::only(&active)
+        }
     }
 
     /// The config value: `None` removes the key, so every agent shows.

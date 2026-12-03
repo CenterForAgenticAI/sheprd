@@ -154,3 +154,50 @@ fn agents_left_out_of_the_list_are_not_offered(cx: &mut TestAppContext) {
     let _stream = attach_with(&view, &program, choosing(1, Agent::Pi, &installed), cx);
     assert!(cx.debug_bounds("chat-agent-picker").is_none());
 }
+
+#[gpui::test]
+fn remote_chats_offer_their_hosts_agents_ignoring_local_filter(cx: &mut TestAppContext) {
+    let target = ConnectTarget::Ssh {
+        target: "remote".into(),
+        session: "default".into(),
+    };
+    let (view, _peer, cx) = open(cx, target);
+    view.update(cx, |view, _| {
+        view.config.chat.agents = crate::config::ChatAgents::only(&[Agent::Pi]);
+        let id = view.endpoints[0].id.clone();
+        view.chats
+            .agents
+            .record(&id, vec![Agent::Claude, Agent::Codex]);
+    });
+    let program = Program::new();
+    let remote_agents = [Agent::Claude, Agent::Codex];
+    let mut stream = attach_with(
+        &view,
+        &program,
+        choosing(1, Agent::Claude, &remote_agents),
+        cx,
+    );
+    let picker = cx.debug_bounds("chat-agent-picker").unwrap();
+    cx.simulate_click(picker.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-menu-row-0").is_some());
+    let codex = cx.debug_bounds("chat-menu-row-1").unwrap();
+    cx.simulate_click(codex.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert_eq!(
+        next_command(&mut stream),
+        Command::SetAgent {
+            agent: Agent::Codex
+        }
+    );
+
+    // Setting a per-host filter for this remote host narrows its picker too.
+    view.update(cx, |view, _| {
+        view.config.chat.host_agents.insert(
+            "ssh:remote".into(),
+            crate::config::ChatAgents::only(&[Agent::Claude]),
+        );
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-agent-picker").is_none());
+}

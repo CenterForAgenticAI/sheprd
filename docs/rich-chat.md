@@ -102,14 +102,17 @@ found on this machine's `PATH`: Sheprd asks for the choice only when the
 program's `--help` offers `--choose`. The other launcher placements put a
 button per agent in the strip instead, and those chats can switch too.
 
-To see only the agents you use, turn the others off in **Settings > Chat >
-Agents**, or name them in `[chat] agents` (`sheprd config set chat.agents
-'["pi"]'`). Left out, every installed agent is offered. The list narrows the
-tab strip's launcher, the group menu, the composer's agent menu (the running
-agent still shows there), and the new worktree dialog's chat row; at least
+To see only the agents you use on a host, turn the others off in **Settings >
+Chat > Agents**, or name them in `[chat] agents` (`sheprd config set chat.agents
+'["pi"]'`) for this computer and `[chat.host_agents]` for remote hosts. Left
+out, every agent that host's `sheprd-acp` reports installed is offered, and
+Settings > Chat shows the models, thinking levels, and modes each host's
+`sheprd-acp agents --json` cached for it. The list narrows the tab strip's
+launcher, the group menu, the composer's agent menu (the running agent still
+shows there), and the new worktree dialog's chat row for that host; at least
 one agent stays on. A chat started by name, as `sheprd chat new codex` does,
-still starts. The phone's agent menu comes from the chat's own program and
-is not narrowed.
+still starts. The phone's agent menu comes from the chat's own program and is
+not narrowed.
 
 ## Chats in Herdr 2 panes
 
