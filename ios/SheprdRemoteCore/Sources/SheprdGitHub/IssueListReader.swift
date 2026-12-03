@@ -15,16 +15,21 @@ extension PullRequestReader {
     /// Recent, assigned, and created issues in `states`, with the phone's own
     /// sign-in first, then a lent token. `repositories` names `owner/repo`
     /// repositories checked out on paired computers so open issues there are
-    /// included most recent first.
+    /// included most recent first; `contributedOnly` keeps only those the
+    /// account contributes to.
     public func issueLists(
         source: Lenders,
         states: Set<IssueFilter.State> = IssueFilter.openStates,
-        repositories: [String] = []
+        repositories: [String] = [],
+        contributedOnly: Bool = false
     ) async -> IssueListRead {
         let host = Self.listHost
         guard await hasAccount(for: host, source: source) else { return .noAccount }
         let found = await attempt(host: host, source: source) { api, token in
-            try await api.searchIssues(host: host, token: token, states: states, repositories: repositories)
+            let searched = contributedOnly
+                ? try await api.contributedRepositories(host: host, token: token, among: repositories)
+                : repositories
+            return try await api.searchIssues(host: host, token: token, states: states, repositories: searched)
         }
         return found.map(IssueListRead.found) ?? .failed
     }

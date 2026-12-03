@@ -51,11 +51,11 @@ struct IssuesList: View {
             if let section {
                 ToolbarItem(placement: .principal) { GitHubSectionPicker(selection: section) }
                 ToolbarItem(placement: .topBarTrailing) {
-                    IssueFilterMenu(filter: $filter, owners: direct.issueLists.lists?.owners ?? [])
+                    IssueFilterMenu()
                 }
             } else {
                 ToolbarItem(placement: .topBarLeading) {
-                    IssueFilterMenu(filter: $filter, owners: direct.issueLists.lists?.owners ?? [])
+                    IssueFilterMenu()
                 }
             }
         }
@@ -118,7 +118,8 @@ struct IssuesList: View {
             await direct.refreshIssueLists(
                 source: model.fleet.gitHubLenders,
                 states: filter.states,
-                repositories: model.fleet.gitHubRepositories
+                repositories: model.fleet.gitHubRepositories,
+                contributedOnly: filter.contributedOnly
             )
         }
         .overlay { empty }
