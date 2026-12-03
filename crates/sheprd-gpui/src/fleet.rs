@@ -620,6 +620,16 @@ impl Fleet {
         cx.update_global::<Self, _>(|this, _| change(this.links.entry(id.to_owned()).or_default()));
     }
 
+    pub(super) fn link_host(cx: &App, id: &str) -> Option<String> {
+        cx.try_global::<Self>()
+            .and_then(|this| this.links.get(id)?.host.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_link_host(cx: &mut App, machine: &str, host: Option<String>) {
+        Self::set_link(cx, machine, |link| link.host = host);
+    }
+
     /// Records that a person here explicitly approved merging the SSH host
     /// `target` into this computer's fleet (from Add Device or Settings >
     /// Fleet), and kicks off a sync if the host is already connected.

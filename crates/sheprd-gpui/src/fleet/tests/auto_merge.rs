@@ -6,7 +6,7 @@
 use super::*;
 use crate::fleet::{
     flows::{InviteCheck, bundle_removed_host, should_auto_invite},
-    plain::{PlainCheck, should_auto_share},
+    plain::{PlainCheck, bulk_share_removed, should_auto_share},
 };
 use sheprd_remote_control::control::fleet::{
     Bundle, Ca, HostId, HostIntro, HostKind, HostView, Kind, MemberView, SelfRecord, Verified,
@@ -160,6 +160,23 @@ fn bundle_removed_host_catches_removed_ca_and_ssh_host_keys() {
     );
     assert_eq!(
         bundle_removed_host(Some(&bundle), std::slice::from_ref(&key_id)),
+        Some(key_id)
+    );
+}
+
+#[test]
+fn bulk_share_removed_blocks_previously_removed_plain_hosts() {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestBulkShareRemovedHostKey";
+    let key_id = HostId::plain(key).to_string();
+    let known = vec![key.to_owned()];
+
+    assert_eq!(bulk_share_removed(None, &known, &[]), None);
+    assert_eq!(
+        bulk_share_removed(Some("removed-host"), &known, &["removed-host".into()]),
+        Some("removed-host".into())
+    );
+    assert_eq!(
+        bulk_share_removed(None, &known, std::slice::from_ref(&key_id)),
         Some(key_id)
     );
 }

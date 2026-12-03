@@ -158,10 +158,47 @@ pub(crate) fn share(
     .detach();
 }
 
+/// Returns the removed host id if any SSH host key in `keys` hashes to an entry
+/// in `removed`.
+pub(crate) fn removed_host_key(keys: &[String], removed: &[String]) -> Option<String> {
+    keys.iter().find_map(|key| {
+        let id = HostId::plain(key).to_string();
+        removed.iter().any(|gone| gone == &id).then_some(id)
+    })
+}
+
+/// Checks whether a machine selected by Settings > Fleet's one-click bulk-share
+/// card matches a host or member already removed from the fleet, by either its
+/// last proven host id (`was`) or its known SSH host keys (`known`).
+pub(crate) fn bulk_share_removed(
+    was: Option<&str>,
+    known: &[String],
+    removed: &[String],
+) -> Option<String> {
+    if let Some(host) = was.filter(|host| removed.iter().any(|gone| gone == host)) {
+        return Some(host.to_owned());
+    }
+    removed_host_key(known, removed)
+}
+
+async fn removed_lists(client: &Client) -> Result<Vec<String>, Error> {
+    let Answer::Hosts { mut hosts } = daemon(client, Ask::RemovedHosts).await? else {
+        return Err(Error::Daemon(String::new()));
+    };
+    let Answer::Hosts { hosts: members } = daemon(client, Ask::RemovedMemberHosts).await? else {
+        return Err(Error::Daemon(String::new()));
+    };
+    hosts.extend(members);
+    Ok(hosts)
+}
+
 /// Shares each plain SSH machine in `machines` in turn, as [`share`] does one
 /// (with no member denied), which a person here approved as one change. A
 /// failure does not stop the others; `done` gets the first, naming its machine
-/// when there were several.
+/// when there were several. Machines matching the fleet's removed hosts or
+/// removed members are skipped and settled to [`Standing::Removed`] so one-click
+/// bulk sharing never re-admits a removed host; fails closed if the removed
+/// lists cannot be read.
 pub(crate) fn share_all(
     cx: &mut App,
     machines: Vec<(String, Machine)>,
@@ -178,25 +215,89 @@ pub(crate) fn share_all(
         done(Some(Error::Busy.to_string()), cx);
         return;
     }
-    for (id, _) in &machines {
+    let work: Vec<(String, Option<String>, Machine)> = machines
+        .into_iter()
+        .map(|(id, machine)| {
+            let was = Fleet::link_host(cx, &id);
+            (id, was, machine)
+        })
+        .collect();
+    for (id, _, _) in &work {
         Fleet::set_acting(cx, id, true);
     }
     let executor = cx.background_executor().clone();
-    let several = machines.len() > 1;
+    let several = work.len() > 1;
     cx.spawn(async move |cx| {
+        let removed_all = match removed_lists(&client).await {
+            Ok(removed) => removed,
+            Err(error) => {
+                let message = shown(&error);
+                cx.update(|cx| {
+                    for (id, _, _) in &work {
+                        Fleet::set_acting(cx, id, false);
+                    }
+                    Fleet::refresh(cx);
+                    done(Some(message), cx);
+                });
+                return;
+            }
+        };
         let mut failure = None;
-        for (id, machine) in machines {
+        let record_failure = |failure: &mut Option<String>, label: &str, error: &Error| {
+            tracing::debug!(%error, "Could not share a plain host with the fleet");
+            let message = shown(error);
+            failure.get_or_insert_with(|| {
+                if several {
+                    format!("{label}: {message}")
+                } else {
+                    message
+                }
+            });
+        };
+        for (id, was, machine) in work {
+            let target = match strict_target(&machine.target) {
+                Ok(target) => target,
+                Err(error) => {
+                    record_failure(&mut failure, &machine.label, &error);
+                    cx.update(|cx| Fleet::set_acting(cx, &id, false));
+                    continue;
+                }
+            };
+            if let Some(removed_host) = bulk_share_removed(was.as_deref(), &[], &removed_all) {
+                cx.update(|cx| {
+                    Fleet::set_acting(cx, &id, false);
+                    Fleet::set_link(cx, &id, |link| {
+                        link.standing = Standing::Removed;
+                        link.host = Some(removed_host);
+                    });
+                });
+                continue;
+            }
+            let target_check = target.clone();
+            let known = match executor
+                .spawn(async move { known_keys(&target_check) })
+                .await
+            {
+                Ok(known) => known,
+                Err(error) => {
+                    record_failure(&mut failure, &machine.label, &error);
+                    cx.update(|cx| Fleet::set_acting(cx, &id, false));
+                    continue;
+                }
+            };
+            if let Some(removed_host) = bulk_share_removed(was.as_deref(), &known, &removed_all) {
+                cx.update(|cx| {
+                    Fleet::set_acting(cx, &id, false);
+                    Fleet::set_link(cx, &id, |link| {
+                        link.standing = Standing::Removed;
+                        link.host = Some(removed_host);
+                    });
+                });
+                continue;
+            }
             let outcome = share_one(&client, &executor, &machine, &view, Vec::new()).await;
             if let Err(error) = &outcome {
-                tracing::debug!(%error, "Could not share a plain host with the fleet");
-                let message = shown(error);
-                failure.get_or_insert_with(|| {
-                    if several {
-                        format!("{}: {message}", machine.label)
-                    } else {
-                        message
-                    }
-                });
+                record_failure(&mut failure, &machine.label, error);
             }
             cx.update(|cx| {
                 Fleet::set_acting(cx, &id, false);
@@ -311,6 +412,16 @@ pub(super) async fn sync(
         .await?;
     let Some(report) = report else {
         if !auto_share {
+            if !removed.is_empty() {
+                let target_check = target.clone();
+                if let Ok(known) = executor
+                    .spawn(async move { known_keys(&target_check) })
+                    .await
+                    && let Some(host) = removed_host_key(&known, removed)
+                {
+                    return Ok((SyncOutcome::Settled(Standing::Removed), Some(host)));
+                }
+            }
             return Ok((SyncOutcome::Settled(Standing::NoDaemon), None));
         }
         let target_check = target.clone();
@@ -324,6 +435,18 @@ pub(super) async fn sync(
         });
     };
     if let Some(standing) = not_ours(report.fleet.as_ref(), &view.fleet) {
+        if standing == Standing::NoDaemon && !removed.is_empty() {
+            let target_check = target.clone();
+            let known = executor
+                .spawn(async move { known_keys(&target_check) })
+                .await
+                .unwrap_or_default();
+            if let Some(host) = removed_host_key(&known, removed)
+                .or_else(|| removed_host_key(&report.ssh_host_keys, removed))
+            {
+                return Ok((SyncOutcome::Settled(Standing::Removed), Some(host)));
+            }
+        }
         return Ok((SyncOutcome::Settled(standing), None));
     }
     let reported = report.ssh_host_keys.clone();
