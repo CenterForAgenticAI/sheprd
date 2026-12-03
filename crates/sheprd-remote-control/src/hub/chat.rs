@@ -256,6 +256,12 @@ impl Chat {
         self.closed.load(Ordering::SeqCst)
     }
 
+    #[cfg(test)]
+    pub(crate) fn dummy_for_test(pane: &str) -> Arc<Self> {
+        let (all, _) = broadcast::channel(1);
+        Self::new(pane.to_owned(), all)
+    }
+
     /// Whether the first transcript arrives within `within`: false when
     /// the connection ends first, as an observer that cannot read the
     /// conversation does, or nothing comes in time.

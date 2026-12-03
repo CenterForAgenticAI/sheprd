@@ -5,7 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use sheprd_remote_control::{
-    app::{enroll, favorites, presence, push_status, read, relay_enroll, shortcuts, tags},
+    app::{enroll, favorites, presence, push_status, read, relay_enroll, share, shortcuts, tags},
     control::{self, DeviceId},
     desktop, fleet,
     server::{self, FleetAction, Invocation},
@@ -35,6 +35,17 @@ fn main() -> ExitCode {
             return host(state_dir, |state_dir| match push_status::read(state_dir) {
                 Some(status) => print_json(&status),
                 None => Ok(()),
+            });
+        }
+        Ok(Invocation::Share { state_dir }) => {
+            return host(state_dir, |state_dir| {
+                let mut text = String::new();
+                std::io::stdin().take(MAX_INPUT).read_to_string(&mut text)?;
+                let request = serde_json::from_str(&text).map_err(std::io::Error::from)?;
+                match share::run(state_dir, request) {
+                    Some(response) => print_json(&response),
+                    None => Ok(()),
+                }
             });
         }
         Ok(Invocation::Presence {

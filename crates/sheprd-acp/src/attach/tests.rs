@@ -8,6 +8,7 @@ use super::*;
 
 mod endpoint_id;
 mod revisions;
+mod steer_pop;
 
 const WAIT: Duration = Duration::from_secs(10);
 
