@@ -81,3 +81,7 @@ add-device-terminal-key = Setting up { $target } needs a terminal: it accepted n
 add-device-skip-host-key = Skip host key verification (dangerous)
 # Shown while the opt-in is on. Coder is a product name; keep it as it is.
 add-device-skip-host-key-warning = Herdr will accept any key this host offers, now and on every connection. Anyone who can intercept the connection can impersonate the host and read your terminals. Use it only for hosts that keep no key, such as Coder workspaces.
+# The SSH host form's choice to merge the newly added host into this computer's fleet.
+add-device-add-to-fleet = Add to your fleet
+add-device-add-to-fleet-description = Invites a computer running Sheprd as a member, or installs sheprd-relay-agent on a plain SSH host so your fleet can reach it.
+add-device-add-to-fleet-unchecked = Unchecked SSH hosts cannot be added to your fleet.

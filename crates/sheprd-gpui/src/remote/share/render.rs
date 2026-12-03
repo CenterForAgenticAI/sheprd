@@ -1,7 +1,7 @@
 //! Rendering for the "Share this session" modal dialog.
 // i18n: migrated
 
-use super::{BusyState, LIFETIMES, PreviewState, ShareDialog};
+use super::{BusyState, LIFETIMES, PreviewState, ShareBackend, ShareDialog};
 use crate::{
     SheprdWindow,
     config::{Theme, corners},
@@ -55,7 +55,7 @@ impl SheprdWindow {
                         div()
                             .text_size(px((self.config.ui.size - 1.).max(10.)))
                             .text_color(rgb(theme.subtext()))
-                            .child(fl!("remote-share-subtitle")),
+                            .child(share_subtitle(&dialog.backend)),
                     ),
             )
             .child(
@@ -80,6 +80,52 @@ impl SheprdWindow {
                         this.dismiss_menu(window, cx);
                     })),
             );
+
+        let status_message = match &dialog.backend {
+            ShareBackend::Probing { host_name } => Some(fl!(
+                "remote-share-probing",
+                host = crate::notifications::safe_text(host_name, 48)
+            )),
+            ShareBackend::Unsupported { host_name } => Some(fl!(
+                "remote-share-host-unsupported",
+                host = crate::notifications::safe_text(host_name, 48)
+            )),
+            _ => None,
+        };
+        if let Some(message) = status_message {
+            return div()
+                .debug_selector(|| "remote-share-dialog".into())
+                .flex()
+                .flex_col()
+                .p(px(12.))
+                .gap(px(12.))
+                .child(header)
+                .child(
+                    div()
+                        .p(px(10.))
+                        .rounded(px(corners::CONTROL))
+                        .bg(rgb(theme.background))
+                        .border_1()
+                        .border_color(rgb(theme.active))
+                        .text_color(rgb(theme.subtext()))
+                        .child(message),
+                )
+                .child(
+                    div().flex().justify_end().child(
+                        button(
+                            theme,
+                            "remote-share-close",
+                            fl!("remote-share-close"),
+                            Tone::Plain,
+                            true,
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.dismiss_menu(window, cx);
+                        })),
+                    ),
+                );
+        }
 
         if !dialog.enabled {
             return div()
@@ -154,7 +200,12 @@ impl SheprdWindow {
 
         let small = px((self.config.ui.size - 1.).max(10.));
         let busy = dialog.busy != BusyState::Idle;
-        let can_create = !busy && !dialog.relays.is_empty();
+        let can_create = !busy
+            && !dialog.relays.is_empty()
+            && !matches!(
+                dialog.backend,
+                ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. }
+            );
 
         div()
             .debug_selector(|| "remote-share-dialog".into())
@@ -838,4 +889,22 @@ fn segment(theme: &Theme, id: &'static str, label: String, selected: bool) -> St
         .cursor_pointer()
         .hover(|el| el.bg(rgb(theme.active)))
         .child(label)
+}
+
+fn share_subtitle(backend: &ShareBackend) -> String {
+    match backend {
+        ShareBackend::Local => fl!("remote-share-subtitle"),
+        ShareBackend::Probing { host_name } => fl!(
+            "remote-share-subtitle-probing",
+            host = crate::notifications::safe_text(host_name, 48)
+        ),
+        ShareBackend::Delegated { host_name, .. } => fl!(
+            "remote-share-subtitle-host",
+            host = crate::notifications::safe_text(host_name, 48)
+        ),
+        ShareBackend::Relayed { host_name, .. } | ShareBackend::Unsupported { host_name } => fl!(
+            "remote-share-subtitle-relayed",
+            host = crate::notifications::safe_text(host_name, 48)
+        ),
+    }
 }

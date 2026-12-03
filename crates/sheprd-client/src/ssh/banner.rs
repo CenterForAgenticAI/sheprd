@@ -18,6 +18,7 @@ use crate::Result;
 use std::{
     io::Read,
     process::{Command, Stdio},
+    sync::{Arc, Condvar, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -64,15 +65,23 @@ pub(super) fn run(
             Some(failure::drain_live(stderr)?),
         )
     };
-    // The pipe reaches EOF once the child exits or the guard kills it.
+    // The pipe reaches EOF once the child exits or the guard kills it;
+    // notifying the condvar wakes the wait loop immediately instead of
+    // sleeping through the full poll interval on every short command.
+    let done = Arc::new((Mutex::new(false), Condvar::new()));
+    let reader_done = Arc::clone(&done);
     let reader = std::thread::Builder::new()
         .name("herdr-ssh-command".into())
         .spawn(move || {
             let mut output = Vec::new();
-            stdout
+            let result = stdout
                 .take(PROBE_OUTPUT_LIMIT + 1)
                 .read_to_end(&mut output)
-                .map(|_| output)
+                .map(|_| output);
+            let (lock, cvar) = &*reader_done;
+            *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+            cvar.notify_all();
+            result
         })?;
     // Borrowed for the scan; the run hands over its tail once the child ends.
     let tail = stderr.as_ref();
@@ -81,6 +90,7 @@ pub(super) fn run(
     // over the child's whole life: the retained tail stops growing once it is
     // full, and a chatty host fills it long before it asks for a check.
     let mut scanned = 0;
+    let mut stdout_done = false;
     let status = loop {
         if let Some(status) = child.0.try_wait()? {
             break status;
@@ -95,7 +105,7 @@ pub(super) fn run(
                 return Err(Error::Refused(SshFailure::Tailscale(found)).into());
             }
         }
-        if Instant::now() >= deadline {
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
             // A check that went unfinished says so, with whatever address the
             // output managed to carry: the address belongs to this connection,
             // which the guard closes as this returns.
@@ -103,8 +113,21 @@ pub(super) fn run(
                 Some(check) => Error::Refused(SshFailure::Tailscale(check)).into(),
                 None => Error::Timeout.into(),
             });
+        };
+        if stdout_done {
+            std::thread::sleep(left.min(Duration::from_millis(2)));
+        } else {
+            let (lock, cvar) = &*done;
+            let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            if *guard {
+                stdout_done = true;
+            } else {
+                let (guard, _) = cvar
+                    .wait_timeout(guard, left.min(Duration::from_millis(25)))
+                    .unwrap_or_else(PoisonError::into_inner);
+                stdout_done = *guard;
+            }
         }
-        std::thread::sleep(Duration::from_millis(25));
     };
     let output = reader.join().map_err(|_| Error::Closed)??;
     if output.len() as u64 > PROBE_OUTPUT_LIMIT {

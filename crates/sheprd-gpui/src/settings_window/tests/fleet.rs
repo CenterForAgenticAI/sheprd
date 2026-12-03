@@ -27,6 +27,8 @@ static REMOVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 static HOSTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The joins the daemon lists.
 static JOINS: Mutex<Vec<control::fleet::sync::Join>> = Mutex::new(Vec::new());
+/// Hosts the daemon reports as removed (`Ask::RemovedHosts`).
+pub(super) static REMOVED_HOSTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 mod joins;
 
@@ -94,6 +96,10 @@ fn daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
         Ask::Joins => Answer::Joins {
             joins: JOINS.lock().unwrap().clone(),
         },
+        Ask::RemovedHosts => Answer::Hosts {
+            hosts: REMOVED_HOSTS.lock().unwrap().clone(),
+        },
+        Ask::RemovedMemberHosts => Answer::Hosts { hosts: Vec::new() },
         ask => {
             // The daemon drops a join once it is admitted.
             if let Ask::Admit { bundle, .. } = ask {
@@ -118,6 +124,7 @@ pub(super) fn page(cx: &mut TestAppContext, in_fleet: bool) -> &mut VisualTestCo
     HOSTED.store(false, Ordering::SeqCst);
     ASKED.lock().unwrap().clear();
     JOINS.lock().unwrap().clear();
+    REMOVED_HOSTS.lock().unwrap().clear();
     let (view, cx) = cx.add_window_view(skill_fixture);
     let config = RemoteConfig {
         enabled: true,

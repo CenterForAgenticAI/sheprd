@@ -1,6 +1,6 @@
 //! One ephemeral coordinator per opted-in phone generation. Serialize APNs
 //! delivery per card, including start acknowledgement and late token binding.
-use crate::relay::Reply;
+use crate::{apps::AppId, relay::Reply};
 use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use serde_json::json;
@@ -13,18 +13,32 @@ use std::{
 use tokio::sync::Mutex as AsyncMutex;
 
 const LIFETIME: u64 = 8 * 3600;
+/// The most cards one app keeps at once. Each app (and FCM) has its own
+/// budget, so one app's users cannot fill another's: with at most
+/// `MAX_APPS` apps, the relay keeps at most that many budgets.
+pub(crate) const MAX_CARDS: usize = 1024;
 type Entry = Arc<AsyncMutex<Card>>;
+/// Whose cards: an APNs app, or `None` for FCM.
+type Scope = Option<AppId>;
+/// One scope's cards by group, each with when it was last used.
+type Cards = HashMap<String, (u64, Entry)>;
 
 #[derive(Default)]
-pub(crate) struct Groups(Mutex<HashMap<String, (u64, Entry)>>);
+pub(crate) struct Groups(Mutex<HashMap<Scope, Cards>>);
 
 impl Groups {
-    pub(crate) fn entry(&self, group: &str, now: u64) -> Option<Entry> {
-        let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.retain(|_, (last, card)| {
-            now.saturating_sub(*last) < LIFETIME || Arc::strong_count(card) > 1
+    /// The card for `group` among `scope`'s, or `None` when that scope
+    /// holds its most cards already.
+    pub(crate) fn entry(&self, scope: Scope, group: &str, now: u64) -> Option<Entry> {
+        let mut scopes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        scopes.retain(|_, entries| {
+            entries.retain(|_, (last, card)| {
+                now.saturating_sub(*last) < LIFETIME || Arc::strong_count(card) > 1
+            });
+            !entries.is_empty()
         });
-        if entries.len() >= 1024 && !entries.contains_key(group) {
+        let entries = scopes.entry(scope).or_default();
+        if entries.len() >= MAX_CARDS && !entries.contains_key(group) {
             return None;
         }
         let (last, entry) = entries.entry(group.to_owned()).or_default();

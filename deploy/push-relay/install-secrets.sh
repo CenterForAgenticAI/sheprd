@@ -12,10 +12,19 @@ set -euo pipefail
 
 [ "$#" -eq 2 ] || { echo "usage: $0 DIR USER@HOST" >&2; exit 2; }
 dir=$1 host=$2
-files=(apns/config.json apns/AuthKey.p8 relay-key.pem credential-secret)
+files=(apns/config.json relay-key.pem credential-secret)
 for file in "${files[@]}"; do
   [ -f "$dir/$file" ] || { echo "no $dir/$file; make them with make-secrets.sh" >&2; exit 2; }
 done
+# The APNs keys: apns/AuthKey.p8 for one app, or each key file a list of
+# apps names. The relay's --check on the droplet refuses one that is missing.
+keys=0
+for key in "$dir"/apns/*.p8; do
+  [ -f "$key" ] || continue
+  files+=("apns/${key##*/}")
+  keys=$((keys + 1))
+done
+[ "$keys" -gt 0 ] || { echo "no APNs key in $dir/apns; make them with make-secrets.sh" >&2; exit 2; }
 # The key before a rotation, so handles sealed to it still open, and the
 # token that turns on /dashboard and /metrics. Both are optional.
 for optional in relay-key-previous.pem dashboard-token; do
