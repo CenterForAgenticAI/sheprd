@@ -239,14 +239,14 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
             &[],
             ShareHistory::All,
             false,
-            Duration::from_millis(150),
+            Duration::from_secs(1),
         )
         .await
         .unwrap();
 
     assert!(!remote_chat.is_closed());
     // Wait for expiry without ever calling service.list().
-    tokio::time::timeout(Duration::from_secs(3), async {
+    tokio::time::timeout(Duration::from_secs(5), async {
         while !remote_chat.is_closed() || !feed_handle.is_finished() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

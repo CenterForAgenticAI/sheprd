@@ -8,6 +8,7 @@ use crate::{
     chat::{self, Route, Surface},
     teleport::Host,
 };
+use sheprd_chat_protocol::EndpointId;
 use sheprd_client::{ConnectTarget, ScriptLimits};
 use sheprd_remote_control::control::{
     ErrorCode,
@@ -86,8 +87,17 @@ pub(crate) fn pane_key(target: &chat::Target) -> String {
     match &target.route {
         Route::Local => target.pane_id.clone(),
         Route::Ssh(host) => format!("ssh:{host}/{}", target.pane_id),
+        Route::Remote(ConnectTarget::Ssh {
+            target: host,
+            session,
+        }) if !session.is_empty() => {
+            format!("ssh:{host}:{session}/{}", target.pane_id)
+        }
         Route::Remote(ConnectTarget::Ssh { target: host, .. }) => {
             format!("ssh:{host}/{}", target.pane_id)
+        }
+        Route::Remote(ConnectTarget::Wsl { distro, session }) if !session.is_empty() => {
+            format!("wsl:{distro}:{session}/{}", target.pane_id)
         }
         Route::Remote(ConnectTarget::Wsl { distro, .. }) => {
             format!("wsl:{distro}/{}", target.pane_id)
@@ -148,6 +158,7 @@ pub(crate) struct RemoteTarget {
     pub(crate) host_name: String,
     pub(crate) connect: ConnectTarget,
     pub(crate) remote_pane: String,
+    pub(crate) endpoint: EndpointId,
     pub(crate) share_key: String,
     pub(crate) fallback: Option<ShareSource>,
 }
@@ -162,6 +173,7 @@ impl RemoteTarget {
             host_name,
             connect,
             remote_pane: remote_pane_id(target),
+            endpoint: target.endpoint.clone(),
             share_key: pane_key(target),
             fallback: fallback_source(target),
         }
@@ -215,7 +227,6 @@ pub(crate) fn decide(answer: Result<Option<HostResponse>, Error>) -> Delegation 
 mod tests {
     use super::*;
     use sheprd_backend::TerminalId;
-    use sheprd_chat_protocol::EndpointId;
     use sheprd_remote_control::control::sharing::{HostError, SharePreview};
 
     #[test]
@@ -235,6 +246,15 @@ mod tests {
         };
         assert_eq!(pane_key(&ssh), "ssh:m4max/w1:p1");
         assert_eq!(remote_pane_id(&ssh), "w1:p1");
+
+        let named_session = chat::Target {
+            route: Route::Remote(ConnectTarget::Ssh {
+                target: "m4max".into(),
+                session: "work".into(),
+            }),
+            ..local.clone()
+        };
+        assert_eq!(pane_key(&named_session), "ssh:m4max:work/w1:p1");
 
         let remote_core = chat::Target {
             pane_id: "core@9:ssh:m4max:t1".into(),

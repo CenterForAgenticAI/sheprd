@@ -23,6 +23,7 @@ use crate::{
 };
 use gpui::{ClipboardItem, Context, KeyDownEvent, Modifiers, ScrollHandle, Task, Window};
 use host::{Delegation, RemoteTarget};
+use sheprd_chat_protocol::EndpointId;
 use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::{
     Request, Response,
@@ -79,6 +80,7 @@ pub(super) enum ShareBackend {
         host_name: String,
         connect: ConnectTarget,
         remote_pane: String,
+        endpoint: EndpointId,
     },
     /// Fallback: hosted by this machine's daemon attached read-only to the
     /// remote chat.
@@ -312,6 +314,7 @@ impl SheprdWindow {
         let connect = remote.connect.clone();
         let request = HostRequest::Probe {
             pane: remote.remote_pane.clone(),
+            endpoint: Some(remote.endpoint.clone()),
             history,
             include_tools,
         };
@@ -350,6 +353,7 @@ impl SheprdWindow {
                             host_name: remote.host_name,
                             connect: remote.connect,
                             remote_pane: remote.remote_pane,
+                            endpoint: remote.endpoint,
                         };
                         dialog.enabled = true;
                         dialog.relays = relays;
@@ -522,6 +526,7 @@ impl SheprdWindow {
             ShareBackend::Delegated {
                 connect,
                 remote_pane,
+                endpoint,
                 ..
             } => {
                 let connect = connect.clone();
@@ -529,6 +534,7 @@ impl SheprdWindow {
                 let cancelled = Arc::clone(&dialog.cancelled);
                 let request = HostRequest::Preview {
                     pane: remote_pane.clone(),
+                    endpoint: Some(endpoint.clone()),
                     history,
                     include_tools,
                 };
@@ -585,6 +591,7 @@ impl SheprdWindow {
                     pane: share_key.clone(),
                     history,
                     include_tools,
+                    endpoint: None,
                     source,
                 })
                 .await;
@@ -625,6 +632,7 @@ impl SheprdWindow {
             ShareBackend::Delegated {
                 connect,
                 remote_pane,
+                endpoint,
                 ..
             } => {
                 let connect = connect.clone();
@@ -632,6 +640,7 @@ impl SheprdWindow {
                 let cancelled = Arc::clone(&dialog.cancelled);
                 let request = HostRequest::Create {
                     pane: remote_pane.clone(),
+                    endpoint: Some(endpoint.clone()),
                     history,
                     include_tools,
                     lifetime_secs,
@@ -703,6 +712,7 @@ impl SheprdWindow {
                     include_tools,
                     lifetime_secs,
                     relay,
+                    endpoint: None,
                     source,
                 })
                 .await;

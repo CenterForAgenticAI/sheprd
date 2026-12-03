@@ -110,6 +110,7 @@ impl LiveShare {
 
 pub(crate) struct CreateRequest<'a> {
     pub(crate) pane: &'a str,
+    pub(crate) endpoint: Option<&'a EndpointId>,
     pub(crate) history: ShareHistory,
     pub(crate) include_tools: bool,
     pub(crate) lifetime: Duration,
@@ -155,12 +156,17 @@ impl Service {
         &self,
         hub: &Hub,
         pane: &str,
+        expected_endpoint: Option<&EndpointId>,
         history: ShareHistory,
         include_tools: bool,
     ) -> std::result::Result<SharePreview, ServiceError> {
-        let (_, chat) = hub
+        let (endpoint_id, chat) = hub
             .chat_with_endpoint(pane)
+            .filter(|(endpoint_id, _)| {
+                expected_endpoint.is_none_or(|expected| expected == endpoint_id)
+            })
             .ok_or_else(|| ServiceError::UnknownChat(pane.to_owned()))?;
+        let _ = endpoint_id;
         let (transcript, cursor) = chat.base();
         if cursor.is_none() {
             return Err(ServiceError::NotReady);
@@ -206,6 +212,11 @@ impl Service {
             None => {
                 let (endpoint_id, chat) = hub
                     .chat_with_endpoint(request.pane)
+                    .filter(|(endpoint_id, _)| {
+                        request
+                            .endpoint
+                            .is_none_or(|expected| expected == endpoint_id)
+                    })
                     .ok_or_else(|| ServiceError::UnknownChat(request.pane.to_owned()))?;
                 (endpoint_id, chat, None)
             }

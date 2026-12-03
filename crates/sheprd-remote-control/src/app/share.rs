@@ -23,6 +23,7 @@ fn run_with(
     match request {
         HostRequest::Probe {
             pane,
+            endpoint,
             history,
             include_tools,
         } => {
@@ -33,33 +34,43 @@ fn run_with(
                 Err(error) => return Some(HostResponse::Error(host_error(error))),
             };
             let relays = listening_relays(&status);
-            let active = match send(&Request::ShareList) {
-                Ok(Response::Shares { shares }) => shares
-                    .into_iter()
-                    .filter(|share| share.pane == pane)
-                    .collect(),
-                Err(control::Error::Connect(_)) => return None,
-                Err(control::Error::Daemon {
-                    code: ErrorCode::Unsupported,
-                    message,
-                }) => {
-                    return Some(HostResponse::Error(HostError {
-                        code: ErrorCode::Unsupported,
-                        message,
-                    }));
-                }
-                _ => Vec::new(),
-            };
             let (preview, preview_error) = match send(&Request::SharePreview {
-                pane,
+                pane: pane.clone(),
                 history,
                 include_tools,
+                endpoint,
                 source: None,
             }) {
                 Ok(Response::SharePreview(preview)) => (Some(preview), None),
                 Ok(_) => (None, Some(unexpected())),
                 Err(control::Error::Connect(_)) => return None,
                 Err(error) => (None, Some(host_error(error))),
+            };
+            // Do not attach shares from another session's same-named pane when
+            // this daemon does not own the requested chat endpoint.
+            let unresolvable = preview_error.as_ref().is_some_and(|error| {
+                matches!(error.code, ErrorCode::UnknownChat | ErrorCode::Unsupported)
+            });
+            let active = if unresolvable {
+                Vec::new()
+            } else {
+                match send(&Request::ShareList) {
+                    Ok(Response::Shares { shares }) => shares
+                        .into_iter()
+                        .filter(|share| share.pane == pane)
+                        .collect(),
+                    Err(control::Error::Connect(_)) => return None,
+                    Err(control::Error::Daemon {
+                        code: ErrorCode::Unsupported,
+                        message,
+                    }) => {
+                        return Some(HostResponse::Error(HostError {
+                            code: ErrorCode::Unsupported,
+                            message,
+                        }));
+                    }
+                    _ => Vec::new(),
+                }
             };
             Some(HostResponse::Probe {
                 relays,
@@ -76,12 +87,14 @@ fn run_with(
         },
         HostRequest::Preview {
             pane,
+            endpoint,
             history,
             include_tools,
         } => match send(&Request::SharePreview {
             pane,
             history,
             include_tools,
+            endpoint,
             source: None,
         }) {
             Ok(Response::SharePreview(preview)) => Some(HostResponse::Preview(preview)),
@@ -91,6 +104,7 @@ fn run_with(
         },
         HostRequest::Create {
             pane,
+            endpoint,
             history,
             include_tools,
             lifetime_secs,
@@ -101,6 +115,7 @@ fn run_with(
             include_tools,
             lifetime_secs,
             relay,
+            endpoint,
             source: None,
         }) {
             Ok(Response::ShareCreated(created)) => Some(HostResponse::Created(created)),
@@ -195,9 +210,11 @@ mod tests {
             pane: "w1:p2".into(),
             ..matching.clone()
         };
+        let expected_endpoint = sheprd_chat_protocol::EndpointId::random();
         let answer = run_with(
             HostRequest::Probe {
                 pane: "w1:p1".into(),
+                endpoint: Some(expected_endpoint.clone()),
                 history: ShareHistory::FromNow,
                 include_tools: false,
             },
@@ -206,8 +223,14 @@ mod tests {
                 Request::ShareList => Ok(Response::Shares {
                     shares: vec![matching.clone(), other.clone()],
                 }),
-                Request::SharePreview { pane, source, .. } => {
+                Request::SharePreview {
+                    pane,
+                    endpoint,
+                    source,
+                    ..
+                } => {
                     assert_eq!(pane, "w1:p1");
+                    assert_eq!(endpoint.as_ref(), Some(&expected_endpoint));
                     assert!(source.is_none());
                     Ok(Response::SharePreview(SharePreview {
                         entries: Vec::new(),
@@ -241,6 +264,7 @@ mod tests {
         let answer = run_with(
             HostRequest::Probe {
                 pane: "w1:p1".into(),
+                endpoint: None,
                 history: ShareHistory::FromNow,
                 include_tools: false,
             },
@@ -250,29 +274,36 @@ mod tests {
     }
 
     #[test]
-    fn probe_preserves_unknown_chat_code_for_fallback() {
+    fn probe_preserves_unknown_chat_code_and_omits_unrelated_active_shares() {
         let answer = run_with(
             HostRequest::Probe {
-                pane: "w1:missing".into(),
+                pane: "w1:p1".into(),
+                endpoint: Some(sheprd_chat_protocol::EndpointId::random()),
                 history: ShareHistory::FromNow,
                 include_tools: false,
             },
             |req| match req {
                 Request::Status => Ok(Response::Status(status_with_relays())),
-                Request::ShareList => Ok(Response::Shares { shares: Vec::new() }),
+                Request::ShareList => {
+                    panic!("ShareList must not run when SharePreview returned UnknownChat")
+                }
                 Request::SharePreview { .. } => Err(control::Error::Daemon {
                     code: ErrorCode::UnknownChat,
-                    message: "no connected chat in pane w1:missing".into(),
+                    message: "no connected chat in pane w1:p1".into(),
                 }),
                 _ => panic!("unexpected request"),
             },
         );
         match answer {
             Some(HostResponse::Probe {
+                active,
                 preview: None,
                 preview_error: Some(err),
                 ..
-            }) => assert_eq!(err.code, ErrorCode::UnknownChat),
+            }) => {
+                assert!(active.is_empty());
+                assert_eq!(err.code, ErrorCode::UnknownChat);
+            }
             other => panic!("unexpected answer: {other:?}"),
         }
     }

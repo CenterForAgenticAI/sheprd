@@ -134,6 +134,8 @@ pub enum HostRequest {
     /// HTTPS relays, active shares for `pane`, and an initial guest preview.
     Probe {
         pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<EndpointId>,
         #[serde(default)]
         history: ShareHistory,
         #[serde(default)]
@@ -144,6 +146,8 @@ pub enum HostRequest {
     /// Computes the guest preview for `pane` under the chosen policy.
     Preview {
         pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<EndpointId>,
         #[serde(default)]
         history: ShareHistory,
         #[serde(default)]
@@ -152,6 +156,8 @@ pub enum HostRequest {
     /// Creates an expiring share and invitation link on this host.
     Create {
         pane: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<EndpointId>,
         #[serde(default)]
         history: ShareHistory,
         #[serde(default)]

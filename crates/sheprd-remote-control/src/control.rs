@@ -392,6 +392,8 @@ pub enum Request {
         #[serde(default)]
         include_tools: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<sheprd_chat_protocol::EndpointId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<sharing::ShareSource>,
     },
     /// Owner-confirmed creation of a read-only share for `pane` and its first
@@ -405,6 +407,8 @@ pub enum Request {
         lifetime_secs: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<sheprd_chat_protocol::EndpointId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         source: Option<sharing::ShareSource>,
     },

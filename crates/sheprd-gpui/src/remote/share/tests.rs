@@ -228,7 +228,7 @@ fn remote_share_cli_parses_shares_and_share_pane() {
 
 fn remote_ssh_target() -> RemoteTarget {
     let target = chat::Target {
-        endpoint: sheprd_chat_protocol::EndpointId::random(),
+        endpoint: EndpointId::random(),
         existing: None,
         pane_id: "w1:p1".into(),
         route: Route::Ssh("m4max".into()),
@@ -250,8 +250,9 @@ fn mock_host_delegated(
     _: &AtomicBool,
 ) -> Result<Option<HostResponse>, host::Error> {
     match request {
-        HostRequest::Probe { pane, .. } => {
+        HostRequest::Probe { pane, endpoint, .. } => {
             assert_eq!(pane, "w1:p1");
+            assert!(endpoint.is_some());
             Ok(Some(HostResponse::Probe {
                 relays: vec!["https://m4max-relay.example.test".into()],
                 active: Vec::new(),
@@ -264,10 +265,12 @@ fn mock_host_delegated(
             }))
         }
         HostRequest::Preview {
+            endpoint,
             history,
             include_tools,
             ..
         } => {
+            assert!(endpoint.is_some());
             let mut entries = Vec::new();
             if *history == ShareHistory::All {
                 entries.push(PreviewEntry {
@@ -290,26 +293,30 @@ fn mock_host_delegated(
         }
         HostRequest::Create {
             pane,
+            endpoint,
             history,
             include_tools,
             lifetime_secs,
             relay,
-        } => Ok(Some(HostResponse::Created(ShareCreated {
-            share: ShareSummary {
-                share: Uuid::new_v4(),
-                pane: pane.clone(),
-                history: *history,
-                include_tools: *include_tools,
-                created_ms: 2_000,
-                expires_ms: 2_000 + lifetime_secs * 1_000,
-                grants: 1,
-                relay: relay
-                    .clone()
-                    .unwrap_or_else(|| "https://m4max-relay.example.test".into()),
-            },
-            grant: Uuid::new_v4(),
-            link: ShareLink::new("https://m4max-relay.example.test/share/#remote".into()),
-        }))),
+        } => {
+            assert!(endpoint.is_some());
+            Ok(Some(HostResponse::Created(ShareCreated {
+                share: ShareSummary {
+                    share: Uuid::new_v4(),
+                    pane: pane.clone(),
+                    history: *history,
+                    include_tools: *include_tools,
+                    created_ms: 2_000,
+                    expires_ms: 2_000 + lifetime_secs * 1_000,
+                    grants: 1,
+                    relay: relay
+                        .clone()
+                        .unwrap_or_else(|| "https://m4max-relay.example.test".into()),
+                },
+                grant: Uuid::new_v4(),
+                link: ShareLink::new("https://m4max-relay.example.test/share/#remote".into()),
+            })))
+        }
         HostRequest::Revoke { .. } => Ok(Some(HostResponse::Done)),
         HostRequest::List => Ok(Some(HostResponse::List { shares: Vec::new() })),
     }
