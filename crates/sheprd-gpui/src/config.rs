@@ -19,6 +19,7 @@ mod boxd;
 pub(crate) mod chat;
 mod cjk_fonts;
 mod cloud;
+mod code;
 mod coder;
 mod container;
 pub(crate) mod corners;
@@ -79,6 +80,8 @@ pub use agents_placement::AgentsPlacement;
 pub use backdrop::{Backdrop, Material};
 pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, HtmlRender};
 pub use cloud::CloudConfig;
+pub(crate) use code::CodeEdit;
+pub use code::{CodeConfig, CodeMode};
 #[cfg(test)]
 use daemon::MAX_DAEMON_CONFIG_BYTES;
 pub(crate) use daemon::daemon_config_path;
@@ -284,6 +287,8 @@ pub struct Config {
     /// The mark before a device's name in the sidebar, in the layouts that
     /// draw one: where the device runs and how it is reached.
     pub show_device_icons: bool,
+    /// The selected host's home disk space in the status bar. Off by default.
+    pub show_disk_space: bool,
     /// The selected host's GPU and video memory in the status bar. Off by
     /// default; see [`Self::gpu_sampled`].
     pub show_gpu_load: bool,
@@ -294,6 +299,9 @@ pub struct Config {
     pub show_network_quality: bool,
     /// The repository owner's avatar, or the GitHub mark, before a space's name.
     pub show_repository_icons: bool,
+    /// Each host's home disk space on a sidebar line under its load. Off by
+    /// default.
+    pub show_sidebar_disk_space: bool,
     /// Each host's GPU and video memory on a sidebar line under its CPU and
     /// memory. Off by default; see [`Self::gpu_sampled`].
     pub show_sidebar_gpu_load: bool,
@@ -360,47 +368,6 @@ pub enum LinkTarget {
     System,
     /// A browser tab in the workspace, where the build can show pages.
     BrowserTab,
-}
-
-/// VS Code as a tab of a space's editor groups, served by
-/// `code serve-web`. Each space that shows it gets
-/// its own page, which starts at the server's address and then goes
-/// wherever it navigates.
-#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
-pub struct CodeConfig {
-    /// Where the server comes from. Unset, it is `address` when `url` is
-    /// set, as before there was a choice, else `start` once VS Code is found.
-    pub(crate) mode: Option<CodeMode>,
-    /// The server to use in `address` mode. `None` leaves the panel empty,
-    /// with a hint to set it.
-    pub(crate) url: Option<crate::browser::WebUrl>,
-    /// The port of the server the app starts, picked once and kept: VS Code
-    /// keeps its settings in the storage of the page's origin.
-    pub(crate) port: Option<std::num::NonZeroU16>,
-    /// The user accepted VS Code's server license in the app. Until then
-    /// the app starts nothing, since it would accept it for them.
-    pub(crate) license_accepted: bool,
-}
-
-/// Where VS Code tabs' server comes from.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum CodeMode {
-    /// The app starts `code serve-web` itself.
-    Start,
-    /// A server the user runs, at `url`.
-    Address,
-}
-
-/// One change to the `[code]` table.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum CodeEdit {
-    /// Sets the address, or removes it with `None`.
-    Url(Option<crate::browser::WebUrl>),
-    Mode(CodeMode),
-    Port(std::num::NonZeroU16),
-    AcceptLicense,
 }
 
 /// Where a clicked file path opens. Alt-click (Option on macOS) opens it in
@@ -492,11 +459,13 @@ impl Default for Config {
             show_agents_header: true,
             show_changes_panel: false,
             show_device_icons: true,
+            show_disk_space: false,
             show_gpu_load: false,
             show_listening_ports: true,
             show_menu_bar: true,
             show_network_quality: false,
             show_repository_icons: true,
+            show_sidebar_disk_space: false,
             show_sidebar_gpu_load: false,
             show_sidebar_search: true,
             show_system_load: true,
@@ -590,11 +559,13 @@ struct Settings {
     show_agents_header: Option<bool>,
     show_changes_panel: Option<bool>,
     show_device_icons: Option<bool>,
+    show_disk_space: Option<bool>,
     show_gpu_load: Option<bool>,
     show_listening_ports: Option<bool>,
     show_menu_bar: Option<bool>,
     show_network_quality: Option<bool>,
     show_repository_icons: Option<bool>,
+    show_sidebar_disk_space: Option<bool>,
     show_sidebar_gpu_load: Option<bool>,
     show_sidebar_search: Option<bool>,
     show_system_load: Option<bool>,
@@ -645,6 +616,12 @@ impl Config {
     /// both off no GPU tool runs on any host.
     pub(crate) fn gpu_sampled(&self) -> bool {
         self.show_gpu_load || self.show_sidebar_gpu_load
+    }
+
+    /// Whether hosts' home disk space is shown in the status bar or sidebar,
+    /// so system load stays sampled even with CPU and memory hidden.
+    pub(crate) fn disk_shown(&self) -> bool {
+        self.show_disk_space || self.show_sidebar_disk_space
     }
 
     /// The provider tables `herdr-remote` reads, from a full load.
@@ -927,11 +904,13 @@ impl Config {
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);
         config.show_changes_panel = settings.show_changes_panel.unwrap_or(false);
         config.show_device_icons = settings.show_device_icons.unwrap_or(true);
+        config.show_disk_space = settings.show_disk_space.unwrap_or(false);
         config.show_gpu_load = settings.show_gpu_load.unwrap_or(false);
         config.show_listening_ports = settings.show_listening_ports.unwrap_or(true);
         config.show_menu_bar = settings.show_menu_bar.unwrap_or(true);
         config.show_network_quality = settings.show_network_quality.unwrap_or(false);
         config.show_repository_icons = settings.show_repository_icons.unwrap_or(true);
+        config.show_sidebar_disk_space = settings.show_sidebar_disk_space.unwrap_or(false);
         config.show_sidebar_gpu_load = settings.show_sidebar_gpu_load.unwrap_or(false);
         config.show_sidebar_search = settings.show_sidebar_search.unwrap_or(true);
         config.show_system_load = settings.show_system_load.unwrap_or(true);

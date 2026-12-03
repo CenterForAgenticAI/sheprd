@@ -54,6 +54,7 @@ impl SettingsWindow {
         let system_load = self.config.show_system_load;
         let network_quality = self.config.show_network_quality;
         let gpu = self.config.show_gpu_load;
+        let disk = self.config.show_disk_space;
         let keep_awake = items.keep_awake;
         let buttons = [
             ButtonRow {
@@ -135,6 +136,23 @@ impl SettingsWindow {
                         "status-gpu-toggle",
                         gpu,
                         Preference::ShowGpuLoad(!gpu),
+                        cx,
+                    )),
+            )
+            .child(
+                ui::row(theme, "status-disk", fl!("settings-status-disk"))
+                    .description(fl!("settings-status-bar-disk-hint"))
+                    .control(self.detail_control(
+                        "status-disk-detail",
+                        items.disk_detail,
+                        disk,
+                        Edit::DiskDetail,
+                        cx,
+                    ))
+                    .switch(self.preference_toggle(
+                        "status-disk-toggle",
+                        disk,
+                        Preference::ShowDiskSpace(!disk),
                         cx,
                     )),
             )

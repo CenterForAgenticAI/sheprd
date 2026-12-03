@@ -243,6 +243,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
+        "sidebar-disk-space",
+        "settings-sidebar-disk-space",
+        "settings-sidebar-disk-space-description",
+    ),
+    entry(
+        Section::Sidebar,
         "sidebar-load",
         "settings-sidebar-load",
         "settings-sidebar-load-description",
@@ -344,6 +350,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "status-gpu",
         "settings-status-gpu",
         "settings-status-gpu-description",
+    ),
+    entry(
+        Section::StatusBar,
+        "status-disk",
+        "settings-status-disk",
+        "settings-status-disk-description",
     ),
     entry(
         Section::StatusBar,

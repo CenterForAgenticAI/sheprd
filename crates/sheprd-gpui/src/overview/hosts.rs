@@ -6,13 +6,13 @@ use crate::{
     SheprdWindow,
     devices_overview::{Device, Link, Look, Tally},
     i18n::fl,
-    system_load::{self, CPU_WARN, GPU_WARN, MEMORY_WARN, VRAM_WARN},
+    system_load::{self, CPU_WARN, DISK_WARN, GPU_WARN, MEMORY_WARN, VRAM_WARN},
 };
 use gpui::{prelude::*, *};
 
 const WIDTH: f32 = 290.;
 const STRIP: f32 = 40.;
-const METER: f32 = 150.;
+const METER: f32 = 120.;
 /// Ports a host card lists; the count says the rest.
 const PORTS: usize = 6;
 
@@ -141,6 +141,7 @@ impl SheprdWindow {
             .and_then(system_load::Reading::latest);
         let cpu = sample.and_then(|sample| sample.cpu);
         let memory = sample.and_then(|sample| sample.memory.map(|memory| memory.percent()));
+        let disk = sample.and_then(|sample| sample.disk);
         // Only hosts with a GPU get its meters, while GPUs are read.
         let gpu = sample
             .and_then(|sample| sample.gpu)
@@ -224,10 +225,11 @@ impl SheprdWindow {
                                 .text_color(rgb(theme.muted))
                                 .child(agents),
                         )
-                        .child(meter(look, fl!("overview-meter-cpu"), cpu, CPU_WARN))
+                        .child(meter(look, fl!("overview-meter-cpu"), None, cpu, CPU_WARN))
                         .child(meter(
                             look,
                             fl!("overview-meter-memory"),
+                            None,
                             memory,
                             MEMORY_WARN,
                         ))
@@ -236,6 +238,7 @@ impl SheprdWindow {
                                 card.child(meter(
                                     look,
                                     fl!("overview-meter-gpu"),
+                                    None,
                                     gpu.busy,
                                     GPU_WARN,
                                 ))
@@ -244,10 +247,27 @@ impl SheprdWindow {
                                 card.child(meter(
                                     look,
                                     fl!("overview-meter-vram"),
+                                    None,
                                     Some(memory.percent()),
                                     VRAM_WARN,
                                 ))
                             })
+                        })
+                        .child({
+                            let selector = format!("overview-host-disk-{}", device.id);
+                            meter(
+                                look,
+                                fl!("overview-meter-disk"),
+                                disk.map(|disk| {
+                                    fl!(
+                                        "system-load-disk-free",
+                                        free = system_load::storage(disk.available)
+                                    )
+                                }),
+                                disk.map(|disk| disk.used_percent()),
+                                DISK_WARN,
+                            )
+                            .debug_selector(move || selector.clone())
                         })
                         .when(!ports.is_empty(), |card| {
                             let more = ports.len().saturating_sub(PORTS);
@@ -320,20 +340,35 @@ pub(super) fn agents_line(tally: Tally) -> String {
     }
 }
 
-fn meter(look: &Look, label: String, percent: Option<f32>, warn: f32) -> Div {
+fn meter(
+    look: &Look,
+    label: String,
+    value: Option<String>,
+    percent: Option<f32>,
+    warn: f32,
+) -> Div {
     let theme = look.theme;
     let fill = percent
         .map(|percent| system_load::severity(percent, warn, theme, theme.ink(theme.palette[2])));
+    let text_color = percent.map_or(theme.muted, |percent| {
+        system_load::severity(percent, warn, theme, theme.muted)
+    });
+    let text = match (value, percent) {
+        (Some(value), _) => value,
+        (None, Some(percent)) => format!("{percent:.0}%"),
+        (None, None) => "—".to_owned(),
+    };
     div()
         .flex()
         .items_center()
         .gap_2()
         // At least the width of the English abbreviations; longer ones push the bar.
-        .child(div().flex_none().min_w(px(30.)).child(look.mono(label)))
+        .child(div().flex_none().min_w(px(34.)).child(look.mono(label)))
         .child(
             div()
                 .w(px(METER))
                 .h(px(4.))
+                .flex_none()
                 .rounded_full()
                 .bg(rgb(theme.active))
                 .when_some(percent.zip(fill), |bar, (percent, fill)| {
@@ -346,7 +381,5 @@ fn meter(look: &Look, label: String, percent: Option<f32>, warn: f32) -> Div {
                     )
                 }),
         )
-        .child(
-            look.mono(percent.map_or_else(|| "—".to_owned(), |percent| format!("{percent:.0}%"))),
-        )
+        .child(look.mono(text).text_color(rgb(text_color)))
 }

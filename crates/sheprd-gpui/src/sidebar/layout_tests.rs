@@ -51,6 +51,8 @@ mod device_tag_pause;
 #[cfg(test)]
 mod devices_layout;
 #[cfg(test)]
+mod disk_line;
+#[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
 mod favorite_agents;

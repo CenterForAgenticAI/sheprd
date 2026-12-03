@@ -107,19 +107,23 @@ impl SheprdWindow {
                 let selected = index == self.selected_endpoint;
                 let live = if selected { &self.live } else { &endpoint.live };
                 let host = crate::usage::Host::load_of(&endpoint.connection.target);
-                // As the classic row: CPU and memory, and the GPU's line when
-                // the sidebar shows it. `sidebar_load` chooses shares beside
-                // the name, or lines under it with their graphs.
+                // As the classic row: CPU and memory, the GPU's line, and
+                // disk space when the sidebar shows them. `sidebar_load`
+                // chooses shares beside the name, or lines under it with
+                // their graphs and meters.
                 let detail = self.config.sidebar_load;
-                let (load, gpu) = (
+                let (load, gpu, disk) = (
                     self.config.show_system_load.then_some(detail),
                     self.config.show_sidebar_gpu_load.then_some(detail),
+                    self.config.show_sidebar_disk_space.then_some(detail),
                 );
                 let load = host
                     .as_ref()
-                    .filter(|_| load.is_some() || gpu.is_some())
+                    .filter(|_| load.is_some() || gpu.is_some() || disk.is_some())
                     .and_then(|host| self.system_load.get(host))
-                    .map(|reading| crate::system_load::host_load(reading, &self.theme, load, gpu));
+                    .map(|reading| {
+                        crate::system_load::host_load(reading, &self.theme, load, gpu, disk)
+                    });
                 let folded = multi && endpoint.collapsed;
                 let sessions = self.sidebar_sessions(index, cx);
                 let rows = if folded {

@@ -1356,6 +1356,16 @@ is shared; Intel GPUs report no usage without root and are left out. A remote
 host is probed in the same SSH step as its CPU and memory. While the settings
 are both off no GPU tool runs on any host.
 
+Home volume disk space (usage percentage and free space, turning yellow at 80%
+and red at 90% full) is always shown on the Overview host cards, in the Devices
+overview, and in each host's load tooltip. For the status bar and sidebar, it
+is off by default with a setting each: top-level `show_disk_space = true`, or
+**Disk space** in Settings > Status bar, shows the selected host's in the
+status bar (`[status_bar] disk_detail = "compact"` drops the meter);
+`show_sidebar_disk_space = true`, or **Show disk space** in Settings > Sidebar,
+shows each host's on a sidebar line under its load (layouts with detail lines;
+compact ones add a disk gauge after the host's name).
+
 The coffee cup in the status bar keeps this machine's display on and stops it
 from sleeping when idle, for as long as the cup is full; click it again to let
 go. It is app-wide, so every window shows the same cup. macOS holds power

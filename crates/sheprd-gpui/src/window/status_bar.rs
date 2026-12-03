@@ -133,6 +133,7 @@ impl SheprdWindow {
             .children(self.render_listening_ports(cx))
             .children(self.render_system_load())
             .children(self.render_gpu_load())
+            .children(self.render_disk_space())
             .children(self.render_network_quality(cx))
             .children(self.machines_status(cx))
             .children(self.caffeine_button(items.keep_awake, cx))

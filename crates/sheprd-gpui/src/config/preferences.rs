@@ -55,6 +55,8 @@ pub(crate) enum Preference {
     ShowNetworkQuality(bool),
     ShowGpuLoad(bool),
     ShowSidebarGpuLoad(bool),
+    ShowDiskSpace(bool),
+    ShowSidebarDiskSpace(bool),
     /// `sidebar_load`: each host's load in the Moonframe sidebar, compact or detailed.
     SidebarLoad(status_bar::Detail),
     AgentCheckpoints(bool),
@@ -256,6 +258,10 @@ impl Config {
                 Preference::ShowGpuLoad(value) => (None, "show_gpu_load", Some(value.into())),
                 Preference::ShowSidebarGpuLoad(value) => {
                     (None, "show_sidebar_gpu_load", Some(value.into()))
+                }
+                Preference::ShowDiskSpace(value) => (None, "show_disk_space", Some(value.into())),
+                Preference::ShowSidebarDiskSpace(value) => {
+                    (None, "show_sidebar_disk_space", Some(value.into()))
                 }
                 Preference::SidebarLoad(detail) => {
                     (None, "sidebar_load", Some(detail.name().into()))
