@@ -3,7 +3,7 @@
 use sheprd_client::protocol::{PaneSurfaceFrame, SurfaceRect};
 use std::cmp::Reverse;
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Neighbors {
     pub(super) left: Option<String>,
     pub(super) right: Option<String>,

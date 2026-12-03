@@ -703,6 +703,7 @@ impl SheprdWindow {
         };
         let old_tab = focused_tab(&self.live);
         self.poll_endpoints(cx);
+        self.refresh_pane_menu_neighbors(cx);
         let own = window.window_handle().window_id();
         self.follow_focus(own, std::time::Instant::now(), cx);
         if self

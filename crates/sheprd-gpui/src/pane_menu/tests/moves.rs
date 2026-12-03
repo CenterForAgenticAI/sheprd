@@ -52,7 +52,15 @@ fn pane_moves_offer_destinations_and_settle_once(cx: &mut TestAppContext) {
             // One tab in one workspace: only the new places.
             let actions = v.menu.pane.as_ref().unwrap().actions();
             assert_eq!(actions.iter().filter(|a| is_cli_move(a)).count(), 2);
-            assert_eq!(actions.iter().filter(|a| is_directional(a)).count(), 4);
+            assert_eq!(actions.iter().filter(|a| is_directional(a)).count(), 0);
+            let pane = v.menu.pane.as_mut().unwrap();
+            pane.target.neighbors.up = Some("up".into());
+            pane.target.neighbors.right = Some("right".into());
+            let actions = pane.actions();
+            assert!(actions.iter().any(|a| matches!(a, Action::MoveUp)));
+            assert!(actions.iter().any(|a| matches!(a, Action::MoveRight)));
+            assert!(!actions.iter().any(|a| matches!(a, Action::MoveDown)));
+            assert!(!actions.iter().any(|a| matches!(a, Action::MoveLeft)));
             v.dismiss_menu(window, cx);
 
             let mut snapshot = snapshot();

@@ -135,18 +135,27 @@ enum Action {
 
 impl Action {
     fn split_destination(self, target: &Target) -> Option<(String, Destination)> {
-        let other = target
-            .focused
-            .clone()
-            .or_else(|| target.neighbors.up.clone())
-            .or_else(|| target.neighbors.down.clone())
-            .or_else(|| target.neighbors.left.clone())
-            .or_else(|| target.neighbors.right.clone())?;
         let (source, target_pane_id, direction) = match self {
-            Self::MoveRight => (target.pane.clone(), other, SplitDirection::Right),
-            Self::MoveLeft => (other, target.pane.clone(), SplitDirection::Right),
-            Self::MoveDown => (target.pane.clone(), other, SplitDirection::Down),
-            Self::MoveUp => (other, target.pane.clone(), SplitDirection::Down),
+            Self::MoveRight => (
+                target.pane.clone(),
+                target.neighbors.right.clone()?,
+                SplitDirection::Right,
+            ),
+            Self::MoveLeft => (
+                target.neighbors.left.clone()?,
+                target.pane.clone(),
+                SplitDirection::Right,
+            ),
+            Self::MoveDown => (
+                target.pane.clone(),
+                target.neighbors.down.clone()?,
+                SplitDirection::Down,
+            ),
+            Self::MoveUp => (
+                target.neighbors.up.clone()?,
+                target.pane.clone(),
+                SplitDirection::Down,
+            ),
             _ => return None,
         };
         Some((
@@ -269,12 +278,7 @@ impl PaneMenu {
                         && !(self.target.choices.is_empty() && self.target.devices.is_empty())
                 }
                 Action::MoveRight | Action::MoveLeft | Action::MoveUp | Action::MoveDown => {
-                    self.movable
-                        && (self.target.focused.is_some()
-                            || self.target.neighbors.up.is_some()
-                            || self.target.neighbors.down.is_some()
-                            || self.target.neighbors.left.is_some()
-                            || self.target.neighbors.right.is_some())
+                    self.movable && action.split_destination(&self.target).is_some()
                 }
                 Action::Processes => self.daemon.is_some(),
                 _ => true,
@@ -303,6 +307,31 @@ pub(super) struct PaneMenu {
 }
 
 impl SheprdWindow {
+    /// A sidebar click navigates before the new surface arrives. Refresh an
+    /// open menu from the authoritative current surface, not the old frame.
+    pub(crate) fn refresh_pane_menu_neighbors(&mut self, cx: &mut Context<Self>) {
+        if self.menu.page != Some(Page::Pane) {
+            return;
+        }
+        let ready = self.input_ready() && self.menu_target_current();
+        let Some(menu) = &mut self.menu.pane else {
+            return;
+        };
+        let next = if ready {
+            self.live
+                .surface
+                .as_ref()
+                .map(|surface| Neighbors::of(surface, &menu.target.pane))
+                .unwrap_or_default()
+        } else {
+            Neighbors::default()
+        };
+        if menu.target.neighbors != next {
+            menu.target.neighbors = next;
+            cx.notify();
+        }
+    }
+
     pub(super) fn open_pane_menu_at(
         &mut self,
         position: Point<Pixels>,

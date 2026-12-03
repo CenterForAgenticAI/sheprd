@@ -70,12 +70,12 @@ fn captured_pane_payloads_ignore_focus_and_reject_stale_membership() {
         (
             Action::MoveRight,
             "inactive",
-            "w1:p1",
+            "right",
             SplitDirection::Right,
         ),
-        (Action::MoveLeft, "w1:p1", "inactive", SplitDirection::Right),
-        (Action::MoveUp, "w1:p1", "inactive", SplitDirection::Down),
-        (Action::MoveDown, "inactive", "w1:p1", SplitDirection::Down),
+        (Action::MoveLeft, "left", "inactive", SplitDirection::Right),
+        (Action::MoveUp, "up", "inactive", SplitDirection::Down),
+        (Action::MoveDown, "inactive", "down", SplitDirection::Down),
     ];
     for (action, source, target_pane_id, direction) in directional_moves {
         assert_eq!(
@@ -339,6 +339,47 @@ fn live_pane(
             px(v.cell_width * 2.),
             px(v.config.terminal.line_height() * 2.),
         )
+}
+
+#[gpui::test]
+fn open_menu_refreshes_neighbors_when_a_new_surface_arrives(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            live_pane(view, false, window, cx);
+            view.open_pane_menu("inactive", Point::default(), window, cx);
+            let surface = Arc::make_mut(view.live.surface.as_mut().unwrap());
+            surface.panes[0].rect.width = 10;
+            let mut right = surface.panes[0].clone();
+            right.pane_id = "right".into();
+            right.rect.x = 10;
+            surface.panes.push(right);
+            view.refresh_pane_menu_neighbors(cx);
+            assert_eq!(
+                view.menu
+                    .pane
+                    .as_ref()
+                    .unwrap()
+                    .target
+                    .neighbors
+                    .right
+                    .as_deref(),
+                Some("right")
+            );
+            view.live.surface = None;
+            view.refresh_pane_menu_neighbors(cx);
+            assert!(
+                view.menu
+                    .pane
+                    .as_ref()
+                    .unwrap()
+                    .target
+                    .neighbors
+                    .right
+                    .is_none()
+            );
+        });
+    });
 }
 
 #[gpui::test]
