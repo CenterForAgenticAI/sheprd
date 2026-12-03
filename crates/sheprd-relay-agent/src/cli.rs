@@ -12,7 +12,7 @@ sheprd-relay-agent: lets Sheprd reach this machine's SSH server through relays
 Usage:
   sheprd-relay-agent run --relay ENDPOINT [--token-file FILE] [--relay ENDPOINT ...] [--forward PORT] [--authorized-keys FILE]
   sheprd-relay-agent status [--json]
-  sheprd-relay-agent authorize DIAL_KEY TUNNEL_KEY [LABEL] [--ssh-key KEY] [--authorized-keys FILE]
+  sheprd-relay-agent authorize DIAL_KEY TUNNEL_KEY [LABEL] [--ssh-key KEY] [--authorized-keys FILE] [--json]
   sheprd-relay-agent revoke DIAL_KEY
   sheprd-relay-agent fleet apply [--authorized-keys FILE] < ACCESS_FILE
   sheprd-relay-agent fleet scrub [--authorized-keys FILE]
@@ -57,6 +57,7 @@ pub enum Command {
         entry: Entry,
         ssh_key: Option<String>,
         authorized_keys: Option<PathBuf>,
+        json: bool,
     },
     /// `fleet apply`, with where the fleet's lines go (`None`: the
     /// user's).
@@ -194,6 +195,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Err
                 entry,
                 ssh_key: ssh_key.take(),
                 authorized_keys: run.authorized_keys.take(),
+                json,
             }
         }
         Some("fleet") => match words.next().as_deref() {
@@ -219,7 +221,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Err
     if let (Some(flag), false) = (run_flag, matches!(command, Command::Run(_))) {
         return Err(Error::Unexpected(flag.to_owned()));
     }
-    if status_flag && !matches!(command, Command::Status { .. }) {
+    if status_flag && !matches!(command, Command::Status { .. } | Command::Authorize { .. }) {
         return Err(Error::Unexpected("--json".to_owned()));
     }
     if ssh_key_flag && !matches!(command, Command::Authorize { .. }) {

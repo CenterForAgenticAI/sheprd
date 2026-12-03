@@ -9,7 +9,9 @@ mod enroll;
 
 #[cfg(test)]
 pub(super) use enroll::HostKeyFingerprint;
-pub(super) use enroll::{PendingInspection, enroll_confirmed_via_peer, inspect_via_peer};
+pub(super) use enroll::{
+    PendingInspection, enroll_confirmed_via_peer, inspect_via_peer, matches_confirmed_fingerprint,
+};
 
 use crate::{remote::nearby::desktop, teleport::Host};
 use serde::Deserialize;

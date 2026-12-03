@@ -74,6 +74,9 @@ pub(in crate::menu) struct NearbySetup {
     scanner: Option<Scanner>,
     /// Where a pairing link is pasted, for a computer on any network.
     link: Entity<crate::search_input::SearchInput>,
+    /// Where the user pastes a peer-discovered host's out-of-band `SHA256:...`
+    /// SSH host key fingerprint before enrolling.
+    fingerprint: Entity<crate::search_input::SearchInput>,
     step: Step,
     /// Reads the helper and the child until the page goes.
     _poll: Option<Task<()>>,
@@ -179,6 +182,7 @@ impl SheprdWindow {
     pub(super) fn open_add_nearby(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let scanner = Station::scan(cx);
         let link = link::input(self, cx);
+        let fingerprint = fingerprint_input(self, cx);
         let poll = cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(POLL).await;
@@ -207,6 +211,7 @@ impl SheprdWindow {
             radio: None,
             scanner,
             link,
+            fingerprint,
             step: Step::Looking,
             _poll: Some(poll),
         });
@@ -383,6 +388,9 @@ impl SheprdWindow {
                 setup.enroll_cancel = None;
                 match outcome {
                     Ok(pending) => {
+                        setup
+                            .fingerprint
+                            .update(cx, |input, cx| input.set_text_at("", 0, cx));
                         setup.step = Step::ConfirmHostKey(Box::new(pending));
                         cx.notify();
                     }
@@ -400,10 +408,11 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Phase 2: runs only after the user explicitly clicks **Trust and add** on
-    /// the host key confirmation screen. Enrolls this desktop (sharing relay
-    /// tokens only now), validates the signed answer against the verified host
-    /// keys, saves the pinned relay record, and probes the host over relays.
+    /// Phase 2: runs only after the user pastes a matching out-of-band
+    /// `SHA256:...` host key fingerprint and explicitly clicks **Trust and
+    /// add**. Enrolls this desktop without sending private relay tokens,
+    /// validates the route-key-attested answer against the confirmed
+    /// fingerprint, saves the pinned relay record, and probes over relays.
     pub(super) fn confirm_remote_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(setup) = &mut self.menu.nearby_setup else {
             return;
@@ -412,6 +421,18 @@ impl SheprdWindow {
             return;
         };
         let pending = (**pending).clone();
+        let entered = setup.fingerprint.read(cx).text().to_owned();
+        let Some(confirmed) = hosts::matches_confirmed_fingerprint(&pending, &entered) else {
+            setup.error = Some(fl!(
+                "devices-nearby-confirm-host-key-mismatch",
+                computer = pending.computer.as_str()
+            ));
+            cx.notify();
+            return;
+        };
+        setup
+            .fingerprint
+            .update(cx, |input, cx| input.set_text_at("", 0, cx));
         if let Some(old) = setup.enroll_cancel.take() {
             old.store(true, Ordering::Release);
         }
@@ -431,9 +452,9 @@ impl SheprdWindow {
             .iter()
             .map(|relay| relay.endpoint.clone())
             .collect();
-        let enrolled = cx
-            .background_executor()
-            .spawn(async move { hosts::enroll_confirmed_via_peer(&pending, &relays, &cancel) });
+        let enrolled = cx.background_executor().spawn(async move {
+            hosts::enroll_confirmed_via_peer(&pending, &confirmed, &relays, &cancel)
+        });
         let task = cx.spawn_in(window, async move |this, cx| {
             let outcome = enrolled.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -796,11 +817,9 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let composing = self
-            .menu
-            .nearby_setup
-            .as_ref()
-            .is_some_and(|setup| setup.link.read(cx).is_composing());
+        let composing = self.menu.nearby_setup.as_ref().is_some_and(|setup| {
+            setup.link.read(cx).is_composing() || setup.fingerprint.read(cx).is_composing()
+        });
         if composing {
             return;
         }
@@ -823,6 +842,20 @@ impl SheprdWindow {
         cx.stop_propagation();
         window.prevent_default();
     }
+}
+
+/// Input field where the user pastes a peer-discovered host's out-of-band
+/// `SHA256:...` SSH host key fingerprint before enrolling.
+pub(super) fn fingerprint_input(
+    view: &SheprdWindow,
+    cx: &mut Context<SheprdWindow>,
+) -> Entity<crate::search_input::SearchInput> {
+    let input = cx.new(crate::search_input::SearchInput::new);
+    input.update(cx, |input, cx| {
+        input.set_appearance(view.config.ui.clone(), view.theme.clone(), cx);
+        input.set_placeholder(&fl!("devices-nearby-confirm-host-key-placeholder"), cx);
+    });
+    input
 }
 
 /// Checks Herdr on the paired machine through its relays and saves it when

@@ -72,7 +72,9 @@ impl SheprdWindow {
                         via = via.as_str()
                     )),
             ),
-            Step::ConfirmHostKey(pending) => body.child(self.nearby_confirm_host_key(pending)),
+            Step::ConfirmHostKey(pending) => {
+                body.child(self.nearby_confirm_host_key(setup, pending))
+            }
             Step::Enrolling { computer, via } => body.child(
                 div()
                     .debug_selector(|| "nearby-setup-status".into())
@@ -284,37 +286,26 @@ impl SheprdWindow {
         list
     }
 
-    /// SSH host key fingerprints returned by Phase 1 read-only inspection,
-    /// shown for explicit verification before enrolling or sharing relay tokens.
-    fn nearby_confirm_host_key(&self, pending: &PendingInspection) -> Div {
+    /// Prompts the user to paste the target host's out-of-band `SHA256:...`
+    /// SSH host key fingerprint without revealing the peer-reported digest, so
+    /// a compromised peer cannot trick the user into blindly pinning fabricated
+    /// keys.
+    fn nearby_confirm_host_key(&self, setup: &NearbySetup, pending: &PendingInspection) -> Div {
         let theme = &self.theme;
         let computer = pending.computer.as_str();
-        let mut fingerprints = div()
-            .debug_selector(|| "nearby-setup-host-key-fingerprints".into())
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .p(px(8.))
-            .rounded(px(crate::config::corners::CONTROL))
-            .bg(rgb(theme.active))
-            .font_family(self.config.terminal.family.clone());
-        for key in &pending.fingerprints {
-            fingerprints = fingerprints.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x(px(8.))
-                    .child(div().text_color(rgb(theme.muted)).child(key.kind.clone()))
-                    .child(div().min_w_0().child(key.fingerprint.clone())),
-            );
-        }
         let host_file = pending
             .fingerprints
             .first()
             .map_or("/etc/ssh/ssh_host_ed25519_key.pub", |key| {
                 key.host_file.as_str()
             });
-        let login = format!("{} ({})", pending.host.target, pending.user);
+        let kinds = pending
+            .fingerprints
+            .iter()
+            .map(|key| key.kind.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let login = format!("{} ({}) — {}", pending.host.target, pending.user, kinds);
         div()
             .debug_selector(|| "nearby-setup-confirm-host-key".into())
             .flex_none()
@@ -332,7 +323,11 @@ impl SheprdWindow {
                     .font_family(self.config.terminal.family.clone())
                     .child(login),
             )
-            .child(fingerprints)
+            .child(
+                div()
+                    .debug_selector(|| "nearby-setup-host-key-input".into())
+                    .child(setup.fingerprint.clone()),
+            )
             .child(div().text_color(rgb(theme.muted)).child(fl!(
                 "devices-nearby-confirm-host-key-hint",
                 host_file = host_file,

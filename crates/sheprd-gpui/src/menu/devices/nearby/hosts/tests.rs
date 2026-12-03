@@ -1,15 +1,14 @@
 use super::enroll::{
-    EnrolledAnswer, InspectedHost, hop_enroll_script, hop_inspect_script, parse_enroll_output,
-    parse_inspect_output, ssh_keygen_lookup_host, validate_confirmed_enrolled, validate_inspected,
+    InspectedHost, extract_sha256_fingerprint, hop_enroll_script, hop_inspect_script,
+    matches_confirmed_fingerprint, parse_enroll_output, parse_inspect_output,
+    ssh_keygen_lookup_host, validate_confirmed_enrolled, validate_inspected,
 };
 use super::*;
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
-use sheprd_relay_agent::status::{RelayState, Report as AgentReport};
 use sheprd_remote_control::control::desktop::{DesktopAttestation, DesktopEnrolled, DesktopKeys};
-use std::collections::BTreeMap;
 
 fn peer(id: &str, label: &str, target: &str) -> PeerHost {
     PeerHost {
@@ -325,39 +324,18 @@ fn parses_inspect_and_enroll_outputs_and_errors() {
         "host_keys": ["ssh-ed25519 AAAA"]
     })
     .to_string();
-    let answer = parse_enroll_output(daemon_json.as_bytes(), "studio", "m4max").unwrap();
-    assert!(answer.via_daemon);
-    assert_eq!(answer.enrolled.computer, "Studio");
-    assert_eq!(answer.enrolled.user, "penso");
+    let enrolled = parse_enroll_output(daemon_json.as_bytes(), "studio", "m4max").unwrap();
+    assert_eq!(enrolled.computer, "Studio");
+    assert_eq!(enrolled.user, "penso");
 
-    let mut relays = BTreeMap::new();
-    relays.insert("https://a.example".to_owned(), RelayState::Listening);
-    relays.insert(
-        "https://b.example".to_owned(),
-        RelayState::Failed {
-            error: "down".into(),
-        },
-    );
-    let agent_report = AgentReport {
-        authorized: 1,
-        fleet: None,
-        identity: "id".into(),
-        relays,
-        route: "route".into(),
-        running: true,
-        ssh_host_keys: vec!["ssh-ed25519 AAAA".into()],
-        version: "0.1.0".into(),
-    };
-    let agent_json = serde_json::json!({
-        "agent_status": agent_report,
+    // Unattested legacy `agent_status` JSON shape is no longer accepted.
+    let legacy_agent_json = serde_json::json!({
+        "agent_status": {"running": true},
         "user": "penso",
         "computer": "studio-box"
     })
     .to_string();
-    let answer = parse_enroll_output(agent_json.as_bytes(), "studio", "m4max").unwrap();
-    assert!(!answer.via_daemon);
-    assert_eq!(answer.enrolled.computer, "studio-box");
-    assert_eq!(answer.enrolled.relays, vec!["https://a.example"]);
+    assert!(parse_enroll_output(legacy_agent_json.as_bytes(), "studio", "m4max").is_err());
 
     let outdated = parse_enroll_output(br#"{"error":"outdated"}"#, "studio", "m4max").unwrap_err();
     assert!(outdated.contains("studio"));
@@ -373,7 +351,23 @@ fn parses_inspect_and_enroll_outputs_and_errors() {
 }
 
 #[test]
-fn two_phase_validation_rejects_spoofing_substitution_and_unsigned_daemon_answers() {
+fn fingerprint_extraction_and_matching_accept_raw_and_ssh_keygen_lines() {
+    let valid_digest = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    assert_eq!(
+        extract_sha256_fingerprint(valid_digest).as_deref(),
+        Some(valid_digest)
+    );
+    assert_eq!(
+        extract_sha256_fingerprint(&format!("256 {valid_digest}= root@studio (ED25519)"))
+            .as_deref(),
+        Some(valid_digest)
+    );
+    assert_eq!(extract_sha256_fingerprint("SHA256:too-short"), None);
+    assert_eq!(extract_sha256_fingerprint("not a fingerprint"), None);
+}
+
+#[test]
+fn two_phase_validation_requires_confirmed_fingerprint_and_route_attestation() {
     let route_bytes = |prefix: [u8; 8]| -> (String, String) {
         let mut raw = [0u8; 32];
         raw[..8].copy_from_slice(&prefix);
@@ -417,12 +411,26 @@ fn two_phase_validation_rejects_spoofing_substitution_and_unsigned_daemon_answer
         computer: "Studio".into(),
         user: "penso".into(),
         host_keys: vec![target_key.clone()],
-        expect_daemon: false,
     };
     let pending = validate_inspected(&host, &inspected, &forbidden_keys).unwrap();
     assert_eq!(pending.fingerprints.len(), 1);
-    assert_eq!(pending.fingerprints[0].kind, "ED25519");
-    assert!(pending.fingerprints[0].fingerprint.starts_with("SHA256:"));
+    let confirmed_fp = pending.fingerprints[0].fingerprint.clone();
+    assert!(confirmed_fp.starts_with("SHA256:"));
+    assert_eq!(
+        matches_confirmed_fingerprint(
+            &pending,
+            &format!("256 {confirmed_fp} root@studio (ED25519)")
+        )
+        .as_deref(),
+        Some(confirmed_fp.as_str())
+    );
+    assert_eq!(
+        matches_confirmed_fingerprint(
+            &pending,
+            "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        ),
+        None
+    );
 
     let peer_key_inspect = InspectedHost {
         host_keys: vec![peer_key.clone()],
@@ -436,103 +444,136 @@ fn two_phase_validation_rejects_spoofing_substitution_and_unsigned_daemon_answer
     };
     assert!(validate_inspected(&host, &wrong_user_inspect, &forbidden_keys).is_err());
 
-    // Phase 2: valid agent answer matching Phase 1 verified keys succeeds.
+    // Phase 2: unsigned answers are unconditionally refused even when
+    // fingerprints and route match.
     let local_keys = DesktopKeys {
         dial: "dial-key".into(),
         tunnel: "tunnel-key".into(),
         ssh_key: ssh_key(9),
         self_route_id: None,
     };
-    let valid_agent = EnrolledAnswer {
-        enrolled: DesktopEnrolled {
-            computer: "Studio".into(),
-            identity: "id".into(),
-            relays: vec!["https://relay.example".into()],
-            route: target_route,
-            user: "penso".into(),
-            host_keys: vec![target_key],
-            attestation: None,
-        },
-        via_daemon: false,
+    let base = DesktopEnrolled {
+        computer: "Studio".into(),
+        identity: "id".into(),
+        relays: vec!["https://relay.example".into()],
+        route: target_route,
+        user: "penso".into(),
+        host_keys: vec![target_key],
+        attestation: None,
     };
     assert!(
-        validate_confirmed_enrolled(&pending, &valid_agent, &local_keys, &forbidden_keys).is_ok()
-    );
-
-    // Daemon answer without a valid route-key attestation is refused.
-    let unsigned_daemon = EnrolledAnswer {
-        via_daemon: true,
-        ..valid_agent.clone()
-    };
-    assert!(
-        validate_confirmed_enrolled(&pending, &unsigned_daemon, &local_keys, &forbidden_keys)
+        validate_confirmed_enrolled(&pending, &confirmed_fp, &base, &local_keys, &forbidden_keys)
             .is_err()
     );
 
-    // Downgrading a Phase 1 daemon target to an unsigned agent-shaped Phase 2
-    // reply is refused.
-    let mut daemon_pending = pending.clone();
-    daemon_pending.expect_daemon = true;
-    assert!(
-        validate_confirmed_enrolled(&daemon_pending, &valid_agent, &local_keys, &forbidden_keys)
-            .is_err()
-    );
-
-    // Tampered attestation is refused even on an agent answer.
-    let mut bad_att = valid_agent.clone();
-    bad_att.enrolled.attestation = Some(DesktopAttestation {
+    // Tampered attestation is refused.
+    let mut bad_att = base.clone();
+    bad_att.attestation = Some(DesktopAttestation {
         route_key: URL_SAFE_NO_PAD.encode([0u8; 33]),
         signature: URL_SAFE_NO_PAD.encode([0u8; 64]),
     });
-    assert!(validate_confirmed_enrolled(&pending, &bad_att, &local_keys, &forbidden_keys).is_err());
+    assert!(
+        validate_confirmed_enrolled(
+            &pending,
+            &confirmed_fp,
+            &bad_att,
+            &local_keys,
+            &forbidden_keys
+        )
+        .is_err()
+    );
+
+    // Mismatched confirmed fingerprint is refused.
+    assert!(
+        validate_confirmed_enrolled(
+            &pending,
+            "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+            &base,
+            &local_keys,
+            &forbidden_keys
+        )
+        .is_err()
+    );
 
     // Substituting a different SSH host key between Phase 1 and Phase 2 is refused.
-    let mut substituted_key = valid_agent.clone();
-    substituted_key.enrolled.host_keys = vec![other_key];
+    let mut substituted_key = base.clone();
+    substituted_key.host_keys = vec![other_key];
     assert!(
-        validate_confirmed_enrolled(&pending, &substituted_key, &local_keys, &forbidden_keys)
-            .is_err()
+        validate_confirmed_enrolled(
+            &pending,
+            &confirmed_fp,
+            &substituted_key,
+            &local_keys,
+            &forbidden_keys
+        )
+        .is_err()
     );
 
     // Wrong relay route for a relay-targeted host is refused.
-    let mut wrong_route = valid_agent.clone();
-    wrong_route.enrolled.route = other_route;
+    let mut wrong_route = base.clone();
+    wrong_route.route = other_route;
     assert!(
-        validate_confirmed_enrolled(&pending, &wrong_route, &local_keys, &forbidden_keys).is_err()
+        validate_confirmed_enrolled(
+            &pending,
+            &confirmed_fp,
+            &wrong_route,
+            &local_keys,
+            &forbidden_keys
+        )
+        .is_err()
     );
 
     // Peer substituting its own route is refused even for a direct-SSH target.
     let mut direct_pending = pending.clone();
     direct_pending.host.target = "penso@studio.local".into();
-    let mut peer_spoof = valid_agent.clone();
-    peer_spoof.enrolled.route = peer_route;
+    let mut peer_spoof = base.clone();
+    peer_spoof.route = peer_route;
     assert!(
-        validate_confirmed_enrolled(&direct_pending, &peer_spoof, &local_keys, &forbidden_keys)
-            .is_err()
+        validate_confirmed_enrolled(
+            &direct_pending,
+            &confirmed_fp,
+            &peer_spoof,
+            &local_keys,
+            &forbidden_keys
+        )
+        .is_err()
     );
 
     // Returning this computer's own route id is refused.
     let mut self_keys = local_keys.clone();
     self_keys.self_route_id = Some(target_id);
     assert!(
-        validate_confirmed_enrolled(&direct_pending, &valid_agent, &self_keys, &forbidden_keys)
-            .is_err()
+        validate_confirmed_enrolled(
+            &direct_pending,
+            &confirmed_fp,
+            &base,
+            &self_keys,
+            &forbidden_keys
+        )
+        .is_err()
     );
 
     // Returning a different SSH user than Phase 1 verified is refused.
-    let mut wrong_user = valid_agent.clone();
-    wrong_user.enrolled.user = "attacker".into();
-    assert!(
-        validate_confirmed_enrolled(&direct_pending, &wrong_user, &local_keys, &forbidden_keys)
-            .is_err()
-    );
-
-    // Returning the peer's own SSH host key is refused.
-    let mut peer_key_spoof = valid_agent;
-    peer_key_spoof.enrolled.host_keys = vec![peer_key];
+    let mut wrong_user = base.clone();
+    wrong_user.user = "attacker".into();
     assert!(
         validate_confirmed_enrolled(
             &direct_pending,
+            &confirmed_fp,
+            &wrong_user,
+            &local_keys,
+            &forbidden_keys
+        )
+        .is_err()
+    );
+
+    // Returning the peer's own SSH host key is refused.
+    let mut peer_key_spoof = base;
+    peer_key_spoof.host_keys = vec![peer_key];
+    assert!(
+        validate_confirmed_enrolled(
+            &direct_pending,
+            &confirmed_fp,
             &peer_key_spoof,
             &local_keys,
             &forbidden_keys

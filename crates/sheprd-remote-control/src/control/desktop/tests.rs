@@ -1,5 +1,7 @@
 use super::*;
-use p256::ecdsa::{SigningKey, signature::Signer as _};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use p256::ecdsa::{Signature, SigningKey, signature::Signer as _};
+use sheprd_relay::RouteId;
 
 fn signed_enrolled(signing: &SigningKey, dial: &str, tunnel: &str) -> DesktopEnrolled {
     let route = RouteId::of(signing.verifying_key()).to_string();

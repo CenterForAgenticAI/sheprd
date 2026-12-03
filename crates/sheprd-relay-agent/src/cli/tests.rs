@@ -87,6 +87,7 @@ fn authorize_takes_both_keys_and_a_label() {
         entry,
         ssh_key,
         authorized_keys,
+        json,
     } = invocation.command
     else {
         panic!("not authorize");
@@ -95,6 +96,7 @@ fn authorize_takes_both_keys_and_a_label() {
     assert_eq!(entry.label, "studio mac");
     assert_eq!(ssh_key, None);
     assert_eq!(authorized_keys, None);
+    assert!(!json);
 }
 
 #[test]
@@ -110,12 +112,14 @@ fn authorize_accepts_optional_ssh_key_and_authorized_keys_path() {
         &ssh,
         "--authorized-keys",
         "/tmp/ak",
+        "--json",
     ])
     .unwrap();
     let Command::Authorize {
         entry,
         ssh_key,
         authorized_keys,
+        json,
     } = invocation.command
     else {
         panic!("not authorize");
@@ -123,6 +127,7 @@ fn authorize_accepts_optional_ssh_key_and_authorized_keys_path() {
     assert_eq!(entry.label, "laptop");
     assert_eq!(ssh_key.as_deref(), Some(ssh.as_str()));
     assert_eq!(authorized_keys, Some(PathBuf::from("/tmp/ak")));
+    assert!(json);
     assert!(matches!(
         parse_words(&["authorize", &dial(), &tunnel, "--ssh-key", "ssh-rsa AAAA"]),
         Err(Error::SshKey(_))

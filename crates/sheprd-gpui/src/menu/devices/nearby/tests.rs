@@ -9,6 +9,7 @@ const STUDIO: &str = "1A2B3C4D-5E6F-7081-92A3-B4C5D6E7F809";
 /// The page as it opens, scanning with no helper behind it.
 pub(super) fn open(view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
     let link = super::link::input(view, cx);
+    let fingerprint = super::fingerprint_input(view, cx);
     view.menu.nearby_setup = Some(NearbySetup {
         discovery_id: super::next_attempt(),
         attempt: super::next_attempt(),
@@ -23,6 +24,7 @@ pub(super) fn open(view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
         radio: None,
         scanner: None,
         link,
+        fingerprint,
         step: Step::Looking,
         _poll: None,
     });
@@ -338,13 +340,27 @@ fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut 
         host_keys: vec!["ssh-ed25519 AAAA".into()],
         fingerprints: vec![super::hosts::HostKeyFingerprint {
             kind: "ED25519".into(),
-            fingerprint: "SHA256:testfingerprint".into(),
+            fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
             host_file: "/etc/ssh/ssh_host_ed25519_key.pub".into(),
         }],
-        expect_daemon: true,
     };
     view.update_in(cx, |view, window, cx| {
         view.menu.nearby_setup.as_mut().unwrap().step = Step::ConfirmHostKey(Box::new(pending));
+        // Clicking Trust and add without a matching pasted fingerprint must be
+        // refused and stay on ConfirmHostKey without starting enrollment.
+        view.confirm_remote_host(window, cx);
+        assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
+        assert!(setup(view).error.is_some());
+
+        // A wrong pasted fingerprint is also refused.
+        let fp = setup(view).fingerprint.clone();
+        fp.update(cx, |input, cx| {
+            input.set_text_at("SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", 0, cx);
+        });
+        view.confirm_remote_host(window, cx);
+        assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
+        assert!(setup(view).error.is_some());
+
         // Pressing Enter must never trust a peer-reported host key.
         let enter = gpui::KeyDownEvent {
             keystroke: gpui::Keystroke {

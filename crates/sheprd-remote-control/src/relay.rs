@@ -200,16 +200,16 @@ impl Relays {
         dial: &str,
         tunnel: &str,
     ) -> Option<control::desktop::DesktopAttestation> {
-        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-        use p256::ecdsa::{Signature, signature::Signer as _};
-
-        let message = enrolled.attestation_message(dial, tunnel)?;
-        let signature: Signature = self.keys.route.sign(&message);
-        let route_key = sheprd_relay::client::public(&self.keys.route);
-        Some(control::desktop::DesktopAttestation {
-            route_key: URL_SAFE_NO_PAD.encode(route_key),
-            signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
-        })
+        sheprd_relay_agent::attestation::sign(
+            &self.keys.route,
+            &enrolled.route,
+            &enrolled.identity,
+            &enrolled.user,
+            dial,
+            tunnel,
+            &enrolled.relays,
+            &enrolled.host_keys,
+        )
     }
 
     /// Selects a trusted HTTPS relay configured on this daemon for a shared

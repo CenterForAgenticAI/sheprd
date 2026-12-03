@@ -5,14 +5,16 @@
 //!    private relay listen tokens and without modifying the target. Checks the
 //!    returned SSH host keys against locally known keys of this computer, the
 //!    peer (both relay peers and direct-SSH peers via `ssh-keygen -F`), and
-//!    already-saved relay hosts, then presents their `SHA256` fingerprints for
-//!    explicit user confirmation.
+//!    already-saved relay hosts. The UI asks the user to paste the target's
+//!    `SHA256:...` fingerprint from `ssh-keygen -lf` out of band without
+//!    revealing the peer-reported fingerprint for blind click-through.
 //! 2. **Confirmed enrollment ([`enroll_confirmed_via_peer`]):** runs only
-//!    after the user explicitly clicks **Trust and add**. Enrolls this desktop
-//!    (sharing relay listen tokens only now), verifies that the returned SSH
-//!    host keys and user match what the user confirmed, verifies the target
-//!    daemon's P-256 route-key attestation when enrolling via
-//!    `sheprd-remote-control`, and writes the pinned relay record locally.
+//!    after the user's pasted fingerprint matches Phase 1 and the user clicks
+//!    **Trust and add**. Enrolls this desktop without sending private relay
+//!    listen tokens, verifies exact Phase 1 -> Phase 2 host-key and user
+//!    binding, unconditionally verifies the target's P-256 route-key
+//!    attestation (signed by `sheprd-remote-control` or `sheprd-relay-agent`),
+//!    and writes the pinned relay record locally.
 
 use super::{DiscoveredHost, target_relay_id, target_user};
 use crate::{
@@ -28,7 +30,6 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use sheprd_client::{ConnectTarget, ScriptLimits, relay_host, shell_quote};
 use sheprd_relay::RouteId;
-use sheprd_relay_agent::status::{RelayState, Report as AgentReport};
 use sheprd_remote_control::control::{
     desktop::{DesktopEnroll, DesktopEnrolled, DesktopKeys, DesktopSaved},
     relays::Offer as RelayOffer,
@@ -55,8 +56,8 @@ const LOCAL_HOST_KEYS: [&str; 3] = [
     "/etc/ssh/ssh_host_rsa_key.pub",
 ];
 
-/// Displayable SSH host key fingerprint computed from a `TYPE BASE64` key
-/// line, shown to the user before enrolling or sharing relay tokens.
+/// SSH host key metadata and OpenSSH `SHA256:...` digest computed from a
+/// `TYPE BASE64` key line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::menu::devices::nearby) struct HostKeyFingerprint {
     pub(in crate::menu::devices::nearby) kind: String,
@@ -64,9 +65,9 @@ pub(in crate::menu::devices::nearby) struct HostKeyFingerprint {
     pub(in crate::menu::devices::nearby) host_file: String,
 }
 
-/// Read-only inspection result for a discovered host, awaiting explicit user
-/// confirmation of its SSH host key fingerprints before any desktop keys leave
-/// this computer.
+/// Read-only inspection result for a discovered host, awaiting out-of-band
+/// `SHA256:...` fingerprint entry and explicit confirmation before any desktop
+/// keys leave this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::menu::devices::nearby) struct PendingInspection {
     pub(in crate::menu::devices::nearby) host: DiscoveredHost,
@@ -74,10 +75,6 @@ pub(in crate::menu::devices::nearby) struct PendingInspection {
     pub(in crate::menu::devices::nearby) user: String,
     pub(in crate::menu::devices::nearby) host_keys: Vec<String>,
     pub(in crate::menu::devices::nearby) fingerprints: Vec<HostKeyFingerprint>,
-    /// Whether Phase 1 saw `sheprd-remote-control desktop-enroll`; when true,
-    /// Phase 2 must return a daemon-attested response and may not downgrade to
-    /// an unsigned agent-shaped JSON reply.
-    pub(in crate::menu::devices::nearby) expect_daemon: bool,
 }
 
 /// Parsed answer from Phase 1 read-only inspection.
@@ -86,16 +83,6 @@ pub(super) struct InspectedHost {
     pub(super) computer: String,
     pub(super) user: String,
     pub(super) host_keys: Vec<String>,
-    pub(super) expect_daemon: bool,
-}
-
-/// Parsed answer from Phase 2 enrollment, tagging whether it came from
-/// `sheprd-remote-control desktop-enroll` (which must carry a P-256 route-key
-/// attestation) or `sheprd-relay-agent`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct EnrolledAnswer {
-    pub(super) enrolled: DesktopEnrolled,
-    pub(super) via_daemon: bool,
 }
 
 /// Derives the 16-hex relay host id (`r-ID.sheprd.invalid`) from a base64url
@@ -164,6 +151,40 @@ pub(super) fn host_key_fingerprints(keys: &[String]) -> Option<Vec<HostKeyFinger
     Some(out)
 }
 
+/// Extracts a normalized OpenSSH `SHA256:...` fingerprint from either a raw
+/// `SHA256:<base64>` token or a full `ssh-keygen -lf` line (e.g.,
+/// `256 SHA256:<base64> root@host (ED25519)`).
+pub(super) fn extract_sha256_fingerprint(text: &str) -> Option<String> {
+    for token in text.split_ascii_whitespace() {
+        // i18n: data
+        if let Some(rest) = token
+            .strip_prefix("SHA256:")
+            .or_else(|| token.strip_prefix("sha256:"))
+        {
+            let digest = rest.trim_end_matches('=');
+            if digest.len() == 43 && STANDARD_NO_PAD.decode(digest).is_ok() {
+                // i18n: data
+                return Some(format!("SHA256:{digest}"));
+            }
+        }
+    }
+    None
+}
+
+/// Checks whether the user-entered `SHA256:...` fingerprint matches one of the
+/// target host keys inspected in Phase 1, returning the normalized fingerprint.
+pub(in crate::menu::devices::nearby) fn matches_confirmed_fingerprint(
+    pending: &PendingInspection,
+    entered: &str,
+) -> Option<String> {
+    let normalized = extract_sha256_fingerprint(entered)?;
+    pending
+        .fingerprints
+        .iter()
+        .any(|key| key.fingerprint == normalized)
+        .then_some(normalized)
+}
+
 /// Collects locally trusted SSH host keys (`TYPE BASE64`) that a newly
 /// discovered target must never share: this computer's own SSH host keys,
 /// every locally saved relay host's pinned keys (including relay peers), and
@@ -226,7 +247,6 @@ fn collect_known_hosts_keys(text: &str, out: &mut BTreeSet<String>) {
             continue;
         };
         let (kind, blob) = if first.starts_with('@') {
-            // Optional `@cert-authority` / `@revoked` marker precedes host pattern.
             let (_host, Some(kind), Some(blob)) = (parts.next(), parts.next(), parts.next()) else {
                 continue;
             };
@@ -317,16 +337,17 @@ pub(super) fn validate_inspected(
         user: user.to_owned(),
         host_keys: normalized,
         fingerprints,
-        expect_daemon: inspected.expect_daemon,
     })
 }
 
 /// Validates a Phase 2 enrollment answer against the Phase 1 verified
-/// [`PendingInspection`], this computer's keys, locally known forbidden keys,
-/// and (for `sheprd-remote-control` daemons) the P-256 route-key attestation.
+/// [`PendingInspection`], the user-entered `confirmed_fingerprint`, this
+/// computer's keys, locally known forbidden keys, and an unconditional P-256
+/// route-key attestation.
 pub(super) fn validate_confirmed_enrolled(
     pending: &PendingInspection,
-    answer: &EnrolledAnswer,
+    confirmed_fingerprint: &str,
+    enrolled: &DesktopEnrolled,
     local_keys: &DesktopKeys,
     forbidden_keys: &BTreeSet<String>,
 ) -> Result<(), String> {
@@ -337,7 +358,6 @@ pub(super) fn validate_confirmed_enrolled(
             via = pending.host.via_label.as_str()
         )
     };
-    let enrolled = &answer.enrolled;
     let enrolled_id = route_host_id(&enrolled.route).ok_or_else(mismatch)?;
     if local_keys
         .self_route_id
@@ -364,8 +384,9 @@ pub(super) fn validate_confirmed_enrolled(
     {
         return Err(mismatch());
     }
-    // Every host key returned by enrollment must match the exact set the user
-    // verified in Phase 1, and must never match a forbidden key.
+    // Every host key returned by enrollment must match the exact set inspected
+    // in Phase 1, must never match a forbidden key, and must include the exact
+    // SHA256 fingerprint the user entered out of band.
     let expected_keys: BTreeSet<&str> = pending.host_keys.iter().map(String::as_str).collect();
     let mut actual_keys = BTreeSet::new();
     for raw in &enrolled.host_keys {
@@ -382,12 +403,17 @@ pub(super) fn validate_confirmed_enrolled(
     {
         return Err(mismatch());
     }
-    if pending.expect_daemon && !answer.via_daemon {
+    let normalized_list: Vec<String> = actual_keys.into_iter().collect();
+    let actual_fps = host_key_fingerprints(&normalized_list).ok_or_else(mismatch)?;
+    if !actual_fps
+        .iter()
+        .any(|fp| fp.fingerprint == confirmed_fingerprint)
+    {
         return Err(mismatch());
     }
-    if (pending.expect_daemon || answer.via_daemon || enrolled.attestation.is_some())
-        && !enrolled.verify_attestation(&local_keys.dial, &local_keys.tunnel)
-    {
+    // Unconditionally require a valid P-256 route-key attestation for every
+    // peer-mediated enrollment (both daemon and relay-agent targets).
+    if !enrolled.verify_attestation(&local_keys.dial, &local_keys.tunnel) {
         return Err(mismatch());
     }
     Ok(())
@@ -433,13 +459,14 @@ pub(in crate::menu::devices::nearby) fn inspect_via_peer(
     validate_inspected(host, &inspected, &forbidden)
 }
 
-/// Phase 2: runs only after the user explicitly confirms the SSH host key
-/// fingerprints in [`PendingInspection`]. Enrolls this desktop through the
-/// peer (sharing private relay listen tokens only now), validates the signed
-/// enrollment response against the verified fingerprints, and writes the
-/// pinned relay record locally. Blocking.
+/// Phase 2: runs only after the user enters a matching out-of-band `SHA256`
+/// host key fingerprint and explicitly clicks **Trust and add**. Enrolls this
+/// desktop through the peer without sending private relay listen tokens,
+/// validates the route-key-attested answer against the confirmed fingerprint,
+/// and writes the pinned relay record locally. Blocking.
 pub(in crate::menu::devices::nearby) fn enroll_confirmed_via_peer(
     pending: &PendingInspection,
+    confirmed_fingerprint: &str,
     configured_relays: &[String],
     cancelled: &AtomicBool,
 ) -> Result<DesktopSaved, String> {
@@ -455,8 +482,7 @@ pub(in crate::menu::devices::nearby) fn enroll_confirmed_via_peer(
     let name = nearby::host_name();
     // Never send private relay listen tokens through an intermediary peer:
     // share only relay endpoint URLs (with empty tokens) so a compromised peer
-    // cannot harvest private relay credentials. Targets on private relays use
-    // their own configured listen tokens.
+    // cannot harvest private relay credentials.
     let relay_offer = (!configured_relays.is_empty()).then(|| RelayOffer {
         source: name.clone(),
         relays: configured_relays.to_vec(),
@@ -512,10 +538,16 @@ pub(in crate::menu::devices::nearby) fn enroll_confirmed_via_peer(
             error = error.to_string()
         )
     })?;
-    let answer = parse_enroll_output(&output, &host.label, &host.via_label)?;
+    let enrolled = parse_enroll_output(&output, &host.label, &host.via_label)?;
     let forbidden = forbidden_host_keys(&host.via_target);
-    validate_confirmed_enrolled(pending, &answer, &local_keys, &forbidden)?;
-    let mut saved = desktop::save_enrolled(&answer.enrolled).map_err(|error| {
+    validate_confirmed_enrolled(
+        pending,
+        confirmed_fingerprint,
+        &enrolled,
+        &local_keys,
+        &forbidden,
+    )?;
+    let mut saved = desktop::save_enrolled(&enrolled).map_err(|error| {
         fl!(
             "devices-nearby-enroll-failed",
             computer = host.label.as_str(),
@@ -605,8 +637,8 @@ printf '{{\"error\":\"ssh\",\"message\":\"%s\"}}\\n' \"$err\"
 }
 
 /// Phase 1 read-only inspection script run on the peer: reads only the target's
-/// SSH host keys, user, hostname, and whether Sheprd remote control or the
-/// relay agent is available. Modifies nothing and carries no tokens or keys.
+/// SSH host keys, user, hostname, and whether an attestation-capable daemon or
+/// relay agent is installed. Modifies nothing and carries no tokens or keys.
 pub(super) fn hop_inspect_script(target: &str) -> String {
     let find = crate::remote::program::find_program!();
     let target_script = format!(
@@ -626,7 +658,11 @@ if [ \"$mode\" != \"daemon\" ]; then
     agent=$(command -v sheprd-relay-agent || true)
   fi
   if [ -n \"$agent\" ] && [ -x \"$agent\" ]; then
-    mode=\"agent\"
+    agent_usage=$(\"$agent\" --help 2>&1 || true)
+    case \"$agent_usage\" in
+      *'--ssh-key'*'--json'*) mode=\"agent\" ;;
+      *) mode=\"outdated\" ;;
+    esac
   fi
 fi
 if [ \"$mode\" = \"outdated\" ] || [ \"$mode\" = \"no_relay\" ]; then
@@ -651,8 +687,10 @@ printf '{{\"mode\":\"%s\",\"user\":\"%s\",\"computer\":\"%s\",\"host_keys\":[%s]
     hop_ssh_script(target, &target_script)
 }
 
-/// Phase 2 script run on the peer after user confirmation: enrolls this desktop
-/// into the target's daemon (`desktop-enroll`) or `sheprd-relay-agent`.
+/// Phase 2 script run on the peer after out-of-band fingerprint confirmation:
+/// enrolls this desktop into the target's daemon (`desktop-enroll`) or
+/// `sheprd-relay-agent authorize --ssh-key --json` (both produce P-256
+/// route-key-attested `DesktopEnrolled` JSON).
 pub(super) fn hop_enroll_script(
     target: &str,
     dial: &str,
@@ -665,21 +703,14 @@ pub(super) fn hop_enroll_script(
 }
 
 /// Script executed on the target host (`studio`): tries `sheprd-remote-control
-/// desktop-enroll` first, then falls back to `sheprd-relay-agent` for plain
-/// SSH hosts.
+/// desktop-enroll` first, then `sheprd-relay-agent authorize --ssh-key --json`.
+/// Refuses older agents that cannot sign a route-key attestation.
 pub(super) fn target_enroll_script(dial: &str, tunnel: &str, ssh_key: &str, label: &str) -> String {
     let find = crate::remote::program::find_program!();
     let q_dial = shell_quote(dial);
     let q_tunnel = shell_quote(tunnel);
     let q_label = shell_quote(label);
     let q_ssh_key = shell_quote(ssh_key);
-    let dial_tag: String = dial
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .take(16)
-        .collect();
-    let loopback_line = sheprd_relay_agent::authorized_keys::desktop_line(&dial_tag, ssh_key);
-    let q_loopback_line = shell_quote(&loopback_line);
     format!(
         // i18n: data
         "{find}\
@@ -708,34 +739,23 @@ fi
 if [ -n \"$agent\" ] && [ -x \"$agent\" ]; then
   usage=$(\"$agent\" --help 2>&1 || true)
   case \"$usage\" in
-    *'--ssh-key'*)
-      if ! \"$agent\" authorize {q_dial} {q_tunnel} {q_label} --ssh-key {q_ssh_key} >/dev/null 2>&1; then
-        printf '{{\"error\":\"agent_authorize\"}}\\n'
+    *'--ssh-key'*'--json'*)
+      errfile=$(mktemp)
+      if out=$(\"$agent\" authorize {q_dial} {q_tunnel} {q_label} --ssh-key {q_ssh_key} --json 2>\"$errfile\"); then
+        rm -f \"$errfile\"
+        printf '%s\\n' \"$out\"
         exit 0
       fi
+      err=$(head -c 512 \"$errfile\" | tr '\\r\\n\"\\\\' '    ')
+      rm -f \"$errfile\"
+      printf '{{\"error\":\"agent_authorize\",\"message\":\"%s\"}}\\n' \"$err\"
+      exit 0
       ;;
     *)
-      if ! \"$agent\" authorize {q_dial} {q_tunnel} {q_label} >/dev/null 2>&1; then
-        printf '{{\"error\":\"agent_authorize\"}}\\n'
-        exit 0
-      fi
-      ak=\"$HOME/.ssh/authorized_keys\"
-      if [ -L \"$ak\" ]; then
-        printf '{{\"error\":\"authorized_keys_linked\"}}\\n'
-        exit 0
-      fi
-      mkdir -p \"$HOME/.ssh\" && chmod 700 \"$HOME/.ssh\"
-      line={q_loopback_line}
-      if [ ! -f \"$ak\" ] || ! grep -Fqx \"$line\" \"$ak\" 2>/dev/null; then
-        (umask 077; printf '%s\\n' \"$line\" >> \"$ak\") || {{ printf '{{\"error\":\"authorized_keys\"}}\\n'; exit 0; }}
-      fi
+      printf '{{\"error\":\"outdated\"}}\\n'
+      exit 0
       ;;
   esac
-  status=$(\"$agent\" status --json 2>/dev/null || true)
-  user=$( (id -un 2>/dev/null || printf '%s' \"${{USER:-}}\") | tr '\\r\\n\"\\\\' '    ')
-  host=$( (hostname -s 2>/dev/null || hostname 2>/dev/null || true) | tr '\\r\\n\"\\\\' '    ')
-  printf '{{\"agent_status\":%s,\"user\":\"%s\",\"computer\":\"%s\"}}\\n' \"${{status:-null}}\" \"$user\" \"$host\"
-  exit 0
 fi
 if [ -n \"$program\" ] && [ -x \"$program\" ]; then
   printf '{{\"error\":\"outdated\"}}\\n'
@@ -768,6 +788,12 @@ fn format_error_answer(err: ErrorAnswer, computer: &str, via: &str) -> String {
             via = via
         ),
         "no_relay" => fl!("devices-nearby-enroll-no-relay", computer = computer),
+        "no_login" => fl!(
+            "devices-nearby-enroll-failed",
+            computer = computer,
+            via = via,
+            error = fl!("devices-nearby-enroll-missing-login")
+        ),
         "peer_no_program" => fl!(
             "devices-nearby-enroll-peer-missing",
             computer = computer,
@@ -849,25 +875,16 @@ pub(super) fn parse_inspect_output(
         computer: answer.computer,
         user: answer.user,
         host_keys: answer.host_keys,
-        expect_daemon: answer.mode == "daemon",
     })
 }
 
-/// Parses the JSON line printed by [`hop_enroll_script`].
+/// Parses the attested `DesktopEnrolled` JSON line printed by
+/// [`hop_enroll_script`].
 pub(super) fn parse_enroll_output(
     bytes: &[u8],
     computer: &str,
     via: &str,
-) -> Result<EnrolledAnswer, String> {
-    #[derive(Deserialize)]
-    struct AgentAnswer {
-        agent_status: Option<AgentReport>,
-        #[serde(default)]
-        user: String,
-        #[serde(default)]
-        computer: String,
-    }
-
+) -> Result<DesktopEnrolled, String> {
     let trimmed = String::from_utf8_lossy(bytes);
     let trimmed = trimmed.trim();
     if trimmed.is_empty() {
@@ -881,74 +898,12 @@ pub(super) fn parse_enroll_output(
     if let Ok(err) = serde_json::from_str::<ErrorAnswer>(trimmed) {
         return Err(format_error_answer(err, computer, via));
     }
-    if let Ok(agent) = serde_json::from_str::<AgentAnswer>(trimmed)
-        && let Some(report) = agent.agent_status
-    {
-        return enrolled_from_agent(report, &agent.user, &agent.computer, computer, via).map(
-            |enrolled| EnrolledAnswer {
-                enrolled,
-                via_daemon: false,
-            },
-        );
-    }
-    serde_json::from_str::<DesktopEnrolled>(trimmed)
-        .map(|enrolled| EnrolledAnswer {
-            enrolled,
-            via_daemon: true,
-        })
-        .map_err(|error| {
-            fl!(
-                "devices-nearby-enroll-failed",
-                computer = computer,
-                via = via,
-                error = error.to_string()
-            )
-        })
-}
-
-fn enrolled_from_agent(
-    report: AgentReport,
-    user: &str,
-    reported_computer: &str,
-    fallback_label: &str,
-    via: &str,
-) -> Result<DesktopEnrolled, String> {
-    if !report.running || report.relays.is_empty() {
-        return Err(fl!(
-            "devices-nearby-enroll-no-relay",
-            computer = fallback_label
-        ));
-    }
-    let mut relays: Vec<String> = report
-        .relays
-        .iter()
-        .filter(|(_, state)| matches!(state, RelayState::Listening))
-        .map(|(url, _)| url.clone())
-        .collect();
-    if relays.is_empty() {
-        relays = report.relays.keys().cloned().collect();
-    }
-    if report.ssh_host_keys.is_empty() || user.trim().is_empty() {
-        return Err(fl!(
+    serde_json::from_str::<DesktopEnrolled>(trimmed).map_err(|error| {
+        fl!(
             "devices-nearby-enroll-failed",
-            computer = fallback_label,
+            computer = computer,
             via = via,
-            error = fl!("devices-nearby-enroll-missing-login")
-        ));
-    }
-    let name = reported_computer.trim();
-    let computer = if name.is_empty() {
-        fallback_label.to_owned()
-    } else {
-        name.to_owned()
-    };
-    Ok(DesktopEnrolled {
-        computer,
-        identity: report.identity,
-        relays,
-        route: report.route,
-        user: user.trim().to_owned(),
-        host_keys: report.ssh_host_keys,
-        attestation: None,
+            error = error.to_string()
+        )
     })
 }

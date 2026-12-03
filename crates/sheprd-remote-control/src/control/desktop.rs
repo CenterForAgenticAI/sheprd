@@ -16,17 +16,11 @@
 //! [`PairOutput::Claimed`].
 
 use super::fleet::bluetooth::{ApprovedFleet, ClaimFleet, Hint};
-use base64::{
-    Engine as _,
-    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
-};
-use p256::ecdsa::{Signature, VerifyingKey, signature::Verifier as _};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
-use sheprd_relay::RouteId;
-
-/// Domain prefix signed by a target host's P-256 route key in
-/// [`DesktopEnrolled::attestation_message`].
-pub const DESKTOP_ENROLL_ATTESTATION_PREFIX: &[u8] = b"sheprd-desktop-enroll-v1";
+pub use sheprd_relay_agent::attestation::{
+    DESKTOP_ENROLL_PREFIX as DESKTOP_ENROLL_ATTESTATION_PREFIX, DesktopAttestation,
+};
 
 /// The largest frame either side carries: what the Bluetooth helper takes.
 pub const MAX_FRAME: usize = 4096;
@@ -158,21 +152,9 @@ pub struct DesktopEnroll {
     pub relay_offer: Option<super::relays::Offer>,
 }
 
-/// Cryptographic binding signed by the target host's P-256 route key over its
-/// enrollment answer and the enrolling desktop's dial and tunnel public keys.
-/// Proves that the holder of `route`'s private key endorsed `identity`, `user`,
-/// `relays`, and `host_keys` for this specific desktop.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct DesktopAttestation {
-    /// Target's P-256 route verifying key, SEC1 compressed (33 bytes), base64url.
-    pub route_key: String,
-    /// ECDSA P-256 SHA-256 signature (`r || s`, 64 bytes) over
-    /// [`DesktopEnrolled::attestation_message`], base64url.
-    pub signature: String,
-}
-
-/// What a target machine answers to `desktop-enroll`: everything this
-/// computer needs to reach it through its relays (`desktop-save`).
+/// What a target machine answers to `desktop-enroll` (or `sheprd-relay-agent
+/// authorize --json`): everything this computer needs to reach it through its
+/// relays (`desktop-save`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DesktopEnrolled {
     /// What the target calls itself.
@@ -187,9 +169,10 @@ pub struct DesktopEnrolled {
     pub user: String,
     /// Its SSH host public keys (`TYPE BASE64`), pinned strictly.
     pub host_keys: Vec<String>,
-    /// Optional P-256 route-key signature binding `route`, `identity`, `user`,
-    /// `relays`, and `host_keys` to the enrolling desktop's keys. Always
-    /// attached by `sheprd-remote-control desktop-enroll`.
+    /// P-256 route-key signature binding `route`, `identity`, `user`,
+    /// `relays`, and `host_keys` to the enrolling desktop's keys. Attached by
+    /// both `sheprd-remote-control desktop-enroll` and `sheprd-relay-agent
+    /// authorize --json`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attestation: Option<DesktopAttestation>,
 }
@@ -200,65 +183,35 @@ impl DesktopEnrolled {
     /// public keys).
     #[must_use]
     pub fn attestation_message(&self, dial: &str, tunnel: &str) -> Option<Vec<u8>> {
-        fn push_text(out: &mut Vec<u8>, text: &str) -> Option<()> {
-            let len = u16::try_from(text.len()).ok()?;
-            out.extend_from_slice(&len.to_be_bytes());
-            out.extend_from_slice(text.as_bytes());
-            Some(())
-        }
-        let mut out = Vec::with_capacity(256);
-        out.extend_from_slice(DESKTOP_ENROLL_ATTESTATION_PREFIX);
-        for field in [&self.route, &self.identity, &self.user, dial, tunnel] {
-            push_text(&mut out, field)?;
-        }
-        let mut relays: Vec<&str> = self.relays.iter().map(String::as_str).collect();
-        relays.sort_unstable();
-        out.extend_from_slice(&u16::try_from(relays.len()).ok()?.to_be_bytes());
-        for relay in relays {
-            push_text(&mut out, relay)?;
-        }
-        let mut host_keys: Vec<&str> = self.host_keys.iter().map(String::as_str).collect();
-        host_keys.sort_unstable();
-        out.extend_from_slice(&u16::try_from(host_keys.len()).ok()?.to_be_bytes());
-        for key in host_keys {
-            push_text(&mut out, key)?;
-        }
-        Some(out)
+        sheprd_relay_agent::attestation::message(
+            &self.route,
+            &self.identity,
+            &self.user,
+            dial,
+            tunnel,
+            &self.relays,
+            &self.host_keys,
+        )
     }
 
     /// Whether [`Self::attestation`] carries a valid P-256 route key whose
-    /// [`RouteId`] matches [`Self::route`] and a valid ECDSA signature over
-    /// [`Self::attestation_message`] for `dial` and `tunnel`.
+    /// [`sheprd_relay::RouteId`] matches [`Self::route`] and a valid ECDSA
+    /// signature over [`Self::attestation_message`] for `dial` and `tunnel`.
     #[must_use]
     pub fn verify_attestation(&self, dial: &str, tunnel: &str) -> bool {
         let Some(att) = &self.attestation else {
             return false;
         };
-        let Some(expected_route) = RouteId::parse(&self.route) else {
-            return false;
-        };
-        let (Ok(key_bytes), Ok(sig_bytes)) = (
-            URL_SAFE_NO_PAD.decode(&att.route_key),
-            URL_SAFE_NO_PAD.decode(&att.signature),
-        ) else {
-            return false;
-        };
-        if key_bytes.len() != 33 || sig_bytes.len() != 64 {
-            return false;
-        }
-        let (Ok(verifying_key), Ok(signature)) = (
-            VerifyingKey::from_sec1_bytes(&key_bytes),
-            Signature::from_slice(&sig_bytes),
-        ) else {
-            return false;
-        };
-        if RouteId::of(&verifying_key) != expected_route {
-            return false;
-        }
-        let Some(message) = self.attestation_message(dial, tunnel) else {
-            return false;
-        };
-        verifying_key.verify(&message, &signature).is_ok()
+        sheprd_relay_agent::attestation::verify(
+            att,
+            &self.route,
+            &self.identity,
+            &self.user,
+            dial,
+            tunnel,
+            &self.relays,
+            &self.host_keys,
+        )
     }
 }
 
