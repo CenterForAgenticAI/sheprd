@@ -87,6 +87,9 @@ impl SettingsWindow {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
             }
+            "status-keep-awake-on-launch" => {
+                c.status_bar.keep_awake_on_launch != d.status_bar.keep_awake_on_launch
+            }
             "status-theme" => c.status_bar.theme != d.status_bar.theme,
             "status-shortcuts" => c.status_bar.shortcuts != d.status_bar.shortcuts,
             "status-report-issue" => c.status_bar.report_issue != d.status_bar.report_issue,
@@ -260,6 +263,12 @@ impl SettingsWindow {
                         c.status_bar.keep_awake,
                         Preference::StatusBar(crate::config::status_bar::Edit::KeepAwake(
                             !c.status_bar.keep_awake,
+                        )),
+                    ),
+                    "status-keep-awake-on-launch" => (
+                        c.status_bar.keep_awake_on_launch,
+                        Preference::StatusBar(crate::config::status_bar::Edit::KeepAwakeOnLaunch(
+                            !c.status_bar.keep_awake_on_launch,
                         )),
                     ),
                     "tabs-agent-title" => (

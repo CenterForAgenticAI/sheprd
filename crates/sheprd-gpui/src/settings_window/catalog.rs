@@ -359,6 +359,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-theme",
         "settings-status-theme",
         "",
