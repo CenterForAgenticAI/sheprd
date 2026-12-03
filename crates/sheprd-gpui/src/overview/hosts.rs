@@ -225,13 +225,21 @@ impl SheprdWindow {
                                 .text_color(rgb(theme.muted))
                                 .child(agents),
                         )
-                        .child(meter(look, fl!("overview-meter-cpu"), None, cpu, CPU_WARN))
+                        .child(meter(
+                            look,
+                            fl!("overview-meter-cpu"),
+                            None,
+                            cpu,
+                            CPU_WARN,
+                            None,
+                        ))
                         .child(meter(
                             look,
                             fl!("overview-meter-memory"),
                             None,
                             memory,
                             MEMORY_WARN,
+                            None,
                         ))
                         .when_some(gpu, |card, gpu| {
                             card.when(gpu.busy.is_some(), |card| {
@@ -241,6 +249,7 @@ impl SheprdWindow {
                                     None,
                                     gpu.busy,
                                     GPU_WARN,
+                                    None,
                                 ))
                             })
                             .when_some(gpu.memory, |card, memory| {
@@ -250,6 +259,7 @@ impl SheprdWindow {
                                     None,
                                     Some(memory.percent()),
                                     VRAM_WARN,
+                                    None,
                                 ))
                             })
                         })
@@ -266,6 +276,7 @@ impl SheprdWindow {
                                 }),
                                 disk.map(|disk| disk.used_percent()),
                                 DISK_WARN,
+                                Some(format!("overview-host-disk-{}", device.id)),
                             )
                             .debug_selector(move || selector.clone())
                         })
@@ -340,12 +351,17 @@ pub(super) fn agents_line(tally: Tally) -> String {
     }
 }
 
+/// Minimum width of a shrinking meter bar so the fill stays legible even when
+/// the terminal font is enlarged.
+const METER_MIN: f32 = 24.;
+
 fn meter(
     look: &Look,
     label: String,
     value: Option<String>,
     percent: Option<f32>,
     warn: f32,
+    selector_prefix: Option<String>,
 ) -> Div {
     let theme = look.theme;
     let fill = percent
@@ -358,7 +374,13 @@ fn meter(
         (None, Some(percent)) => format!("{percent:.0}%"),
         (None, None) => "—".to_owned(),
     };
+    let bar_selector = selector_prefix
+        .as_ref()
+        .map(|prefix| format!("{prefix}-bar"));
+    let value_selector = selector_prefix.map(|prefix| format!("{prefix}-value"));
     div()
+        .w_full()
+        .min_w_0()
         .flex()
         .items_center()
         .gap_2()
@@ -366,20 +388,33 @@ fn meter(
         .child(div().flex_none().min_w(px(34.)).child(look.mono(label)))
         .child(
             div()
-                .w(px(METER))
+                .flex_1()
+                .min_w(px(METER_MIN))
+                .max_w(px(METER))
                 .h(px(4.))
-                .flex_none()
                 .rounded_full()
+                .overflow_hidden()
                 .bg(rgb(theme.active))
+                .when_some(bar_selector, |bar, selector| {
+                    bar.debug_selector(move || selector.clone())
+                })
                 .when_some(percent.zip(fill), |bar, (percent, fill)| {
                     bar.child(
                         div()
                             .h_full()
                             .rounded_full()
-                            .w(px(METER * percent.clamp(0., 100.) / 100.))
+                            .w(relative(percent.clamp(0., 100.) / 100.))
                             .bg(rgb(fill)),
                     )
                 }),
         )
-        .child(look.mono(text).text_color(rgb(text_color)))
+        .child(
+            look.mono(text)
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(text_color))
+                .when_some(value_selector, |el, selector| {
+                    el.debug_selector(move || selector.clone())
+                }),
+        )
 }
