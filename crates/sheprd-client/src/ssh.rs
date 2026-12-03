@@ -44,14 +44,14 @@ mod serve;
 #[cfg(all(test, unix))]
 use git_config::config_command;
 pub use git_config::{remote_config_value, remote_origin_url};
-#[cfg(all(test, unix))]
-use probe::probe_command;
+#[cfg(test)]
+use probe::classify_probe_with;
 pub use probe::{HostProbe, probe_host, probe_host_with, probe_terminals};
 use probe::{PROBE_CANDIDATE, PROBE_CORE, PROBE_DONE};
 #[cfg_attr(not(any(windows, test)), allow(unused_imports))]
 pub(crate) use probe::{classify_probe, selected_probe_script};
-#[cfg(test)]
-use probe::{classify_probe_with, probe_script};
+#[cfg(all(test, unix))]
+use probe::{probe_command, probe_script};
 pub use serve::{remote_socket, serve_command};
 mod banner;
 use banner::run as run_reading_banner;

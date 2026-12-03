@@ -237,6 +237,11 @@ impl Peer {
         .unwrap();
         view.live.snapshot = Some(Arc::new(snapshot.clone()));
         view.live.status = ConnectionStatus::Connected;
+        // Clear any disconnect error the brief `view.reconnect(cx)` above may
+        // have raced into `inbox` before `detach(false)` retired it.
+        view.live.error = None;
+        view.live.ssh_failure = None;
+        view.live.missing_installation = false;
         view.live.surface = Some(Arc::new(PaneSurfaceFrame {
             boot_id: snapshot.boot_id,
             projection_revision: snapshot.revision,
