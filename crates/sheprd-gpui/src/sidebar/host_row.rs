@@ -75,7 +75,7 @@ impl SheprdWindow {
         let removing = self.device_removing(endpoint);
         let endpoint_collapsed = endpoint.collapsed;
         let endpoint_label = endpoint.label.clone();
-        let connected = endpoint.live.status.is_connected();
+        let connected = self.host_online(endpoint);
         // Of cloud machines, only Azure's load is read so far.
         let host = crate::usage::Host::load_of(&endpoint.connection.target);
         let reading = host.as_ref().and_then(|host| self.system_load.get(host));
@@ -371,7 +371,7 @@ impl SheprdWindow {
                             .size(px(dot))
                             .flex_none()
                             .rounded_full()
-                            .bg(rgb(if endpoint.live.status.is_connected() {
+                            .bg(rgb(if connected {
                                 crate::menu::online(theme)
                             } else {
                                 theme.muted

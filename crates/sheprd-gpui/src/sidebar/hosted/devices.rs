@@ -76,7 +76,7 @@ impl SheprdWindow {
                     snapshot,
                 )
                     .hash(hasher);
-                live.status.is_connected().hash(hasher);
+                self.endpoint_online(index).hash(hasher);
             });
             for key in &endpoint.collapsed_repos {
                 mix(&|hasher| (index, key).hash(hasher));
@@ -105,7 +105,6 @@ impl SheprdWindow {
             .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
             .map(|(index, endpoint)| {
                 let selected = index == self.selected_endpoint;
-                let live = if selected { &self.live } else { &endpoint.live };
                 let host = crate::usage::Host::load_of(&endpoint.connection.target);
                 // As the classic row: CPU and memory, the GPU's line, and
                 // disk space when the sidebar shows them. `sidebar_load`
@@ -144,7 +143,7 @@ impl SheprdWindow {
                     "wash": mark.wash.map(|wash| format!("#{:06x}{:02x}", wash.color, wash.alpha)),
                     "opacity": mark.opacity(),
                     "collapsed": folded,
-                    "connected": live.status.is_connected(),
+                    "connected": self.endpoint_online(index),
                     "enabled": endpoint.enabled,
                     "id": endpoint.id,
                     "label": endpoint.label,
