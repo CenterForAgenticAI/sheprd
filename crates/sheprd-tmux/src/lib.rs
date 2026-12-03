@@ -3,7 +3,7 @@ mod agent;
 pub use agent::AgentReport;
 mod control;
 mod host;
-pub use host::{CommandHost, CommandTask};
+pub use host::{CommandHost, CommandTask, HostCommand};
 mod recovery;
 pub use recovery::ChatRecovery;
 mod terminal;
@@ -73,7 +73,8 @@ impl Tmux {
         self.with_command(command, false, Self::output)
     }
 
-    fn output(command: Command) -> Result<Vec<u8>> {
+    fn output(host_command: HostCommand) -> Result<Vec<u8>> {
+        let (command, _lease) = host_command.into_parts();
         let mut out = Vec::new();
         sheprd_client::run_script_command(
             command,

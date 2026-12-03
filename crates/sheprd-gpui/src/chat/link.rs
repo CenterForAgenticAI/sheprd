@@ -330,6 +330,11 @@ fn run(
             {
                 Error::NoSharedLogin
             }
+            Err(sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Timeout))
+                if waits_for_shared(&host, false) =>
+            {
+                Error::NoSharedLogin
+            }
             Ok((command, _channel)) => run(Dial::Process(command), since, queued, events, socket),
             Err(error) => Error::Remote(error),
         };
