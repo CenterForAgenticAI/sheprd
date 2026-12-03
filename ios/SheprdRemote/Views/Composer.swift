@@ -131,6 +131,9 @@ struct Composer: View {
             // Said here too: the camera hides this composer without ending
             // it, and coming back with the same words changes nothing.
             model.fleet.composer(id, in: key, drafted: !draft.isEmpty || !pictures.isEmpty)
+            // What it opened with may give way to a draft begun elsewhere;
+            // words typed from now on may not.
+            shared.restored(draft)
             observeSharedDraft()
         }
         .onDisappear {
@@ -398,17 +401,23 @@ struct Composer: View {
 
     /// Tells the chat what the composer holds now, when it does not know
     /// yet. A draft that fails to go out is not shown as a problem: the
-    /// next edit tries again.
+    /// next edit or draft seen tries again.
     private func shareDraft() {
         sharing?.cancel()
         sharing = nil
         guard destination == .chat, !readOnly, let command = shared.edited(draft) else { return }
+        let text = draft
         let fleet = model.fleet
         let key = key
         let before = draftSend
         draftSend = Task {
             await before?.value
-            _ = await fleet.send(command, to: key)
+            let failure = await fleet.send(command, to: key)
+            // Until it arrives, a draft from elsewhere waits; once it has,
+            // that draft is weighed. One that failed goes again with the
+            // next edit or draft seen, never in a loop while offline.
+            shared.delivered(text, reached: failure == nil)
+            if failure == nil { observeSharedDraft() }
         }
     }
 

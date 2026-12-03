@@ -236,6 +236,7 @@ impl SheprdWindow {
                     {
                         composer.update(cx, |input, cx| input.set_text_at(text, text.len(), cx));
                         pane.draft_seen = Some(*version);
+                        pane.shared_draft.restored(text);
                     }
                     pane.composer_typed = Some(cx.subscribe_in(
                         &composer,

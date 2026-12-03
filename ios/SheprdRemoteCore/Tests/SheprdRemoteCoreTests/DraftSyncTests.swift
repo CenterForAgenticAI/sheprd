@@ -24,6 +24,7 @@ struct DraftSyncTests {
     @Test func aDraftBegunElsewhereFillsTheComposer() {
         let desk = UUID()
         var sync = DraftSync()
+        sync.restored("restored")
         // The shared draft wins over one restored here.
         #expect(sync.observe(Draft(text: "from the desk", editor: desk), typed: "restored") == "from the desk")
         // Taken text is not sent back.
@@ -94,12 +95,45 @@ struct DraftSyncTests {
     @Test func aClearedDraftClearsARestoredOneButANewProgramDoesNot() {
         let desk = UUID()
         var sync = DraftSync()
+        sync.restored("kept")
         #expect(sync.observe(Draft(text: "", editor: desk), typed: "kept") == "")
         #expect(sync.edited("") == nil)
         #expect(sync.observe(Draft(text: "typed", editor: desk), typed: "") == "typed")
         #expect(sync.observe(Draft(), typed: "typed") == nil)
         #expect(sync.synced == "")
         #expect(sent(sync.edited("typed")) == "typed")
+    }
+
+    /// Words typed while a cached transcript showed, before the program's
+    /// draft, are not replaced by it.
+    @Test func wordsTypedBeforeTheFirstDraftAreNotReplaced() {
+        var sync = DraftSync()
+        sync.restored("kept")
+        #expect(sync.observe(Draft(text: "from the desk", editor: UUID()), typed: "kept, and more") == nil)
+        #expect(sent(sync.edited("kept, and more")) == "kept, and more")
+    }
+
+    /// A draft that comes while an edit is on its way waits for it; the
+    /// edit coming back still wins over a draft taken meanwhile.
+    @Test func anEditOnItsWayIsNotReplacedAndALateOneStillWins() {
+        let desk = UUID()
+        var sync = DraftSync()
+        _ = sync.observe(Draft(), typed: "")
+        #expect(sent(sync.edited("mine")) == "mine")
+        #expect(sync.observe(Draft(text: "theirs", editor: desk), typed: "mine") == nil)
+        sync.delivered("mine", reached: true)
+        #expect(sync.observe(Draft(text: "theirs", editor: desk), typed: "mine") == "theirs")
+        #expect(sync.observe(Draft(text: "mine", editor: sync.editor), typed: "theirs") == "mine")
+        #expect(sync.edited("mine") == nil)
+    }
+
+    @Test func anEditThatDidNotArriveIsSentAgain() {
+        var sync = DraftSync()
+        _ = sync.observe(Draft(), typed: "")
+        #expect(sent(sync.edited("lost")) == "lost")
+        #expect(sync.edited("lost") == nil)
+        sync.delivered("lost", reached: false)
+        #expect(sent(sync.edited("lost")) == "lost")
     }
 
     @Test func draftsTravelAsDocumented() throws {

@@ -23,6 +23,13 @@ pub(crate) struct SharedDraft {
     waiting: bool,
 }
 
+impl SharedDraft {
+    /// The text a new composer opened with, kept on this computer.
+    pub(crate) fn restored(&mut self, text: &str) {
+        self.sync.restored(text);
+    }
+}
+
 impl SheprdWindow {
     /// Shows a draft another client typed in each chat whose composer has
     /// no edit waiting to be sent, and sends what was typed here once no
@@ -51,10 +58,15 @@ impl SheprdWindow {
             if pane.shared_draft.waiting {
                 continue;
             }
-            if let Some(command) = pane.shared_draft.sync.edited(&typed)
-                && let Err(error) = pane.send(command)
-            {
-                tracing::debug!(%error, "Cannot share a chat draft");
+            if let Some(command) = pane.shared_draft.sync.edited(&typed) {
+                // The link writes commands in order, so one handed to it
+                // arrives; should a draft taken meanwhile be older, the
+                // edit coming back puts it right.
+                let reached = pane
+                    .send(command)
+                    .inspect_err(|error| tracing::debug!(%error, "Cannot share a chat draft"))
+                    .is_ok();
+                pane.shared_draft.sync.delivered(&typed, reached);
             }
         }
     }

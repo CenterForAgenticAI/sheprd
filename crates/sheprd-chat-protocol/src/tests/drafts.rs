@@ -62,6 +62,7 @@ fn a_program_without_drafts_is_never_sent_one() {
 fn a_draft_begun_elsewhere_fills_the_composer() {
     let phone = EditorId::random();
     let mut sync = DraftSync::new();
+    sync.restored("restored");
     // The shared draft wins over one restored here.
     assert_eq!(
         sync.observe(Some(&draft("from the desk", phone)), "restored"),
@@ -92,6 +93,7 @@ fn a_restored_draft_is_shared_when_the_program_holds_none() {
 fn a_cleared_draft_clears_a_restored_one_but_a_new_program_does_not() {
     let phone = EditorId::random();
     let mut sync = DraftSync::new();
+    sync.restored("kept");
     // The phone sent what the desk had kept.
     assert_eq!(
         sync.observe(Some(&draft("", phone)), "kept"),
@@ -139,4 +141,51 @@ fn too_long_a_draft_stays_local() {
     let mut sync = DraftSync::new();
     sync.observe(Some(&Draft::default()), "");
     assert_eq!(sync.edited(&"x".repeat(MAX_PROMPT_SIZE + 1)), None);
+}
+
+#[test]
+fn words_typed_before_the_first_draft_are_not_replaced() {
+    let desk = EditorId::random();
+    let mut sync = DraftSync::new();
+    sync.restored("kept");
+    // Typed while the cached transcript showed, before the program's draft.
+    assert_eq!(
+        sync.observe(Some(&draft("from the desk", desk)), "kept, and more"),
+        None
+    );
+    assert_eq!(
+        sent(sync.edited("kept, and more")),
+        Some("kept, and more".into())
+    );
+}
+
+#[test]
+fn an_edit_on_its_way_is_not_replaced_and_a_late_one_still_wins() {
+    let desk = EditorId::random();
+    let mut sync = DraftSync::new();
+    sync.observe(Some(&Draft::default()), "");
+    assert_eq!(sent(sync.edited("mine")), Some("mine".into()));
+    // The desk's draft comes while the edit is on its way: it waits.
+    assert_eq!(sync.observe(Some(&draft("theirs", desk)), "mine"), None);
+    // Delivered: the desk's draft is weighed again and, as it is the
+    // program's latest, taken.
+    sync.delivered("mine", true);
+    assert_eq!(
+        sync.observe(Some(&draft("theirs", desk)), "mine"),
+        Some("theirs".into())
+    );
+    // Its own edit comes back after all: the program holds it, so it wins.
+    let mine = draft("mine", sync.editor());
+    assert_eq!(sync.observe(Some(&mine), "theirs"), Some("mine".into()));
+    assert_eq!(sync.edited("mine"), None);
+}
+
+#[test]
+fn an_edit_that_did_not_arrive_is_sent_again() {
+    let mut sync = DraftSync::new();
+    sync.observe(Some(&Draft::default()), "");
+    assert_eq!(sent(sync.edited("lost")), Some("lost".into()));
+    assert_eq!(sync.edited("lost"), None, "once while on its way");
+    sync.delivered("lost", false);
+    assert_eq!(sent(sync.edited("lost")), Some("lost".into()));
 }
