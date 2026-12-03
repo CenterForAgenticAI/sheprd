@@ -199,7 +199,7 @@ jobs:
     # fork's pull request, or a bot's such as Dependabot's, which brings in
     # new dependencies' build scripts, stays on hosted runners.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER) || toJSON(matrix.runner)) }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.runner == 'macos-15' && 120 || 60 }}
     permissions:
       contents: read
     env:
@@ -304,11 +304,12 @@ jobs:
         if: matrix.features == 'all' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}" --all-features
       # The `moonframe` feature's Luau layout loads only at run time: load every
-      # module and report what fails, without a window. The default build
-      # checks the copy compiled in; all features read the sources.
+      # module and report what fails, without a window. The CLI integration
+      # tests already build `sheprd` with this matrix's features: the default
+      # build checks the copy compiled in; all features read the sources.
       - name: Check the Moonframe layout
         if: needs.commits.outputs.gpui == 'true'
-        run: cargo run --locked -p sheprd-gpui ${{ matrix.features == 'all' && '--all-features' || '' }} -- --check
+        run: ./target/debug/sheprd --check
 
   # Match the other platforms' Rust checks without an extra optimized build,
   # in the merge queue, on main, and on pull requests that need every platform.
