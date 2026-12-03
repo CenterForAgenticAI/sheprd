@@ -421,3 +421,37 @@ fn dropping_from_collapsed_rail_expands_sidebar_to_show_controls(cx: &mut TestAp
     });
     assert!(cx.debug_bounds("inline-drop-copy-host-build-box").is_some());
 }
+
+#[gpui::test]
+fn dragging_over_collapsed_rail_opens_popout_drop_drawer_below_titlebar(cx: &mut TestAppContext) {
+    let (view, cx) = open_multi_host(cx);
+    view.update(cx, |view, cx| {
+        view.sidebar_visible = false;
+        cx.notify();
+    });
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.sidebar_mode(), crate::sidebar::SidebarMode::Rail);
+    });
+    assert!(cx.debug_bounds("rail-host-drop-drawer").is_none());
+
+    let rail = cx.debug_bounds("sidebar-rail").unwrap();
+    let over_rail = point(rail.origin.x + px(16.), rail.origin.y + px(80.));
+    cx.simulate_event(FileDropEvent::Entered {
+        position: over_rail,
+        paths: ExternalPaths(vec![PathBuf::from("/tmp/notes.md")].into()),
+    });
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| full_draw(window, cx).clear(cx));
+
+    let drawer = cx
+        .debug_bounds("rail-host-drop-drawer")
+        .expect("pop-out rail drop drawer rendered");
+    assert!(
+        drawer.origin.x >= rail.origin.x + rail.size.width - px(1.),
+        "drawer {drawer:?} should sit beside rail {rail:?}"
+    );
+    assert!(cx.debug_bounds("host-drop-card-build-box").is_some());
+    assert!(cx.debug_bounds("host-drop-card-local").is_none());
+}
