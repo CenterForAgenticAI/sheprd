@@ -344,7 +344,7 @@ impl SheprdWindow {
             return;
         }
         let mono = self.config.terminal.family.clone();
-        let ui = self.config.ui.family.clone();
+        let ui = self.config.ui.font();
         let Some(picker) = self.menu.worktree.as_mut().map(|source| &mut source.base) else {
             return;
         };
@@ -355,7 +355,7 @@ impl SheprdWindow {
         picker.list = Some(
             Dropdown::open(ID, picker.choices(), picker.chosen_row(), window, cx)
                 .with_detail_font(mono.into())
-                .measured_in(font(ui), cx),
+                .measured_in(ui, cx),
         );
         // Opening reads the branches again, so the hashes shown are current.
         self.list_worktree_bases(cx);

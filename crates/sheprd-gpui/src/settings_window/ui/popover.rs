@@ -21,13 +21,15 @@ impl Dropdown {
         field: DropdownField,
         options: Vec<SharedString>,
         selected: usize,
+        face: Font,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
         let choices = options.into_iter().map(Choice::from).collect();
         Self {
             field,
-            list: dropdown::Dropdown::open(field.selector(), choices, selected, window, cx),
+            list: dropdown::Dropdown::open(field.selector(), choices, selected, window, cx)
+                .measured_in(face, cx),
         }
     }
 

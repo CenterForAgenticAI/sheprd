@@ -135,7 +135,14 @@ impl SettingsWindow {
         if self.quitting {
             return;
         }
-        self.dropdown = Some(ui::Dropdown::open(field, options, selected, window, cx));
+        self.dropdown = Some(ui::Dropdown::open(
+            field,
+            options,
+            selected,
+            self.config.ui.font(),
+            window,
+            cx,
+        ));
         cx.notify();
     }
 

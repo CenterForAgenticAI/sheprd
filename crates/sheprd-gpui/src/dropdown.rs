@@ -167,6 +167,11 @@ impl Dropdown {
         self.rank(cx);
     }
 
+    #[cfg(test)]
+    pub(crate) fn measured_font(&self) -> Option<&Font> {
+        self.font.as_ref()
+    }
+
     fn rank(&mut self, cx: &App) {
         let Some(face) = &self.font else {
             self.ranked = by_characters(&self.choices);
@@ -178,11 +183,18 @@ impl Dropdown {
             text.resolve_font(&font(family.clone()))
         });
         // Glyphs scale with the size alike, so any size ranks the same.
+        // Characters drawn from a fallback face (such as CJK or emoji) keep
+        // an em-width estimate rather than collapsing to zero.
+        let fallback = text
+            .advance(label_font, px(16.), 'W')
+            .map_or(16., |advance| f32::from(advance.width));
         self.ranked = by_width(&self.choices, |run, detail| {
             let font_id = if detail { detail_font } else { label_font };
             run.chars()
-                .filter_map(|ch| text.advance(font_id, px(16.), ch).ok())
-                .map(|advance| f32::from(advance.width))
+                .map(|ch| {
+                    text.advance(font_id, px(16.), ch)
+                        .map_or(fallback, |advance| f32::from(advance.width))
+                })
                 .sum()
         });
     }
