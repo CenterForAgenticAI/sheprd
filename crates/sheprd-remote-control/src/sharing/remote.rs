@@ -134,7 +134,7 @@ mod tests {
         };
         let (resolved, command) = build_command(&source).unwrap();
         assert_eq!(resolved, endpoint);
-        #[cfg(not(windows))]
+        #[cfg(unix)]
         assert_eq!(command.get_program(), "ssh");
         #[cfg(windows)]
         assert!(std::path::Path::new(command.get_program()).ends_with("ssh.exe"));

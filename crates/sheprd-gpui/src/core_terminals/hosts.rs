@@ -360,6 +360,15 @@ impl CoreTerminals {
     ) -> bool {
         let mut changed = false;
         for host in self.hosts() {
+            let poll_tmux = cfg!(feature = "tmux")
+                && ((host == Host::Local && tmux_preferred)
+                    || self.tabs.values().any(|shown| {
+                        shown.host == host
+                            && shown.panes.terminals().into_iter().any(TerminalId::is_tmux)
+                    }));
+            if !poll_tmux && let Some(infos) = self.infos_of_mut(&host) {
+                changed |= infos.clear_tmux_available();
+            }
             if !self
                 .infos_of(&host)
                 .is_some_and(|infos| infos.needs_poll(now))
@@ -376,18 +385,13 @@ impl CoreTerminals {
                 .then(|| self.backend_of(&host).cloned())
                 .flatten()
                 .map(super::provider::Provider::Core);
-            let tmux = if cfg!(feature = "tmux")
-                && ((host == Host::Local && tmux_preferred)
-                    || self.tabs.values().any(|shown| {
-                        shown.host == host
-                            && shown.panes.terminals().into_iter().any(TerminalId::is_tmux)
-                    })) {
-                self.tmux_on(&host, 0)
-            } else {
-                None
-            };
+            let tmux = poll_tmux.then(|| self.tmux_on(&host, 0)).flatten();
+            let has_tmux = tmux.is_some();
             if let Some(infos) = self.infos_of_mut(&host) {
                 changed |= infos.poll(core, tmux, now);
+                if !has_tmux {
+                    changed |= infos.clear_tmux_available();
+                }
             }
         }
         changed
