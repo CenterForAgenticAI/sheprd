@@ -462,14 +462,18 @@ impl SheprdWindow {
     }
 
     /// How a dispatch starts a chat on this machine, as a new worktree's
-    /// chat starts; `None` while chats are off or `herdr-acp` is not found.
-    fn orchestrator_chats(&self) -> Option<super::view::Chats> {
+    /// chat starts; `None` while chats are off, or `herdr-acp` is not found
+    /// or too old to take the brief that carries the prompt.
+    pub(crate) fn orchestrator_chats(&self) -> Option<super::view::Chats> {
         if !self.config.features.acp_chats {
             return None;
         }
         let crate::chat::Program::Found(program) = &self.chats.program else {
             return None;
         };
+        if !self.chats.program_briefs {
+            return None;
+        }
         Some(super::view::Chats {
             program: program.clone(),
             choice: self.chats.program_choice,

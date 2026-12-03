@@ -78,8 +78,9 @@ and the dialog says which. With no pick, or on another host, the agent uses its
 own default.
 
 The dialog can start the agent in a chat instead (Terminal / Chat, under
-Agent), where the window can start one: ACP chats on, its `herdr-acp` found,
-and the dispatch going to this machine's Herdr 1 on the repository's own host.
+Agent), where the window can start one: ACP chats on, its `herdr-acp` found
+and new enough to take `--brief-file` (read once from its `--help`), and the
+dispatch going to this machine's Herdr 1 on the repository's own host.
 It offers the installed agents that have a chat `[chat] agents` allows, and
 hides the Model field, since a chat starts with the model last picked in its
 own picker. The worker (`actions/chat.rs`) writes the prompt to a private

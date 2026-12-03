@@ -236,7 +236,8 @@ pub(crate) struct Starting {
 
 impl SheprdWindow {
     /// Looks for the program once, off the UI thread, and checks whether it
-    /// accepts `--choose` before publishing it so no early start omits it.
+    /// accepts `--choose` and a brief before publishing it so no early start
+    /// omits the one or gives the other to a program that refuses it.
     pub(super) fn locate_chat_program(&mut self, cx: &mut Context<Self>) {
         if self.chats.program != Program::Unknown {
             return;
@@ -246,15 +247,17 @@ impl SheprdWindow {
         let found = executor.spawn(async {
             let program = locate()?;
             let choice = AgentChoice::of(&program);
-            Some((program, choice))
+            let briefs = takes_briefs(&program);
+            Some((program, choice, briefs))
         });
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 match found {
-                    Some((program, choice)) => {
+                    Some((program, choice, briefs)) => {
                         this.chats.program = Program::Found(program);
                         this.chats.program_choice = choice;
+                        this.chats.program_briefs = briefs;
                         this.retry_deferred_local_chat_agents(cx);
                     }
                     None => {

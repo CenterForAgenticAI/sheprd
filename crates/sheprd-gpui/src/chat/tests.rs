@@ -35,6 +35,7 @@ mod core_panes;
 #[cfg(feature = "diagram")]
 mod diagrams;
 mod discovery;
+mod dispatch_brief;
 mod drafts;
 mod earlier;
 mod effects;
