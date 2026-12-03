@@ -354,7 +354,11 @@ pub(super) fn parse(output: &[u8], target: &str, host_keys: HostKeys) -> Option<
             continue;
         }
 
-        let normalized = normalize_option_value(value);
+        let normalized = if is_boolean_option(&key) {
+            value.to_ascii_lowercase()
+        } else {
+            value.to_owned()
+        };
         depends_on_original_host |= uses_original_host_token(&normalized);
         options.entry(key).or_default().push(normalized);
     }
@@ -390,16 +394,44 @@ fn is_unset_none_option(key: &str) -> bool {
     )
 }
 
-fn normalize_option_value(value: &str) -> String {
-    if value.eq_ignore_ascii_case("yes")
-        || value.eq_ignore_ascii_case("no")
-        || value.eq_ignore_ascii_case("true")
-        || value.eq_ignore_ascii_case("false")
-    {
-        value.to_ascii_lowercase()
-    } else {
-        value.to_owned()
-    }
+/// Purely boolean `ssh -G` options that never accept filesystem paths or
+/// arbitrary strings. Path-valued options (`IdentityFile`, `CertificateFile`,
+/// `IdentityAgent`, `ForwardAgent`, `SecurityKeyProvider`, `PKCS11Provider`,
+/// etc.) stay byte-exact so case-sensitive paths like `TRUE` vs `true` never
+/// collide.
+fn is_boolean_option(key: &str) -> bool {
+    matches!(
+        key,
+        "batchmode"
+            | "canonicalizefallbacklocal"
+            | "canonicalizehostname"
+            | "checkhostip"
+            | "clearallforwardings"
+            | "compression"
+            | "enableescapecommandline"
+            | "enablesshkeysign"
+            | "exitonforwardfailure"
+            | "forkafterauthentication"
+            | "forwardx11"
+            | "forwardx11trusted"
+            | "gatewayports"
+            | "gssapiauthentication"
+            | "gssapidelegatecredentials"
+            | "hashknownhosts"
+            | "hostbasedauthentication"
+            | "identitiesonly"
+            | "kbdinteractiveauthentication"
+            | "nohostauthenticationforlocalhost"
+            | "passwordauthentication"
+            | "permitlocalcommand"
+            | "proxyusefdpass"
+            | "pubkeyauthentication"
+            | "stdinnull"
+            | "streamlocalbindunlink"
+            | "tcpkeepalive"
+            | "visualhostkey"
+            | "warnweakcrypto"
+    )
 }
 
 #[cfg(test)]

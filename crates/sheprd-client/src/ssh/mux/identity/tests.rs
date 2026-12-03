@@ -124,6 +124,31 @@ fn distinct_accounts_keys_proxies_revocations_and_host_key_policies_never_collid
     // Unverified host-key policy must stay strictly isolated from verified.
     let skip_keys = parse(&sample(""), "box", HostKeys::Skip).unwrap();
     assert_ne!(base, skip_keys);
+
+    // Path-valued options stay case-sensitive even if named like booleans.
+    let key_upper = parse(
+        &String::from_utf8(sample(""))
+            .unwrap()
+            .replace("~/.ssh/id_ed25519_sk", "TRUE")
+            .into_bytes(),
+        "box",
+        HostKeys::Verify,
+    )
+    .unwrap();
+    let key_lower = parse(
+        &String::from_utf8(sample(""))
+            .unwrap()
+            .replace("~/.ssh/id_ed25519_sk", "true")
+            .into_bytes(),
+        "box",
+        HostKeys::Verify,
+    )
+    .unwrap();
+    assert_ne!(key_upper, key_lower);
+
+    let agent_upper = parse(&sample("identityagent YES\n"), "box", HostKeys::Verify).unwrap();
+    let agent_lower = parse(&sample("identityagent yes\n"), "box", HostKeys::Verify).unwrap();
+    assert_ne!(agent_upper, agent_lower);
 }
 
 #[test]
