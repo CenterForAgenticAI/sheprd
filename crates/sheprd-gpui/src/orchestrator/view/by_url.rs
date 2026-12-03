@@ -76,6 +76,8 @@ impl OrchestratorView {
     /// Opens the item named by `key` on its list (Pull requests, Tasks, or
     /// Issues) with its row revealed, selected, and scrolled to, whatever the
     /// search and filters would hide; `None` when the section has no such item.
+    /// Only tests open an item without naming its list.
+    #[cfg(test)]
     pub(crate) fn open_item(&mut self, key: &str, cx: &mut Context<Self>) -> Option<Tab> {
         let tab = self.tab_for_item(key)?;
         self.open_item_in(key, tab, cx).then_some(tab)
