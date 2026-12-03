@@ -95,6 +95,8 @@ pub(crate) struct ChatPane {
     /// The version of the kept draft this composer restored or last wrote,
     /// the only one it may clear (`super::drafts`).
     pub(crate) draft_seen: super::drafts::Seen,
+    /// The composer's share of the draft the chat's program keeps.
+    pub(crate) shared_draft: super::drafts::shared::SharedDraft,
     /// The message effects met and playing.
     pub(crate) effects: super::effects::Effects,
     /// The last command this window could not send.
@@ -265,6 +267,7 @@ impl ChatPane {
             composer_typed: None,
             dialed: None,
             draft_seen: None,
+            shared_draft: Default::default(),
             effects: Default::default(),
             error: None,
             expanded: HashSet::new(),

@@ -96,6 +96,10 @@ pub enum Change {
     Thread {
         thread: crate::thread::Thread,
     },
+    /// A composer changed the chat's unsent text (revision 7).
+    Draft {
+        draft: crate::Draft,
+    },
 }
 
 impl Transcript {
@@ -189,6 +193,7 @@ impl Transcript {
                 thread.validate()?;
                 self.thread = Some(thread.clone());
             }
+            Change::Draft { draft } => self.draft = Some(draft.clone()),
         }
         Ok(())
     }

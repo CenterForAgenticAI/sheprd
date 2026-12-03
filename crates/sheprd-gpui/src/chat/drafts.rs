@@ -24,6 +24,8 @@ const FILE: &str = "chat-drafts.json";
 /// How long typing must pause before the drafts are written.
 const SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
+pub(crate) mod shared;
+
 /// The pane a draft was typed in, named so the sidebar can find its row for
 /// any listed host, not only the one the window shows.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

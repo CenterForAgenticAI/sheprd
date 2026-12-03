@@ -442,6 +442,7 @@ impl Chat {
             revision: PHONE_REVISION,
             since,
             version: VERSION,
+            drafts: true,
         };
         if thread::Builder::new()
             .name("herdr-remote-chat-writer".into())

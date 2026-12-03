@@ -231,6 +231,8 @@ pub fn dispatch(
             ..
         }
         | Command::GuestPrompt { .. } => return Err(Rejection::Unsupported),
+        // T3 threads keep no drafts, and their transcripts offer none.
+        Command::SetDraft { .. } => return Err(Rejection::Unsupported),
         Command::Prompt {
             text, attachments, ..
         } => {

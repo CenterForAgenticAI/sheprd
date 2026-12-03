@@ -456,6 +456,7 @@ fn serve(
         revision: REVISION,
         since,
         version: VERSION,
+        drafts: false,
     };
     if let Err(error) = thread::Builder::new()
         .name("herdr-gui-chat-writer".into())
