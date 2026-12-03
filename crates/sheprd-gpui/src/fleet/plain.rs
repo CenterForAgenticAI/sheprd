@@ -59,7 +59,7 @@ pub(crate) fn strict_target(target: &ConnectTarget) -> Result<String, Error> {
     }
 }
 
-fn known_keys(target: &str) -> Result<Vec<String>, Error> {
+pub(super) fn known_keys(target: &str) -> Result<Vec<String>, Error> {
     sheprd_client::known_host_keys(target).map_err(Error::Trust)
 }
 

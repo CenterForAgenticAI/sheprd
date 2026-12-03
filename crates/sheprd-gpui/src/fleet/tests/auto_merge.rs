@@ -5,10 +5,12 @@
 
 use super::*;
 use crate::fleet::{
-    flows::should_auto_invite,
+    flows::{InviteCheck, bundle_removed_host, should_auto_invite},
     plain::{PlainCheck, should_auto_share},
 };
-use sheprd_remote_control::control::fleet::{HostId, HostKind, HostView, Kind, MemberView};
+use sheprd_remote_control::control::fleet::{
+    Bundle, Ca, HostId, HostIntro, HostKind, HostView, Kind, MemberView, SelfRecord, Verified,
+};
 
 fn ssh(target: &str) -> ConnectTarget {
     ConnectTarget::Ssh {
@@ -44,54 +46,122 @@ fn member_view(relays: &[&str]) -> View {
 
 #[test]
 fn auto_invite_requires_live_member_strict_ssh_and_not_removed_or_listed() {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestAutoInviteMemberHostKey";
+    let key_id = HostId::plain(key).to_string();
+    let known = vec![key.to_owned()];
+
     let mut view = member_view(&["https://relay.example"]);
     let target = ssh("penso@mini.local");
-    assert!(should_auto_invite(&view, true, &target, None, &[]));
-    assert!(!should_auto_invite(&view, false, &target, None, &[]));
-    assert!(!should_auto_invite(
-        &view,
-        true,
-        &target,
-        Some("old-host"),
-        &["old-host".into()]
-    ));
-    assert!(!should_auto_invite(
-        &view,
-        true,
-        &ConnectTarget::Local,
-        None,
-        &[]
-    ));
+    assert_eq!(
+        should_auto_invite(&view, true, &target, None, &known, &[]),
+        InviteCheck::Invite
+    );
+    assert_eq!(
+        should_auto_invite(&view, false, &target, None, &known, &[]),
+        InviteCheck::Skip
+    );
+    assert_eq!(
+        should_auto_invite(
+            &view,
+            true,
+            &target,
+            Some("old-host"),
+            &known,
+            &["old-host".into()]
+        ),
+        InviteCheck::Removed("old-host".into())
+    );
+    // A removed member that withholds its probe proof (was == None) is still
+    // blocked by matching its known SSH host key against the removed list.
+    assert_eq!(
+        should_auto_invite(
+            &view,
+            true,
+            &target,
+            None,
+            &known,
+            std::slice::from_ref(&key_id)
+        ),
+        InviteCheck::Removed(key_id.clone())
+    );
+    assert_eq!(
+        should_auto_invite(&view, true, &ConnectTarget::Local, None, &known, &[]),
+        InviteCheck::Skip
+    );
 
     // Unchecked SSH host keys are never auto-invited.
     let unchecked = "penso@unchecked-auto-invite.example";
     sheprd_client::set_host_keys(unchecked, sheprd_client::HostKeys::Skip);
-    let allowed = should_auto_invite(&view, true, &ssh(unchecked), None, &[]);
+    let check = should_auto_invite(&view, true, &ssh(unchecked), None, &known, &[]);
     sheprd_client::set_host_keys(unchecked, sheprd_client::HostKeys::Verify);
-    assert!(!allowed);
+    assert_eq!(check, InviteCheck::Skip);
 
     // A Nearby-paired machine not yet in view.hosts may be auto-invited,
     // while a target already in view.hosts is skipped.
     let relay_target = "penso@r-0123456789abcdef.sheprd.invalid";
-    assert!(should_auto_invite(
-        &view,
-        true,
-        &ssh(relay_target),
-        None,
-        &[]
-    ));
+    assert_eq!(
+        should_auto_invite(&view, true, &ssh(relay_target), None, &[], &[]),
+        InviteCheck::Invite
+    );
     view.hosts[0].target = Some(relay_target.into());
-    assert!(!should_auto_invite(
-        &view,
-        true,
-        &ssh(relay_target),
-        None,
-        &[]
-    ));
+    assert_eq!(
+        should_auto_invite(&view, true, &ssh(relay_target), None, &[], &[]),
+        InviteCheck::Skip
+    );
 
     // A non-member (shared host or removed computer) never auto-invites.
     view.members.clear();
-    assert!(!should_auto_invite(&view, true, &target, None, &[]));
+    assert_eq!(
+        should_auto_invite(&view, true, &target, None, &known, &[]),
+        InviteCheck::Skip
+    );
+}
+
+#[test]
+fn bundle_removed_host_catches_removed_ca_and_ssh_host_keys() {
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestBundleRemovedHostKey";
+    let key_id = HostId::plain(key).to_string();
+    let ca = Ca {
+        certificate: b"removed-member-ca-cert".to_vec(),
+        key: [4; 65],
+    };
+    let ca_id = HostId(ca.fingerprint()).to_string();
+    let bundle = Bundle {
+        key: [1; 33],
+        kind: Kind::Computer,
+        name: "bob".into(),
+        dial: [2; 33],
+        tunnel: [3; 32],
+        ssh: None,
+        host: Some(HostIntro {
+            kind: HostKind::Member,
+            name: "bob".into(),
+            user: "bob".into(),
+            ca: Some(ca),
+            record: SelfRecord {
+                host: HostId([0; 32]),
+                rev: 1,
+                route: String::new(),
+                relays: Vec::new(),
+                identity: String::new(),
+                direct: Vec::new(),
+                ssh_host_keys: vec![key.to_owned()],
+                signed_ms: 0,
+            },
+            record_signature: None,
+            verified: Verified::KnownHosts,
+        }),
+    };
+
+    assert_eq!(bundle_removed_host(Some(&bundle), &[]), None);
+    assert_eq!(
+        bundle_removed_host(Some(&bundle), std::slice::from_ref(&ca_id)),
+        Some(ca_id)
+    );
+    assert_eq!(
+        bundle_removed_host(Some(&bundle), std::slice::from_ref(&key_id)),
+        Some(key_id)
+    );
 }
 
 #[test]

@@ -3,6 +3,13 @@
 //! for its part and runs the machine's part over SSH on the background
 //! executor.
 
+mod actions;
+
+#[cfg(test)]
+pub(crate) use self::actions::bundle_removed_host;
+pub(crate) use self::actions::{InviteCheck, invite, invite_all, scrub, share, should_auto_invite};
+use self::actions::{InviteOutcome, invite_one};
+
 use super::{Error, Fleet, Machine, Standing, remote};
 use crate::remote::Supervisor;
 use gpui::{App, BackgroundExecutor};
@@ -10,7 +17,7 @@ use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::{
     Request, Response,
     fleet::{
-        Bundle, HostIntro, HostKind, Method, View, saved,
+        HostKind, saved,
         sync::{self, Answer, Applied, Apply, Ask},
     },
 };
@@ -253,30 +260,6 @@ async fn hand_removal(
     Err(Error::TooLarge)
 }
 
-/// Whether a Sheprd machine in no fleet (`Error::NotInFleet`) should be
-/// automatically invited as a member of `view`'s fleet.
-pub(crate) fn should_auto_invite(
-    view: &View,
-    auto_merge: bool,
-    target: &ConnectTarget,
-    was: Option<&str>,
-    removed: &[String],
-) -> bool {
-    if !auto_merge || !view.members.iter().any(|member| member.id == view.me) {
-        return false;
-    }
-    if was.is_some_and(|host| removed.iter().any(|gone| gone == host)) {
-        return false;
-    }
-    let Ok(ssh_target) = super::plain::strict_target(target) else {
-        return false;
-    };
-    !view
-        .hosts
-        .iter()
-        .any(|host| host.target.as_deref() == Some(ssh_target.as_str()))
-}
-
 /// Syncs `machine` with this computer's fleet `fleet`:
 ///
 /// 1. asks the machine for what this computer lacks, naming no fleet,
@@ -486,23 +469,92 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                         proven_as = host;
                         return Ok((standing, Vec::new(), view.heads.clone()));
                     }
-                    if should_auto_invite(&view, auto_merge, target, was.as_deref(), &removed_all)
-                        && cx.update(|cx| Fleet::begin_auto_merge(cx, &id, target, &fleet))
+                    if let Some(removed_host) = was
+                        .as_deref()
+                        .filter(|host| removed_all.iter().any(|gone| gone == host))
                     {
-                        let invited = invite_one(&client, &executor, &machine, &fleet, true).await;
-                        cx.update(|cx| Fleet::set_acting(cx, &id, false));
-                        match invited {
-                            Ok((peer, theirs_heads, ours_heads)) => {
-                                proven_as = peer;
-                                return Ok((Standing::Member, theirs_heads, ours_heads));
-                            }
-                            Err(error) => {
-                                tracing::warn!(
-                                    %error,
-                                    machine = %machine.label,
-                                    "Could not automatically invite computer to the fleet"
-                                );
-                                return Ok((Standing::Outside, Vec::new(), Vec::new()));
+                        proven_as = Some(removed_host.to_owned());
+                        return Ok((Standing::Removed, Vec::new(), Vec::new()));
+                    }
+                    if auto_merge {
+                        let known = match super::plain::strict_target(target) {
+                            Ok(ssh_target) => executor
+                                .spawn(async move { super::plain::known_keys(&ssh_target) })
+                                .await
+                                .inspect_err(|error| {
+                                    tracing::debug!(
+                                        %error,
+                                        machine = %machine.label,
+                                        "Skipping automatic invite because known host keys could not be read"
+                                    );
+                                })
+                                .ok(),
+                            Err(_) => None,
+                        };
+                        if let Some(known) = known {
+                            match should_auto_invite(
+                                &view,
+                                auto_merge,
+                                target,
+                                was.as_deref(),
+                                &known,
+                                &removed_all,
+                            ) {
+                                InviteCheck::Removed(removed_host) => {
+                                    proven_as = Some(removed_host);
+                                    return Ok((Standing::Removed, Vec::new(), Vec::new()));
+                                }
+                                InviteCheck::Invite => {
+                                    if cx.update(|cx| {
+                                        Fleet::begin_auto_merge(cx, &id, target, &fleet)
+                                    }) {
+                                        let invited = invite_one(
+                                            &client,
+                                            &executor,
+                                            &machine,
+                                            &fleet,
+                                            true,
+                                            &removed_all,
+                                        )
+                                        .await;
+                                        cx.update(|cx| Fleet::set_acting(cx, &id, false));
+                                        match invited {
+                                            Ok(InviteOutcome::Invited {
+                                                peer,
+                                                theirs: theirs_heads,
+                                                ours: ours_heads,
+                                            }) => {
+                                                proven_as = peer;
+                                                return Ok((
+                                                    Standing::Member,
+                                                    theirs_heads,
+                                                    ours_heads,
+                                                ));
+                                            }
+                                            Ok(InviteOutcome::Removed(removed_host)) => {
+                                                proven_as = Some(removed_host);
+                                                return Ok((
+                                                    Standing::Removed,
+                                                    Vec::new(),
+                                                    Vec::new(),
+                                                ));
+                                            }
+                                            Err(error) => {
+                                                tracing::warn!(
+                                                    %error,
+                                                    machine = %machine.label,
+                                                    "Could not automatically invite computer to the fleet"
+                                                );
+                                                return Ok((
+                                                    Standing::Outside,
+                                                    Vec::new(),
+                                                    Vec::new(),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                }
+                                InviteCheck::Skip => {}
                             }
                         }
                     }
@@ -679,197 +731,4 @@ pub(crate) fn beside_daemon(plain: Standing) -> Standing {
         Standing::Agent | Standing::Removed => plain,
         _ => Standing::Outside,
     }
-}
-
-/// Invites the computer `machine` to join: it signs its own bundle for the
-/// fleet, this computer's daemon admits it (a person here asked for it),
-/// and the whole log is handed over, which the machine takes only because
-/// it admits it.
-pub(crate) fn invite(
-    cx: &mut App,
-    id: String,
-    machine: Machine,
-    done: impl FnOnce(Option<String>, &mut App) + 'static,
-) {
-    invite_all(cx, vec![(id, machine)], done);
-}
-
-/// Invites each of `machines` in turn, as [`invite`] does one, which a
-/// person here approved as one change. A failure does not stop the others;
-/// `done` gets the first, naming its machine when there were several.
-pub(crate) fn invite_all(
-    cx: &mut App,
-    machines: Vec<(String, Machine)>,
-    done: impl FnOnce(Option<String>, &mut App) + 'static,
-) {
-    let (Some(client), Some(fleet)) = (
-        Supervisor::client(cx),
-        Fleet::view(cx).map(|view| view.fleet.clone()),
-    ) else {
-        done(Some(Error::NoDaemon.to_string()), cx);
-        return;
-    };
-    // One fleet change at a time: a join under way would leave this
-    // computer in no fleet to invite anyone into.
-    if Fleet::busy(cx) {
-        done(Some(Error::Busy.to_string()), cx);
-        return;
-    }
-    for (id, _) in &machines {
-        Fleet::set_acting(cx, id, true);
-    }
-    let executor = cx.background_executor().clone();
-    let several = machines.len() > 1;
-    cx.spawn(async move |cx| {
-        let mut failure = None;
-        for (id, machine) in machines {
-            let outcome = invite_one(&client, &executor, &machine, &fleet, false).await;
-            if let Err(error) = &outcome {
-                tracing::debug!(%error, "Could not invite a computer to the fleet");
-                failure.get_or_insert_with(|| {
-                    if several {
-                        format!("{}: {error}", machine.label)
-                    } else {
-                        error.to_string()
-                    }
-                });
-            }
-            cx.update(|cx| {
-                Fleet::set_acting(cx, &id, false);
-                // It is in the fleet now, whatever it said before: sync it.
-                if outcome.is_ok() {
-                    Fleet::set_link(cx, &id, super::Link::restart);
-                }
-            });
-        }
-        cx.update(|cx| {
-            Fleet::refresh(cx);
-            done(failure, cx);
-        });
-    })
-    .detach();
-}
-
-async fn invite_one(
-    client: &crate::remote::supervisor::Client,
-    executor: &BackgroundExecutor,
-    machine: &Machine,
-    fleet: &str,
-    auto: bool,
-) -> Result<(Option<String>, Vec<String>, Vec<String>), Error> {
-    let target = machine.target.clone();
-    let named = fleet.to_owned();
-    let (bundle, signature) = executor
-        .spawn(async move { remote::bundle(&target, &named, auto, &AtomicBool::new(false)) })
-        .await?;
-    let peer = sync::bytes(&bundle)
-        .ok()
-        .and_then(|bytes| Bundle::from_bytes(&bytes).ok())
-        .and_then(|bundle| bundle.host?.id().ok())
-        .map(|host| host.to_string());
-    daemon(
-        client,
-        Ask::Admit {
-            bundle,
-            signature,
-            method: Method::Ssh,
-        },
-    )
-    .await?;
-    let (theirs, ours) = hand_over_with(
-        client,
-        executor,
-        &machine.target,
-        fleet,
-        peer.as_deref(),
-        false,
-    )
-    .await?;
-    Ok((peer, theirs, ours))
-}
-
-/// Shares the Sheprd host `machine` with the fleet, leaving out the
-/// computer members in `deny`: it signs its own record with its
-/// certificate authority, this computer's daemon adds it (a person here
-/// asked for it), and the whole log is handed over, which the host takes
-/// only because it shares it.
-pub(crate) fn share(
-    cx: &mut App,
-    id: String,
-    machine: Machine,
-    deny: Vec<String>,
-    done: impl FnOnce(Option<String>, &mut App) + 'static,
-) {
-    let (Some(client), Some(fleet)) = (
-        Supervisor::client(cx),
-        Fleet::view(cx).map(|view| view.fleet.clone()),
-    ) else {
-        done(Some(Error::NoDaemon.to_string()), cx);
-        return;
-    };
-    Fleet::set_acting(cx, &id, true);
-    let executor = cx.background_executor().clone();
-    cx.spawn(async move |cx| {
-        let outcome = async {
-            let target = machine.target.clone();
-            let intro = executor
-                .spawn(async move { remote::intro(&target, &AtomicBool::new(false)) })
-                .await?;
-            let peer = sync::bytes(&intro)
-                .ok()
-                .and_then(|bytes| HostIntro::from_bytes(&bytes).ok())
-                .and_then(|intro| intro.id().ok())
-                .map(|host| host.to_string());
-            daemon(&client, Ask::AddHost { intro, deny }).await?;
-            // The host takes the log because it shares it, then lets in
-            // the computers allowed there; syncing keeps it current.
-            hand_over_with(
-                &client,
-                &executor,
-                &machine.target,
-                &fleet,
-                peer.as_deref(),
-                true,
-            )
-            .await?;
-            Ok::<_, Error>(())
-        }
-        .await;
-        cx.update(|cx| {
-            Fleet::set_acting(cx, &id, false);
-            // It is in the fleet now, whatever it said before: sync it.
-            if outcome.is_ok() {
-                Fleet::set_link(cx, &id, super::Link::restart);
-            }
-            Fleet::refresh(cx);
-            done(outcome.err().map(|error| error.to_string()), cx);
-        });
-    })
-    .detach();
-}
-
-/// Removes every way a fleet reaches `machine`'s account, over SSH: the
-/// last resort for a host no member can reach or a fleet that is gone (a
-/// person here asked for it). Signs nothing: it only takes access away.
-pub(crate) fn scrub(
-    cx: &mut App,
-    id: String,
-    machine: Machine,
-    done: impl FnOnce(Option<String>, &mut App) + 'static,
-) {
-    Fleet::set_acting(cx, &id, true);
-    let target = machine.target;
-    let task = cx
-        .background_executor()
-        .spawn(async move { remote::scrub(&target, &AtomicBool::new(false)) });
-    cx.spawn(async move |cx| {
-        let outcome = task.await;
-        cx.update(|cx| {
-            Fleet::set_acting(cx, &id, false);
-            Fleet::set_link(cx, &id, |link| *link = super::Link::default());
-            Fleet::refresh(cx);
-            done(outcome.err().map(|error| error.to_string()), cx);
-        });
-    })
-    .detach();
 }
