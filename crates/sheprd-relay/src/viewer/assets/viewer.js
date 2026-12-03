@@ -172,56 +172,136 @@
     return btn;
   }
 
-  // Safe inline Markdown renderer. Never creates <a>, <img>, or raw HTML nodes.
+  // Linear-time O(N) safe inline Markdown renderer with monotonic lookahead
+  // cursors so crafted delimiter runs (e.g. 250k `[` chars) never backtrack.
+  // Never creates <a>, <img>, or raw HTML nodes.
   function renderInline(parent, text) {
-    const pattern = /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|!\[[^\]]*\]\([^)]+\)|\[[^\]]+\]\([^)]+\))/g;
-    let last = 0;
-    let match;
-    while ((match = pattern.exec(text)) !== null) {
-      if (match.index > last) {
-        parent.append(document.createTextNode(text.slice(last, match.index)));
+    const len = text.length;
+    const MAX_LINK_LABEL = 512;
+    const MAX_LINK_URL = 1024;
+    let i = 0;
+    let plainStart = 0;
+    let nextNewline = -2;
+    let nextTick = -2;
+    let nextBold = -2;
+    let nextStrike = -2;
+    let nextStar = -2;
+    let nextRBracket = -2;
+    let nextRParen = -2;
+
+    function flush(end) {
+      if (end > plainStart) {
+        parent.append(document.createTextNode(text.slice(plainStart, end)));
       }
-      const token = match[0];
-      if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
-        const code = document.createElement("code");
-        code.className = "inline-code";
-        code.textContent = token.slice(1, -1);
-        parent.appendChild(code);
-      } else if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
-        const strong = document.createElement("strong");
-        strong.className = "font-semibold text-ink";
-        strong.textContent = token.slice(2, -2);
-        parent.appendChild(strong);
-      } else if (token.startsWith("~~") && token.endsWith("~~") && token.length > 4) {
-        const del = document.createElement("del");
-        del.textContent = token.slice(2, -2);
-        parent.appendChild(del);
-      } else if (token.startsWith("*") && token.endsWith("*") && token.length > 2) {
-        const em = document.createElement("em");
-        em.textContent = token.slice(1, -1);
-        parent.appendChild(em);
-      } else if (token.startsWith("![")) {
-        // External images are never fetched in shared sessions; show alt text safely.
-        const alt = token.slice(2, token.indexOf("]"));
-        const span = document.createElement("span");
-        span.className = "text-muted text-[12.5px]";
-        span.textContent = alt ? `[image: ${alt}]` : "[image]";
-        parent.appendChild(span);
-      } else if (token.startsWith("[")) {
-        // Render link text cleanly as a styled span (never <a> inside <article>).
-        const label = token.slice(1, token.indexOf("]"));
-        const span = document.createElement("span");
-        span.className = "underline decoration-dotted underline-offset-2 text-accent-ink";
-        span.textContent = label;
-        parent.appendChild(span);
-      } else {
-        parent.append(document.createTextNode(token));
+    }
+
+    function lineLimit(from) {
+      if (nextNewline !== -1 && nextNewline < from) {
+        nextNewline = text.indexOf("\n", from);
       }
-      last = pattern.lastIndex;
+      return nextNewline === -1 ? len : nextNewline;
     }
-    if (last < text.length) {
-      parent.append(document.createTextNode(text.slice(last)));
+
+    function findOnLine(token, from, cached) {
+      let pos = cached;
+      if (pos !== -1 && pos < from) {
+        pos = text.indexOf(token, from);
+      }
+      return pos;
     }
+
+    while (i < len) {
+      const ch = text[i];
+      if (ch === "`") {
+        nextTick = findOnLine("`", i + 1, nextTick);
+        const lim = lineLimit(i + 1);
+        if (nextTick !== -1 && nextTick < lim && nextTick > i + 1) {
+          flush(i);
+          const code = document.createElement("code");
+          code.className = "inline-code";
+          code.textContent = text.slice(i + 1, nextTick);
+          parent.appendChild(code);
+          i = nextTick + 1;
+          plainStart = i;
+          continue;
+        }
+      } else if (ch === "*" && text[i + 1] === "*") {
+        nextBold = findOnLine("**", i + 2, nextBold);
+        const lim = lineLimit(i + 2);
+        if (nextBold !== -1 && nextBold < lim && nextBold > i + 2) {
+          flush(i);
+          const strong = document.createElement("strong");
+          strong.className = "font-semibold text-ink";
+          strong.textContent = text.slice(i + 2, nextBold);
+          parent.appendChild(strong);
+          i = nextBold + 2;
+          plainStart = i;
+          continue;
+        }
+      } else if (ch === "~" && text[i + 1] === "~") {
+        nextStrike = findOnLine("~~", i + 2, nextStrike);
+        const lim = lineLimit(i + 2);
+        if (nextStrike !== -1 && nextStrike < lim && nextStrike > i + 2) {
+          flush(i);
+          const del = document.createElement("del");
+          del.textContent = text.slice(i + 2, nextStrike);
+          parent.appendChild(del);
+          i = nextStrike + 2;
+          plainStart = i;
+          continue;
+        }
+      } else if (ch === "*") {
+        nextStar = findOnLine("*", i + 1, nextStar);
+        const lim = lineLimit(i + 1);
+        if (nextStar !== -1 && nextStar < lim && nextStar > i + 1) {
+          flush(i);
+          const em = document.createElement("em");
+          em.textContent = text.slice(i + 1, nextStar);
+          parent.appendChild(em);
+          i = nextStar + 1;
+          plainStart = i;
+          continue;
+        }
+      } else if (ch === "[" || (ch === "!" && text[i + 1] === "[")) {
+        const isImage = ch === "!";
+        const labelStart = isImage ? i + 2 : i + 1;
+        nextRBracket = findOnLine("]", labelStart, nextRBracket);
+        const lim = lineLimit(labelStart);
+        if (
+          nextRBracket !== -1 &&
+          nextRBracket < lim &&
+          nextRBracket - labelStart <= MAX_LINK_LABEL &&
+          (isImage || nextRBracket > labelStart) &&
+          text[nextRBracket + 1] === "("
+        ) {
+          const urlStart = nextRBracket + 2;
+          nextRParen = findOnLine(")", urlStart, nextRParen);
+          if (
+            nextRParen !== -1 &&
+            nextRParen < lim &&
+            nextRParen > urlStart &&
+            nextRParen - urlStart <= MAX_LINK_URL
+          ) {
+            const label = text.slice(labelStart, nextRBracket);
+            flush(i);
+            const span = document.createElement("span");
+            if (isImage) {
+              span.className = "text-muted text-[12.5px]";
+              span.textContent = label ? `[image: ${label}]` : "[image]";
+            } else {
+              span.className = "underline decoration-dotted underline-offset-2 text-accent-ink";
+              span.textContent = label;
+            }
+            parent.appendChild(span);
+            i = nextRParen + 1;
+            plainStart = i;
+            continue;
+          }
+        }
+      }
+      i += 1;
+    }
+    flush(len);
   }
 
   function renderCodeBlock(container, lang, codeText) {
@@ -272,6 +352,33 @@
     return /^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?$/.test(line.trim());
   }
 
+  function matchFenceOpen(line) {
+    const match = line.match(/^(`{3,})([^\n`]*)$/);
+    return match ? { count: match[1].length, lang: match[2] } : null;
+  }
+
+  function isFenceClose(line, count) {
+    const trimmed = line.trim();
+    if (trimmed.length < count) return false;
+    for (let k = 0; k < trimmed.length; k++) {
+      if (trimmed[k] !== "`") return false;
+    }
+    return true;
+  }
+
+  function isSpecialBlock(lines, idx) {
+    const line = lines[idx];
+    return (
+      matchFenceOpen(line) !== null ||
+      /^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim()) ||
+      /^(#{1,4})\s+(.+)$/.test(line) ||
+      /^>\s?/.test(line) ||
+      /^\s*[-*+]\s+/.test(line) ||
+      /^\s*\d+\.\s+/.test(line) ||
+      (line.includes("|") && idx + 1 < lines.length && isTableSeparator(lines[idx + 1]))
+    );
+  }
+
   // Safe block + inline Markdown renderer matching Sheprd's rich chat typography.
   function renderMarkdown(container, rawText) {
     const text = (rawText || "").replace(/\r\n/g, "\n");
@@ -281,18 +388,17 @@
     while (i < lines.length) {
       const line = lines[i];
 
-      // Fenced code block (including still-streaming unclosed fences).
-      const fence = line.match(/^```([^\n`]*)$/);
+      // Fenced code block (3+ backticks, including still-streaming unclosed fences).
+      const fence = matchFenceOpen(line);
       if (fence) {
-        const lang = fence[1];
         const codeLines = [];
         i += 1;
-        while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+        while (i < lines.length && !isFenceClose(lines[i], fence.count)) {
           codeLines.push(lines[i]);
           i += 1;
         }
         if (i < lines.length) i += 1;
-        renderCodeBlock(container, lang, codeLines.join("\n"));
+        renderCodeBlock(container, fence.lang, codeLines.join("\n"));
         continue;
       }
 
@@ -402,27 +508,16 @@
         continue;
       }
 
-      // Paragraph (collect contiguous plain lines)
-      const para = [];
-      while (
-        i < lines.length &&
-        lines[i].trim() &&
-        !/^```/.test(lines[i]) &&
-        !/^#{1,4}\s+/.test(lines[i]) &&
-        !/^>\s?/.test(lines[i]) &&
-        !/^\s*[-*+]\s+/.test(lines[i]) &&
-        !/^\s*\d+\.\s+/.test(lines[i]) &&
-        !/^(\*{3,}|-{3,}|_{3,})\s*$/.test(lines[i].trim()) &&
-        !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparator(lines[i + 1]))
-      ) {
+      // Paragraph: always consume the unmatched current line so progress is guaranteed.
+      const para = [lines[i]];
+      i += 1;
+      while (i < lines.length && lines[i].trim() && !isSpecialBlock(lines, i)) {
         para.push(lines[i]);
         i += 1;
       }
-      if (para.length) {
-        const p = document.createElement("p");
-        renderInline(p, para.join("\n"));
-        container.appendChild(p);
-      }
+      const p = document.createElement("p");
+      renderInline(p, para.join("\n"));
+      container.appendChild(p);
     }
   }
 
@@ -589,7 +684,7 @@
         wsPing.hidden = true;
         wsDot.className = "relative inline-flex rounded-full h-2 w-2 bg-muted";
         wsLabel.textContent = "Session ended";
-        streamStatus.textContent = "Closed · Session ended";
+        streamStatus.textContent = "WebSocket · Session ended";
       } else if (name === "connecting") {
         streamStatus.textContent = "WebSocket · Connecting";
       } else if (name === "join") {
@@ -696,7 +791,9 @@
       if (name !== "live") {
         byId("working-row").hidden = true;
       }
-      if (!["join", "connecting", "live", "reconnecting"].includes(name)) {
+      // Keep the worker and expiry timer active while ended messages remain
+      // visible so link expiry or owner revocation still purges them immediately.
+      if (!["join", "connecting", "live", "reconnecting", "ended"].includes(name)) {
         stopWorker();
         clearTimers();
       }
@@ -988,9 +1085,8 @@
           render(data.transcript);
           if (data.state === "ended") {
             state("ended");
-          } else {
-            worker.postMessage("rendered");
           }
+          worker.postMessage("rendered");
         } else if (data.state) {
           state(data.state);
         }

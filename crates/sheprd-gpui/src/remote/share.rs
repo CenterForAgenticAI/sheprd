@@ -31,9 +31,12 @@ use sheprd_remote_control::control::{
         ShareSummary, listening_relays as status_relays,
     },
 };
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use uuid::Uuid;
 
@@ -55,6 +58,13 @@ pub(super) enum BusyState {
     Idle,
     Creating,
     Stopping,
+}
+
+/// Which daemon owns a specific entry in [`ShareDialog::active`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ShareOwner {
+    Local,
+    Delegated,
 }
 
 /// Which daemon hosts this share.
@@ -95,6 +105,7 @@ pub(crate) struct ShareDialog {
     pub(super) selected_relay: usize,
     pub(super) preview: PreviewState,
     pub(super) active: Vec<ShareSummary>,
+    active_owners: BTreeMap<Uuid, ShareOwner>,
     pub(super) created: Option<ShareCreated>,
     pub(super) copied: bool,
     pub(super) busy: BusyState,
@@ -262,6 +273,7 @@ impl SheprdWindow {
             selected_relay: 0,
             preview: PreviewState::Loading,
             active: Vec::new(),
+            active_owners: BTreeMap::new(),
             created: None,
             copied: false,
             busy: BusyState::Idle,
@@ -288,10 +300,12 @@ impl SheprdWindow {
     }
 
     fn probe_remote_share(&mut self, remote: RemoteTarget, cx: &mut Context<Self>) {
+        let local_enabled = self.config.remote.enabled;
         let Some(dialog) = self.menu.remote_share.as_mut() else {
             return;
         };
         let host_run = dialog.host_run;
+        let local_client = local_enabled.then(|| dialog.client.clone()).flatten();
         let cancelled = Arc::clone(&dialog.cancelled);
         let history = dialog.history;
         let include_tools = dialog.include_tools;
@@ -306,6 +320,16 @@ impl SheprdWindow {
             let answer = executor
                 .spawn(async move { host_run(&connect, &request, &cancelled) })
                 .await;
+            let local_shares = match local_client {
+                Some(client) => match client.request(Request::ShareList).await {
+                    Ok(Response::Shares { shares }) => shares
+                        .into_iter()
+                        .filter(|share| share.pane == remote.share_key)
+                        .collect(),
+                    _ => Vec::new(),
+                },
+                None => Vec::new(),
+            };
             let decision = host::decide(answer);
             let _ = this.update(cx, |view, cx| {
                 let fallback_enabled = view.config.remote.enabled;
@@ -322,7 +346,6 @@ impl SheprdWindow {
                         active,
                         preview,
                     } => {
-                        let shared = !active.is_empty();
                         dialog.backend = ShareBackend::Delegated {
                             host_name: remote.host_name,
                             connect: remote.connect,
@@ -331,7 +354,21 @@ impl SheprdWindow {
                         dialog.enabled = true;
                         dialog.relays = relays;
                         dialog.selected_relay = 0;
-                        dialog.active = active;
+                        dialog.active.clear();
+                        dialog.active_owners.clear();
+                        for share in active {
+                            dialog
+                                .active_owners
+                                .insert(share.share, ShareOwner::Delegated);
+                            dialog.active.push(share);
+                        }
+                        for share in local_shares {
+                            if !dialog.active_owners.contains_key(&share.share) {
+                                dialog.active_owners.insert(share.share, ShareOwner::Local);
+                                dialog.active.push(share);
+                            }
+                        }
+                        let shared = !dialog.active.is_empty();
                         dialog.preview = preview;
                         Supervisor::set_pane_shared(cx, &remote.share_key, shared);
                     }
@@ -450,10 +487,18 @@ impl SheprdWindow {
                     return;
                 }
                 if let Ok(Response::Shares { shares }) = result {
-                    dialog.active = shares
-                        .into_iter()
-                        .filter(|share| share.pane == share_key)
-                        .collect();
+                    dialog.active.retain(|entry| {
+                        dialog.active_owners.get(&entry.share) == Some(&ShareOwner::Delegated)
+                    });
+                    dialog
+                        .active_owners
+                        .retain(|_, owner| *owner == ShareOwner::Delegated);
+                    for share in shares.into_iter().filter(|share| share.pane == share_key) {
+                        if !dialog.active_owners.contains_key(&share.share) {
+                            dialog.active_owners.insert(share.share, ShareOwner::Local);
+                            dialog.active.push(share);
+                        }
+                    }
                     let active = !dialog.active.is_empty();
                     if dialog.relays.is_empty() {
                         dialog.relays = listening_relays(&Supervisor::health(cx));
@@ -610,6 +655,9 @@ impl SheprdWindow {
                         dialog.busy = BusyState::Idle;
                         match result {
                             Ok(Some(HostResponse::Created(created))) => {
+                                dialog
+                                    .active_owners
+                                    .insert(created.share.share, ShareOwner::Delegated);
                                 dialog.active.push(created.share.clone());
                                 dialog.created = Some(created);
                                 Supervisor::set_pane_shared(cx, &share_key, true);
@@ -668,6 +716,9 @@ impl SheprdWindow {
                 dialog.busy = BusyState::Idle;
                 match result {
                     Ok(Response::ShareCreated(created)) => {
+                        dialog
+                            .active_owners
+                            .insert(created.share.share, ShareOwner::Local);
                         dialog.active.push(created.share.clone());
                         dialog.created = Some(created);
                         Supervisor::set_pane_shared(cx, &share_key, true);
@@ -704,7 +755,16 @@ impl SheprdWindow {
             return;
         }
         let share_key = dialog.share_key.clone();
-        if let ShareBackend::Delegated { connect, .. } = &dialog.backend {
+        let owner = dialog.active_owners.get(&share).copied().unwrap_or(
+            if matches!(dialog.backend, ShareBackend::Delegated { .. }) {
+                ShareOwner::Delegated
+            } else {
+                ShareOwner::Local
+            },
+        );
+        if owner == ShareOwner::Delegated
+            && let ShareBackend::Delegated { connect, .. } = &dialog.backend
+        {
             let connect = connect.clone();
             let host_run = dialog.host_run;
             let cancelled = Arc::clone(&dialog.cancelled);
@@ -784,6 +844,7 @@ impl SheprdWindow {
 
 fn finish_stop(dialog: &mut ShareDialog, share: Uuid, cx: &mut Context<SheprdWindow>) {
     dialog.active.retain(|entry| entry.share != share);
+    dialog.active_owners.remove(&share);
     let share_key = dialog.share_key.clone();
     let still_active = !dialog.active.is_empty();
     if dialog

@@ -56,6 +56,20 @@ pub(crate) enum ServiceError {
     Relay(#[from] client::Error),
 }
 
+struct RouteCleanup {
+    feed: tokio::task::AbortHandle,
+    remote_chat: Option<Arc<Chat>>,
+}
+
+impl Drop for RouteCleanup {
+    fn drop(&mut self) {
+        self.feed.abort();
+        if let Some(chat) = self.remote_chat.take() {
+            chat.close();
+        }
+    }
+}
+
 struct LiveShare {
     pane: String,
     history: ShareHistory,
@@ -339,9 +353,21 @@ impl Service {
             }
         };
         let (stop, stopped) = watch::channel(false);
+        let route_cleanup = RouteCleanup {
+            feed: feed_task.abort_handle(),
+            remote_chat: remote_chat.clone(),
+        };
         let route_task = tokio::spawn(async move {
-            if let Err(error) = serving.run(stopped).await {
-                tracing::debug!(%error, "shared-session relay route ended");
+            let _cleanup = route_cleanup;
+            tokio::select! {
+                result = serving.run(stopped) => {
+                    if let Err(error) = result {
+                        tracing::debug!(%error, "shared-session relay route ended");
+                    }
+                }
+                _ = tokio::time::sleep(lifetime) => {
+                    tracing::debug!("shared-session relay route expired");
+                }
             }
         });
         let offer = match route.offer(invite.grant).await {

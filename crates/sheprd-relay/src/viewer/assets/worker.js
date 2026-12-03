@@ -120,7 +120,7 @@ class Socket {
 }
 
 // Wait for the main thread before sending another transcript to a busy page.
-function present(transcript) {
+function present(transcript, state = "live") {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       self.onmessage = null;
@@ -132,7 +132,7 @@ function present(transcript) {
       self.onmessage = null;
       resolve();
     };
-    postMessage({ state: "live", transcript, ts: Date.now() });
+    postMessage({ state, transcript, ts: Date.now() });
   });
 }
 
@@ -171,17 +171,21 @@ self.onmessage = async ({ data: { landing, fragment } }) => {
           if (update) {
             const transcript = JSON.parse(update);
             activeState = transcript.status?.state || "idle";
-            if (activeState === "exited" || activeState === "failed") {
-              report("ended", { transcript, ts: Date.now() });
-              return;
-            }
             previouslyLive = true;
-            await present(transcript);
+            const viewState =
+              activeState === "exited" || activeState === "failed" ? "ended" : "live";
+            await present(transcript, viewState);
           } else if (previouslyLive) {
             postMessage({ heartbeat: Date.now() });
           }
-          // Stay above the host's 250ms rate gate while keeping streaming responsive.
-          const cadence = activeState === "working" || activeState === "starting" ? 300 : 500;
+          // Keep polling even after the agent exits so revocation and expiry
+          // still purge ended messages promptly. Stay above the host's 250ms gate.
+          const cadence =
+            activeState === "working" || activeState === "starting"
+              ? 300
+              : activeState === "exited" || activeState === "failed"
+                ? 1000
+                : 500;
           await pause(cadence);
         }
         report("expired");

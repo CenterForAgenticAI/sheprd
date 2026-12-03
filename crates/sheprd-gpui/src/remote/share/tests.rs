@@ -13,7 +13,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 fn fixture_status() -> Status {
-    let mut relays = std::collections::BTreeMap::new();
+    let mut relays = BTreeMap::new();
     relays.insert(
         "https://relay.example.test".into(),
         RelayStatus::from(RelayState::Listening { rtt_ms: Some(12) }),
@@ -425,6 +425,137 @@ fn remote_share_falls_back_to_local_daemon_when_remote_host_cannot_host(cx: &mut
     });
 
     view.update(cx, |view, cx| view.stop_share(share_id, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.active.is_empty());
+        assert!(!Supervisor::is_pane_shared(&share_key, cx));
+    });
+}
+
+const FALLBACK_SHARE_ID: Uuid = Uuid::from_u128(0x1111_2222_3333_4444_5555_6666_7777_8888);
+const DELEGATED_SHARE_ID: Uuid = Uuid::from_u128(0x9999_aaaa_bbbb_cccc_dddd_eeee_ffff_0000);
+
+fn mock_local_with_fallback_share(_: &Path, request: &Request) -> Result<Response, control::Error> {
+    match request {
+        Request::ShareList => Ok(Response::Shares {
+            shares: vec![ShareSummary {
+                share: FALLBACK_SHARE_ID,
+                pane: "ssh:m4max/w1:p1".into(),
+                history: ShareHistory::FromNow,
+                include_tools: false,
+                created_ms: 1_000,
+                expires_ms: 4_600_000,
+                grants: 1,
+                relay: "https://relay.example.test".into(),
+            }],
+        }),
+        Request::ShareRevoke { share, .. } => {
+            assert_eq!(
+                *share, FALLBACK_SHARE_ID,
+                "only local fallback shares should be revoked on the local daemon"
+            );
+            Ok(Response::Done)
+        }
+        other => mock_daemon(Path::new(""), other),
+    }
+}
+
+fn mock_host_delegated_strict(
+    _: &ConnectTarget,
+    request: &HostRequest,
+    _: &AtomicBool,
+) -> Result<Option<HostResponse>, host::Error> {
+    match request {
+        HostRequest::Probe { .. } => Ok(Some(HostResponse::Probe {
+            relays: vec!["https://m4max-relay.example.test".into()],
+            active: vec![ShareSummary {
+                share: DELEGATED_SHARE_ID,
+                pane: "w1:p1".into(),
+                history: ShareHistory::FromNow,
+                include_tools: false,
+                created_ms: 2_000,
+                expires_ms: 4_602_000,
+                grants: 1,
+                relay: "https://m4max-relay.example.test".into(),
+            }],
+            preview: Some(SharePreview {
+                entries: Vec::new(),
+                truncated: false,
+                total_entries: 0,
+            }),
+            preview_error: None,
+        })),
+        HostRequest::Revoke { share, .. } => {
+            assert_eq!(
+                *share, DELEGATED_SHARE_ID,
+                "only remote-hosted shares should be revoked on the remote host"
+            );
+            Ok(Some(HostResponse::Done))
+        }
+        other => mock_host_delegated(&ConnectTarget::Local, other, &AtomicBool::new(false)),
+    }
+}
+
+#[gpui::test]
+fn delegated_dialog_keeps_existing_local_fallback_shares_and_routes_each_stop(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        Supervisor::fixture(
+            cx,
+            RemoteConfig {
+                enabled: true,
+                ..RemoteConfig::default()
+            },
+            mock_local_with_fallback_share,
+        );
+        Supervisor::set_health(cx, Health::Running(fixture_status()), Some(Vec::new()));
+    });
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, _| {
+        view.config.remote.enabled = true;
+    });
+
+    let remote = remote_ssh_target();
+    let share_key = remote.share_key.clone();
+    let opened = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_share_session_with(
+                "w1:p1".into(),
+                "Claude".into(),
+                Some(remote),
+                mock_host_delegated_strict,
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(opened);
+    cx.run_until_parked();
+
+    view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(matches!(dialog.backend, ShareBackend::Delegated { .. }));
+        let ids: Vec<Uuid> = dialog.active.iter().map(|entry| entry.share).collect();
+        assert_eq!(ids, vec![DELEGATED_SHARE_ID, FALLBACK_SHARE_ID]);
+        assert!(Supervisor::is_pane_shared(&share_key, cx));
+    });
+
+    // Stopping the local fallback share routes to the local daemon and keeps
+    // the remote-hosted share active.
+    view.update(cx, |view, cx| view.stop_share(FALLBACK_SHARE_ID, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        let ids: Vec<Uuid> = dialog.active.iter().map(|entry| entry.share).collect();
+        assert_eq!(ids, vec![DELEGATED_SHARE_ID]);
+        assert!(Supervisor::is_pane_shared(&share_key, cx));
+    });
+
+    // Stopping the remote-hosted share routes to the remote host and clears
+    // the indicator once no shares remain.
+    view.update(cx, |view, cx| view.stop_share(DELEGATED_SHARE_ID, cx));
     cx.run_until_parked();
     view.read_with(cx, |view, cx| {
         let dialog = view.menu.remote_share.as_ref().unwrap();
