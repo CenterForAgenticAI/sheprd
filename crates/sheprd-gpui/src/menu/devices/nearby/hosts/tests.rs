@@ -581,3 +581,88 @@ fn two_phase_validation_requires_confirmed_fingerprint_and_route_attestation() {
         .is_err()
     );
 }
+
+#[test]
+fn validate_confirmed_enrolled_pins_only_the_verified_host_key() {
+    let signing = sheprd_relay_agent::attestation::SigningKey::from_slice(&[0x42u8; 32]).unwrap();
+    let route = sheprd_relay::RouteId::of(signing.verifying_key()).to_string();
+    let target_id = enroll::route_host_id(&route).unwrap();
+
+    let verified_key = format!("ssh-ed25519 {}", STANDARD.encode([0x11u8; 32]));
+    let unverified_sibling_key = format!("ecdsa-sha2-nistp256 {}", STANDARD.encode([0x22u8; 32]));
+    let host = DiscoveredHost {
+        via_id: "m4max".into(),
+        via_label: "M4 Max".into(),
+        via_target: ConnectTarget::Ssh {
+            target: "penso@m4max.local".into(),
+            session: "default".into(),
+        },
+        profile_id: "0123456789abcdef0123456789abcdef".into(),
+        label: "Studio".into(),
+        target: format!("penso@r-{target_id}.sheprd.invalid"),
+        session: "default".into(),
+    };
+    let inspected = InspectedHost {
+        computer: "Studio".into(),
+        user: "penso".into(),
+        host_keys: vec![verified_key.clone(), unverified_sibling_key.clone()],
+    };
+    let forbidden_keys = BTreeSet::new();
+    let pending = validate_inspected(&host, &inspected, &forbidden_keys).unwrap();
+    let confirmed_fp = pending.fingerprints[0].fingerprint.clone();
+
+    let local_keys = DesktopKeys {
+        dial: "dial-key".into(),
+        tunnel: "tunnel-key".into(),
+        ssh_key: format!("ssh-ed25519 {}", STANDARD.encode([0x33u8; 32])),
+        self_route_id: None,
+    };
+    let relays = vec!["https://relay.example".to_owned()];
+    let host_keys = vec![verified_key.clone(), unverified_sibling_key];
+    let attestation = sheprd_relay_agent::attestation::sign(
+        &signing,
+        &route,
+        "studio-tunnel-identity",
+        "penso",
+        &local_keys.dial,
+        &local_keys.tunnel,
+        &relays,
+        &host_keys,
+    );
+    let enrolled = DesktopEnrolled {
+        computer: "Studio".into(),
+        identity: "studio-tunnel-identity".into(),
+        relays,
+        route,
+        user: "penso".into(),
+        host_keys,
+        attestation,
+    };
+
+    // Valid P-256 attestation passes and returns only the single key whose
+    // fingerprint the user verified out of band.
+    let pinned_key = validate_confirmed_enrolled(
+        &pending,
+        &confirmed_fp,
+        &enrolled,
+        &local_keys,
+        &forbidden_keys,
+    )
+    .unwrap();
+    assert_eq!(pinned_key, verified_key);
+
+    // Tampering with an attested field (e.g. tunnel identity) invalidates the
+    // signature and is refused.
+    let mut tampered = enrolled;
+    tampered.identity = "attacker-tunnel-identity".into();
+    assert!(
+        validate_confirmed_enrolled(
+            &pending,
+            &confirmed_fp,
+            &tampered,
+            &local_keys,
+            &forbidden_keys
+        )
+        .is_err()
+    );
+}

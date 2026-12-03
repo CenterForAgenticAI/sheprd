@@ -3,8 +3,9 @@
 //! verify the exact same canonical transcript.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+pub use p256::ecdsa::SigningKey;
 use p256::ecdsa::{
-    Signature, SigningKey, VerifyingKey,
+    Signature, VerifyingKey,
     signature::{Signer as _, Verifier as _},
 };
 use serde::{Deserialize, Serialize};

@@ -344,13 +344,17 @@ pub(super) fn validate_inspected(
 /// [`PendingInspection`], the user-entered `confirmed_fingerprint`, this
 /// computer's keys, locally known forbidden keys, and an unconditional P-256
 /// route-key attestation.
+///
+/// Returns the single normalized SSH host key whose `SHA256:...` digest matches
+/// `confirmed_fingerprint`, so callers pin only the key the user verified out
+/// of band and never unverified sibling keys smuggled by a compromised peer.
 pub(super) fn validate_confirmed_enrolled(
     pending: &PendingInspection,
     confirmed_fingerprint: &str,
     enrolled: &DesktopEnrolled,
     local_keys: &DesktopKeys,
     forbidden_keys: &BTreeSet<String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let mismatch = || {
         fl!(
             "devices-nearby-enroll-mismatch",
@@ -405,18 +409,17 @@ pub(super) fn validate_confirmed_enrolled(
     }
     let normalized_list: Vec<String> = actual_keys.into_iter().collect();
     let actual_fps = host_key_fingerprints(&normalized_list).ok_or_else(mismatch)?;
-    if !actual_fps
-        .iter()
-        .any(|fp| fp.fingerprint == confirmed_fingerprint)
-    {
-        return Err(mismatch());
-    }
+    let verified_key = normalized_list
+        .into_iter()
+        .zip(actual_fps)
+        .find_map(|(key, fp)| (fp.fingerprint == confirmed_fingerprint).then_some(key))
+        .ok_or_else(mismatch)?;
     // Unconditionally require a valid P-256 route-key attestation for every
     // peer-mediated enrollment (both daemon and relay-agent targets).
     if !enrolled.verify_attestation(&local_keys.dial, &local_keys.tunnel) {
         return Err(mismatch());
     }
-    Ok(())
+    Ok(verified_key)
 }
 
 /// Phase 1: read-only SSH probe through `host.via_target` to fetch `host`'s
@@ -540,14 +543,20 @@ pub(in crate::menu::devices::nearby) fn enroll_confirmed_via_peer(
     })?;
     let enrolled = parse_enroll_output(&output, &host.label, &host.via_label)?;
     let forbidden = forbidden_host_keys(&host.via_target);
-    validate_confirmed_enrolled(
+    let verified_key = validate_confirmed_enrolled(
         pending,
         confirmed_fingerprint,
         &enrolled,
         &local_keys,
         &forbidden,
     )?;
-    let mut saved = desktop::save_enrolled(&enrolled).map_err(|error| {
+    // Pin only the single SSH host key whose fingerprint the user verified out
+    // of band: never write unverified sibling keys to `known_hosts.d/`.
+    let pinned = DesktopEnrolled {
+        host_keys: vec![verified_key],
+        ..enrolled
+    };
+    let mut saved = desktop::save_enrolled(&pinned).map_err(|error| {
         fl!(
             "devices-nearby-enroll-failed",
             computer = host.label.as_str(),
