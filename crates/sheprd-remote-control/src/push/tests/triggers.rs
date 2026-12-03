@@ -190,6 +190,7 @@ fn failing_or_quitting_while_asking_is_an_error() {
     let exited = Change::Status {
         status: Status::Exited {
             message: "bye".to_owned(),
+            restarts: false,
         },
     };
     assert_eq!(

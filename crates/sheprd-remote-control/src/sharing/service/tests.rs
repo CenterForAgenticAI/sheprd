@@ -197,4 +197,62 @@ async fn service_creates_lists_streams_and_revokes_over_real_loopback_relay() {
     assert!(peer.read(Some(pub_cursor)).await.is_err());
 }
 
+#[tokio::test]
+async fn expired_share_closes_remote_chat_and_feed_without_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let service = Service::open(&store).unwrap();
+
+    let (endpoint, info) =
+        sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
+    let quic = endpoint.local_addr().unwrap();
+    let pin: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(&info.pin)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let options = sheprd_relay::Options::default();
+    let (_app, hub) = sheprd_relay::app(&options, Some(info)).unwrap();
+    tokio::spawn(sheprd_relay::quic::run(endpoint, hub));
+
+    let endpoint_id = EndpointId::random();
+    let cursor = Cursor::new_epoch();
+    let (_source_tx, feed) = watch::channel(Some(Snapshot {
+        endpoint: endpoint_id,
+        cursor,
+        transcript: Arc::new(sample_transcript()),
+    }));
+    let feed_task = tokio::spawn(std::future::pending::<()>());
+    let feed_handle = feed_task.abort_handle();
+    let remote_chat = Chat::dummy_for_test("ssh:m4max/w1:p1");
+    let relay = Endpoint::parse("https://relay.example.test").unwrap();
+    let host_conn = client::connect(quic, pin).await.unwrap();
+
+    service
+        .create_with_chat(
+            "ssh:m4max/w1:p1",
+            feed,
+            feed_task,
+            Some(Arc::clone(&remote_chat)),
+            &relay,
+            host_conn,
+            &[],
+            ShareHistory::All,
+            false,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+
+    assert!(!remote_chat.is_closed());
+    // Wait for expiry without ever calling service.list().
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !remote_chat.is_closed() || !feed_handle.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("expired fallback share should close remote_chat and abort feed_task automatically");
+}
+
 mod browser;

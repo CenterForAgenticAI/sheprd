@@ -1,5 +1,5 @@
 //! Dropped files on their way to the chat's host: a chip for each, among
-//! the attachments, and a line in the composer's footer for the whole copy.
+//! the attachments, and a progress line beneath them for the whole copy.
 
 use super::super::chats::ChatPane;
 use crate::{SheprdWindow, upload_chips};

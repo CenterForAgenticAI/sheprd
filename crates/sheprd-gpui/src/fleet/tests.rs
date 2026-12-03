@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod auto_merge;
 mod join;
 mod pairing_error;
 mod scrub;
@@ -18,6 +19,7 @@ fn link(standing: Standing, ago: Duration, synced: &[&str]) -> (Link, Instant) {
         synced: synced.iter().map(|head| (*head).to_owned()).collect(),
         last: Some(now - ago),
         running: false,
+        retry_merge: false,
         host: None,
         standing,
         offer: None,

@@ -245,9 +245,11 @@ impl SheprdWindow {
                     Some((program, choice)) => {
                         this.chats.program = Program::Found(program);
                         this.chats.program_choice = choice;
+                        this.retry_deferred_local_chat_agents(cx);
                     }
                     None => {
                         this.chats.program = Program::Missing;
+                        this.chats.agents.clear_deferred_local();
                     }
                 }
                 this.refresh_landing_chats();

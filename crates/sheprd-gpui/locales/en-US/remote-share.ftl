@@ -2,6 +2,11 @@
 
 remote-share-title = Share this session
 remote-share-subtitle = Read-only · Agent stays on this machine
+remote-share-subtitle-host = Read-only · Hosted on { $host }
+remote-share-subtitle-relayed = Read-only · Relayed via this machine ({ $host })
+remote-share-subtitle-probing = Checking { $host }…
+remote-share-probing = Checking remote control on { $host }…
+remote-share-host-unsupported = { $host } cannot host this share, and this machine cannot relay sessions from this host type.
 remote-share-off = Remote control is off
 remote-share-off-detail = Turn on Remote control in Settings to create expiring read-only links over a relay.
 remote-share-unavailable = Session sharing is not available in this window.

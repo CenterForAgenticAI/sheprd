@@ -66,16 +66,24 @@ pub(super) fn apply(
 }
 
 /// The host's bundle, signed for `fleet`: what a member admits it with.
+/// When `auto` is set, passes `--auto` so a saved scrub guard on the remote
+/// daemon refuses signing rather than being lifted.
 pub(super) fn bundle(
     target: &ConnectTarget,
     fleet: &str,
+    auto: bool,
     cancelled: &AtomicBool,
 ) -> Result<(String, String), Error> {
     // The id is checked as hex before it reaches the shell.
     if fleet.len() != 64 || !fleet.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(Error::Unsupported);
     }
-    let output = run(target, &format!("bundle --fleet {fleet}"), b"", cancelled)?;
+    let args = if auto {
+        format!("bundle --fleet {fleet} --auto")
+    } else {
+        format!("bundle --fleet {fleet}")
+    };
+    let output = run(target, &args, b"", cancelled)?;
     match serde_json::from_slice(&output).map_err(Error::Answer)? {
         Answer::Bundle { bundle, signature } => Ok((bundle, signature)),
         _ => Err(Error::NoProgram),

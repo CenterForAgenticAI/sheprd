@@ -244,12 +244,21 @@ impl ChatLayout for IMessage {
                 div()
                     .debug_selector(|| "chat-settings".into())
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .gap(px(6.))
                     .pl(px(36.))
-                    .children(parts.settings)
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("chat-settings-options")
+                            .debug_selector(|| "chat-settings-options".into())
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .map(crate::chat::code_block::scroll_sideways)
+                            .items_center()
+                            .gap(px(6.))
+                            .children(parts.settings),
+                    )
                     .children(parts.usage),
             )
     }

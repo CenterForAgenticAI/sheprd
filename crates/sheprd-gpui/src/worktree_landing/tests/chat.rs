@@ -183,3 +183,24 @@ fn a_widened_list_shows_its_agents_in_the_open_dialog() {
     picker.allow(ChatAgents::only(&[Agent::Pi]));
     assert_eq!(picker.chosen, Landing::Terminal);
 }
+
+#[test]
+fn remote_host_picker_honors_its_own_host_allowlist() {
+    let host = crate::teleport::host_for(&sheprd_client::ConnectTarget::Ssh {
+        target: "remote".into(),
+        session: "default".into(),
+    })
+    .unwrap();
+    // Without a per-host override, remote hosts get ChatAgents::All.
+    let mut picker = Picker::new(host, Landing::Chat(Agent::Claude), true);
+    assert_eq!(picker.chosen, Landing::Chat(Agent::Claude));
+    picker.offer_chats(vec![Agent::Claude, Agent::Codex]);
+    assert_eq!(
+        picker.offered_chats(),
+        [Landing::Chat(Agent::Claude), Landing::Chat(Agent::Codex)]
+    );
+    // Applying a per-host override for that remote host narrows its choices.
+    picker.allow(ChatAgents::only(&[Agent::Codex]));
+    assert_eq!(picker.chosen, Landing::Terminal);
+    assert_eq!(picker.offered_chats(), [Landing::Chat(Agent::Codex)]);
+}
