@@ -231,8 +231,29 @@ fn concurrent_daemon_revocations_and_agent_enrollments_never_resurrect_keys() {
     }
     for seed in 1..=agent_count {
         assert!(
-            text.contains(&format!("sheprd-desktop:agent-{seed}")),
+            text.contains(&format!("sheprd-agent-desktop:agent-{seed}")),
             "agent desktop {seed} was lost:\n{text}"
         );
     }
+}
+
+#[test]
+fn daemon_sweep_leaves_relay_agent_desktop_lines_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("authorized_keys");
+    let keys = AuthorizedKeys::at(path.clone());
+
+    keys.allow(&DeviceId("kept".to_owned()), &key()).unwrap();
+    keys.allow(&DeviceId("stale".to_owned()), &key()).unwrap();
+    sheprd_relay_agent::authorized_keys::allow_desktop(&path, "0102030405060708", key().as_str())
+        .unwrap();
+
+    assert_eq!(keys.sweep(|id| id == "kept").unwrap(), 1);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("sheprd-desktop:kept\n"), "{text}");
+    assert!(!text.contains("sheprd-desktop:stale\n"), "{text}");
+    assert!(
+        text.contains("sheprd-agent-desktop:0102030405060708\n"),
+        "daemon sweep deleted agent-enrolled desktop key:\n{text}"
+    );
 }

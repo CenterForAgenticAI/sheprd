@@ -417,6 +417,7 @@ fn two_phase_validation_rejects_spoofing_substitution_and_unsigned_daemon_answer
         computer: "Studio".into(),
         user: "penso".into(),
         host_keys: vec![target_key.clone()],
+        expect_daemon: false,
     };
     let pending = validate_inspected(&host, &inspected, &forbidden_keys).unwrap();
     assert_eq!(pending.fingerprints.len(), 1);
@@ -465,6 +466,15 @@ fn two_phase_validation_rejects_spoofing_substitution_and_unsigned_daemon_answer
     };
     assert!(
         validate_confirmed_enrolled(&pending, &unsigned_daemon, &local_keys, &forbidden_keys)
+            .is_err()
+    );
+
+    // Downgrading a Phase 1 daemon target to an unsigned agent-shaped Phase 2
+    // reply is refused.
+    let mut daemon_pending = pending.clone();
+    daemon_pending.expect_daemon = true;
+    assert!(
+        validate_confirmed_enrolled(&daemon_pending, &valid_agent, &local_keys, &forbidden_keys)
             .is_err()
     );
 

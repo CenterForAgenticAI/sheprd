@@ -23,8 +23,10 @@ use std::{
 pub const OPTIONS: &str = r#"from="127.0.0.1,::1",no-agent-forwarding,no-X11-forwarding"#;
 /// What precedes the fleet and member ids in a fleet member's line.
 pub const FLEET_MARKER: &str = "sheprd-fleet:";
-/// What precedes a desktop's tag in a loopback-restricted desktop line.
-pub const DESKTOP_MARKER: &str = "sheprd-desktop:";
+/// What precedes a desktop's tag in a loopback-restricted agent desktop line.
+/// Distinct from the daemon's `sheprd-desktop:` marker so daemon startup
+/// cleanup (`AuthorizedKeys::sweep`) leaves agent-enrolled desktops intact.
+pub const DESKTOP_MARKER: &str = "sheprd-agent-desktop:";
 /// The largest `authorized_keys` rewritten; a bigger one is not ours to
 /// rewrite.
 pub const MAX_FILE: u64 = 1024 * 1024;

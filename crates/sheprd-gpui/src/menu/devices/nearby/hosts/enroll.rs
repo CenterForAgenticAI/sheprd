@@ -34,7 +34,11 @@ use sheprd_remote_control::control::{
     relays::Offer as RelayOffer,
 };
 use std::{
-    collections::BTreeSet, io::Read as _, path::Path, process::Stdio, sync::atomic::AtomicBool,
+    collections::{BTreeMap, BTreeSet},
+    io::Read as _,
+    path::Path,
+    process::Stdio,
+    sync::atomic::AtomicBool,
     time::Duration,
 };
 
@@ -61,8 +65,8 @@ pub(in crate::menu::devices::nearby) struct HostKeyFingerprint {
 }
 
 /// Read-only inspection result for a discovered host, awaiting explicit user
-/// confirmation of its SSH host key fingerprints before any desktop keys or
-/// private relay listen tokens leave this computer.
+/// confirmation of its SSH host key fingerprints before any desktop keys leave
+/// this computer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::menu::devices::nearby) struct PendingInspection {
     pub(in crate::menu::devices::nearby) host: DiscoveredHost,
@@ -70,6 +74,10 @@ pub(in crate::menu::devices::nearby) struct PendingInspection {
     pub(in crate::menu::devices::nearby) user: String,
     pub(in crate::menu::devices::nearby) host_keys: Vec<String>,
     pub(in crate::menu::devices::nearby) fingerprints: Vec<HostKeyFingerprint>,
+    /// Whether Phase 1 saw `sheprd-remote-control desktop-enroll`; when true,
+    /// Phase 2 must return a daemon-attested response and may not downgrade to
+    /// an unsigned agent-shaped JSON reply.
+    pub(in crate::menu::devices::nearby) expect_daemon: bool,
 }
 
 /// Parsed answer from Phase 1 read-only inspection.
@@ -78,6 +86,7 @@ pub(super) struct InspectedHost {
     pub(super) computer: String,
     pub(super) user: String,
     pub(super) host_keys: Vec<String>,
+    pub(super) expect_daemon: bool,
 }
 
 /// Parsed answer from Phase 2 enrollment, tagging whether it came from
@@ -308,6 +317,7 @@ pub(super) fn validate_inspected(
         user: user.to_owned(),
         host_keys: normalized,
         fingerprints,
+        expect_daemon: inspected.expect_daemon,
     })
 }
 
@@ -372,7 +382,10 @@ pub(super) fn validate_confirmed_enrolled(
     {
         return Err(mismatch());
     }
-    if (answer.via_daemon || enrolled.attestation.is_some())
+    if pending.expect_daemon && !answer.via_daemon {
+        return Err(mismatch());
+    }
+    if (pending.expect_daemon || answer.via_daemon || enrolled.attestation.is_some())
         && !enrolled.verify_attestation(&local_keys.dial, &local_keys.tunnel)
     {
         return Err(mismatch());
@@ -440,10 +453,14 @@ pub(in crate::menu::devices::nearby) fn enroll_confirmed_via_peer(
         )
     })?;
     let name = nearby::host_name();
+    // Never send private relay listen tokens through an intermediary peer:
+    // share only relay endpoint URLs (with empty tokens) so a compromised peer
+    // cannot harvest private relay credentials. Targets on private relays use
+    // their own configured listen tokens.
     let relay_offer = (!configured_relays.is_empty()).then(|| RelayOffer {
         source: name.clone(),
         relays: configured_relays.to_vec(),
-        tokens: crate::remote::relay_token::shared(configured_relays),
+        tokens: BTreeMap::new(),
     });
     let request = DesktopEnroll {
         name: name.clone(),
@@ -832,6 +849,7 @@ pub(super) fn parse_inspect_output(
         computer: answer.computer,
         user: answer.user,
         host_keys: answer.host_keys,
+        expect_daemon: answer.mode == "daemon",
     })
 }
 
