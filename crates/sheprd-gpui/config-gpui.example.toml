@@ -622,12 +622,19 @@ message_effects = true
 # Settings > General edits this while ACP chats are on.
 # launcher = "plus"
 #
-# The installed agents chats offer, by name: "antigravity", "claude", "codex",
-# "copilot", "gemini", "kimi", "muse", "opencode", or "pi". Left out (or
-# empty), every installed agent is offered. A chat started by name still
-# starts. Settings > Chat > Agents edits this.
+# The installed agents local chats offer, by name: "antigravity", "claude",
+# "codex", "copilot", "gemini", "kimi", "muse", "opencode", or "pi". Left out
+# (or empty), every installed agent is offered. Applies to this computer only;
+# remote hosts default to every agent their `sheprd-acp` reports installed, and
+# can be narrowed per host under `[chat.host_agents]`. A chat started by name
+# still starts. Settings > Chat > Agents edits both local and remote hosts.
 # Command line: sheprd config set chat.agents '["pi"]'
 # agents = ["pi"]
+#
+# Per-host agent allowlists for remote hosts, keyed by machine route
+# ("ssh:<target>", "wsl:<distro>", or cloud route).
+# [chat.host_agents]
+# "ssh:dev-box" = ["claude", "codex"]
 
 # Variables every chat's tab starts with, on this machine or an SSH host, so
 # an agent reaches a company endpoint the pane's shell does not set up: GitHub

@@ -35,6 +35,14 @@ fn mark(agent: Option<Agent>) -> AgentIcon {
 }
 
 impl SheprdWindow {
+    /// The agent allowlist for `chat`: local chats follow `[chat] agents`;
+    /// remote chats follow that host's `[chat.host_agents]` entry or allow
+    /// every agent installed on the host.
+    fn chat_agents_allowed(&self, chat: &ChatPane) -> &ChatAgents {
+        let host = crate::config::chat::route_host_key(&chat.target.route);
+        self.config.chat.agents_for_host(host.as_deref())
+    }
+
     /// The button that opens the agent menu, while the chat offers one.
     pub(super) fn render_chat_agent_button(
         &self,
@@ -42,7 +50,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let transcript = chat.session.transcript();
-        let (_, current) = offered(transcript, &self.config.chat.agents)?;
+        let (_, current) = offered(transcript, self.chat_agents_allowed(chat))?;
         let name = transcript.agent.clone();
         let pane = chat.target.pane_id.clone();
         Some(
@@ -79,7 +87,8 @@ impl SheprdWindow {
         row: impl Fn(usize, bool) -> Stateful<Div>,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let Some((agents, current)) = offered(chat.session.transcript(), &self.config.chat.agents)
+        let Some((agents, current)) =
+            offered(chat.session.transcript(), self.chat_agents_allowed(chat))
         else {
             return Vec::new();
         };
@@ -118,7 +127,7 @@ impl SheprdWindow {
         size: Pixels,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        let (agents, current) = offered(chat.session.transcript(), &self.config.chat.agents)?;
+        let (agents, current) = offered(chat.session.transcript(), self.chat_agents_allowed(chat))?;
         let current = current?;
         let rooms = self.chat_agent_rooms(&agents, std::time::SystemTime::now());
         let line = div()

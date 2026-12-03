@@ -151,3 +151,37 @@ fn the_open_dialog_follows_a_changed_agent_list(cx: &mut gpui::TestAppContext) {
     });
     assert!(cx.debug_bounds("worktree-landing-chat-codex").is_some());
 }
+
+#[gpui::test]
+fn remote_worktree_dialog_offers_remote_agents_ignoring_local_filter(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.simulate_resize(gpui::size(gpui::px(900.), gpui::px(700.)));
+    cx.update(|window, cx| {
+        Remembered::record(Landing::Terminal, cx);
+        view.update(cx, |view, cx| {
+            let snapshot = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.workspaces = sidebar::layout_tests::snapshot(7).workspaces;
+            view.live.status = crate::state::ConnectionStatus::Connected;
+            view.config.features.acp_chats = true;
+            view.config.chat.agents = crate::config::ChatAgents::only(&[Agent::Pi]);
+            view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Ssh {
+                target: "remote".into(),
+                session: "default".into(),
+            };
+            view.live.local_daemon_peer = false;
+            view.endpoints[0].live = view.live.clone();
+            let endpoint = view.endpoints[0].id.clone();
+            view.chats
+                .agents
+                .record(&endpoint, vec![Agent::Claude, Agent::Codex]);
+            view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+            view.refresh_landing_chats();
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(cx.debug_bounds("worktree-landing-chat-claude").is_some());
+    assert!(cx.debug_bounds("worktree-landing-chat-codex").is_some());
+}
