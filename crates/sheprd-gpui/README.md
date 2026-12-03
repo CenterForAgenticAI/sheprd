@@ -4018,6 +4018,26 @@ A config with a `url` but no `mode`, as written before there was a choice,
 keeps using its address. Keep the port fixed: VS Code keeps its settings in
 the page's storage, which belongs to one address.
 
+To keep the token out of the file, as when the file is kept in version
+control, give the address without it and name a file holding it:
+
+```toml
+[code]
+url = "http://127.0.0.1:8000/"
+token_file = "~/.vscode/cli/serve-web-token"
+```
+
+`code serve-web` keeps its token in that file unless given one. The app reads
+it at load, trimmed, and adds it to the address as `?tkn=`; **Settings >
+Code** names the token file, and **Test connection** uses it for
+that address only: an address on another host, port, or scheme, or one typed
+with its own `?tkn=`, is tested without it.
+A `?tkn=` already in `url` that differs is replaced, with a warning. A file
+that is missing, unreadable, or holds no token (characters other than
+`A-Z a-z 0-9 - _`, or over 4 KiB) leaves the address as written and warns,
+naming the file. `mode = "start"` ignores `token_file`, with a warning, since
+the app makes that server's token.
+
 - **Test connection** on that page asks the server whether it answers. A
   server that does shows its build's commit; one that does not says why: the
   connection was refused, the token was refused, or the address is not a
