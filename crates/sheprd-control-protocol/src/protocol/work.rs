@@ -17,6 +17,10 @@ pub enum WorkOp {
         branch: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         backend: Option<sheprd_backend::WorktreeBackend>,
+        /// The local branch, or `HEAD`, to start from; the dialog shows its
+        /// commit and creates from that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
     },
     /// Open the existing-checkout picker for the caller's repository.
     KeptOpen {},
