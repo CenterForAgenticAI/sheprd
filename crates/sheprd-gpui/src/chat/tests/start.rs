@@ -8,7 +8,9 @@ use crate::{
         Program,
         start::{self, AgentChoice, PROGRAM_ENV, command_line, locate_in, tab_params},
     },
-    sidebar::layout_tests::{fixture_window, full_draw},
+    sidebar::layout_tests::{
+        assert_operation_status_visible, fixture_window, full_draw, status_bar_fixture,
+    },
     window::MockPeer,
     worktree_scripts::tests::connect,
 };
@@ -191,7 +193,7 @@ pub(super) fn local_window(
 #[gpui::test]
 fn a_new_chat_opens_a_tab_and_types_the_fixed_line(cx: &mut gpui::TestAppContext) {
     let mut peer = MockPeer::advertising(&["tab.create"]);
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = status_bar_fixture(cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             local_window(view, &peer, cx);
@@ -210,7 +212,7 @@ fn a_new_chat_opens_a_tab_and_types_the_fixed_line(cx: &mut gpui::TestAppContext
         })
     });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
-    assert!(cx.debug_bounds("tab-operation-status").is_some());
+    assert_operation_status_visible(&view, cx);
     let tab = peer.request();
     assert_eq!(tab["method"], "tab.create");
     assert_eq!(
@@ -278,7 +280,7 @@ fn starting_and_finishing_a_chat_notifies_the_window_for_status_bar_redraws(
     cx: &mut gpui::TestAppContext,
 ) {
     let mut peer = MockPeer::advertising(&["tab.create"]);
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = status_bar_fixture(cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             local_window(view, &peer, cx);
@@ -300,7 +302,7 @@ fn starting_and_finishing_a_chat_notifies_the_window_for_status_bar_redraws(
         after_start > 0,
         "starting a chat must notify the window to show status"
     );
-    assert!(cx.debug_bounds("tab-operation-status").is_some());
+    assert_operation_status_visible(&view, cx);
 
     let tab = peer.request();
     let created = json!({"result":{"type":"tab_created",
