@@ -134,7 +134,12 @@ mod tests {
         };
         let (resolved, command) = build_command(&source).unwrap();
         assert_eq!(resolved, endpoint);
-        assert_eq!(command.get_program(), "ssh");
+        // Windows names the system OpenSSH by its full path, `ssh.exe`.
+        let program = std::path::Path::new(command.get_program());
+        assert_eq!(
+            program.file_stem().and_then(|stem| stem.to_str()),
+            Some("ssh")
+        );
         let args: Vec<String> = command
             .get_args()
             .map(|arg| arg.to_string_lossy().into_owned())
