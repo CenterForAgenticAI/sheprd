@@ -93,6 +93,7 @@ pub(crate) enum Input {
     /// Confirms whether a leased `SteerPop` batch was delivered to the hook.
     SteerConfirm {
         delivered: bool,
+        epoch: u64,
         ids: Vec<CommandId>,
     },
     /// A command this version does not know, from a newer client: refused
@@ -107,6 +108,7 @@ pub(crate) enum Input {
 /// until delivery is confirmed.
 #[derive(Debug, Default)]
 pub(crate) struct SteerLease {
+    pub epoch: u64,
     pub ids: Vec<CommandId>,
     pub messages: Vec<String>,
 }
@@ -483,7 +485,11 @@ impl<R: FnMut(Update)> Session<R> {
             Input::Command { command, conn, id } => self.command(conn, id, command),
             Input::Detach(conn) => self.detach(conn),
             Input::SteerPop { reply, session_id } => self.steer_pop(session_id.as_deref(), reply),
-            Input::SteerConfirm { delivered, ids } => self.steer_confirm(ids, delivered),
+            Input::SteerConfirm {
+                delivered,
+                epoch,
+                ids,
+            } => self.steer_confirm(epoch, ids, delivered),
             Input::Unsupported { conn, id } => {
                 self.ack(conn, id, Some(Rejection::Unsupported));
             }

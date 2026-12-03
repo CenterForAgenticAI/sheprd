@@ -29,6 +29,10 @@ pub(super) struct HookSteer {
     /// Prompt ids currently leased to an in-flight `steer_pop` socket write
     /// awaiting delivery acknowledgement.
     in_flight: HashSet<CommandId>,
+    /// Monotonically incremented whenever leases are invalidated (stop/cancel,
+    /// turn end, queue clear, or harness reset) so late acknowledgements from
+    /// cleared leases are ignored.
+    lease_epoch: u64,
     /// Popped hook-steer texts from the running turn, to deduplicate a
     /// mid-turn `UserMessageChunk` echo if the agent replays an injected step.
     echoes: VecDeque<String>,
@@ -39,6 +43,7 @@ impl HookSteer {
         self.active = active;
         self.pending.clear();
         self.in_flight.clear();
+        self.lease_epoch = self.lease_epoch.wrapping_add(1);
         self.echoes.clear();
     }
 
@@ -96,32 +101,41 @@ impl HookSteer {
         for id in &ids {
             self.in_flight.insert(*id);
         }
-        (SteerLease { ids, messages }, oversized)
+        (
+            SteerLease {
+                epoch: self.lease_epoch,
+                ids,
+                messages,
+            },
+            oversized,
+        )
     }
 
     /// Commits or releases a leased batch once the socket exchange completes.
-    /// Returns the committed `(id, text)` pairs when `delivered` is true.
+    /// Confirmations from a cleared lease epoch (e.g., after Stop or turn end)
+    /// or for ids no longer leased/pending are ignored.
     pub(super) fn confirm(
         &mut self,
+        epoch: u64,
         ids: &[CommandId],
         delivered: bool,
     ) -> Vec<(CommandId, String)> {
-        for id in ids {
-            self.in_flight.remove(id);
-        }
-        if !delivered {
+        if epoch != self.lease_epoch {
             return Vec::new();
         }
-        let mut committed = Vec::with_capacity(ids.len());
+        let mut committed = Vec::new();
         for id in ids {
-            let text = self
+            if !self.in_flight.remove(id) || !delivered {
+                continue;
+            }
+            if let Some(index) = self
                 .pending
                 .iter()
                 .position(|(pending_id, _)| pending_id == id)
-                .and_then(|index| self.pending.remove(index))
-                .map(|(_, text)| text)
-                .unwrap_or_default();
-            committed.push((*id, text));
+                && let Some((_, text)) = self.pending.remove(index)
+            {
+                committed.push((*id, text));
+            }
         }
         committed
     }
@@ -129,6 +143,7 @@ impl HookSteer {
     pub(super) fn clear_pending(&mut self) {
         self.pending.clear();
         self.in_flight.clear();
+        self.lease_epoch = self.lease_epoch.wrapping_add(1);
     }
 
     pub(super) fn retain_queued(&mut self, queued: &[Queued]) {
@@ -141,6 +156,7 @@ impl HookSteer {
     pub(super) fn turn_ended(&mut self) {
         self.pending.clear();
         self.in_flight.clear();
+        self.lease_epoch = self.lease_epoch.wrapping_add(1);
         self.echoes.clear();
     }
 
@@ -308,22 +324,14 @@ impl<R: FnMut(Update)> Session<R> {
 
     /// Finalizes a leased `steer_pop` batch once the socket handler confirms
     /// whether the hook received and acknowledged it.
-    pub(super) fn steer_confirm(&mut self, ids: Vec<CommandId>, delivered: bool) {
-        let committed = self.hook_steer.confirm(&ids, delivered);
+    pub(super) fn steer_confirm(&mut self, epoch: u64, ids: Vec<CommandId>, delivered: bool) {
+        let committed = self.hook_steer.confirm(epoch, &ids, delivered);
         if committed.is_empty() {
             return;
         }
         self.watchdog.touch(std::time::Instant::now());
         for (id, text) in committed {
-            let echo = if text.is_empty() {
-                self.steering
-                    .get(&id)
-                    .map(|outgoing| outgoing.hook_text.clone())
-                    .unwrap_or_default()
-            } else {
-                text
-            };
-            self.hook_steer.record_echo(echo);
+            self.hook_steer.record_echo(text);
             self.steered(id);
         }
     }

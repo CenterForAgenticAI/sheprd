@@ -193,7 +193,7 @@ impl<R: FnMut(Update)> Session<R> {
             && self
                 .config
                 .harness
-                .is_some_and(|agent| crate::steer_hook::detect::installed(agent, &self.config.cwd));
+                .is_some_and(crate::steer_hook::detect::installed);
         self.hook_steer.reset(hook_steer);
         self.can_steer = native_steer || hook_steer;
         self.accepts = crate::files::Accepts {

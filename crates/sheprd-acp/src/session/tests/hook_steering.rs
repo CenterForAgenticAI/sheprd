@@ -48,6 +48,7 @@ fn steer_pop_delivered(harness: &mut Harness, session_id: Option<&str>) -> Vec<S
     if !lease.ids.is_empty() {
         harness.input(Input::SteerConfirm {
             delivered: true,
+            epoch: lease.epoch,
             ids: lease.ids,
         });
     }
@@ -158,6 +159,7 @@ fn failed_delivery_releases_lease_and_keeps_prompts_for_retry_or_fallback() {
     // Delivery fails (e.g., broken pipe or hook timeout): lease is released.
     harness.input(Input::SteerConfirm {
         delivered: false,
+        epoch: lease.epoch,
         ids: lease.ids,
     });
     assert_eq!(harness.transcript().queued.len(), 1);
@@ -194,6 +196,7 @@ fn steer_pop_batches_within_frame_limit_and_unsteers_oversized_single_prompt() {
     assert!(frame1.len() - 4 <= limit);
     harness.input(Input::SteerConfirm {
         delivered: true,
+        epoch: batch1.epoch,
         ids: batch1.ids,
     });
 
@@ -207,6 +210,7 @@ fn steer_pop_batches_within_frame_limit_and_unsteers_oversized_single_prompt() {
     assert_eq!(batch2.messages, vec!["second prompt text".to_owned()]);
     harness.input(Input::SteerConfirm {
         delivered: true,
+        epoch: batch2.epoch,
         ids: batch2.ids,
     });
 
@@ -225,6 +229,7 @@ fn steer_pop_batches_within_frame_limit_and_unsteers_oversized_single_prompt() {
     assert_eq!(batch3.messages, vec!["tiny".to_owned()]);
     harness.input(Input::SteerConfirm {
         delivered: true,
+        epoch: batch3.epoch,
         ids: batch3.ids,
     });
 
@@ -340,10 +345,25 @@ fn cancelling_turn_clears_pending_hook_steers_and_holds_queue() {
     harness.command(0, Command::SendNow { id });
     assert!(harness.transcript().queued[0].steered);
 
+    // Lease the steer in flight, then Stop before the hook acknowledges.
+    let lease = steer_lease(&mut harness, Some(SESSION));
+    assert_eq!(lease.ids, vec![id]);
+
     harness.command(0, Command::Cancel);
     harness.last_request("session/cancel");
     assert!(harness.transcript().queued[0].held);
     assert!(!harness.transcript().queued[0].steered);
+
+    // A late confirmation from the pre-Stop lease must be ignored so the held
+    // prompt stays queued and is not falsely marked delivered.
+    harness.input(Input::SteerConfirm {
+        delivered: true,
+        epoch: lease.epoch,
+        ids: lease.ids,
+    });
+    assert_eq!(harness.transcript().queued.len(), 1);
+    assert!(harness.transcript().queued[0].held);
+    assert_eq!(users(&harness), ["one"]);
     assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
 }
 

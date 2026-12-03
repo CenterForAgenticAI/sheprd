@@ -235,12 +235,10 @@ fn pop_reply_frame_encoding_matches_expected_base_size() {
 #[test]
 fn antigravity_install_detect_and_uninstall_round_trip() {
     let home = tempfile::tempdir().unwrap();
-    let cwd = tempfile::tempdir().unwrap();
     let bin = home.path().join("bin").join("sheprd-acp");
 
     assert!(!detect::installed_in(
         Agent::Antigravity,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -248,7 +246,6 @@ fn antigravity_install_detect_and_uninstall_round_trip() {
     install::install(Target::Antigravity, home.path(), no_env, &bin).unwrap();
     assert!(detect::installed_in(
         Agent::Antigravity,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -282,7 +279,6 @@ fn antigravity_install_detect_and_uninstall_round_trip() {
     .unwrap();
     assert!(!detect::installed_in(
         Agent::Antigravity,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -292,7 +288,6 @@ fn antigravity_install_detect_and_uninstall_round_trip() {
     install::install(Target::Antigravity, home.path(), no_env, &bin).unwrap();
     assert!(detect::installed_in(
         Agent::Antigravity,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -300,7 +295,6 @@ fn antigravity_install_detect_and_uninstall_round_trip() {
     install::uninstall(Target::Antigravity, home.path(), no_env).unwrap();
     assert!(!detect::installed_in(
         Agent::Antigravity,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -309,7 +303,6 @@ fn antigravity_install_detect_and_uninstall_round_trip() {
 #[test]
 fn gemini_and_claude_install_preserve_existing_hooks_and_uninstall_cleanly() {
     let home = tempfile::tempdir().unwrap();
-    let cwd = tempfile::tempdir().unwrap();
     let bin = home.path().join("bin").join("sheprd-acp");
 
     let gemini_settings = home.path().join(".gemini/settings.json");
@@ -324,7 +317,6 @@ fn gemini_and_claude_install_preserve_existing_hooks_and_uninstall_cleanly() {
     install::install(Target::Gemini, home.path(), no_env, &bin).unwrap();
     assert!(detect::installed_in(
         Agent::Gemini,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -341,7 +333,6 @@ fn gemini_and_claude_install_preserve_existing_hooks_and_uninstall_cleanly() {
     assert_eq!(after["hooks"]["AfterTool"].as_array().unwrap().len(), 1);
     assert!(!detect::installed_in(
         Agent::Gemini,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -349,14 +340,12 @@ fn gemini_and_claude_install_preserve_existing_hooks_and_uninstall_cleanly() {
     install::install(Target::Claude, home.path(), no_env, &bin).unwrap();
     assert!(detect::installed_in(
         Agent::Claude,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
     install::uninstall(Target::Claude, home.path(), no_env).unwrap();
     assert!(!detect::installed_in(
         Agent::Claude,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -365,13 +354,11 @@ fn gemini_and_claude_install_preserve_existing_hooks_and_uninstall_cleanly() {
 #[test]
 fn copilot_install_and_uninstall_round_trip() {
     let home = tempfile::tempdir().unwrap();
-    let cwd = tempfile::tempdir().unwrap();
     let bin = home.path().join("bin").join("sheprd-acp");
 
     install::install(Target::Copilot, home.path(), no_env, &bin).unwrap();
     assert!(detect::installed_in(
         Agent::Copilot,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
@@ -379,29 +366,50 @@ fn copilot_install_and_uninstall_round_trip() {
     install::uninstall(Target::Copilot, home.path(), no_env).unwrap();
     assert!(!detect::installed_in(
         Agent::Copilot,
-        cwd.path(),
         Some(home.path()),
         no_env
     ));
 }
 
 #[test]
-fn detect_finds_workspace_antigravity_hooks_up_to_git_root() {
-    let root = tempfile::tempdir().unwrap();
-    std::fs::create_dir(root.path().join(".git")).unwrap();
-    let nested = root.path().join("crates/app");
-    std::fs::create_dir_all(&nested).unwrap();
-    std::fs::create_dir_all(root.path().join(".agents")).unwrap();
+fn detect_requires_enabled_command_hook_and_ignores_unrelated_strings() {
+    let home = tempfile::tempdir().unwrap();
+    let config_dir = home.path().join(".gemini/config");
+    std::fs::create_dir_all(&config_dir).unwrap();
+
+    // Mentioning `steer-pop` in an unrelated key or a disabled hook must not enable detection.
     std::fs::write(
-        root.path().join(".agents/hooks.json"),
+        config_dir.join("hooks.json"),
+        r#"{"disabled-steer":{"enabled":false,"PostInvocation":[{"type":"command","command":"sheprd-acp steer-pop --format antigravity"}]},"note":"steer-pop"}"#,
+    )
+    .unwrap();
+    assert!(!detect::installed_in(
+        Agent::Antigravity,
+        Some(home.path()),
+        no_env
+    ));
+
+    // Enabling a real invocation command hook enables detection.
+    std::fs::write(
+        config_dir.join("hooks.json"),
         r#"{"steer":{"PostInvocation":[{"type":"command","command":"sheprd-acp steer-pop --format antigravity"}]}}"#,
     )
     .unwrap();
-
     assert!(detect::installed_in(
         Agent::Antigravity,
-        &nested,
-        None,
+        Some(home.path()),
+        no_env
+    ));
+
+    // Unrelated setting value in Gemini settings.json does not enable detection.
+    std::fs::write(
+        home.path().join(".gemini/settings.json"),
+        r#"{"note":"steer-pop"}"#,
+    )
+    .unwrap();
+    assert!(!detect::installed_in(
+        Agent::Gemini,
+        Some(home.path()),
         no_env
     ));
 }

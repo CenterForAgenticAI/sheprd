@@ -207,6 +207,7 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
 /// Releases a leased `steer_pop` batch back to the session if `serve_steer_pop`
 /// exits before confirming delivery.
 struct SteerLeaseGuard<'a> {
+    epoch: u64,
     ids: Vec<CommandId>,
     inputs: &'a Sender<Input>,
 }
@@ -217,6 +218,7 @@ impl Drop for SteerLeaseGuard<'_> {
             let ids = std::mem::take(&mut self.ids);
             let _ = self.inputs.send(Input::SteerConfirm {
                 delivered: false,
+                epoch: self.epoch,
                 ids,
             });
         }
@@ -236,6 +238,7 @@ fn serve_steer_pop(
         crate::session::SteerLease::default()
     };
     let mut guard = SteerLeaseGuard {
+        epoch: lease.epoch,
         ids: lease.ids,
         inputs,
     };
@@ -251,7 +254,11 @@ fn serve_steer_pop(
         Ok(Some(ack)) if ack.kind == crate::steer_hook::ACK_TYPE
     );
     let ids = std::mem::take(&mut guard.ids);
-    let _ = inputs.send(Input::SteerConfirm { delivered, ids });
+    let _ = inputs.send(Input::SteerConfirm {
+        delivered,
+        epoch: guard.epoch,
+        ids,
+    });
     Ok(())
 }
 
