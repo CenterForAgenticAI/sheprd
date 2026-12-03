@@ -88,6 +88,7 @@ final class GitHubDirect {
     private struct IssueListReadKey: Equatable {
         var states: Set<IssueFilter.State>
         var repositories: [String]
+        var contributedOnly: Bool
         var login: String?
         var signOuts: Int
     }
@@ -195,6 +196,7 @@ final class GitHubDirect {
         guard mine == signOuts, !Task.isCancelled else { return }
         switch read {
         case let .found(found):
+            guard lists != .read(found) else { break }
             lists = .read(found)
             Cache.shared.save(pullRequestLists: found)
         case .noAccount:
@@ -210,24 +212,37 @@ final class GitHubDirect {
         source: Lenders,
         states: Set<IssueFilter.State>,
         repositories: [String] = [],
+        contributedOnly: Bool,
         shown: Bool = false
     ) async {
         if shown { loadingIssueLists = true }
         let normalized = Array(Set(repositories.map { $0.lowercased() })).sorted()
         await issueListReads.run(
-            IssueListReadKey(states: states, repositories: normalized, login: ownLogin, signOuts: signOuts)
+            IssueListReadKey(
+                states: states, repositories: normalized, contributedOnly: contributedOnly,
+                login: ownLogin, signOuts: signOuts
+            )
         ) { [weak self] in
-            await self?.readIssueLists(source: source, states: states, repositories: normalized)
+            await self?.readIssueLists(
+                source: source, states: states, repositories: normalized, contributedOnly: contributedOnly
+            )
         }
         if !issueListReads.isRunning { loadingIssueLists = false }
     }
 
-    private func readIssueLists(source: Lenders, states: Set<IssueFilter.State>, repositories: [String]) async {
+    private func readIssueLists(
+        source: Lenders, states: Set<IssueFilter.State>, repositories: [String], contributedOnly: Bool
+    ) async {
         let mine = signOuts
-        let read = await reader.issueLists(source: source, states: states, repositories: repositories)
+        let read = await reader.issueLists(
+            source: source, states: states, repositories: repositories, contributedOnly: contributedOnly
+        )
         guard mine == signOuts, !Task.isCancelled else { return }
         switch read {
         case let .found(found):
+            // An unchanged answer is not set again, so what reads the
+            // lists (an open filter menu among them) is not drawn again.
+            guard issueLists != .read(found) else { break }
             issueLists = .read(found)
             Cache.shared.save(issueLists: found)
         case .noAccount:
@@ -340,6 +355,7 @@ private struct GitHubIssueRefresh: ViewModifier {
         var login: String?
         var states: Set<IssueFilter.State>
         var repositories: [String]
+        var contributedOnly: Bool
     }
 
     func body(content: Content) -> some View {
@@ -347,7 +363,10 @@ private struct GitHubIssueRefresh: ViewModifier {
         let repositories = model.fleet.gitHubRepositories
         content
             .onAppear { direct.watchSignIn() }
-            .task(id: Key(active: phase == .active, login: direct.ownLogin, states: filter.states, repositories: repositories)) {
+            .task(id: Key(
+                active: phase == .active, login: direct.ownLogin, states: filter.states,
+                repositories: repositories, contributedOnly: filter.contributedOnly
+            )) {
                 guard phase == .active else { return }
                 #if DEBUG
                 if GitHubSample.enabled {
@@ -361,6 +380,7 @@ private struct GitHubIssueRefresh: ViewModifier {
                         source: model.fleet.gitHubLenders,
                         states: filter.states,
                         repositories: repositories,
+                        contributedOnly: filter.contributedOnly,
                         shown: first
                     )
                     first = false

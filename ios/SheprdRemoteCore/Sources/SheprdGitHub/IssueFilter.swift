@@ -37,17 +37,23 @@ public struct IssueFilter: Hashable, Sendable, Codable {
     public var scope: Scope
     /// `owner` or `owner/repo`, lowercased; nil for every repository.
     public var repository: String?
+    /// Whether recent issues come only from checked-out repositories the
+    /// account contributes to, rather than every one cloned.
+    public var contributedOnly: Bool
 
-    public init(states: Set<State> = openStates, scope: Scope = .all, repository: String? = nil) {
+    public init(
+        states: Set<State> = openStates, scope: Scope = .all, repository: String? = nil, contributedOnly: Bool = true
+    ) {
         self.states = states.isEmpty ? Self.openStates : states
         self.scope = scope
         self.repository = repository?.lowercased()
+        self.contributedOnly = contributedOnly
     }
 
     public static let key = "issueFilter"
 
     public var isStandard: Bool {
-        states == Self.openStates && scope == .all && repository == nil
+        states == Self.openStates && scope == .all && repository == nil && contributedOnly
     }
 
     public func lists(_ issue: GitHubSearchIssue) -> Bool {
@@ -65,7 +71,7 @@ public struct IssueFilter: Hashable, Sendable, Codable {
 
 extension IssueFilter {
     private enum CodingKeys: String, CodingKey {
-        case states, scope, repository
+        case states, scope, repository, contributedOnly
     }
 
     public init(from decoder: any Decoder) throws {
@@ -73,7 +79,8 @@ extension IssueFilter {
         self.init(
             states: try container.decodeIfPresent(Set<State>.self, forKey: .states) ?? Self.openStates,
             scope: try container.decodeIfPresent(Scope.self, forKey: .scope) ?? .all,
-            repository: try container.decodeIfPresent(String.self, forKey: .repository)
+            repository: try container.decodeIfPresent(String.self, forKey: .repository),
+            contributedOnly: try container.decodeIfPresent(Bool.self, forKey: .contributedOnly) ?? true
         )
     }
 
@@ -82,6 +89,7 @@ extension IssueFilter {
         try container.encode(states.map(\.rawValue).sorted(), forKey: .states)
         try container.encode(scope, forKey: .scope)
         try container.encodeIfPresent(repository, forKey: .repository)
+        try container.encode(contributedOnly, forKey: .contributedOnly)
     }
 }
 
