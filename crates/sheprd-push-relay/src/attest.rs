@@ -8,8 +8,8 @@
 //! self-signed, the leaf not a CA, all valid now); the leaf's nonce
 //! extension covers the authenticator data and the hash of the relay's
 //! challenge; the leaf's key hashes to the key id; the authenticator data
-//! names this app, counts zero, says which environment attested, and
-//! carries the same key id. The receipt Apple includes for
+//! names one of the relay's apps, counts zero, says which environment
+//! attested, and carries the same key id. The receipt Apple includes for
 //! fraud assessment is not used.
 
 pub mod android;
@@ -19,6 +19,7 @@ mod error;
 pub use android::{AndroidAttested, AndroidVerifier, SecurityLevel};
 pub use error::Error;
 
+use crate::apps::AppId;
 use sha2::{Digest as _, Sha256};
 use x509_parser::{
     certificate::X509Certificate,
@@ -74,15 +75,20 @@ impl Environment {
 /// What a valid attestation proves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Attested {
+    /// Which of the verifier's apps the key belongs to.
+    pub app: AppId,
     pub environment: Environment,
     /// The attested key, as an uncompressed SEC1 point, for checking the
     /// app's later assertions.
     pub public_key: [u8; 65],
 }
 
-/// Checks attestations for one app against one root.
+/// Checks attestations for a relay's apps against one root. The attestation
+/// itself says which app it is for: its RP ID hash is the SHA-256 of
+/// `TEAM_ID.bundle.id`.
 pub struct Verifier {
-    app_id_hash: [u8; 32],
+    /// Each app's RP ID hash, in the order the apps were given.
+    app_id_hashes: Vec<[u8; 32]>,
     root: Vec<u8>,
 }
 
@@ -93,14 +99,42 @@ impl Verifier {
         Self::new(app_id, APPLE_ROOT.to_vec())
     }
 
+    /// For each of `app_ids`, against Apple's root.
+    #[must_use]
+    pub fn apple_apps(app_ids: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+        Self::with_apps(app_ids, APPLE_ROOT.to_vec())
+    }
+
     /// For `app_id`, against the root certificate `root_der`. Tests use
     /// their own root, since only Apple can sign a real attestation.
     #[must_use]
     pub fn new(app_id: &str, root_der: Vec<u8>) -> Self {
+        Self::with_apps([app_id], root_der)
+    }
+
+    /// For each of `app_ids`, in order, against `root_der`.
+    #[must_use]
+    pub fn with_apps(
+        app_ids: impl IntoIterator<Item = impl AsRef<str>>,
+        root_der: Vec<u8>,
+    ) -> Self {
+        let mut app_id_hashes: Vec<[u8; 32]> = Vec::new();
+        for app_id in app_ids {
+            let hash = Sha256::digest(app_id.as_ref()).into();
+            if !app_id_hashes.contains(&hash) {
+                app_id_hashes.push(hash);
+            }
+        }
         Self {
-            app_id_hash: Sha256::digest(app_id).into(),
+            app_id_hashes,
             root: root_der,
         }
+    }
+
+    /// The apps it takes attestations for, in order: the first is the one a
+    /// credential naming no app belongs to.
+    pub fn apps(&self) -> impl Iterator<Item = AppId> + '_ {
+        self.app_id_hashes.iter().map(AppId::from_rp_id_hash)
     }
 
     /// Checks `attestation` for `key_id`, made over `client_data_hash` (the
@@ -171,9 +205,15 @@ impl Verifier {
             return Err(Error::Key);
         }
 
-        if auth_data.get(RP_ID_HASH) != Some(self.app_id_hash.as_slice()) {
-            return Err(Error::App);
-        }
+        let app = auth_data
+            .get(RP_ID_HASH)
+            .and_then(|hash| {
+                self.app_id_hashes
+                    .iter()
+                    .find(|known| known.as_slice() == hash)
+            })
+            .map(AppId::from_rp_id_hash)
+            .ok_or(Error::App)?;
         if auth_data.get(COUNTER) != Some([0; 4].as_slice()) {
             return Err(Error::Counter);
         }
@@ -190,6 +230,7 @@ impl Verifier {
             return Err(Error::Credential);
         }
         Ok(Attested {
+            app,
             environment,
             public_key,
         })

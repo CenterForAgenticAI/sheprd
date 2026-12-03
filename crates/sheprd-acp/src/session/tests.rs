@@ -26,6 +26,7 @@ mod guests;
 mod guests_kept;
 mod harnesses;
 mod history;
+mod hook_steering;
 mod kept;
 mod known;
 mod linked_pictures;

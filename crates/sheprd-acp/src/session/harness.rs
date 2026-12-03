@@ -130,6 +130,7 @@ impl<R: FnMut(Update)> Session<R> {
         self.auth_methods.clear();
         self.can_load_session = false;
         self.can_steer = false;
+        self.hook_steer.reset(false);
         // Prompts sent to the old agent go to the new one afresh, with the
         // conversation it is handed.
         self.steering.clear();

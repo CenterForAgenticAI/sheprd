@@ -183,11 +183,19 @@ impl<R: FnMut(Update)> Session<R> {
                 .is_some_and(|meta| {
                     meta.get(project::opencode::CAPABILITY) == Some(&Value::Bool(true))
                 });
-        self.can_steer = response
+        let native_steer = response
             .agent_capabilities
             .meta
             .as_ref()
             .is_some_and(|meta| meta.get(steer::CAPABILITY) == Some(&Value::Bool(true)));
+        let hook_steer = !native_steer
+            && self.config.listens
+            && self
+                .config
+                .harness
+                .is_some_and(crate::steer_hook::detect::installed);
+        self.hook_steer.reset(hook_steer);
+        self.can_steer = native_steer || hook_steer;
         self.accepts = crate::files::Accepts {
             embedded: prompts.embedded_context,
             image: prompts.image,
@@ -483,6 +491,15 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         let mut update = notification.update;
+        // A hook-steered prompt was already shown in the transcript when popped;
+        // suppress a mid-turn echo if the agent replays the injected user step.
+        if self.turn.is_some()
+            && let wire::SessionUpdate::UserMessageChunk(chunk) = &update
+            && let wire::ContentBlock::Text(content) = &chunk.content
+            && self.hook_steer.consume_echo(&content.text)
+        {
+            return;
+        }
         // A conversation the agent replays holds Sheprd's notes ahead of
         // the person's words: they are hidden, as when they were sent, and
         // say what the agent was already told.

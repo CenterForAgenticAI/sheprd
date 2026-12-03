@@ -14,6 +14,7 @@ use serde_json::json;
 use sheprd_apns::{DeviceToken, Host, Outcome, Priority, Push, PushType, seal};
 use sheprd_push_relay::{
     FcmToken, Platform,
+    apps::AppId,
     attest::Verifier,
     credential::Issuer,
     handle::{Keyring, key_id},
@@ -30,6 +31,9 @@ use std::{
 use tracing_subscriber::fmt::MakeWriter;
 
 const NOW_S: u64 = 1_790_000_000;
+const FIRST_APP: &str = "ABCDE12345.so.pen.herdr.remote";
+/// A second app, whose credentials name it.
+const SECOND_APP: &str = "FGHIJ67890.com.example.notes";
 const SECRET_TEXT: &str = "the-payload-must-not-be-kept";
 
 #[derive(Clone, Default)]
@@ -64,6 +68,7 @@ struct Apple {
 impl Gateway for Apple {
     async fn post(
         &self,
+        _app: AppId,
         _token: &DeviceToken,
         _push: &Push,
         _now_s: u64,
@@ -114,6 +119,27 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
     let sealed = URL_SAFE_NO_PAD.encode(sealed);
     let handle = format!("{}.{sealed}", key_id(&key));
 
+    let second_token = "02".repeat(32);
+    let second_credential = Issuer::new(&secret).unwrap().issue_app(
+        [3; 16],
+        AppId::of(SECOND_APP),
+        Host::Production,
+        NOW_S,
+    );
+    let second_opened = json!({
+        "credential": second_credential, "id": "c".repeat(32), "kind": "alert",
+        "token": second_token,
+    });
+    let second_sealed = URL_SAFE_NO_PAD.encode(
+        seal::seal(
+            &key.public_key(),
+            &serde_json::to_vec(&second_opened).unwrap(),
+            seal::HANDLE_INFO,
+        )
+        .unwrap(),
+    );
+    let second_handle = format!("{}.{second_sealed}", key_id(&key));
+
     let fcm_token = "fcm-registration-token:APA91bHun4MxP5egoKMwt2KZFBaFUH-1RYqx_secret_android";
     let fcm_credential =
         Issuer::new(&secret)
@@ -138,15 +164,17 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
 
     let dir = tempfile::tempdir().unwrap();
     let apple = Apple::default();
-    let answers = [
-        Ok(Outcome::Delivered),
-        Ok(Outcome::Gone),
-        Ok(Outcome::Rejected {
-            reason: Some("BadCollapseId".to_owned()),
-            status: 400,
-        }),
-        Err(sheprd_apns::Error::Timeout),
-    ];
+    let answers = || {
+        [
+            Ok(Outcome::Delivered),
+            Ok(Outcome::Gone),
+            Ok(Outcome::Rejected {
+                reason: Some("BadCollapseId".to_owned()),
+                status: 400,
+            }),
+            Err(sheprd_apns::Error::Timeout),
+        ]
+    };
     let fcm_answers = [
         Ok(Outcome::Delivered),
         Ok(Outcome::Gone),
@@ -156,7 +184,12 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         }),
         Err(sheprd_push_relay::fcm::Error::Timeout),
     ];
-    let count = answers.len();
+    let count = answers().len();
+    // Each answer twice in a row, so both apps get every one.
+    let answers = answers()
+        .into_iter()
+        .zip(answers())
+        .flat_map(|(first, second)| [first, second]);
     let fcm_count = fcm_answers.len();
     apple.apns.lock().unwrap().extend(answers);
     apple.fcm.lock().unwrap().extend(fcm_answers);
@@ -167,11 +200,17 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         Keyring::new(key, None),
         Sqlite::open(dir.path().join("relay.sqlite")).unwrap(),
         Rates::default(),
-        Verifier::apple("ABCDE12345.so.pen.herdr.remote"),
+        Verifier::apple_apps([FIRST_APP, SECOND_APP]),
     );
 
     let source: IpAddr = "203.0.113.9".parse().unwrap();
-    for _ in 0..count {
+    // Each answer twice: once for each app.
+    for index in 0..count * 2 {
+        let handle = if index % 2 == 0 {
+            &handle
+        } else {
+            &second_handle
+        };
         let push = PushRequest {
             collapse_id: None,
             handle: handle.clone().into(),
@@ -191,7 +230,7 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
         };
         relay.push(source, push, NOW_S * 1000).await;
     }
-    for h in [&handle, &fcm_handle] {
+    for h in [&handle, &second_handle, &fcm_handle] {
         let revoke = RevokeRequest {
             handle: h.clone().into(),
         };
@@ -213,9 +252,11 @@ async fn nothing_of_a_push_reaches_the_disk_or_the_logs() {
     );
     for needle in [
         token.as_str(),
+        second_token.as_str(),
         fcm_token,
         SECRET_TEXT,
         sealed.as_str(),
+        second_sealed.as_str(),
         fcm_sealed.as_str(),
     ] {
         assert!(!contains(&logged, needle), "the logs hold {needle}");
