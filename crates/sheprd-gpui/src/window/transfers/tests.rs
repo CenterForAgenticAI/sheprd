@@ -220,6 +220,16 @@ impl Peer {
         // reader keep the old inbox, so their late failure cannot hold or
         // overwrite the one tests drive, as a plain disconnect would allow.
         view.endpoints[0].connection.detach(false);
+        // That retired local-socket attempt can finish failing before
+        // `Endpoint::connect` takes its initial update, leaving a disconnect
+        // error in `view.live` and `endpoints[0].live` on a busy host. Start
+        // both from the clean state `detach` installed so the mock peer is
+        // always connected quietly.
+        view.live = view.endpoints[0]
+            .connection
+            .take_update()
+            .unwrap_or_default();
+        view.endpoints[0].live = view.live.clone();
         view.endpoints[0].connection.api_stream = Some(Arc::new(|| {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -281,6 +291,7 @@ impl Peer {
         view.cell_width = 10.;
         view.bounds = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(480.)));
         assert!(view.accepts_remote_images());
+        assert!(view.connection_message().is_none());
     }
 
     fn sentinel(&mut self, view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
