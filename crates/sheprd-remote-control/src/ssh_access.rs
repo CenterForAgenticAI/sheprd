@@ -244,7 +244,10 @@ impl AuthorizedKeys {
                 source,
             }
         };
-        let directory = path.parent().ok_or(Error::NoHome)?;
+        let directory = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
         if !create_if_missing && !directory.exists() {
             return Ok(());
         }

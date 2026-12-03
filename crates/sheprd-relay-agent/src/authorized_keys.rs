@@ -152,7 +152,7 @@ pub struct Lock {
 /// creating `path`'s parent directory with mode `0700` when missing and
 /// refusing a symlinked lock file. Blocking.
 pub fn lock(path: &Path) -> Result<Lock> {
-    let parent = path.parent().unwrap_or(Path::new("."));
+    let parent = files::parent_dir(path);
     let name = path
         .file_name()
         .filter(|name| !name.is_empty())
@@ -195,7 +195,7 @@ fn rewrite_matching(path: &Path, remove: impl Fn(&str) -> bool, added: &[Vec<u8>
     let ours = |line: &[u8]| {
         std::str::from_utf8(line).is_ok_and(|line| remove(line.trim_end_matches('\r')))
     };
-    if added.is_empty() && path.parent().is_some_and(|parent| !parent.exists()) {
+    if added.is_empty() && !files::parent_dir(path).exists() {
         return Ok(());
     }
     let _lock = lock(path)?;

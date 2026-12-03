@@ -211,3 +211,20 @@ fn a_linked_lock_file_is_refused() {
     assert!(!path.exists());
     assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
 }
+
+#[test]
+fn bare_filename_parent_resolves_to_current_directory() {
+    assert_eq!(
+        files::parent_dir(Path::new("authorized_keys")),
+        Path::new(".")
+    );
+    assert_eq!(
+        files::parent_dir(Path::new("./authorized_keys")),
+        Path::new(".")
+    );
+    assert_eq!(
+        files::parent_dir(Path::new("/tmp/authorized_keys")),
+        Path::new("/tmp")
+    );
+    assert!(files::parent_dir(Path::new("authorized_keys")).exists());
+}
