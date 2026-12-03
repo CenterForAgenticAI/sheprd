@@ -1,4 +1,8 @@
+use sheprd_chat_protocol::{Attachment, encode_frame};
+
 use super::*;
+
+const SESSION: &str = "agy-1";
 
 fn antigravity_ready() -> Harness {
     let mut cfg = config();
@@ -9,10 +13,13 @@ fn antigravity_ready() -> Harness {
     let initialize = harness.last_request("initialize");
     harness.respond(
         initialize["id"].as_i64().unwrap(),
-        json!({"protocolVersion": 1}),
+        json!({
+            "protocolVersion": 1,
+            "agentCapabilities": {"promptCapabilities": {"image": true, "embeddedContext": true}},
+        }),
     );
     let new = harness.last_request("session/new");
-    harness.respond(new["id"].as_i64().unwrap(), json!({"sessionId": "agy-1"}));
+    harness.respond(new["id"].as_i64().unwrap(), json!({"sessionId": SESSION}));
     harness
 }
 
@@ -27,10 +34,24 @@ fn typed(harness: &mut Harness, text: &str) -> CommandId {
     )
 }
 
-fn steer_pop(harness: &mut Harness) -> Vec<String> {
+fn steer_lease(harness: &mut Harness, session_id: Option<&str>) -> SteerLease {
     let (reply, answer) = bounded(1);
-    harness.input(Input::SteerPop { reply });
+    harness.input(Input::SteerPop {
+        reply,
+        session_id: session_id.map(str::to_owned),
+    });
     answer.recv().unwrap()
+}
+
+fn steer_pop_delivered(harness: &mut Harness, session_id: Option<&str>) -> Vec<String> {
+    let lease = steer_lease(harness, session_id);
+    if !lease.ids.is_empty() {
+        harness.input(Input::SteerConfirm {
+            delivered: true,
+            ids: lease.ids,
+        });
+    }
+    lease.messages
 }
 
 fn users(harness: &Harness) -> Vec<String> {
@@ -52,7 +73,7 @@ fn steer_pop_discovers_hook_steering_and_delivers_without_cancelling_turn() {
 
     let first = prompt(&mut harness, 0, "investigate the bug");
     // First hook probe (e.g., PreInvocation) enables hook steering dynamically.
-    assert!(steer_pop(&mut harness).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
     assert!(harness.transcript().session.as_ref().unwrap().can_steer);
 
     let id = typed(&mut harness, "also check the tests");
@@ -64,7 +85,7 @@ fn steer_pop_discovers_hook_steering_and_delivers_without_cancelling_turn() {
     assert_eq!(users(&harness), ["investigate the bug"]);
 
     // Next tool/invocation hook pops the steered prompt cleanly.
-    let popped = steer_pop(&mut harness);
+    let popped = steer_pop_delivered(&mut harness, Some(SESSION));
     assert_eq!(popped, vec!["also check the tests".to_owned()]);
     assert!(harness.transcript().queued.is_empty());
     assert_eq!(
@@ -77,23 +98,195 @@ fn steer_pop_discovers_hook_steering_and_delivers_without_cancelling_turn() {
     );
 
     // A second hook call sees an empty queue.
-    assert!(steer_pop(&mut harness).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
     harness.respond(first, json!({"stopReason": "end_turn"}));
     assert!(harness.sent().is_empty());
+}
+
+#[test]
+fn steer_pop_rejects_missing_or_child_session_ids() {
+    let mut harness = antigravity_ready();
+    prompt(&mut harness, 0, "parent task");
+
+    // Probes without a session id or from a nested child agent must neither
+    // enable steering nor steal the parent's prompts.
+    assert!(steer_pop_delivered(&mut harness, None).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some("child-session")).is_empty());
+    assert!(!harness.transcript().session.as_ref().unwrap().can_steer);
+
+    // Matching session enables steering.
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
+    assert!(harness.transcript().session.as_ref().unwrap().can_steer);
+
+    let id = typed(&mut harness, "parent steer");
+    harness.command(0, Command::SendNow { id });
+
+    // Child or anonymous probe still cannot take the parent's pending prompt.
+    assert!(steer_pop_delivered(&mut harness, None).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some("child-session")).is_empty());
+    assert_eq!(harness.transcript().queued.len(), 1);
+    assert!(harness.transcript().queued[0].steered);
+
+    // Only the active session pops it.
+    assert_eq!(
+        steer_pop_delivered(&mut harness, Some(SESSION)),
+        vec!["parent steer".to_owned()]
+    );
+    assert!(harness.transcript().queued.is_empty());
+}
+
+#[test]
+fn failed_delivery_releases_lease_and_keeps_prompts_for_retry_or_fallback() {
+    let mut harness = antigravity_ready();
+    let first = prompt(&mut harness, 0, "work");
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
+
+    let id = typed(&mut harness, "do not lose me");
+    harness.command(0, Command::SendNow { id });
+
+    // Lease the prompt without confirming delivery yet.
+    let lease = steer_lease(&mut harness, Some(SESSION));
+    assert_eq!(lease.ids, vec![id]);
+    assert_eq!(lease.messages, vec!["do not lose me".to_owned()]);
+    assert_eq!(harness.transcript().queued.len(), 1);
+    assert!(harness.transcript().queued[0].steered);
+    assert_eq!(users(&harness), ["work"]);
+
+    // While leased in flight, a second probe does not double-deliver it.
+    assert!(steer_lease(&mut harness, Some(SESSION)).ids.is_empty());
+
+    // Delivery fails (e.g., broken pipe or hook timeout): lease is released.
+    harness.input(Input::SteerConfirm {
+        delivered: false,
+        ids: lease.ids,
+    });
+    assert_eq!(harness.transcript().queued.len(), 1);
+    assert!(harness.transcript().queued[0].steered);
+
+    // If the turn ends without a successful pop, the prompt still goes next.
+    harness.respond(first, json!({"stopReason": "end_turn"}));
+    let next = harness.last_request("session/prompt");
+    assert_eq!(next["params"]["prompt"][0]["text"], "do not lose me");
+    assert_eq!(users(&harness), ["work", "do not lose me"]);
+}
+
+#[test]
+fn steer_pop_batches_within_frame_limit_and_unsteers_oversized_single_prompt() {
+    let mut harness = antigravity_ready();
+    let first = prompt(&mut harness, 0, "work");
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
+
+    let a = typed(&mut harness, "first prompt text");
+    let b = typed(&mut harness, "second prompt text");
+    harness.command(0, Command::SendNow { id: a });
+    harness.command(0, Command::SendNow { id: b });
+
+    // Tight budget fits only the first prompt, leaving the second pending.
+    let limit = 60;
+    let (reply, answer) = bounded(1);
+    harness
+        .session
+        .steer_pop_bounded(Some(SESSION), limit, reply);
+    let batch1 = answer.recv().unwrap();
+    assert_eq!(batch1.ids, vec![a]);
+    assert_eq!(batch1.messages, vec!["first prompt text".to_owned()]);
+    let frame1 = encode_frame(&crate::steer_hook::PopReply::new(batch1.messages)).unwrap();
+    assert!(frame1.len() - 4 <= limit);
+    harness.input(Input::SteerConfirm {
+        delivered: true,
+        ids: batch1.ids,
+    });
+
+    // Next pop delivers the remaining prompt.
+    let (reply, answer) = bounded(1);
+    harness
+        .session
+        .steer_pop_bounded(Some(SESSION), limit, reply);
+    let batch2 = answer.recv().unwrap();
+    assert_eq!(batch2.ids, vec![b]);
+    assert_eq!(batch2.messages, vec!["second prompt text".to_owned()]);
+    harness.input(Input::SteerConfirm {
+        delivered: true,
+        ids: batch2.ids,
+    });
+
+    // A single prompt that exceeds the frame cap on its own is unsteered for
+    // the next turn instead of blocking or disappearing.
+    let huge = typed(&mut harness, &"x".repeat(80));
+    let tiny = typed(&mut harness, "tiny");
+    harness.command(0, Command::SendNow { id: huge });
+    harness.command(0, Command::SendNow { id: tiny });
+    let (reply, answer) = bounded(1);
+    harness
+        .session
+        .steer_pop_bounded(Some(SESSION), limit, reply);
+    let batch3 = answer.recv().unwrap();
+    assert_eq!(batch3.ids, vec![tiny]);
+    assert_eq!(batch3.messages, vec!["tiny".to_owned()]);
+    harness.input(Input::SteerConfirm {
+        delivered: true,
+        ids: batch3.ids,
+    });
+
+    // The oversized prompt stayed queued (unsteered) and runs when the turn ends.
+    assert_eq!(harness.transcript().queued.len(), 1);
+    assert_eq!(harness.transcript().queued[0].id, huge);
+    assert!(!harness.transcript().queued[0].steered);
+    harness.respond(first, json!({"stopReason": "end_turn"}));
+    let next = harness.last_request("session/prompt");
+    assert_eq!(next["params"]["prompt"][0]["text"], "x".repeat(80));
+}
+
+#[test]
+fn oversized_image_followed_by_supported_image_keeps_each_path_paired() {
+    let mut harness = antigravity_ready();
+    prompt(&mut harness, 0, "work");
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
+
+    let dir = tempfile::tempdir().unwrap();
+    let huge_img = dir.path().join("huge.png");
+    let small_img = dir.path().join("small.png");
+    // Exceeds `files::MAX_IMAGE`, so `files::prepare` emits a `ResourceLink`.
+    std::fs::write(&huge_img, vec![0u8; crate::files::MAX_IMAGE as usize + 1]).unwrap();
+    std::fs::write(&small_img, b"tiny png bytes").unwrap();
+
+    let id = harness.command(
+        0,
+        Command::Prompt {
+            origin: None,
+            text: "compare these".to_owned(),
+            attachments: vec![
+                Attachment {
+                    path: huge_img.display().to_string(),
+                },
+                Attachment {
+                    path: small_img.display().to_string(),
+                },
+            ],
+        },
+    );
+    harness.command(0, Command::SendNow { id });
+
+    let popped = steer_pop_delivered(&mut harness, Some(SESSION));
+    assert_eq!(popped.len(), 1);
+    let huge_ref = format!("@{}", huge_img.display());
+    let small_ref = format!("@{}", small_img.display());
+    assert_eq!(popped[0].matches(&huge_ref).count(), 1, "{}", popped[0]);
+    assert_eq!(popped[0].matches(&small_ref).count(), 1, "{}", popped[0]);
 }
 
 #[test]
 fn multiple_hook_steers_pop_in_fifo_order_and_deduplicate_echoes() {
     let mut harness = antigravity_ready();
     prompt(&mut harness, 0, "start");
-    assert!(steer_pop(&mut harness).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
 
     let a = typed(&mut harness, "first steer");
     let b = typed(&mut harness, "second steer");
     harness.command(0, Command::SendNow { id: a });
     harness.command(0, Command::SendNow { id: b });
 
-    let popped = steer_pop(&mut harness);
+    let popped = steer_pop_delivered(&mut harness, Some(SESSION));
     assert_eq!(
         popped,
         vec!["first steer".to_owned(), "second steer".to_owned()]
@@ -107,7 +300,7 @@ fn multiple_hook_steers_pop_in_fifo_order_and_deduplicate_echoes() {
             Inbound::Notification {
                 method: "session/update".to_owned(),
                 params: json!({
-                    "sessionId": "agy-1",
+                    "sessionId": SESSION,
                     "update": {
                         "sessionUpdate": "user_message_chunk",
                         "content": {"type": "text", "text": chunk},
@@ -123,7 +316,7 @@ fn multiple_hook_steers_pop_in_fifo_order_and_deduplicate_echoes() {
 fn unpopped_hook_steer_runs_as_next_prompt_when_turn_ends() {
     let mut harness = antigravity_ready();
     let first = prompt(&mut harness, 0, "one");
-    assert!(steer_pop(&mut harness).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
 
     let id = typed(&mut harness, "follow up");
     harness.command(0, Command::SendNow { id });
@@ -141,7 +334,7 @@ fn unpopped_hook_steer_runs_as_next_prompt_when_turn_ends() {
 fn cancelling_turn_clears_pending_hook_steers_and_holds_queue() {
     let mut harness = antigravity_ready();
     prompt(&mut harness, 0, "one");
-    assert!(steer_pop(&mut harness).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
 
     let id = typed(&mut harness, "steer me");
     harness.command(0, Command::SendNow { id });
@@ -151,7 +344,7 @@ fn cancelling_turn_clears_pending_hook_steers_and_holds_queue() {
     harness.last_request("session/cancel");
     assert!(harness.transcript().queued[0].held);
     assert!(!harness.transcript().queued[0].steered);
-    assert!(steer_pop(&mut harness).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some(SESSION)).is_empty());
 }
 
 #[test]
@@ -167,11 +360,11 @@ fn native_steering_harness_ignores_hook_steer_probes() {
     harness.respond(new["id"].as_i64().unwrap(), json!({"sessionId": "s1"}));
 
     prompt(&mut harness, 0, "one");
-    assert!(steer_pop(&mut harness).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some("s1")).is_empty());
     let id = typed(&mut harness, "two");
     harness.command(0, Command::SendNow { id });
     // Still uses native herdr/steer, not hook steering.
     let request = harness.last_request(crate::harness::steer::METHOD);
     assert_eq!(request["params"]["id"], json!(id.0));
-    assert!(steer_pop(&mut harness).is_empty());
+    assert!(steer_pop_delivered(&mut harness, Some("s1")).is_empty());
 }

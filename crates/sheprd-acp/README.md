@@ -146,11 +146,16 @@ it). Normal startup never installs or modifies hook files:
   `$CLAUDE_CONFIG_DIR/settings.json` returning
   `hookSpecificOutput.additionalContext` (native Claude keeps its own steering).
 
-When `sheprd-acp` detects an installed hook (or receives any `steer-pop` probe
-on the chat's private `SHEPRD_CHAT_ENDPOINT` socket, including from a custom
-workspace hook or plugin), the chat enables steering automatically without
-cancelling the active turn. Outside a Sheprd chat (`SHEPRD_CHAT_ENDPOINT`
-unset), `steer-pop` returns `{}` immediately.
+When `sheprd-acp` detects an installed hook (or receives a `steer-pop` probe
+matching the active agent session id on the chat's private
+`SHEPRD_CHAT_ENDPOINT` socket, including from a custom workspace hook or
+plugin), the chat enables steering automatically without cancelling the active
+turn. Probes without a matching session id (`conversationId`, `sessionId`,
+`session_id`, or `--session-id`) are ignored so nested child agents or
+subagents cannot consume the parent chat's prompts. Prompts are batched within
+the socket frame limit and remain queued until delivery is acknowledged.
+Outside a Sheprd chat (`SHEPRD_CHAT_ENDPOINT` unset), `steer-pop` returns `{}`
+immediately.
 
 ## Why a program in the pane
 

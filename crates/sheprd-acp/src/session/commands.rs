@@ -17,6 +17,9 @@ pub(super) struct Outgoing {
     /// Who wrote it, when the person allowed a guest's prompt.
     pub(super) guest: Option<sheprd_chat_protocol::Guest>,
     pub(super) handoff: Option<String>,
+    /// Plain-text rendering of `blocks` with each prepared attachment bound to
+    /// its own path, for hook-based steering.
+    pub(super) hook_text: String,
     pub(super) images: Vec<sheprd_chat_protocol::Image>,
     pub(super) sent: Option<String>,
     pub(super) shown: String,
@@ -157,7 +160,12 @@ impl<R: FnMut(Update)> Session<R> {
         self.acp_session.as_ref()?;
         let prepared: Vec<_> = attachments
             .iter()
-            .map(|attachment| crate::files::prepare(attachment, self.accepts))
+            .map(|attachment| {
+                (
+                    attachment.path.as_str(),
+                    crate::files::prepare(attachment, self.accepts),
+                )
+            })
             .collect();
         let mut shown = text.to_owned();
         for attachment in attachments {
@@ -168,16 +176,25 @@ impl<R: FnMut(Update)> Session<R> {
             shown.push_str(attachment.name());
         }
         let mut blocks = Vec::with_capacity(prepared.len() + 3);
+        let mut hook_parts = Vec::with_capacity(prepared.len() + 3);
         self.context
             .running(crate::context::Running::of(&self.transcript));
         let guest = origin.as_ref().and_then(|origin| origin.guest.clone());
         let note = self.context.before_prompt(origin, text);
         if let Some(note) = &note {
-            blocks.push(wire::ContentBlock::Text(wire::TextContent::new(note)));
+            let block = wire::ContentBlock::Text(wire::TextContent::new(note));
+            if let Some(part) = crate::steer_hook::block_text(&block, None) {
+                hook_parts.push(part);
+            }
+            blocks.push(block);
         }
         let handoff = starts_turn.then(|| self.thread.take_handoff()).flatten();
         if let Some(handoff) = &handoff {
-            blocks.push(wire::ContentBlock::Text(wire::TextContent::new(handoff)));
+            let block = wire::ContentBlock::Text(wire::TextContent::new(handoff));
+            if let Some(part) = crate::steer_hook::block_text(&block, None) {
+                hook_parts.push(part);
+            }
+            blocks.push(block);
         }
         // The transcript keeps what went ahead of the person's words apart
         // from them, for a client to show when asked.
@@ -191,11 +208,18 @@ impl<R: FnMut(Update)> Session<R> {
                 Some(guest) => self.context.guest_words(guest, text),
                 None => text.to_owned(),
             };
-            blocks.push(wire::ContentBlock::Text(wire::TextContent::new(text)));
+            let block = wire::ContentBlock::Text(wire::TextContent::new(text));
+            if let Some(part) = crate::steer_hook::block_text(&block, None) {
+                hook_parts.push(part);
+            }
+            blocks.push(block);
         }
         let mut images = Vec::new();
-        for item in prepared {
+        for (path, item) in prepared {
             images.extend(item.image);
+            if let Some(part) = crate::steer_hook::block_text(&item.block, Some(path)) {
+                hook_parts.push(part);
+            }
             blocks.push(item.block);
         }
         Some(Outgoing {
@@ -203,6 +227,7 @@ impl<R: FnMut(Update)> Session<R> {
             files: attachments.len(),
             guest,
             handoff,
+            hook_text: hook_parts.join("\n\n"),
             images,
             sent,
             shown,
@@ -222,6 +247,7 @@ impl<R: FnMut(Update)> Session<R> {
             files,
             guest,
             handoff,
+            hook_text: _,
             images,
             sent,
             shown,

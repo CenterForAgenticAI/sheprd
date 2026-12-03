@@ -21,9 +21,7 @@ use std::{
 use acp::v1 as wire;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{
-    AGENT_CHAT_ENV, Attachment, EndpointId, endpoint_address, read_frame, write_frame,
-};
+use sheprd_chat_protocol::{AGENT_CHAT_ENV, EndpointId, endpoint_address, read_frame, write_frame};
 use sheprd_client::private_endpoint::Connection;
 
 use crate::harness::out;
@@ -37,6 +35,8 @@ pub(crate) const POP_COMMAND: &str = "steer-pop";
 pub(crate) const INSTALL_COMMAND: &str = "steer-install";
 /// Private attach-socket frame type used only between `steer-pop` and `attach`.
 pub(crate) const POP_TYPE: &str = "steer_pop";
+/// Delivery acknowledgement sent by `steer-pop` after reading a non-empty reply.
+pub(crate) const ACK_TYPE: &str = "steer_ack";
 
 /// Bounded wait for the local chat endpoint so a hook never stalls its agent.
 const POP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -87,6 +87,7 @@ impl std::str::FromStr for Format {
 pub(crate) struct PopOptions {
     pub endpoint: Option<EndpointId>,
     pub format: Format,
+    pub session_id: Option<String>,
 }
 
 /// Wire request sent as the first frame on the attach socket by `steer-pop`.
@@ -94,9 +95,11 @@ pub(crate) struct PopOptions {
 pub(crate) struct PopRequest {
     #[serde(rename = "type")]
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
-/// Wire reply sent back by `attach` before closing the one-shot connection.
+/// Wire reply sent back by `attach` before awaiting delivery confirmation.
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct PopReply {
     #[serde(rename = "type")]
@@ -113,12 +116,35 @@ impl PopReply {
     }
 }
 
-/// Parses `steer-pop [--format FORMAT] [--endpoint ID]` arguments.
+/// Wire acknowledgement sent by `steer-pop` once it has received `PopReply`.
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct PopAck {
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+impl PopAck {
+    pub(crate) fn new() -> Self {
+        Self {
+            kind: ACK_TYPE.to_owned(),
+        }
+    }
+}
+
+/// Metadata extracted from a hook's stdin JSON payload.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct HookInput {
+    pub event: Option<String>,
+    pub session_id: Option<String>,
+}
+
+/// Parses `steer-pop [--format FORMAT] [--endpoint ID] [--session-id ID]`.
 pub(crate) fn parse_pop(
     mut args: impl Iterator<Item = OsString>,
 ) -> Result<crate::cli::Parsed, crate::cli::Error> {
     let mut format = Format::Plain;
     let mut endpoint = None;
+    let mut session_id = None;
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("-h" | "--help") => return Ok(crate::cli::Parsed::Help),
@@ -143,12 +169,22 @@ pub(crate) fn parse_pop(
                         .map_err(|_| crate::cli::Error::InvalidEndpoint(raw))?,
                 );
             }
+            Some("--session-id") => {
+                let raw = args
+                    .next()
+                    .ok_or(crate::cli::Error::MissingValue("--session-id"))?
+                    .into_string()
+                    .map_err(|_| crate::cli::Error::NotUtf8("--session-id"))?;
+                let trimmed = raw.trim();
+                session_id = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+            }
             _ => return Err(crate::cli::Error::UnknownOption(arg)),
         }
     }
     Ok(crate::cli::Parsed::SteerPop(PopOptions {
         endpoint,
         format,
+        session_id,
     }))
 }
 
@@ -181,27 +217,30 @@ pub(crate) fn parse_install(
 /// Runs `sheprd-acp steer-pop`, never failing an agent hook when no Sheprd
 /// chat is active or reachable.
 pub(crate) fn run_pop(options: PopOptions) -> anyhow::Result<()> {
-    let event = read_hook_event();
+    let input = read_hook_input();
+    let session_id = options.session_id.or(input.session_id);
     let endpoint = options.endpoint.or_else(|| {
         std::env::var(AGENT_CHAT_ENV)
             .ok()
             .and_then(|value| value.parse().ok())
     });
-    let messages = endpoint
-        .as_ref()
-        .and_then(endpoint_address)
-        .map(|address| pop_from_address(&address))
-        .unwrap_or_default();
-    let output = format_output(options.format, event.as_deref(), &messages);
+    // Without a session id identifying the calling agent session, never pop
+    // prompts from an inherited chat endpoint.
+    let messages = match (endpoint.as_ref().and_then(endpoint_address), session_id) {
+        (Some(address), Some(session_id)) => pop_from_address(&address, Some(&session_id)),
+        _ => Vec::new(),
+    };
+    let output = format_output(options.format, input.event.as_deref(), &messages);
     let mut stdout = io::stdout().lock();
     stdout.write_all(output.as_bytes())?;
     stdout.flush()?;
     Ok(())
 }
 
-/// Connects to `address`, sends one `steer_pop` frame, and returns the popped
-/// messages, or an empty vector if the endpoint is unavailable.
-pub(crate) fn pop_from_address(address: &Path) -> Vec<String> {
+/// Connects to `address`, sends one `steer_pop` frame bound to `session_id`,
+/// acknowledges any non-empty reply, and returns the popped messages (or an
+/// empty vector if unavailable, rejected, or unacknowledged).
+pub(crate) fn pop_from_address(address: &Path, session_id: Option<&str>) -> Vec<String> {
     let Ok(connection) = Connection::connect(address, POP_TIMEOUT) else {
         return Vec::new();
     };
@@ -215,14 +254,21 @@ pub(crate) fn pop_from_address(address: &Path) -> Vec<String> {
     let mut writer = BufWriter::new(writer);
     let request = PopRequest {
         kind: POP_TYPE.to_owned(),
+        session_id: session_id.map(str::to_owned),
     };
-    if write_frame(&mut writer, &request).is_err() || writer.flush().is_err() {
+    if write_frame(&mut writer, &request).is_err() {
         return Vec::new();
     }
-    match read_frame::<_, PopReply>(&mut reader) {
+    let messages = match read_frame::<_, PopReply>(&mut reader) {
         Ok(Some(reply)) if reply.kind == POP_TYPE => reply.messages,
-        _ => Vec::new(),
+        _ => return Vec::new(),
+    };
+    if !messages.is_empty() && write_frame(&mut writer, &PopAck::new()).is_err() {
+        // The server did not receive confirmation, so it will keep the prompts
+        // queued; return empty to avoid duplicate delivery.
+        return Vec::new();
     }
+    messages
 }
 
 /// Formats `messages` for `format` and optional hook `event` name.
@@ -286,66 +332,67 @@ fn wrap_additional_context(text: &str) -> String {
     format!("The user sent a steering message while you were working:\n\n{text}")
 }
 
-/// Converts a prepared prompt's content blocks and attachment paths into text
-/// suitable for hook-based steering delivery.
-pub(crate) fn prompt_text(blocks: &[wire::ContentBlock], attachments: &[Attachment]) -> String {
-    let mut image_paths = attachments
-        .iter()
-        .filter(|attachment| crate::files::image_type(Path::new(&attachment.path)).is_some())
-        .map(|attachment| attachment.path.as_str());
-    let mut parts: Vec<String> = Vec::new();
-    for block in blocks {
-        match block {
-            wire::ContentBlock::Text(content) if !content.text.trim().is_empty() => {
-                parts.push(content.text.clone());
-            }
-            wire::ContentBlock::Resource(resource) => {
-                if let wire::EmbeddedResourceResource::TextResourceContents(file) =
-                    &resource.resource
-                {
-                    parts.push(out::embedded_file(&file.uri, &file.text));
-                }
-            }
-            wire::ContentBlock::ResourceLink(link) => {
-                parts.push(format!("@{}", out::file_path(&link.uri)));
-            }
-            wire::ContentBlock::Image(_) => {
-                if let Some(path) = image_paths.next() {
-                    parts.push(format!("@{path}"));
-                }
-            }
-            _ => {}
+/// Converts a single prepared content block (with the exact attachment path it
+/// came from, if any) into text suitable for hook-based steering delivery.
+pub(crate) fn block_text(
+    block: &wire::ContentBlock,
+    attachment_path: Option<&str>,
+) -> Option<String> {
+    match block {
+        wire::ContentBlock::Text(content) if !content.text.trim().is_empty() => {
+            Some(content.text.clone())
         }
+        wire::ContentBlock::Resource(resource) => {
+            if let wire::EmbeddedResourceResource::TextResourceContents(file) = &resource.resource {
+                Some(out::embedded_file(&file.uri, &file.text))
+            } else {
+                None
+            }
+        }
+        wire::ContentBlock::ResourceLink(link) => Some(format!("@{}", out::file_path(&link.uri))),
+        wire::ContentBlock::Image(_) => attachment_path.map(|path| format!("@{path}")),
+        _ => None,
     }
-    parts.join("\n\n")
 }
 
-/// Extracts the hook event name (`hookEventName` or `hook_event_name`) from
-/// bounded JSON on stdin when stdin is piped.
-fn read_hook_event() -> Option<String> {
+/// Extracts hook event and session id from bounded JSON on stdin when piped.
+fn read_hook_input() -> HookInput {
     let stdin = io::stdin();
     if stdin.is_terminal() {
-        return None;
+        return HookInput::default();
     }
     let mut buf = Vec::new();
-    stdin
+    if stdin
         .lock()
         .take(MAX_STDIN_BYTES + 1)
         .read_to_end(&mut buf)
-        .ok()?;
-    if buf.is_empty() || buf.len() as u64 > MAX_STDIN_BYTES {
-        return None;
+        .is_err()
+        || buf.is_empty()
+        || buf.len() as u64 > MAX_STDIN_BYTES
+    {
+        return HookInput::default();
     }
-    parse_hook_event(&buf)
+    parse_hook_input(&buf)
 }
 
-pub(crate) fn parse_hook_event(bytes: &[u8]) -> Option<String> {
-    let value: Value = serde_json::from_slice(bytes).ok()?;
-    value
-        .get("hookEventName")
-        .or_else(|| value.get("hook_event_name"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
+pub(crate) fn parse_hook_input(bytes: &[u8]) -> HookInput {
+    let Ok(value) = serde_json::from_slice::<Value>(bytes) else {
+        return HookInput::default();
+    };
+    let field = |keys: &[&str]| {
+        keys.iter().find_map(|key| {
+            value
+                .get(*key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        })
+    };
+    HookInput {
+        event: field(&["hookEventName", "hook_event_name"]),
+        session_id: field(&["conversationId", "sessionId", "session_id"]),
+    }
 }
 
 #[cfg(test)]

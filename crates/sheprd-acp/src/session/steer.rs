@@ -5,14 +5,19 @@
 //! ordinary queued prompt. Stopping a turn holds the queue, so nothing typed
 //! is lost, and a held or queued prompt can be sent now.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use crossbeam_channel::Sender;
 use serde_json::Value;
-use sheprd_chat_protocol::{Attachment, Change, CommandId, Origin, Queued, Rejection};
+use sheprd_chat_protocol::{
+    Attachment, Change, CommandId, MAX_FRAME_SIZE, Origin, Queued, Rejection,
+};
 
 use crate::harness::steer;
-use crate::session::{Pending, Session, Update};
+use crate::session::{Pending, Session, SteerLease, Update};
+
+/// JSON framing overhead of `{"type":"steer_pop","messages":[]}` in bytes.
+const POP_REPLY_BASE_BYTES: usize = 34;
 
 /// Hook-based steering state for ACP agents without native `herdr/steer`.
 #[derive(Debug, Default)]
@@ -21,6 +26,9 @@ pub(super) struct HookSteer {
     active: bool,
     /// Steered prompts waiting for `sheprd-acp steer-pop`, oldest first.
     pending: VecDeque<(CommandId, String)>,
+    /// Prompt ids currently leased to an in-flight `steer_pop` socket write
+    /// awaiting delivery acknowledgement.
+    in_flight: HashSet<CommandId>,
     /// Popped hook-steer texts from the running turn, to deduplicate a
     /// mid-turn `UserMessageChunk` echo if the agent replays an injected step.
     echoes: VecDeque<String>,
@@ -30,6 +38,7 @@ impl HookSteer {
     pub(super) fn reset(&mut self, active: bool) {
         self.active = active;
         self.pending.clear();
+        self.in_flight.clear();
         self.echoes.clear();
     }
 
@@ -41,30 +50,97 @@ impl HookSteer {
         self.active = true;
     }
 
-    pub(super) fn has_pending(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
     pub(super) fn push_pending(&mut self, id: CommandId, text: String) {
         self.pending.retain(|(queued, _)| *queued != id);
         self.pending.push_back((id, text));
     }
 
-    pub(super) fn take_pending(&mut self) -> Vec<(CommandId, String)> {
-        self.pending.drain(..).collect()
+    /// Leases the largest FIFO prefix of available (non-in-flight) pending
+    /// prompts whose `PopReply` fits within `max_frame_bytes`. Returns the
+    /// lease and any single prompts that exceed `max_frame_bytes` on their own
+    /// (already removed from `pending` so the caller can unsteer them).
+    pub(super) fn lease_batch(&mut self, max_frame_bytes: usize) -> (SteerLease, Vec<CommandId>) {
+        let mut ids = Vec::new();
+        let mut messages = Vec::new();
+        let mut oversized = Vec::new();
+        let mut payload_bytes = POP_REPLY_BASE_BYTES;
+
+        for (id, text) in &self.pending {
+            if self.in_flight.contains(id) {
+                continue;
+            }
+            let Ok(encoded) = serde_json::to_string(text) else {
+                oversized.push(*id);
+                continue;
+            };
+            let single_bytes = POP_REPLY_BASE_BYTES.saturating_add(encoded.len());
+            if single_bytes > max_frame_bytes {
+                oversized.push(*id);
+                continue;
+            }
+            let sep = usize::from(!messages.is_empty());
+            let next_bytes = payload_bytes
+                .saturating_add(sep)
+                .saturating_add(encoded.len());
+            if next_bytes > max_frame_bytes {
+                break;
+            }
+            payload_bytes = next_bytes;
+            ids.push(*id);
+            messages.push(text.clone());
+        }
+
+        if !oversized.is_empty() {
+            self.pending.retain(|(id, _)| !oversized.contains(id));
+        }
+        for id in &ids {
+            self.in_flight.insert(*id);
+        }
+        (SteerLease { ids, messages }, oversized)
+    }
+
+    /// Commits or releases a leased batch once the socket exchange completes.
+    /// Returns the committed `(id, text)` pairs when `delivered` is true.
+    pub(super) fn confirm(
+        &mut self,
+        ids: &[CommandId],
+        delivered: bool,
+    ) -> Vec<(CommandId, String)> {
+        for id in ids {
+            self.in_flight.remove(id);
+        }
+        if !delivered {
+            return Vec::new();
+        }
+        let mut committed = Vec::with_capacity(ids.len());
+        for id in ids {
+            let text = self
+                .pending
+                .iter()
+                .position(|(pending_id, _)| pending_id == id)
+                .and_then(|index| self.pending.remove(index))
+                .map(|(_, text)| text)
+                .unwrap_or_default();
+            committed.push((*id, text));
+        }
+        committed
     }
 
     pub(super) fn clear_pending(&mut self) {
         self.pending.clear();
+        self.in_flight.clear();
     }
 
     pub(super) fn retain_queued(&mut self, queued: &[Queued]) {
         self.pending
             .retain(|(id, _)| queued.iter().any(|waiting| waiting.id == *id));
+        self.in_flight
+            .retain(|id| queued.iter().any(|waiting| waiting.id == *id));
     }
 
     pub(super) fn turn_ended(&mut self) {
         self.pending.clear();
+        self.in_flight.clear();
         self.echoes.clear();
     }
 
@@ -165,7 +241,11 @@ impl<R: FnMut(Update)> Session<R> {
             },
         };
         if self.hook_steer.is_active() {
-            let hook_text = crate::steer_hook::prompt_text(&outgoing.blocks, attachments);
+            if outgoing.hook_text.is_empty() {
+                self.steering.insert(id, outgoing);
+                return false;
+            }
+            let hook_text = outgoing.hook_text.clone();
             self.steering.insert(id, outgoing);
             self.hook_steer.push_pending(id, hook_text);
             return true;
@@ -182,11 +262,28 @@ impl<R: FnMut(Update)> Session<R> {
         self.request(steer::METHOD, &request, Pending::Steer(id))
     }
 
-    /// Answers a hook's `steer-pop` probe: discovers hook steering support if
-    /// not yet enabled, pops any pending hook-steered prompts for the running
-    /// turn, and shows them in the transcript.
-    pub(super) fn steer_pop(&mut self, reply: Sender<Vec<String>>) {
-        if !self.can_steer && self.ready && self.acp_session.is_some() {
+    /// Answers a hook's `steer-pop` probe bound to `session_id`: rejects calls
+    /// from other sessions (such as nested child agents or subagents), enables
+    /// hook steering dynamically on a matching probe, and leases a frame-sized
+    /// batch of pending prompts until delivery is confirmed.
+    pub(super) fn steer_pop(&mut self, session_id: Option<&str>, reply: Sender<SteerLease>) {
+        self.steer_pop_bounded(session_id, MAX_FRAME_SIZE, reply);
+    }
+
+    /// Testable core of [`Self::steer_pop`] with an explicit frame byte cap.
+    pub(super) fn steer_pop_bounded(
+        &mut self,
+        session_id: Option<&str>,
+        max_frame_bytes: usize,
+        reply: Sender<SteerLease>,
+    ) {
+        let active_session = self.acp_session.as_ref().map(|id| id.0.as_ref());
+        let matches_session = self.ready && session_id.is_some() && session_id == active_session;
+        if !matches_session {
+            let _ = reply.send(SteerLease::default());
+            return;
+        }
+        if !self.can_steer {
             self.hook_steer.activate();
             self.can_steer = true;
             if let Some(mut session) = self.transcript.session.clone()
@@ -198,21 +295,37 @@ impl<R: FnMut(Update)> Session<R> {
                 });
             }
         }
-        if self.turn.is_none() || !self.hook_steer.has_pending() {
-            let _ = reply.send(Vec::new());
+        if self.turn.is_none() || !self.hook_steer.is_active() {
+            let _ = reply.send(SteerLease::default());
+            return;
+        }
+        let (lease, oversized) = self.hook_steer.lease_batch(max_frame_bytes);
+        for id in oversized {
+            self.unsteer(id);
+        }
+        let _ = reply.send(lease);
+    }
+
+    /// Finalizes a leased `steer_pop` batch once the socket handler confirms
+    /// whether the hook received and acknowledged it.
+    pub(super) fn steer_confirm(&mut self, ids: Vec<CommandId>, delivered: bool) {
+        let committed = self.hook_steer.confirm(&ids, delivered);
+        if committed.is_empty() {
             return;
         }
         self.watchdog.touch(std::time::Instant::now());
-        let popped = self.hook_steer.take_pending();
-        let mut messages = Vec::with_capacity(popped.len());
-        for (id, text) in popped {
-            if !text.is_empty() {
-                self.hook_steer.record_echo(text.clone());
-                messages.push(text);
-            }
+        for (id, text) in committed {
+            let echo = if text.is_empty() {
+                self.steering
+                    .get(&id)
+                    .map(|outgoing| outgoing.hook_text.clone())
+                    .unwrap_or_default()
+            } else {
+                text
+            };
+            self.hook_steer.record_echo(echo);
             self.steered(id);
         }
-        let _ = reply.send(messages);
     }
 
     /// The harness's answer to a steered prompt: one it could not take

@@ -248,9 +248,9 @@ Usage:
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
-  sheprd-acp steer-pop [--format antigravity|claude|copilot|gemini|plain] [--endpoint ID]
+  sheprd-acp steer-pop [--format antigravity|claude|copilot|gemini|plain] [--endpoint ID] [--session-id ID]
                         Pop pending steered prompts from SHEPRD_CHAT_ENDPOINT
-                        and print them in the agent hook's format.
+                        for the active agent session and print hook output.
   sheprd-acp steer-install [--uninstall] antigravity|claude|copilot|gemini
                         Explicitly install (or remove) this host's hook for
                         mid-turn steering without cancelling the running turn.

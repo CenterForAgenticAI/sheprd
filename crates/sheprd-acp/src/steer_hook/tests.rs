@@ -4,7 +4,7 @@ use std::{ffi::OsString, path::Path};
 
 use acp::v1 as wire;
 use serde_json::{Value, json};
-use sheprd_chat_protocol::{Agent, Attachment, EndpointId};
+use sheprd_chat_protocol::{Agent, EndpointId, encode_frame};
 
 use super::*;
 use crate::cli::{Error as CliError, Parsed};
@@ -17,9 +17,16 @@ fn no_env(_: &str) -> Option<OsString> {
 fn cli_parses_steer_pop_and_steer_install_options() {
     let id = EndpointId::random();
     let parsed = parse_pop(
-        ["--format", "antigravity", "--endpoint", id.as_str()]
-            .into_iter()
-            .map(OsString::from),
+        [
+            "--format",
+            "antigravity",
+            "--endpoint",
+            id.as_str(),
+            "--session-id",
+            "conv-42",
+        ]
+        .into_iter()
+        .map(OsString::from),
     )
     .unwrap();
     assert_eq!(
@@ -27,6 +34,7 @@ fn cli_parses_steer_pop_and_steer_install_options() {
         Parsed::SteerPop(PopOptions {
             endpoint: Some(id),
             format: Format::Antigravity,
+            session_id: Some("conv-42".to_owned()),
         })
     );
 
@@ -35,6 +43,7 @@ fn cli_parses_steer_pop_and_steer_install_options() {
         Parsed::SteerPop(PopOptions {
             endpoint: None,
             format: Format::Plain,
+            session_id: None,
         })
     );
 
@@ -143,47 +152,84 @@ fn format_output_matches_each_harness_contract() {
 }
 
 #[test]
-fn parse_hook_event_reads_camel_and_snake_case() {
+fn parse_hook_input_reads_event_and_session_id_variants() {
     assert_eq!(
-        parse_hook_event(br#"{"hookEventName":"PostInvocation","invocationNum":2}"#).as_deref(),
-        Some("PostInvocation")
+        parse_hook_input(
+            br#"{"hookEventName":"PostInvocation","conversationId":"agy-123","invocationNum":2}"#
+        ),
+        HookInput {
+            event: Some("PostInvocation".to_owned()),
+            session_id: Some("agy-123".to_owned()),
+        }
     );
     assert_eq!(
-        parse_hook_event(br#"{"hook_event_name":"PostToolUse"}"#).as_deref(),
-        Some("PostToolUse")
+        parse_hook_input(br#"{"hook_event_name":"PostToolUse","session_id":"claude-1"}"#),
+        HookInput {
+            event: Some("PostToolUse".to_owned()),
+            session_id: Some("claude-1".to_owned()),
+        }
     );
-    assert_eq!(parse_hook_event(b"not json"), None);
+    assert_eq!(
+        parse_hook_input(br#"{"sessionId":"copilot-9"}"#),
+        HookInput {
+            event: None,
+            session_id: Some("copilot-9".to_owned()),
+        }
+    );
+    assert_eq!(
+        parse_hook_input(br#"{"session_id":"   "}"#),
+        HookInput::default()
+    );
+    assert_eq!(parse_hook_input(b"not json"), HookInput::default());
 }
 
 #[test]
-fn prompt_text_renders_text_embedded_files_links_and_image_paths() {
-    let blocks = vec![
-        wire::ContentBlock::Text(wire::TextContent::new("check this")),
-        wire::ContentBlock::Resource(wire::EmbeddedResource::new(
-            wire::EmbeddedResourceResource::TextResourceContents(wire::TextResourceContents::new(
-                "fn main() {}",
-                "file:///work/main.rs",
-            )),
+fn block_text_renders_text_embedded_files_links_and_image_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let main_path = dir.path().join("main.rs");
+    let data_path = dir.path().join("data.bin");
+    let shot_path = dir.path().join("shot.png");
+    let main_uri = url::Url::from_file_path(&main_path).unwrap().to_string();
+    let data_uri = url::Url::from_file_path(&data_path).unwrap().to_string();
+
+    let text_block = wire::ContentBlock::Text(wire::TextContent::new("check this"));
+    let resource_block = wire::ContentBlock::Resource(wire::EmbeddedResource::new(
+        wire::EmbeddedResourceResource::TextResourceContents(wire::TextResourceContents::new(
+            "fn main() {}",
+            main_uri,
         )),
-        wire::ContentBlock::ResourceLink(wire::ResourceLink::new(
-            "data.bin",
-            "file:///work/data.bin",
-        )),
-        wire::ContentBlock::Image(wire::ImageContent::new("AAAA", "image/png")),
-    ];
-    let attachments = vec![
-        Attachment {
-            path: "/work/main.rs".to_owned(),
-        },
-        Attachment {
-            path: "/work/shot.png".to_owned(),
-        },
-    ];
-    let text = prompt_text(&blocks, &attachments);
-    assert!(text.contains("check this"));
-    assert!(text.contains("<file path=\"/work/main.rs\">\nfn main() {}\n</file>"));
-    assert!(text.contains("@/work/data.bin"));
-    assert!(text.contains("@/work/shot.png"));
+    ));
+    let link_block =
+        wire::ContentBlock::ResourceLink(wire::ResourceLink::new("data.bin", data_uri));
+    let image_block = wire::ContentBlock::Image(wire::ImageContent::new("AAAA", "image/png"));
+
+    assert_eq!(block_text(&text_block, None).as_deref(), Some("check this"));
+    assert_eq!(
+        block_text(&resource_block, main_path.to_str()).as_deref(),
+        Some(
+            format!(
+                "<file path=\"{}\">\nfn main() {{}}\n</file>",
+                main_path.display()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(
+        block_text(&link_block, data_path.to_str()).as_deref(),
+        Some(format!("@{}", data_path.display()).as_str())
+    );
+    assert_eq!(
+        block_text(&image_block, shot_path.to_str()).as_deref(),
+        Some(format!("@{}", shot_path.display()).as_str())
+    );
+}
+
+#[test]
+fn pop_reply_frame_encoding_matches_expected_base_size() {
+    let empty = encode_frame(&PopReply::new(Vec::new())).unwrap();
+    assert_eq!(empty.len() - 4, 34);
+    let two = encode_frame(&PopReply::new(vec!["hi".to_owned(), "yo".to_owned()])).unwrap();
+    assert_eq!(two.len() - 4, 34 + 4 + 1 + 4);
 }
 
 #[test]
@@ -384,5 +430,5 @@ fn install_refuses_relative_binary_and_invalid_json() {
 fn pop_from_unreachable_address_returns_empty() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("missing.sock");
-    assert!(pop_from_address(&missing).is_empty());
+    assert!(pop_from_address(&missing, Some("s1")).is_empty());
 }

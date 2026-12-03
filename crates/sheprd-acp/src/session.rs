@@ -84,9 +84,16 @@ pub(crate) enum Input {
     },
     Detach(ConnId),
     Shutdown,
-    /// A hook process asking for any pending hook-steered prompt text.
+    /// A hook process asking to lease pending hook-steered prompts for
+    /// `session_id` (bounded to fit one protocol frame).
     SteerPop {
-        reply: Sender<Vec<String>>,
+        reply: Sender<SteerLease>,
+        session_id: Option<String>,
+    },
+    /// Confirms whether a leased `SteerPop` batch was delivered to the hook.
+    SteerConfirm {
+        delivered: bool,
+        ids: Vec<CommandId>,
     },
     /// A command this version does not know, from a newer client: refused
     /// with an acknowledgement rather than by dropping the connection.
@@ -94,6 +101,14 @@ pub(crate) enum Input {
         conn: ConnId,
         id: CommandId,
     },
+}
+
+/// Pending hook-steered prompts leased to one `steer-pop` socket exchange
+/// until delivery is confirmed.
+#[derive(Debug, Default)]
+pub(crate) struct SteerLease {
+    pub ids: Vec<CommandId>,
+    pub messages: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -467,7 +482,8 @@ impl<R: FnMut(Update)> Session<R> {
             Input::Attach(attach) => self.attach(attach),
             Input::Command { command, conn, id } => self.command(conn, id, command),
             Input::Detach(conn) => self.detach(conn),
-            Input::SteerPop { reply } => self.steer_pop(reply),
+            Input::SteerPop { reply, session_id } => self.steer_pop(session_id.as_deref(), reply),
+            Input::SteerConfirm { delivered, ids } => self.steer_confirm(ids, delivered),
             Input::Unsupported { conn, id } => {
                 self.ack(conn, id, Some(Rejection::Unsupported));
             }

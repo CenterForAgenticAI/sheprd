@@ -126,14 +126,10 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
         }
     };
     if first.get("type").and_then(serde_json::Value::as_str) == Some(crate::steer_hook::POP_TYPE) {
-        let (reply, answer) = bounded::<Vec<String>>(1);
-        let messages = if inputs.send(Input::SteerPop { reply }).is_ok() {
-            answer.recv_timeout(HELLO_TIMEOUT).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let payload = crate::steer_hook::PopReply::new(messages);
-        return Ok(write_frame(&mut writer, &payload)?);
+        let session_id = serde_json::from_value::<crate::steer_hook::PopRequest>(first)
+            .ok()
+            .and_then(|request| request.session_id);
+        return serve_steer_pop(session_id, &mut reader, &mut writer, inputs);
     }
     let mut downgrade;
     let since = match serde_json::from_value::<ClientMessage>(first) {
@@ -205,6 +201,57 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     }
     let _ = inputs.send(Input::Detach(conn));
     closer.close();
+    Ok(())
+}
+
+/// Releases a leased `steer_pop` batch back to the session if `serve_steer_pop`
+/// exits before confirming delivery.
+struct SteerLeaseGuard<'a> {
+    ids: Vec<CommandId>,
+    inputs: &'a Sender<Input>,
+}
+
+impl Drop for SteerLeaseGuard<'_> {
+    fn drop(&mut self) {
+        if !self.ids.is_empty() {
+            let ids = std::mem::take(&mut self.ids);
+            let _ = self.inputs.send(Input::SteerConfirm {
+                delivered: false,
+                ids,
+            });
+        }
+    }
+}
+
+fn serve_steer_pop(
+    session_id: Option<String>,
+    reader: &mut BufReader<sheprd_client::private_endpoint::Reader>,
+    writer: &mut BufWriter<sheprd_client::private_endpoint::Writer>,
+    inputs: &Sender<Input>,
+) -> Result<()> {
+    let (reply, answer) = bounded::<crate::session::SteerLease>(1);
+    let lease = if inputs.send(Input::SteerPop { reply, session_id }).is_ok() {
+        answer.recv_timeout(HELLO_TIMEOUT).unwrap_or_default()
+    } else {
+        crate::session::SteerLease::default()
+    };
+    let mut guard = SteerLeaseGuard {
+        ids: lease.ids,
+        inputs,
+    };
+    let payload = crate::steer_hook::PopReply::new(lease.messages);
+    if write_frame(writer, &payload).is_err() {
+        return Ok(());
+    }
+    if guard.ids.is_empty() {
+        return Ok(());
+    }
+    let delivered = matches!(
+        read_frame::<_, crate::steer_hook::PopAck>(reader),
+        Ok(Some(ack)) if ack.kind == crate::steer_hook::ACK_TYPE
+    );
+    let ids = std::mem::take(&mut guard.ids);
+    let _ = inputs.send(Input::SteerConfirm { delivered, ids });
     Ok(())
 }
 
