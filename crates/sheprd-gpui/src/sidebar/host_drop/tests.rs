@@ -425,9 +425,23 @@ fn dropping_from_collapsed_rail_expands_sidebar_to_show_controls(cx: &mut TestAp
 #[gpui::test]
 fn dragging_over_collapsed_rail_opens_popout_drop_drawer_below_titlebar(cx: &mut TestAppContext) {
     let (view, cx) = open_multi_host(cx);
-    view.update(cx, |view, cx| {
+    let expected_strip = view.update(cx, |view, cx| {
         view.sidebar_visible = false;
+        // Explicitly select the merged top tab bar with a larger tab font so
+        // `tab_strip_height()` exceeds the fixed `titlebar::HEIGHT`.
+        view.settings.shared = None;
+        view.config.tabs.size = 24.;
+        assert_eq!(
+            view.tab_bar_position(),
+            crate::herdr_settings::TabBarPosition::Top
+        );
+        let strip = view.tab_strip_height();
+        assert!(
+            strip > crate::titlebar::HEIGHT,
+            "expected taller merged strip for 24px tab font, got {strip}"
+        );
         cx.notify();
+        strip
     });
     cx.update(|window, cx| full_draw(window, cx).clear(cx));
     view.read_with(cx, |view, _| {
@@ -435,6 +449,13 @@ fn dragging_over_collapsed_rail_opens_popout_drop_drawer_below_titlebar(cx: &mut
     });
     assert!(cx.debug_bounds("rail-host-drop-drawer").is_none());
 
+    let titlebar = cx
+        .debug_bounds("sidebar-titlebar")
+        .expect("merged sidebar titlebar rendered");
+    assert!(
+        titlebar.size.height >= px(expected_strip) - px(1.),
+        "merged titlebar {titlebar:?} should match taller strip height {expected_strip}"
+    );
     let rail = cx.debug_bounds("sidebar-rail").unwrap();
     let over_rail = point(rail.origin.x + px(16.), rail.origin.y + px(80.));
     cx.simulate_event(FileDropEvent::Entered {
@@ -451,6 +472,11 @@ fn dragging_over_collapsed_rail_opens_popout_drop_drawer_below_titlebar(cx: &mut
     assert!(
         drawer.origin.x >= rail.origin.x + rail.size.width - px(1.),
         "drawer {drawer:?} should sit beside rail {rail:?}"
+    );
+    let header_bottom = titlebar.origin.y + titlebar.size.height;
+    assert!(
+        drawer.origin.y >= header_bottom - px(1.),
+        "drawer {drawer:?} must start below merged titlebar bottom {header_bottom:?}"
     );
     assert!(cx.debug_bounds("host-drop-card-build-box").is_some());
     assert!(cx.debug_bounds("host-drop-card-local").is_none());

@@ -25,7 +25,7 @@ impl SheprdWindow {
             && self.showing_host_drop_zones(cx))
         .then(|| {
             let rail_width = sidebar.as_ref().map_or(0., |(_, width)| *width);
-            let top_inset = if merged { crate::titlebar::HEIGHT } else { 0. };
+            let top_inset = if merged { self.tab_strip_height() } else { 0. };
             self.render_rail_drop_drawer(rail_width, top_inset, cx)
         });
         let sidebar = sidebar.map(|(sidebar, width)| {
