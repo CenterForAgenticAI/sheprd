@@ -52,12 +52,12 @@ pub(crate) fn touched(path: &Path) -> Option<u64> {
         .name("sheprd-project-touched".into())
         .spawn(move || {
             let touched = read(&scanned);
-            if let Ok(mut cache) = cache_map().lock() {
-                if let Some(entry) = cache.get_mut(&scanned) {
-                    entry.touched = touched;
-                    entry.checked = Some(Instant::now());
-                    entry.scanning = false;
-                }
+            if let Ok(mut cache) = cache_map().lock()
+                && let Some(entry) = cache.get_mut(&scanned)
+            {
+                entry.touched = touched;
+                entry.checked = Some(Instant::now());
+                entry.scanning = false;
             }
         })
         .is_ok();
