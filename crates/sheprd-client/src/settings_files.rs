@@ -8,13 +8,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// The first line of Sheprd's managed `herdr/config-gpui.toml`, which it
+/// The first line of Sheprd's managed `sheprd/config-gpui.toml`, which it
 /// rewrites at every launch and never reads. A file without it is a
 /// personal config from before `config-gpui.local.toml`, which Sheprd moves
 /// into that file.
 pub const MANAGED_HEADER: &str = "# DO NOT EDIT -- WILL BE OVERWRITTEN";
 
-/// What Sheprd's first launch writes to `herdr/config-gpui.local.toml`.
+/// What Sheprd's first launch writes to `sheprd/config-gpui.local.toml`.
 /// Existing overrides and moved personal configs are never rewritten, so
 /// settings placed here reach new installs without changing what current
 /// users see.

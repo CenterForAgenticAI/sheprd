@@ -56,6 +56,109 @@ enum GitHubSample {
         )
     }
 
+    static var issueLists: IssueLists {
+        func issue(
+            _ owner: String, _ repo: String, _ number: UInt64, _ title: String, ago: TimeInterval,
+            state: GitHubIssueState = .open, stateReason: GitHubIssueStateReason = .none,
+            author: String = "octocat", assignees: [String] = [],
+            labels: [(String, String)] = [], comments: Int = 0,
+            assigned: Bool = false, created: Bool = false
+        ) -> GitHubSearchIssue {
+            GitHubSearchIssue(
+                host: host, owner: owner, repo: repo, number: number, title: title,
+                state: state, stateReason: stateReason, author: author, assignees: assignees,
+                labels: labels.map { GitHubIssueLabel(name: $0.0, color: $0.1) },
+                commentCount: comments, updatedAt: .now.addingTimeInterval(-ago),
+                isAssignedToMe: assigned, isCreatedByMe: created
+            )
+        }
+        return IssueLists(
+            items: [
+                issue("sheprd-labs", "sheprd", 1408, "Add GitHub issues tab and worktree creation on iOS", ago: 1500,
+                      author: "octocat", assignees: ["octocat"], labels: [("ios", "0a84ff"), ("enhancement", "a371f7")],
+                      comments: 4, assigned: true, created: true),
+                issue("sheprd-labs", "sheprd", 1402, "Search field loses focus when computer reconnects", ago: 3600,
+                      author: "hubot", labels: [("bug", "d73a4a"), ("ios", "0a84ff")], comments: 2),
+                issue("sheprd-labs", "sheprd", 1395, "Relay reconnect drops queued terminal resize on wake", ago: 3 * 3600,
+                      author: "hubot", assignees: ["octocat"], labels: [("bug", "d73a4a"), ("relay", "fbca04")],
+                      comments: 7, assigned: true),
+                issue("sheprd-labs", "herdr-site", 221, "Document private relay token rotation", ago: 86400,
+                      author: "monalisa", assignees: ["octocat"], labels: [("docs", "0075ca")],
+                      comments: 1, assigned: true),
+                issue("sheprd-labs", "sheprd", 1389, "Surface VM reservation owner in machine list", ago: 2 * 86400,
+                      author: "octocat", labels: [("enhancement", "a371f7")], comments: 3, created: true),
+                issue("sheprd-labs", "sheprd-apns", 61, "Alert when APNs signing key is within 30 days", ago: 4 * 86400,
+                      author: "octocat", labels: [("ops", "e99695")], comments: 0, created: true),
+                issue("sheprd-labs", "sheprd", 1360, "Keep pull request filter selection across restarts", ago: 6 * 86400,
+                      state: .closed, stateReason: .completed, author: "octocat", labels: [("ios", "0a84ff")],
+                      comments: 5, created: true),
+            ],
+            states: Set(IssueFilter.State.allCases)
+        )
+    }
+
+    static func issueReading(for target: IssueTarget) -> IssueReading? {
+        guard enabled else { return nil }
+        let matched = issueLists.items.first {
+            $0.number == target.number
+                && $0.owner.caseInsensitiveCompare(target.owner) == .orderedSame
+                && $0.repo.caseInsensitiveCompare(target.repo) == .orderedSame
+        }
+        let title = matched?.title ?? "Add GitHub issues tab and worktree creation on iOS"
+        let labels = matched?.labels ?? [
+            GitHubIssueLabel(name: "ios", color: "0a84ff"),
+            GitHubIssueLabel(name: "enhancement", color: "a371f7"),
+        ]
+        let assignees = matched?.assignees ?? ["octocat"]
+        let detail = IssueDetail(
+            id: "I_sample_\(target.number)",
+            number: target.number,
+            title: title,
+            url: "https://github.com/\(target.owner)/\(target.repo)/issues/\(target.number)",
+            repository: "\(target.owner)/\(target.repo)",
+            state: matched?.state ?? .open,
+            stateReason: matched?.stateReason ?? .none,
+            author: matched?.author ?? "octocat",
+            body: """
+            Rename the iOS **PRs** tab to **GitHub** with a `PRs | Issues` segmented control in the navigation bar.
+
+            - List issues most recent first across checked-out repositories and the signed-in account.
+            - Add filters for **Assigned to Me** and **Created by Me**.
+            - Support creating a new worktree directly from an issue in both SwiftUI and Luau.
+            """,
+            viewerCanReact: true,
+            reactions: [
+                .init(content: .thumbsUp, count: 2, viewerHasReacted: true),
+                .init(content: .rocket, count: 1, viewerHasReacted: false),
+            ],
+            createdAt: .now.addingTimeInterval(-7200),
+            labels: labels,
+            assignees: assignees,
+            timeline: [
+                .init(
+                    id: "sample-c1",
+                    actor: "hubot",
+                    date: .now.addingTimeInterval(-2500),
+                    kind: .comment(body: "We already compute `issueBranch` in `RepositoryItem` and match repository checkouts per computer.")
+                ),
+                .init(
+                    id: "sample-l1",
+                    actor: "octocat",
+                    date: .now.addingTimeInterval(-2200),
+                    kind: .labeled(label: GitHubIssueLabel(name: "ios", color: "0a84ff"))
+                ),
+                .init(
+                    id: "sample-x1",
+                    actor: "monalisa",
+                    date: .now.addingTimeInterval(-900),
+                    kind: .crossReferenced(number: 1848, title: "feat(ios): add GitHub issues tab and worktree creation", isPullRequest: true)
+                ),
+            ],
+            earlierItems: 0
+        )
+        return IssueReading(detail: detail, viewerLogin: "octocat")
+    }
+
     /// Workspaces carrying some of the sample branches.
     static var computers: [ComputerWorkspaces] {
         guard enabled else { return [] }

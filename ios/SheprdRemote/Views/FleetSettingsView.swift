@@ -27,6 +27,11 @@ struct FleetSettingsView: View {
             if membership.admitted, let view = membership.status?.view {
                 members(view, me: membership.record?.member)
                 hosts(view, status: membership.status)
+                let fleetIds = Set(view.hosts.filter(\.runsSheprd).map { $0.id.lowercased() })
+                let fleetComputers = model.computers.filter { fleetIds.contains($0.fingerprint.hex.lowercased()) }
+                if !fleetComputers.isEmpty {
+                    FleetUpdateSection(computers: fleetComputers)
+                }
                 if !membership.offers.isEmpty {
                     Section {
                         Button("Add \(membership.offers.count) More Computers", systemImage: "plus") {

@@ -377,6 +377,46 @@ fn a_failed_turn_fails_the_prompt() {
 }
 
 #[test]
+fn a_turn_refused_signed_out_fails_as_needing_sign_in_once() {
+    let mut bridge = opened();
+    prompt(&mut bridge, 2);
+    // What Codex 0.13x reports with no login: a warning and an error naming
+    // the 401, then the failed turn.
+    let refused =
+        "unexpected status 401 Unauthorized: Missing bearer or basic authentication in header";
+    let warning = format!("Falling back from WebSockets to HTTPS transport. {refused}");
+    assert!(
+        notify(
+            &mut bridge,
+            "warning",
+            json!({"threadId": THREAD, "message": warning})
+        )
+        .is_empty()
+    );
+    let error = json!({"message": refused, "codexErrorInfo": {"httpConnectionFailed": {"httpStatusCode": 401}}});
+    let params = json!({"threadId": THREAD, "willRetry": false, "error": error});
+    assert!(notify(&mut bridge, "error", params).is_empty());
+    let end = notify(
+        &mut bridge,
+        "turn/completed",
+        json!({"threadId": THREAD, "turn": {"id": "turn-1", "status": "failed", "error": error}}),
+    );
+    let failure = response(&end[0], 2).as_ref().unwrap_err();
+    assert_eq!(failure.code, wire::Error::auth_required().code);
+    assert_eq!(failure.message, "401 Unauthorized");
+    // Codex's own kind for it.
+    prompt(&mut bridge, 3);
+    let error = json!({"message": "x", "codexErrorInfo": "unauthorized"});
+    let end = notify(
+        &mut bridge,
+        "turn/completed",
+        json!({"threadId": THREAD, "turn": {"id": "turn-1", "status": "failed", "error": error}}),
+    );
+    let failure = response(&end[0], 3).as_ref().unwrap_err();
+    assert_eq!(failure.code, wire::Error::auth_required().code);
+}
+
+#[test]
 fn an_approval_is_asked_and_its_answer_goes_back() {
     let mut bridge = opened();
     prompt(&mut bridge, 2);

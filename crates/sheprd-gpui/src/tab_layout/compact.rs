@@ -4,7 +4,8 @@
 
 use super::{
     DOT_GAP, FLOATING_NEW_TAB_WIDTH, FLOATING_PADDING, TabContext, TabFace, TabLayout, TabShape,
-    TabState, close_button, floating_new_tab, hint, kind_icon, mute_mark, status_mark, zoom_mark,
+    TabState, ZOOM_ICON, close_button, floating_new_tab, hint, kind_icon, lock_mark, mute_mark,
+    status_mark, zoom_mark,
 };
 use crate::{
     config::{FontConfig, Theme, corners, mix},
@@ -40,7 +41,8 @@ impl TabLayout for Compact {
     fn width(&self, title: f32, shape: TabShape, _: &FontConfig, _: Indicators) -> f32 {
         let icon = 2. * MARGIN_X + PAD + ICON + PAD;
         if !shape.selected {
-            return icon;
+            let lock = if shape.locked { GAP + ZOOM_ICON } else { 0. };
+            return icon + lock;
         }
         let zoom = shape.marks_width();
         icon + GAP + title + zoom + GAP + CLOSE
@@ -69,6 +71,7 @@ impl TabLayout for Compact {
             mark,
             zoomed,
             muted,
+            lock,
             probe,
             close,
         } = face;
@@ -85,6 +88,7 @@ impl TabLayout for Compact {
                 .bg(rgb(background))
                 .child(status)
         });
+        let lock_tooltip = lock.as_ref().map(|badge| badge.tooltip.clone());
         let chip = div()
             .relative()
             .h_full()
@@ -102,16 +106,21 @@ impl TabLayout for Compact {
                 }
             })
             .child(kind_icon(&mark, &probe, ICON, text, cx))
-            .when(state.selected, |chip| {
-                chip.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(DOT_GAP))
-                        .child(label.clone())
-                        .children(zoom_mark(zoomed, &probe, text, cx))
-                        .children(mute_mark(muted, &probe, text, cx)),
-                )
+            .map(|chip| {
+                if state.selected {
+                    chip.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(DOT_GAP))
+                            .child(label.clone())
+                            .children(zoom_mark(zoomed, &probe, text, cx))
+                            .children(mute_mark(muted, &probe, text, cx))
+                            .children(lock_mark(lock, &probe, text, cx)),
+                    )
+                } else {
+                    chip.children(lock_mark(lock, &probe, text, cx))
+                }
             })
             .children(status);
         // Only the chosen tab draws its close button; middle-click still
@@ -122,7 +131,11 @@ impl TabLayout for Compact {
             chip
         };
         let (foreground, surface) = (theme.foreground, theme.active);
-        let tooltip = hint(label, muted);
+        let base_hint = hint(label, muted);
+        let tooltip: SharedString = match lock_tooltip {
+            Some(lock_tip) => format!("{base_hint}\n\n{lock_tip}").into(),
+            None => base_hint,
+        };
         base.px(px(MARGIN_X))
             .py(px(MARGIN_Y))
             .flex_none()

@@ -120,3 +120,31 @@ settings-fleet-joins = Waiting to join
 settings-fleet-join-line = Phone · asked through { $device }
 settings-fleet-join-ask = Admit this phone? It will reach every Sheprd host in the fleet, and may approve computers joining it.
 settings-fleet-admit = Admit
+
+settings-fleet-update-card-title = { $count ->
+    [one] A Sheprd update is available in your fleet
+   *[other] Sheprd updates are available on { $count } fleet computers
+}
+settings-fleet-update-card-description = { $machines }. Each downloads the signed release, installs it, and restarts (this computer last). Terminals and agents keep running.
+settings-fleet-update-running-title = { $count ->
+    [one] Updating Sheprd on 1 fleet computer
+   *[other] Updating Sheprd on { $count } fleet computers
+}
+settings-fleet-update-running-description = Each computer downloads and installs the release, then restarts. Terminals and agents keep running.
+settings-fleet-update-failed-title = { $count ->
+    [one] A fleet Sheprd update did not finish
+   *[other] { $count } fleet Sheprd updates did not finish
+}
+settings-fleet-update-working = Updating…
+settings-fleet-update-confirm = { $count ->
+    [one] Update 1 computer
+   *[other] Update all { $count }
+}
+settings-fleet-update-row-title = Update Sheprd across your fleet
+settings-fleet-update-row-description = { $count ->
+    [one] Check and update 1 reachable fleet computer in one step.
+   *[other] Check and update { $count } reachable fleet computers in one step.
+}
+settings-fleet-update-row-ask = Check and update { $machines }? Each downloads the signed release, installs it, and restarts (this computer last). Terminals and agents keep running.
+settings-fleet-update-row-none = No fleet computers can update right now.
+settings-fleet-update-button = Update all…

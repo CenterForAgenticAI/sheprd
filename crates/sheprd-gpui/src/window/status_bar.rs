@@ -46,6 +46,11 @@ impl SheprdWindow {
     pub(crate) fn render_status_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let reports = self.live.reports_herdr_1(self.selected_core_answers());
         let status = self.connection_message();
+        let operation = status
+            .is_none()
+            .then(|| self.script_slot_status())
+            .flatten();
+        let has_message = status.is_some() || operation.is_some();
         let items = self.config.status_bar;
         let height = px(self.status_bar_height());
         let usage = self.render_usage(cx);
@@ -114,18 +119,44 @@ impl SheprdWindow {
             })
             .child(
                 div()
-                    .when(!has_usage || status.is_some(), |row| row.flex_1())
+                    .when(!has_usage || has_message, |row| row.flex_1())
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .when_some(status, |row, status| {
+                        let tooltip = crate::truncate::one_line(&status, 300);
                         row.child(
                             div()
                                 .id("connection-message")
                                 .debug_selector(|| "connection-message".into())
                                 .role(Role::Label)
                                 .aria_value(status.clone())
+                                .min_w_0()
+                                .truncate()
+                                .tooltip(self.hint(tooltip))
                                 .child(status),
+                        )
+                    })
+                    .when_some(operation, |row, operation| {
+                        row.child(
+                            div()
+                                .id("tab-operation-status")
+                                .debug_selector(|| "tab-operation-status".into())
+                                .role(Role::Label)
+                                .aria_value(operation.clone())
+                                .row()
+                                .min_w_0()
+                                .items_center()
+                                .gap(px(5.))
+                                .text_color(rgb(self.theme.subtext()))
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .size(px(6.))
+                                        .rounded_full()
+                                        .bg(rgb(self.theme.primary())),
+                                )
+                                .child(div().min_w_0().truncate().child(operation)),
                         )
                     }),
             )

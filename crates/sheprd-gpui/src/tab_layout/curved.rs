@@ -5,7 +5,8 @@
 
 use super::{
     Connected, DOT_GAP, FLOATING_NEW_TAB_WIDTH, TabContext, TabFace, TabLayout, TabShape, TabState,
-    close_button, floating_new_tab, kind_icon, mute_mark, status_mark, status_width, zoom_mark,
+    close_button, floating_new_tab, kind_icon, lock_mark, mute_mark, status_mark, status_width,
+    zoom_mark,
 };
 use crate::{
     config::{FontConfig, Theme, mix},
@@ -72,6 +73,7 @@ impl TabLayout for Curved {
             mark,
             zoomed,
             muted,
+            lock,
             probe,
             close,
         } = face;
@@ -111,7 +113,8 @@ impl TabLayout for Curved {
                     .gap(px(DOT_GAP))
                     .child(label)
                     .children(zoom_mark(zoomed, &probe, text, cx))
-                    .children(mute_mark(muted, &probe, text, cx)),
+                    .children(mute_mark(muted, &probe, text, cx))
+                    .children(lock_mark(lock, &probe, text, cx)),
             )
             .children(status_mark(&mark, &probe, cx))
             .child(

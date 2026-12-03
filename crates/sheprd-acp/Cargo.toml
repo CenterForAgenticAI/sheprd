@@ -46,5 +46,6 @@ rustix.workspace = true
 sysinfo.workspace = true
 
 [features]
+default = ["tmux"]
 integration-test = []
 tmux = ["dep:sheprd-tmux", "dep:sheprd-backend"]

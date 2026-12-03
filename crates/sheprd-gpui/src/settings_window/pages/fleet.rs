@@ -24,6 +24,7 @@ use std::collections::BTreeSet;
 mod banner;
 mod joins;
 mod scrub;
+pub(in crate::settings_window) mod updates;
 
 /// The page's state while it shows.
 #[derive(Default)]
@@ -48,6 +49,8 @@ pub(in crate::settings_window) struct FleetPage {
     not_now: bool,
     /// The member `sheprd fleet join` named, to join through first.
     join_through: Option<String>,
+    /// Waiting for confirmation to update Sheprd across the fleet.
+    updating_all: bool,
 }
 
 /// What Settings > Fleet opens asking, from `sheprd fleet`.
@@ -271,7 +274,9 @@ impl SettingsWindow {
                 )
                 .children(self.fleet_scrub_only(cx));
         }
-        page = page.children(self.fleet_invite_card(cx));
+        page = page
+            .children(self.fleet_invite_card(cx))
+            .children(self.fleet_updates(&view, cx));
         let joins = self.fleet_joins(&view, cx);
         if !joins.is_empty() {
             page = page
@@ -790,6 +795,7 @@ impl SettingsWindow {
                 this.fleet.sharing_plain = false;
                 this.fleet.scrubbing = None;
                 this.fleet.admitting = None;
+                this.fleet.updating_all = false;
                 cx.notify();
             },
         ))

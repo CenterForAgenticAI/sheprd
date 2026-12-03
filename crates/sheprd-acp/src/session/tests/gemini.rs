@@ -134,3 +134,92 @@ fn gemini_auth_failure_reports_hint_and_reason_without_looping() {
     assert!(message.contains("Browser sign-in cancelled"), "{message}");
     assert!(harness.sent().is_empty());
 }
+
+#[test]
+fn a_browser_sign_in_that_waits_is_explained_once() {
+    let mut harness = harness_with(gemini_config());
+    harness.session.start();
+    let init_id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(init_id, gemini_init_result());
+    let first_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.fail(first_new, wire::Error::auth_required());
+    let auth = harness.last_request("authenticate")["id"].as_i64().unwrap();
+    let due = harness.session.next_tick().expect("the wait is timed");
+    // A saved login answers before then; nothing is said early.
+    harness
+        .session
+        .tick(due - std::time::Duration::from_millis(1));
+    assert!(harness.notices().is_empty());
+    harness.session.tick(due);
+    let (level, text) = &harness.notices()[0];
+    assert_eq!(*level, NoticeLevel::Info);
+    assert_eq!(
+        text,
+        "Gemini is waiting for you to finish signing in, in the browser page it opened. \
+         If no page opened, run `gemini` once to sign in."
+    );
+    assert_eq!(harness.session.next_tick(), None, "said once");
+    harness
+        .session
+        .tick(due + std::time::Duration::from_secs(60));
+    assert_eq!(harness.notices().len(), 1);
+    // Finishing the sign-in opens the session as before.
+    harness.respond(auth, Value::Null);
+    assert!(harness.last_request("session/new")["id"].as_i64().unwrap() != first_new);
+}
+
+#[test]
+fn a_sign_in_answered_at_once_says_nothing() {
+    let mut harness = harness_with(gemini_config());
+    harness.session.start();
+    let init_id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(init_id, gemini_init_result());
+    let first_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.fail(first_new, wire::Error::auth_required());
+    let auth = harness.last_request("authenticate")["id"].as_i64().unwrap();
+    harness.respond(auth, Value::Null);
+    assert_eq!(harness.session.next_tick(), None);
+    assert!(harness.notices().is_empty());
+}
+
+#[test]
+fn an_exit_while_waiting_for_sign_in_clears_the_wait_notice() {
+    let mut harness = harness_with(gemini_config());
+    harness.session.start();
+    let init_id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(init_id, gemini_init_result());
+    let first_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.fail(first_new, wire::Error::auth_required());
+    let due = harness.session.next_tick().expect("the wait is timed");
+    harness.input(Input::AgentExited {
+        code: Some(1),
+        harness: HarnessId::default(),
+        stderr: Vec::new(),
+    });
+    assert_eq!(harness.session.next_tick(), None);
+    harness.session.tick(due);
+    assert_eq!(harness.notices().len(), 1);
+    assert_eq!(harness.notices()[0].0, NoticeLevel::Error);
+}
+
+#[test]
+fn a_non_browser_auth_method_does_not_explain_a_browser_wait() {
+    for method in ["vertex-ai", "gemini-api-key"] {
+        let mut harness = harness_with(Config {
+            gemini_auth_method: Some(method.to_owned()),
+            ..gemini_config()
+        });
+        harness.session.start();
+        let init_id = harness.last_request("initialize")["id"].as_i64().unwrap();
+        harness.respond(init_id, gemini_init_result());
+        let first_new = harness.last_request("session/new")["id"].as_i64().unwrap();
+        harness.fail(first_new, wire::Error::auth_required());
+        let auth = harness.last_request("authenticate");
+        assert_eq!(auth["params"]["methodId"], method);
+        assert_eq!(harness.session.next_tick(), None);
+        harness
+            .session
+            .tick(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        assert!(harness.notices().is_empty());
+    }
+}

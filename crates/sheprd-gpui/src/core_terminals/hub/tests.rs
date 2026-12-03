@@ -98,3 +98,16 @@ fn a_restored_tab_starts_a_missing_core_but_waits_after_a_failure() {
     }
     assert_eq!(*RESTORE_CALLS.lock().unwrap(), [Start::IfMissing]);
 }
+
+#[cfg(unix)]
+#[test]
+fn adopting_a_restarted_cores_link_makes_it_the_hubs() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut hub = Hub::with_join(|_| Err(Error::NotBundled));
+    hub.connect(Start::Join);
+    settle(&mut hub);
+    assert!(matches!(hub.state(), State::Unavailable(_)));
+    hub.adopt(crate::core_terminals::testing::idle_core(dir.path()));
+    assert!(hub.backend().is_some());
+    assert!(!hub.cooling(), "the failure before it is forgotten");
+}

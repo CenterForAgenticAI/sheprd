@@ -1,4 +1,4 @@
-# An example mod: copy this folder to <config>/herdr/gpui-mods/agents.
+# An example mod: copy this folder to <config>/sheprd/gpui-mods/agents.
 name = "agents"
 api = 1
 places = ["status_bar"]

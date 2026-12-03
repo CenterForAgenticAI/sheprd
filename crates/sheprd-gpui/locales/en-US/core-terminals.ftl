@@ -17,6 +17,13 @@ core-terminals-connecting = Connecting to herdr-core...
 # $reason is the error, in English or from herdr-core.
 core-terminals-unavailable = herdr-core is unavailable: { $reason }
 core-terminals-start-failed = Could not start a terminal: { $reason }
+# herdr-core (Herdr 2) was updated or rebuilt while it ran, so it starts no
+# new terminals until it restarts. Each body is followed, on its own line, by
+# the command that restarts it, the same in every language.
+core-terminals-stale-title = Herdr 2 needs a restart
+core-terminals-stale-body = It was updated or rebuilt while it ran and cannot start new terminals. Run this on its computer, then try again; running programs keep running.
+# $reason is why the app's own restart failed, in English or from herdr-core.
+core-terminals-stale-restart-failed = It was updated or rebuilt while it ran, and Sheprd could not restart it: { $reason }. Run this, then try again; running programs keep running.
 core-terminals-exited = Exited with code { $code }
 core-terminals-ended = Ended
 # Shown over a terminal's last frame while the app reconnects to herdr-core.

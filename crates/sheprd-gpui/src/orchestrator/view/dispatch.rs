@@ -111,6 +111,7 @@ pub(super) fn done(done: Done) -> String {
     match done {
         Done::Adopted => fl!("orchestrator-done-adopted"),
         Done::BeadDeleted => fl!("orchestrator-done-bead-deleted"),
+        Done::DoltStarted => fl!("orchestrator-done-dolt-started"),
         Done::Removed => fl!("orchestrator-done-removed"),
         Done::Sent => fl!("orchestrator-done-sent"),
         Done::Started => fl!("orchestrator-done-started"),

@@ -53,3 +53,4 @@ update-panel-install = Install Update
 update-panel-upgrade = Update with Homebrew
 update-panel-restart = Restart
 update-panel-cancel = Cancel
+update-panel-update-all = Update all Sheprd…

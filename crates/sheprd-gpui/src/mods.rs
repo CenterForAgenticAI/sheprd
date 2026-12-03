@@ -1,5 +1,5 @@
 //! Mods (`docs/mods-plan.md`): sandboxed Luau folders under
-//! `<config>/herdr/gpui-mods/` that add status bar items, sidebar sections,
+//! `<config>/sheprd/gpui-mods/` that add status bar items, sidebar sections,
 //! and palette commands. `herdr-mods` loads and checks them; this module runs
 //! each on a worker thread of its own and draws the trees they return.
 //!
