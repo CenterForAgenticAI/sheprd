@@ -320,7 +320,7 @@ fn stale_discovery_callbacks_do_not_modify_reopened_dialog(cx: &mut TestAppConte
 #[gpui::test]
 fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut TestAppContext) {
     let (view, cx) = window(cx);
-    let pending = super::hosts::PendingEnrollment {
+    let pending = super::hosts::PendingInspection {
         host: super::hosts::DiscoveredHost {
             via_id: "ssh:m4max".into(),
             via_label: "m4max".into(),
@@ -333,15 +333,9 @@ fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut 
             target: "penso@studio.local".into(),
             session: "default".into(),
         },
-        enrolled: sheprd_remote_control::control::desktop::DesktopEnrolled {
-            computer: "Studio".into(),
-            identity: "id".into(),
-            relays: vec!["https://relay.example".into()],
-            route: "route".into(),
-            user: "penso".into(),
-            host_keys: vec!["ssh-ed25519 AAAA".into()],
-        },
-        relay_host: "r-0123456789abcdef.sheprd.invalid".into(),
+        computer: "Studio".into(),
+        user: "penso".into(),
+        host_keys: vec!["ssh-ed25519 AAAA".into()],
         fingerprints: vec![super::hosts::HostKeyFingerprint {
             kind: "ED25519".into(),
             fingerprint: "SHA256:testfingerprint".into(),

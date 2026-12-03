@@ -657,14 +657,17 @@ fn desktop_enroll(state: &State, enroll: control::desktop::DesktopEnroll, now: u
         };
     }
     relay.devices_changed();
-    Response::DesktopEnrolled(control::desktop::DesktopEnrolled {
+    let mut enrolled = control::desktop::DesktopEnrolled {
         computer: state.computer.clone(),
         identity: info.identity,
         relays: info.relays,
         route: info.route,
         user: login.user,
         host_keys: login.host_keys,
-    })
+        attestation: None,
+    };
+    enrolled.attestation = relay.attest_desktop_enroll(&enrolled, &enroll.dial, &enroll.tunnel);
+    Response::DesktopEnrolled(enrolled)
 }
 
 /// A nonce for the phone whose hint is `hint`, signed with this computer's

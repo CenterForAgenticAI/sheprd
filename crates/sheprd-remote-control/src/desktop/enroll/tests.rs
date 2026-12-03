@@ -37,6 +37,7 @@ fn desktop_save_writes_record_and_known_hosts() {
         route: relay.route().to_string(),
         user: "penso".into(),
         host_keys: vec![format!("ssh-ed25519 {}", STANDARD.encode(b"fake-host-key"))],
+        attestation: None,
     };
     let saved = save(dir.path(), &enrolled).unwrap();
     assert_eq!(saved.label, "Studio");
@@ -60,6 +61,7 @@ fn desktop_save_refuses_invalid_user_or_empty_relays_or_host_keys() {
         route: relay.route().to_string(),
         user: "penso".into(),
         host_keys: vec![format!("ssh-ed25519 {}", STANDARD.encode(b"fake-host-key"))],
+        attestation: None,
     };
     assert!(
         save(

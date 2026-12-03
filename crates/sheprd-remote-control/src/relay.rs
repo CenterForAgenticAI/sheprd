@@ -190,6 +190,28 @@ impl Relays {
         self.token(endpoint)
     }
 
+    /// Signs a [`control::desktop::DesktopEnrolled`] response with this
+    /// computer's P-256 route key, binding its route, tunnel identity, user,
+    /// relays, and SSH host keys to the enrolling desktop's `dial` and
+    /// `tunnel` keys.
+    pub(crate) fn attest_desktop_enroll(
+        &self,
+        enrolled: &control::desktop::DesktopEnrolled,
+        dial: &str,
+        tunnel: &str,
+    ) -> Option<control::desktop::DesktopAttestation> {
+        use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+        use p256::ecdsa::{Signature, signature::Signer as _};
+
+        let message = enrolled.attestation_message(dial, tunnel)?;
+        let signature: Signature = self.keys.route.sign(&message);
+        let route_key = sheprd_relay::client::public(&self.keys.route);
+        Some(control::desktop::DesktopAttestation {
+            route_key: URL_SAFE_NO_PAD.encode(route_key),
+            signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+        })
+    }
+
     /// Selects a trusted HTTPS relay configured on this daemon for a shared
     /// session. When `requested` is given, it must match a configured or shared
     /// endpoint (never an arbitrary caller URL); otherwise prefers a listening

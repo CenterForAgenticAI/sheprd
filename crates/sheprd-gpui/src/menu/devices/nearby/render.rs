@@ -1,7 +1,7 @@
 //! Drawing Nearby Sheprd: the computers found, then the code both screens
 //! show, then the wait for the other computer's answer.
 
-use super::{Found, NearbySetup, Step, hosts::PendingEnrollment};
+use super::{Found, NearbySetup, Step, hosts::PendingInspection};
 use crate::SheprdWindow;
 use crate::fonts::StyledFont;
 use crate::i18n::fl;
@@ -62,6 +62,17 @@ impl SheprdWindow {
                 code,
                 claimed,
             } => body.child(self.nearby_code(computer, code, nearby_status(computer, *claimed))),
+            Step::Inspecting { computer, via } => body.child(
+                div()
+                    .debug_selector(|| "nearby-setup-status".into())
+                    .text_color(rgb(theme.muted))
+                    .child(fl!(
+                        "devices-nearby-inspecting",
+                        computer = computer.as_str(),
+                        via = via.as_str()
+                    )),
+            ),
+            Step::ConfirmHostKey(pending) => body.child(self.nearby_confirm_host_key(pending)),
             Step::Enrolling { computer, via } => body.child(
                 div()
                     .debug_selector(|| "nearby-setup-status".into())
@@ -72,7 +83,6 @@ impl SheprdWindow {
                         via = via.as_str()
                     )),
             ),
-            Step::ConfirmHostKey(pending) => body.child(self.nearby_confirm_host_key(pending)),
             Step::Saving(name) => body.child(
                 div()
                     .debug_selector(|| "nearby-setup-status".into())
@@ -274,15 +284,11 @@ impl SheprdWindow {
         list
     }
 
-    /// SSH host key fingerprints returned through a peer, shown for explicit
-    /// verification before `desktop-save` pins them locally.
-    fn nearby_confirm_host_key(&self, pending: &PendingEnrollment) -> Div {
+    /// SSH host key fingerprints returned by Phase 1 read-only inspection,
+    /// shown for explicit verification before enrolling or sharing relay tokens.
+    fn nearby_confirm_host_key(&self, pending: &PendingInspection) -> Div {
         let theme = &self.theme;
-        let computer = if pending.enrolled.computer.is_empty() {
-            pending.host.label.as_str()
-        } else {
-            pending.enrolled.computer.as_str()
-        };
+        let computer = pending.computer.as_str();
         let mut fingerprints = div()
             .debug_selector(|| "nearby-setup-host-key-fingerprints".into())
             .flex()
@@ -308,7 +314,7 @@ impl SheprdWindow {
             .map_or("/etc/ssh/ssh_host_ed25519_key.pub", |key| {
                 key.host_file.as_str()
             });
-        let login = format!("{}@{}", pending.enrolled.user, pending.relay_host);
+        let login = format!("{} ({})", pending.host.target, pending.user);
         div()
             .debug_selector(|| "nearby-setup-confirm-host-key".into())
             .flex_none()
