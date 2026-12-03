@@ -235,6 +235,12 @@ impl Peer {
             "../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"
         ))
         .unwrap();
+        // Discard any error an early failure of that nonexistent local socket
+        // already delivered before `detach` retired its inbox.
+        view.endpoints[0].live = crate::state::LiveState::default();
+        view.endpoints[0].live.dirty = false;
+        view.live = crate::state::LiveState::default();
+        view.live.dirty = false;
         view.live.snapshot = Some(Arc::new(snapshot.clone()));
         view.live.status = ConnectionStatus::Connected;
         view.live.surface = Some(Arc::new(PaneSurfaceFrame {
@@ -280,6 +286,7 @@ impl Peer {
         view.options = ConnectOptions::default();
         view.cell_width = 10.;
         view.bounds = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(480.)));
+        assert!(view.connection_message().is_none());
         assert!(view.accepts_remote_images());
     }
 
