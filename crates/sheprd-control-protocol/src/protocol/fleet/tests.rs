@@ -45,6 +45,7 @@ fn fleet_requests_have_a_stable_wire_form() {
                 host: "build-01".into(),
             },
         ),
+        (r#"{"op":"update"}"#, FleetOp::Update),
     ] {
         let request: Request = serde_json::from_str(&format!(
             r#"{{"method":"fleet","caller":{{}},"op":{text}}}"#
@@ -73,16 +74,35 @@ fn removals_wait_for_the_daemon_they_read_first() {
     };
     assert_eq!(remove.wait_seconds(), FleetOp::Status.wait_seconds());
     assert_eq!(remove_host.wait_seconds(), FleetOp::Status.wait_seconds());
+    assert_eq!(
+        FleetOp::Update.wait_seconds(),
+        FleetOp::Status.wait_seconds()
+    );
 }
 
 #[test]
 fn fleet_replies_read_back() {
-    let response = Response::Fleet {
-        reply: Reply::Status {
+    for reply in [
+        Reply::Status {
             view: None,
             error: Some("off".into()),
         },
-    };
-    let text = serde_json::to_string(&response).unwrap();
-    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), response);
+        Reply::Update {
+            targets: vec![crate::protocol::hosts::UpdateTarget {
+                host: "Studio".into(),
+                local: false,
+                current: Some("20261101.1".into()),
+                latest: Some("20261109.2".into()),
+                offered: true,
+            }],
+            skipped: vec![crate::protocol::hosts::UpdateSkipped {
+                host: "Laptop".into(),
+                reason: "offline".into(),
+            }],
+        },
+    ] {
+        let response = Response::Fleet { reply };
+        let text = serde_json::to_string(&response).unwrap();
+        assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), response);
+    }
 }

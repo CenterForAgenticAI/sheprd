@@ -104,6 +104,26 @@ struct Cache: Sendable {
         folder.appending(path: "github/pull-requests.json")
     }
 
+    /// The issue lists last read from GitHub, so the GitHub tab's Issues
+    /// segment shows them at once while it reads them again.
+    func issueLists() -> IssueLists? {
+        read(IssueLists.self, at: issueListsFile)
+    }
+
+    /// Keeps `lists`; `nil` forgets them, as signing out does.
+    func save(issueLists lists: IssueLists?) {
+        let file = issueListsFile
+        guard let lists else {
+            Self.writes.async { try? FileManager.default.removeItem(at: file) }
+            return
+        }
+        write(lists, to: file)
+    }
+
+    private var issueListsFile: URL {
+        folder.appending(path: "github/issues.json")
+    }
+
     /// When this phone saw the computer's chats answer.
     func answers(_ device: String) -> AnswerTimes {
         read(AnswerTimes.self, at: computerFolder(device).appending(path: "answers.json")) ?? AnswerTimes()

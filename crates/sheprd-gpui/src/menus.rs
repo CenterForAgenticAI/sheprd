@@ -8,7 +8,7 @@ pub(crate) mod in_window;
 use crate::i18n::fl;
 use crate::{
     CheckForUpdates, PlaySound, Quit, RunCommand, ShowHerdrNotDetected, ShowLogs,
-    ShowUpdatePreview,
+    ShowUpdatePreview, UpdateAllSheprd,
     actions::{
         Copy, Cut, Paste, RingBellPreview, SelectAll, SetChatLayout, SetLayout, SetTabLayout,
         ShowToastPreview, ShowUpdateDownloadPreview, ShowUpdateHomebrewPreview, TogglePseudoLocale,
@@ -137,6 +137,7 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                     },
                 ),
                 MenuItem::action(fl!("menus-check-for-updates"), CheckForUpdates),
+                MenuItem::action(fl!("menus-update-all-sheprd"), UpdateAllSheprd),
                 // macOS reserves Hide for every app; without these items
                 // Cmd-H has no key equivalent and does nothing.
                 #[cfg(target_os = "macos")]
