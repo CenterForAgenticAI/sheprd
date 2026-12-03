@@ -24,7 +24,9 @@ impl SheprdWindow {
         if live.status.is_connected() && endpoint.outage().is_none() {
             return true;
         }
-        let host = Host::of(&crate::browser::scope(endpoint));
+        let Some(host) = backend_host(endpoint) else {
+            return false;
+        };
         if self.core_terminals.answers(&host) {
             return true;
         }
@@ -68,6 +70,17 @@ impl SheprdWindow {
                 )
         })
     }
+}
+
+/// The `herdr-core` / `tmux` host unambiguously owned by `endpoint`.
+/// An explicit socket path may forward a daemon on another machine, so it must
+/// not borrow this computer's local core, tmux, or local chat state while its
+/// own daemon connection is down.
+fn backend_host(endpoint: &Endpoint) -> Option<Host> {
+    if matches!(endpoint.connection.target, ConnectTarget::Socket(_)) {
+        return None;
+    }
+    Some(Host::of(&crate::browser::scope(endpoint)))
 }
 
 fn chat_belongs_to(

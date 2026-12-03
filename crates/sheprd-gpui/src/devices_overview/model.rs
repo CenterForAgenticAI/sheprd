@@ -67,16 +67,19 @@ pub(crate) fn online_tally(
     live: &LiveState,
     sessions: &Sessions,
 ) -> Option<Tally> {
-    if !endpoint.enabled || !online(live, sessions) || sessions.is_empty() {
+    if !endpoint.enabled || !online(endpoint, live, sessions) || sessions.is_empty() {
         return None;
     }
     Some(Tally::of(sessions.agents().map(|agent| agent.status)))
 }
 
 /// Whether a host answers through any supported session backend: Herdr 1,
-/// herdr-core (Herdr 2), or tmux.
-fn online(live: &LiveState, sessions: &Sessions) -> bool {
-    live.status.is_connected() || sessions.core_answers
+/// herdr-core (Herdr 2), or tmux. An explicit socket may forward another
+/// machine's daemon and never borrows this computer's local core or tmux.
+fn online(endpoint: &Endpoint, live: &LiveState, sessions: &Sessions) -> bool {
+    live.status.is_connected()
+        || (!matches!(endpoint.connection.target, ConnectTarget::Socket(_))
+            && sessions.core_answers)
 }
 
 /// Whether a device can be reached.
@@ -137,7 +140,13 @@ impl Device {
         live: &LiveState,
         sessions: &Sessions,
     ) -> Self {
-        Self::with_online(index, endpoint, live, sessions, online(live, sessions))
+        Self::with_online(
+            index,
+            endpoint,
+            live,
+            sessions,
+            online(endpoint, live, sessions),
+        )
     }
 
     pub(crate) fn with_online(

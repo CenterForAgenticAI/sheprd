@@ -57,6 +57,16 @@ impl CoreTerminals {
             infos.set_tmux_available_for_test(available);
         }
     }
+
+    /// Drives one inventory poll cycle for tests.
+    pub(crate) fn poll_infos_for_test(
+        &mut self,
+        now: std::time::Instant,
+        dispatching: bool,
+        tmux_preferred: bool,
+    ) -> bool {
+        self.poll_infos(now, dispatching, tmux_preferred)
+    }
 }
 
 impl crate::SheprdWindow {
