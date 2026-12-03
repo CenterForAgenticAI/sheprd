@@ -23,6 +23,7 @@ use sheprd_session::{Keeper, Workspace};
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
+    path::Path,
 };
 
 /// One row's place: its device, the repository it folds when it heads a
@@ -285,6 +286,26 @@ impl SheprdWindow {
             });
         let closed = self.closed_project(&place.endpoint.id, &workspace.id, cx);
         let retained = closed.is_some();
+        // A session left alone for a week, with nothing running in it, recedes
+        // in the sidebar; the user still sees it is there.
+        let dormant = {
+            let busy = matches!(
+                place.status,
+                sheprd_client::protocol::AgentStatus::Working
+                    | sheprd_client::protocol::AgentStatus::Blocked,
+            );
+            let touched = (place.endpoint.id == crate::endpoint::LOCAL
+                && !place.endpoint.connection.target.is_remote()
+                && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index))
+                && !retained)
+                .then_some(&workspace.cwd)
+                .and_then(|folder| crate::project_activity::touched(Path::new(folder)));
+            crate::project_activity::is_dormant(
+                touched,
+                crate::project_activity::now(),
+                place.focused || busy,
+            )
+        };
         let saved_pr = closed.as_ref().and_then(|project| project.pr.as_ref());
         let note = workspace_note(
             workspace,
@@ -331,7 +352,7 @@ impl SheprdWindow {
         #[cfg(feature = "moonframe")]
         let (membership, session) = (
             group.and_then(|g| g.group_of(project_key?)),
-            group.and_then(|g| g.workspace_group(std::path::Path::new(&workspace.cwd))),
+            group.and_then(|g| g.workspace_group(Path::new(&workspace.cwd))),
         );
         #[cfg(not(feature = "moonframe"))]
         let (membership, session): (Option<uuid::Uuid>, Option<uuid::Uuid>) = (None, None);
@@ -350,6 +371,7 @@ impl SheprdWindow {
             "collapsed": collapsed,
             "fold_glyph": place.group.as_ref().map(|_| Fold::glyph(collapsed)),
             "dirty": badge.as_ref().is_some_and(|badge| badge.dirty),
+            "dormant": dormant,
             "endpoint": place.endpoint.id,
             "focused": place.focused,
             "group": place.group,
