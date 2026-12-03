@@ -58,6 +58,7 @@ pub(crate) struct Attempt(Arc<Mutex<Slot>>);
 struct Slot {
     cancelled: bool,
     child: Option<Child>,
+    shared: Option<sheprd_client::SharedForward>,
 }
 
 impl Attempt {
@@ -71,6 +72,16 @@ impl Attempt {
         let mut slot = self.slot();
         let cancelled = slot.cancelled;
         slot.child = Some(child);
+        if cancelled {
+            kill(&mut slot);
+        }
+    }
+
+    /// Takes a forward opened on the host's shared SSH master.
+    pub(super) fn adopt_shared(&self, shared: sheprd_client::SharedForward) {
+        let mut slot = self.slot();
+        let cancelled = slot.cancelled;
+        slot.shared = Some(shared);
         if cancelled {
             kill(&mut slot);
         }
@@ -98,10 +109,14 @@ fn kill(slot: &mut Slot) {
         // A child already reaped is not signalled again.
         let _ = child.kill();
     }
+    if let Some(shared) = slot.shared.take() {
+        shared.cancel();
+    }
 }
 
-/// A running `ssh -N -L` child and the local port it forwards. The child
-/// stays in its [`Attempt`], so cancelling that attempt still kills it.
+/// A running `ssh -N -L` child or shared-master forward and the local port it
+/// forwards. The handle stays in its [`Attempt`], so cancelling that attempt
+/// still closes it.
 pub(crate) struct Tunnel {
     attempt: Attempt,
     local: u16,
@@ -115,13 +130,16 @@ impl Tunnel {
         }
     }
 
-    /// Whether the child is still forwarding. Never blocks.
+    /// Whether the child or shared forward is still active. Never blocks.
     fn alive(&self) -> bool {
-        self.attempt
-            .slot()
-            .child
-            .as_mut()
-            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+        let mut slot = self.attempt.slot();
+        slot.shared
+            .as_ref()
+            .is_some_and(sheprd_client::SharedForward::alive)
+            || slot
+                .child
+                .as_mut()
+                .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
 }
 
@@ -129,7 +147,14 @@ impl Drop for Tunnel {
     /// Kills the child and reaps it on a thread of its own, so closing a
     /// tunnel never waits on the UI thread.
     fn drop(&mut self) {
-        let Some(mut child) = self.attempt.slot().child.take() else {
+        let (child, shared) = {
+            let mut slot = self.attempt.slot();
+            (slot.child.take(), slot.shared.take())
+        };
+        if let Some(shared) = shared {
+            shared.cancel();
+        }
+        let Some(mut child) = child else {
             return;
         };
         let _ = child.kill();
@@ -165,6 +190,30 @@ pub(crate) fn open(key: &Key, preferred: Option<u16>, attempt: &Attempt) -> Resu
 
 fn start(key: &Key, preferred: Option<u16>, attempt: &Attempt) -> Result<Tunnel> {
     let local = free_port(preferred).map_err(Error::Port)?;
+    match sheprd_client::SharedForward::open(
+        &key.target,
+        local,
+        key.address,
+        key.port,
+        Instant::now() + OPEN_TIMEOUT,
+        || attempt.slot().cancelled,
+    ) {
+        Ok(Some(shared)) => {
+            attempt.adopt_shared(shared);
+            return Ok(Tunnel::new(attempt, local));
+        }
+        Ok(None) => {}
+        Err(sheprd_client::Error::ForwardRefused(status)) => {
+            return Err(Error::Exited(status).into());
+        }
+        Err(sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Timeout)) => {
+            return Err(Error::Timeout.into());
+        }
+        Err(sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Cancelled)) => {
+            return Err(Error::Timeout.into());
+        }
+        Err(_) => {}
+    }
     let mut command = sheprd_client::forward_command(&key.target, local, key.address, key.port)?;
     // Only the readiness line is read; diagnostics may carry secrets.
     command

@@ -130,8 +130,12 @@ enum Command {
     /// Do what the user asked, on a thread of its own.
     Act(Action),
     /// An action finished: read the database again, and sync when it changed
-    /// a source.
-    Acted { resync: bool },
+    /// a source. `repaired` is a source it fixed, read again without waiting
+    /// out its last failure's backoff.
+    Acted {
+        resync: bool,
+        repaired: Option<SourceKey>,
+    },
     /// Look up a pull request's status, checks, and merge state by number.
     LoadPullRequest(u64),
     LoadAgents {
@@ -202,6 +206,9 @@ pub struct SourceStatus {
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub repo: Option<RepoInfo>,
+    /// Whether the host answered with `repo`, rather than `repo` being shown
+    /// from the cache while detection waits on it.
+    pub repo_reached: bool,
     pub access: Option<Access>,
     pub items: Arc<Vec<Item>>,
     pub runs: Arc<Vec<Run>>,
@@ -456,7 +463,10 @@ impl Worker {
                     }
                     self.publish();
                 }
-                Ok(Command::Acted { resync }) => {
+                Ok(Command::Acted { resync, repaired }) => {
+                    if let Some(key) = repaired {
+                        self.repaired(&key);
+                    }
                     if resync {
                         let token = self.request.token.clone();
                         self.sync(token.as_ref());
@@ -490,6 +500,13 @@ impl Worker {
         self.checks.clear();
     }
 
+    /// Forgets `key`'s failures, which an action just fixed, so the next
+    /// sync reads it rather than waiting out their backoff.
+    fn repaired(&mut self, key: &SourceKey) {
+        self.retry.retain(|(waiting, _)| waiting != key);
+        self.failures.remove(key);
+    }
+
     /// Reads pasted tokens from `stores`, forgetting those read from the old
     /// ones, and everything else [`Self::refreshed`] does.
     fn stores_changed(&mut self, stores: Stores) {
@@ -520,6 +537,7 @@ impl Worker {
             return;
         }
         let resync = action.changes_items();
+        let repaired = action.repairs().cloned();
         let (notices, commands, actions) = (
             self.notices.clone(),
             self.commands.clone(),
@@ -537,6 +555,7 @@ impl Worker {
                 }
                 action => (super::actions::perform(&site, action, cancelled), None),
             };
+            let repaired = repaired.filter(|_| outcome.is_ok());
             push(
                 &notices,
                 Notice {
@@ -544,7 +563,7 @@ impl Worker {
                 },
             );
             actions.fetch_sub(1, Ordering::SeqCst);
-            let _ = commands.try_send(Command::Acted { resync });
+            let _ = commands.try_send(Command::Acted { resync, repaired });
             if let (Some(run), Action::Dispatch(request)) = (started, &action)
                 && let Some(error) =
                     super::actions::first_answer::watch(&site, &run, &request.prompt, cancelled)
@@ -555,7 +574,10 @@ impl Worker {
                         outcome: Err(Arc::new(error)),
                     },
                 );
-                let _ = commands.try_send(Command::Acted { resync: false });
+                let _ = commands.try_send(Command::Acted {
+                    resync: false,
+                    repaired: None,
+                });
             }
         });
         if let Err(error) = spawned {
@@ -662,6 +684,7 @@ impl Worker {
             Ok(found) => found,
             Err(Error::Script { operation, source }) if source.host_unreached() => {
                 self.unreached = true;
+                self.snapshot.repo_reached = false;
                 self.snapshot.error = Some(Arc::new(Error::Script { operation, source }));
                 self.publish();
                 return Ok(());
@@ -692,6 +715,7 @@ impl Worker {
             }
         }
         self.settle_beads(&info)?;
+        self.snapshot.repo_reached = true;
         if let Some(branches) = extras.branches {
             self.snapshot.branches = Arc::new(branches);
             self.branches_fresh = true;

@@ -375,19 +375,14 @@ impl SheprdWindow {
         let groups: Vec<(usize, Vec<String>)> = (0..self.endpoints.len())
             .map(|index| {
                 let sessions = self.sidebar_sessions(index, cx);
-                let keys = sessions
-                    .each()
-                    .flat_map(|session| {
-                        super::super::visible_workspace_entries(
-                            &session.workspaces,
-                            &Default::default(),
-                            &self.config.sidebar_style.workspace_groups,
-                        )
-                        .into_iter()
-                        .filter_map(|(_, _, group)| group)
-                        .collect::<Vec<_>>()
-                    })
-                    .collect();
+                let keys = super::super::visible_workspace_entries(
+                    &sessions.merged().workspaces,
+                    &Default::default(),
+                    &self.config.sidebar_style.workspace_groups,
+                )
+                .into_iter()
+                .filter_map(|(_, _, group)| group)
+                .collect();
                 (index, keys)
             })
             .collect();

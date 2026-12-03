@@ -373,7 +373,7 @@ impl Bridge {
                 (Some(error), Some(id)) => {
                     self.calls.clear();
                     self.tool_output.clear();
-                    vec![out::reply(id, Err(out::failure(error)))]
+                    vec![out::reply(id, Err(prompt_refused(&error)))]
                 }
                 (None, prompt) => {
                     // Accepted: the turn ends with `agent_end`.
@@ -785,6 +785,20 @@ fn capitalized(text: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().chain(chars).collect()
     })
+}
+
+/// What pi says, before its advice, when the model has no key or login.
+const NO_KEY: &str = "No API key found";
+
+/// Why pi refused a prompt: signed out of the model's provider, or else
+/// whatever it said. Its advice to use `/login` is left out, as a chat
+/// cannot run it.
+fn prompt_refused(error: &str) -> wire::Error {
+    if error.starts_with(NO_KEY) {
+        out::sign_in(error.lines().next().unwrap_or(NO_KEY).trim())
+    } else {
+        out::failure(error)
+    }
 }
 
 #[cfg(test)]

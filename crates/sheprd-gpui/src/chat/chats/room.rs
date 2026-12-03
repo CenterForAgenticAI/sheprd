@@ -144,9 +144,10 @@ impl super::Chats {
 }
 
 impl ChatPane {
-    /// Lets the connection go and keeps the rest. The next connection asks
-    /// for a whole snapshot, as one that fell behind does, rather than a
-    /// replay of everything missed meanwhile; what it had stays on screen.
+    /// Lets the connection go and keeps the rest, including the cursor so the
+    /// next connection replays only missed changes (or receives a fresh
+    /// snapshot if the gap exceeded the program's replay window) instead of
+    /// re-downloading the entire transcript on every tab or host switch.
     fn rest(&mut self) {
         self.link = None;
         self.retry_at = None;
@@ -154,7 +155,7 @@ impl ChatPane {
         self.dialed = None;
         self.menu = None;
         self.menu_search = None;
-        self.session.lost(&Error::Overflow);
+        self.session.lost(&Error::Closed);
         // Workers still running for it finish into a pane no longer
         // attached, so their tickets would never come back and would hold
         // its worker slots. A new generation drops their results instead;

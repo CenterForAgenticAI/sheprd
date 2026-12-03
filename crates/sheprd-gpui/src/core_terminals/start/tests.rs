@@ -19,7 +19,7 @@ fn cancelling_a_start_ends_only_the_terminal_returned_by_its_original_core() {
     let (send, receive) = mpsc::sync_channel(1);
     drop(receive);
     let mut ended = None;
-    deliver(Ok(started()), send, |terminal| {
+    deliver(Ok(started()), None, send, |terminal| {
         ended = Some(terminal.clone())
     });
     assert_eq!(ended, Some(started().id));
@@ -29,7 +29,11 @@ fn cancelling_a_start_ends_only_the_terminal_returned_by_its_original_core() {
 fn an_accepted_start_stays_running_and_a_failed_start_never_kills_anything() {
     let (send, receive) = mpsc::sync_channel(1);
     std::thread::scope(|scope| {
-        scope.spawn(|| deliver(Ok(started()), send, |_| panic!("accepted terminal killed")));
+        scope.spawn(|| {
+            deliver(Ok(started()), None, send, |_| {
+                panic!("accepted terminal killed")
+            })
+        });
         assert_eq!(
             receive
                 .recv_timeout(std::time::Duration::from_secs(2))
@@ -41,9 +45,12 @@ fn an_accepted_start_stays_running_and_a_failed_start_never_kills_anything() {
     });
     let (send, receive) = mpsc::sync_channel(1);
     drop(receive);
-    deliver(Err(sheprd_core_client::Error::Busy.into()), send, |_| {
-        panic!("failure killed a terminal")
-    });
+    deliver(
+        Err(sheprd_core_client::Error::Busy.into()),
+        None,
+        send,
+        |_| panic!("failure killed a terminal"),
+    );
 }
 
 #[test]
@@ -52,7 +59,7 @@ fn dropping_a_buffered_unclaimed_result_also_ends_the_created_terminal() {
     let mut ended = None;
     std::thread::scope(|scope| {
         scope.spawn(|| {
-            deliver(Ok(started()), send, |terminal| {
+            deliver(Ok(started()), None, send, |terminal| {
                 ended = Some(terminal.clone())
             })
         });
@@ -62,4 +69,25 @@ fn dropping_a_buffered_unclaimed_result_also_ends_the_created_terminal() {
         drop(buffered);
     });
     assert_eq!(ended, Some(started().id));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_window_gets_the_link_to_a_core_the_start_restarted() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = crate::core_terminals::testing::idle_core(dir.path());
+    let (send, receive) = mpsc::sync_channel(1);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            deliver(Ok(started()), Some(core), send, |_| {
+                panic!("accepted terminal killed")
+            })
+        });
+        let mut outcome = receive
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .unwrap();
+        assert!(outcome.replaced().is_some());
+        assert!(outcome.replaced().is_none(), "taken once");
+        assert_eq!(outcome.take().unwrap(), started());
+    });
 }

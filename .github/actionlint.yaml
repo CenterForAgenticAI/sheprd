@@ -1,0 +1,5 @@
+# Labels of our self-hosted runners that actionlint cannot know.
+self-hosted-runner:
+  labels:
+    # The macOS 27 runners the iOS checks run on.
+    - xcode-27

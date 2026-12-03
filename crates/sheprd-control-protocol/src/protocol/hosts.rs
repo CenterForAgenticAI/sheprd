@@ -52,6 +52,10 @@ pub enum HostOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<String>,
     },
+    /// Open the confirmation that updates Sheprd on every connected machine
+    /// running Sheprd and this computer. Only the dialog opens: the user
+    /// confirms there.
+    UpdateAll,
     /// The pull request of the caller's workspace's branch.
     Pr,
     /// Its review comments, loaded on request.
@@ -472,6 +476,37 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// `host update --all`: the machines the open confirmation will update,
+    /// and any skipped with why. When `targets` is empty, no dialog opened.
+    UpdateAll {
+        targets: Vec<UpdateTarget>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skipped: Vec<UpdateSkipped>,
+    },
+}
+
+/// One machine a batch Sheprd update (`host update --all` or `fleet update`)
+/// will ask to update once the user confirms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateTarget {
+    pub host: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    /// True when the machine already knows a newer release waits; false when
+    /// it will check and update if a newer release is available.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offered: bool,
+}
+
+/// One machine left out of a batch Sheprd update, with why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSkipped {
+    pub host: String,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

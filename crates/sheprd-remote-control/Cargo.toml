@@ -13,7 +13,7 @@ workspace = true
 [features]
 # The daemon itself. Sheprd depends on this crate without it, for the
 # control protocol and `app` alone, so Tokio never reaches the GUI.
-default = ["server"]
+default = ["server", "tmux"]
 tmux = ["dep:sheprd-tmux"]
 server = [
     "dep:aes-gcm",

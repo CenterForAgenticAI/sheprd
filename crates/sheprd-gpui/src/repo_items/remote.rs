@@ -43,7 +43,25 @@ pub(super) fn run(
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
 ) -> crate::Result<()> {
-    let mut command = sheprd_client::ssh::script_command(host, script)?;
+    if cancelled() {
+        return Err(sheprd_github::Error::from(crate::pull_request::Error::Cancelled).into());
+    }
+    if Instant::now() >= deadline {
+        return Err(sheprd_github::Error::from(crate::pull_request::Error::Timeout).into());
+    }
+    let (mut command, _channel) = sheprd_client::shared_script_command_until(
+        host,
+        script,
+        sheprd_client::SshLane::Quick,
+        deadline,
+        cancelled,
+    )?;
+    if cancelled() {
+        return Err(sheprd_github::Error::from(crate::pull_request::Error::Cancelled).into());
+    }
+    if Instant::now() >= deadline {
+        return Err(sheprd_github::Error::from(crate::pull_request::Error::Timeout).into());
+    }
     let (ok, _) = crate::pull_request::run(&mut command, deadline, cancelled)?;
     if !ok {
         return Err(sheprd_vcs::Error::from(crate::git::Error::Failed {
@@ -54,4 +72,39 @@ pub(super) fn run(
         .into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn run_respects_cancellation_and_deadline_before_waiting_for_shared_ssh() {
+        let cancelled = run(
+            "penso@r-0123456789abcdef.sheprd.invalid",
+            "true",
+            Instant::now() + Duration::from_secs(15),
+            &|| true,
+        );
+        assert!(matches!(
+            cancelled,
+            Err(crate::Error::GitHub(sheprd_github::Error::PullRequest(
+                crate::pull_request::Error::Cancelled
+            )))
+        ));
+
+        let expired = run(
+            "penso@r-0123456789abcdef.sheprd.invalid",
+            "true",
+            Instant::now() - Duration::from_secs(1),
+            &|| false,
+        );
+        assert!(matches!(
+            expired,
+            Err(crate::Error::GitHub(sheprd_github::Error::PullRequest(
+                crate::pull_request::Error::Timeout
+            )))
+        ));
+    }
 }
