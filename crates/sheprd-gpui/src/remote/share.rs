@@ -32,7 +32,7 @@ use sheprd_remote_control::control::{
     },
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -363,8 +363,8 @@ impl SheprdWindow {
                             dialog.active.push(share);
                         }
                         for share in local_shares {
-                            if !dialog.active_owners.contains_key(&share.share) {
-                                dialog.active_owners.insert(share.share, ShareOwner::Local);
+                            if let Entry::Vacant(slot) = dialog.active_owners.entry(share.share) {
+                                slot.insert(ShareOwner::Local);
                                 dialog.active.push(share);
                             }
                         }
@@ -494,8 +494,8 @@ impl SheprdWindow {
                         .active_owners
                         .retain(|_, owner| *owner == ShareOwner::Delegated);
                     for share in shares.into_iter().filter(|share| share.pane == share_key) {
-                        if !dialog.active_owners.contains_key(&share.share) {
-                            dialog.active_owners.insert(share.share, ShareOwner::Local);
+                        if let Entry::Vacant(slot) = dialog.active_owners.entry(share.share) {
+                            slot.insert(ShareOwner::Local);
                             dialog.active.push(share);
                         }
                     }
