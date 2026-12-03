@@ -35,9 +35,10 @@ impl Native for Details {
             self.repository.clear();
             self.directory.clear();
         }
-        let value = scope.as_deref().map_or(Value::Null, |root| {
+        let mut value = scope.as_deref().map_or(Value::Null, |root| {
             snapshot(root, &self.repository, &self.directory)
         });
+        super::budget::fit(&mut value);
         if self.last.as_ref() != Some(&value) {
             host.publish_json(&value);
             self.last = Some(value);
