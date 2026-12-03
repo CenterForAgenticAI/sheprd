@@ -769,8 +769,10 @@ impl SheprdWindow {
                         .when(shift != px(0.), |row| row.top(shift))
                         .into_any_element()
                 } else {
-                    let painted_workspaces = self.sidebar_nested_tab_reorder.workspaces.clone();
-                    let workspace_key = workspace.id.clone();
+                    let workspace_bounds = (nested_agents && selected).then(|| {
+                        self.sidebar_nested_tab_reorder
+                            .workspace_bounds(workspace.id.clone(), endpoint_index)
+                    });
                     div()
                         .flex()
                         .flex_col()
@@ -794,25 +796,7 @@ impl SheprdWindow {
                                 .children(trunk)
                                 .children(pass_below),
                         )
-                        .when(nested_agents && selected, |unit| {
-                            unit.child(
-                                canvas(
-                                    |_, _, _| (),
-                                    move |bounds, _, _, _| {
-                                        painted_workspaces.borrow_mut().push(
-                                            super::tab_reorder::WorkspacePaint {
-                                                workspace: workspace_key.clone(),
-                                                endpoint: endpoint_index,
-                                                bounds,
-                                            },
-                                        );
-                                    },
-                                )
-                                .absolute()
-                                .inset_0()
-                                .size_full(),
-                            )
-                        })
+                        .children(workspace_bounds)
                         .into_any_element()
                 };
                 spaces = if carried {

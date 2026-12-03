@@ -10,7 +10,7 @@ use crate::{
     reorder::{Beside, LIFT_DELAY, LIFT_DISTANCE, SLIDE, Slide, preview, slot_for},
     sidebar::Listed,
 };
-use gpui::{Bounds, Context, Pixels, Point, Task, px};
+use gpui::{Bounds, Context, IntoElement, Pixels, Point, Task, canvas, prelude::*, px};
 use sheprd_client::Method;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
@@ -91,6 +91,28 @@ pub(crate) struct NestedTabReorder {
 }
 
 impl NestedTabReorder {
+    /// Record the resting workspace bounds used to reject drops outside it.
+    pub(in crate::sidebar) fn workspace_bounds(
+        &self,
+        workspace: String,
+        endpoint: usize,
+    ) -> impl IntoElement {
+        let painted = self.workspaces.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, _, _| {
+                painted.borrow_mut().push(WorkspacePaint {
+                    workspace: workspace.clone(),
+                    endpoint,
+                    bounds,
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    }
+
     pub(in crate::sidebar) fn clear_painted(&self) {
         self.painted.borrow_mut().clear();
         *self.previous_cards.borrow_mut() = std::mem::take(&mut *self.cards.borrow_mut());
