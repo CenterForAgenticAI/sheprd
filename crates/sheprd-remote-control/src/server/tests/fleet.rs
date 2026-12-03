@@ -16,7 +16,18 @@ fn fleet_apply_and_bundle_parse() {
         Invocation::Fleet {
             state_dir: None,
             action: FleetAction::Bundle {
-                fleet: FLEET.to_owned()
+                fleet: FLEET.to_owned(),
+                auto: false,
+            },
+        }
+    );
+    assert_eq!(
+        parse(args(&["fleet", "bundle", "--fleet", FLEET, "--auto"])).unwrap(),
+        Invocation::Fleet {
+            state_dir: None,
+            action: FleetAction::Bundle {
+                fleet: FLEET.to_owned(),
+                auto: true,
             },
         }
     );
@@ -74,6 +85,10 @@ fn fleet_refuses_what_it_does_not_take() {
     );
     assert!(matches!(
         parse(args(&["fleet", "apply", "--fleet", FLEET])),
+        Err(ParseError::Unknown(_))
+    ));
+    assert!(matches!(
+        parse(args(&["fleet", "apply", "--auto"])),
         Err(ParseError::Unknown(_))
     ));
     assert!(matches!(

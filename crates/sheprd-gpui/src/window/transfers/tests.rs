@@ -2,7 +2,10 @@
 
 use super::{FileTransfer, SheprdWindow, transfer_progress};
 use crate::{connection::ConnectionBridge, terminal::InputTarget};
-use crate::{sidebar::layout_tests::fixture_window, state::ConnectionStatus};
+use crate::{
+    sidebar::layout_tests::fixture_window,
+    state::{ConnectionStatus, LiveState},
+};
 use gpui::{
     AppContext, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton, Render,
     TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
@@ -235,6 +238,11 @@ impl Peer {
             "../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"
         ))
         .unwrap();
+        // `view.reconnect` above targets `/unused-layout-test.sock`, whose
+        // background connector can fail before `Endpoint::connect` takes its
+        // initial inbox snapshot and leave `error` / `missing_installation`
+        // set on `view.live`, hiding status-bar items like pending tab ops.
+        view.live = LiveState::default();
         view.live.snapshot = Some(Arc::new(snapshot.clone()));
         view.live.status = ConnectionStatus::Connected;
         // Clear any disconnect error the brief `view.reconnect(cx)` above may
