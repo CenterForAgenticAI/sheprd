@@ -93,6 +93,36 @@ struct ContributedRepositoriesTests {
         #expect(try variables(transport.requests[2])["recent"]?.contains("repo:cometbft/cometbft") == true)
     }
 
+    @Test func noContributedRepositorySkipsTheRecentSearch() async throws {
+        let r = reader()
+        lenders.answer("mac", GitHubFixtures.answer("tok-1"))
+        let access = #"""
+        {"data":{"viewer":{"repositoriesContributedTo":{"nodes":[]}},
+          "r0":{"nameWithOwner":"cometbft/cometbft","viewerPermission":"READ"}}}
+        """#
+        let answer = #"""
+        {"data":{"viewer":{"login":"ana"},"assigned":{"issueCount":0,"nodes":[]},"created":{"issueCount":1,"nodes":[
+          {"number":7,"title":"Mine","state":"OPEN","updatedAt":"2026-11-01T00:00:00Z",
+           "author":{"login":"ana"},"repository":{"name":"moltis","owner":{"login":"moltis-org"}}}]}}}
+        """#
+        transport.enqueue(GitHubResponse(status: 200, body: Data(access.utf8)))
+        transport.enqueue(GitHubResponse(status: 200, body: Data(answer.utf8)))
+        let found = await r.issueLists(source: source(), repositories: ["cometbft/cometbft"], contributedOnly: true)
+        guard case let .found(lists) = found else {
+            Issue.record("Expected .found, got \(found)")
+            return
+        }
+        #expect(lists.items.map(\.number) == [7])
+        #expect(lists.items.first?.isCreatedByMe == true)
+        let searched = try variables(transport.requests[1])
+        // Not `involves:@me`, which would list repositories outside those cloned.
+        #expect(searched["recent"] == nil)
+        #expect(searched.keys.sorted() == ["assigned", "created"])
+        let body = try #require(transport.requests[1].httpBody)
+        let text = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])["query"] as? String
+        #expect(text?.contains("recent") == false)
+    }
+
     @Test func filterDefaultsToContributedAndKeepsTheChoice() throws {
         #expect(IssueFilter().contributedOnly)
         #expect(IssueFilter().isStandard)

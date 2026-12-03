@@ -29,7 +29,12 @@ extension PullRequestReader {
             let searched = contributedOnly
                 ? try await api.contributedRepositories(host: host, token: token, among: repositories)
                 : repositories
-            return try await api.searchIssues(host: host, token: token, states: states, repositories: searched)
+            // None contributed to among those known: no recent search, as
+            // its `involves:@me` fallback would list other repositories.
+            return try await api.searchIssues(
+                host: host, token: token, states: states, repositories: searched,
+                searchesRecent: !searched.isEmpty || IssueSearchQuery.sanitizedRepositories(repositories).isEmpty
+            )
         }
         return found.map(IssueListRead.found) ?? .failed
     }
