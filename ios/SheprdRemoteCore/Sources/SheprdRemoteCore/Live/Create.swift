@@ -4,6 +4,9 @@ import Foundation
 /// agents Sheprd can run, and the only folders a workspace may open in.
 public struct NewOptions: Codable, Hashable, Sendable {
     public var agents: [AgentChoice]
+    /// The home folder, where a workspace in no project starts; nil from
+    /// a computer too old to offer one.
+    public var home: String?
     /// Folders workspaces already use, most useful first.
     public var recent: [String]
     /// Project roots, each with the folders in it.
@@ -158,6 +161,22 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         self.source = source
         self.opens = opens
     }
+
+    /// The name of a workspace in no project: the title typed, or else the
+    /// first prompt's first line, shortened, as its home folder's name
+    /// would say nothing of it; nil when both are blank.
+    public static func looseTitle(_ title: String, prompt: String) -> String? {
+        let typed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !typed.isEmpty { return typed }
+        let line = prompt.split(whereSeparator: \.isNewline).lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        guard let line else { return nil }
+        guard line.count > looseTitleLength else { return line }
+        return line.prefix(looseTitleLength - 1).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    static let looseTitleLength = 40
 
     /// The branch proposed for `seed`, the same one the desktop's new
     /// worktree dialog proposes (`generated_branch_slug` in

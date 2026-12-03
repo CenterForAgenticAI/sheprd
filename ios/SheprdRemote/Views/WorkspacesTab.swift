@@ -523,6 +523,9 @@ private struct MachineActions: View {
     var body: some View {
         let computer = machine.computer
         if case .online = machine.status {
+            Button("New Chat…", systemImage: "bubble.left.and.text.bubble.right") {
+                model.creating = .loose(device: machine.id)
+            }
             Button("New Project…", systemImage: "folder.badge.plus") {
                 model.creating = .project(device: machine.id)
             }

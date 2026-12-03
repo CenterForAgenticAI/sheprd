@@ -9,6 +9,7 @@ import Testing
         #expect(options.agents.first == AgentChoice(id: "antigravity", name: "Antigravity"))
         #expect(options.agents.contains(AgentChoice(id: "muse", name: "Muse Code")))
         #expect(options.roots.first?.path == "/Users/me/code")
+        #expect(options.home == "/Users/me")
         // Recent first, and a folder both lists hold appears once.
         #expect(options.folders == ["/Users/me/code/herdr-gpui", "/Users/me/code/moltis"])
     }
@@ -24,6 +25,15 @@ import Testing
         #expect(chat.pane == nil && chat.workspace == nil && !chat.prompted)
         // A daemon too old for `start` says nothing, which is not a refusal.
         #expect(chat.started == nil)
+    }
+
+    @Test func aChatInNoProjectIsNamedForItsTitleOrPrompt() {
+        #expect(NewWorkspaceRequest.looseTitle("  Taxes ", prompt: "ignored") == "Taxes")
+        #expect(NewWorkspaceRequest.looseTitle("", prompt: "\n  Plan the trip  \nmore") == "Plan the trip")
+        #expect(NewWorkspaceRequest.looseTitle(" ", prompt: " \n ") == nil)
+        let long = NewWorkspaceRequest.looseTitle("", prompt: String(repeating: "word ", count: 20))
+        #expect(long?.count == NewWorkspaceRequest.looseTitleLength)
+        #expect(long?.hasSuffix("…") == true)
     }
 
     @Test func requestsEncodeTheFieldsTheDaemonReads() throws {
