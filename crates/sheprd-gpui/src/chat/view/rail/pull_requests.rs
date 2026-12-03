@@ -1,7 +1,7 @@
 //! The rail's Pull requests section: each pull request the agent worked on
 //! in this chat, newest first, colored as its badge is when a lookup of the
-//! app's knows it. A click opens it in the Pull requests section when that
-//! lists it, else its page on GitHub.
+//! app's knows it. A click opens its page in the default browser, even when
+//! the Pull requests section lists it.
 
 use super::{Heading, LINE, ROWS, chat_section_rows};
 use crate::{
@@ -14,7 +14,6 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 use sheprd_chat_protocol::PullRequest;
-use sheprd_control_protocol::ActivityPanel;
 
 /// What a row shows of a pull request beyond its number.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -53,19 +52,6 @@ impl SheprdWindow {
                 tone: state_tone(&item.state),
             })
             .unwrap_or_default()
-    }
-
-    /// Opens the pull request at `url` in the Pull requests section when it
-    /// lists it, else its page.
-    fn open_chat_pull_request(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if self.activity_panel_listed(ActivityPanel::PullRequests)
-            && let Some(view) = self.section_view()
-            && view.update(cx, |view, cx| view.open_pull_request_at(url, cx))
-        {
-            self.show_activity_panel(ActivityPanel::PullRequests, window, cx);
-            return;
-        }
-        cx.open_url(url);
     }
 
     pub(super) fn render_chat_rail_pull_requests(
@@ -125,10 +111,10 @@ impl SheprdWindow {
                             .child(safe_text(&label, 200)),
                     )
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    .on_click(move |_: &ClickEvent, _, cx| {
                         cx.stop_propagation();
-                        this.open_chat_pull_request(&url, window, cx);
-                    }))
+                        cx.open_url(&url);
+                    })
             });
         let body = div()
             .debug_selector(|| "chat-pull-requests".into())
