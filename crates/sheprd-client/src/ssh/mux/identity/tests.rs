@@ -482,3 +482,119 @@ fn parse_debug_line_extracts_read_files_and_unmatched_include_dirs() {
     assert!(watched.contains(&PathBuf::from("/Users/alice/.ssh/empty.d")));
     assert!(watched.contains(&PathBuf::from("/etc/ssh/ssh_config.d")));
 }
+
+#[test]
+fn ssh_g_does_not_hang_when_helper_keeps_stderr_or_stdout_open() {
+    let dir = std::env::temp_dir().join(format!("herdr-id-pipe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Case 1: background helper inherits stderr (not stdout) and outlives ssh.
+    let err_pid_file = dir.join("err.pid");
+    let err_runs = dir.join("err.log");
+    let err_ssh = dir.join("ssh-hold-stderr");
+    crate::test_executable::write(
+        &err_ssh,
+        format!(
+            "#!/bin/sh\n\
+             echo run >> '{}'\n\
+             sleep 10 >/dev/null &\n\
+             echo $! >> '{}'\n\
+             printf 'user alice\\nhostname box.example\\nport 22\\n'\n",
+            err_runs.display(),
+            err_pid_file.display()
+        ),
+        0o700,
+    )
+    .unwrap();
+
+    let cache = Cache::default();
+    let started = Instant::now();
+    let first = cache.get_or_resolve(
+        err_ssh.as_os_str(),
+        "box",
+        HostKeys::Verify,
+        Instant::now() + WAIT,
+        || false,
+    );
+    assert!(
+        matches!(first, ResolveOutcome::Key(Key::Resolved(_))),
+        "expected resolved identity even when helper holds stderr, got {first:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "stderr held open by a helper must not hang ssh -v -G"
+    );
+    // Because stderr never reached EOF, the incomplete watch list must not be cached.
+    let second = cache.get_or_resolve(
+        err_ssh.as_os_str(),
+        "box",
+        HostKeys::Verify,
+        Instant::now() + WAIT,
+        || false,
+    );
+    assert_eq!(first, second);
+    assert_eq!(
+        std::fs::read_to_string(&err_runs).unwrap().lines().count(),
+        2,
+        "incomplete stderr watch list must stay uncached"
+    );
+
+    // Case 2: background helper inherits stdout and outlives ssh; tight deadline
+    // and cancellation still bound the lookup without hanging.
+    let out_pid_file = dir.join("out.pid");
+    let out_ssh = dir.join("ssh-hold-stdout");
+    crate::test_executable::write(
+        &out_ssh,
+        format!(
+            "#!/bin/sh\n\
+             sleep 10 &\n\
+             echo $! >> '{}'\n\
+             exit 0\n",
+            out_pid_file.display()
+        ),
+        0o700,
+    )
+    .unwrap();
+
+    let started = Instant::now();
+    let timed_out = cache.get_or_resolve(
+        out_ssh.as_os_str(),
+        "box-out",
+        HostKeys::Verify,
+        Instant::now() + Duration::from_millis(80),
+        || false,
+    );
+    assert_eq!(timed_out, ResolveOutcome::Timeout);
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    let cancel = AtomicBool::new(false);
+    let started = Instant::now();
+    let cancelled = std::thread::scope(|scope| {
+        let cancel_ref = &cancel;
+        scope.spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            cancel_ref.store(true, Ordering::Release);
+        });
+        cache.get_or_resolve(
+            out_ssh.as_os_str(),
+            "box-out-cancel",
+            HostKeys::Verify,
+            Instant::now() + WAIT,
+            || cancel.load(Ordering::Acquire),
+        )
+    });
+    assert_eq!(cancelled, ResolveOutcome::Cancelled);
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    for pid_file in [&err_pid_file, &out_pid_file] {
+        if let Ok(contents) = std::fs::read_to_string(pid_file) {
+            for line in contents.lines() {
+                let _ = std::process::Command::new("kill")
+                    .args(["-9", line.trim()])
+                    .status();
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

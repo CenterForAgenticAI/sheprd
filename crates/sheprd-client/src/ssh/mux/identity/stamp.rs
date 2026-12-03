@@ -22,6 +22,13 @@ const MAX_WATCHED_PATHS: usize = 256;
 /// Maximum bytes buffered for one `ssh -v -G` stderr line before discarding
 /// the remainder of that line.
 const MAX_STDERR_LINE: usize = 16 * 1024;
+/// How long to wait for `stderr` EOF after `ssh -v -G` has exited and closed
+/// `stdout`. If a `Match exec` background helper keeps `stderr` open past this
+/// grace period, return the resolved output uncached instead of blocking.
+const STDERR_POST_EXIT_GRACE: Duration = Duration::from_millis(50);
+/// Poll interval for checking cancellation while waiting on `ssh -v -G` or its
+/// pipe readers.
+const WAIT_POLL: Duration = Duration::from_millis(25);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct PathStamp {
@@ -171,9 +178,43 @@ pub(super) enum RunOutcome {
     Failed,
 }
 
+#[derive(Default)]
+struct ReaderState {
+    stdout: Option<std::io::Result<Vec<u8>>>,
+    stderr: Option<WatchedPaths>,
+}
+
+struct ReaderDropGuard<'a> {
+    shared: &'a (Mutex<ReaderState>, Condvar),
+    is_stdout: bool,
+    completed: bool,
+}
+
+impl Drop for ReaderDropGuard<'_> {
+    fn drop(&mut self) {
+        if !self.completed {
+            let (lock, cvar) = self.shared;
+            let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.is_stdout {
+                state.stdout.get_or_insert_with(|| {
+                    Err(std::io::Error::other("ssh -G stdout reader stopped"))
+                });
+            } else {
+                state.stderr.get_or_insert_with(|| WatchedPaths {
+                    overflow: true,
+                    ..WatchedPaths::default()
+                });
+            }
+            cvar.notify_all();
+        }
+    }
+}
+
 /// Run `ssh -v -G` bounded by `timeout` and `cancelled`, returning stdout and
 /// the config paths parsed from OpenSSH's `-v` debug lines. Stderr text is
-/// scanned line-by-line and never logged or retained.
+/// scanned line-by-line and never logged or retained. Both pipe readers are
+/// waited on with the caller's deadline and cancellation so a background helper
+/// spawned by `Match exec` holding a pipe open can never hang a lookup.
 pub(super) fn run_ssh_g(
     command: &mut Command,
     timeout: Duration,
@@ -192,32 +233,50 @@ pub(super) fn run_ssh_g(
         return RunOutcome::Failed;
     };
 
-    let done = Arc::new((Mutex::new(false), Condvar::new()));
-    let reader_done = Arc::clone(&done);
-    let stdout_reader = match std::thread::Builder::new()
+    let shared = Arc::new((Mutex::new(ReaderState::default()), Condvar::new()));
+    let stdout_shared = Arc::clone(&shared);
+    if std::thread::Builder::new()
         .name("herdr-ssh-g-out".into())
         .spawn(move || {
+            let mut guard = ReaderDropGuard {
+                shared: &stdout_shared,
+                is_stdout: true,
+                completed: false,
+            };
             let mut output = Vec::new();
             let result = stdout
                 .take(PROBE_OUTPUT_LIMIT + 1)
                 .read_to_end(&mut output)
                 .map(|_| output);
-            let (lock, cvar) = &*reader_done;
-            *lock.lock().unwrap_or_else(PoisonError::into_inner) = true;
+            let (lock, cvar) = &*stdout_shared;
+            lock.lock().unwrap_or_else(PoisonError::into_inner).stdout = Some(result);
+            guard.completed = true;
             cvar.notify_all();
-            result
-        }) {
-        Ok(handle) => handle,
-        Err(_) => return RunOutcome::Failed,
-    };
-
-    let stderr_reader = match std::thread::Builder::new()
-        .name("herdr-ssh-g-err".into())
-        .spawn(move || collect_watched_paths(stderr))
+        })
+        .is_err()
     {
-        Ok(handle) => handle,
-        Err(_) => return RunOutcome::Failed,
-    };
+        return RunOutcome::Failed;
+    }
+
+    let stderr_shared = Arc::clone(&shared);
+    if std::thread::Builder::new()
+        .name("herdr-ssh-g-err".into())
+        .spawn(move || {
+            let mut guard = ReaderDropGuard {
+                shared: &stderr_shared,
+                is_stdout: false,
+                completed: false,
+            };
+            let watched = collect_watched_paths(stderr);
+            let (lock, cvar) = &*stderr_shared;
+            lock.lock().unwrap_or_else(PoisonError::into_inner).stderr = Some(watched);
+            guard.completed = true;
+            cvar.notify_all();
+        })
+        .is_err()
+    {
+        return RunOutcome::Failed;
+    }
 
     let deadline = Instant::now() + timeout;
     let mut stdout_done = false;
@@ -236,29 +295,62 @@ pub(super) fn run_ssh_g(
         if stdout_done {
             std::thread::sleep(left.min(Duration::from_millis(2)));
         } else {
-            let (lock, cvar) = &*done;
-            let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            if *guard {
+            let (lock, cvar) = &*shared;
+            let state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            if state.stdout.is_some() {
                 stdout_done = true;
             } else {
-                let (guard, _) = cvar
-                    .wait_timeout(guard, left.min(Duration::from_millis(25)))
+                let (state, _) = cvar
+                    .wait_timeout(state, left.min(WAIT_POLL))
                     .unwrap_or_else(|error| error.into_inner());
-                stdout_done = *guard;
+                stdout_done = state.stdout.is_some();
             }
         }
     };
 
-    let Ok(Ok(stdout)) = stdout_reader.join() else {
+    // Wait for `stdout` within the caller's deadline/cancellation (a grandchild
+    // started by `Match exec` may still hold stdout open after `ssh` exits).
+    let (lock, cvar) = &*shared;
+    let mut state = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    while state.stdout.is_none() {
+        if cancelled() {
+            return RunOutcome::Cancelled;
+        }
+        let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+            return RunOutcome::Timeout;
+        };
+        let (next, _) = cvar
+            .wait_timeout(state, left.min(WAIT_POLL))
+            .unwrap_or_else(|error| error.into_inner());
+        state = next;
+    }
+    let Some(Ok(stdout)) = state.stdout.take() else {
         return RunOutcome::Failed;
     };
-    let watched = stderr_reader.join().unwrap_or_else(|_| WatchedPaths {
-        overflow: true,
-        ..WatchedPaths::default()
-    });
     if stdout.len() as u64 > PROBE_OUTPUT_LIMIT {
         return RunOutcome::Failed;
     }
+
+    // Wait briefly for `stderr` EOF (also bounded by caller deadline and
+    // cancellation). If a background helper still holds stderr open, mark the
+    // watch list overflowed so the lookup succeeds without caching stale data.
+    let stderr_deadline = deadline.min(Instant::now() + STDERR_POST_EXIT_GRACE);
+    while state.stderr.is_none() {
+        if cancelled() {
+            return RunOutcome::Cancelled;
+        }
+        let Some(left) = stderr_deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let (next, _) = cvar
+            .wait_timeout(state, left.min(WAIT_POLL))
+            .unwrap_or_else(|error| error.into_inner());
+        state = next;
+    }
+    let watched = state.stderr.take().unwrap_or_else(|| WatchedPaths {
+        overflow: true,
+        ..WatchedPaths::default()
+    });
     RunOutcome::Finished {
         status,
         stdout,
