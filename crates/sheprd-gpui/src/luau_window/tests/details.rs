@@ -14,11 +14,11 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
     }
 }
 
-fn shown() -> Vec<String> {
+fn shown() -> anyhow::Result<Vec<String>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let fixture = tempfile::tempdir().unwrap();
+    let fixture = tempfile::tempdir()?;
     let components = fixture.path().join("components");
-    std::fs::create_dir_all(&components).unwrap();
+    std::fs::create_dir_all(&components)?;
     std::fs::write(
         components.join("commit-graph.luau"),
         r#"return component {
@@ -29,10 +29,9 @@ fn shown() -> Vec<String> {
                 return ui.text { "Commit graph" }
             end,
         }"#,
-    )
-    .unwrap();
+    )?;
     let mut workspace = Workspace::open(Roots::new([root, fixture.path().to_path_buf()]), true);
-    let mut row = vec![
+    let row = vec![
         ("id", "w9".into()),
         ("endpoint", "local".into()),
         ("label", "relay fix".into()),
@@ -56,15 +55,16 @@ fn shown() -> Vec<String> {
         slot.view().unwrap_or_else(|| panic!("missing its view")),
         &mut found,
     );
-    found.into_iter().map(str::to_owned).collect()
+    Ok(found.into_iter().map(str::to_owned).collect())
 }
 
 #[test]
-fn a_focused_workspace_without_a_local_checkout_shows_the_empty_state() {
-    let plain = shown();
+fn a_focused_workspace_without_a_local_checkout_shows_the_empty_state() -> anyhow::Result<()> {
+    let plain = shown()?;
     assert!(plain.iter().any(|text| text == "relay fix"), "{plain:?}");
     assert!(
         plain.iter().any(|text| text == "No local checkout"),
         "{plain:?}"
     );
+    Ok(())
 }

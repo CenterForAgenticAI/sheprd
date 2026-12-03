@@ -164,6 +164,20 @@ local function history_pane(git)
 	}
 end
 
+local function shared_notice(focused)
+	if not focused.shared_checkout then return false end
+	local other = focused.shared_with or "another workspace"
+	local text = if focused.shared_checkout == "contended"
+		then `Agents work here and in {other} at once, in the same folder: their changes and commits can overwrite each other's.`
+		else `This workspace works in the same folder as {other}: both see the same files, index, and branch.`
+	return ui.column {
+		gap = "small",
+		ui.text { "Not a linked worktree", weight = "semibold", tone = if focused.shared_checkout == "contended" then "warning" else nil },
+		ui.text { text, tone = "muted", wrap = true },
+		choice("New worktree…", { command = "new_worktree" }, "provider:sheprd"),
+	}
+end
+
 local function local_pane(tab, focused, data, material)
 	if not focused.local_folder then return ui.text { "No local checkout", tone = "muted" } end
 	if not data or data.scope ~= focused.local_folder then return ui.text { "Loading…", tone = "muted" } end
@@ -188,7 +202,7 @@ local function local_pane(tab, focused, data, material)
 	table.insert(rows, ui.text { git.branch or "Unknown branch", tone = "muted", style = { padding = { x = 8, y = 2 } } })
 	return ui.column {
 		grow = true, gap = "none",
-		table.unpack(rows),
+		ui.column { shrink = false, gap = "none", table.unpack(rows) },
 		ui.column {
 			grow = true,
 			ui.vsplit {
@@ -249,6 +263,7 @@ return mod {
 			style = { background = theme.sidebar },
 			ui.row { choice("Files", { tab = "files" }), choice("Git", { tab = "git" }), choice("Agents", { tab = "agents" }) },
 			ui.text { focused.label, class = "details-title", size = "large", weight = "bold", truncate = true },
+			shared_notice(focused),
 			if state.tab == "agents"
 				then (if #rows > 0 then ui.column { grow = true, scroll = true, table.unpack(rows) } else ui.text { "No agents here", tone = "muted" })
 				else local_pane(state.tab or "git", focused, app.sheprd_details, material),
