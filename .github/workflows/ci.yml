@@ -199,7 +199,7 @@ jobs:
     # fork's pull request, or a bot's such as Dependabot's, which brings in
     # new dependencies' build scripts, stays on hosted runners.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER) || toJSON(matrix.runner)) }}
-    timeout-minutes: 60
+    timeout-minutes: ${{ (matrix.runner == 'macos-15' || (matrix.runner == 'ubuntu-24.04-arm' && matrix.features == 'all')) && 90 || 60 }}
     permissions:
       contents: read
     env:
