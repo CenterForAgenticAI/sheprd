@@ -84,7 +84,12 @@ fn output_gives_up_on_a_command_that_closes_its_streams_but_keeps_running() {
     let deadline = Duration::from_millis(200);
     let error = output(
         "/bin/sh",
-        ["-c".as_ref(), "exec >/dev/null 2>&1; sleep 30".as_ref()],
+        // `exec`, so reaping the shell kills `sleep` instead of leaving an
+        // orphan that can hold an inherited pipe open across parallel tests.
+        [
+            "-c".as_ref(),
+            "exec >/dev/null 2>&1; exec sleep 30".as_ref(),
+        ],
         deadline,
     )
     .unwrap_err();

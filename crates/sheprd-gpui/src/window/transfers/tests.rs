@@ -223,6 +223,11 @@ impl Peer {
         // reader keep the old inbox, so their late failure cannot hold or
         // overwrite the one tests drive, as a plain disconnect would allow.
         view.endpoints[0].connection.detach(false);
+        // Discard any failure the probe attempt already delivered into `live`
+        // before `detach`, so the synthetic connected state never carries a
+        // stale connection error into the status bar.
+        view.endpoints[0].live = LiveState::default();
+        view.live = LiveState::default();
         view.endpoints[0].connection.api_stream = Some(Arc::new(|| {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -294,6 +299,7 @@ impl Peer {
         view.cell_width = 10.;
         view.bounds = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(480.)));
         assert!(view.accepts_remote_images());
+        assert!(view.connection_message().is_none());
     }
 
     fn sentinel(&mut self, view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {

@@ -51,6 +51,8 @@ pub enum Error {
     TmuxRecovery(#[from] sheprd_tmux::Error),
     #[error(transparent)]
     SessionHelpers(#[from] crate::session_helpers::Error),
+    #[error(transparent)]
+    SteerHook(#[from] crate::steer_hook::Error),
     #[error("could not read the chat's terminal input")]
     TerminalInput(#[source] io::Error),
 }
