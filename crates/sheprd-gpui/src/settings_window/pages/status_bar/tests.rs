@@ -32,6 +32,10 @@ fn status_bar_controls_save_typed_edits(cx: &mut TestAppContext) {
             Edit::SystemLoad(Detail::Compact),
         ),
         ("status-keep-awake-toggle", Edit::KeepAwake(false)),
+        (
+            "status-keep-awake-on-launch-toggle",
+            Edit::KeepAwakeOnLaunch(true),
+        ),
         ("status-theme-toggle", Edit::Theme(Button::Hidden)),
         ("status-theme-style-1", Edit::Theme(Button::Icon)),
         ("status-shortcuts-style-1", Edit::Shortcuts(Button::Icon)),

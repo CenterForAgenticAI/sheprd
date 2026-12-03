@@ -885,6 +885,8 @@ message_effects = true
 # lets the display sleep and lock. A cup already on keeps its scope until it is
 # turned off and on again.
 # keep_awake_scope = "display"
+# Start an indefinite keep-awake hold automatically when Sheprd launches.
+# keep_awake_on_launch = false
 # Buttons: "label" for icon and name, "icon" for the icon alone, or "hidden".
 # theme = "label"
 # shortcuts = "label"
