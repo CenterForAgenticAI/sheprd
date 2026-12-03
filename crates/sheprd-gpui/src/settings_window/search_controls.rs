@@ -56,6 +56,7 @@ impl SettingsWindow {
             "sidebar-repository-icons" => c.show_repository_icons != d.show_repository_icons,
             "sidebar-device-icons" => c.show_device_icons != d.show_device_icons,
             "sidebar-gpu-load" => c.show_sidebar_gpu_load != d.show_sidebar_gpu_load,
+            "sidebar-disk-space" => c.show_sidebar_disk_space != d.show_sidebar_disk_space,
             "sidebar-load" => c.sidebar_load != d.sidebar_load,
             "sidebar-indent" => c.sidebar_style.overrides.indent.is_some(),
             "sidebar-row-padding" => c.sidebar_style.overrides.row_padding.is_some(),
@@ -81,6 +82,10 @@ impl SettingsWindow {
             "status-gpu" => {
                 c.show_gpu_load != d.show_gpu_load
                     || c.status_bar.gpu_detail != d.status_bar.gpu_detail
+            }
+            "status-disk" => {
+                c.show_disk_space != d.show_disk_space
+                    || c.status_bar.disk_detail != d.status_bar.disk_detail
             }
             "status-network-quality" => c.show_network_quality != d.show_network_quality,
             "status-keep-awake" => {
@@ -251,12 +256,20 @@ impl SettingsWindow {
                         c.show_sidebar_gpu_load,
                         Preference::ShowSidebarGpuLoad(!c.show_sidebar_gpu_load),
                     ),
+                    "sidebar-disk-space" => (
+                        c.show_sidebar_disk_space,
+                        Preference::ShowSidebarDiskSpace(!c.show_sidebar_disk_space),
+                    ),
                     "indicators-edge-rail" => (c.edge_rail, Preference::EdgeRail(!c.edge_rail)),
                     "status-system-load" => (
                         c.show_system_load,
                         Preference::ShowSystemLoad(!c.show_system_load),
                     ),
                     "status-gpu" => (c.show_gpu_load, Preference::ShowGpuLoad(!c.show_gpu_load)),
+                    "status-disk" => (
+                        c.show_disk_space,
+                        Preference::ShowDiskSpace(!c.show_disk_space),
+                    ),
                     "status-network-quality" => (
                         c.show_network_quality,
                         Preference::ShowNetworkQuality(!c.show_network_quality),
