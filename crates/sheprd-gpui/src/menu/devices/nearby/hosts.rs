@@ -54,48 +54,41 @@ pub(super) struct DiscoveredHost {
 
 /// Identifying keys of this computer and every host already saved here, used
 /// to exclude self and already-added hosts from peer discovery results.
+/// Matches strictly by stable host identity (relay route ID or resolved SSH
+/// target host) — never by display label, so distinct hosts sharing a label
+/// are never hidden.
 #[derive(Clone, Debug, Default)]
 pub(super) struct KnownLocal {
     /// Relay route IDs (`r-ID.sheprd.invalid` -> `ID`, lowercase hex).
     relay_ids: BTreeSet<String>,
-    /// Lowercase host names, IP addresses, and `~short` local labels.
+    /// Lowercase host names, IP addresses, and `~short` local labels from
+    /// this computer's own hostname and saved direct SSH targets.
     host_keys: BTreeSet<String>,
-    /// Short local labels from relay endpoints (whose target is opaque `r-ID`),
-    /// so `studio` saved via relay hides `penso@studio` reported by `m4max`.
-    relay_labels: BTreeSet<String>,
 }
 
 impl KnownLocal {
-    /// Snapshot from the window's saved endpoints and this computer's own name.
+    /// Snapshot from the window's saved SSH targets and this computer's own name.
     pub(super) fn from_endpoints<'a>(
         local_name: &str,
-        endpoints: impl IntoIterator<Item = (&'a str, &'a str)>,
+        targets: impl IntoIterator<Item = &'a str>,
     ) -> Self {
         let mut known = Self::default();
         for key in host_keys(local_name) {
             known.host_keys.insert(key);
         }
-        for (label, target) in endpoints {
-            known.add_saved(label, target, None);
+        for target in targets {
+            known.add_saved(target);
         }
         known
     }
 
     /// Enriches the snapshot on a background thread with this computer's own
-    /// relay route id and the `computer` names of saved relay records on disk.
+    /// relay route id if present on disk.
     pub(super) fn enrich_blocking(&mut self) {
         if let Ok(keys) = desktop::keys()
             && let Some(id) = keys.self_route_id
         {
             self.add_self_route_id(&id);
-        }
-        let ids: Vec<String> = self.relay_ids.iter().cloned().collect();
-        for id in ids {
-            if let Some(computer) = desktop::relay_host_computer(&id) {
-                for key in host_keys(&computer) {
-                    self.relay_labels.insert(key);
-                }
-            }
         }
     }
 
@@ -103,17 +96,9 @@ impl KnownLocal {
         self.relay_ids.insert(id.to_ascii_lowercase());
     }
 
-    pub(super) fn add_saved(&mut self, label: &str, target: &str, record_computer: Option<&str>) {
+    pub(super) fn add_saved(&mut self, target: &str) {
         if let Some(id) = target_relay_id(target) {
             self.relay_ids.insert(id.to_owned());
-            for key in host_keys(label) {
-                self.relay_labels.insert(key);
-            }
-            if let Some(computer) = record_computer {
-                for key in host_keys(computer) {
-                    self.relay_labels.insert(key);
-                }
-            }
         } else {
             let host = crate::endpoint::origin::host_name(target);
             for key in host_keys(&host) {
@@ -122,28 +107,16 @@ impl KnownLocal {
         }
     }
 
-    /// Whether a host reported by a peer is this computer or already saved here.
-    pub(super) fn contains(&self, label: &str, target: &str) -> bool {
+    /// Whether a host target reported by a peer is this computer or already
+    /// saved here.
+    pub(super) fn contains(&self, target: &str) -> bool {
         if let Some(id) = target_relay_id(target) {
-            if self.relay_ids.contains(id) {
-                return true;
-            }
-            // A relay target on a peer whose label matches a known direct host
-            // or relay host on this computer.
-            return host_keys(label)
-                .into_iter()
-                .any(|key| self.host_keys.contains(&key) || self.relay_labels.contains(&key));
+            return self.relay_ids.contains(id);
         }
         let host = crate::endpoint::origin::host_name(target);
-        if host_keys(&host)
+        host_keys(&host)
             .into_iter()
-            .any(|key| self.host_keys.contains(&key) || self.relay_labels.contains(&key))
-        {
-            return true;
-        }
-        host_keys(label)
-            .into_iter()
-            .any(|key| self.relay_labels.contains(&key))
+            .any(|key| self.host_keys.contains(&key))
     }
 }
 
@@ -158,7 +131,7 @@ pub(super) fn merge_discovered(
         if hosts.len() >= MAX_HOSTS {
             break;
         }
-        if known.contains(&candidate.label, &candidate.target) {
+        if known.contains(&candidate.target) {
             continue;
         }
         if hosts
@@ -172,29 +145,33 @@ pub(super) fn merge_discovered(
     hosts.sort_by_cached_key(|host| host.label.to_ascii_lowercase());
 }
 
+/// Whether two peer-discovered entries refer to the same target host.
+/// Never compares display labels so distinct hosts with the same name stay
+/// visible.
 fn same_discovered(a: &DiscoveredHost, b: &DiscoveredHost) -> bool {
-    if let (Some(id_a), Some(id_b)) = (target_relay_id(&a.target), target_relay_id(&b.target)) {
-        return id_a == id_b;
-    }
-    let keys_a = candidate_keys(a);
-    let keys_b = candidate_keys(b);
-    keys_a.iter().any(|key| keys_b.contains(key))
-}
-
-fn candidate_keys(host: &DiscoveredHost) -> Vec<String> {
-    let mut keys = Vec::new();
-    if let Some(id) = target_relay_id(&host.target) {
-        keys.push(format!("relay:{id}"));
-    } else {
-        let hostname = crate::endpoint::origin::host_name(&host.target);
-        keys.extend(host_keys(&hostname));
-    }
-    for key in host_keys(&host.label) {
-        if !keys.contains(&key) {
-            keys.push(key);
+    match (target_relay_id(&a.target), target_relay_id(&b.target)) {
+        (Some(id_a), Some(id_b)) => id_a == id_b,
+        (Some(_), None) | (None, Some(_)) => false,
+        (None, None) => {
+            let users_compatible = match (target_user(&a.target), target_user(&b.target)) {
+                (Some(ua), Some(ub)) => ua == ub,
+                _ => true,
+            };
+            if !users_compatible {
+                return false;
+            }
+            let keys_a = host_keys(&crate::endpoint::origin::host_name(&a.target));
+            let keys_b = host_keys(&crate::endpoint::origin::host_name(&b.target));
+            keys_a.iter().any(|key| keys_b.contains(key))
         }
     }
-    keys
+}
+
+/// Extracts the SSH user from `[ssh://]USER@HOST[:PORT]`, if present.
+fn target_user(target: &str) -> Option<&str> {
+    let authority = target.strip_prefix("ssh://").unwrap_or(target);
+    let (user, _) = authority.rsplit_once('@')?;
+    (!user.is_empty()).then_some(user)
 }
 
 /// Extracts the 16-hex relay host id when `target` is `USER@r-ID.sheprd.invalid`.

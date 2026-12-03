@@ -66,16 +66,12 @@ fn filters_self_and_already_saved_hosts_and_deduplicates_across_peers() {
     let mut known = KnownLocal::from_endpoints(
         "macbook",
         [
-            ("m4max", "penso@m4max.local"),
-            ("workbox", "penso@r-1111222233334444.sheprd.invalid"),
+            "penso@m4max.local",
+            "penso@r-1111222233334444.sheprd.invalid",
+            "penso@r-5555666677778888.sheprd.invalid",
         ],
     );
     known.add_self_route_id("aaaa1111bbbb2222");
-    known.add_saved(
-        "relay-dev",
-        "penso@r-5555666677778888.sheprd.invalid",
-        Some("devbox"),
-    );
 
     let m4max = peer("ssh:m4", "m4max", "penso@m4max.local");
     let work = peer(
@@ -105,14 +101,14 @@ fn filters_self_and_already_saved_hosts_and_deduplicates_across_peers() {
             target: "penso@r-aaaa1111bbbb2222.sheprd.invalid".into(),
             session: "default".into(),
         },
-        // Already saved via relay (matched by recorded computer name) -> excluded
+        // Already saved via relay (matched by exact relay route id) -> excluded
         DiscoveredHost {
             via_id: m4max.id.clone(),
             via_label: m4max.label.clone(),
             via_target: m4max.target.clone(),
             profile_id: "c".repeat(32),
             label: "Dev".into(),
-            target: "penso@devbox.tailnet.ts.net".into(),
+            target: "penso@r-5555666677778888.sheprd.invalid".into(),
             session: "default".into(),
         },
         // New host studio -> included
@@ -128,13 +124,13 @@ fn filters_self_and_already_saved_hosts_and_deduplicates_across_peers() {
     ];
 
     let from_work = vec![
-        // Duplicate of studio from another peer -> deduplicated
+        // Duplicate of studio from another peer (same user + local hostname) -> deduplicated
         DiscoveredHost {
             via_id: work.id.clone(),
             via_label: work.label.clone(),
             via_target: work.target.clone(),
             profile_id: "e".repeat(32),
-            label: "studio".into(),
+            label: "Mac Studio".into(),
             target: "penso@studio.local".into(),
             session: "default".into(),
         },
@@ -169,6 +165,67 @@ fn filters_self_and_already_saved_hosts_and_deduplicates_across_peers() {
     assert_eq!(merged[0].via_label, "workbox");
     assert_eq!(merged[1].label, "Studio");
     assert_eq!(merged[1].via_label, "m4max");
+}
+
+#[test]
+fn matching_display_labels_never_hide_distinct_targets() {
+    // A saved relay host must not hide an unsaved direct host or a different
+    // relay host just because they share a display label like "Production".
+    let known = KnownLocal::from_endpoints("macbook", ["penso@r-1111222233334444.sheprd.invalid"]);
+    let peer_a = peer("ssh:a", "m4max", "penso@m4max.local");
+    let peer_b = peer("ssh:b", "workbox", "penso@workbox.local");
+
+    let mut merged = Vec::new();
+    merge_discovered(
+        &mut merged,
+        &known,
+        vec![
+            DiscoveredHost {
+                via_id: peer_a.id.clone(),
+                via_label: peer_a.label.clone(),
+                via_target: peer_a.target.clone(),
+                profile_id: "1".repeat(32),
+                label: "Production".into(),
+                target: "deploy@prod-us.example.com".into(),
+                session: "default".into(),
+            },
+            DiscoveredHost {
+                via_id: peer_a.id.clone(),
+                via_label: peer_a.label.clone(),
+                via_target: peer_a.target.clone(),
+                profile_id: "2".repeat(32),
+                label: "Production".into(),
+                target: "deploy@r-9999888877776666.sheprd.invalid".into(),
+                session: "default".into(),
+            },
+        ],
+    );
+    merge_discovered(
+        &mut merged,
+        &known,
+        vec![
+            DiscoveredHost {
+                via_id: peer_b.id.clone(),
+                via_label: peer_b.label.clone(),
+                via_target: peer_b.target.clone(),
+                profile_id: "3".repeat(32),
+                label: "Production".into(),
+                target: "deploy@prod-eu.example.com".into(),
+                session: "default".into(),
+            },
+            // Same target host but different SSH user -> distinct account, kept.
+            DiscoveredHost {
+                via_id: peer_b.id.clone(),
+                via_label: peer_b.label.clone(),
+                via_target: peer_b.target.clone(),
+                profile_id: "4".repeat(32),
+                label: "Production".into(),
+                target: "admin@prod-us.example.com".into(),
+                session: "default".into(),
+            },
+        ],
+    );
+    assert_eq!(merged.len(), 4);
 }
 
 #[test]

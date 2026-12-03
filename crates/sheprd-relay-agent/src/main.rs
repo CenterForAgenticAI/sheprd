@@ -100,13 +100,16 @@ fn execute(command: Command, state_dir: &Path) -> Result<()> {
                 // one out is refused.
                 let held = fleet::Held::load(state_dir)?;
                 fleet::fits(authorized, held.access.as_ref())?;
+                // Keep the SSH key rewrite under the same state-dir lock as
+                // `authorized` and fleet writers so concurrent enrollments
+                // never clobber each other's authorized_keys lines.
+                if let Some(ssh_key) = ssh_key {
+                    let keys = keys_path(authorized_keys)?;
+                    let tag: String = dial[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+                    authorized_keys::allow_desktop(&keys, &tag, &ssh_key)?;
+                }
                 Ok(true)
             })?;
-            if let Some(ssh_key) = ssh_key {
-                let keys = keys_path(authorized_keys)?;
-                let tag: String = dial[..8].iter().map(|byte| format!("{byte:02x}")).collect();
-                authorized_keys::allow_desktop(&keys, &tag, &ssh_key)?;
-            }
             // A person enrolled it again: a removed member's having named
             // its keys no longer cuts it off.
             fleet::Held::release(state_dir, dial, tunnel)

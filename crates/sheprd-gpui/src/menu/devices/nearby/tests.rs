@@ -10,6 +10,7 @@ const STUDIO: &str = "1A2B3C4D-5E6F-7081-92A3-B4C5D6E7F809";
 pub(super) fn open(view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
     let link = super::link::input(view, cx);
     view.menu.nearby_setup = Some(NearbySetup {
+        discovery_id: super::next_attempt(),
         attempt: super::next_attempt(),
         found: Vec::new(),
         remote_hosts: Vec::new(),
@@ -264,5 +265,54 @@ fn remote_hosts_count_for_the_rail_and_render_and_cancel_enrolling(cx: &mut Test
         assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(super::tests::setup(view).step, Step::Looking);
         assert_eq!(view.menu.page, Some(Page::AddNearby));
+    });
+}
+
+#[gpui::test]
+fn stale_discovery_callbacks_do_not_modify_reopened_dialog(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let known = super::hosts::KnownLocal::from_endpoints("macbook", []);
+    let discovered = |label: &str, target: &str| super::hosts::DiscoveredHost {
+        via_id: "ssh:m4max".into(),
+        via_label: "m4max".into(),
+        via_target: sheprd_client::ConnectTarget::Ssh {
+            target: "penso@m4max".into(),
+            session: "default".into(),
+        },
+        profile_id: "0123456789abcdef0123456789abcdef".into(),
+        label: label.into(),
+        target: target.into(),
+        session: "default".into(),
+    };
+    view.update_in(cx, |view, _, cx| {
+        let old_discovery = setup(view).discovery_id;
+        // Reopen the dialog with a fresh discovery_id and 2 peers searching.
+        open(view, cx);
+        let new_discovery = setup(view).discovery_id;
+        assert_ne!(old_discovery, new_discovery);
+        view.menu.nearby_setup.as_mut().unwrap().remote_searching = 2;
+
+        // Stale callback from the closed dialog must be ignored.
+        view.apply_remote_hosts(
+            old_discovery,
+            &known,
+            vec![discovered("Stale", "penso@stale.example.com")],
+            cx,
+        );
+        assert_eq!(setup(view).remote_searching, 2);
+        assert!(setup(view).remote_hosts.is_empty());
+
+        // Advancing `attempt` (e.g. picking/cancelling a Bluetooth pair) keeps
+        // the current opening's discovery active.
+        view.stop_nearby_pairing(cx);
+        view.apply_remote_hosts(
+            new_discovery,
+            &known,
+            vec![discovered("Studio", "penso@studio.local")],
+            cx,
+        );
+        assert_eq!(setup(view).remote_searching, 1);
+        assert_eq!(setup(view).remote_hosts.len(), 1);
+        assert_eq!(setup(view).remote_hosts[0].label, "Studio");
     });
 }

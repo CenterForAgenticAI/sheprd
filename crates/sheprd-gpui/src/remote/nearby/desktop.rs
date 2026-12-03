@@ -222,21 +222,3 @@ pub(crate) fn save_enrolled(enrolled: &DesktopEnrolled) -> Result<DesktopSaved, 
     }
     serde_json::from_slice(&output.stdout).map_err(|error| Error::Malformed(error).localize())
 }
-
-/// Reads the `computer` name recorded locally for a saved relay host `id`
-/// (`r-ID.sheprd.invalid`), if present. Blocking.
-pub(crate) fn relay_host_computer(id: &str) -> Option<String> {
-    #[derive(serde::Deserialize)]
-    struct Record {
-        #[serde(default)]
-        computer: String,
-    }
-    let state_dir = crate::remote::state_dir().ok()?;
-    let path = sheprd_client::relay_host::directory(&state_dir)
-        .join("hosts")
-        .join(format!("{id}.json"));
-    let bytes = crate::state_file::read(&path, 64 * 1024).ok()??;
-    let record: Record = serde_json::from_slice(&bytes).ok()?;
-    let name = record.computer.trim();
-    (!name.is_empty()).then(|| name.to_owned())
-}

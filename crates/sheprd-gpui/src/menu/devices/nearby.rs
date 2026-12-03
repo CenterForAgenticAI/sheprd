@@ -42,6 +42,11 @@ const MAX_FOUND: usize = 16;
 const SESSION: &str = "default";
 
 pub(in crate::menu) struct NearbySetup {
+    /// Identifies this dialog opening for peer-host discovery callbacks: stays
+    /// fixed while this page lives, whereas `attempt` advances on each pair,
+    /// enroll, or cancel. Stale callbacks from an earlier opening see a
+    /// different id and never touch a reopened dialog.
+    discovery_id: u64,
     /// The attempt under way ([`next_attempt`]): each opening, pick, and
     /// cancel starts a new one, so a result arriving late for an earlier
     /// attempt, even from a page since closed and reopened, is dropped.
@@ -169,11 +174,13 @@ impl SheprdWindow {
                 }
             }
         });
+        let discovery_id = next_attempt();
         let discovery_cancel = Arc::new(AtomicBool::new(false));
         let peers = self.nearby_peer_hosts();
         let known = self.nearby_known_local();
         let remote_searching = if cfg!(test) { 0 } else { peers.len() };
         self.menu.nearby_setup = Some(NearbySetup {
+            discovery_id,
             attempt: next_attempt(),
             found: Vec::new(),
             remote_hosts: Vec::new(),
@@ -190,7 +197,7 @@ impl SheprdWindow {
             _poll: Some(poll),
         });
         if !cfg!(test) && !peers.is_empty() {
-            self.start_remote_host_discovery(peers, known, discovery_cancel, cx);
+            self.start_remote_host_discovery(discovery_id, peers, known, discovery_cancel, cx);
         }
         window.focus(&self.menu.focus.clone(), cx);
         self.menu.page = Some(Page::AddNearby);
@@ -243,17 +250,20 @@ impl SheprdWindow {
     /// discovery results.
     fn nearby_known_local(&self) -> hosts::KnownLocal {
         let local_name = nearby::host_name();
-        let saved = self.endpoints.iter().filter_map(|endpoint| {
-            let (target, _) = endpoint.saved_ssh()?;
-            Some((endpoint.label.as_str(), target))
-        });
+        let saved = self
+            .endpoints
+            .iter()
+            .filter_map(|endpoint| Some(endpoint.saved_ssh()?.0));
         hosts::KnownLocal::from_endpoints(&local_name, saved)
     }
 
     /// Queries every connected peer in parallel on the background executor
-    /// and merges discovered hosts as each peer answers.
+    /// and merges discovered hosts as each peer answers. Every callback checks
+    /// `discovery_id` and `cancel` so a closed and reopened dialog is never
+    /// modified by searches from an earlier opening.
     fn start_remote_host_discovery(
         &mut self,
+        discovery_id: u64,
         peers: Vec<hosts::PeerHost>,
         mut known: hosts::KnownLocal,
         cancel: Arc<AtomicBool>,
@@ -266,28 +276,57 @@ impl SheprdWindow {
         });
         let task = cx.spawn(async move |this, cx| {
             let known = enriched.await;
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
             for peer in peers {
                 let cancel = Arc::clone(&cancel);
                 let known = Arc::clone(&known);
                 let found = executor.spawn(async move { hosts::discover_peer(&peer, &cancel) });
-                let this = this.clone();
-                cx.spawn(async move |cx| {
+                let peer_this = this.clone();
+                let peer_task = cx.spawn(async move |cx| {
                     let candidates = found.await;
-                    let _ = this.update(cx, |this, cx| {
-                        let Some(setup) = &mut this.menu.nearby_setup else {
-                            return;
-                        };
-                        setup.remote_searching = setup.remote_searching.saturating_sub(1);
-                        hosts::merge_discovered(&mut setup.remote_hosts, &known, candidates);
-                        cx.notify();
+                    let _ = peer_this.update(cx, |this, cx| {
+                        this.apply_remote_hosts(discovery_id, &known, candidates, cx);
                     });
-                })
-                .detach();
+                });
+                let alive = this.update(cx, |this, _| {
+                    if let Some(setup) = &mut this.menu.nearby_setup
+                        && setup.discovery_id == discovery_id
+                    {
+                        setup._remote_tasks.push(peer_task);
+                        return true;
+                    }
+                    false
+                });
+                if !matches!(alive, Ok(true)) {
+                    return;
+                }
             }
         });
         if let Some(setup) = &mut self.menu.nearby_setup {
             setup._remote_tasks.push(task);
         }
+    }
+
+    /// Applies one peer's discovery result only if `discovery_id` still
+    /// matches the open dialog and discovery has not been cancelled.
+    fn apply_remote_hosts(
+        &mut self,
+        discovery_id: u64,
+        known: &hosts::KnownLocal,
+        candidates: Vec<hosts::DiscoveredHost>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(setup) = &mut self.menu.nearby_setup else {
+            return;
+        };
+        if setup.discovery_id != discovery_id || setup.discovery_cancel.load(Ordering::Acquire) {
+            return;
+        }
+        setup.remote_searching = setup.remote_searching.saturating_sub(1);
+        hosts::merge_discovered(&mut setup.remote_hosts, known, candidates);
+        cx.notify();
     }
 
     /// Adds the host at `index` in `remote_hosts` by enrolling this computer

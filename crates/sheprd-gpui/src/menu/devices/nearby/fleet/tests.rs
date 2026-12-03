@@ -74,6 +74,7 @@ mod page {
     fn exchanging(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) {
         let link = crate::menu::devices::nearby::link::input(view, cx);
         view.menu.nearby_setup = Some(NearbySetup {
+            discovery_id: crate::menu::devices::nearby::next_attempt(),
             attempt: crate::menu::devices::nearby::next_attempt(),
             found: Vec::new(),
             remote_hosts: Vec::new(),
