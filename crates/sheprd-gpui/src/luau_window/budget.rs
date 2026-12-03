@@ -96,20 +96,28 @@ fn shed(value: &mut Value) {
         return;
     }
 
-    // 5. Trim `agents`, preserving those on the focused workspace first.
+    // 5. Shed agents that do not belong to the focused workspace, keeping
+    // focused agents intact while non-focused workspaces are trimmed next.
     let focused = focused_workspace(root);
-    trim_agents(root, focused.as_ref());
+    trim_other_agents(root, focused.as_ref());
     if within_limits_obj(root) {
         return;
     }
 
-    // 6. Trim `workspaces`, always keeping the focused workspace.
+    // 6. Trim non-focused workspaces, always keeping the focused workspace.
     trim_workspaces(root);
     if within_limits_obj(root) {
         return;
     }
 
-    // 7. Provider-agnostic safety net (also covers `sheprd_details` lists such
+    // 7. Only if still over after non-focused agents and workspaces are gone,
+    // trim the remaining (focused) agents.
+    trim_array_tail(root, "agents");
+    if within_limits_obj(root) {
+        return;
+    }
+
+    // 8. Provider-agnostic safety net (also covers `sheprd_details` lists such
     // as `files`, `git.changes`, `git.commits`, or oversized strings).
     trim_details_lists(root);
     if within_limits_obj(root) {
@@ -210,33 +218,37 @@ fn focused_workspace(root: &serde_json::Map<String, Value>) -> Option<(String, S
         })
 }
 
-fn trim_agents(root: &mut serde_json::Map<String, Value>, focused: Option<&(String, String)>) {
-    if !root.get("agents").is_some_and(Value::is_array) {
+fn trim_other_agents(
+    root: &mut serde_json::Map<String, Value>,
+    focused: Option<&(String, String)>,
+) {
+    let Some(len) = root.get("agents").and_then(Value::as_array).map(Vec::len) else {
         return;
-    }
-    // First shed agents that do not belong to the focused workspace.
-    if let Some((workspace_id, endpoint)) = focused {
-        let len = root["agents"].as_array().map_or(0, Vec::len);
-        for index in (0..len).rev() {
-            let keep = root["agents"]
-                .as_array()
-                .and_then(|agents| agents.get(index))
-                .is_some_and(|agent| {
-                    agent["workspace"].as_str() == Some(workspace_id.as_str())
-                        && agent["endpoint"].as_str() == Some(endpoint.as_str())
-                });
-            if keep {
-                continue;
-            }
-            if let Some(agents) = root.get_mut("agents").and_then(Value::as_array_mut) {
-                agents.remove(index);
-            }
-            if within_limits_obj(root) {
-                return;
-            }
+    };
+    let Some((workspace_id, endpoint)) = focused else {
+        trim_array_tail(root, "agents");
+        return;
+    };
+    let mut count = 1 + root.values().map(count_values).sum::<usize>();
+    for index in (0..len).rev() {
+        let keep = root["agents"]
+            .as_array()
+            .and_then(|agents| agents.get(index))
+            .is_some_and(|agent| {
+                agent["workspace"].as_str() == Some(workspace_id.as_str())
+                    && agent["endpoint"].as_str() == Some(endpoint.as_str())
+            });
+        if keep {
+            continue;
+        }
+        if let Some(agents) = root.get_mut("agents").and_then(Value::as_array_mut) {
+            let removed = agents.remove(index);
+            count = count.saturating_sub(count_values(&removed));
+        }
+        if count <= MAX_ENTRIES && within_limits_obj(root) {
+            return;
         }
     }
-    trim_array_tail(root, "agents");
 }
 
 fn trim_workspaces(root: &mut serde_json::Map<String, Value>) {
@@ -247,6 +259,7 @@ fn trim_workspaces(root: &mut serde_json::Map<String, Value>) {
     else {
         return;
     };
+    let mut count = 1 + root.values().map(count_values).sum::<usize>();
     for index in (0..len).rev() {
         let is_focused = root["workspaces"]
             .as_array()
@@ -256,9 +269,10 @@ fn trim_workspaces(root: &mut serde_json::Map<String, Value>) {
             continue;
         }
         if let Some(rows) = root.get_mut("workspaces").and_then(Value::as_array_mut) {
-            rows.remove(index);
+            let removed = rows.remove(index);
+            count = count.saturating_sub(count_values(&removed));
         }
-        if within_limits_obj(root) {
+        if count <= MAX_ENTRIES && within_limits_obj(root) {
             return;
         }
     }

@@ -182,3 +182,38 @@ fn massive_fleet_sheds_lowest_priority_lists_and_keeps_focused_context() {
             .any(|agent| agent["workspace"] == "w0" && agent["endpoint"] == "local")
     );
 }
+
+#[test]
+fn focused_agents_survive_when_workspaces_alone_exceed_the_limit() {
+    // One host with 650 workspaces: even after stripping nulls and shedding
+    // `devices[0].search` and `devices[0].workspaces`, `root.workspaces` alone
+    // exceeds `MAX_ENTRIES`. Trimming non-focused workspaces must run before
+    // any focused agent is dropped so Details still lists the focused agents.
+    let mut payload = fleet_payload(1, 650, 2);
+    // Add a second agent on the focused workspace `w0` alongside non-focused agents.
+    payload["agents"]
+        .as_array_mut()
+        .unwrap()
+        .push(agent_row(999, "w0", "local"));
+    let mut workspaces_only = payload["workspaces"].clone();
+    strip_nulls(&mut workspaces_only);
+    assert!(count_values(&workspaces_only) > MAX_ENTRIES);
+
+    fit(&mut payload);
+    assert!(within_limits(&payload));
+
+    let workspaces = payload["workspaces"].as_array().unwrap();
+    assert!(
+        workspaces
+            .iter()
+            .any(|row| row["focused"] == true && row["id"] == "w0")
+    );
+    let focused_agents: Vec<&str> = payload["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|agent| agent["workspace"] == "w0" && agent["endpoint"] == "local")
+        .filter_map(|agent| agent["pane"].as_str())
+        .collect();
+    assert_eq!(focused_agents, vec!["p0", "p999"]);
+}
