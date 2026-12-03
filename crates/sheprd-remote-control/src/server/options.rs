@@ -125,6 +125,11 @@ pub enum Invocation {
     PushStatus {
         state_dir: Option<PathBuf>,
     },
+    /// Runs one session-sharing action against this computer's daemon, reading
+    /// JSON on stdin and printing JSON on stdout (`app::share`).
+    Share {
+        state_dir: Option<PathBuf>,
+    },
     /// Marks a device near or away, for Sheprd on the computer the phone
     /// is near (`app::presence`).
     Presence {
@@ -229,6 +234,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control revoke --device ID [--state-dir DIR]
        sheprd-remote-control relay-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control push-status [--state-dir DIR]
+       sheprd-remote-control share [--state-dir DIR] < REQUEST.json
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
        sheprd-remote-control labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID] [--json]
        sheprd-remote-control tags [--offer] [--state-dir DIR] [< TAGS.json]
@@ -344,6 +350,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("push-status") => {
             return parse_host(true, args).map(|invocation| match invocation {
                 Invocation::Enroll { state_dir } => Invocation::PushStatus { state_dir },
+                other => other,
+            });
+        }
+        Some("share") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::Share { state_dir },
                 other => other,
             });
         }

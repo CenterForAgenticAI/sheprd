@@ -1,7 +1,26 @@
 #!/bin/sh
-# Regenerate the two static guest assets embedded in the native relay binary.
+# Regenerate the static guest assets embedded in the native relay binary.
+# Pass --css-only to rebuild viewer.css with Tailwind without rebuilding WASM.
 set -eu
 cd "$(dirname "$0")/.."
+
+build_css() {
+    tailwind=${TAILWINDCSS:-tailwindcss}
+    if command -v "$tailwind" >/dev/null 2>&1; then
+        "$tailwind" \
+            -i crates/sheprd-relay/src/viewer/src/input.css \
+            -o crates/sheprd-relay/src/viewer/assets/viewer.css \
+            --minify
+    else
+        echo "Note: tailwindcss not found on PATH; leaving viewer.css unchanged" >&2
+    fi
+}
+
+if [ "${1:-}" = "--css-only" ]; then
+    build_css
+    exit 0
+fi
+
 bindgen=${WASM_BINDGEN:-wasm-bindgen}
 required=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
 if [ "$("$bindgen" --version)" != "wasm-bindgen $required" ]; then
@@ -19,3 +38,4 @@ output=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'impo
 "$bindgen" --target web --no-typescript --out-name guest \
     --out-dir crates/sheprd-relay/src/viewer/assets \
     "$output/$target/release/sheprd_share_viewer.wasm"
+build_css
