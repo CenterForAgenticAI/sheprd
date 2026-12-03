@@ -1,5 +1,11 @@
 use super::*;
-use std::fs;
+use crate::control_dir::ControlDir;
+use std::{
+    fs, io,
+    os::unix::net::{UnixListener, UnixStream},
+    path::Path,
+    process::{Command, Stdio},
+};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -32,18 +38,24 @@ impl Drop for Fixture {
     }
 }
 
-/// A stand-in for `ssh` that logs each dial, then runs `then` with `$socket`
-/// set to the control socket path it was given and `$pid` to where it records
-/// its pid (outside the socket directory, which the watchdog removes).
-/// Readiness is the socket path existing, as a real master creates it once
-/// authenticated.
+/// A stand-in for `ssh` that logs each master dial, then runs `then` with
+/// `$socket` set to the control socket path it was given and `$pid` to where
+/// it records its pid (outside the socket directory, which the watchdog
+/// removes). `-G` exits 255 by default so the registry falls back to literal
+/// target keys; use [`fake_with_resolve`] to test `ssh -G` identity resolution.
 fn fake(name: &str, then: &str) -> (Arc<Registry>, Fixture) {
-    fake_with(name, "exit 255", then, IDLE)
+    fake_with(name, "exit 255", "exit 255", then, IDLE)
 }
 
-/// [`fake`] that answers `ssh -O check`, the question whether the user has a
-/// master of their own, with `check`, and stops masters after `idle`.
-fn fake_with(name: &str, check: &str, then: &str, idle: Duration) -> (Arc<Registry>, Fixture) {
+/// [`fake`] that answers `ssh -O check` with `check`, `ssh -G` with `resolve`,
+/// and stops idle masters after `idle`.
+fn fake_with(
+    name: &str,
+    check: &str,
+    resolve: &str,
+    then: &str,
+    idle: Duration,
+) -> (Arc<Registry>, Fixture) {
     let dir = std::env::temp_dir().join(format!("herdr-mux-test-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
@@ -51,7 +63,21 @@ fn fake_with(name: &str, check: &str, then: &str, idle: Duration) -> (Arc<Regist
     crate::test_executable::write(
         &program,
         format!(
-            "#!/bin/sh\ncase $1 in -O) {check};; esac\necho start >> '{fixture}/log'\nfor arg; do case $arg in ControlPath=*) socket=${{arg#ControlPath=}};; esac; done\npid=\"{fixture}/$(basename \"$(dirname \"$socket\")\").pid\"\n{then}\n",
+            "#!/bin/sh\n\
+resolve_config() {{\n\
+{resolve}\n\
+}}\n\
+for arg; do\n\
+    if [ \"$arg\" = -G ]; then\n\
+        resolve_config \"$@\"\n\
+        exit $?\n\
+    fi\n\
+done\n\
+case $1 in -O) {check};; esac\n\
+echo start >> '{fixture}/log'\n\
+for arg; do case $arg in ControlPath=*) socket=${{arg#ControlPath=}};; esac; done\n\
+pid=\"{fixture}/$(basename \"$(dirname \"$socket\")\").pid\"\n\
+{then}\n",
             fixture = dir.display()
         ),
         0o700,
@@ -62,8 +88,15 @@ fn fake_with(name: &str, check: &str, then: &str, idle: Duration) -> (Arc<Regist
 
 const READY: &str = r#"echo $$ > "$pid"; : > "$socket"; exec sleep 30"#;
 
-fn open(registry: &Arc<Registry>, lane: Lane) -> Option<Channel> {
+fn open(registry: &Arc<Registry>, lane: Lane) -> Open {
     registry.open("devbox", lane, Instant::now() + WAIT, || false)
+}
+
+fn open_shared(registry: &Arc<Registry>, lane: Lane) -> Channel {
+    match open(registry, lane) {
+        Open::Shared(channel) => channel,
+        other => panic!("expected shared channel, got {other:?}"),
+    }
 }
 
 fn alive(pid: &str) -> bool {
@@ -88,11 +121,11 @@ fn concurrent_commands_share_one_dial() {
     let (registry, fixture) = fake("concurrent", READY);
     let channels: Vec<Channel> = thread::scope(|scope| {
         let handles: Vec<_> = (0..6)
-            .map(|_| scope.spawn(|| open(&registry, Lane::Quick)))
+            .map(|_| scope.spawn(|| open_shared(&registry, Lane::Quick)))
             .collect();
         handles
             .into_iter()
-            .map(|handle| handle.join().unwrap().unwrap())
+            .map(|handle| handle.join().unwrap())
             .collect()
     });
     assert_eq!(fixture.starts(), 1);
@@ -100,23 +133,111 @@ fn concurrent_commands_share_one_dial() {
 }
 
 #[test]
-fn streams_open_a_second_master_when_the_first_is_full() {
-    let (registry, fixture) = fake("streams", READY);
-    let per_master = Lane::Stream.channels();
-    let streams: Vec<Channel> = (0..per_master * Lane::Stream.masters())
-        .map(|_| open(&registry, Lane::Stream).unwrap())
-        .collect();
+fn all_lanes_on_one_target_share_one_master_and_control_path() {
+    let (registry, fixture) = fake("all-lanes", READY);
+    let quick = open_shared(&registry, Lane::Quick);
+    let bulk = open_shared(&registry, Lane::Bulk);
+    let stream = open_shared(&registry, Lane::Stream);
+    let OpenForward::Shared(forward) =
+        registry.open_forward("devbox", Instant::now() + WAIT, || false)
+    else {
+        panic!("expected shared forward lease");
+    };
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(quick.socket, bulk.socket);
+    assert_eq!(quick.socket, stream.socket);
+    assert_eq!(quick.socket, forward.socket);
+}
+
+#[test]
+fn resolved_identities_reuse_one_master_and_isolate_different_targets_or_identities() {
+    // Fake `ssh -G` resolves `m4` and `penso@m4` to the same host/user/key,
+    // `bob@m4` to a different account, and `m4-altkey` to a different key.
+    let resolve = r#"
+target=
+for arg; do target=$arg; done
+case "$target" in
+    m4|penso@m4)
+        printf 'user penso\nhostname m4-pro-4.taile9ca9.ts.net\nport 22\nidentityfile ~/.ssh/id_ed25519_sk\nidentitiesonly yes\n'
+        exit 0;;
+    bob@m4)
+        printf 'user bob\nhostname m4-pro-4.taile9ca9.ts.net\nport 22\nidentityfile ~/.ssh/id_ed25519_sk\nidentitiesonly yes\n'
+        exit 0;;
+    m4-altkey)
+        printf 'user penso\nhostname m4-pro-4.taile9ca9.ts.net\nport 22\nidentityfile ~/.ssh/id_other_sk\nidentitiesonly yes\n'
+        exit 0;;
+    *)
+        exit 255;;
+esac
+"#;
+    let (registry, fixture) = fake_with("identities", "exit 255", resolve, READY, IDLE);
+
+    let Open::Shared(first) = registry.open_with_keys(
+        "m4",
+        HostKeys::Verify,
+        Lane::Quick,
+        Instant::now() + WAIT,
+        || false,
+    ) else {
+        panic!("expected shared channel for m4");
+    };
+    let Open::Shared(same_alias) = registry.open_with_keys(
+        "penso@m4",
+        HostKeys::Verify,
+        Lane::Stream,
+        Instant::now() + WAIT,
+        || false,
+    ) else {
+        panic!("expected shared channel for penso@m4");
+    };
+    assert_eq!(first.socket, same_alias.socket);
+    assert_eq!(fixture.starts(), 1);
+
+    // Different account on the same host gets its own master and ControlPath.
+    let Open::Shared(other_user) = registry.open_with_keys(
+        "bob@m4",
+        HostKeys::Verify,
+        Lane::Quick,
+        Instant::now() + WAIT,
+        || false,
+    ) else {
+        panic!("expected shared channel for bob@m4");
+    };
+    assert_ne!(first.socket, other_user.socket);
     assert_eq!(fixture.starts(), 2);
-    assert_ne!(streams[0].socket, streams[per_master].socket);
-    // Both full: the next stream connects directly, and no third master starts.
-    assert!(open(&registry, Lane::Stream).is_none());
-    assert_eq!(fixture.starts(), 2);
+
+    // Same host & account with a different key gets its own master and ControlPath.
+    let Open::Shared(other_key) = registry.open_with_keys(
+        "m4-altkey",
+        HostKeys::Verify,
+        Lane::Quick,
+        Instant::now() + WAIT,
+        || false,
+    ) else {
+        panic!("expected shared channel for m4-altkey");
+    };
+    assert_ne!(first.socket, other_key.socket);
+    assert_ne!(other_user.socket, other_key.socket);
+    assert_eq!(fixture.starts(), 3);
+
+    // Different host-key policy on the same host stays isolated.
+    let Open::Shared(unverified) = registry.open_with_keys(
+        "m4",
+        HostKeys::Skip,
+        Lane::Quick,
+        Instant::now() + WAIT,
+        || false,
+    ) else {
+        panic!("expected shared channel for unverified m4");
+    };
+    assert_ne!(first.socket, unverified.socket);
+    assert_eq!(fixture.starts(), 4);
 }
 
 #[test]
 fn a_users_own_master_is_remembered_for_the_host() {
-    let (registry, fixture) = fake_with("remembered-master", "exit 0", READY, IDLE);
-    assert!(open(&registry, Lane::Stream).is_none());
+    let (registry, fixture) = fake_with("remembered-master", "exit 0", "exit 255", READY, IDLE);
+    assert!(matches!(open(&registry, Lane::Stream), Open::UserMaster));
     assert!(registry.rides_user_master("devbox", Lane::Stream));
     // The user's master closes: it is forgotten, not counted on.
     let check = fixture.dir.join("ssh");
@@ -129,45 +250,104 @@ fn a_users_own_master_is_remembered_for_the_host() {
     // No master of this process's was started for it.
     assert_eq!(fixture.starts(), 0);
     let (registry, _fixture) = fake("own-master", READY);
-    assert!(open(&registry, Lane::Stream).is_some());
+    assert!(matches!(open(&registry, Lane::Stream), Open::Shared(_)));
     assert!(!registry.rides_user_master("devbox", Lane::Stream));
 }
 
 #[test]
-fn a_full_master_sends_the_next_command_direct() {
-    let (registry, fixture) = fake("full", READY);
-    let mut quick: Vec<Channel> = (0..Lane::Quick.channels())
-        .map(|_| open(&registry, Lane::Quick).unwrap())
+fn a_full_master_waits_for_a_freed_channel_instead_of_opening_a_second_login() {
+    let (registry, fixture) = fake("full-wait", READY);
+    let mut held: Vec<Channel> = (0..MAX_CHANNELS)
+        .map(|_| open_shared(&registry, Lane::Quick))
         .collect();
-    assert!(open(&registry, Lane::Quick).is_none());
-    quick.pop();
-    assert!(open(&registry, Lane::Quick).is_some());
-    let bulk: Vec<Channel> = (0..Lane::Bulk.channels())
-        .map(|_| open(&registry, Lane::Bulk).unwrap())
-        .collect();
-    assert!(open(&registry, Lane::Bulk).is_none());
-    // Each lane has its own master.
-    assert_ne!(quick[0].socket, bulk[0].socket);
-    assert_eq!(fixture.starts(), 2);
-}
-
-#[test]
-fn a_master_that_fails_to_start_is_not_tried_again_until_the_backoff_ends() {
-    let (registry, fixture) = fake("failing", "exit 255");
-    assert!(open(&registry, Lane::Quick).is_none());
-    assert!(open(&registry, Lane::Quick).is_none());
+    let socket = held[0].socket.clone();
+    // With all channels busy and a short deadline, times out without starting a second master.
+    assert!(matches!(
+        registry.open(
+            "devbox",
+            Lane::Quick,
+            Instant::now() + Duration::from_millis(80),
+            || false
+        ),
+        Open::Timeout
+    ));
     assert_eq!(fixture.starts(), 1);
-    // Once the backoff has passed, one more master is tried.
-    let key = ("devbox".to_owned(), Lane::Quick);
-    registry.lock().get_mut(&key).unwrap().phase = Phase::Direct {
-        until: Instant::now(),
-    };
-    assert!(open(&registry, Lane::Quick).is_none());
+    // A waiting command reuses the same master as soon as one slot frees up.
+    let waiter = thread::spawn({
+        let registry = registry.clone();
+        move || open_shared(&registry, Lane::Bulk)
+    });
+    thread::sleep(Duration::from_millis(60));
+    held.pop();
+    let reused = waiter.join().unwrap();
+    assert_eq!(reused.socket, socket);
+    assert_eq!(fixture.starts(), 1);
+}
+
+#[test]
+fn stream_channels_leave_headroom_for_quick_and_bulk_commands() {
+    let (registry, fixture) = fake("stream-cap", READY);
+    let streams: Vec<Channel> = (0..MAX_STREAM_CHANNELS)
+        .map(|_| open_shared(&registry, Lane::Stream))
+        .collect();
+    assert_eq!(fixture.starts(), 1);
+    // Stream channels are capped below MAX_CHANNELS without starting a second master.
+    assert!(matches!(
+        registry.open(
+            "devbox",
+            Lane::Stream,
+            Instant::now() + Duration::from_millis(100),
+            || false,
+        ),
+        Open::Timeout
+    ));
+    assert_eq!(fixture.starts(), 1);
+    // Quick and Bulk commands still get the reserved channels on the same master.
+    let quick: Vec<Channel> = (0..(MAX_CHANNELS - MAX_STREAM_CHANNELS))
+        .map(|_| open_shared(&registry, Lane::Quick))
+        .collect();
+    assert_eq!(fixture.starts(), 1);
+    assert_eq!(quick[0].socket, streams[0].socket);
+}
+
+#[test]
+fn a_master_that_fails_to_start_backs_off_without_direct_login_fallback() {
+    let (registry, fixture) = fake(
+        "failing",
+        "printf 'Permission denied (publickey).\\n' >&2; exit 255",
+    );
+    assert!(matches!(
+        open(&registry, Lane::Quick),
+        Open::Refused(SshFailure::Auth)
+    ));
+    // During backoff, subsequent commands see the classified refusal without re-dialing.
+    assert!(matches!(
+        open(&registry, Lane::Quick),
+        Open::Refused(SshFailure::Auth)
+    ));
+    assert_eq!(fixture.starts(), 1);
+    // Explicit probe clearance retries immediately.
+    registry.clear_failure("devbox", HostKeys::Verify);
+    assert!(matches!(
+        open(&registry, Lane::Quick),
+        Open::Refused(SshFailure::Auth)
+    ));
     assert_eq!(fixture.starts(), 2);
 }
 
 #[test]
-fn a_waiting_command_connects_directly_at_its_deadline() {
+fn unsupported_master_options_fall_back_to_direct_connection() {
+    let (registry, fixture) = fake(
+        "unsupported",
+        "printf 'command-line line 0: Bad configuration option: forkafterauthentication\\n' >&2; exit 255",
+    );
+    assert!(matches!(open(&registry, Lane::Quick), Open::Direct));
+    assert!(matches!(open(&registry, Lane::Quick), Open::Direct));
+    assert_eq!(fixture.starts(), 1);
+}
+
+#[test]
+fn a_waiting_command_stops_at_its_deadline_while_the_master_finishes_starting() {
     let (registry, fixture) = fake(
         "slow",
         &format!(r#"while [ ! -f "${{pid%/*}}/ready" ]; do sleep 0.01; done; {READY}"#),
@@ -186,17 +366,12 @@ fn a_waiting_command_connects_directly_at_its_deadline() {
         }
     });
     wait_until(|| fixture.starts() == 1);
-    // The master cannot become ready until we release it. Returning now proves
-    // the caller's own deadline ended the wait, independent of startup speed.
-    assert!(result.recv_timeout(WAIT).unwrap().is_none());
+    // Caller's deadline ends the wait with Timeout (not Direct), while the
+    // master it started still comes up for subsequent commands.
+    assert!(matches!(result.recv_timeout(WAIT).unwrap(), Open::Timeout));
     waiting.join().unwrap();
-    // The master it asked for still comes up for the next command.
     fs::write(fixture.dir.join("ready"), "").unwrap();
-    assert!(
-        open(&registry, Lane::Quick).is_some(),
-        "master state after release: {:?}",
-        registry.lock()
-    );
+    assert!(matches!(open(&registry, Lane::Quick), Open::Shared(_)));
     assert_eq!(fixture.starts(), 1);
 }
 
@@ -204,40 +379,76 @@ fn a_waiting_command_connects_directly_at_its_deadline() {
 fn a_cancelled_command_stops_waiting() {
     let (registry, _fixture) = fake("cancelled", &format!("sleep 1; {READY}"));
     let started = Instant::now();
-    assert!(
-        registry
-            .open("devbox", Lane::Quick, Instant::now() + WAIT, || true)
-            .is_none()
-    );
+    assert!(matches!(
+        registry.open("devbox", Lane::Quick, Instant::now() + WAIT, || true),
+        Open::Cancelled
+    ));
     assert!(started.elapsed() < Duration::from_millis(900));
 }
 
 #[test]
 fn a_master_that_ended_is_replaced() {
     let (registry, fixture) = fake("ended", r#"echo $$ > "$pid"; : > "$socket"; sleep 0.3"#);
-    let first = open(&registry, Lane::Quick).unwrap();
+    let first = open_shared(&registry, Lane::Quick);
     let (socket, pid) = (first.socket.clone(), fixture.pid(&first.socket));
     drop(first);
     wait_until(|| !alive(&pid));
-    // Its watchdog cleans up after the master, and the master counts as
-    // live until the watchdog has exited too.
     wait_until(|| {
         let mut hosts = registry.lock();
         sweep(&mut hosts, Instant::now(), IDLE);
         hosts.values().all(|host| host.masters.is_empty())
     });
-    let second = open(&registry, Lane::Quick).unwrap();
+    let second = open_shared(&registry, Lane::Quick);
     assert_ne!(second.socket, socket);
     assert_eq!(fixture.starts(), 2);
 }
 
 #[test]
+fn a_stale_or_missing_control_socket_evicts_and_replaces_the_master() {
+    let (registry, fixture) = fake("stale-socket", READY);
+    let first = open_shared(&registry, Lane::Quick);
+    let first_socket = first.socket.clone();
+    let first_pid = fixture.pid(&first_socket);
+    drop(first);
+    // Remove the control socket while the master process still runs.
+    fs::remove_file(&first_socket).unwrap();
+    let second = open_shared(&registry, Lane::Quick);
+    assert_ne!(second.socket, first_socket);
+    assert_eq!(fixture.starts(), 2);
+    wait_until(|| !alive(&first_pid));
+
+    // Stale vs live Unix socket classification.
+    assert!(socket_connect_alive(Ok(())));
+    assert!(!socket_connect_alive(Err(
+        io::ErrorKind::ConnectionRefused.into()
+    )));
+    assert!(!socket_connect_alive(Err(io::ErrorKind::NotFound.into())));
+    assert!(socket_connect_alive(Err(
+        io::ErrorKind::PermissionDenied.into()
+    )));
+
+    // When the environment allows connecting to local Unix sockets, verify
+    // live vs dropped listeners end to end.
+    let dir = ControlDir::create("herdr-mux-stale-sock").unwrap();
+    let sock = dir.socket();
+    let listener = UnixListener::bind(&sock).unwrap();
+    if !matches!(
+        UnixStream::connect(&sock),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied
+    ) {
+        assert!(socket_alive(&sock));
+        drop(listener);
+        assert!(!socket_alive(&sock));
+    }
+}
+
+#[test]
 fn a_retired_master_finishes_its_commands_then_stops() {
     let (registry, fixture) = fake("retired", READY);
-    let old = open(&registry, Lane::Quick).unwrap();
+    let old = open_shared(&registry, Lane::Quick);
     let old_pid = fixture.pid(&old.socket);
     registry.retire("devbox");
-    let new = open(&registry, Lane::Quick).unwrap();
+    let new = open_shared(&registry, Lane::Quick);
     assert_ne!(new.socket, old.socket);
     assert_eq!(fixture.starts(), 2);
     // The retired master still serves the command on it.
@@ -251,10 +462,9 @@ fn a_retired_master_finishes_its_commands_then_stops() {
 
 #[test]
 fn an_idle_master_is_stopped() {
-    // Nothing else happens after the last command: the master still stops.
     let idle = Duration::from_millis(500);
-    let (registry, fixture) = fake_with("idle", "exit 255", READY, idle);
-    let channel = open(&registry, Lane::Quick).unwrap();
+    let (registry, fixture) = fake_with("idle", "exit 255", "exit 255", READY, idle);
+    let channel = open_shared(&registry, Lane::Quick);
     let pid = fixture.pid(&channel.socket);
     drop(channel);
     let dropped = Instant::now();
@@ -267,8 +477,8 @@ fn an_idle_master_is_stopped() {
 #[test]
 fn a_used_master_is_not_stopped_while_busy_or_soon_after() {
     let idle = Duration::from_millis(500);
-    let (registry, fixture) = fake_with("busy", "exit 255", READY, idle);
-    let channel = open(&registry, Lane::Quick).unwrap();
+    let (registry, fixture) = fake_with("busy", "exit 255", "exit 255", READY, idle);
+    let channel = open_shared(&registry, Lane::Quick);
     let pid = fixture.pid(&channel.socket);
     thread::sleep(idle * 2);
     assert!(alive(&pid));
@@ -283,13 +493,16 @@ fn a_master_still_starting_when_the_host_is_retired_is_not_used() {
     let (registry, fixture) = fake("retired-starting", &format!("sleep 0.5; {READY}"));
     let waiting = thread::spawn({
         let registry = registry.clone();
-        move || open(&registry, Lane::Quick).unwrap()
+        move || open_shared(&registry, Lane::Quick)
     });
     wait_until(|| fixture.starts() == 1);
     registry.retire("devbox");
     let channel = waiting.join().unwrap();
     assert_eq!(fixture.starts(), 2);
-    let key = ("devbox".to_owned(), Lane::Quick);
+    let key = Key::Literal {
+        target: "devbox".to_owned(),
+        host_keys: HostKeys::Verify,
+    };
     let hosts = registry.lock();
     let masters = &hosts[&key].masters;
     assert_eq!(masters.len(), 1);
@@ -298,10 +511,8 @@ fn a_master_still_starting_when_the_host_is_retired_is_not_used() {
 
 #[test]
 fn the_master_ends_when_this_process_goes_away() {
-    // A crash kills nothing on its own: only the closed pipe remains. Killing
-    // the watchdog shell outright and then closing the pipe stands in for it.
     let (registry, fixture) = fake("orphan", READY);
-    let mut master = launch(&registry.program, "devbox", Lane::Quick, 1).unwrap();
+    let mut master = launch(&registry.program, "devbox", HostKeys::Verify, true, 1).unwrap();
     let pid = fixture.pid(&master.socket);
     let mut shell = master.process.child.take().unwrap();
     shell.kill().unwrap();
@@ -312,27 +523,26 @@ fn the_master_ends_when_this_process_goes_away() {
 }
 
 #[test]
-fn masters_are_private_foreground_children_and_channels_never_become_masters() {
+fn masters_are_private_foreground_children_and_channels_reuse_control_path() {
     let socket = Path::new("/tmp/herdr-mux-1-1/c");
-    let quick = master_args("me@box", Lane::Quick, socket);
+    let master = master_args("me@box", HostKeys::Verify, socket);
     let has = |args: &[String], option: &str| args.iter().any(|arg| arg == option);
     for option in [
         "ControlMaster=yes",
         "ControlPersist=no",
         "ForkAfterAuthentication=no",
+        "StrictHostKeyChecking=yes",
         "BatchMode=yes",
         "ControlPath=/tmp/herdr-mux-1-1/c",
-        "Compression=yes",
     ] {
-        assert!(has(&quick, option), "{option}");
+        assert!(has(&master, option), "{option}");
     }
-    assert_eq!(quick[..2], ["-N", "-T"]);
-    assert_eq!(quick[quick.len() - 2..], ["--", "me@box"]);
-    let bulk = master_args("me@box", Lane::Bulk, socket);
-    assert!(has(&bulk, "Compression=no"));
-    assert!(!has(&bulk, "Compression=yes"));
+    assert!(!has(&master, "Compression=yes"));
+    assert_eq!(master[..2], ["-N", "-T"]);
+    assert_eq!(master[master.len() - 2..], ["--", "me@box"]);
+    assert!(!has(&master, "ControlPath=none"));
 
-    let channel = channel_command("me@box", "true", socket);
+    let channel = channel_command("me@box", HostKeys::Verify, "true", socket);
     let args: Vec<_> = channel
         .get_args()
         .map(|arg| arg.to_string_lossy().into_owned())
@@ -340,6 +550,8 @@ fn masters_are_private_foreground_children_and_channels_never_become_masters() {
     // OpenSSH keeps the first value: the private socket, then never a master.
     assert_eq!(args[..2], ["-o", "ControlPath=/tmp/herdr-mux-1-1/c"]);
     assert!(has(&args, "ControlMaster=no"));
+    assert!(has(&args, "StrictHostKeyChecking=yes"));
+    assert!(!has(&args, "ControlPath=none"));
     assert_eq!(args[args.len() - 3..], ["--", "me@box", "true"]);
 }
 
@@ -352,14 +564,17 @@ fn commands_on_a_real_host_share_one_master() {
         let handles: Vec<_> = (0..6)
             .map(|_| {
                 scope.spawn(|| {
-                    let channel = registry
-                        .open(&target, Lane::Quick, Instant::now() + WAIT, || false)
-                        .unwrap();
-                    let output = channel_command(&target, "echo $PPID", &channel.socket)
-                        .stdin(Stdio::null())
-                        .stderr(Stdio::null())
-                        .output()
-                        .unwrap();
+                    let Open::Shared(channel) =
+                        registry.open(&target, Lane::Quick, Instant::now() + WAIT, || false)
+                    else {
+                        panic!("expected shared channel");
+                    };
+                    let output =
+                        channel_command(&target, HostKeys::Verify, "echo $PPID", &channel.socket)
+                            .stdin(Stdio::null())
+                            .stderr(Stdio::null())
+                            .output()
+                            .unwrap();
                     assert!(output.status.success());
                     String::from_utf8(output.stdout).unwrap()
                 })
@@ -367,7 +582,6 @@ fn commands_on_a_real_host_share_one_master() {
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    // Every command's shell has its own sshd session parent, all on one login.
     assert_eq!(outputs.len(), 6);
     assert_eq!(registry.lock().len(), 1);
     eprintln!("Shared channels ran: {outputs:?}");
@@ -376,22 +590,21 @@ fn commands_on_a_real_host_share_one_master() {
 #[test]
 fn only_a_reconnecting_bridge_retires_the_masters() {
     let (registry, fixture) = fake("bridge", READY);
-    let first = open(&registry, Lane::Quick).unwrap();
+    let first = open_shared(&registry, Lane::Quick);
     // The first connect of a bridge keeps the master a startup read opened.
     assert!(!registry.bridge_connecting("devbox", "default"));
     assert!(!registry.bridge_connecting("devbox", "work"));
-    assert_eq!(open(&registry, Lane::Quick).unwrap().socket, first.socket);
+    assert_eq!(open_shared(&registry, Lane::Quick).socket, first.socket);
     // A reconnect may take another network path.
     assert!(registry.bridge_connecting("devbox", "default"));
-    assert_ne!(open(&registry, Lane::Quick).unwrap().socket, first.socket);
+    assert_ne!(open_shared(&registry, Lane::Quick).socket, first.socket);
     assert_eq!(fixture.starts(), 2);
 }
 
 #[test]
 fn a_master_that_ignores_sigterm_is_still_ended() {
-    // `ssh` keeps SIGTERM ignored when it started with it ignored.
     let (registry, fixture) = fake("ignores-term", &format!("trap '' TERM; {READY}"));
-    let channel = open(&registry, Lane::Quick).unwrap();
+    let channel = open_shared(&registry, Lane::Quick);
     let pid = fixture.pid(&channel.socket);
     drop(channel);
     sweep(&mut registry.lock(), Instant::now() + IDLE, IDLE);
@@ -400,10 +613,6 @@ fn a_master_that_ignores_sigterm_is_still_ended() {
 
 #[test]
 fn a_watchdog_that_inherits_ignored_sigterm_leaves_no_watcher_behind() {
-    // A GUI application can start with SIGTERM ignored, and the watchdog and
-    // its watcher inherit that. Once the master exits by itself, nothing may
-    // still hold the pipe: a lingering watcher would signal the master's
-    // reaped pid when the pipe later closes.
     let dir = ControlDir::create("herdr-mux-test").unwrap();
     let mut watchdog = Command::new("/bin/sh")
         .args([
@@ -429,10 +638,8 @@ fn a_watchdog_that_inherits_ignored_sigterm_leaves_no_watcher_behind() {
 
 #[test]
 fn a_host_with_the_users_own_master_gets_none_of_ours() {
-    // Commands connecting directly ride the user's master, which may carry
-    // an interactive login this one could not make.
-    let (registry, fixture) = fake_with("user-master", "exit 0", READY, IDLE);
-    assert!(open(&registry, Lane::Quick).is_none());
+    let (registry, fixture) = fake_with("user-master", "exit 0", "exit 255", READY, IDLE);
+    assert!(matches!(open(&registry, Lane::Quick), Open::UserMaster));
     assert_eq!(fixture.starts(), 0);
 }
 
@@ -443,20 +650,24 @@ fn repeated_failures_back_off_longer_up_to_a_ceiling() {
     assert_eq!(backoff(3), BACKOFF * 4);
     assert_eq!(backoff(40), MAX_BACKOFF);
     let (registry, _fixture) = fake("backoff", "exit 255");
-    let key = ("devbox".to_owned(), Lane::Quick);
+    let key = Key::Literal {
+        target: "devbox".to_owned(),
+        host_keys: HostKeys::Verify,
+    };
     for failures in 1..=3 {
         let asked = Instant::now();
-        assert!(open(&registry, Lane::Quick).is_none());
+        assert!(matches!(open(&registry, Lane::Quick), Open::Refused(_)));
         let mut hosts = registry.lock();
         let host = hosts.get_mut(&key).unwrap();
         assert_eq!(host.failures, failures);
-        let Phase::Direct { until } = host.phase else {
+        let Phase::Failed { until, .. } = host.phase else {
             panic!("not backing off");
         };
         assert!(until >= asked + backoff(failures));
         // Let the next open try again at once.
-        host.phase = Phase::Direct {
+        host.phase = Phase::Failed {
             until: Instant::now(),
+            failure: None,
         };
     }
 }
@@ -464,9 +675,7 @@ fn repeated_failures_back_off_longer_up_to_a_ceiling() {
 #[test]
 fn a_master_for_a_skipped_host_reads_no_known_hosts_ahead_of_the_default() {
     let socket = Path::new("/tmp/herdr-mux-1-1/c");
-    crate::ssh::set_host_keys("skipped-master.test", crate::ssh::HostKeys::Skip);
-    let args = master_args("skipped-master.test", Lane::Quick, socket);
-    crate::ssh::set_host_keys("skipped-master.test", crate::ssh::HostKeys::Verify);
+    let args = master_args("skipped-master.test", HostKeys::Skip, socket);
     let at = |option: &str| args.iter().position(|arg| arg == option);
     let strict = at("StrictHostKeyChecking=yes").unwrap();
     for option in [
@@ -476,8 +685,7 @@ fn a_master_for_a_skipped_host_reads_no_known_hosts_ahead_of_the_default() {
     ] {
         assert!(at(option).is_some_and(|at| at < strict), "{option}");
     }
-    // A verified host gets none of it.
-    let verified = master_args("verified-master.test", Lane::Quick, socket);
+    let verified = master_args("verified-master.test", HostKeys::Verify, socket);
     assert!(
         !verified
             .iter()
@@ -491,7 +699,6 @@ fn reconnects_and_new_host_keys_advance_the_generation() {
     let before = super::super::generation(target);
     super::super::host_keys_changed(target);
     assert_eq!(super::super::generation(target), before + 1);
-    // Another target's is its own.
     assert_eq!(super::super::generation("generation-other-host"), 0);
 }
 
@@ -499,72 +706,42 @@ fn reconnects_and_new_host_keys_advance_the_generation() {
 fn relay_lanes_share_one_master() {
     let relay = "penso@r-0123456789abcdef.sheprd.invalid";
     let (registry, fixture) = fake("relay-shared", READY);
-    let quick = registry
-        .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
-        .unwrap();
-    let bulk = registry
-        .open(relay, Lane::Bulk, Instant::now() + WAIT, || false)
-        .unwrap();
-    let stream = registry
-        .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
-        .unwrap();
+    let Open::Shared(quick) = registry.open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+    else {
+        panic!("expected shared quick channel");
+    };
+    let Open::Shared(bulk) = registry.open(relay, Lane::Bulk, Instant::now() + WAIT, || false)
+    else {
+        panic!("expected shared bulk channel");
+    };
+    let Open::Shared(stream) = registry.open(relay, Lane::Stream, Instant::now() + WAIT, || false)
+    else {
+        panic!("expected shared stream channel");
+    };
     assert_eq!(fixture.starts(), 1);
     assert_eq!(quick.socket, bulk.socket);
     assert_eq!(quick.socket, stream.socket);
 }
 
 #[test]
-fn relay_commands_wait_for_a_freed_channel_on_the_single_master() {
-    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
-    let (registry, fixture) = fake("relay-wait", READY);
-    let mut held: Vec<Channel> = (0..Lane::Quick.channels())
-        .map(|_| {
-            registry
-                .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
-                .unwrap()
-        })
-        .collect();
-    let socket = held[0].socket.clone();
-    let waiter = thread::spawn({
-        let registry = registry.clone();
-        move || {
-            registry
-                .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
-                .unwrap()
-        }
-    });
-    thread::sleep(Duration::from_millis(80));
-    // Free one channel: the waiting stream command reuses the same master.
-    held.pop();
-    let reused = waiter.join().unwrap();
-    assert_eq!(reused.socket, socket);
-    assert_eq!(fixture.starts(), 1);
-}
-
-#[test]
 fn bridge_connected_clears_master_start_backoff() {
     let relay = "penso@r-0123456789abcdef.sheprd.invalid";
     let (registry, fixture) = fake("bridge-connected", "exit 255");
-    assert!(
-        registry
-            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
-            .is_none()
-    );
+    assert!(matches!(
+        registry.open(relay, Lane::Stream, Instant::now() + WAIT, || false),
+        Open::Refused(_)
+    ));
     assert_eq!(fixture.starts(), 1);
-    // Still in backoff without a bridge connect.
-    assert!(
-        registry
-            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
-            .is_none()
-    );
+    assert!(matches!(
+        registry.open(relay, Lane::Stream, Instant::now() + WAIT, || false),
+        Open::Refused(_)
+    ));
     assert_eq!(fixture.starts(), 1);
-    // Once a bridge connects, the backoff clears and the next open retries.
     registry.bridge_connected(relay);
-    assert!(
-        registry
-            .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
-            .is_none()
-    );
+    assert!(matches!(
+        registry.open(relay, Lane::Stream, Instant::now() + WAIT, || false),
+        Open::Refused(_)
+    ));
     assert_eq!(fixture.starts(), 2);
 }
 
@@ -579,25 +756,11 @@ fn relay_master_backoff_stays_short() {
 #[test]
 fn relay_master_launch_skips_user_master_check() {
     let relay = "penso@r-0123456789abcdef.sheprd.invalid";
-    // Even if `ssh -O check` would answer 0, relay targets never ride a user master.
-    let (registry, fixture) = fake_with("relay-skip-check", "exit 0", READY, IDLE);
-    let channel = registry
-        .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
-        .unwrap();
-    assert_eq!(fixture.starts(), 1);
-    drop(channel);
-}
-
-#[test]
-fn warm_starts_a_master_in_the_background_once() {
-    let (registry, fixture) = fake("warm", READY);
-    registry.warm("devbox");
-    registry.warm("devbox");
-    wait_until(|| fixture.starts() == 1);
-    let channel = open(&registry, Lane::Quick).unwrap();
-    assert_eq!(fixture.starts(), 1);
-    // Calling warm while a master is live starts nothing more.
-    registry.warm("devbox");
+    let (registry, fixture) = fake_with("relay-skip-check", "exit 0", "exit 255", READY, IDLE);
+    let Open::Shared(channel) = registry.open(relay, Lane::Quick, Instant::now() + WAIT, || false)
+    else {
+        panic!("expected shared channel");
+    };
     assert_eq!(fixture.starts(), 1);
     drop(channel);
 }
@@ -605,24 +768,20 @@ fn warm_starts_a_master_in_the_background_once() {
 #[test]
 fn forward_leases_share_the_master_without_consuming_session_channels() {
     let idle = Duration::from_millis(500);
-    let (registry, fixture) = fake_with("forward-lease", "exit 255", READY, idle);
-    let channels: Vec<Channel> = (0..Lane::Quick.channels())
-        .map(|_| {
-            registry
-                .open("devbox", Lane::Quick, Instant::now() + WAIT, || false)
-                .unwrap()
-        })
+    let (registry, fixture) = fake_with("forward-lease", "exit 255", "exit 255", READY, idle);
+    let channels: Vec<Channel> = (0..MAX_CHANNELS)
+        .map(|_| open_shared(&registry, Lane::Quick))
         .collect();
-    // Even with all 8 session channels busy, a forward lease attaches to the same master.
-    let lease = registry
-        .open_forward("devbox", Instant::now() + WAIT, || false)
-        .unwrap();
+    let OpenForward::Shared(lease) =
+        registry.open_forward("devbox", Instant::now() + WAIT, || false)
+    else {
+        panic!("expected shared forward lease");
+    };
     assert_eq!(fixture.starts(), 1);
     assert_eq!(lease.socket, channels[0].socket);
     assert!(lease.master_alive());
     let pid = fixture.pid(&lease.socket);
     drop(channels);
-    // The forward lease keeps the master alive past the idle timeout.
     thread::sleep(idle * 2);
     assert!(alive(&pid));
     assert!(lease.master_alive());
@@ -631,38 +790,32 @@ fn forward_leases_share_the_master_without_consuming_session_channels() {
 }
 
 #[test]
-fn relay_stream_channels_leave_headroom_for_quick_commands() {
-    let relay = "penso@r-0123456789abcdef.sheprd.invalid";
-    let (registry, fixture) = fake("relay-stream-cap", READY);
-    let streams: Vec<Channel> = (0..RELAY_STREAM_CHANNELS)
-        .map(|_| {
-            registry
-                .open(relay, Lane::Stream, Instant::now() + WAIT, || false)
-                .unwrap()
-        })
-        .collect();
-    assert_eq!(fixture.starts(), 1);
-    // Stream channels are capped process-wide below the 8-channel master limit.
-    assert!(
-        registry
-            .open(
-                relay,
-                Lane::Stream,
-                Instant::now() + Duration::from_millis(120),
-                || false,
-            )
-            .is_none()
+fn tailscale_banner_on_master_start_is_reported_immediately() {
+    let (registry, fixture) = fake(
+        "tailscale-banner",
+        r#"printf '%s\n' \
+'Tailscale SSH requires an additional check to connect to alice@node1:' \
+'    https://login.tailscale.com/a/abc123' >&2
+sleep 30"#,
     );
-    // Quick commands still get the reserved channels on the same shared master.
-    let quick: Vec<Channel> = (0..(Lane::Quick.channels() - RELAY_STREAM_CHANNELS))
-        .map(|_| {
-            registry
-                .open(relay, Lane::Quick, Instant::now() + WAIT, || false)
-                .unwrap()
-        })
-        .collect();
+    let started = Instant::now();
+    match open(&registry, Lane::Quick) {
+        Open::Refused(SshFailure::Tailscale(check)) => {
+            assert_eq!(check.url(), Some("https://login.tailscale.com/a/abc123"));
+        }
+        other => panic!("expected Tailscale refusal, got {other:?}"),
+    }
+    assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(fixture.starts(), 1);
-    assert_eq!(quick[0].socket, streams[0].socket);
-    drop(quick);
-    drop(streams);
+}
+
+#[test]
+fn master_launch_skips_user_master_check_when_config_has_no_control_path() {
+    let resolve = "printf 'user penso\\nhostname fast.example\\nport 22\\n'; exit 0";
+    // Even though `-O check` would return 0, `ssh -G` reported no ControlPath,
+    // so `launch` skips spawning `ssh -O check` and starts our master directly.
+    let (registry, fixture) = fake_with("skip-check", "exit 0", resolve, READY, IDLE);
+    let channel = open_shared(&registry, Lane::Quick);
+    assert_eq!(fixture.starts(), 1);
+    drop(channel);
 }

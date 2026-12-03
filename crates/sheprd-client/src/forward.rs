@@ -109,8 +109,14 @@ impl SharedForward {
         cancelled: impl Fn() -> bool,
     ) -> Result<Option<Self>> {
         validate_target(target)?;
-        let Some(lease) = ssh::mux::open_forward(target, deadline, &cancelled) else {
-            return Ok(None);
+        let lease = match ssh::mux::open_forward(target, deadline, &cancelled) {
+            ssh::mux::OpenForward::Shared(lease) => lease,
+            ssh::mux::OpenForward::Direct => return Ok(None),
+            ssh::mux::OpenForward::Refused(failure) => {
+                return Err(ssh::Error::Refused(failure).into());
+            }
+            ssh::mux::OpenForward::Cancelled => return Err(ssh::Error::Cancelled.into()),
+            ssh::mux::OpenForward::Timeout => return Err(ssh::Error::Timeout.into()),
         };
         let spec = forward_spec(local, address, remote);
         let request = ssh::run(
@@ -232,13 +238,24 @@ impl PortForward {
         thread::Builder::new()
             .name("herdr-port-forward".into())
             .spawn(move || {
-                if let Some(lease) =
-                    ssh::mux::open_forward(&shared_target, Instant::now() + READY_TIMEOUT, || {
-                        lock(&shared).stopped
-                    })
-                {
-                    run_shared(&shared, &shared_target, remote_port, lease, &sender);
-                    return;
+                match ssh::mux::open_forward(&shared_target, Instant::now() + READY_TIMEOUT, || {
+                    lock(&shared).stopped
+                }) {
+                    ssh::mux::OpenForward::Shared(lease) => {
+                        run_shared(&shared, &shared_target, remote_port, lease, &sender);
+                        return;
+                    }
+                    ssh::mux::OpenForward::Direct => {}
+                    ssh::mux::OpenForward::Cancelled => return,
+                    ssh::mux::OpenForward::Timeout => {
+                        let _ = sender.try_send(ForwardEvent::Ended(Error::ForwardTimeout));
+                        return;
+                    }
+                    ssh::mux::OpenForward::Refused(failure) => {
+                        let _ = sender
+                            .try_send(ForwardEvent::Ended(ssh::Error::Refused(failure).into()));
+                        return;
+                    }
                 }
                 let result = run(
                     &shared,

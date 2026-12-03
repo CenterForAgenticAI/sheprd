@@ -19,12 +19,14 @@ impl CommandHost for Device {
         run: CommandTask<'_>,
     ) -> Result<(), Error> {
         match &self.0 {
-            ConnectTarget::Ssh { target, .. } if persistent => {
-                run(sheprd_client::ssh::script_command(target, script)?)
-            }
             ConnectTarget::Ssh { target, .. } => {
+                let lane = if persistent {
+                    SshLane::Stream
+                } else {
+                    SshLane::Quick
+                };
                 let (command, _channel) =
-                    sheprd_client::ssh::shared_script_command(target, script, SshLane::Quick)?;
+                    sheprd_client::ssh::shared_script_command(target, script, lane)?;
                 run(command)
             }
             ConnectTarget::Wsl { distro, .. } => {
