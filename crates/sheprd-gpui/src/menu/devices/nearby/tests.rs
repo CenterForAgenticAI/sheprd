@@ -316,3 +316,65 @@ fn stale_discovery_callbacks_do_not_modify_reopened_dialog(cx: &mut TestAppConte
         assert_eq!(setup(view).remote_hosts[0].label, "Studio");
     });
 }
+
+#[gpui::test]
+fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let pending = super::hosts::PendingEnrollment {
+        host: super::hosts::DiscoveredHost {
+            via_id: "ssh:m4max".into(),
+            via_label: "m4max".into(),
+            via_target: sheprd_client::ConnectTarget::Ssh {
+                target: "penso@m4max".into(),
+                session: "default".into(),
+            },
+            profile_id: "0123456789abcdef0123456789abcdef".into(),
+            label: "Studio".into(),
+            target: "penso@studio.local".into(),
+            session: "default".into(),
+        },
+        enrolled: sheprd_remote_control::control::desktop::DesktopEnrolled {
+            computer: "Studio".into(),
+            identity: "id".into(),
+            relays: vec!["https://relay.example".into()],
+            route: "route".into(),
+            user: "penso".into(),
+            host_keys: vec!["ssh-ed25519 AAAA".into()],
+        },
+        relay_host: "r-0123456789abcdef.sheprd.invalid".into(),
+        fingerprints: vec![super::hosts::HostKeyFingerprint {
+            kind: "ED25519".into(),
+            fingerprint: "SHA256:testfingerprint".into(),
+            host_file: "/etc/ssh/ssh_host_ed25519_key.pub".into(),
+        }],
+    };
+    view.update_in(cx, |view, window, cx| {
+        view.menu.nearby_setup.as_mut().unwrap().step = Step::ConfirmHostKey(Box::new(pending));
+        // Pressing Enter must never trust a peer-reported host key.
+        let enter = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: gpui::Modifiers::default(),
+                key: "enter".into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        view.add_nearby_key(&enter, window, cx);
+        assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
+
+        // Pressing Escape cancels cleanly back to Looking without saving.
+        let escape = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: gpui::Modifiers::default(),
+                key: "escape".into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        view.add_nearby_key(&escape, window, cx);
+        assert_eq!(setup(view).step, Step::Looking);
+        assert_eq!(view.menu.page, Some(Page::AddNearby));
+    });
+}

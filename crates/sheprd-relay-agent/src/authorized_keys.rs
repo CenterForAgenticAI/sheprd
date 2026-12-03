@@ -139,12 +139,66 @@ fn rewrite(path: &Path, ours: impl Fn(&str) -> bool, added: &[Vec<u8>]) -> Resul
     rewrite_matching(path, |line| fleet_tag(line).is_some_and(&ours), added)
 }
 
+/// An exclusive cross-process lock for an `authorized_keys` file, shared by
+/// `sheprd-relay-agent` and `sheprd-remote-control` so concurrent enrollments,
+/// revocations, and fleet updates never overwrite one another or resurrect a
+/// removed key.
+#[derive(Debug)]
+pub struct Lock {
+    _file: fs::File,
+}
+
+/// Waits for an exclusive lock on the sibling lock file next to `path`,
+/// creating `path`'s parent directory with mode `0700` when missing and
+/// refusing a symlinked lock file. Blocking.
+pub fn lock(path: &Path) -> Result<Lock> {
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let name = path
+        .file_name()
+        .filter(|name| !name.is_empty())
+        .map_or_else(
+            || "authorized_keys".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+    let lock_path = parent.join(format!(".{name}.sheprd.lock"));
+    if let Ok(meta) = fs::symlink_metadata(&lock_path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(Error::Linked { path: lock_path });
+    }
+    files::create_private_dir(parent)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(&lock_path).map_err(|source| Error::Io {
+        path: lock_path.clone(),
+        source,
+    })?;
+    if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(Error::Linked { path: lock_path });
+    }
+    file.lock().map_err(|source| Error::Io {
+        path: lock_path,
+        source,
+    })?;
+    Ok(Lock { _file: file })
+}
+
 /// Rewrites `path` without the UTF-8 lines matching `remove`, then with
-/// `added`. Lines the user wrote stay byte for byte.
+/// `added`. Lines the user wrote stay byte for byte. Serialized across
+/// processes by [`lock`].
 fn rewrite_matching(path: &Path, remove: impl Fn(&str) -> bool, added: &[Vec<u8>]) -> Result<()> {
     let ours = |line: &[u8]| {
         std::str::from_utf8(line).is_ok_and(|line| remove(line.trim_end_matches('\r')))
     };
+    if added.is_empty() && path.parent().is_some_and(|parent| !parent.exists()) {
+        return Ok(());
+    }
+    let _lock = lock(path)?;
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(Error::Linked {

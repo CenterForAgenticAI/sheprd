@@ -1,7 +1,7 @@
 //! Drawing Nearby Sheprd: the computers found, then the code both screens
 //! show, then the wait for the other computer's answer.
 
-use super::{Found, NearbySetup, Step};
+use super::{Found, NearbySetup, Step, hosts::PendingEnrollment};
 use crate::SheprdWindow;
 use crate::fonts::StyledFont;
 use crate::i18n::fl;
@@ -72,6 +72,7 @@ impl SheprdWindow {
                         via = via.as_str()
                     )),
             ),
+            Step::ConfirmHostKey(pending) => body.child(self.nearby_confirm_host_key(pending)),
             Step::Saving(name) => body.child(
                 div()
                     .debug_selector(|| "nearby-setup-status".into())
@@ -88,6 +89,7 @@ impl SheprdWindow {
                     .child(error.clone()),
             );
         }
+        let confirming = matches!(setup.step, Step::ConfirmHostKey(_));
         let busy = setup.step != Step::Looking && !matches!(setup.step, Step::Saving(_));
         let footer = div()
             .flex_none()
@@ -96,6 +98,7 @@ impl SheprdWindow {
             .border_color(rgb(theme.active))
             .flex()
             .justify_end()
+            .gap(px(8.))
             .when(busy, |footer| {
                 footer.child(
                     div()
@@ -107,6 +110,22 @@ impl SheprdWindow {
                         .cursor_pointer()
                         .child(fl!("devices-nearby-cancel"))
                         .on_click(cx.listener(|this, _, _, cx| this.stop_nearby_pairing(cx))),
+                )
+            })
+            .when(confirming, |footer| {
+                // Enter never trusts a peer-reported host key: only an explicit click does.
+                footer.child(
+                    div()
+                        .id("nearby-setup-trust")
+                        .debug_selector(|| "nearby-setup-trust".into())
+                        .p(px(8.))
+                        .rounded(px(crate::config::corners::CONTROL))
+                        .bg(rgb(theme.active))
+                        .cursor_pointer()
+                        .child(fl!("devices-nearby-confirm-host-key-trust"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.confirm_remote_host(window, cx);
+                        })),
                 )
             });
         frame(
@@ -178,8 +197,8 @@ impl SheprdWindow {
                             .text_color(rgb(theme.muted))
                             .child(fl!("devices-nearby-host-add")),
                     )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.add_remote_host(index, window, cx);
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.add_remote_host(index, cx);
                     })),
             );
         }
@@ -253,6 +272,66 @@ impl SheprdWindow {
             );
         }
         list
+    }
+
+    /// SSH host key fingerprints returned through a peer, shown for explicit
+    /// verification before `desktop-save` pins them locally.
+    fn nearby_confirm_host_key(&self, pending: &PendingEnrollment) -> Div {
+        let theme = &self.theme;
+        let computer = if pending.enrolled.computer.is_empty() {
+            pending.host.label.as_str()
+        } else {
+            pending.enrolled.computer.as_str()
+        };
+        let mut fingerprints = div()
+            .debug_selector(|| "nearby-setup-host-key-fingerprints".into())
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .p(px(8.))
+            .rounded(px(crate::config::corners::CONTROL))
+            .bg(rgb(theme.active))
+            .font_family(self.config.terminal.family.clone());
+        for key in &pending.fingerprints {
+            fingerprints = fingerprints.child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(8.))
+                    .child(div().text_color(rgb(theme.muted)).child(key.kind.clone()))
+                    .child(div().min_w_0().child(key.fingerprint.clone())),
+            );
+        }
+        let host_file = pending
+            .fingerprints
+            .first()
+            .map_or("/etc/ssh/ssh_host_ed25519_key.pub", |key| {
+                key.host_file.as_str()
+            });
+        let login = format!("{}@{}", pending.enrolled.user, pending.relay_host);
+        div()
+            .debug_selector(|| "nearby-setup-confirm-host-key".into())
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(fl!(
+                "devices-nearby-confirm-host-key",
+                computer = computer,
+                via = pending.host.via_label.as_str()
+            ))
+            .child(
+                div()
+                    .text_color(rgb(theme.muted))
+                    .font_family(self.config.terminal.family.clone())
+                    .child(login),
+            )
+            .child(fingerprints)
+            .child(div().text_color(rgb(theme.muted)).child(fl!(
+                "devices-nearby-confirm-host-key-hint",
+                host_file = host_file,
+                computer = computer
+            )))
     }
 
     /// The code both screens show, and `status`, what happens next.

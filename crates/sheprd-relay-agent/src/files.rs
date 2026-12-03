@@ -72,7 +72,7 @@ pub fn write_private(path: &Path, content: &[u8]) -> Result<()> {
     written.map_err(io_error(path))
 }
 
-fn create_private_dir(dir: &Path) -> Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

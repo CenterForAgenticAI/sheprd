@@ -9,14 +9,22 @@ use crate::{
     remote::nearby::{self, desktop},
     teleport::Host,
 };
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
+};
 use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
 use sheprd_client::{ConnectTarget, SavedHost, ScriptLimits, relay_host, shell_quote};
+use sheprd_relay::RouteId;
 use sheprd_relay_agent::status::{RelayState, Report as AgentReport};
 use sheprd_remote_control::control::{
     desktop::{DesktopEnroll, DesktopEnrolled, DesktopSaved},
     relays::Offer as RelayOffer,
 };
-use std::{collections::BTreeSet, net::IpAddr, sync::atomic::AtomicBool, time::Duration};
+use std::{
+    collections::BTreeSet, io::Read as _, net::IpAddr, sync::atomic::AtomicBool, time::Duration,
+};
 
 /// Most connected peers queried when Add Device > Nearby Sheprd opens.
 pub(super) const MAX_PEERS: usize = 16;
@@ -291,14 +299,157 @@ fn valid_target(target: &str) -> bool {
             .is_some_and(|(user, _)| user.contains(':'))
 }
 
+/// Displayable SSH host key fingerprint computed from a `TYPE BASE64` key
+/// line, shown to the user before pinning keys reported through a peer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct HostKeyFingerprint {
+    pub(super) kind: String,
+    pub(super) fingerprint: String,
+    pub(super) host_file: String,
+}
+
+/// Validated enrollment answer returned through a peer, awaiting explicit user
+/// confirmation of its SSH host key fingerprints before `desktop-save` pins
+/// the host keys and relay route locally.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PendingEnrollment {
+    pub(super) host: DiscoveredHost,
+    pub(super) enrolled: DesktopEnrolled,
+    pub(super) relay_host: String,
+    pub(super) fingerprints: Vec<HostKeyFingerprint>,
+}
+
+/// Derives the 16-hex relay host id (`r-ID.sheprd.invalid`) from a base64url
+/// [`RouteId`].
+pub(super) fn route_host_id(route: &str) -> Option<String> {
+    let parsed = RouteId::parse(route)?;
+    Some(
+        parsed.as_bytes()[..relay_host::ID_LEN / 2]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
+}
+
+/// Parses `TYPE BASE64` SSH host key lines and computes their OpenSSH
+/// `SHA256:...` fingerprints. Returns `None` if empty or any key is invalid.
+pub(super) fn host_key_fingerprints(keys: &[String]) -> Option<Vec<HostKeyFingerprint>> {
+    if keys.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(keys.len());
+    for line in keys {
+        if line.len() > 16 * 1024 || line.chars().any(char::is_control) {
+            return None;
+        }
+        let mut parts = line.split_ascii_whitespace();
+        let (Some(raw_kind), Some(blob), None) = (parts.next(), parts.next(), parts.next()) else {
+            return None;
+        };
+        if !raw_kind.starts_with("ssh-") && !raw_kind.starts_with("ecdsa-") {
+            return None;
+        }
+        let decoded = STANDARD.decode(blob).ok()?;
+        let digest = Sha256::digest(&decoded);
+        let fingerprint = format!("SHA256:{}", STANDARD_NO_PAD.encode(digest));
+        let (kind, host_file) = match raw_kind {
+            "ssh-ed25519" => ("ED25519", "/etc/ssh/ssh_host_ed25519_key.pub"),
+            k if k.starts_with("ecdsa-") => ("ECDSA", "/etc/ssh/ssh_host_ecdsa_key.pub"),
+            "ssh-rsa" => ("RSA", "/etc/ssh/ssh_host_rsa_key.pub"),
+            other => (other, "/etc/ssh/ssh_host_ed25519_key.pub"),
+        };
+        out.push(HostKeyFingerprint {
+            kind: kind.to_owned(),
+            fingerprint,
+            host_file: host_file.to_owned(),
+        });
+    }
+    Some(out)
+}
+
+/// Reads the peer's own locally pinned SSH host keys (`TYPE BASE64`), if the
+/// peer is itself a relay host with a known-hosts file on this computer.
+fn peer_known_host_keys(via_target: &ConnectTarget) -> BTreeSet<String> {
+    let ConnectTarget::Ssh { target, .. } = via_target else {
+        return BTreeSet::new();
+    };
+    let Some(peer_id) = target_relay_id(target) else {
+        return BTreeSet::new();
+    };
+    let Ok(state_dir) = crate::remote::state_dir() else {
+        return BTreeSet::new();
+    };
+    let path = relay_host::known_hosts(&state_dir, &relay_host::host_name(peer_id));
+    let Ok(file) = std::fs::File::open(path) else {
+        return BTreeSet::new();
+    };
+    let mut text = String::new();
+    if file.take(64 * 1024).read_to_string(&mut text).is_err() {
+        return BTreeSet::new();
+    }
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_ascii_whitespace();
+            let (_host, kind, blob) = (parts.next()?, parts.next()?, parts.next()?);
+            Some(format!("{kind} {blob}"))
+        })
+        .collect()
+}
+
+/// Checks that `enrolled` matches the target `host` claimed by the peer, does
+/// not spoof this computer or the peer itself, and carries valid SSH host keys.
+pub(super) fn validate_enrolled(
+    host: &DiscoveredHost,
+    enrolled: &DesktopEnrolled,
+    self_route_id: Option<&str>,
+    peer_host_keys: &BTreeSet<String>,
+) -> Result<(String, Vec<HostKeyFingerprint>), String> {
+    let mismatch = || {
+        fl!(
+            "devices-nearby-enroll-mismatch",
+            computer = host.label.as_str(),
+            via = host.via_label.as_str()
+        )
+    };
+    let enrolled_id = route_host_id(&enrolled.route).ok_or_else(mismatch)?;
+    if self_route_id.is_some_and(|id| id.eq_ignore_ascii_case(&enrolled_id)) {
+        return Err(mismatch());
+    }
+    if let ConnectTarget::Ssh { target, .. } = &host.via_target
+        && target_relay_id(target).is_some_and(|peer_id| peer_id.eq_ignore_ascii_case(&enrolled_id))
+    {
+        return Err(mismatch());
+    }
+    if let Some(expected_id) = target_relay_id(&host.target)
+        && !expected_id.eq_ignore_ascii_case(&enrolled_id)
+    {
+        return Err(mismatch());
+    }
+    if let Some(expected_user) = target_user(&host.target)
+        && enrolled.user != expected_user
+    {
+        return Err(mismatch());
+    }
+    if enrolled
+        .host_keys
+        .iter()
+        .any(|key| peer_host_keys.contains(key))
+    {
+        return Err(mismatch());
+    }
+    let fingerprints = host_key_fingerprints(&enrolled.host_keys).ok_or_else(mismatch)?;
+    Ok((relay_host::host_name(&enrolled_id), fingerprints))
+}
+
 /// Enrolls this computer on `host` (e.g. `studio`) through `host.via_target`
-/// (e.g. `m4max`) over SSH, saves the relay record and pinned SSH host keys
-/// locally, and returns the saved `USER@r-ID.sheprd.invalid` target. Blocking.
+/// (e.g. `m4max`) over SSH, validates the returned identity against the target
+/// and peer, and returns a [`PendingEnrollment`] for the user to verify and
+/// confirm before `desktop-save` pins its host keys locally. Blocking.
 pub(super) fn enroll_via_peer(
     host: &DiscoveredHost,
     configured_relays: &[String],
     cancelled: &AtomicBool,
-) -> Result<DesktopSaved, String> {
+) -> Result<PendingEnrollment, String> {
     let local_keys = desktop::keys().map_err(|error| {
         fl!(
             "devices-nearby-enroll-failed",
@@ -364,16 +515,34 @@ pub(super) fn enroll_via_peer(
         )
     })?;
     let enrolled = parse_enroll_output(&output, &host.label, &host.via_label)?;
-    let mut saved = desktop::save_enrolled(&enrolled).map_err(|error| {
+    let peer_keys = peer_known_host_keys(&host.via_target);
+    let (relay_host, fingerprints) = validate_enrolled(
+        host,
+        &enrolled,
+        local_keys.self_route_id.as_deref(),
+        &peer_keys,
+    )?;
+    Ok(PendingEnrollment {
+        host: host.clone(),
+        enrolled,
+        relay_host,
+        fingerprints,
+    })
+}
+
+/// Saves the relay record and pins the SSH host keys of a user-confirmed
+/// [`PendingEnrollment`]. Blocking.
+pub(super) fn save_pending_enrollment(pending: &PendingEnrollment) -> Result<DesktopSaved, String> {
+    let mut saved = desktop::save_enrolled(&pending.enrolled).map_err(|error| {
         fl!(
             "devices-nearby-enroll-failed",
-            computer = host.label.as_str(),
-            via = host.via_label.as_str(),
+            computer = pending.host.label.as_str(),
+            via = pending.host.via_label.as_str(),
             error = error
         )
     })?;
     if saved.label.is_empty() {
-        saved.label = host.label.clone();
+        saved.label = pending.host.label.clone();
     }
     Ok(saved)
 }

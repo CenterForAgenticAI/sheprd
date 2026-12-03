@@ -194,3 +194,20 @@ fn concurrent_authorized_updates_keep_every_desktop_ssh_key() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_lock_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("elsewhere");
+    fs::write(&target, "keep\n").unwrap();
+    let path = dir.path().join("authorized_keys");
+    let lock_path = dir.path().join(".authorized_keys.sheprd.lock");
+    std::os::unix::fs::symlink(&target, &lock_path).unwrap();
+    assert!(matches!(
+        allow_desktop(&path, "0102030405060708", &key(1)),
+        Err(Error::Linked { .. })
+    ));
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
+}

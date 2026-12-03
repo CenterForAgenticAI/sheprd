@@ -124,6 +124,9 @@ enum Step {
         computer: String,
         via: String,
     },
+    /// Peer enrollment returned SSH host keys; awaiting explicit confirmation
+    /// of the host key fingerprints before pinning them locally and connecting.
+    ConfirmHostKey(Box<hosts::PendingEnrollment>),
     /// Allowed: checking the machine through its relays, then saving it.
     Saving(String),
 }
@@ -155,7 +158,9 @@ impl Step {
         match self {
             Self::Connecting(found) | Self::Exchanging(found) => Some(found),
             Self::Code { computer, .. } => Some(computer),
-            Self::Looking | Self::Enrolling { .. } | Self::Saving(_) => None,
+            Self::Looking | Self::Enrolling { .. } | Self::ConfirmHostKey(_) | Self::Saving(_) => {
+                None
+            }
         }
     }
 }
@@ -330,13 +335,9 @@ impl SheprdWindow {
     }
 
     /// Adds the host at `index` in `remote_hosts` by enrolling this computer
-    /// through its connected peer and then connecting directly over relays.
-    pub(super) fn add_remote_host(
-        &mut self,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// through its connected peer and showing its SSH host key fingerprints
+    /// for confirmation before pinning and connecting over relays.
+    pub(super) fn add_remote_host(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(setup) = &mut self.menu.nearby_setup else {
             return;
         };
@@ -368,9 +369,9 @@ impl SheprdWindow {
         let enrolled = cx
             .background_executor()
             .spawn(async move { hosts::enroll_via_peer(&host, &relays, &cancel) });
-        let task = cx.spawn_in(window, async move |this, cx| {
+        let task = cx.spawn(async move |this, cx| {
             let outcome = enrolled.await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 let Some(setup) = &mut this.menu.nearby_setup else {
                     return;
                 };
@@ -378,6 +379,60 @@ impl SheprdWindow {
                     return;
                 }
                 setup.enroll_cancel = None;
+                match outcome {
+                    Ok(pending) => {
+                        setup.step = Step::ConfirmHostKey(Box::new(pending));
+                        cx.notify();
+                    }
+                    Err(message) => {
+                        setup.step = Step::Looking;
+                        setup.error = Some(message);
+                        cx.notify();
+                    }
+                }
+            });
+        });
+        if let Some(setup) = &mut self.menu.nearby_setup {
+            setup._remote_tasks.push(task);
+        }
+        cx.notify();
+    }
+
+    /// Saves the relay record and pinned SSH host keys after the user verifies
+    /// the host key fingerprints returned through a peer, then probes and saves
+    /// the device.
+    pub(super) fn confirm_remote_host(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(setup) = &mut self.menu.nearby_setup else {
+            return;
+        };
+        let Step::ConfirmHostKey(pending) = &setup.step else {
+            return;
+        };
+        let pending = (**pending).clone();
+        let label = crate::notifications::safe_text(
+            if pending.enrolled.computer.is_empty() {
+                &pending.host.label
+            } else {
+                &pending.enrolled.computer
+            },
+            64,
+        );
+        setup.error = None;
+        setup.attempt = next_attempt();
+        let attempt = setup.attempt;
+        setup.step = Step::Saving(label);
+        let saved = cx
+            .background_executor()
+            .spawn(async move { hosts::save_pending_enrollment(&pending) });
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let outcome = saved.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(setup) = &mut this.menu.nearby_setup else {
+                    return;
+                };
+                if setup.attempt != attempt {
+                    return;
+                }
                 match outcome {
                     Ok(saved) => {
                         let label = crate::notifications::safe_text(&saved.label, 64);

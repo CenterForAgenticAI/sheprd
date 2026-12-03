@@ -308,3 +308,90 @@ fn parses_daemon_enrolled_and_agent_status_and_errors() {
     .unwrap_err();
     assert!(no_relay.contains("studio"));
 }
+
+#[test]
+fn validate_enrolled_ties_answer_to_target_and_rejects_spoofing() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    let route_bytes = |prefix: [u8; 8]| -> (String, String) {
+        let mut raw = [0u8; 32];
+        raw[..8].copy_from_slice(&prefix);
+        let id: String = prefix.iter().map(|b| format!("{b:02x}")).collect();
+        (URL_SAFE_NO_PAD.encode(raw), id)
+    };
+    let ssh_key = |seed: u8| -> String {
+        let blob = [
+            &11u32.to_be_bytes()[..],
+            b"ssh-ed25519",
+            &32u32.to_be_bytes(),
+            &[seed; 32],
+        ]
+        .concat();
+        format!("ssh-ed25519 {}", STANDARD.encode(blob))
+    };
+
+    let (target_route, target_id) = route_bytes([0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+    let (peer_route, peer_id) = route_bytes([0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x00, 0x11]);
+    let (other_route, _) = route_bytes([0x99, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22]);
+    let target_key = ssh_key(1);
+    let peer_key = ssh_key(2);
+
+    let host = DiscoveredHost {
+        via_id: "ssh:m4max".into(),
+        via_label: "m4max".into(),
+        via_target: ConnectTarget::Ssh {
+            target: format!("penso@r-{peer_id}.sheprd.invalid"),
+            session: "default".into(),
+        },
+        profile_id: "0123456789abcdef0123456789abcdef".into(),
+        label: "Studio".into(),
+        target: format!("penso@r-{target_id}.sheprd.invalid"),
+        session: "default".into(),
+    };
+    let valid = DesktopEnrolled {
+        computer: "Studio".into(),
+        identity: "id".into(),
+        relays: vec!["https://relay.example".into()],
+        route: target_route.clone(),
+        user: "penso".into(),
+        host_keys: vec![target_key.clone()],
+    };
+    let peer_keys: BTreeSet<String> = [peer_key.clone()].into_iter().collect();
+
+    // Valid answer succeeds and produces OpenSSH SHA256 fingerprint.
+    let (relay_host, fps) = validate_enrolled(&host, &valid, None, &peer_keys).unwrap();
+    assert_eq!(relay_host, format!("r-{target_id}.sheprd.invalid"));
+    assert_eq!(fps.len(), 1);
+    assert_eq!(fps[0].kind, "ED25519");
+    assert!(fps[0].fingerprint.starts_with("SHA256:"));
+
+    // Wrong relay route for a relay-targeted host is refused.
+    let mut wrong_route = valid.clone();
+    wrong_route.route = other_route;
+    assert!(validate_enrolled(&host, &wrong_route, None, &peer_keys).is_err());
+
+    // Peer substituting its own route is refused even for a direct-SSH target.
+    let mut direct_host = host.clone();
+    direct_host.target = "penso@studio.local".into();
+    let mut peer_spoof = valid.clone();
+    peer_spoof.route = peer_route;
+    assert!(validate_enrolled(&direct_host, &peer_spoof, None, &peer_keys).is_err());
+
+    // Returning this computer's own route id is refused.
+    assert!(validate_enrolled(&direct_host, &valid, Some(&target_id), &peer_keys).is_err());
+
+    // Returning a different SSH user than the target specifies is refused.
+    let mut wrong_user = valid.clone();
+    wrong_user.user = "attacker".into();
+    assert!(validate_enrolled(&direct_host, &wrong_user, None, &peer_keys).is_err());
+
+    // Returning the peer's own SSH host key is refused.
+    let mut peer_key_spoof = valid.clone();
+    peer_key_spoof.host_keys = vec![peer_key];
+    assert!(validate_enrolled(&direct_host, &peer_key_spoof, None, &peer_keys).is_err());
+
+    // Malformed host keys are refused.
+    let mut bad_key = valid;
+    bad_key.host_keys = vec!["ssh-ed25519 !!!not-base64!!!".into()];
+    assert!(validate_enrolled(&direct_host, &bad_key, None, &peer_keys).is_err());
+}
