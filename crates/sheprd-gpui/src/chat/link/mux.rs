@@ -243,8 +243,20 @@ fn start(host: &str) -> Result<Mux, Failed> {
     let asked = Instant::now();
     let script = super::super::remote_program_script("multiplex");
     let (command, channel) =
-        sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Stream)
-            .map_err(|_| Failed::Unreachable)?;
+        match sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Stream) {
+            Ok(pair) => pair,
+            Err(sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Timeout))
+                if super::waits_for_shared(host, false) =>
+            {
+                tracing::info!(
+                    host,
+                    wait_ms = super::super::millis_since(asked),
+                    "Chat multiplexer waiting for a shared SSH connection"
+                );
+                return Err(Failed::NoSharedLogin);
+            }
+            Err(_) => return Err(Failed::Unreachable),
+        };
     if channel.is_none()
         && super::waits_for_shared(
             host,

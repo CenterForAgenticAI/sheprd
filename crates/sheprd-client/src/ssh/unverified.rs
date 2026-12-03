@@ -18,7 +18,7 @@ pub const MAX_UNVERIFIED_HOSTS: usize = 256;
 static HOSTS: RwLock<BTreeSet<String>> = RwLock::new(BTreeSet::new());
 
 /// Whether `ssh` checks a host's key against the known hosts files.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum HostKeys {
     #[default]
     Verify,
