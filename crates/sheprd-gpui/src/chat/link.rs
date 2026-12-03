@@ -349,6 +349,16 @@ fn run(
                 );
                 Error::NoSharedLogin
             }
+            Err(sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Timeout))
+                if waits_for_shared(&host, false) =>
+            {
+                tracing::info!(
+                    pane,
+                    wait_ms = super::millis_since(asked),
+                    "Chat waiting for shared SSH connection on relay host"
+                );
+                Error::NoSharedLogin
+            }
             Ok((command, _channel)) => {
                 run(pane, Dial::Process(command), since, queued, events, socket)
             }

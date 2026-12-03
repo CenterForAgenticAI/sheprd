@@ -381,6 +381,17 @@ fn start(host: &str) -> Result<Mux, Failed> {
     let (command, channel) =
         match sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Stream) {
             Ok(parts) => parts,
+            Err(sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Timeout))
+                if super::waits_for_shared(host, false) =>
+            {
+                tracing::info!(
+                    host,
+                    wait_ms = super::super::millis_since(asked),
+                    ssh_wait_ms = super::super::millis_since(ssh_started),
+                    "Chat multiplexer waiting for a shared SSH connection"
+                );
+                return Err(Failed::NoSharedLogin);
+            }
             Err(error) => {
                 tracing::info!(
                     host,

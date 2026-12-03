@@ -43,7 +43,7 @@ struct LuauIssuesList: View {
                     ToolbarItem(placement: .principal) { GitHubSectionPicker(selection: section) }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    IssueFilterMenu(filter: $filter, owners: direct.issueLists.lists?.owners ?? [])
+                    IssueFilterMenu()
                 }
             }
             .gitHubIssueRefresh()

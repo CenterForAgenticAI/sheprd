@@ -71,8 +71,13 @@ struct IssueSearchQuery {
     }
 
     let groups: [Group]
+    /// Whether the recent search runs: not when a filter left none of the
+    /// known repositories, as `involves:@me` would list others instead.
+    let searchesRecent: Bool
 
-    init(states: Set<IssueFilter.State> = IssueFilter.openStates, repositories: [String] = []) {
+    /// The searches; `searchesRecent: false` keeps only assigned and created.
+    init(states: Set<IssueFilter.State> = IssueFilter.openStates, repositories: [String] = [], searchesRecent: Bool = true) {
+        self.searchesRecent = searchesRecent
         let validRepos = Self.sanitizedRepositories(repositories)
         let repoQualifiers = validRepos.isEmpty ? nil : validRepos.map { "repo:\($0)" }.joined(separator: " ")
         var built: [Group] = []
@@ -103,12 +108,15 @@ struct IssueSearchQuery {
         return kept
     }
 
+    /// The searches each group runs.
+    var lists: [String] { searchesRecent ? ["recent", "assigned", "created"] : ["assigned", "created"] }
+
     var text: String {
         let variables = groups
-            .map { "$recent\($0.suffix): String!, $assigned\($0.suffix): String!, $created\($0.suffix): String!" }
+            .flatMap { group in lists.map { "$\($0)\(group.suffix): String!" } }
             .joined(separator: ", ")
         let searches = groups.map { group in
-            ["recent", "assigned", "created"].map { list in
+            lists.map { list in
                 "  \(list)\(group.suffix): search(type: ISSUE, query: $\(list)\(group.suffix), first: \(Self.limit)) "
                     + "{ issueCount nodes { ...SearchedIssue } }"
             }
@@ -134,7 +142,7 @@ struct IssueSearchQuery {
         get throws {
             var variables: [String: String] = [:]
             for group in groups {
-                variables["recent\(group.suffix)"] = group.recent
+                if searchesRecent { variables["recent\(group.suffix)"] = group.recent }
                 variables["assigned\(group.suffix)"] = group.assigned
                 variables["created\(group.suffix)"] = group.created
             }
@@ -274,14 +282,17 @@ enum IssueSearchAnswer {
         }
 
         for group in query.groups {
-            guard let recent = data.searches["recent\(group.suffix)"],
+            let recent = data.searches["recent\(group.suffix)"]
+            guard recent != nil || !query.searchesRecent,
                   let assigned = data.searches["assigned\(group.suffix)"],
                   let created = data.searches["created\(group.suffix)"]
             else {
                 throw PullRequestAnswer.failure(answer.errors ?? [], response: response, now: now)
             }
-            recentTotal += min(max(recent.issueCount ?? 0, 0), 1_000_000)
-            ingest(recent, markAssigned: false, markCreated: false)
+            if let recent {
+                recentTotal += min(max(recent.issueCount ?? 0, 0), 1_000_000)
+                ingest(recent, markAssigned: false, markCreated: false)
+            }
             ingest(assigned, markAssigned: true, markCreated: false)
             ingest(created, markAssigned: false, markCreated: true)
         }
@@ -419,9 +430,10 @@ extension GitHubAPI {
         host: GitHubHost,
         token: GitHubToken,
         states: Set<IssueFilter.State> = IssueFilter.openStates,
-        repositories: [String] = []
+        repositories: [String] = [],
+        searchesRecent: Bool = true
     ) async throws -> IssueLists {
-        let query = IssueSearchQuery(states: states, repositories: repositories)
+        let query = IssueSearchQuery(states: states, repositories: repositories, searchesRecent: searchesRecent)
         var request = GitHubHTTP.request(host.graphQL, token: token, method: "POST")
         request.httpBody = try query.body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")

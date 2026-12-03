@@ -1,15 +1,20 @@
 //! The registry of this process's shared masters (see the parent module).
+mod launch;
+pub(super) use launch::channel_command;
+use launch::{Process, StartError, elapsed_ms, launch_timed, socket_alive, user_master_alive};
+#[cfg(test)]
+use launch::{WATCHDOG, launch, master_args, socket_connect_alive};
+
 use super::{
-    BACKOFF, IDLE, Lane, MAX_BACKOFF, MAX_RELAY_BACKOFF, READY_TIMEOUT, RELAY_BACKOFF,
-    RELAY_STREAM_CHANNELS,
+    BACKOFF, IDLE, Lane, MAX_BACKOFF, MAX_CHANNELS, MAX_RELAY_BACKOFF, MAX_STREAM_CHANNELS,
+    READY_TIMEOUT, RELAY_BACKOFF,
+    identity::{self, Key, RESOLVE_TIMEOUT, ResolveOutcome},
 };
-use crate::control_dir::{ControlDir, control_path};
+use crate::ssh::{HostKeys, SshFailure};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
-    io,
-    path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, ExitStatus, Stdio},
+    path::PathBuf,
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -18,70 +23,52 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How often a waiting command and a starting master look again.
+/// How often a waiting command and a starting master look again once warm.
 const POLL: Duration = Duration::from_millis(50);
-/// How long a stopped master's watchdog may take to end it before it is
-/// killed outright.
-const STOP_GRACE: Duration = Duration::from_secs(5);
+/// Minimum interval between local Unix-socket connect probes against an
+/// otherwise healthy master; avoids waking OpenSSH's mux loop on every command.
+const SOCKET_VERIFY_INTERVAL: Duration = Duration::from_secs(5);
 
-/// Runs the master (`"$@"`) and ends it once this shell's standard input, a
-/// pipe from this process, closes; then removes the socket directory `$1`.
-/// The pipe is copied to fd 3 first because a background job's own standard
-/// input is `/dev/null`. The master gets SIGTERM, which lets it remove its
-/// socket, then SIGKILL: `ssh` keeps SIGTERM ignored when it started with it
-/// ignored, as a child of a GUI application can, and a shell cannot reset a
-/// signal ignored on entry. The watcher inherits that ignored SIGTERM too, so
-/// once the master exits on its own the shell stops the watcher with SIGKILL
-/// and reaps it: a watcher left behind would wake when the pipe later closes
-/// and signal the master's pid, which by then may be another process's. The
-/// shell exits with the master's status.
-const WATCHDOG: &str = r#"dir=$1
-shift
-exec 3<&0
-"$@" </dev/null 3<&- &
-master=$!
-(
-    read -r _ <&3
-    kill "$master" 2>/dev/null
-    sleep 1
-    kill -9 "$master" 2>/dev/null
-) &
-watcher=$!
-exec 3<&-
-wait "$master"
-status=$?
-kill -9 "$watcher" 2>/dev/null
-wait "$watcher" 2>/dev/null
-rm -f "$dir/c"
-rmdir "$dir" 2>/dev/null
-exit "$status""#;
-
-/// Why a master could not be started; the host then connects directly for a
-/// while. Only logged.
-#[derive(Debug, thiserror::Error)]
-enum StartError {
-    #[error("could not create the control socket directory")]
-    Directory(#[source] io::Error),
-    #[error("could not start ssh")]
-    Spawn(#[source] io::Error),
-    #[error("ssh exited before it was ready ({0})")]
-    Exited(ExitStatus),
-    #[error("ssh was not ready in time")]
-    Timeout,
-    #[error("the host has a master of the user's own")]
+/// Outcome of asking the registry for a channel on a shared master.
+#[derive(Debug)]
+pub(crate) enum Open {
+    /// Acquired a channel on a shared master owned by this process.
+    Shared(Channel),
+    /// The user's own `ControlMaster` is alive; a direct command rides it.
     UserMaster,
+    /// Local OpenSSH cannot run a foreground master; caller connects directly.
+    Direct,
+    /// Master failed to connect or authenticate with a classified SSH error.
+    Refused(SshFailure),
+    /// Caller cancelled while waiting for the master or a free channel slot.
+    Cancelled,
+    /// Caller's deadline passed while waiting for the master or a free slot.
+    Timeout,
 }
 
-type Key = (String, Lane);
+/// Outcome of asking the registry for a port-forward lease on a shared master.
+#[derive(Debug)]
+pub(crate) enum OpenForward {
+    Shared(ForwardLease),
+    Direct,
+    Refused(SshFailure),
+    Cancelled,
+    Timeout,
+}
 
-/// Whether a master is being started for a host, or recently failed to.
-#[derive(Debug, Default, Clone, Copy)]
+/// Whether a master is being started for an identity, riding a user master /
+/// direct fallback, or backing off after a failed start.
+#[derive(Debug, Default, Clone)]
 enum Phase {
     #[default]
     Free,
     Starting,
     Direct {
         until: Instant,
+    },
+    Failed {
+        until: Instant,
+        failure: Option<SshFailure>,
     },
 }
 
@@ -96,8 +83,10 @@ struct Host {
     /// Bumped when the host's masters are retired, so a master that was
     /// starting at the time is not handed out once it is ready.
     generation: u64,
-    /// At most [`Lane::masters`] that are not retired; retired ones only
-    /// drain.
+    /// Target spellings that resolved to this identity, so `retire(target)`
+    /// and `bridge_connected(target)` find it without re-running `ssh -G`.
+    targets: HashSet<String>,
+    /// At most one non-retired master; retired ones only drain.
     masters: Vec<Master>,
 }
 
@@ -107,8 +96,8 @@ struct Master {
     socket: PathBuf,
     channels: usize,
     /// Open `Lane::Stream` channels on this master, tracked separately so
-    /// long-lived relay streams across multiple windows cannot consume the
-    /// channels reserved for `Quick`/`Bulk` commands.
+    /// long-lived bridges and chats cannot consume the channels reserved for
+    /// `Quick`/`Bulk` commands.
     stream_channels: usize,
     /// Dynamic port forwards (`-O forward -L`) active on this master. TCP
     /// forwards do not count against sshd's `MaxSessions` session limit, but
@@ -116,6 +105,7 @@ struct Master {
     forwards: usize,
     retired: bool,
     last_used: Instant,
+    last_verified: Instant,
     process: Process,
 }
 
@@ -127,47 +117,36 @@ impl Master {
             .as_mut()
             .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
     }
-}
 
-/// A master's watchdog shell, the pipe that keeps it running, and its socket
-/// directory. Dropping it stops the master and reaps it off this thread.
-#[derive(Debug)]
-struct Process {
-    child: Option<Child>,
-    stdin: Option<ChildStdin>,
-    dir: Option<ControlDir>,
-}
-
-impl Drop for Process {
-    fn drop(&mut self) {
-        // Closing the pipe has the watchdog end the master.
-        drop(self.stdin.take());
-        let (Some(mut child), dir) = (self.child.take(), self.dir.take()) else {
-            return;
-        };
-        // Callers may hold the registry lock, so the wait is never here.
-        let reap = move || {
-            let deadline = Instant::now() + STOP_GRACE;
-            while matches!(child.try_wait(), Ok(None)) && Instant::now() < deadline {
-                thread::sleep(POLL);
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            drop(dir);
-        };
-        if let Err(error) = thread::Builder::new()
-            .name("herdr-ssh-mux-stop".into())
-            .spawn(reap)
-        {
-            tracing::warn!(category = "ssh_mux", %error, "Cannot reap a stopped SSH master");
+    /// Fast hot-path liveness check: always verifies the child process and
+    /// socket path exist, and runs a local `connect()` probe periodically so
+    /// stale sockets are evicted without waking OpenSSH on every command.
+    fn is_alive(&mut self, now: Instant) -> bool {
+        if self.exited() || std::fs::symlink_metadata(&self.socket).is_err() {
+            return false;
         }
+        if now.duration_since(self.last_verified) < SOCKET_VERIFY_INTERVAL {
+            return true;
+        }
+        if socket_alive(&self.socket) {
+            self.last_verified = now;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Immediate liveness check including a local socket `connect()` probe.
+    fn is_alive_strict(&mut self) -> bool {
+        !self.exited() && socket_alive(&self.socket)
     }
 }
 
-/// The shared masters of this process, keyed by SSH target and lane.
+/// The shared masters of this process, keyed by canonical SSH identity.
 #[derive(Debug)]
 pub(crate) struct Registry {
     hosts: Mutex<HashMap<Key, Host>>,
+    identities: identity::Cache,
     /// Each target and session a bridge has connected to; bounded by the
     /// saved devices.
     bridges: Mutex<HashSet<(String, String)>>,
@@ -227,13 +206,13 @@ pub(crate) struct ForwardLease {
 }
 
 impl ForwardLease {
-    /// Whether the master backing this forward is still running. Never blocks.
+    /// Whether the master backing this forward is still running and listening.
     pub(crate) fn master_alive(&self) -> bool {
         let mut hosts = self.registry.lock();
         hosts
             .get_mut(&self.key)
             .and_then(|host| host.masters.iter_mut().find(|m| m.id == self.id))
-            .is_some_and(|master| !master.exited())
+            .is_some_and(Master::is_alive_strict)
     }
 }
 
@@ -253,24 +232,11 @@ impl Drop for ForwardLease {
     }
 }
 
-/// Through a relay, a desktop's dial key holds only a few concurrent sessions
-/// across all hosts (`sheprd_relay`'s `max_sessions_per_key` defaults to 4).
-/// Giving one host separate `Quick`, `Bulk`, and `Stream` masters (up to four)
-/// fills that cap on its own and crowds out chats and other hosts. Collapsing
-/// all lanes onto one shared master keeps every host's side traffic and
-/// multiplexed chats on a single relay session.
-fn effective_lane(target: &str, lane: Lane) -> Lane {
-    if crate::relay_host::is_relay_target(target) {
-        Lane::Quick
-    } else {
-        lane
-    }
-}
-
 impl Registry {
     pub(crate) fn new(program: impl Into<OsString>, idle: Duration) -> Arc<Self> {
         Arc::new(Self {
             hosts: Mutex::default(),
+            identities: identity::Cache::default(),
             bridges: Mutex::default(),
             changed: Condvar::new(),
             idle,
@@ -284,26 +250,54 @@ impl Registry {
         self.hosts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// A channel on one of `target`'s `lane` masters, starting one when
-    /// every master is full and the lane may have another. `None` means
-    /// connect directly: every master the lane may have is full, one failed
-    /// recently, or none was ready by `deadline` or before `cancelled`.
-    /// On a relay host, all lanes share one master and wait briefly for a
-    /// free channel rather than opening a direct relay dial.
+    fn resolve_key(
+        &self,
+        target: &str,
+        host_keys: HostKeys,
+        deadline: Instant,
+        cancelled: impl Fn() -> bool,
+    ) -> ResolveOutcome {
+        self.identities
+            .get_or_resolve(&self.program, target, host_keys, deadline, cancelled)
+    }
+
+    /// A channel on `target`'s shared master under its saved [`HostKeys`].
+    #[cfg(test)]
     pub(crate) fn open(
         self: &Arc<Self>,
         target: &str,
         lane: Lane,
         deadline: Instant,
         cancelled: impl Fn() -> bool,
-    ) -> Option<Channel> {
+    ) -> Open {
+        self.open_with_keys(target, HostKeys::of(target), lane, deadline, cancelled)
+    }
+
+    /// A channel on the canonical master for `(target, host_keys)`, starting
+    /// one if none is up and waiting for a free channel when the master is
+    /// momentarily busy rather than opening an extra un-multiplexed login.
+    pub(crate) fn open_with_keys(
+        self: &Arc<Self>,
+        target: &str,
+        host_keys: HostKeys,
+        lane: Lane,
+        deadline: Instant,
+        cancelled: impl Fn() -> bool,
+    ) -> Open {
         let asked = Instant::now();
         let mut waited = false;
+        if cancelled() {
+            return Open::Cancelled;
+        }
         let relay = crate::relay_host::is_relay_target(target);
-        let effective = effective_lane(target, lane);
-        let key = (target.to_owned(), effective);
-        let mut hosts = self.lock();
+        let key = match self.resolve_key(target, host_keys, deadline, &cancelled) {
+            ResolveOutcome::Key(key) => key,
+            ResolveOutcome::Cancelled => return Open::Cancelled,
+            ResolveOutcome::Timeout => return Open::Timeout,
+        };
+        let resolve_ms = elapsed_ms(asked);
         let stream = lane == Lane::Stream;
+        let mut hosts = self.lock();
         loop {
             if cancelled() {
                 tracing::debug!(
@@ -311,19 +305,21 @@ impl Registry {
                     ?lane,
                     reason = "cancelled",
                     wait_ms = elapsed_ms(asked),
+                    resolve_ms,
                     waited,
                     "SSH shared channel wait ended"
                 );
-                return None;
+                return Open::Cancelled;
             }
             let now = Instant::now();
             sweep(&mut hosts, now, self.idle);
             let host = hosts.entry(key.clone()).or_default();
+            host.targets.insert(target.to_owned());
             let live = host.masters.iter().filter(|m| !m.retired).count();
             if let Some(master) = host.masters.iter_mut().find(|m| {
                 !m.retired
-                    && m.channels < effective.channels()
-                    && (!relay || !stream || m.stream_channels < RELAY_STREAM_CHANNELS)
+                    && m.channels < MAX_CHANNELS
+                    && (!stream || m.stream_channels < MAX_STREAM_CHANNELS)
             }) {
                 master.channels += 1;
                 if stream {
@@ -334,12 +330,13 @@ impl Registry {
                     category = "ssh_mux",
                     ?lane,
                     wait_ms = elapsed_ms(asked),
+                    resolve_ms,
                     waited,
                     channels = master.channels,
                     masters = live,
                     "SSH shared channel opened"
                 );
-                return Some(Channel {
+                return Open::Shared(Channel {
                     registry: self.clone(),
                     id: master.id,
                     stream,
@@ -347,37 +344,45 @@ impl Registry {
                     key,
                 });
             }
-            if live >= effective.masters() {
-                if !relay {
-                    tracing::debug!(
-                        category = "ssh_mux",
-                        ?lane,
-                        reason = "full",
-                        wait_ms = elapsed_ms(asked),
-                        waited,
-                        masters = live,
-                        "SSH shared channel unavailable; connecting directly"
-                    );
-                    return None;
-                }
-            } else {
-                match host.phase {
-                    Phase::Direct { until } if now < until => {
+            let has_live = live > 0;
+            if !has_live {
+                match &host.phase {
+                    Phase::Direct { until } if now < *until => {
                         tracing::debug!(
                             category = "ssh_mux",
                             ?lane,
                             reason = "backoff",
                             wait_ms = elapsed_ms(asked),
+                            resolve_ms,
                             waited,
                             user_master = host.user_master,
                             "SSH shared channel unavailable; connecting directly"
                         );
-                        return None;
+                        return if host.user_master {
+                            Open::UserMaster
+                        } else {
+                            Open::Direct
+                        };
+                    }
+                    Phase::Failed { until, failure } if now < *until => {
+                        tracing::debug!(
+                            category = "ssh_mux",
+                            ?lane,
+                            reason = "failed_backoff",
+                            wait_ms = elapsed_ms(asked),
+                            resolve_ms,
+                            waited,
+                            "SSH shared channel unavailable; master in failure backoff"
+                        );
+                        return match failure {
+                            Some(failure) => Open::Refused(failure.clone()),
+                            None => Open::Timeout,
+                        };
                     }
                     Phase::Starting => {}
-                    Phase::Free | Phase::Direct { .. } => {
+                    Phase::Free | Phase::Direct { .. } | Phase::Failed { .. } => {
                         host.phase = Phase::Starting;
-                        if !self.start(key.clone(), host.generation) {
+                        if !self.start(key.clone(), target.to_owned(), host_keys, host.generation) {
                             host.phase = Phase::Direct {
                                 until: now + if relay { RELAY_BACKOFF } else { BACKOFF },
                             };
@@ -386,9 +391,10 @@ impl Registry {
                                 ?lane,
                                 reason = "spawn_failed",
                                 wait_ms = elapsed_ms(asked),
+                                resolve_ms,
                                 "SSH shared channel unavailable; connecting directly"
                             );
-                            return None;
+                            return Open::Direct;
                         }
                     }
                 }
@@ -399,10 +405,11 @@ impl Registry {
                     ?lane,
                     reason = "cancelled",
                     wait_ms = elapsed_ms(asked),
+                    resolve_ms,
                     waited,
                     "SSH shared channel wait ended"
                 );
-                return None;
+                return Open::Cancelled;
             }
             let Some(left) = deadline.checked_duration_since(now) else {
                 tracing::info!(
@@ -410,9 +417,11 @@ impl Registry {
                     ?lane,
                     reason = "timeout",
                     wait_ms = elapsed_ms(asked),
-                    "SSH shared channel timed out waiting for master; connecting directly"
+                    resolve_ms,
+                    waited,
+                    "SSH shared channel timed out waiting for master"
                 );
-                return None;
+                return Open::Timeout;
             };
             waited = true;
             hosts = self
@@ -429,44 +438,61 @@ impl Registry {
         target: &str,
         deadline: Instant,
         cancelled: impl Fn() -> bool,
-    ) -> Option<ForwardLease> {
+    ) -> OpenForward {
+        if cancelled() {
+            return OpenForward::Cancelled;
+        }
         let relay = crate::relay_host::is_relay_target(target);
-        let key = (target.to_owned(), effective_lane(target, Lane::Quick));
+        let host_keys = HostKeys::of(target);
+        let key = match self.resolve_key(target, host_keys, deadline, &cancelled) {
+            ResolveOutcome::Key(key) => key,
+            ResolveOutcome::Cancelled => return OpenForward::Cancelled,
+            ResolveOutcome::Timeout => return OpenForward::Timeout,
+        };
         let mut hosts = self.lock();
         loop {
             if cancelled() {
-                return None;
+                return OpenForward::Cancelled;
             }
             let now = Instant::now();
             sweep(&mut hosts, now, self.idle);
             let host = hosts.entry(key.clone()).or_default();
+            host.targets.insert(target.to_owned());
             if let Some(master) = host.masters.iter_mut().find(|m| !m.retired) {
                 master.forwards += 1;
                 master.last_used = now;
-                return Some(ForwardLease {
+                return OpenForward::Shared(ForwardLease {
                     registry: self.clone(),
                     id: master.id,
                     socket: master.socket.clone(),
                     key,
                 });
             }
-            match host.phase {
-                Phase::Direct { until } if now < until => return None,
+            match &host.phase {
+                Phase::Direct { until } if now < *until => return OpenForward::Direct,
+                Phase::Failed { until, failure } if now < *until => {
+                    return match failure {
+                        Some(failure) => OpenForward::Refused(failure.clone()),
+                        None => OpenForward::Timeout,
+                    };
+                }
                 Phase::Starting => {}
-                Phase::Free | Phase::Direct { .. } => {
+                Phase::Free | Phase::Direct { .. } | Phase::Failed { .. } => {
                     host.phase = Phase::Starting;
-                    if !self.start(key.clone(), host.generation) {
+                    if !self.start(key.clone(), target.to_owned(), host_keys, host.generation) {
                         host.phase = Phase::Direct {
                             until: now + if relay { RELAY_BACKOFF } else { BACKOFF },
                         };
-                        return None;
+                        return OpenForward::Direct;
                     }
                 }
             }
             if cancelled() {
-                return None;
+                return OpenForward::Cancelled;
             }
-            let left = deadline.checked_duration_since(now)?;
+            let Some(left) = deadline.checked_duration_since(now) else {
+                return OpenForward::Timeout;
+            };
             hosts = self
                 .changed
                 .wait_timeout(hosts, left.min(POLL))
@@ -474,15 +500,21 @@ impl Registry {
         }
     }
 
-    /// Whether `target`'s `lane` commands ride a master of the user's own:
-    /// the last attempt to start one of this process's found one, and it
-    /// still answers. One that has since closed is forgotten, so a command
-    /// counting on it never opens a login of its own instead. Asks `ssh`,
-    /// locally: call it off the UI thread.
-    pub(crate) fn rides_user_master(&self, target: &str, lane: Lane) -> bool {
-        let key = (target.to_owned(), effective_lane(target, lane));
+    /// Whether `target`'s commands ride a master of the user's own: the last
+    /// attempt to start one of this process's found one, and it still answers.
+    /// One that has since closed is forgotten. Asks `ssh`, locally: call off
+    /// the UI thread.
+    pub(crate) fn rides_user_master(&self, target: &str, _lane: Lane) -> bool {
+        let host_keys = HostKeys::of(target);
+        let ResolveOutcome::Key(key) =
+            self.resolve_key(target, host_keys, Instant::now() + RESOLVE_TIMEOUT, || {
+                false
+            })
+        else {
+            return false;
+        };
         let found = self.lock().get(&key).is_some_and(|host| host.user_master);
-        if !found || user_master_alive(&self.program, target) {
+        if !found || user_master_alive(&self.program, target, host_keys) {
             return found;
         }
         if let Some(host) = self.lock().get_mut(&key) {
@@ -492,7 +524,8 @@ impl Registry {
     }
 
     /// See `super::bridge_connecting`. True when it is a reconnect, which
-    /// retired the host's masters.
+    /// retired the host's masters. Clears failure backoff so the explicit
+    /// connect tries at once.
     pub(crate) fn bridge_connecting(&self, target: &str, session: &str) -> bool {
         let first = self
             .bridges
@@ -502,20 +535,44 @@ impl Registry {
         if !first {
             self.retire(target);
         }
+        self.clear_failure_for_target(target);
         !first
     }
 
     /// A bridge to `target` authenticated and connected, proving SSH works
-    /// now. Clear any start backoff on its lanes (unless the user's own
-    /// master was found) so commands and chats do not wait out an earlier
-    /// outage once the host is reachable again.
+    /// now. Clear any start backoff (unless the user's own master was found).
     pub(crate) fn bridge_connected(&self, target: &str) {
+        self.clear_failure_for_target(target);
+    }
+
+    /// Clears failure backoff for `(target, host_keys)` ahead of an explicit
+    /// probe, leaving any live master intact.
+    pub(crate) fn clear_failure(&self, target: &str, host_keys: HostKeys) {
+        let ResolveOutcome::Key(key) =
+            self.resolve_key(target, host_keys, Instant::now() + RESOLVE_TIMEOUT, || {
+                false
+            })
+        else {
+            return;
+        };
+        let mut hosts = self.lock();
+        if let Some(host) = hosts.get_mut(&key)
+            && !host.user_master
+            && matches!(host.phase, Phase::Failed { .. } | Phase::Direct { .. })
+        {
+            host.phase = Phase::Free;
+            host.failures = 0;
+            self.changed.notify_all();
+        }
+    }
+
+    fn clear_failure_for_target(&self, target: &str) {
         let mut hosts = self.lock();
         let mut woke = false;
-        for ((host_target, _), host) in hosts.iter_mut() {
-            if host_target == target
+        for (key, host) in hosts.iter_mut() {
+            if matches_target(key, host, target)
                 && !host.user_master
-                && matches!(host.phase, Phase::Direct { .. })
+                && matches!(host.phase, Phase::Failed { .. } | Phase::Direct { .. })
             {
                 host.phase = Phase::Free;
                 host.failures = 0;
@@ -527,39 +584,14 @@ impl Registry {
         }
     }
 
-    /// Starts a shared master for `target` in the background when none is up
-    /// or starting, so the first command or chat arrives on a warm socket.
-    /// Never blocks, and respects any active backoff or user master.
-    pub(crate) fn warm(self: &Arc<Self>, target: &str) {
-        let relay = crate::relay_host::is_relay_target(target);
-        let key = (target.to_owned(), effective_lane(target, Lane::Quick));
-        let mut hosts = self.lock();
-        let now = Instant::now();
-        sweep(&mut hosts, now, self.idle);
-        let host = hosts.entry(key.clone()).or_default();
-        if host.user_master || host.masters.iter().any(|m| !m.retired) {
-            return;
-        }
-        match host.phase {
-            Phase::Starting => return,
-            Phase::Direct { until } if now < until => return,
-            Phase::Free | Phase::Direct { .. } => {}
-        }
-        host.phase = Phase::Starting;
-        if !self.start(key, host.generation) {
-            host.phase = Phase::Direct {
-                until: now + if relay { RELAY_BACKOFF } else { BACKOFF },
-            };
-        }
-    }
-
-    /// Retire `target`'s masters in every lane: no new channels, and each
-    /// stops once its last channel closes. One still starting is stopped as
-    /// soon as it is ready.
+    /// Retire `target`'s masters: no new channels, and each stops once its
+    /// last channel closes. One still starting is stopped as soon as it is
+    /// ready.
     pub(crate) fn retire(&self, target: &str) {
+        self.identities.invalidate(target);
         let mut hosts = self.lock();
-        for ((host_target, _), host) in hosts.iter_mut() {
-            if host_target == target {
+        for (key, host) in hosts.iter_mut() {
+            if matches_target(key, host, target) {
                 host.masters.iter_mut().for_each(|m| m.retired = true);
                 host.generation = host.generation.wrapping_add(1);
             }
@@ -571,22 +603,28 @@ impl Registry {
     /// Starts `key`'s master on a thread of its own, so a waiting command can
     /// give up at its own deadline. False when no thread could be started.
     /// The master is dropped when the host was retired since `generation`.
-    fn start(self: &Arc<Self>, key: Key, generation: u64) -> bool {
+    fn start(
+        self: &Arc<Self>,
+        key: Key,
+        target: String,
+        host_keys: HostKeys,
+        generation: u64,
+    ) -> bool {
         let registry = self.clone();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let check_user_master = key.has_user_control_path() != Some(false);
         thread::Builder::new()
             .name("herdr-ssh-mux".into())
             .spawn(move || {
-                let (started, timing) = launch_timed(&registry.program, &key.0, key.1, id);
+                let (started, timing) =
+                    launch_timed(&registry.program, &target, host_keys, check_user_master, id);
                 let mut hosts = registry.lock();
                 let host = hosts.entry(key.clone()).or_default();
+                host.targets.insert(target.clone());
                 match started {
                     Ok(stale) if host.generation != generation => {
-                        // A waiting command starts another on the host's
-                        // current network path.
                         tracing::info!(
                             category = "ssh_mux",
-                            lane = ?key.1,
                             total_ms = timing.total_ms,
                             check_ms = timing.check_ms,
                             socket_ms = timing.socket_ms,
@@ -600,7 +638,6 @@ impl Registry {
                         let masters = host.masters.iter().filter(|m| !m.retired).count();
                         tracing::info!(
                             category = "ssh_mux",
-                            lane = ?key.1,
                             total_ms = timing.total_ms,
                             check_ms = timing.check_ms,
                             socket_ms = timing.socket_ms,
@@ -612,25 +649,70 @@ impl Registry {
                         host.user_master = false;
                         registry.watch_idle();
                     }
-                    Err(error) => {
-                        // The user's own master is no failed login: look
-                        // again at the base interval.
-                        host.user_master = matches!(error, StartError::UserMaster);
-                        if !host.user_master {
-                            host.failures = host.failures.saturating_add(1);
-                        }
+                    Err(StartError::UserMaster) => {
                         tracing::info!(
                             category = "ssh_mux",
-                            lane = ?key.1,
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            "SSH host has a user master; riding it directly"
+                        );
+                        host.user_master = true;
+                        host.phase = Phase::Direct {
+                            until: Instant::now() + BACKOFF,
+                        };
+                    }
+                    Err(
+                        error @ (StartError::Unsupported
+                        | StartError::Directory(_)
+                        | StartError::Spawn(_)),
+                    ) => {
+                        host.user_master = false;
+                        host.failures = host.failures.saturating_add(1);
+                        tracing::info!(
+                            category = "ssh_mux",
                             %error,
                             total_ms = timing.total_ms,
                             check_ms = timing.check_ms,
                             socket_ms = timing.socket_ms,
                             failures = host.failures,
-                            "SSH master unavailable; connecting directly"
+                            "SSH master unsupported locally; connecting directly"
                         );
                         host.phase = Phase::Direct {
-                            until: Instant::now() + backoff_for(&key.0, host.failures),
+                            until: Instant::now() + backoff_for(&target, host.failures),
+                        };
+                    }
+                    Err(StartError::Refused(failure)) => {
+                        host.user_master = false;
+                        host.failures = host.failures.saturating_add(1);
+                        tracing::info!(
+                            category = "ssh_mux",
+                            ?failure,
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            failures = host.failures,
+                            "SSH master refused; backing off"
+                        );
+                        host.phase = Phase::Failed {
+                            until: Instant::now() + backoff_for(&target, host.failures),
+                            failure: Some(failure),
+                        };
+                    }
+                    Err(StartError::Timeout) => {
+                        host.user_master = false;
+                        host.failures = host.failures.saturating_add(1);
+                        tracing::info!(
+                            category = "ssh_mux",
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            failures = host.failures,
+                            "SSH master timed out waiting to connect; backing off"
+                        );
+                        host.phase = Phase::Failed {
+                            until: Instant::now() + backoff_for(&target, host.failures),
+                            failure: None,
                         };
                     }
                 }
@@ -655,6 +737,11 @@ impl Registry {
             tracing::warn!(category = "ssh_mux", %error, "Cannot watch SSH masters for idleness");
         }
     }
+}
+
+fn matches_target(key: &Key, host: &Host, target: &str) -> bool {
+    host.targets.contains(target)
+        || matches!(key, Key::Literal { target: lit, .. } if lit == target)
 }
 
 /// Sweeps whenever the next master could have been idle long enough, until
@@ -689,14 +776,17 @@ fn stop_idle(registry: &Weak<Registry>) {
     }
 }
 
-/// Stops masters that exited, and ones with no channels or forwards that are
-/// retired or have been unused for `idle`. Forgets hosts with nothing left to
-/// remember.
+/// Stops masters that exited or lost their control socket, and ones with no
+/// channels or forwards that are retired or have been unused for `idle`.
+/// Forgets hosts with nothing left to remember.
 fn sweep(hosts: &mut HashMap<Key, Host>, now: Instant, idle: Duration) {
     for host in hosts.values_mut() {
         host.masters.retain_mut(|master| {
-            if master.exited() {
-                tracing::info!(category = "ssh_mux", "SSH master ended");
+            if !master.is_alive(now) {
+                tracing::info!(
+                    category = "ssh_mux",
+                    "SSH master ended or control socket stale"
+                );
                 return false;
             }
             master.channels > 0
@@ -727,212 +817,6 @@ fn backoff_for(target: &str, failures: u32) -> Duration {
     } else {
         backoff(failures)
     }
-}
-
-/// How long asking for the user's own master may take; it is local.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Whether a master of the user's own (their `ControlPath`) serves
-/// `target` now. The question is local: `ssh -O check` asks the socket.
-fn user_master_alive(program: &OsString, target: &str) -> bool {
-    let mut check = crate::environment::command(&program.to_string_lossy());
-    check.args(["-O", "check", "--", target]);
-    let checked = crate::ssh::run(&mut check, CHECK_TIMEOUT, || false);
-    matches!(checked, Ok((status, _)) if status.success())
-}
-
-/// Milliseconds since `since`, saturated to `u64::MAX`.
-fn elapsed_ms(since: Instant) -> u64 {
-    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct LaunchTiming {
-    check_ms: u64,
-    socket_ms: u64,
-    total_ms: u64,
-}
-
-#[cfg(test)]
-fn launch(program: &OsString, target: &str, lane: Lane, id: u64) -> Result<Master, StartError> {
-    launch_timed(program, target, lane, id).0
-}
-
-/// Starts a master and waits until it has authenticated, which is when it
-/// creates its control socket. A host with a live master from the user's own
-/// config gets none: commands connecting directly ride that one, which may
-/// have been authenticated interactively where this master cannot be.
-fn launch_timed(
-    program: &OsString,
-    target: &str,
-    lane: Lane,
-    id: u64,
-) -> (Result<Master, StartError>, LaunchTiming) {
-    let started = Instant::now();
-    let check_started = Instant::now();
-    let user_alive =
-        !crate::relay_host::is_relay_target(target) && user_master_alive(program, target);
-    let check_ms = elapsed_ms(check_started);
-    if user_alive {
-        return (
-            Err(StartError::UserMaster),
-            LaunchTiming {
-                check_ms,
-                socket_ms: 0,
-                total_ms: elapsed_ms(started),
-            },
-        );
-    }
-    let dir = match ControlDir::create("herdr-mux") {
-        Ok(dir) => dir,
-        Err(error) => {
-            return (
-                Err(StartError::Directory(error)),
-                LaunchTiming {
-                    check_ms,
-                    socket_ms: 0,
-                    total_ms: elapsed_ms(started),
-                },
-            );
-        }
-    };
-    let socket = dir.socket();
-    let mut command = crate::environment::command("/bin/sh");
-    command
-        .args(["-c", WATCHDOG, "herdr-ssh-mux"])
-        .arg(dir.path())
-        .arg(program)
-        .args(master_args(target, lane, &socket))
-        .stdin(Stdio::piped())
-        // Stderr can carry banners or secrets; nothing reads it.
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            return (
-                Err(StartError::Spawn(error)),
-                LaunchTiming {
-                    check_ms,
-                    socket_ms: 0,
-                    total_ms: elapsed_ms(started),
-                },
-            );
-        }
-    };
-    let stdin = child.stdin.take();
-    let mut master = Master {
-        id,
-        socket,
-        channels: 0,
-        stream_channels: 0,
-        forwards: 0,
-        retired: false,
-        last_used: Instant::now(),
-        process: Process {
-            child: Some(child),
-            stdin,
-            dir: Some(dir),
-        },
-    };
-    let socket_started = Instant::now();
-    let deadline = socket_started + READY_TIMEOUT;
-    loop {
-        if let Some(Ok(Some(status))) = master.process.child.as_mut().map(Child::try_wait) {
-            return (
-                Err(StartError::Exited(status)),
-                LaunchTiming {
-                    check_ms,
-                    socket_ms: elapsed_ms(socket_started),
-                    total_ms: elapsed_ms(started),
-                },
-            );
-        }
-        if master.socket.exists() {
-            master.last_used = Instant::now();
-            return (
-                Ok(master),
-                LaunchTiming {
-                    check_ms,
-                    socket_ms: elapsed_ms(socket_started),
-                    total_ms: elapsed_ms(started),
-                },
-            );
-        }
-        if Instant::now() >= deadline {
-            return (
-                Err(StartError::Timeout),
-                LaunchTiming {
-                    check_ms,
-                    socket_ms: elapsed_ms(socket_started),
-                    total_ms: elapsed_ms(started),
-                },
-            );
-        }
-        thread::sleep(POLL);
-    }
-}
-
-/// The master's own connection policy: noninteractive like the bridge, a
-/// master only for its private socket, and never a background process: the
-/// watchdog follows the pid it started, so neither `ControlPersist` nor the
-/// user's `ForkAfterAuthentication` may detach it. OpenSSH before 8.7 does
-/// not know that option and refuses to start, before dialing, so such a
-/// client connects directly as before. The quick and stream lanes compress;
-/// the bulk lane's data is often compressed already.
-pub(super) fn master_args(target: &str, lane: Lane, socket: &Path) -> Vec<String> {
-    let compression = match lane {
-        Lane::Quick | Lane::Stream => "Compression=yes",
-        Lane::Bulk => "Compression=no",
-    };
-    let mut args = vec!["-N".to_owned(), "-T".to_owned()];
-    // The user's host key choice comes first, so it wins over the default.
-    args.extend(crate::ssh::target_options(
-        target,
-        crate::ssh::HostKeys::of(target),
-    ));
-    for option in [
-        "BatchMode=yes",
-        "NumberOfPasswordPrompts=0",
-        "StrictHostKeyChecking=yes",
-        "ConnectTimeout=10",
-        "ConnectionAttempts=1",
-        "ServerAliveInterval=15",
-        "ServerAliveCountMax=4",
-        "ForwardX11=no",
-        "ClearAllForwardings=yes",
-        "ExitOnForwardFailure=no",
-        "ControlMaster=yes",
-        "ControlPersist=no",
-        "ForkAfterAuthentication=no",
-        compression,
-        &control_path(socket),
-    ] {
-        args.push("-o".to_owned());
-        args.push(option.to_owned());
-    }
-    args.extend(["--".to_owned(), target.to_owned()]);
-    args
-}
-
-/// `remote_command` on `target` as a channel of the master on `socket`. Its
-/// `ControlPath` comes before the shared policy, whose `ControlMaster=no`
-/// keeps it a client; OpenSSH keeps the first value it reads. Should the
-/// master be gone by the time it runs, SSH connects directly instead.
-pub(super) fn channel_command(target: &str, remote_command: &str, socket: &Path) -> Command {
-    let mut command = crate::environment::command("ssh");
-    // Should the master be gone, the direct connection keeps its host's choice.
-    command
-        .args(crate::ssh::target_options(
-            target,
-            crate::ssh::HostKeys::of(target),
-        ))
-        .arg("-o")
-        .arg(control_path(socket))
-        .args(crate::ssh::POLICY)
-        .args(["-o", "ClearAllForwardings=yes", "--", target])
-        .arg(remote_command);
-    command
 }
 
 #[cfg(test)]

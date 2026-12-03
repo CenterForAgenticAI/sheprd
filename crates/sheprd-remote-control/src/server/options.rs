@@ -206,8 +206,9 @@ pub enum FleetAction {
     /// what came of it, with what the caller lacks.
     Apply,
     /// Prints this computer's bundle signed for the fleet with this id, for
-    /// the member about to admit it.
-    Bundle { fleet: String },
+    /// the member about to admit it. When `auto` is set, a saved scrub guard
+    /// refuses signing rather than being lifted.
+    Bundle { fleet: String, auto: bool },
     /// Prints this computer as a Sheprd host, its record signed by its
     /// certificate authority, for the member about to share it.
     Intro,
@@ -236,7 +237,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control read [--offer] [--state-dir DIR] [< CHANGE.json]
        sheprd-remote-control relays [--offer] [--state-dir DIR] [< RELAYS.json]
        sheprd-remote-control fleet apply [--state-dir DIR] < APPLY.json
-       sheprd-remote-control fleet bundle --fleet ID [--state-dir DIR]
+       sheprd-remote-control fleet bundle --fleet ID [--auto] [--state-dir DIR]
        sheprd-remote-control fleet intro [--state-dir DIR]
        sheprd-remote-control fleet scrub [--state-dir DIR]
        sheprd-remote-control fleet status [--state-dir DIR]
@@ -706,7 +707,7 @@ fn parse_desktop(
     })
 }
 
-/// `fleet apply|bundle|intro|scrub|status|admit [--fleet ID] [--state-dir DIR]`.
+/// `fleet apply|bundle|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
 fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, ParseError> {
     let verb = args
         .next()
@@ -714,7 +715,7 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
         .ok_or(ParseError::Missing(
             "apply, bundle, intro, scrub, status, or admit",
         ))?;
-    let (mut state_dir, mut fleet) = (None, None);
+    let (mut state_dir, mut fleet, mut auto) = (None, None, false);
     while let Some(arg) = args.next() {
         let name = arg.to_str().unwrap_or_default().to_owned();
         match name.as_str() {
@@ -734,18 +735,20 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
                         .to_owned(),
                 );
             }
+            "--auto" => auto = true,
             "-h" | "--help" => return Ok(Invocation::Help),
             _ => return Err(ParseError::Unknown(name)),
         }
     }
     let action = match verb.as_str() {
-        "apply" if fleet.is_none() => FleetAction::Apply,
-        "intro" if fleet.is_none() => FleetAction::Intro,
-        "scrub" if fleet.is_none() => FleetAction::Scrub,
-        "status" if fleet.is_none() => FleetAction::Status,
-        "admit" if fleet.is_none() => FleetAction::Admit,
+        "apply" if fleet.is_none() && !auto => FleetAction::Apply,
+        "intro" if fleet.is_none() && !auto => FleetAction::Intro,
+        "scrub" if fleet.is_none() && !auto => FleetAction::Scrub,
+        "status" if fleet.is_none() && !auto => FleetAction::Status,
+        "admit" if fleet.is_none() && !auto => FleetAction::Admit,
         "bundle" => FleetAction::Bundle {
             fleet: fleet.ok_or(ParseError::Missing("--fleet"))?,
+            auto,
         },
         "-h" | "--help" => return Ok(Invocation::Help),
         _ => return Err(ParseError::Unknown(verb)),
