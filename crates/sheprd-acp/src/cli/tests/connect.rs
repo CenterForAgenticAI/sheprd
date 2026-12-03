@@ -19,8 +19,13 @@ fn connect_takes_one_endpoint_id() {
 }
 
 #[test]
-fn agents_takes_nothing_more() {
-    assert_eq!(parse(args(&["agents"])), Ok(Parsed::Agents));
+fn agents_accepts_json_and_rejects_unknown_args() {
+    assert_eq!(parse(args(&["agents"])), Ok(Parsed::Agents { json: false }));
+    assert_eq!(
+        parse(args(&["agents", "--json"])),
+        Ok(Parsed::Agents { json: true })
+    );
+    assert_eq!(parse(args(&["agents", "--help"])), Ok(Parsed::Help));
     assert!(matches!(
         parse(args(&["agents", "x"])),
         Err(Error::UnknownOption(_))

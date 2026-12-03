@@ -6,12 +6,36 @@
 //! the new agent ([`super::Flow::Launch`]). Once a prompt has reached an
 //! agent, the one taking over gets the conversation with the user's next
 //! prompt ([`super::thread`]). A switch waits for a running turn to end.
+//!
+//! An agent that exited starts again the same way when the person prompts
+//! the chat, continuing its own session.
 
 use sheprd_chat_protocol::{
-    Agent, Change, Cursor, Harnesses, Rejection, ServerMessage, Status, Transcript,
+    Agent, Change, Cursor, Entry, EntryId, EntryKind, Harnesses, Rejection, ServerMessage, Status,
+    Transcript,
 };
 
 use super::{HarnessId, Session, Update};
+
+/// The history a `session/load` replays: entries after `after`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Replay {
+    after: Option<EntryId>,
+}
+
+impl Replay {
+    pub(super) fn after(transcript: &Transcript) -> Self {
+        Self {
+            after: transcript.last_entry_id(),
+        }
+    }
+
+    /// Whether `entry` came from the replay: its notices are the chat's own.
+    fn holds(self, entry: &Entry) -> bool {
+        self.after.is_none_or(|after| entry.id > after)
+            && !matches!(entry.kind, EntryKind::Notice { .. })
+    }
+}
 use crate::rpc;
 
 impl<R: FnMut(Update)> Session<R> {
@@ -39,26 +63,63 @@ impl<R: FnMut(Update)> Session<R> {
             return Err(Rejection::AgentMissing);
         }
         if harnesses.current != Some(agent) {
-            self.switch(agent, harnesses.available.clone());
+            self.switch(agent, harnesses.available.clone(), false);
         }
         Ok(())
     }
 
-    fn switch(&mut self, agent: Agent, available: Vec<Agent>) {
+    /// Whether a prompt can start the chat's built-in agent again once it
+    /// has exited. A headless chat ends with its agent instead, and a
+    /// custom command is not one the chat can start.
+    pub(super) fn restarts(&self) -> bool {
+        !self.config.exit_with_agent
+            && !self.transcript.read_only
+            && self.transcript.harnesses.as_ref().is_some_and(|harnesses| {
+                harnesses.current.is_some() && harnesses.current == self.config.harness
+            })
+    }
+
+    /// Starts the agent that exited again, continuing its session, so the
+    /// prompt that asked for it waits until it is ready.
+    pub(super) fn restart(&mut self) {
+        let Some(harnesses) = self.transcript.harnesses.as_ref() else {
+            return;
+        };
+        let Some(agent) = harnesses.current else {
+            return;
+        };
+        let available = harnesses.available.clone();
+        self.switch(agent, available, true);
+    }
+
+    /// Hands the conversation to `agent`; `restart` when it is the one
+    /// that held it, started again after it exited.
+    fn switch(&mut self, agent: Agent, available: Vec<Agent>, restart: bool) {
         let leaving = self
             .config
             .harness
             .zip(self.acp_session.as_ref().map(|id| id.0.to_string()));
         self.keep_leaving();
-        self.thread.leaving(self.config.harness);
-        self.keep_switched(agent);
-        let resume = self
-            .thread
-            .switch(leaving, self.transcript.last_entry_id(), agent);
-        self.config.load = resume;
-        // A switch never fails for want of the earlier session: the agent
-        // then starts a new one and gets the whole conversation.
-        self.config.require_load = false;
+        if !restart {
+            self.thread.leaving(self.config.harness);
+        }
+        // An agent that exited before the conversation reached it is
+        // started again as it was: with the session it was asked to
+        // continue, if any, and as strictly.
+        let replay = self.loading.take();
+        if !restart || self.thread.started() {
+            self.keep_switched(agent);
+            let resume = self
+                .thread
+                .switch(leaving, self.transcript.last_entry_id(), agent);
+            self.config.load = resume;
+            // A switch never fails for want of the earlier session: the
+            // agent then starts a new one and gets the whole conversation.
+            self.config.require_load = false;
+        } else if let Some(replay) = replay {
+            // The session it was loading replays again from the start.
+            self.transcript.entries.retain(|entry| !replay.holds(entry));
+        }
         // Nothing the old agent opened or asked carries over; its answers
         // still on their way are told apart by the new id.
         self.harness = HarnessId(self.harness.0 + 1);
@@ -80,11 +141,14 @@ impl<R: FnMut(Update)> Session<R> {
         self.ready = false;
         self.turn = None;
         self.watchdog.clear();
-        self.config.agent = agent.display_name().to_owned();
-        self.context.switched(&self.config.agent);
-        self.context.set_direct(agent == Agent::Antigravity);
-        self.config.harness = Some(agent);
-        self.config.login_hint = Some(agent.login_hint().to_owned());
+        // The agent started again keeps its name and launch settings.
+        if !restart {
+            self.config.agent = agent.display_name().to_owned();
+            self.context.switched(&self.config.agent);
+            self.context.set_direct(agent == Agent::Antigravity);
+            self.config.harness = Some(agent);
+            self.config.login_hint = Some(agent.login_hint().to_owned());
+        }
 
         let mut transcript = Transcript::new(self.config.agent.clone());
         transcript.auto_accept = self.transcript.auto_accept;
@@ -117,7 +181,9 @@ impl<R: FnMut(Update)> Session<R> {
         self.transcript = transcript;
         self.projector = self.projector.restart();
         // Settings carried into the chat were for the agent it started with.
-        self.config.settings = None;
+        if !restart {
+            self.config.settings = None;
+        }
 
         // A new epoch: no client's cursor or logged change applies to the
         // new transcript, so every client replaces what it holds.
@@ -139,7 +205,13 @@ impl<R: FnMut(Update)> Session<R> {
             });
         }
         self.thread_changed();
-        if self.thread.started() {
+        if restart {
+            let notice = self.projector.notice(
+                sheprd_chat_protocol::NoticeLevel::Info,
+                format!("Starting {} again.", self.config.agent),
+            );
+            self.emit(notice);
+        } else if self.thread.started() {
             let notice = self.projector.notice(
                 sheprd_chat_protocol::NoticeLevel::Info,
                 format!("Switched to {}.", agent.display_name()),
@@ -147,7 +219,11 @@ impl<R: FnMut(Update)> Session<R> {
             self.emit(notice);
         }
         self.recall_picks();
-        (self.report)(Update::Harness(agent));
+        // The agent did not change: what records it, and its launch
+        // arguments, stay.
+        if !restart {
+            (self.report)(Update::Harness(agent));
+        }
         self.report_activity();
         self.launch = Some(agent);
     }

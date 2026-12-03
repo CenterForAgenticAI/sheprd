@@ -298,6 +298,7 @@ impl Peer {
         view.options = ConnectOptions::default();
         view.cell_width = 10.;
         view.bounds = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(480.)));
+        assert!(view.connection_message().is_none());
         assert!(view.accepts_remote_images());
         assert!(view.connection_message().is_none());
     }

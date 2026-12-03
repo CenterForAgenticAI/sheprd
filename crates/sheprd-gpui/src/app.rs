@@ -193,6 +193,17 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     #[cfg(target_os = "macos")]
     crate::accessibility::window_focus::install();
     crate::caffeine::install(cx);
+    let start_keep_awake = personal
+        && cx
+            .global::<InitialAppearance>()
+            .config
+            .status_bar
+            .keep_awake_on_launch;
+    if start_keep_awake {
+        crate::caffeine::toggle(cx, |error, _| {
+            tracing::warn!(category = "caffeine", %error, "could not start keep-awake on launch");
+        });
+    }
     crate::endpoint::watch_network();
     #[cfg(any(target_os = "macos", windows))]
     crate::app_badge::install(cx);

@@ -25,7 +25,7 @@ impl SheprdWindow {
             .id(id)
             .debug_selector(move || id.into())
             .flex_none()
-            .size((icon_size + px(8.)).max(px(28.)))
+            .size((icon_size + px(8.)).max(px(26.)))
             .flex()
             .items_center()
             .justify_center()
@@ -40,6 +40,31 @@ impl SheprdWindow {
                     .text_color(rgb(ink)),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    }
+
+    /// Human-readable destination label for a remote chat route, preferring the
+    /// saved endpoint's display name over raw SSH/relay targets.
+    pub(in crate::chat) fn chat_host_label(&self, route: &super::super::Route) -> Option<String> {
+        match route {
+            super::super::Route::Ssh(host) => {
+                let label = self
+                    .endpoints
+                    .iter()
+                    .find_map(|endpoint| match &endpoint.connection.target {
+                        sheprd_client::ConnectTarget::Ssh { target, .. } if target == host => {
+                            let label = endpoint.label.trim();
+                            (!label.is_empty()).then_some(label)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(host.as_str());
+                Some(safe_text(label, 80))
+            }
+            super::super::Route::Local => None,
+            route @ super::super::Route::Remote(_) => {
+                Some(safe_text(route.remote_name().unwrap_or_default(), 80))
+            }
+        }
     }
 
     pub(super) fn render_chat_composer(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Div {
@@ -112,16 +137,14 @@ impl SheprdWindow {
                 }))
         };
         // On this machine only a pasted picture or text is ever pending.
-        let host = match &chat.target.route {
-            super::super::Route::Ssh(host) => Some(safe_text(host, 80)),
-            super::super::Route::Local => None,
-            route @ super::super::Route::Remote(_) => {
-                Some(safe_text(route.remote_name().unwrap_or_default(), 80))
-            }
-        };
+        let host = self.chat_host_label(&chat.target.route);
         // Dropped files show as chips of their own; what is left is a
         // picture or text still being saved.
         let uploads = self.render_chat_uploads(chat, small, cx);
+        let upload_status = host
+            .as_deref()
+            .and_then(|host| self.render_chat_upload_status(chat, host))
+            .map(|status| status.text_size(small));
         let pending = chat.uploading.saturating_sub(uploads.len());
         let copying = (pending > 0).then(|| {
             let label = match &host {
@@ -140,73 +163,90 @@ impl SheprdWindow {
                 .text_color(rgb(theme.subtext()))
                 .child(label)
         });
-        let shown = !chat.attachments.is_empty() || copying.is_some() || !uploads.is_empty();
+        let shown = !chat.attachments.is_empty()
+            || copying.is_some()
+            || !uploads.is_empty()
+            || upload_status.is_some();
         let chips = shown.then(|| {
             div()
                 .debug_selector(|| "chat-attachments".into())
                 .flex()
-                .flex_wrap()
+                .flex_col()
                 .gap(px(6.))
                 .px(px(10.))
                 .pt(px(10.))
-                .children(copying)
-                .children(uploads)
-                .children(chat.attachments.iter().enumerate().map(|(index, path)| {
-                    let name = path
-                        .file_name()
-                        .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
-                        .into_owned();
-                    let icon = if crate::upload_chips::is_picture(&name) {
-                        "icons/zoom.svg"
-                    } else {
-                        "icons/file.svg"
-                    };
-                    let pane_id = pane_id.clone();
+                .child(
                     div()
-                        .debug_selector(move || format!("chat-attachment-{index}"))
                         .flex()
-                        .items_center()
-                        .gap(px(5.))
-                        .pl(px(8.))
-                        .pr(px(2.))
-                        .h(px(24.))
-                        .max_w(px(260.))
-                        .rounded(px(corners::CONTROL))
-                        .bg(rgb(theme.active))
-                        .text_size(small)
-                        .child(
-                            svg()
-                                .flex_none()
-                                .path(icon)
-                                .size(px(11.))
-                                .text_color(rgb(theme.subtext())),
-                        )
-                        .child(div().min_w_0().truncate().child(name))
-                        .child(
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .children(copying)
+                        .children(uploads)
+                        .children(chat.attachments.iter().enumerate().map(|(index, path)| {
+                            let name = path
+                                .file_name()
+                                .map_or_else(
+                                    || path.to_string_lossy(),
+                                    |name| name.to_string_lossy(),
+                                )
+                                .into_owned();
+                            let icon = if crate::upload_chips::is_picture(&name) {
+                                "icons/zoom.svg"
+                            } else {
+                                "icons/file.svg"
+                            };
+                            let pane_id = pane_id.clone();
                             div()
-                                .id(("chat-detach", index))
-                                .debug_selector(move || format!("chat-detach-{index}"))
-                                .flex_none()
-                                .size(px(18.))
+                                .debug_selector(move || format!("chat-attachment-{index}"))
                                 .flex()
                                 .items_center()
-                                .justify_center()
-                                .rounded(px(corners::SMALL))
-                                .cursor_pointer()
-                                .hover(|button| button.bg(rgb(theme.background)))
+                                .gap(px(5.))
+                                .pl(px(8.))
+                                .pr(px(2.))
+                                .h(px(24.))
+                                .max_w(px(260.))
+                                .rounded(px(corners::CONTROL))
+                                .bg(rgb(theme.active))
+                                .text_size(small)
                                 .child(
                                     svg()
-                                        .path("icons/close.svg")
-                                        .size(px(9.))
+                                        .flex_none()
+                                        .path(icon)
+                                        .size(px(11.))
                                         .text_color(rgb(theme.subtext())),
                                 )
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.detach_chat_file(&pane_id, index, cx);
-                                })),
-                        )
-                }))
+                                .child(div().min_w_0().truncate().child(name))
+                                .child(
+                                    div()
+                                        .id(("chat-detach", index))
+                                        .debug_selector(move || format!("chat-detach-{index}"))
+                                        .flex_none()
+                                        .size(px(18.))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(corners::SMALL))
+                                        .cursor_pointer()
+                                        .hover(|button| button.bg(rgb(theme.background)))
+                                        .child(
+                                            svg()
+                                                .path("icons/close.svg")
+                                                .size(px(9.))
+                                                .text_color(rgb(theme.subtext())),
+                                        )
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .on_click(cx.listener(
+                                            move |this, _: &ClickEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                this.detach_chat_file(&pane_id, index, cx);
+                                            },
+                                        )),
+                                )
+                        })),
+                )
+                .children(upload_status)
         });
         // As in the phone app: Stop while the agent works and nothing is
         // written, Send once something is, and Send greyed out otherwise.
@@ -281,7 +321,7 @@ impl SheprdWindow {
             attach,
             shortcuts,
             settings,
-            usage: self.render_chat_footer_usage(chat, host.as_deref(), small),
+            usage: self.render_chat_usage(chat),
             send,
             place: transcript
                 .session
@@ -330,31 +370,5 @@ impl SheprdWindow {
                     .map(|menu| self.render_chat_menu(chat, &menu, cx)),
             )
             .children(self.render_chat_shortcuts(chat, cx))
-    }
-}
-
-impl SheprdWindow {
-    /// The footer's context use, after the copy's progress while files go
-    /// to the chat's host.
-    fn render_chat_footer_usage(
-        &self,
-        chat: &ChatPane,
-        host: Option<&str>,
-        small: Pixels,
-    ) -> Option<Div> {
-        let status = host.and_then(|host| self.render_chat_upload_status(chat, host));
-        let usage = self.render_chat_usage(chat);
-        if status.is_none() {
-            return usage;
-        }
-        Some(
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .children(status.map(|status| status.text_size(small)))
-                .children(usage),
-        )
     }
 }

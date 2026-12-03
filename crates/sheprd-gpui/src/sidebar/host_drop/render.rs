@@ -59,6 +59,7 @@ impl SheprdWindow {
     pub(crate) fn render_rail_drop_drawer(
         &self,
         rail_width: f32,
+        top_inset: f32,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = &self.theme;
@@ -69,7 +70,7 @@ impl SheprdWindow {
             .debug_selector(|| "rail-host-drop-drawer".into())
             .occlude()
             .absolute()
-            .top_0()
+            .top(px(top_inset))
             .bottom_0()
             .inset_s(px(rail_width))
             .w(px(RAIL_DROP_DRAWER_WIDTH))

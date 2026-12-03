@@ -103,6 +103,7 @@ impl Projection {
                 },
                 Status::Exited { .. } => Status::Exited {
                     message: String::new(),
+                    restarts: false,
                 },
             },
             truncated,

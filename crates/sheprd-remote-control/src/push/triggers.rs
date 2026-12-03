@@ -253,7 +253,7 @@ pub(crate) fn decide(
                 Status::Failed { message } => (format!("{} failed", chat.agent), message),
                 // An agent that quits while it waits on a question leaves it
                 // unanswerable; any other exit is the user's doing.
-                Status::Exited { message } if before.is_blocked() => {
+                Status::Exited { message, .. } if before.is_blocked() => {
                     (format!("{} stopped while asking", chat.agent), message)
                 }
                 _ => return None,

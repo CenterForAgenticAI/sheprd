@@ -86,8 +86,11 @@ pub(crate) enum Parsed {
     Observe(ObserveOptions),
     /// Follow and steer a T3 Code thread, without starting any agent.
     T3(T3Options),
-    /// List the agents installed here, one name per line.
-    Agents,
+    /// List the agents installed here, one name per line or as JSON with
+    /// cached models, modes, and picks.
+    Agents {
+        json: bool,
+    },
     Session(crate::session_helpers::Command),
     /// This host's index of agent sessions.
     Traces(crate::traces::Command),
@@ -214,7 +217,9 @@ Usage:
                          (Sheprd runs this over SSH for remote chats)
   sheprd-acp multiplex    Carry many chats' connections over stdin and stdout
                          at once (Sheprd runs this over one SSH channel)
-  sheprd-acp agents       List the agents installed here, one per line
+  sheprd-acp agents [--json]
+                         List the agents installed here (one per line, or JSON
+                         with cached models, thinking levels, modes, and picks)
   sheprd-acp restore ID   Resume this kept Herdr 2 terminal's exact chat
                          (run at its shell prompt after unexpected loss)
   sheprd-acp session-report AGENT
@@ -352,10 +357,15 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         }
         Some("agents") => {
             args.next();
-            return match args.next() {
-                Some(extra) => Err(Error::UnknownOption(extra)),
-                None => Ok(Parsed::Agents),
-            };
+            let mut json = false;
+            for arg in args {
+                match arg.to_str() {
+                    Some("--json") => json = true,
+                    Some("-h" | "--help") => return Ok(Parsed::Help),
+                    _ => return Err(Error::UnknownOption(arg)),
+                }
+            }
+            return Ok(Parsed::Agents { json });
         }
         Some("multiplex") => {
             args.next();
