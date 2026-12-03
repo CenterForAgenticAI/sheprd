@@ -235,6 +235,12 @@ impl Peer {
             "../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"
         ))
         .unwrap();
+        // Clear any failure the retired reconnect attempt may have recorded
+        // before `view.reconnect(cx)` returned and `detach(false)` swapped the
+        // inbox, so tests never inherit a stale connection error under load.
+        view.live.error = None;
+        view.live.missing_installation = false;
+        view.live.ssh_failure = None;
         view.live.snapshot = Some(Arc::new(snapshot.clone()));
         view.live.status = ConnectionStatus::Connected;
         view.live.surface = Some(Arc::new(PaneSurfaceFrame {
