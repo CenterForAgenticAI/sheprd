@@ -164,10 +164,24 @@ fn launch_poll(elapsed: Duration) -> Duration {
     }
 }
 
+/// Breakdown of how long starting a shared SSH master took.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LaunchTiming {
+    pub(super) total_ms: u64,
+    pub(super) check_ms: u64,
+    pub(super) socket_ms: Option<u64>,
+}
+
+/// Milliseconds since `since`, saturated to `u64::MAX`.
+pub(super) fn elapsed_ms(since: Instant) -> u64 {
+    u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
 /// Starts a master and waits until it has authenticated, which is when it
 /// creates its control socket. A host with a live master from the user's own
 /// config gets none: commands connecting directly ride that one, which may
 /// have been authenticated interactively where this master cannot be.
+#[cfg(test)]
 pub(super) fn launch(
     program: &OsString,
     target: &str,
@@ -175,13 +189,49 @@ pub(super) fn launch(
     check_user_master: bool,
     id: u64,
 ) -> Result<Master, StartError> {
-    if check_user_master
-        && !crate::relay_host::is_relay_target(target)
-        && user_master_alive(program, target, host_keys)
-    {
-        return Err(StartError::UserMaster);
-    }
-    let dir = ControlDir::create("herdr-mux").map_err(StartError::Directory)?;
+    launch_timed(program, target, host_keys, check_user_master, id).0
+}
+
+/// [`launch`] with a timing breakdown for diagnostics.
+pub(super) fn launch_timed(
+    program: &OsString,
+    target: &str,
+    host_keys: HostKeys,
+    check_user_master: bool,
+    id: u64,
+) -> (Result<Master, StartError>, LaunchTiming) {
+    let asked = Instant::now();
+    let check_ms = if check_user_master && !crate::relay_host::is_relay_target(target) {
+        let check_started = Instant::now();
+        let alive = user_master_alive(program, target, host_keys);
+        let check_ms = elapsed_ms(check_started);
+        if alive {
+            return (
+                Err(StartError::UserMaster),
+                LaunchTiming {
+                    total_ms: elapsed_ms(asked),
+                    check_ms,
+                    socket_ms: None,
+                },
+            );
+        }
+        check_ms
+    } else {
+        0
+    };
+    let dir = match ControlDir::create("herdr-mux") {
+        Ok(dir) => dir,
+        Err(error) => {
+            return (
+                Err(StartError::Directory(error)),
+                LaunchTiming {
+                    total_ms: elapsed_ms(asked),
+                    check_ms,
+                    socket_ms: None,
+                },
+            );
+        }
+    };
     let socket = dir.socket();
     let mut command = crate::environment::command("/bin/sh");
     command
@@ -194,7 +244,19 @@ pub(super) fn launch(
         // Piped only to classify startup failures and detect Tailscale banners
         // live; text is never logged or retained.
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(StartError::Spawn)?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return (
+                Err(StartError::Spawn(error)),
+                LaunchTiming {
+                    total_ms: elapsed_ms(asked),
+                    check_ms,
+                    socket_ms: None,
+                },
+            );
+        }
+    };
     let stdin = child.stdin.take();
     let stderr = child
         .stderr
@@ -224,20 +286,33 @@ pub(super) fn launch(
                 .as_ref()
                 .map(|err| err.finished(STDERR_FINISH))
                 .unwrap_or_default();
-            if is_unsupported_option(&tail) {
-                return Err(StartError::Unsupported);
-            }
-            return Err(StartError::Refused(SshFailure::classify(
-                status.code(),
-                &tail,
-            )));
+            let error = if is_unsupported_option(&tail) {
+                StartError::Unsupported
+            } else {
+                StartError::Refused(SshFailure::classify(status.code(), &tail))
+            };
+            return (
+                Err(error),
+                LaunchTiming {
+                    total_ms: elapsed_ms(asked),
+                    check_ms,
+                    socket_ms: Some(elapsed_ms(started_at)),
+                },
+            );
         }
         if let Some(err) = stderr.as_ref() {
             let total = err.total();
             if total != seen_stderr {
                 seen_stderr = total;
                 if let Some(check) = failure::waiting_live(err) {
-                    return Err(StartError::Refused(SshFailure::Tailscale(check)));
+                    return (
+                        Err(StartError::Refused(SshFailure::Tailscale(check))),
+                        LaunchTiming {
+                            total_ms: elapsed_ms(asked),
+                            check_ms,
+                            socket_ms: Some(elapsed_ms(started_at)),
+                        },
+                    );
                 }
             }
         }
@@ -245,14 +320,30 @@ pub(super) fn launch(
             let now = Instant::now();
             master.last_used = now;
             master.last_verified = now;
-            return Ok(master);
+            return (
+                Ok(master),
+                LaunchTiming {
+                    total_ms: elapsed_ms(asked),
+                    check_ms,
+                    socket_ms: Some(elapsed_ms(started_at)),
+                },
+            );
         }
         let now = Instant::now();
         if now >= deadline {
-            if let Some(check) = stderr.as_ref().and_then(failure::waiting) {
-                return Err(StartError::Refused(SshFailure::Tailscale(check)));
-            }
-            return Err(StartError::Timeout);
+            let error = if let Some(check) = stderr.as_ref().and_then(failure::waiting) {
+                StartError::Refused(SshFailure::Tailscale(check))
+            } else {
+                StartError::Timeout
+            };
+            return (
+                Err(error),
+                LaunchTiming {
+                    total_ms: elapsed_ms(asked),
+                    check_ms,
+                    socket_ms: Some(elapsed_ms(started_at)),
+                },
+            );
         }
         thread::sleep(launch_poll(now.saturating_duration_since(started_at)));
     }

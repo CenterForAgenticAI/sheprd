@@ -57,3 +57,70 @@ fn a_resting_chat_starts_its_visual_workers_afresh() {
         &pane.prepared.visuals.generation
     ));
 }
+
+#[test]
+fn set_aside_counts_refused_and_evicted_panes_as_discarded() {
+    let mut chats = super::super::Chats::default();
+    let now = Instant::now();
+    let make_target = |n: usize, remote: bool| Target {
+        endpoint: format!("{n:032x}").parse().unwrap(),
+        existing: None,
+        pane_id: format!("p{n}"),
+        route: if remote {
+            crate::chat::Route::Ssh("user@studio".into())
+        } else {
+            crate::chat::Route::Local
+        },
+        surface: crate::chat::Surface::Herdr,
+    };
+
+    // Unsynced pane is refused by Resting and counted as discarded.
+    let refused = chats.set_aside(ChatPane::new(make_target(0, true)), now);
+    assert_eq!(
+        refused,
+        Aside {
+            rested: false,
+            discarded_remote: Some(true),
+        }
+    );
+
+    let synced_pane = |n: usize, remote: bool| {
+        let mut pane = ChatPane::new(make_target(n, remote));
+        pane.session.begin();
+        pane.session
+            .receive(sheprd_chat_protocol::ServerMessage::Welcome {
+                agent: "claude".into(),
+                pane: Some(pane.target.pane_id.clone()),
+                version: sheprd_chat_protocol::VERSION,
+            })
+            .unwrap();
+        pane.session
+            .receive(sheprd_chat_protocol::ServerMessage::Snapshot {
+                cursor: sheprd_chat_protocol::Cursor::new_epoch(),
+                transcript: Box::default(),
+            })
+            .unwrap();
+        pane
+    };
+
+    // Filling Resting up to MAX_RESTING keeps every pane with no eviction.
+    for n in 1..=MAX_RESTING {
+        let aside = chats.set_aside(synced_pane(n, n == 1), now);
+        assert_eq!(
+            aside,
+            Aside {
+                rested: true,
+                discarded_remote: None,
+            }
+        );
+    }
+    // One more rests and evicts the oldest resting pane (p1, which was remote).
+    let evicted = chats.set_aside(synced_pane(MAX_RESTING + 1, false), now);
+    assert_eq!(
+        evicted,
+        Aside {
+            rested: true,
+            discarded_remote: Some(true),
+        }
+    );
+}

@@ -1,9 +1,9 @@
 //! The registry of this process's shared masters (see the parent module).
 mod launch;
 pub(super) use launch::channel_command;
-use launch::{Process, StartError, launch, socket_alive, user_master_alive};
+use launch::{Process, StartError, elapsed_ms, launch_timed, socket_alive, user_master_alive};
 #[cfg(test)]
-use launch::{WATCHDOG, master_args, socket_connect_alive};
+use launch::{WATCHDOG, launch, master_args, socket_connect_alive};
 
 use super::{
     BACKOFF, IDLE, Lane, MAX_BACKOFF, MAX_CHANNELS, MAX_RELAY_BACKOFF, MAX_STREAM_CHANNELS,
@@ -284,6 +284,8 @@ impl Registry {
         deadline: Instant,
         cancelled: impl Fn() -> bool,
     ) -> Open {
+        let asked = Instant::now();
+        let mut waited = false;
         if cancelled() {
             return Open::Cancelled;
         }
@@ -293,16 +295,27 @@ impl Registry {
             ResolveOutcome::Cancelled => return Open::Cancelled,
             ResolveOutcome::Timeout => return Open::Timeout,
         };
+        let resolve_ms = elapsed_ms(asked);
         let stream = lane == Lane::Stream;
         let mut hosts = self.lock();
         loop {
             if cancelled() {
+                tracing::debug!(
+                    category = "ssh_mux",
+                    ?lane,
+                    reason = "cancelled",
+                    wait_ms = elapsed_ms(asked),
+                    resolve_ms,
+                    waited,
+                    "SSH shared channel wait ended"
+                );
                 return Open::Cancelled;
             }
             let now = Instant::now();
             sweep(&mut hosts, now, self.idle);
             let host = hosts.entry(key.clone()).or_default();
             host.targets.insert(target.to_owned());
+            let live = host.masters.iter().filter(|m| !m.retired).count();
             if let Some(master) = host.masters.iter_mut().find(|m| {
                 !m.retired
                     && m.channels < MAX_CHANNELS
@@ -313,6 +326,16 @@ impl Registry {
                     master.stream_channels += 1;
                 }
                 master.last_used = now;
+                tracing::debug!(
+                    category = "ssh_mux",
+                    ?lane,
+                    wait_ms = elapsed_ms(asked),
+                    resolve_ms,
+                    waited,
+                    channels = master.channels,
+                    masters = live,
+                    "SSH shared channel opened"
+                );
                 return Open::Shared(Channel {
                     registry: self.clone(),
                     id: master.id,
@@ -321,10 +344,20 @@ impl Registry {
                     key,
                 });
             }
-            let has_live = host.masters.iter().any(|m| !m.retired);
+            let has_live = live > 0;
             if !has_live {
                 match &host.phase {
                     Phase::Direct { until } if now < *until => {
+                        tracing::debug!(
+                            category = "ssh_mux",
+                            ?lane,
+                            reason = "backoff",
+                            wait_ms = elapsed_ms(asked),
+                            resolve_ms,
+                            waited,
+                            user_master = host.user_master,
+                            "SSH shared channel unavailable; connecting directly"
+                        );
                         return if host.user_master {
                             Open::UserMaster
                         } else {
@@ -332,6 +365,15 @@ impl Registry {
                         };
                     }
                     Phase::Failed { until, failure } if now < *until => {
+                        tracing::debug!(
+                            category = "ssh_mux",
+                            ?lane,
+                            reason = "failed_backoff",
+                            wait_ms = elapsed_ms(asked),
+                            resolve_ms,
+                            waited,
+                            "SSH shared channel unavailable; master in failure backoff"
+                        );
                         return match failure {
                             Some(failure) => Open::Refused(failure.clone()),
                             None => Open::Timeout,
@@ -344,17 +386,44 @@ impl Registry {
                             host.phase = Phase::Direct {
                                 until: now + if relay { RELAY_BACKOFF } else { BACKOFF },
                             };
+                            tracing::debug!(
+                                category = "ssh_mux",
+                                ?lane,
+                                reason = "spawn_failed",
+                                wait_ms = elapsed_ms(asked),
+                                resolve_ms,
+                                "SSH shared channel unavailable; connecting directly"
+                            );
                             return Open::Direct;
                         }
                     }
                 }
             }
             if cancelled() {
+                tracing::debug!(
+                    category = "ssh_mux",
+                    ?lane,
+                    reason = "cancelled",
+                    wait_ms = elapsed_ms(asked),
+                    resolve_ms,
+                    waited,
+                    "SSH shared channel wait ended"
+                );
                 return Open::Cancelled;
             }
             let Some(left) = deadline.checked_duration_since(now) else {
+                tracing::info!(
+                    category = "ssh_mux",
+                    ?lane,
+                    reason = "timeout",
+                    wait_ms = elapsed_ms(asked),
+                    resolve_ms,
+                    waited,
+                    "SSH shared channel timed out waiting for master"
+                );
                 return Open::Timeout;
             };
+            waited = true;
             hosts = self
                 .changed
                 .wait_timeout(hosts, left.min(POLL))
@@ -547,19 +616,34 @@ impl Registry {
         thread::Builder::new()
             .name("herdr-ssh-mux".into())
             .spawn(move || {
-                let started = launch(&registry.program, &target, host_keys, check_user_master, id);
+                let (started, timing) =
+                    launch_timed(&registry.program, &target, host_keys, check_user_master, id);
                 let mut hosts = registry.lock();
                 let host = hosts.entry(key.clone()).or_default();
                 host.targets.insert(target.clone());
                 match started {
                     Ok(stale) if host.generation != generation => {
-                        tracing::info!(category = "ssh_mux", "SSH master retired while starting");
+                        tracing::info!(
+                            category = "ssh_mux",
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            "SSH master retired while starting"
+                        );
                         drop(stale);
                         host.phase = Phase::Free;
                     }
                     Ok(master) => {
-                        tracing::info!(category = "ssh_mux", "SSH master ready");
                         host.masters.push(master);
+                        let masters = host.masters.iter().filter(|m| !m.retired).count();
+                        tracing::info!(
+                            category = "ssh_mux",
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            masters,
+                            "SSH master ready"
+                        );
                         host.phase = Phase::Free;
                         host.failures = 0;
                         host.user_master = false;
@@ -568,6 +652,9 @@ impl Registry {
                     Err(StartError::UserMaster) => {
                         tracing::info!(
                             category = "ssh_mux",
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
                             "SSH host has a user master; riding it directly"
                         );
                         host.user_master = true;
@@ -580,37 +667,49 @@ impl Registry {
                         | StartError::Directory(_)
                         | StartError::Spawn(_)),
                     ) => {
+                        host.user_master = false;
+                        host.failures = host.failures.saturating_add(1);
                         tracing::info!(
                             category = "ssh_mux",
                             %error,
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            failures = host.failures,
                             "SSH master unsupported locally; connecting directly"
                         );
-                        host.user_master = false;
-                        host.failures = host.failures.saturating_add(1);
                         host.phase = Phase::Direct {
                             until: Instant::now() + backoff_for(&target, host.failures),
                         };
                     }
                     Err(StartError::Refused(failure)) => {
+                        host.user_master = false;
+                        host.failures = host.failures.saturating_add(1);
                         tracing::info!(
                             category = "ssh_mux",
                             ?failure,
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            failures = host.failures,
                             "SSH master refused; backing off"
                         );
-                        host.user_master = false;
-                        host.failures = host.failures.saturating_add(1);
                         host.phase = Phase::Failed {
                             until: Instant::now() + backoff_for(&target, host.failures),
                             failure: Some(failure),
                         };
                     }
                     Err(StartError::Timeout) => {
-                        tracing::info!(
-                            category = "ssh_mux",
-                            "SSH master timed out waiting to connect; backing off"
-                        );
                         host.user_master = false;
                         host.failures = host.failures.saturating_add(1);
+                        tracing::info!(
+                            category = "ssh_mux",
+                            total_ms = timing.total_ms,
+                            check_ms = timing.check_ms,
+                            socket_ms = timing.socket_ms,
+                            failures = host.failures,
+                            "SSH master timed out waiting to connect; backing off"
+                        );
                         host.phase = Phase::Failed {
                             until: Instant::now() + backoff_for(&target, host.failures),
                             failure: None,
