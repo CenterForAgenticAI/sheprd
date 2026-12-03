@@ -431,7 +431,10 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let endpoint = match line {
-            Line::Device(device) => self.endpoints.get(*device),
+            Line::Device(device) => self
+                .endpoints
+                .get(*device)
+                .map(|endpoint| (*device, endpoint)),
             _ => None,
         };
         let (label, detail, checked, enabled) = match (line, endpoint) {
@@ -440,21 +443,19 @@ impl SheprdWindow {
                 fl!(
                     "devices-all-detail",
                     count = self.endpoints.len(),
-                    connected = self
-                        .endpoints
-                        .iter()
-                        .filter(|e| e.live.status.is_connected())
+                    connected = (0..self.endpoints.len())
+                        .filter(|&index| self.endpoint_online(index))
                         .count()
                 ),
                 self.device_filter == DeviceScope::All,
                 true,
             ),
-            (_, Some(endpoint)) => (
+            (_, Some((device, endpoint))) => (
                 endpoint.label.clone(),
                 fl!(
                     "devices-row-detail",
                     place = Self::device_detail(&endpoint.connection.target),
-                    state = endpoint.status_label()
+                    state = self.endpoint_status_label(device)
                 ),
                 self.device_filter.picks(&endpoint.id),
                 endpoint.enabled,
@@ -534,29 +535,23 @@ impl SheprdWindow {
                             .child(detail),
                     ),
             )
-            .when_some(endpoint, |row, endpoint| {
+            .when_some(endpoint, |row, (device, _)| {
                 row.child(
                     div()
                         .debug_selector(move || format!("device-dot-{index}"))
                         .size(px(7.))
                         .flex_none()
                         .rounded_full()
-                        .bg(rgb(if endpoint.live.status.is_connected() {
+                        .bg(rgb(if self.endpoint_online(device) {
                             colors::online(&self.theme)
                         } else {
                             self.theme.muted
                         })),
                 )
             })
-            .when_some(
-                match line {
-                    Line::Device(device) => endpoint.map(|endpoint| (*device, endpoint)),
-                    _ => None,
-                },
-                |row, (device, endpoint)| {
-                    row.child(self.render_session_chip(device, index, endpoint, cx))
-                },
-            )
+            .when_some(endpoint, |row, (device, endpoint)| {
+                row.child(self.render_session_chip(device, index, endpoint, cx))
+            })
             .on_hover(cx.listener(move |this, hovered, _, cx| {
                 if *hovered {
                     this.menu.selected = Some(ordinal);

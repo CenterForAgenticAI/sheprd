@@ -73,10 +73,10 @@ pub(crate) fn online_tally(
     Some(Tally::of(sessions.agents().map(|agent| agent.status)))
 }
 
-/// Whether a host answers: its Herdr 1 daemon, or with none installed, the
-/// herdr-core the window runs its terminals in.
+/// Whether a host answers through any supported session backend: Herdr 1,
+/// herdr-core (Herdr 2), or tmux.
 fn online(live: &LiveState, sessions: &Sessions) -> bool {
-    live.status.is_connected() || (live.herdr_1_unavailable() && sessions.core_answers)
+    live.status.is_connected() || sessions.core_answers
 }
 
 /// Whether a device can be reached.
@@ -130,15 +130,26 @@ pub(crate) struct Device {
 }
 
 impl Device {
+    #[cfg(test)]
     pub(crate) fn new(
         index: usize,
         endpoint: &Endpoint,
         live: &LiveState,
         sessions: &Sessions,
     ) -> Self {
+        Self::with_online(index, endpoint, live, sessions, online(live, sessions))
+    }
+
+    pub(crate) fn with_online(
+        index: usize,
+        endpoint: &Endpoint,
+        live: &LiveState,
+        sessions: &Sessions,
+        reached: bool,
+    ) -> Self {
         let link = if !endpoint.enabled {
             Link::Disabled
-        } else if online(live, sessions) {
+        } else if reached {
             Link::Online
         } else if live.error.is_some()
             || matches!(

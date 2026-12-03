@@ -59,6 +59,21 @@ impl CoreTerminals {
     }
 }
 
+impl crate::SheprdWindow {
+    /// Ensures `host`'s core entry exists so tests can seed per-host state.
+    pub(crate) fn ensure_core_host_for_test(&mut self, host: &Host) {
+        let _ = self.core_hub(host);
+    }
+
+    /// Connects a stand-in `herdr-core` on `host` for tests.
+    #[cfg(unix)]
+    #[allow(clippy::unwrap_used)]
+    pub(crate) fn connect_idle_core_for_test(&mut self, host: &Host, dir: &std::path::Path) {
+        let core = idle_core(dir);
+        self.core_hub(host).unwrap().adopt(core);
+    }
+}
+
 /// A link to a stand-in core on a Unix socket in `dir`: it answers the
 /// handshake and then stays connected, answering nothing more, for tests
 /// that need a `CoreBackend` but no terminals.
