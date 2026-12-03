@@ -484,22 +484,25 @@ pub(crate) fn connect(target: &str, session: &str, stop: &AtomicBool) -> Result<
     validate_target(target)?;
     session_socket(Path::new(""), session)?;
     mux::bridge_connecting(target, session);
-    let (cmd, channel) = shared_bridge_command(target, &bridge_command(session), stop)?;
-    match start_bridge(cmd, stop, handshake)? {
-        Ok((stream, child)) => {
-            mux::bridge_connected(target);
-            Ok(Bridge {
-                stream,
-                child,
-                channel,
-            })
+    let closed = {
+        let (cmd, channel) = shared_bridge_command(target, &bridge_command(session), stop)?;
+        match start_bridge(cmd, stop, handshake)? {
+            Ok((stream, child)) => {
+                mux::bridge_connected(target);
+                return Ok(Bridge {
+                    stream,
+                    child,
+                    channel,
+                });
+            }
+            Err(closed) => closed,
         }
-        Err(closed) if powershell::rejected_posix(closed.code) => {
-            drop(channel);
-            tracing::info!(code = ?closed.code, "host cannot run /bin/sh; trying PowerShell");
-            connect_powershell(target, session, stop, closed.failure)
-        }
-        Err(closed) => Err(Error::Refused(closed.failure).into()),
+    };
+    if powershell::rejected_posix(closed.code) {
+        tracing::info!(code = ?closed.code, "host cannot run /bin/sh; trying PowerShell");
+        connect_powershell(target, session, stop, closed.failure)
+    } else {
+        Err(Error::Refused(closed.failure).into())
     }
 }
 

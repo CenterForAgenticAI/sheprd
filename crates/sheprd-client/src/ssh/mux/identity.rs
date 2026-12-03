@@ -2,18 +2,21 @@
 //! of the same host/account/key share one master while different targets,
 //! accounts, keys, proxies, revocation files, or host-key policies remain
 //! strictly isolated.
+mod stamp;
+
+use self::stamp::{ConfigStamp, RunOutcome, run_ssh_g};
 use crate::ssh::HostKeys;
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
-    path::PathBuf,
     sync::{Arc, Condvar, Mutex, PoisonError},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
-/// Upper bound on `ssh -G` (local config read only, no network I/O).
+/// Upper bound on `ssh -v -G` (local config read only, no network I/O).
 pub(super) const RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a cached resolution stays valid while `~/.ssh/config` is unchanged.
+/// How long a cached resolution stays valid while watched SSH config files and
+/// directories remain unchanged.
 const CACHE_TTL: Duration = Duration::from_secs(300);
 /// Poll interval for checking cancellation while waiting on an in-flight lookup.
 const WAIT_POLL: Duration = Duration::from_millis(25);
@@ -95,7 +98,7 @@ pub(super) enum ResolveOutcome {
 struct Cached {
     key: Key,
     resolved_at: Instant,
-    config_stamp: Option<SystemTime>,
+    config_stamp: Arc<ConfigStamp>,
 }
 
 #[derive(Debug, Default)]
@@ -105,8 +108,9 @@ struct CacheState {
 }
 
 /// Single-flight per-process cache of `(target, host_keys) -> Key` so bursts
-/// of concurrent commands run `ssh -G` once while respecting each caller's
-/// deadline and cancellation.
+/// of concurrent commands run `ssh -v -G` once while respecting each caller's
+/// deadline and cancellation and invalidating immediately when any consulted
+/// SSH config file or directory changes.
 #[derive(Debug, Default)]
 pub(super) struct Cache {
     state: Mutex<CacheState>,
@@ -143,45 +147,77 @@ impl Cache {
             return ResolveOutcome::Cancelled;
         }
         let cache_key = (target.to_owned(), host_keys);
-        let stamp = ssh_config_mtime();
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             if cancelled() {
                 return ResolveOutcome::Cancelled;
             }
+            let cached = {
+                let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let now = Instant::now();
+                state
+                    .entries
+                    .get(&cache_key)
+                    .filter(|entry| now.duration_since(entry.resolved_at) < CACHE_TTL)
+                    .map(|entry| {
+                        (
+                            entry.key.clone(),
+                            Arc::clone(&entry.config_stamp),
+                            entry.resolved_at,
+                        )
+                    })
+            };
+            if let Some((key, stamp, _)) = &cached
+                && stamp.is_unchanged()
+            {
+                return ResolveOutcome::Key(key.clone());
+            }
+
+            let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let now = Instant::now();
             if let Some(entry) = state.entries.get(&cache_key)
                 && now.duration_since(entry.resolved_at) < CACHE_TTL
-                && entry.config_stamp == stamp
+                && cached
+                    .as_ref()
+                    .is_none_or(|(_, _, seen_at)| entry.resolved_at != *seen_at)
             {
-                return ResolveOutcome::Key(entry.key.clone());
+                let key = entry.key.clone();
+                let stamp = Arc::clone(&entry.config_stamp);
+                drop(state);
+                if stamp.is_unchanged() {
+                    return ResolveOutcome::Key(key);
+                }
+                continue;
             }
             if state.in_flight.insert(cache_key.clone()) {
+                state.entries.remove(&cache_key);
                 break;
             }
             let Some(left) = deadline.checked_duration_since(now) else {
                 return ResolveOutcome::Timeout;
             };
-            state = self
+            let _state = self
                 .changed
                 .wait_timeout(state, left.min(WAIT_POLL))
                 .map_or_else(|error| error.into_inner().0, |(state, _)| state);
         }
-        drop(state);
 
         let _guard = InFlightGuard {
             cache: self,
             cache_key: cache_key.clone(),
         };
-        let outcome = resolve(program, target, host_keys, deadline, cancelled);
-        if let ResolveOutcome::Key(ref key) = outcome {
+        let baseline_before = ConfigStamp::capture_baseline();
+        let (outcome, stamp) = resolve_with_stamp(program, target, host_keys, deadline, cancelled);
+        if let ResolveOutcome::Key(ref key) = outcome
+            && let Some(stamp) = stamp
+            && baseline_before.is_unchanged()
+        {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             state.entries.insert(
                 cache_key,
                 Cached {
                     key: key.clone(),
                     resolved_at: Instant::now(),
-                    config_stamp: stamp,
+                    config_stamp: Arc::new(stamp),
                 },
             );
         }
@@ -196,51 +232,61 @@ impl Cache {
     }
 }
 
-fn ssh_config_mtime() -> Option<SystemTime> {
-    let home = std::env::var_os("HOME")?;
-    let path = PathBuf::from(home).join(".ssh").join("config");
-    std::fs::metadata(path).ok()?.modified().ok()
-}
-
-/// Resolve `target` under `host_keys` with `<program> ... -G -- <target>`,
+/// Resolve `target` under `host_keys` with `<program> -v ... -G -- <target>`,
 /// bounded by both `RESOLVE_TIMEOUT` and the caller's `deadline`/`cancelled`.
-pub(super) fn resolve(
+/// Also returns a [`ConfigStamp`] covering every config file and directory
+/// OpenSSH reported consulting.
+fn resolve_with_stamp(
     program: &OsStr,
     target: &str,
     host_keys: HostKeys,
     deadline: Instant,
     cancelled: impl Fn() -> bool,
-) -> ResolveOutcome {
+) -> (ResolveOutcome, Option<ConfigStamp>) {
     if cancelled() {
-        return ResolveOutcome::Cancelled;
+        return (ResolveOutcome::Cancelled, None);
     }
     let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-        return ResolveOutcome::Timeout;
+        return (ResolveOutcome::Timeout, None);
     };
     let mut command = crate::environment::command(&program.to_string_lossy());
     command
+        .arg("-v")
         .args(crate::ssh::target_options(target, host_keys))
         .args(["-G", "--", target]);
-    match crate::ssh::run(&mut command, remaining.min(RESOLVE_TIMEOUT), &cancelled) {
-        Ok((status, output)) => {
+    match run_ssh_g(&mut command, remaining.min(RESOLVE_TIMEOUT), &cancelled) {
+        RunOutcome::Finished {
+            status,
+            stdout,
+            watched,
+        } => {
+            let stamp = watched.into_stamp();
             if status.success()
-                && let Some(identity) = parse(&output, target, host_keys)
+                && let Some(identity) = parse(&stdout, target, host_keys)
             {
-                return ResolveOutcome::Key(Key::Resolved(Arc::new(identity)));
+                return (
+                    ResolveOutcome::Key(Key::Resolved(Arc::new(identity))),
+                    stamp,
+                );
             }
+            (
+                ResolveOutcome::Key(Key::Literal {
+                    target: target.to_owned(),
+                    host_keys,
+                }),
+                stamp,
+            )
         }
-        Err(crate::Error::Ssh(crate::ssh::Error::Cancelled)) => {
-            return ResolveOutcome::Cancelled;
-        }
-        Err(crate::Error::Ssh(crate::ssh::Error::Timeout)) if Instant::now() >= deadline => {
-            return ResolveOutcome::Timeout;
-        }
-        Err(_) => {}
+        RunOutcome::Cancelled => (ResolveOutcome::Cancelled, None),
+        RunOutcome::Timeout if Instant::now() >= deadline => (ResolveOutcome::Timeout, None),
+        RunOutcome::Timeout | RunOutcome::Failed => (
+            ResolveOutcome::Key(Key::Literal {
+                target: target.to_owned(),
+                host_keys,
+            }),
+            Some(ConfigStamp::capture_baseline()),
+        ),
     }
-    ResolveOutcome::Key(Key::Literal {
-        target: target.to_owned(),
-        host_keys,
-    })
 }
 
 /// Extract the command-line host spelling OpenSSH substitutes for `%n`

@@ -355,3 +355,130 @@ fn identity_lookup_honors_caller_cancellation_and_deadline() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cache_invalidates_when_included_file_or_include_dir_changes() {
+    let dir = std::env::temp_dir().join(format!("herdr-id-inc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let empty_dir = dir.join("empty.d");
+    let conf_dir = dir.join("conf.d");
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    std::fs::create_dir_all(&conf_dir).unwrap();
+
+    let main_config = dir.join("ssh_config");
+    std::fs::write(
+        &main_config,
+        format!(
+            "Include {}/*\nInclude {}/*\n",
+            empty_dir.display(),
+            conf_dir.display()
+        ),
+    )
+    .unwrap();
+
+    let app_conf = conf_dir.join("50-app.conf");
+    std::fs::write(
+        &app_conf,
+        "Host app\n    HostName old-box.example.invalid\n    User alice\n",
+    )
+    .unwrap();
+
+    let log = dir.join("ssh.log");
+    let wrapper = dir.join("ssh-wrapper");
+    crate::test_executable::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\necho run >> '{}'\nexec ssh -F '{}' \"$@\"\n",
+            log.display(),
+            main_config.display()
+        ),
+        0o700,
+    )
+    .unwrap();
+
+    let cache = Cache::default();
+    let resolve_host = || match cache.get_or_resolve(
+        wrapper.as_os_str(),
+        "app",
+        HostKeys::Verify,
+        Instant::now() + WAIT,
+        || false,
+    ) {
+        ResolveOutcome::Key(Key::Resolved(identity)) => identity.host.clone(),
+        other => panic!("expected resolved identity, got {other:?}"),
+    };
+    let runs = || std::fs::read_to_string(&log).unwrap().lines().count();
+
+    // Cold resolve populates the cache; repeated lookup hits cache.
+    assert_eq!(resolve_host(), "old-box.example.invalid");
+    assert_eq!(runs(), 1);
+    assert_eq!(resolve_host(), "old-box.example.invalid");
+    assert_eq!(runs(), 1);
+
+    // Editing an Include'd file (without touching the main config) invalidates.
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(
+        &app_conf,
+        "Host app\n    HostName new-box-updated.example.invalid\n    User alice\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_host(), "new-box-updated.example.invalid");
+    assert_eq!(runs(), 2);
+
+    // Adding a new file to an Include'd directory invalidates via parent dir stamp.
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(
+        conf_dir.join("00-override.conf"),
+        "Host app\n    HostName override-box.example.invalid\n    User alice\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_host(), "override-box.example.invalid");
+    assert_eq!(runs(), 3);
+
+    // Adding a file to an initially-empty Include directory invalidates too.
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(
+        empty_dir.join("00-first.conf"),
+        "Host app\n    HostName empty-dir-box.example.invalid\n    User alice\n",
+    )
+    .unwrap();
+    assert_eq!(resolve_host(), "empty-dir-box.example.invalid");
+    assert_eq!(runs(), 4);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn parse_debug_line_extracts_read_files_and_unmatched_include_dirs() {
+    use std::path::PathBuf;
+
+    let mut watched = stamp::WatchedPaths::default();
+    let home = OsStr::new("/Users/alice");
+    stamp::parse_debug_line(
+        "debug1: Reading configuration data /etc/ssh/ssh_config",
+        Some(home),
+        &mut watched,
+    );
+    stamp::parse_debug_line(
+        "debug1: Reading configuration data /Users/alice/my config/extra.conf",
+        Some(home),
+        &mut watched,
+    );
+    stamp::parse_debug_line(
+        "debug1: /Users/alice/.ssh/config line 2: include ~/.ssh/empty.d/*.conf matched no files",
+        Some(home),
+        &mut watched,
+    );
+    stamp::parse_debug_line(
+        "debug1: /etc/ssh/ssh_config line 5: include ssh_config.d/*.conf matched no files",
+        Some(home),
+        &mut watched,
+    );
+
+    assert!(watched.contains(&PathBuf::from("/etc/ssh/ssh_config")));
+    assert!(watched.contains(&PathBuf::from("/etc/ssh")));
+    assert!(watched.contains(&PathBuf::from("/Users/alice/my config/extra.conf")));
+    assert!(watched.contains(&PathBuf::from("/Users/alice/my config")));
+    assert!(watched.contains(&PathBuf::from("/Users/alice/.ssh/empty.d")));
+    assert!(watched.contains(&PathBuf::from("/etc/ssh/ssh_config.d")));
+}
