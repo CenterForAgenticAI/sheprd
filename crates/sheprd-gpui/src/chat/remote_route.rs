@@ -5,6 +5,7 @@ use std::{
     io,
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 
 /// Runs on a worker. Provider credentials stay alive until `run` finishes.
@@ -14,14 +15,40 @@ pub(super) fn with_command<T>(
     stop: &AtomicBool,
     run: impl FnOnce(Command) -> T,
 ) -> io::Result<T> {
+    with_command_using(
+        target,
+        script,
+        stop,
+        |ssh_target, script, stop| {
+            sheprd_client::shared_script_command_until(
+                ssh_target,
+                script,
+                sheprd_client::SshLane::Quick,
+                Instant::now() + Duration::from_secs(30),
+                || stop.load(Ordering::Acquire),
+            )
+        },
+        run,
+    )
+}
+
+fn with_command_using<T>(
+    target: &ConnectTarget,
+    script: &str,
+    stop: &AtomicBool,
+    ssh: impl FnOnce(
+        &str,
+        &str,
+        &AtomicBool,
+    ) -> sheprd_client::Result<(Command, Option<sheprd_client::SshChannel>)>,
+    run: impl FnOnce(Command) -> T,
+) -> io::Result<T> {
     if stop.load(Ordering::Acquire) {
         return Err(io::ErrorKind::Interrupted.into());
     }
     match target {
         ConnectTarget::Ssh { target, .. } => {
-            let (command, _channel) =
-                sheprd_client::shared_script_command(target, script, sheprd_client::SshLane::Quick)
-                    .map_err(io::Error::other)?;
+            let (command, _channel) = ssh(target, script, stop).map_err(io::Error::other)?;
             Ok(run(command))
         }
         ConnectTarget::Wsl { distro, .. } => {

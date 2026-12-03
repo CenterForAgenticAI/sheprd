@@ -1,6 +1,6 @@
 //! Run a tmux control client or a short tmux command on its owning device.
 use sheprd_client::{ConnectTarget, SshLane};
-use sheprd_tmux::{CommandHost, CommandTask, Error, Tmux};
+use sheprd_tmux::{CommandHost, CommandTask, Error, HostCommand, Tmux};
 
 struct Device(ConnectTarget);
 
@@ -25,13 +25,17 @@ impl CommandHost for Device {
                 } else {
                     SshLane::Quick
                 };
-                let (command, _channel) =
+                let (command, channel) =
                     sheprd_client::ssh::shared_script_command(target, script, lane)?;
-                run(command)
+                let host_command = match channel {
+                    Some(channel) => HostCommand::with_lease(command, channel),
+                    None => HostCommand::new(command),
+                };
+                run(host_command)
             }
-            ConnectTarget::Wsl { distro, .. } => {
-                run(sheprd_client::wsl::script_command(distro, script)?)
-            }
+            ConnectTarget::Wsl { distro, .. } => run(HostCommand::new(
+                sheprd_client::wsl::script_command(distro, script)?,
+            )),
             #[cfg(feature = "cloud")]
             ConnectTarget::Cloud {
                 provider,
@@ -40,7 +44,7 @@ impl CommandHost for Device {
                 ..
             } => crate::cloud::with_command(*provider, account, id, &false.into(), |mut cmd| {
                 cmd.arg(format!("/bin/sh -c {}", sheprd_client::shell_quote(script)));
-                run(cmd)
+                run(HostCommand::new(cmd))
             })?,
             _ => Err(Error::Invalid),
         }

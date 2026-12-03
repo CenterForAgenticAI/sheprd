@@ -8,7 +8,7 @@ use launch::{WATCHDOG, master_args, socket_connect_alive};
 use super::{
     BACKOFF, IDLE, Lane, MAX_BACKOFF, MAX_CHANNELS, MAX_RELAY_BACKOFF, MAX_STREAM_CHANNELS,
     READY_TIMEOUT, RELAY_BACKOFF,
-    identity::{self, Key},
+    identity::{self, Key, RESOLVE_TIMEOUT, ResolveOutcome},
 };
 use crate::ssh::{HostKeys, SshFailure};
 use std::{
@@ -250,9 +250,15 @@ impl Registry {
         self.hosts.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn resolve_key(&self, target: &str, host_keys: HostKeys) -> Key {
+    fn resolve_key(
+        &self,
+        target: &str,
+        host_keys: HostKeys,
+        deadline: Instant,
+        cancelled: impl Fn() -> bool,
+    ) -> ResolveOutcome {
         self.identities
-            .get_or_resolve(&self.program, target, host_keys)
+            .get_or_resolve(&self.program, target, host_keys, deadline, cancelled)
     }
 
     /// A channel on `target`'s shared master under its saved [`HostKeys`].
@@ -282,7 +288,11 @@ impl Registry {
             return Open::Cancelled;
         }
         let relay = crate::relay_host::is_relay_target(target);
-        let key = self.resolve_key(target, host_keys);
+        let key = match self.resolve_key(target, host_keys, deadline, &cancelled) {
+            ResolveOutcome::Key(key) => key,
+            ResolveOutcome::Cancelled => return Open::Cancelled,
+            ResolveOutcome::Timeout => return Open::Timeout,
+        };
         let stream = lane == Lane::Stream;
         let mut hosts = self.lock();
         loop {
@@ -365,7 +375,11 @@ impl Registry {
         }
         let relay = crate::relay_host::is_relay_target(target);
         let host_keys = HostKeys::of(target);
-        let key = self.resolve_key(target, host_keys);
+        let key = match self.resolve_key(target, host_keys, deadline, &cancelled) {
+            ResolveOutcome::Key(key) => key,
+            ResolveOutcome::Cancelled => return OpenForward::Cancelled,
+            ResolveOutcome::Timeout => return OpenForward::Timeout,
+        };
         let mut hosts = self.lock();
         loop {
             if cancelled() {
@@ -423,7 +437,13 @@ impl Registry {
     /// the UI thread.
     pub(crate) fn rides_user_master(&self, target: &str, _lane: Lane) -> bool {
         let host_keys = HostKeys::of(target);
-        let key = self.resolve_key(target, host_keys);
+        let ResolveOutcome::Key(key) =
+            self.resolve_key(target, host_keys, Instant::now() + RESOLVE_TIMEOUT, || {
+                false
+            })
+        else {
+            return false;
+        };
         let found = self.lock().get(&key).is_some_and(|host| host.user_master);
         if !found || user_master_alive(&self.program, target, host_keys) {
             return found;
@@ -459,7 +479,13 @@ impl Registry {
     /// Clears failure backoff for `(target, host_keys)` ahead of an explicit
     /// probe, leaving any live master intact.
     pub(crate) fn clear_failure(&self, target: &str, host_keys: HostKeys) {
-        let key = self.resolve_key(target, host_keys);
+        let ResolveOutcome::Key(key) =
+            self.resolve_key(target, host_keys, Instant::now() + RESOLVE_TIMEOUT, || {
+                false
+            })
+        else {
+            return;
+        };
         let mut hosts = self.lock();
         if let Some(host) = hosts.get_mut(&key)
             && !host.user_master

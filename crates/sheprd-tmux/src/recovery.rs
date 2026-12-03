@@ -130,7 +130,7 @@ impl Tmux {
         let mut cmd = sheprd_client::new_command("/bin/sh");
         sheprd_client::login_env::apply(&mut cmd);
         cmd.args(["-c", &script]);
-        Self::output(cmd)
+        Self::output(cmd.into())
     }
 
     pub(super) fn keep_shell_script(&self, id: &TerminalId, spawn: &Spawn) -> Result<String> {

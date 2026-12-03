@@ -352,6 +352,9 @@ fn a_waiting_command_stops_at_its_deadline_while_the_master_finishes_starting() 
         "slow",
         &format!(r#"while [ ! -f "${{pid%/*}}/ready" ]; do sleep 0.01; done; {READY}"#),
     );
+    // Pre-populate the identity cache so the short deadline exercises the
+    // master-startup wait deterministically even under heavy test load.
+    let _ = registry.resolve_key("devbox", HostKeys::Verify, Instant::now() + WAIT, || false);
     let (finished, result) = std::sync::mpsc::sync_channel(1);
     let waiting = thread::spawn({
         let registry = registry.clone();

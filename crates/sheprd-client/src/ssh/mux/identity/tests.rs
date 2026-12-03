@@ -1,4 +1,7 @@
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+const WAIT: Duration = Duration::from_secs(10);
 
 fn sample(extra: &str) -> Vec<u8> {
     format!(
@@ -11,6 +14,7 @@ securitykeyprovider internal\n\
 forwardagent no\n\
 userknownhostsfile /Users/penso/.ssh/known_hosts\n\
 globalknownhostsfile /etc/ssh/ssh_known_hosts\n\
+revokedhostkeys none\n\
 {extra}"
     )
     .into_bytes()
@@ -20,21 +24,24 @@ globalknownhostsfile /etc/ssh/ssh_known_hosts\n\
 fn canonical_identity_merges_case_and_none_defaults() {
     let a = parse(
         &sample("proxycommand none\nproxyjump none\nhostkeyalias none\n"),
+        "m4",
         HostKeys::Verify,
     )
     .unwrap();
     let b = parse(
         b"user penso\nhostname m4-pro-4.taile9ca9.ts.net\nport 22\nidentityfile ~/.ssh/id_ed25519_sk\nidentitiesonly NO\nsecuritykeyprovider internal\nforwardagent no\nuserknownhostsfile /Users/penso/.ssh/known_hosts\nglobalknownhostsfile /etc/ssh/ssh_known_hosts\n",
+        "penso@m4-pro-4.taile9ca9.ts.net",
         HostKeys::Verify,
     )
     .unwrap();
     assert_eq!(a, b);
     assert_eq!(a.host, "m4-pro-4.taile9ca9.ts.net");
+    assert_eq!(a.original_host, None);
 }
 
 #[test]
-fn distinct_accounts_keys_proxies_and_host_key_policies_never_collide() {
-    let base = parse(&sample(""), HostKeys::Verify).unwrap();
+fn distinct_accounts_keys_proxies_revocations_and_host_key_policies_never_collide() {
+    let base = parse(&sample(""), "box", HostKeys::Verify).unwrap();
 
     // Different account on the same host.
     let other_user = parse(
@@ -42,6 +49,7 @@ fn distinct_accounts_keys_proxies_and_host_key_policies_never_collide() {
             .unwrap()
             .replace("user penso", "user deploy")
             .into_bytes(),
+        "box",
         HostKeys::Verify,
     )
     .unwrap();
@@ -53,36 +61,39 @@ fn distinct_accounts_keys_proxies_and_host_key_policies_never_collide() {
             .unwrap()
             .replace("id_ed25519_sk", "id_work_sk")
             .into_bytes(),
+        "box",
         HostKeys::Verify,
     )
     .unwrap();
     assert_ne!(base, other_key);
 
-    // Different IdentitiesOnly / IdentityAgent / CertificateFile / Proxy / Port.
+    // Different IdentitiesOnly / IdentityAgent / CertificateFile / Proxy / Port / RevokedHostKeys.
     let identities_only = parse(
         &String::from_utf8(sample(""))
             .unwrap()
             .replace("identitiesonly no", "identitiesonly yes")
             .into_bytes(),
+        "box",
         HostKeys::Verify,
     )
     .unwrap();
     assert_ne!(base, identities_only);
 
-    let no_agent = parse(&sample("identityagent none\n"), HostKeys::Verify).unwrap();
+    let no_agent = parse(&sample("identityagent none\n"), "box", HostKeys::Verify).unwrap();
     assert_ne!(base, no_agent);
 
     let with_cert = parse(
         &sample("certificatefile ~/.ssh/id-cert.pub\n"),
+        "box",
         HostKeys::Verify,
     )
     .unwrap();
     assert_ne!(base, with_cert);
 
-    let via_jump = parse(&sample("proxyjump bastion\n"), HostKeys::Verify).unwrap();
+    let via_jump = parse(&sample("proxyjump bastion\n"), "box", HostKeys::Verify).unwrap();
     assert_ne!(base, via_jump);
 
-    let via_proxy = parse(&sample("proxycommand nc %h %p\n"), HostKeys::Verify).unwrap();
+    let via_proxy = parse(&sample("proxycommand nc %h %p\n"), "box", HostKeys::Verify).unwrap();
     assert_ne!(base, via_proxy);
 
     let other_port = parse(
@@ -90,13 +101,28 @@ fn distinct_accounts_keys_proxies_and_host_key_policies_never_collide() {
             .unwrap()
             .replace("port 22", "port 2222")
             .into_bytes(),
+        "box",
         HostKeys::Verify,
     )
     .unwrap();
     assert_ne!(base, other_port);
 
+    let revoked = parse(
+        &String::from_utf8(sample(""))
+            .unwrap()
+            .replace(
+                "revokedhostkeys none",
+                "revokedhostkeys ~/.ssh/revoked_keys",
+            )
+            .into_bytes(),
+        "box",
+        HostKeys::Verify,
+    )
+    .unwrap();
+    assert_ne!(base, revoked);
+
     // Unverified host-key policy must stay strictly isolated from verified.
-    let skip_keys = parse(&sample(""), HostKeys::Skip).unwrap();
+    let skip_keys = parse(&sample(""), "box", HostKeys::Skip).unwrap();
     assert_ne!(base, skip_keys);
 }
 
@@ -136,6 +162,31 @@ Host diff-key
     Port 2222
     IdentityFile ~/.ssh/id_sk_b
     IdentitiesOnly yes
+
+Host revoked-a
+    HostName m4-pro-4.example.invalid
+    User alice
+    Port 2222
+    IdentityFile ~/.ssh/id_sk_a
+    IdentitiesOnly yes
+    RevokedHostKeys ~/.ssh/revoked_a
+
+Host prod-db staging-db
+    HostName jump.internal
+    User alice
+    ProxyCommand ssh jump.internal nc %n 22
+
+Host key-token-a key-token-b
+    HostName shared.internal
+    User alice
+    IdentityFile ~/.ssh/%n
+    IdentitiesOnly yes
+
+Host escaped-a escaped-b
+    HostName shared.internal
+    User alice
+    IdentityFile ~/.ssh/literal-%%n
+    IdentitiesOnly yes
 ",
     )
     .unwrap();
@@ -148,31 +199,59 @@ Host diff-key
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        parse(&output.stdout, HostKeys::Verify).unwrap()
+        parse(&output.stdout, alias, HostKeys::Verify).unwrap()
     };
 
     let same_a = resolve_alias("same-a");
     let same_b = resolve_alias("same-b");
     let diff_user = resolve_alias("diff-user");
     let diff_key = resolve_alias("diff-key");
+    let revoked_a = resolve_alias("revoked-a");
+    let prod_db = resolve_alias("prod-db");
+    let staging_db = resolve_alias("staging-db");
+    let key_token_a = resolve_alias("key-token-a");
+    let key_token_b = resolve_alias("key-token-b");
+    let escaped_a = resolve_alias("escaped-a");
+    let escaped_b = resolve_alias("escaped-b");
 
     assert_eq!(same_a, same_b, "identical aliases must share one identity");
     assert_ne!(same_a, diff_user, "different users must stay isolated");
     assert_ne!(same_a, diff_key, "different keys must stay isolated");
     assert_ne!(diff_user, diff_key);
+    assert_ne!(
+        same_a, revoked_a,
+        "different RevokedHostKeys policies must stay isolated"
+    );
+    assert_ne!(
+        prod_db, staging_db,
+        "%n in ProxyCommand must isolate aliases targeting different hosts"
+    );
+    assert_ne!(
+        key_token_a, key_token_b,
+        "%n in IdentityFile must isolate aliases selecting different keys"
+    );
+    assert_eq!(
+        escaped_a, escaped_b,
+        "escaped %%n is literal and still shares one identity"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn user_control_path_detection_tracks_configured_paths() {
-    let absent = parse(&sample(""), HostKeys::Verify).unwrap();
+    let absent = parse(&sample(""), "box", HostKeys::Verify).unwrap();
     assert!(!absent.has_user_control_path);
 
-    let none = parse(&sample("controlpath none\n"), HostKeys::Verify).unwrap();
+    let none = parse(&sample("controlpath none\n"), "box", HostKeys::Verify).unwrap();
     assert!(!none.has_user_control_path);
 
-    let configured = parse(&sample("controlpath ~/.ssh/cm-%C\n"), HostKeys::Verify).unwrap();
+    let configured = parse(
+        &sample("controlpath ~/.ssh/cm-%C\n"),
+        "box",
+        HostKeys::Verify,
+    )
+    .unwrap();
     assert!(configured.has_user_control_path);
 }
 
@@ -193,17 +272,86 @@ fn concurrent_identity_lookups_coalesce_to_one_ssh_g_invocation() {
     )
     .unwrap();
     let cache = Cache::default();
-    let keys: Vec<Key> = std::thread::scope(|scope| {
+    let outcomes: Vec<ResolveOutcome> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..6)
             .map(|_| {
-                scope.spawn(|| cache.get_or_resolve(program.as_os_str(), "box", HostKeys::Verify))
+                scope.spawn(|| {
+                    cache.get_or_resolve(
+                        program.as_os_str(),
+                        "box",
+                        HostKeys::Verify,
+                        Instant::now() + WAIT,
+                        || false,
+                    )
+                })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).collect()
     });
-    assert!(keys.iter().all(|k| k == &keys[0]));
-    assert!(matches!(keys[0], Key::Resolved(_)));
+    assert!(outcomes.iter().all(|o| o == &outcomes[0]));
+    assert!(matches!(outcomes[0], ResolveOutcome::Key(Key::Resolved(_))));
     let runs = std::fs::read_to_string(&log).unwrap().lines().count();
     assert_eq!(runs, 1, "expected single-flight ssh -G coalescing");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn identity_lookup_honors_caller_cancellation_and_deadline() {
+    let dir = std::env::temp_dir().join(format!("herdr-mux-cancel-id-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("ssh");
+    crate::test_executable::write(
+        &program,
+        "#!/bin/sh\nsleep 10\nprintf 'user alice\\nhostname box.example\\nport 22\\n'\n",
+        0o700,
+    )
+    .unwrap();
+    let cache = Cache::default();
+
+    // Tight deadline bounds a cold ssh -G lookup without caching a fallback.
+    let started = Instant::now();
+    let timed_out = cache.get_or_resolve(
+        program.as_os_str(),
+        "slow-box",
+        HostKeys::Verify,
+        Instant::now() + Duration::from_millis(80),
+        || false,
+    );
+    assert_eq!(timed_out, ResolveOutcome::Timeout);
+    assert!(started.elapsed() < Duration::from_secs(2));
+
+    // Concurrent waiter stops promptly on cancellation while another lookup runs.
+    let cancel_first = AtomicBool::new(false);
+    let cancel_waiter = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            cache.get_or_resolve(
+                program.as_os_str(),
+                "slow-box",
+                HostKeys::Verify,
+                Instant::now() + WAIT,
+                || cancel_first.load(Ordering::Acquire),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        let waiter_started = Instant::now();
+        let waiter = scope.spawn(|| {
+            cache.get_or_resolve(
+                program.as_os_str(),
+                "slow-box",
+                HostKeys::Verify,
+                Instant::now() + WAIT,
+                || cancel_waiter.load(Ordering::Acquire),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(40));
+        cancel_waiter.store(true, Ordering::Release);
+        assert_eq!(waiter.join().unwrap(), ResolveOutcome::Cancelled);
+        assert!(waiter_started.elapsed() < Duration::from_secs(2));
+        cancel_first.store(true, Ordering::Release);
+        assert_eq!(first.join().unwrap(), ResolveOutcome::Cancelled);
+    });
+
     let _ = std::fs::remove_dir_all(&dir);
 }
