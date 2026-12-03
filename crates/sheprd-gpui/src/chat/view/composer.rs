@@ -274,7 +274,12 @@ impl SheprdWindow {
                     .then(|| self.render_chat_auto_accept(chat, cx).into_any_element()),
             )
             .collect();
-        let shortcuts = self.render_chat_shortcuts_button(chat, cx);
+        let shortcuts = div()
+            .id("chat-composer-tools")
+            .flex()
+            .items_center()
+            .child(self.render_chat_shortcuts_button(chat, cx))
+            .children(self.render_chat_automations_button(chat, cx));
         let parts = ComposerParts {
             chips,
             draft,
@@ -322,14 +327,22 @@ impl SheprdWindow {
                     .child(problem)
             }))
             .children(self.render_chat_agent_advice(chat, small, cx))
+            .children(self.render_chat_automation_strip(chat, cx))
             .child(card)
             .children(
                 chat.menu
                     .clone()
-                    .filter(|menu| *menu != super::super::chats::Menu::Shortcuts)
+                    .filter(|menu| {
+                        !matches!(
+                            menu,
+                            super::super::chats::Menu::Shortcuts
+                                | super::super::chats::Menu::Automations
+                        )
+                    })
                     .map(|menu| self.render_chat_menu(chat, &menu, cx)),
             )
             .children(self.render_chat_shortcuts(chat, cx))
+            .children(self.render_chat_automations(chat, cx))
     }
 }
 

@@ -5,6 +5,7 @@
 //! is untrusted and only ever drawn as text.
 
 mod activity;
+mod automations;
 mod composer;
 mod copy;
 pub(crate) mod diagram;

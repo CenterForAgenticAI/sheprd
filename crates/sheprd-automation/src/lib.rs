@@ -54,9 +54,9 @@ pub use script::{End, Script, Trigger};
 #[cfg(feature = "engine")]
 pub use source::{MAX_SCRIPT_BYTES, Source};
 #[cfg(feature = "engine")]
-pub use step::{AgentMode, Call, Dedupe, IssueSort, Kind, PrCondition, Step, Verdict};
+pub use step::{AgentMode, Call, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, Verdict};
 #[cfg(feature = "engine")]
-pub use tokens::{DATE, Resolved, TIME, Values};
+pub use tokens::{DATE, PR_FIELDS, PrValues, Resolved, SPACE_FIELDS, SpaceValues, TIME, Values};
 #[cfg(feature = "engine")]
 pub use vm::Limits;
 

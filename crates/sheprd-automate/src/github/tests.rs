@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use sheprd_automation::PrCondition;
 
 #[test]
 fn parses_github_remote_urls() {
@@ -94,6 +95,33 @@ fn parses_greptile_scores_and_rejects_impersonators() {
     assert_eq!(prs[1].greptile.as_ref().map(|g| g.score), Some(5));
     assert!(matches_pr_condition(&prs[1], PrCondition::GreptileBelow5).is_none());
     assert!(matches_pr_condition(&prs[1], PrCondition::CiFailed).is_none());
+}
+
+#[test]
+fn running_checks_are_pending_and_greptile_s_own_check_holds_its_score() {
+    let payload = json!({ "data": { "repository": { "pullRequests": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": [{
+            "number": 12, "title": "Running", "url": "https://github.com/org/app/pull/12",
+            "headRefName": "feat/c", "headRefOid": "aaa",
+            "mergeStateStatus": "UNKNOWN",
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": [
+                { "__typename": "CheckRun", "name": "ci / test", "status": "IN_PROGRESS", "conclusion": null },
+                { "__typename": "CheckRun", "name": "Greptile Review", "status": "QUEUED", "conclusion": null,
+                  "checkSuite": { "app": { "slug": "greptile-apps" } } },
+                { "__typename": "StatusContext", "context": "deploy", "state": "PENDING" }
+            ] } } } }] },
+            "comments": { "nodes": [] },
+            "reviews": { "nodes": [] }
+        }]
+    } } } });
+    let (prs, _) = parse_open_prs_page(&payload);
+    assert_eq!(
+        prs[0].pending_checks,
+        vec!["ci / test", "Greptile Review", "deploy"]
+    );
+    assert!(prs[0].greptile_pending);
+    assert!(prs[0].failed_checks.is_empty());
 }
 
 #[test]

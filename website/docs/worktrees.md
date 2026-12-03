@@ -21,6 +21,10 @@ By default a row's change counts are the pull request's. Set `change_counts = "l
 
 With several hosts listed, workspaces are grouped under a row per host, and that row stays pinned at the top while you scroll its workspaces.
 
+## Selecting several spaces
+
+Command-click a row (Ctrl-click on Linux and Windows) to add it to a selection or take it out; the first one keeps the focused space with it. Shift-click selects every listed row from the last one picked, or from the focused space, to the row clicked. Picking never moves focus, and selected rows carry a bar in the accent color. Right-click a selected row to run an automation declared with `for_each = "space"`, such as the **Review selected spaces** sample, once for each selected Herdr workspace; spaces kept for Herdr 2 and closed folders are left out and counted. Plain-click a row, run an automation, or choose **Clear selection** to end the selection. See [Automations](automations.md) for writing one.
+
 ## The workspace menu
 
 Right-click a workspace or worktree row to open its popover. Double-click a row to rename it. The popover has tiles for the common actions and rows for the rarer ones:

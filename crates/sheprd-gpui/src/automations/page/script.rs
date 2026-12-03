@@ -136,7 +136,12 @@ impl SheprdWindow {
                 "icons/play.svg",
                 fl!("automations-run-now"),
                 host,
-                Action::RunNow { path: path.clone() },
+                Action::RunNow {
+                    path: path.clone(),
+                    trigger: None,
+                    pane: None,
+                    spaces: Vec::new(),
+                },
                 cx,
             ));
         }

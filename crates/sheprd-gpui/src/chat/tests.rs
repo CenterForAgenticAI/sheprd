@@ -22,6 +22,7 @@ mod agent_row_rescroll;
 mod attachments;
 mod auto_accept_config;
 mod auto_convert_typing;
+mod automations;
 mod carry;
 mod chats;
 mod code;

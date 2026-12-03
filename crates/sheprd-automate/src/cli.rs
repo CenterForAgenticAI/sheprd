@@ -2,6 +2,7 @@
 //! UTF-8, into commands that `run` carries out against any writer.
 
 use crate::report::By;
+use sheprd_automation::report::RunInput;
 use std::{ffi::OsString, path::PathBuf};
 
 mod help;
@@ -63,6 +64,9 @@ pub enum Command {
     RunNow {
         file: PathBuf,
         trigger: Option<String>,
+        /// Limits a `for_each` trigger to a chat's PR (`--pane`) or to
+        /// spaces (`--space`, repeated).
+        input: Option<RunInput>,
         json: bool,
     },
     RunShow {
@@ -172,6 +176,8 @@ struct Arguments {
     daemon: bool,
     hash: Option<String>,
     trigger: Option<String>,
+    pane: Option<String>,
+    spaces: Vec<String>,
     step: Option<String>,
     lines: Option<String>,
     since: Option<String>,
@@ -208,6 +214,8 @@ impl Arguments {
                 "--daemon" => parsed.daemon = true,
                 "--hash" => parsed.hash = Some(value()?),
                 "--trigger" => parsed.trigger = Some(value()?),
+                "--pane" => parsed.pane = Some(value()?),
+                "--space" => parsed.spaces.push(value()?),
                 "--step" => parsed.step = Some(value()?),
                 "--lines" => parsed.lines = Some(value()?),
                 "--since" => parsed.since = Some(value()?),
@@ -267,7 +275,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         "approve" => &["--json", "--hash"],
         "install-sample" => &["--json", "--repo"],
         "pause" | "resume" => &["--json", "--all"],
-        "run-now" => &["--json", "--trigger"],
+        "run-now" => &["--json", "--trigger", "--pane", "--space"],
         "log" => &["--json", "--follow", "--daemon", "--step", "--lines"],
         "usage" => &["--json", "--since", "--by"],
         "serve" | "watch" | "help" | "-h" | "--help" | "-V" | "--version" => &[],
@@ -364,6 +372,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         "run-now" => Command::RunNow {
             file: parsed.one("script")?.into(),
             trigger: parsed.trigger,
+            input: match (parsed.pane, parsed.spaces) {
+                (None, spaces) if spaces.is_empty() => None,
+                (Some(pane), spaces) if spaces.is_empty() => Some(RunInput::Pane(pane)),
+                (None, spaces) => Some(RunInput::Spaces(spaces)),
+                (Some(_), _) => return Err(Error::Unexpected("--space".to_owned())),
+            },
             json,
         },
         "runs" => match parsed

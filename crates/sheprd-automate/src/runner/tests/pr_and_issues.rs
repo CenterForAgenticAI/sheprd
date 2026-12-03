@@ -29,6 +29,8 @@ fn find_agent_for_pr_refuses_other_repositories_and_unverified_cwds() {
         review_decision: None,
         merge_state: None,
         failed_checks: Vec::new(),
+        pending_checks: Vec::new(),
+        greptile_pending: false,
         greptile: None,
     };
     let repo_a_common = repo_a.join(".git").canonicalize().unwrap();
@@ -150,6 +152,7 @@ mod unix_runner {
                 scheduled: None,
                 hash: source.hash.clone(),
                 started_at: now(),
+                input: None,
             })
             .unwrap()
             .unwrap();
@@ -162,6 +165,7 @@ mod unix_runner {
             trigger: 0,
             date: "2026-10-22".to_owned(),
             time: "09:00".to_owned(),
+            input: None,
             stop: Arc::new(AtomicBool::new(false)),
         };
         let slots = Arc::default();

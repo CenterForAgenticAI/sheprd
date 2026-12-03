@@ -5,10 +5,12 @@ mod connect;
 mod diagnostics;
 #[cfg(feature = "diagram")]
 mod diagrams;
+mod input;
 mod retry;
 mod room;
 
 pub(crate) use connect::connect;
+pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use room::Seen;
 
 use super::{
@@ -50,30 +52,8 @@ pub(crate) enum Menu {
     Settings,
     /// The person's text shortcuts, from the composer's button.
     Shortcuts,
-}
-
-/// What takes the user's typing in a chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChatInput {
-    /// The chat's own composer, which sends prompts.
-    Composer,
-    /// Nothing: the transcript takes no prompts, and an inert focus keeps
-    /// keys from reaching the terminal beneath the chat.
-    ReadOnly,
-    /// An observed live agent's own editor, in its terminal below the
-    /// conversation. Its mirrored transcript is read-only as well.
-    Terminal,
-}
-
-/// The composer's round button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SendButton {
-    /// Nothing to send: shown, but does nothing.
-    Off,
-    /// Sends the prompt, queued behind a running turn.
-    Send,
-    /// Cancels the running turn.
-    Stop,
+    /// The automations that can run on this chat's pull request.
+    Automations,
 }
 
 pub(crate) struct ChatPane {

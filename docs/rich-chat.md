@@ -668,6 +668,21 @@ computer's and every connected SSH host's that has the program, keeps the
 latest edit, and offers it to the others, so an edit made anywhere reaches all
 of them. A host without the program is skipped.
 
+Automations can run on a chat too. When the chat's host has an approved
+automation whose trigger runs `for_each = "pr"` (see
+[Automations](automations.md)), an automations button shows beside the
+shortcuts button. Its popover names the chat's pull request, switches between
+**This chat's PR** and **All open PRs**, and lists those automations, each
+with **Run**. **This chat's PR** runs the trigger once, for the pull request of
+the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane
+PANE`); **All open PRs** runs it as its schedule does. The run then shows in a
+strip over the composer: the automation and where it is, the PR, and a row
+per `pr_check` with a pass, fail or pending mark. **Stop** ends it while it
+goes; once it ends, the strip says whether every check passed or the agent was
+prompted, and × dismisses it. Clicking its title opens the run in the
+Automations section. The automations listed are those of the chat's
+repository: its checkout, or one of the worktrees Herdr makes for it.
+
 During a turn, Enter or Send queues the message for the next turn. Queued
 messages appear above the composer in send order. Click × to withdraw one.
 

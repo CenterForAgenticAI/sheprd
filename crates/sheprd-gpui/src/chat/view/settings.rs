@@ -199,7 +199,7 @@ impl SheprdWindow {
                         if choices.len() > SEARCHABLE)
                 }),
             Menu::Shortcuts => true,
-            Menu::Agent | Menu::Modes | Menu::Settings => false,
+            Menu::Agent | Menu::Modes | Menu::Settings | Menu::Automations => false,
         };
         let shortcuts = opening && menu == Menu::Shortcuts;
         // The shortcuts' popover keeps its field while it fades out.
@@ -631,7 +631,7 @@ impl SheprdWindow {
         match menu {
             Menu::Agent => rows.extend(self.chat_agent_rows(chat, row, cx)),
             // Drawn by `render_chat_shortcuts`, which animates it.
-            Menu::Shortcuts => return div().into_any_element(),
+            Menu::Shortcuts | Menu::Automations => return div().into_any_element(),
             Menu::Modes => {
                 let Some(modes) = &transcript.modes else {
                     return div().into_any_element();

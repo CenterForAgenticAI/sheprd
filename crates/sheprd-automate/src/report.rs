@@ -141,6 +141,7 @@ pub fn summary(store: &Store, run: &RunRow) -> Result<RunSummary> {
         current_step,
         agents: u32::try_from(agents.len()).unwrap_or(u32::MAX),
         tokens,
+        input: run.input.clone(),
     })
 }
 
