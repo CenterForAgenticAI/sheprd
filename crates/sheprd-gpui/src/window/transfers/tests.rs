@@ -2,7 +2,10 @@
 
 use super::{FileTransfer, SheprdWindow, transfer_progress};
 use crate::{connection::ConnectionBridge, terminal::InputTarget};
-use crate::{sidebar::layout_tests::fixture_window, state::ConnectionStatus};
+use crate::{
+    sidebar::layout_tests::fixture_window,
+    state::{ConnectionStatus, LiveState},
+};
 use gpui::{
     AppContext, Bounds, Context, Entity, IntoElement, Modifiers, MouseButton, Render,
     TestAppContext, VisualTestContext, Window, div, point, prelude::*, px, size,
@@ -235,6 +238,10 @@ impl Peer {
             "../../../../sheprd-protocol/tests/fixtures/endpoint-snapshot-v1.json"
         ))
         .unwrap();
+        // Start from a clean LiveState so an early failure of the retired
+        // nonexistent socket cannot leave `error` or `missing_installation`
+        // behind and suppress status-bar items behind a connection message.
+        view.live = LiveState::default();
         view.live.snapshot = Some(Arc::new(snapshot.clone()));
         view.live.status = ConnectionStatus::Connected;
         view.live.surface = Some(Arc::new(PaneSurfaceFrame {
@@ -280,6 +287,8 @@ impl Peer {
         view.options = ConnectOptions::default();
         view.cell_width = 10.;
         view.bounds = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(480.)));
+        assert!(view.live.error.is_none());
+        assert!(view.connection_message().is_none());
         assert!(view.accepts_remote_images());
     }
 
