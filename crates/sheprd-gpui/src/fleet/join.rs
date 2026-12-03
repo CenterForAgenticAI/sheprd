@@ -122,7 +122,7 @@ impl Fleet {
             .is_some_and(|this| !this.acting.is_empty() || this.holding(Instant::now()))
     }
 
-    fn holding(&self, now: Instant) -> bool {
+    pub(super) fn holding(&self, now: Instant) -> bool {
         self.pairing
             .is_some_and(|(_, since)| now.duration_since(since) < PAIRING_HOLD)
     }
@@ -144,11 +144,36 @@ impl Fleet {
         if !cx.has_global::<Self>() {
             return;
         }
-        cx.update_global::<Self, _>(|this, _| {
+        let released = cx.update_global::<Self, _>(|this, _| {
             if this.pairing.is_some_and(|(held, _)| held == attempt) {
                 this.pairing = None;
+                if let Some(fleet) = this.member_fleet().map(str::to_owned) {
+                    let now = Instant::now();
+                    let approved: Vec<String> = this
+                        .reached(now)
+                        .into_iter()
+                        .filter(|(_, machine)| this.merge_approved(&machine.target, &fleet, now))
+                        .map(|(id, _)| id)
+                        .collect();
+                    for id in approved {
+                        let Some(link) = this.links.get_mut(&id) else {
+                            continue;
+                        };
+                        if link.running {
+                            link.retry_merge = true;
+                        } else if matches!(link.standing, Standing::Outside | Standing::NoDaemon) {
+                            link.restart();
+                        }
+                    }
+                }
+                true
+            } else {
+                false
             }
         });
+        if released {
+            Self::tick(cx);
+        }
         cx.refresh_windows();
     }
 

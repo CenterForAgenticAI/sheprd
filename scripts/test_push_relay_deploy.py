@@ -90,6 +90,32 @@ class SecretsTest(unittest.TestCase):
                 result = shell(d, "check_secrets secrets", environment)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_a_list_of_apps_for_this_environment_passes(self) -> None:
+        apps = {"apps": [{"topic": "com.example.notes", "sandbox": True},
+                         {"topic": "com.example.tasks", "sandbox": True}]}
+        with tempfile.TemporaryDirectory() as d:
+            write_secrets(os.path.join(d, "secrets"), sandbox=True)
+            with open(os.path.join(d, "secrets", "apns", "config.json"), "w",
+                      encoding="utf-8") as file:
+                json.dump(apps, file)
+            result = shell(d, "check_secrets secrets", "sandbox")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            result = shell(d, "check_secrets secrets", "production")
+            self.assertIn(b"for the other APNs environment", result.stderr)
+
+    def test_a_list_of_apps_for_both_environments_is_refused(self) -> None:
+        apps = {"apps": [{"topic": "com.example.notes"},
+                         {"topic": "com.example.tasks", "sandbox": True}]}
+        for environment in ("production", "sandbox"):
+            with self.subTest(environment=environment), tempfile.TemporaryDirectory() as d:
+                write_secrets(os.path.join(d, "secrets"), sandbox=False)
+                with open(os.path.join(d, "secrets", "apns", "config.json"), "w",
+                          encoding="utf-8") as file:
+                    json.dump(apps, file)
+                result = shell(d, "check_secrets secrets", environment)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b"for the other APNs environment", result.stderr)
+
     def test_a_key_for_the_other_environment_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as d:
             write_secrets(os.path.join(d, "secrets"), sandbox=True)

@@ -29,16 +29,15 @@ pub(crate) fn answer(state: &State, fleet: &Fleet, ask: Ask, now_ms: u64) -> Res
             }
             let id = sync::fleet(&id)?;
             fleet.allow_rejoin(id)?;
-            let bundle = me::bundle(state, fleet, now_ms)?;
-            let message = bundle
-                .join_message(&id)
-                .ok_or(crate::control::fleet::Error::Invalid)?;
-            let signature: p256::ecdsa::Signature =
-                p256::ecdsa::signature::Signer::sign(fleet.key(), &message);
-            Ok(Answer::Bundle {
-                bundle: sync::text(&bundle.to_bytes()?),
-                signature: sync::text(&signature.to_bytes()),
-            })
+            sign_bundle(state, fleet, &id, now_ms)
+        }
+        Ask::AutoBundle { fleet: id } => {
+            if fleet.in_fleet()? {
+                return Err(Error::InFleet);
+            }
+            let id = sync::fleet(&id)?;
+            fleet.check_not_scrubbed(id)?;
+            sign_bundle(state, fleet, &id, now_ms)
         }
         Ask::Joining { fleet: id, pairing } => {
             if fleet.in_fleet()? {
@@ -227,6 +226,15 @@ pub(crate) fn answer(state: &State, fleet: &Fleet, ask: Ask, now_ms: u64) -> Res
                 .unwrap_or_default();
             Ok(Answer::Hosts { hosts })
         }
+        Ask::RemovedMemberHosts => {
+            let inner = fleet.inner();
+            let hosts = inner
+                .log
+                .as_ref()
+                .map(sync::removed_member_hosts)
+                .unwrap_or_default();
+            Ok(Answer::Hosts { hosts })
+        }
         Ask::RemovalFor { host, heads } => {
             let host = sync::host(&host)?;
             let heads = heads
@@ -307,5 +315,23 @@ pub(crate) fn view(fleet: &Fleet) -> Option<View> {
             .filter(|host| log.state().hosts.contains_key(host))
             .map(|host| host.to_string()),
         ..View::of(log, &fleet.me(), &suspended)
+    })
+}
+
+fn sign_bundle(
+    state: &State,
+    fleet: &Fleet,
+    id: &crate::control::fleet::FleetId,
+    now_ms: u64,
+) -> Result<Answer> {
+    let bundle = me::bundle(state, fleet, now_ms)?;
+    let message = bundle
+        .join_message(id)
+        .ok_or(crate::control::fleet::Error::Invalid)?;
+    let signature: p256::ecdsa::Signature =
+        p256::ecdsa::signature::Signer::sign(fleet.key(), &message);
+    Ok(Answer::Bundle {
+        bundle: sync::text(&bundle.to_bytes()?),
+        signature: sync::text(&signature.to_bytes()),
     })
 }

@@ -189,6 +189,11 @@ impl Sender {
         })
     }
 
+    /// The credentials it sends with: its topic, team, key id, and host.
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
     /// Sends `push` to `token` at `now_s`, within ten seconds.
     pub async fn post(&self, token: &DeviceToken, push: &Push, now_s: u64) -> Result<Outcome> {
         let bearer = self.token.current(now_s)?;
