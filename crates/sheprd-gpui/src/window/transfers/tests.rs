@@ -220,6 +220,11 @@ impl Peer {
         // reader keep the old inbox, so their late failure cannot hold or
         // overwrite the one tests drive, as a plain disconnect would allow.
         view.endpoints[0].connection.detach(false);
+        // Discard any early failure the retired connector already wrote before
+        // `detach` swapped its inbox, so the mock peer starts with a clean
+        // connection state and no stale status-bar error.
+        view.live = crate::state::LiveState::default();
+        view.endpoints[0].live = crate::state::LiveState::default();
         view.endpoints[0].connection.api_stream = Some(Arc::new(|| {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
