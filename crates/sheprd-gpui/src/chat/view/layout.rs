@@ -318,7 +318,7 @@ pub(super) fn composer_foot(
     usage: Option<Div>,
     send: Stateful<Div>,
 ) -> Div {
-    let gap = px(5.);
+    let gap = px(4.);
     div()
         .debug_selector(|| "chat-settings".into())
         .flex()

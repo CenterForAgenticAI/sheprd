@@ -25,7 +25,7 @@ const AT_HAND: [OptionCategory; 3] = [
 /// The share of the context window past which the meter warns, then alarms.
 const WARN: u8 = 75;
 const ALARM: u8 = 90;
-const METER: f32 = 32.;
+const METER: f32 = 24.;
 /// The narrowest any footer setting gets once its label is truncated away:
 /// a switch's track and mark. Its tooltip still names the value.
 const SHRUNK: f32 = 58.;
@@ -563,8 +563,7 @@ impl SheprdWindow {
             _ => hues.green,
         };
         let compact = layout_for(self.config.chat.layout).compact_settings();
-        let meter = if compact { 30. } else { METER };
-        let filled = meter * f32::from(percent) / 100.;
+        let filled = METER * f32::from(percent) / 100.;
         Some(
             div()
                 .debug_selector(|| "chat-usage".into())
@@ -580,7 +579,7 @@ impl SheprdWindow {
                 .text_color(rgb(theme.subtext()))
                 .child(
                     div()
-                        .w(px(meter))
+                        .w(px(METER))
                         .h(px(4.))
                         .rounded_full()
                         .bg(rgb(theme.active))

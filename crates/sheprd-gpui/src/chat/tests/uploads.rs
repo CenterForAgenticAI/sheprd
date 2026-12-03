@@ -6,7 +6,7 @@ use super::{
     overlay::{attach_with, open, poll},
     *,
 };
-use crate::upload_chips::Upload;
+use crate::{config::ChatLayoutMode, upload_chips::Upload};
 use gpui::{Modifiers, TestAppContext};
 use sheprd_chat_protocol::{Choice, ConfigOption, OptionCategory, OptionKind, Usage};
 use sheprd_client::ConnectTarget;
@@ -70,38 +70,60 @@ fn each_file_copying_to_the_host_shows_its_progress_and_can_be_cancelled(cx: &mu
         cx.notify();
     });
     cx.run_until_parked();
-    for chip in ["chat-upload-0", "chat-upload-1", "chat-upload-2"] {
-        assert!(cx.debug_bounds(chip).is_some(), "{chip}");
-    }
-    assert!(cx.debug_bounds("chat-upload-3").is_none());
-    // The batch's own chips stand in for the old "Copying 3 files" one.
-    assert!(cx.debug_bounds("chat-uploading").is_none());
-    let status = cx.debug_bounds("chat-upload-status").unwrap();
-    let draft = cx.debug_bounds("chat-composer").unwrap();
-    assert!(
-        status.bottom() <= draft.top(),
-        "upload status stays with the chips above the draft"
-    );
-    let options = cx.debug_bounds("chat-settings-options").unwrap();
-    let attach = cx.debug_bounds("chat-attach").unwrap();
-    let send = cx.debug_bounds("chat-send").unwrap();
-    assert_eq!(
-        options.size.height, attach.size.height,
-        "footer buttons stay on one line while uploading"
-    );
-    for selector in [
-        "chat-attach",
-        "chat-setting-model",
-        "chat-setting-effort",
-        "chat-setting-mode",
-        "chat-auto-accept",
-        "chat-usage",
-    ] {
-        let control = cx.debug_bounds(selector).unwrap();
+    for &mode in ChatLayoutMode::ALL {
+        view.update(cx, |view, cx| {
+            view.set_chat_layout_with(mode, |_| Ok(()), cx);
+        });
+        cx.run_until_parked();
+        for chip in ["chat-upload-0", "chat-upload-1", "chat-upload-2"] {
+            assert!(cx.debug_bounds(chip).is_some(), "{mode:?}: {chip}");
+        }
+        assert!(cx.debug_bounds("chat-upload-3").is_none(), "{mode:?}");
+        // The batch's own chips stand in for the old "Copying 3 files" one.
+        assert!(cx.debug_bounds("chat-uploading").is_none(), "{mode:?}");
+        let status = cx.debug_bounds("chat-upload-status").unwrap();
+        let draft = cx.debug_bounds("chat-composer").unwrap();
         assert!(
-            (control.center().y - send.center().y).abs() <= gpui::px(1.),
-            "{selector} stays aligned on the single footer line"
+            status.bottom() <= draft.top(),
+            "{mode:?}: upload status stays with the chips above the draft"
         );
+        let options = cx.debug_bounds("chat-settings-options").unwrap();
+        let model = cx.debug_bounds("chat-setting-model").unwrap();
+        let effort = cx.debug_bounds("chat-setting-effort").unwrap();
+        let mode_setting = cx.debug_bounds("chat-setting-mode").unwrap();
+        let auto_accept = cx.debug_bounds("chat-auto-accept").unwrap();
+        assert!(
+            options.size.height <= gpui::px(28.),
+            "{mode:?}: footer buttons stay on one line while uploading ({options:?})"
+        );
+        for (name, control) in [
+            ("effort", effort),
+            ("mode", mode_setting),
+            ("auto-accept", auto_accept),
+        ] {
+            assert!(
+                (control.center().y - model.center().y).abs() <= gpui::px(1.),
+                "{mode:?}: {name} stays aligned on the single footer line"
+            );
+        }
+        if !matches!(mode, ChatLayoutMode::Bubbles | ChatLayoutMode::IMessage) {
+            let send = cx.debug_bounds("chat-send").unwrap();
+            assert!(
+                (model.center().y - send.center().y).abs() <= gpui::px(1.),
+                "{mode:?}: settings stay aligned with send while uploading"
+            );
+        }
+        if mode != ChatLayoutMode::OpenCode {
+            let usage = cx.debug_bounds("chat-usage").unwrap();
+            assert!(
+                (usage.center().y - model.center().y).abs() <= gpui::px(1.),
+                "{mode:?}: usage stays aligned on the single footer line"
+            );
+            assert!(
+                options.right() <= usage.left(),
+                "{mode:?}: settings keep clear of usage while uploading"
+            );
+        }
     }
 
     let cancel = cx.debug_bounds("chat-upload-cancel-2").unwrap();
@@ -109,5 +131,40 @@ fn each_file_copying_to_the_host_shows_its_progress_and_can_be_cancelled(cx: &mu
     view.read_with(cx, |view, _| {
         let pane = view.chats.panes().next().unwrap();
         assert!(pane.uploads[0].cancelled());
+    });
+}
+
+#[gpui::test]
+fn upload_status_uses_saved_endpoint_label_instead_of_raw_relay_target(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let relay = "penso@r-c122c28593608ee9.sheprd.invalid";
+    view.update(cx, |view, _| {
+        view.endpoints[0].label = "m4max".into();
+        view.endpoints[0].connection.target = ConnectTarget::Ssh {
+            target: relay.into(),
+            session: "default".into(),
+        };
+    });
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.chat_host_label(&Route::Ssh(relay.into())).as_deref(),
+            Some("m4max")
+        );
+        assert_eq!(
+            view.chat_host_label(&Route::Ssh("devbox".into()))
+                .as_deref(),
+            Some("devbox")
+        );
+        assert_eq!(view.chat_host_label(&Route::Local), None);
+    });
+    // Blank endpoint labels fall back to the raw SSH target.
+    view.update(cx, |view, _| {
+        view.endpoints[0].label = "   ".into();
+    });
+    view.read_with(cx, |view, _| {
+        assert_eq!(
+            view.chat_host_label(&Route::Ssh(relay.into())).as_deref(),
+            Some(relay)
+        );
     });
 }

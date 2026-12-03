@@ -42,6 +42,31 @@ impl SheprdWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     }
 
+    /// Human-readable destination label for a remote chat route, preferring the
+    /// saved endpoint's display name over raw SSH/relay targets.
+    pub(in crate::chat) fn chat_host_label(&self, route: &super::super::Route) -> Option<String> {
+        match route {
+            super::super::Route::Ssh(host) => {
+                let label = self
+                    .endpoints
+                    .iter()
+                    .find_map(|endpoint| match &endpoint.connection.target {
+                        sheprd_client::ConnectTarget::Ssh { target, .. } if target == host => {
+                            let label = endpoint.label.trim();
+                            (!label.is_empty()).then_some(label)
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or(host.as_str());
+                Some(safe_text(label, 80))
+            }
+            super::super::Route::Local => None,
+            route @ super::super::Route::Remote(_) => {
+                Some(safe_text(route.remote_name().unwrap_or_default(), 80))
+            }
+        }
+    }
+
     pub(super) fn render_chat_composer(&self, chat: &ChatPane, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let hues = Hues::of(theme);
@@ -112,25 +137,7 @@ impl SheprdWindow {
                 }))
         };
         // On this machine only a pasted picture or text is ever pending.
-        let host = match &chat.target.route {
-            super::super::Route::Ssh(host) => {
-                let label = self
-                    .endpoints
-                    .iter()
-                    .find_map(|endpoint| match &endpoint.connection.target {
-                        sheprd_client::ConnectTarget::Ssh { target, .. } if target == host => {
-                            Some(endpoint.label.as_str())
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or(host.as_str());
-                Some(safe_text(label, 80))
-            }
-            super::super::Route::Local => None,
-            route @ super::super::Route::Remote(_) => {
-                Some(safe_text(route.remote_name().unwrap_or_default(), 80))
-            }
-        };
+        let host = self.chat_host_label(&chat.target.route);
         // Dropped files show as chips of their own; what is left is a
         // picture or text still being saved.
         let uploads = self.render_chat_uploads(chat, small, cx);
