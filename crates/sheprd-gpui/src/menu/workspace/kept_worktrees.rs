@@ -136,6 +136,17 @@ impl Landing {
     }
 }
 
+/// A checkout to make or open in a kept workspace's repository, and where
+/// it lands once Git is done.
+pub(in crate::menu) struct CheckoutRequest {
+    /// The folder Git reads and branches the repository through.
+    pub(in crate::menu) checkout: String,
+    pub(in crate::menu) ask: Ask,
+    /// The remote and ref an existing checkout of the branch pulls from.
+    pub(in crate::menu) remote: Option<(String, String)>,
+    pub(in crate::menu) landing: Landing,
+}
+
 struct CarriedOut {
     ask: Ask,
     path: String,
@@ -320,8 +331,15 @@ impl SheprdWindow {
         let request = format!("kept-{}", uuid::Uuid::new_v4().simple());
         self.menu.creation = Some(request.clone());
         self.menu.error = None;
-        // What lands it is read now: the dialog may close before Git is done.
-        let mut landing = Landing {
+        let checkout = self.dialog_checkout_request(checkout, ask, cx);
+        self.start_kept_checkout(request, checkout, cx);
+        cx.notify();
+    }
+
+    /// What the dialog asks of `checkout`, and where it lands. Read now: the
+    /// dialog may close before Git is done.
+    fn dialog_checkout_request(&self, checkout: String, ask: Ask, cx: &App) -> CheckoutRequest {
+        let landing = Landing {
             backend: matches!(ask, Ask::Create { .. }).then(|| self.worktree_backend()),
             label: match &ask {
                 Ask::Create { label, .. } => label.clone().or_else(|| self.worktree_name(cx)),
@@ -361,6 +379,28 @@ impl SheprdWindow {
                 .as_ref()
                 .and_then(|source| source.pending.as_ref()),
         );
+        CheckoutRequest {
+            checkout,
+            ask,
+            remote,
+            landing,
+        }
+    }
+
+    /// Runs Git for `checkout` off the UI thread, then queues the result
+    /// under `request` for [`Self::poll_kept_worktree`] to land.
+    pub(in crate::menu) fn start_kept_checkout(
+        &mut self,
+        request: String,
+        checkout: CheckoutRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let CheckoutRequest {
+            checkout,
+            ask,
+            remote,
+            mut landing,
+        } = checkout;
         let target = landing.target.clone();
         let work = cx
             .background_executor()
@@ -383,7 +423,6 @@ impl SheprdWindow {
             });
         })
         .detach();
-        cx.notify();
     }
 
     /// Lands Git work a kept workspace's dialog finished off the UI thread.
@@ -523,10 +562,23 @@ impl SheprdWindow {
         checkout: Option<String>,
     ) -> Option<crate::worktree_scripts::Launch> {
         let target = self.menu.target.as_ref()?;
+        self.kept_script_launch_for(target, self.menu.endpoint_target, kind, workspace, checkout)
+    }
+
+    /// [`Self::kept_script_launch`] for `target`, fenced to the shown host's
+    /// selection epoch and connection generation `endpoint`.
+    pub(in crate::menu) fn kept_script_launch_for(
+        &self,
+        target: &super::WorkspaceTarget,
+        endpoint: (u64, u64),
+        kind: crate::worktree_scripts::ScriptKind,
+        workspace: String,
+        checkout: Option<String>,
+    ) -> Option<crate::worktree_scripts::Launch> {
         let tree = target.worktree.as_ref()?;
         Some(crate::worktree_scripts::Launch {
             kind,
-            endpoint: self.menu.endpoint_target,
+            endpoint,
             endpoint_id: self.endpoints[self.selected_endpoint].id.clone(),
             boot: String::new(),
             workspace,
@@ -541,7 +593,20 @@ impl SheprdWindow {
     /// The setup a new checkout of the menu's kept repository runs: quiet
     /// when the repository has none, as after Herdr 1 makes one.
     fn kept_setup_launch(&self) -> Option<crate::worktree_scripts::Launch> {
-        let mut launch = self.kept_script_launch(
+        let target = self.menu.target.as_ref()?;
+        self.kept_setup_launch_for(target, self.menu.endpoint_target)
+    }
+
+    /// [`Self::kept_setup_launch`] for `target`, fenced as
+    /// [`Self::kept_script_launch_for`] is.
+    pub(in crate::menu) fn kept_setup_launch_for(
+        &self,
+        target: &super::WorkspaceTarget,
+        endpoint: (u64, u64),
+    ) -> Option<crate::worktree_scripts::Launch> {
+        let mut launch = self.kept_script_launch_for(
+            target,
+            endpoint,
             crate::worktree_scripts::ScriptKind::Setup,
             String::new(),
             None,

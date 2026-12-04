@@ -26,9 +26,17 @@ impl SheprdWindow {
                 .as_ref()
                 .is_some_and(|t| t.keeper == Keeper::App),
         };
-        if !keeps {
+        if keeps {
+            self.kept_worktree_backend()
+        } else {
             Backend::HERDR
-        } else if self.config.terminal_backend == TerminalBackend::Tmux {
+        }
+    }
+
+    /// The backend a new checkout of a workspace the app keeps gets when
+    /// none is chosen: the terminal backend the settings name.
+    pub(in crate::menu) fn kept_worktree_backend(&self) -> Backend {
+        if self.config.terminal_backend == TerminalBackend::Tmux {
             Backend::TMUX
         } else {
             Backend::CORE
