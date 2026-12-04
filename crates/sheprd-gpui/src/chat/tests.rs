@@ -48,6 +48,7 @@ mod file_links;
 mod glide;
 mod guests;
 mod handoffs;
+mod history_pagination;
 mod ia;
 mod imessage;
 mod jump;

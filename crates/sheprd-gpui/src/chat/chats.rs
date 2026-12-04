@@ -5,6 +5,7 @@ mod connect;
 mod diagnostics;
 #[cfg(feature = "diagram")]
 mod diagrams;
+mod history;
 mod input;
 mod retry;
 mod room;
@@ -92,6 +93,7 @@ pub(crate) struct ChatPane {
     pub(crate) glide: super::glide::Glide,
     link: Option<(u64, Link)>,
     pub(crate) list: ListState,
+    list_history: super::session::HistoryState,
     list_keys: Vec<(EntryId, u64)>,
     list_snapshots: u64,
     pub(crate) menu: Option<Menu>,
@@ -257,6 +259,7 @@ impl ChatPane {
             history: Default::default(),
             link: None,
             list,
+            list_history: Default::default(),
             list_keys: Vec::new(),
             list_snapshots: 0,
             menu: None,
@@ -439,6 +442,9 @@ impl ChatPane {
             let busy = self.session.transcript().running().total() > 0;
             self.rail_folds.follow(busy, crate::motion::now());
         }
+        if shown && self.should_auto_load_history() {
+            changed |= self.load_earlier_history();
+        }
         changed || caught_up
     }
 
@@ -447,8 +453,18 @@ impl ChatPane {
         let started = Instant::now();
         let keys = self.session.keys();
         let history = self.list_snapshots != self.session.snapshots();
+        let prepended = if history {
+            0
+        } else {
+            keys.first()
+                .zip(self.list_keys.first())
+                .filter(|(first, old_first)| first.0 < old_first.0)
+                .and_then(|(_, old_first)| keys.iter().position(|(id, _)| *id == old_first.0))
+                .unwrap_or(0)
+        };
         if history {
             self.list_snapshots = self.session.snapshots();
+            self.list_history = self.session.history_state();
             self.prepared.clear();
             self.selection.clear();
             self.text_geometry.clear();
@@ -456,19 +472,33 @@ impl ChatPane {
             self.widgets.clear();
             self.restart_list(&keys);
         } else {
+            let mut spliced_first = false;
             match list::splices(&self.list_keys, &keys) {
                 Some(splices) => {
                     if self.list_keys.last() != keys.last() {
                         self.glide.note_output();
                     }
                     for Splice { range, count } in splices {
-                        if range.is_empty() {
+                        if range.start == 0 {
+                            spliced_first = true;
+                        }
+                        if range.is_empty() && range.start == self.list.item_count() {
                             self.glide.note_added_rows(count);
                         }
                         super::glide::splice_in_place(&self.list, range, count);
                     }
                 }
-                None => self.restart_list(&keys),
+                None => {
+                    spliced_first = true;
+                    self.restart_list(&keys);
+                }
+            }
+            let next_history = self.session.history_state();
+            if self.list_history != next_history {
+                self.list_history = next_history;
+                if !spliced_first && !keys.is_empty() {
+                    super::glide::splice_in_place(&self.list, 0..1, 1);
+                }
             }
         }
         self.list_keys = keys;
@@ -483,6 +513,10 @@ impl ChatPane {
         let text_ms = super::millis_since(text_started);
         self.widgets.retain(&self.prepared);
         let prepared = &self.prepared;
+        if prepended > 0 {
+            self.effects
+                .note_history(|entry| prepared.body(entry), &self.list_keys[..prepended]);
+        }
         self.effects.sync(
             |entry| prepared.body(entry),
             &self.list_keys,

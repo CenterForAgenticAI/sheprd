@@ -2,7 +2,7 @@
 //! reader that forwards commands and a writer that drains a bounded queue.
 
 use std::{
-    io::{BufReader, BufWriter},
+    io::{BufReader, BufWriter, Write as _},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     thread,
@@ -12,7 +12,7 @@ use std::{
 use crossbeam_channel::{Sender, bounded};
 use sheprd_chat_protocol::{
     ByeReason, ClientMessage, Command, CommandId, EndpointId, ServerMessage, VERSION, read_frame,
-    write_frame,
+    write_frame, write_frame_buffered,
 };
 use sheprd_client::private_endpoint::{Connection, Listener, release};
 
@@ -161,11 +161,24 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     thread::Builder::new()
         .name("chat-writer".to_owned())
         .spawn(move || {
-            for message in queue {
-                let Some(message) = downgrade.message(message) else {
-                    break;
-                };
-                if write_frame(&mut writer, &message).is_err() {
+            const WRITE_BATCH: usize = 64;
+            let mut scratch = Vec::with_capacity(4096);
+            'write: while let Ok(first) = queue.recv() {
+                let mut current = Some(first);
+                let mut batched = 0;
+                while let Some(message) = current.take() {
+                    let Some(message) = downgrade.message(message) else {
+                        break 'write;
+                    };
+                    if write_frame_buffered(&mut writer, &message, &mut scratch).is_err() {
+                        break 'write;
+                    }
+                    batched += 1;
+                    if batched < WRITE_BATCH {
+                        current = queue.try_recv().ok();
+                    }
+                }
+                if writer.flush().is_err() {
                     break;
                 }
             }

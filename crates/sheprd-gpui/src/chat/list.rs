@@ -18,6 +18,50 @@ pub(crate) fn splices(old: &[(EntryId, u64)], new: &[(EntryId, u64)]) -> Option<
     let Some(&(first, _)) = new.first() else {
         return old.is_empty().then(Vec::new);
     };
+    if let Some(&(old_first, _)) = old.first()
+        && first < old_first
+    {
+        // Older entries were prepended ahead of the first row we already held.
+        let prepended = new.iter().position(|(id, _)| *id == old_first)?;
+        if old.len() > new.len() - prepended
+            || old
+                .iter()
+                .zip(&new[prepended..])
+                .any(|(old, new)| old.0 != new.0)
+        {
+            return None;
+        }
+        let mut splices = vec![
+            Splice {
+                range: 0..0,
+                count: prepended,
+            },
+            // The old first row no longer carries the top history header.
+            Splice {
+                range: prepended..prepended + 1,
+                count: 1,
+            },
+        ];
+        splices.extend(
+            old.iter()
+                .zip(&new[prepended..])
+                .enumerate()
+                .skip(1)
+                .filter(|(_, (old, new))| old.1 != new.1)
+                .map(|(index, _)| Splice {
+                    range: prepended + index..prepended + index + 1,
+                    count: 1,
+                }),
+        );
+        let tail = prepended + old.len();
+        if new.len() > tail {
+            splices.push(Splice {
+                range: tail..tail,
+                count: new.len() - tail,
+            });
+        }
+        return Some(splices);
+    }
     // Entries before the first kept one were truncated away.
     let dropped = old
         .iter()
