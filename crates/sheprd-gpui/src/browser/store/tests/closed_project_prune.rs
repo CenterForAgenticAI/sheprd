@@ -17,7 +17,10 @@ fn removed_linked_worktrees_are_forgotten_and_others_kept() {
 
     assert_eq!(
         store.closed_linked_worktree_paths(&scope),
-        vec![path("merged"), path("kept")],
+        vec![
+            (path("merged"), "/work/repo/.git".to_owned()),
+            (path("kept"), "/work/repo/.git".to_owned()),
+        ],
         "a main checkout is never offered for pruning"
     );
     // The main checkout's folder is named, but only linked worktrees go.

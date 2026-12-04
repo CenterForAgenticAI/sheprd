@@ -514,18 +514,25 @@ impl SheprdWindow {
         }
         // A workspace the app closed or removed on purpose (its menu, the
         // delete dialog, merged cleanup, a phone) leaves no row behind, the
-        // same as an explicit close from the sidebar menu.
+        // same as an explicit close from the sidebar menu. The close mark is
+        // cleared below, so the decision is recorded as a suppression every
+        // window sharing this daemon honours, not only the first to see it.
         let now = Instant::now();
-        let retained: Vec<_> = closed
+        let (explicit, retained): (Vec<_>, Vec<_>) = closed
             .iter()
-            .filter(|workspace| {
-                retain_projects
-                    && !workspace.tabs.is_empty()
-                    && !store(cx).is_some_and(|store| {
-                        store.is_explicitly_closing_herdr_workspace(scope, &workspace.id, now)
-                    })
-            })
-            .collect();
+            .filter(|workspace| retain_projects && !workspace.tabs.is_empty())
+            .partition(|workspace| {
+                store(cx).is_some_and(|store| {
+                    store.is_explicitly_closing_herdr_workspace(scope, &workspace.id, now)
+                })
+            });
+        if !explicit.is_empty() {
+            Store::update(cx, |store| {
+                for workspace in &explicit {
+                    store.suppress_project_close(scope, boot, &workspace.id, &workspace.cwd);
+                }
+            });
+        }
         if !retained.is_empty() {
             let pr_view = self
                 .endpoints

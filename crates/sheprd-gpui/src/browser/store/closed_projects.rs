@@ -191,12 +191,15 @@ impl Store {
         self.forget_closed_project_path(scope, cwd);
     }
 
-    /// The folders of `scope`'s retained linked worktrees, which merged
-    /// cleanup or `herdr worktree remove` may delete after their row is kept.
-    pub(crate) fn closed_linked_worktree_paths(&self, scope: &Scope) -> Vec<String> {
+    /// The folder and repository key (Git's common directory) of each of
+    /// `scope`'s retained linked worktrees, which merged cleanup or `herdr
+    /// worktree remove` may delete after their row is kept.
+    pub(crate) fn closed_linked_worktree_paths(&self, scope: &Scope) -> Vec<(String, String)> {
         self.closed_projects(scope)
-            .filter(|project| project.worktree.as_ref().is_some_and(|tree| tree.linked))
-            .map(|project| project.cwd.clone())
+            .filter_map(|project| {
+                let tree = project.worktree.as_ref().filter(|tree| tree.linked)?;
+                Some((project.cwd.clone(), tree.key.clone()))
+            })
             .collect()
     }
 
