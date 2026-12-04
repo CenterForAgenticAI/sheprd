@@ -18,6 +18,8 @@ mod actions;
 mod chat_runs;
 mod clean;
 mod dialog;
+pub(crate) mod dispatch;
+pub(crate) mod droplets;
 mod error;
 mod fetch;
 mod format;
@@ -30,6 +32,7 @@ mod notify;
 mod page;
 mod samples;
 mod section;
+mod sync;
 mod timeline;
 
 #[cfg(test)]
@@ -37,11 +40,13 @@ mod tests;
 
 pub(crate) use actions::Action;
 pub(crate) use chat_runs::{
-    ChatAutomation, Mark, Outcome, Scope as ChatScope, offered_for_spaces, strip as chat_strip,
+    ChatAutomation, Mark, Outcome, Scope as ChatScope, strip as chat_strip,
 };
 #[cfg(test)]
 pub(crate) use chat_runs::{ChatRun, tests as chat_fixtures};
 pub(crate) use dialog::Dialog;
+pub(crate) use dispatch::{ContextItem, MatchedAutomation, match_automations};
+pub(crate) use droplets::{DraggedDroplet, DropletDrag};
 pub use error::Error;
 pub(crate) use format::bytes;
 pub(crate) use hosts::{Machine, Wanted};
@@ -263,6 +268,10 @@ pub(crate) struct Automations {
     pub(crate) dialog: Option<Dialog>,
     /// What each chat's automations button chose and started.
     pub(crate) chats: chat_runs::ChatRuns,
+    /// Active drag state for the Activity-Bar Pop-Out Droplet Drawer.
+    pub(crate) droplet_drag: Option<DropletDrag>,
+    /// `(machine, filename, hash)` triples already auto-synced this session.
+    pub(super) synced_personal: std::collections::HashSet<(Machine, String, String)>,
     /// Whether the section was on screen at the last tick, to read again
     /// what is not read on the timer when it comes back.
     shown: bool,
@@ -509,6 +518,7 @@ impl SheprdWindow {
         for machine in due {
             self.read_automation_host(&machine, cx);
         }
+        self.maybe_auto_sync_personal(cx);
         self.poll_chat_automation_runs(cx);
     }
 

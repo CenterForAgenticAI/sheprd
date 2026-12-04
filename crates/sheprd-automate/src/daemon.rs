@@ -18,7 +18,7 @@ use crate::{
 use jiff::Timestamp;
 use sheprd_automation::{
     Plan, Schedule, Source, due,
-    report::{ForEach, Reason, RunInput, RunState},
+    report::{InputKind, Reason, RunInput, RunState},
 };
 use std::{
     collections::HashMap,
@@ -604,22 +604,21 @@ pub(crate) fn manual_trigger(plan: &Plan, wanted: Option<&str>) -> Option<usize>
     }
 }
 
-/// The trigger a run with an input starts: one declared `for_each` of the
-/// input's kind (`pr` for a pane, `space` for spaces), by name or number
-/// when given, else the first such trigger.
+/// The trigger a run with an input starts: one accepting the input's kind
+/// (or `pr` when a single `--pane` targets a `pr` trigger), by name or number
+/// when given, else the first matching trigger.
 pub(crate) fn input_trigger(plan: &Plan, wanted: Option<&str>, input: &RunInput) -> Option<usize> {
-    let kind = match input {
-        RunInput::Pane(_) => ForEach::Pr,
-        RunInput::Spaces(_) => ForEach::Space,
+    let find_for = |kind: InputKind| {
+        let index = match wanted {
+            Some(_) => manual_trigger(plan, wanted)?,
+            None => plan
+                .triggers
+                .iter()
+                .position(|trigger| trigger.for_each == Some(kind))?,
+        };
+        (plan.triggers.get(index)?.for_each == Some(kind)).then_some(index)
     };
-    let index = match wanted {
-        Some(_) => manual_trigger(plan, wanted)?,
-        None => plan
-            .triggers
-            .iter()
-            .position(|trigger| trigger.for_each == Some(kind))?,
-    };
-    (plan.triggers.get(index)?.for_each == Some(kind)).then_some(index)
+    find_for(input.kind).or_else(|| input.single_pane_id().and_then(|_| find_for(InputKind::Pr)))
 }
 
 #[cfg(all(test, unix))]

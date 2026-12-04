@@ -1,10 +1,9 @@
 //! The thread that lists this computer's ports and signals their processes,
-//! so neither a slow `lsof` nor a process taking its time to stop ever
-//! blocks the window.
+//! so neither a scan nor a process taking its time to stop ever blocks the
+//! window.
 
 use super::{Command, Error, Listener, Update, Worker, process, scan};
 use crate::Result;
-use sheprd_client::{ScriptHost, ScriptLimits, run_script};
 use std::{
     sync::{
         Arc,
@@ -26,27 +25,20 @@ const RETRY: Duration = Duration::from_secs(30);
 const SETTLE: Duration = Duration::from_millis(300);
 /// How long a stopped process has to exit before it is killed.
 const GRACE: Duration = Duration::from_secs(3);
-const LIMITS: ScriptLimits = ScriptLimits {
-    output: 512 * 1024,
-    idle: Duration::from_secs(15),
-};
 
 /// Starts the worker thread.
 pub(super) fn start() -> Result<Worker> {
     let (commands, received) = mpsc::sync_channel(2);
     let (sender, updates) = mpsc::sync_channel(4);
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let shared = cancelled.clone();
     let background = Arc::new(AtomicBool::new(false));
     let pace = background.clone();
     thread::Builder::new()
         .name("herdr-local-ports".into())
-        .spawn(move || run(&received, &sender, &shared, &pace))
+        .spawn(move || run(&received, &sender, &pace))
         .map_err(Error::Worker)?;
     Ok(Worker {
         commands,
         updates,
-        cancelled,
         background,
     })
 }
@@ -54,7 +46,6 @@ pub(super) fn start() -> Result<Worker> {
 fn run(
     commands: &mpsc::Receiver<Command>,
     updates: &mpsc::SyncSender<Update>,
-    cancelled: &AtomicBool,
     background: &AtomicBool,
 ) {
     // Linux `sysinfo` otherwise keeps every process's stat file open, which
@@ -79,7 +70,7 @@ fn run(
             Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }
         let started = Instant::now();
-        let result = scan(&mut system, &mut sampler, user, cancelled);
+        let result = scan(&mut system, &mut sampler, user);
         let pace = if background.load(Ordering::Relaxed) {
             BACKGROUND
         } else {
@@ -92,22 +83,7 @@ fn run(
     }
 }
 
-fn scan(
-    system: &mut System,
-    sampler: &mut process::Sampler,
-    user: u32,
-    cancelled: &AtomicBool,
-) -> Result<Vec<Listener>> {
-    let mut output = Vec::new();
-    run_script(
-        ScriptHost::Local,
-        scan::SCRIPT,
-        std::io::empty(),
-        &mut output,
-        LIMITS,
-        cancelled,
-    )
-    .map_err(Error::Scan)?;
-    let sockets = scan::parse(&String::from_utf8_lossy(&output)).ok_or(Error::Tool)?;
+fn scan(system: &mut System, sampler: &mut process::Sampler, user: u32) -> Result<Vec<Listener>> {
+    let sockets = scan::read().map_err(Error::Scan)?;
     Ok(process::describe(system, sampler, sockets, user))
 }

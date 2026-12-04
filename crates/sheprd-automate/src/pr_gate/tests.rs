@@ -7,6 +7,7 @@ fn pr() -> PullRequest {
         title: "feat: chat automations".to_owned(),
         url: "https://github.com/org/app/pull/1862".to_owned(),
         head_branch: "worktree/brave-meadow".to_owned(),
+        base_branch: "main".to_owned(),
         head_sha: "abc".to_owned(),
         cross_repository: false,
         head_owner: Some("org".to_owned()),
@@ -162,6 +163,7 @@ fn values_carry_what_the_prompts_name() {
     };
     let values = values(&pr, "w1-p3");
     assert_eq!(values.number, 1862);
+    assert_eq!(values.base, "main");
     assert_eq!(values.agent, "w1-p3");
     assert_eq!(values.failed_checks, "lint, test");
     assert_eq!(values.greptile_score, "unknown");

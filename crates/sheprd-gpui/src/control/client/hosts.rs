@@ -196,9 +196,67 @@ pub(super) fn security(command: SecurityCommand, context: &Context) -> crate::Re
 }
 
 pub(super) fn automation(command: AutomationCommand, context: &Context) -> crate::Result<Output> {
-    let AutomationCommand::Approve { file, host } = command;
-    let path = script_path(&file)?;
-    context.act(Request::Host, HostOp::AutomationApprove { path, host })
+    match command {
+        AutomationCommand::Approve { file, host } => {
+            let path = script_path(&file)?;
+            context.act(Request::Host, HostOp::AutomationApprove { path, host })
+        }
+        AutomationCommand::Run {
+            file,
+            trigger,
+            host,
+            selection,
+            input,
+        } => {
+            // Allow bare script names (e.g. `review-spaces`) without turning
+            // them into a nonexistent path under the caller's cwd.
+            let is_bare_name =
+                file.components().count() == 1 && !file.exists() && file.extension().is_none();
+            let path = if is_bare_name {
+                file.into_os_string().into_string().map_err(|_| {
+                    crate::control::Error::Rejected {
+                        code: ErrorCode::InvalidRequest,
+                        message: "The script name must be UTF-8".to_owned(),
+                    }
+                })?
+            } else {
+                script_path(&file)?
+            };
+            let input = match input {
+                Some(mut run_input) if host.is_none() => {
+                    // Resolve relative local input paths against the caller's
+                    // working directory; remote host paths stay untouched when
+                    // `--host` is explicitly named.
+                    for item in &mut run_input.items {
+                        match item {
+                            sheprd_automation::report::ItemRef::File { path }
+                            | sheprd_automation::report::ItemRef::Repo { path } => {
+                                *path = script_path(std::path::Path::new(path))?;
+                            }
+                            sheprd_automation::report::ItemRef::Space {
+                                path: Some(path), ..
+                            } => {
+                                *path = script_path(std::path::Path::new(path))?;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some(run_input)
+                }
+                other => other,
+            };
+            context.act(
+                Request::Host,
+                HostOp::AutomationRun {
+                    path,
+                    trigger,
+                    host,
+                    selection,
+                    input,
+                },
+            )
+        }
+    }
 }
 
 /// The script's path as its host lists it: resolved where it exists here,

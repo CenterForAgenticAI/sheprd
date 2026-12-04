@@ -53,7 +53,7 @@ pub(super) fn kept_go_to_entries(
             .filter(|text| !text.is_empty())
             .collect::<Vec<_>>()
             .join("  ");
-        entries.push(Entry::new(
+        let mut entry = Entry::new(
             workspace.label.clone(),
             detail,
             fl!("palette-go-to-workspace"),
@@ -63,7 +63,18 @@ pub(super) fn kept_go_to_entries(
                 target: NavigationTarget::Workspace(workspace.id.clone()),
             },
             None,
-        ));
+        );
+        let project = workspace
+            .worktree
+            .as_ref()
+            .map(|tree| tree.label.trim())
+            .filter(|label| !label.is_empty())
+            .unwrap_or_else(|| workspace.label.trim());
+        if !project.is_empty() {
+            entry.deck.project = Some(project.to_owned().into());
+        }
+        entry.deck.host = host.map(|label| label.to_owned().into());
+        entries.push(entry);
     }
 }
 
@@ -115,6 +126,7 @@ pub(super) fn go_to_entries(
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
         .join("  ");
+        let project = super::deck::workspace_project_label(workspace);
         let workspace_row = entries.len();
         let mut entry = Entry::new(
             workspace.label.clone(),
@@ -123,6 +135,7 @@ pub(super) fn go_to_entries(
             go(NavigationTarget::Workspace(workspace.workspace_id.clone())),
             None,
         );
+        entry.deck.project = project.clone();
         // Its launch path and branch outlive the daemon's workspace ID.
         entry.frecency = projects::launch_root(snapshot, &workspace.workspace_id).map(|root| {
             frecency::Key::Workspace {
@@ -154,6 +167,7 @@ pub(super) fn go_to_entries(
                     go(NavigationTarget::Tab(tab.tab_id.clone())),
                     Some(workspace_row),
                 );
+                entry.deck.project = project.clone();
                 entry.frecency = Some(frecency::Key::Tab {
                     endpoint: endpoint.to_owned(),
                     boot: snapshot.boot_id.clone(),
@@ -236,6 +250,9 @@ pub(super) fn go_to_entries(
                     &keywords,
                 );
                 entry.status = agent.map(|agent| agent.agent_status);
+                entry.deck.project = project.clone();
+                entry.deck.agent_icon = agent
+                    .map(|agent| crate::icons::AgentIcon::from_identity(agent.agent.as_deref()));
                 entry.frecency = Some(frecency::Key::Pane {
                     endpoint: endpoint.to_owned(),
                     boot: snapshot.boot_id.clone(),

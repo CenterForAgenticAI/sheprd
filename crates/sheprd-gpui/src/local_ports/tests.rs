@@ -5,6 +5,8 @@ use super::*;
 mod badge;
 #[cfg(unix)]
 mod batch;
+#[cfg(unix)]
+mod bench;
 mod en_xa;
 #[cfg(unix)]
 mod naming;
@@ -16,11 +18,15 @@ mod process;
 mod retry;
 #[cfg(unix)]
 mod scan;
-#[cfg(unix)]
-mod scan_failures;
 mod section;
 mod sort;
 mod state;
+
+/// A scan the OS refused, as the worker reports it.
+#[cfg(unix)]
+pub(super) fn scan_failure() -> crate::Error {
+    Error::Scan(std::io::Error::other("Operation not permitted")).into()
+}
 
 /// A listener of pid `pid` on `number`, started at `started`.
 pub(super) fn listener(number: u16, pid: u32, started: u64) -> Listener {

@@ -37,6 +37,20 @@ impl Fields {
             context: bounded(context).into(),
         }
     }
+
+    /// Appends extra searchable keywords after the leading detail so match
+    /// byte offsets on `detail` stay unchanged.
+    pub(super) fn append_context(&mut self, extra: &str) {
+        if extra.is_empty() {
+            return;
+        }
+        let mut combined = self.context.to_string();
+        if !combined.is_empty() {
+            combined.push(' ');
+        }
+        combined.push_str(extra);
+        self.context = bounded(&combined).into();
+    }
 }
 
 fn bounded(text: &str) -> &str {

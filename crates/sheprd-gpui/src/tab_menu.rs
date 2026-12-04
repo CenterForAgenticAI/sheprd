@@ -764,6 +764,7 @@ impl SheprdWindow {
                         })),
                 );
             }
+            body = body.child(self.render_menu_backend(self.herdr_menu_backend(&tab.target.panes)));
         } else {
             body =
                 body.p(px(8.))

@@ -192,6 +192,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     app_icon::install();
     #[cfg(target_os = "macos")]
     crate::accessibility::window_focus::install();
+    crate::motion::follow_system(cx);
     crate::caffeine::install(cx);
     let start_keep_awake = personal
         && cx

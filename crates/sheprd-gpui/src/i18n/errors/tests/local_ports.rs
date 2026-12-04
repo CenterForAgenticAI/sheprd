@@ -5,9 +5,8 @@ use crate::local_ports::Error;
 fn every_local_ports_variant_has_a_message() {
     assert_localized(&[
         Error::Busy,
-        Error::Scan(sheprd_client::Error::Disconnected),
+        Error::Scan(std::io::Error::other("Operation not permitted")),
         Error::Stopped,
-        Error::Tool,
         Error::Unsupported,
         Error::Worker(std::io::Error::other("disk on fire")),
     ]);

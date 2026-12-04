@@ -33,6 +33,7 @@ error-config-invalid-theme-pair = a theme that follows the system must name both
 error-config-invalid-theme-path = theme must be a name, absolute path, or ~/ path
 error-config-invalid-undo-close-seconds = undo_close_tab.seconds must be between 1 and 60
 error-config-invalid-usage-table = usage must be a TOML table
+error-config-invalid-wizz-shake = chat.wizz_shake must be between 0 and 100
 error-config-invalid-zen-font-size = zen.font_size must be finite and between 8 and 48 logical pixels
 error-config-invalid-zen-width = zen.width must be 20 to 1000 columns, or a percentage from "10%" to "100%"
 # $key is a dotted config key.

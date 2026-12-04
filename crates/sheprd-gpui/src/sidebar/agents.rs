@@ -185,7 +185,7 @@ pub(super) fn agent_names(agent: &ClientShellAgent) -> [Option<&str>; 4] {
 
 /// The mark an agent's row leads with: a coordinator's own, which every row
 /// layout draws where the agent's identity would be, else that identity.
-pub(super) fn agent_icon(
+pub(crate) fn agent_icon(
     agent: &ClientShellAgent,
     snapshot: &ClientShellSnapshot,
     style: &crate::config::SidebarStyle,

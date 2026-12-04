@@ -18,6 +18,8 @@ use std::sync::Arc;
 mod activate;
 mod agent_filter;
 mod canonical;
+mod deck;
+mod deck_render;
 mod error;
 mod frecency;
 pub(crate) use frecency::{Frecency, now as unix_now};
@@ -116,9 +118,10 @@ impl Filter {
         self == Self::All
             || self
                 == match action {
-                    Action::Native(_) | Action::Configured(..) | Action::Mod { .. } => {
-                        Self::Commands
-                    }
+                    Action::Native(_)
+                    | Action::Configured(..)
+                    | Action::Mod { .. }
+                    | Action::Automation { .. } => Self::Commands,
                     Action::Go { .. } | Action::Core { .. } => Self::Navigation,
                     Action::Project(_) | Action::NewProject(_) => Self::Projects,
                     Action::Note { .. } => Self::Notes,
@@ -156,6 +159,11 @@ enum Action {
         name: String,
         id: String,
     },
+    /// An approved automation matching the active selection or focused item.
+    Automation {
+        machine: crate::automations::Machine,
+        matched: crate::automations::MatchedAutomation,
+    },
 }
 
 #[derive(Clone)]
@@ -173,6 +181,8 @@ struct Entry {
     frecency: Option<frecency::Key>,
     /// Ranking points from how often and recently the row was chosen.
     boost: u32,
+    /// Prepared Command Deck metadata (icons, project, host, PR, inline prompts).
+    deck: deck::RowMeta,
     fields: search::Fields,
 }
 
@@ -212,6 +222,7 @@ impl Entry {
             status: None,
             frecency: None,
             boost: 0,
+            deck: deck::RowMeta::default(),
             fields,
         }
     }
@@ -227,9 +238,39 @@ enum Identity {
     Note(String, String),
     Core(crate::browser::TabId, Option<sheprd_backend::TerminalId>),
     Mod(String, String),
+    Automation(String, String),
 }
 
 impl SheprdWindow {
+    /// One row per approved automation matching the window's active context.
+    fn automation_palette_entries(&self, cx: &App) -> Vec<Entry> {
+        let Some((machine, items)) = self.active_automation_context(cx) else {
+            return Vec::new();
+        };
+        let Some(status) = self.automations.host(&machine).and_then(|h| h.status()) else {
+            return Vec::new();
+        };
+        crate::automations::match_automations(status, &items)
+            .into_iter()
+            .filter(|matched| !matched.running)
+            .map(|matched| {
+                let label = fl!("automations-palette-prefix", name = matched.title.as_str());
+                let detail = matched.target_summary.clone();
+                let keywords = format!("automation {} {}", matched.script_name, matched.schedule);
+                Entry::with_keywords(
+                    label,
+                    detail,
+                    fl!("automations-title"),
+                    Action::Automation {
+                        machine: machine.clone(),
+                        matched,
+                    },
+                    None,
+                    &keywords,
+                )
+            })
+            .collect()
+    }
     /// One row per command each running mod declares, named `mod: title`.
     fn mod_palette_entries(&self) -> Vec<Entry> {
         self.mods
@@ -270,6 +311,9 @@ impl Action {
             } => Identity::Note(endpoint.clone(), workspace.clone()),
             Self::Core { tab, terminal } => Identity::Core(*tab, terminal.clone()),
             Self::Mod { name, id } => Identity::Mod(name.clone(), id.clone()),
+            Self::Automation { matched, .. } => {
+                Identity::Automation(matched.path.clone(), matched.trigger.clone())
+            }
         }
     }
 }
@@ -396,6 +440,16 @@ pub(super) struct Palette {
     pub(super) filter: Filter,
     /// Narrows Go To to agents in one status; other filters ignore it.
     agent_filter: AgentFilter,
+    /// Quick-filter chip active in the Command Deck strip.
+    quick_filter: deck::QuickFilter,
+    /// Active project/repo chips derived from prepared entries.
+    project_chips: Vec<deck::ProjectChip>,
+    /// Inline permissions already answered while this palette stayed open.
+    answered: std::collections::HashSet<(String, sheprd_chat_protocol::PermissionId)>,
+    /// Chat transcript revisions when entries were prepared.
+    chat_revisions: Vec<(String, u64, u64)>,
+    /// Last Unix second a live row timer triggered a palette redraw.
+    last_time_tick_secs: u64,
     query: String,
     error: Option<String>,
     projects: projects::Collection,
@@ -496,8 +550,8 @@ impl Palette {
     }
 }
 
-/// Ranks the `filter`'s rows. The flat project list has no order of its own
-/// to keep, so with no query its most frecent projects come first.
+/// Ranks the `filter`'s rows. In `All` with no query, blocked and active agents
+/// rise first; in `Projects` with no query, the most frecent projects come first.
 fn rank_rows(
     filter: Filter,
     status: AgentFilter,
@@ -507,8 +561,14 @@ fn rank_rows(
     matcher: &mut nucleo_matcher::Matcher,
 ) -> Vec<search::Hit> {
     let mut hits = status.rank(entries, candidates, query, matcher);
-    if filter == Filter::Projects && query.is_empty() {
-        hits.sort_by_key(|hit| std::cmp::Reverse(entries[hit.index].boost));
+    if query.is_empty() {
+        match filter {
+            Filter::All => deck::attention_sort(entries, &mut hits),
+            Filter::Projects => {
+                hits.sort_by_key(|hit| std::cmp::Reverse(entries[hit.index].boost));
+            }
+            _ => {}
+        }
     }
     hits
 }
@@ -551,10 +611,22 @@ impl SheprdWindow {
             Filter::Navigation => palette.agent_filter,
             _ => AgentFilter::All,
         };
+        let quick = match filter {
+            Filter::All => palette.quick_filter.clone(),
+            Filter::Navigation => match &palette.quick_filter {
+                deck::QuickFilter::Project(project) => deck::QuickFilter::Project(project.clone()),
+                _ => deck::QuickFilter::All,
+            },
+            _ => deck::QuickFilter::All,
+        };
         let candidates: Vec<_> = entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| filter.accepts(&entry.action) && status.accepts(entry.status))
+            .filter(|(_, entry)| {
+                filter.accepts(&entry.action)
+                    && status.accepts(entry.status)
+                    && quick.accepts(entry)
+            })
             .map(|(index, _)| index)
             .collect();
         let query = search::Query::parse(&palette.query);
@@ -661,6 +733,11 @@ impl SheprdWindow {
             target,
             filter,
             agent_filter: AgentFilter::All,
+            quick_filter: deck::QuickFilter::All,
+            project_chips: Vec::new(),
+            answered: Default::default(),
+            chat_revisions: Vec::new(),
+            last_time_tick_secs: crate::chat::now_ms() / 1000,
             query: String::new(),
             error: None,
             projects: projects::Collection::default(),
@@ -843,6 +920,7 @@ impl SheprdWindow {
             );
         }
         entries.extend(self.mod_palette_entries());
+        entries.extend(self.automation_palette_entries(cx));
         entries.extend(palette.projects.projects.iter().map(|project| {
             let mut entry = Entry::new(
                 project.label.clone(),
@@ -862,6 +940,9 @@ impl SheprdWindow {
         for entry in &mut entries {
             entry.boost = palette.boosts.of(entry.frecency.as_ref());
         }
+        self.enrich_palette_entries(&mut entries, &palette.answered);
+        palette.project_chips = deck::project_chips(&entries);
+        palette.chat_revisions = self.palette_chat_revisions();
         palette.base = entries.clone().into();
         palette.rebuild_pending(&self.config.palette.project_roots);
         palette.sources = sources;
@@ -909,6 +990,7 @@ impl SheprdWindow {
             || palette.supports_clear != self.live.supports_pane_clear
             || palette.supports_edit_scrollback != self.live.supports_edit_scrollback
             || go_to::core_rows(&self.core_palette_entries(cx)) != palette.core_rows
+            || self.palette_chat_revisions() != palette.chat_revisions
             || sources.len() != palette.sources.len()
             || sources.iter().zip(&palette.sources).any(|(a, b)| {
                 a.endpoint != b.endpoint
@@ -924,6 +1006,10 @@ impl SheprdWindow {
             self.prepare_palette_entries(&mut palette, notes, cx);
             self.menu.palette = Some(palette);
             self.rank_palette(Selection::Keep, cx);
+        } else if let Some(palette) = &mut self.menu.palette
+            && palette.tick_time(crate::chat::now_ms() / 1000)
+        {
+            cx.notify();
         }
     }
 }
