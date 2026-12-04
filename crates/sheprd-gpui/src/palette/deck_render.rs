@@ -426,6 +426,7 @@ impl SheprdWindow {
             .child(
                 div()
                     .size_full()
+                    .overflow_hidden()
                     .ps(px(10. + 16. * depth as f32))
                     .pe(px(10.))
                     .rounded(px(10.))
@@ -443,6 +444,7 @@ impl SheprdWindow {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
                             .gap(px(1.))
@@ -452,8 +454,10 @@ impl SheprdWindow {
                                     .items_center()
                                     .gap(px(6.))
                                     .min_w_0()
+                                    .overflow_hidden()
                                     .child(
                                         div()
+                                            .flex_shrink(1.)
                                             .min_w_0()
                                             .truncate()
                                             .font_weight(FontWeight::SEMIBOLD)
@@ -462,7 +466,10 @@ impl SheprdWindow {
                                     .when_some(show_workspace, |line, workspace| {
                                         line.child(
                                             div()
-                                                .flex_none()
+                                                .flex_shrink(2.)
+                                                .min_w_0()
+                                                .max_w(px(120.))
+                                                .truncate()
                                                 .text_size(px(meta_size))
                                                 .text_color(rgb(theme.muted))
                                                 .child(workspace.clone()),
@@ -471,7 +478,10 @@ impl SheprdWindow {
                                     .when_some(show_project, |line, project| {
                                         line.child(
                                             div()
-                                                .flex_none()
+                                                .flex_shrink(2.)
+                                                .min_w_0()
+                                                .max_w(px(120.))
+                                                .truncate()
                                                 .text_size(px(meta_size))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(rgb(deck::project_color(
@@ -483,14 +493,13 @@ impl SheprdWindow {
                                     .when_some(entry.deck.host.as_ref(), |line, host| {
                                         line.child(
                                             div()
-                                                .flex_none()
-                                                .row()
-                                                .items_center()
-                                                .gap(px(4.))
+                                                .flex_shrink(2.)
+                                                .min_w_0()
+                                                .max_w(px(96.))
+                                                .truncate()
                                                 .text_size(px(meta_size))
                                                 .text_color(rgb(theme.muted))
-                                                .child("·")
-                                                .child(host.clone()),
+                                                .child(format!("· {host}")),
                                         )
                                     }),
                             )
