@@ -20,6 +20,16 @@ pub(crate) enum Dialog {
     Enable(Enable),
 }
 
+/// Another host holding an identical unapproved script (exact same SHA-256)
+/// that the user can opt to approve from the same review dialog.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PeerApproval {
+    pub(crate) machine: Machine,
+    pub(crate) host: String,
+    pub(crate) path: String,
+    pub(crate) checked: bool,
+}
+
 /// One script's approval, as the dialog shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Approve {
@@ -30,6 +40,8 @@ pub(crate) struct Approve {
     pub(crate) hash: String,
     pub(crate) plan: Option<String>,
     pub(crate) caps: Option<ScriptCaps>,
+    /// Peer hosts with an identical unapproved copy (checked off by default).
+    pub(crate) peers: Vec<PeerApproval>,
 }
 
 /// Enabling or updating `herdr-automate` on a machine.
@@ -112,6 +124,25 @@ impl SheprdWindow {
                 host: host.label.clone(),
             });
         }
+        let peers = self
+            .automations
+            .hosts
+            .iter()
+            .filter(|peer| peer.machine != *machine)
+            .filter_map(|peer| {
+                let status = peer.status()?;
+                let matching = status.scripts.iter().find(|candidate| {
+                    candidate.state == ScriptState::AwaitingApproval
+                        && candidate.hash == script.hash
+                })?;
+                Some(PeerApproval {
+                    machine: peer.machine.clone(),
+                    host: peer.label.clone(),
+                    path: matching.path.clone(),
+                    checked: false,
+                })
+            })
+            .collect();
         Ok(Approve {
             machine: machine.clone(),
             host: host.label.clone(),
@@ -120,6 +151,7 @@ impl SheprdWindow {
             hash: script.hash.clone(),
             plan: script.plan.clone(),
             caps: script.caps,
+            peers,
         })
     }
 
@@ -201,14 +233,34 @@ impl SheprdWindow {
             return;
         }
         self.dismiss_menu(window, cx);
+        let hash = approve.hash;
         self.automation_action(
             &approve.machine,
             Action::Approve {
                 path: approve.path,
-                hash: approve.hash,
+                hash: hash.clone(),
             },
             cx,
         );
+        for peer in approve.peers.into_iter().filter(|peer| peer.checked) {
+            self.automation_action(
+                &peer.machine,
+                Action::Approve {
+                    path: peer.path,
+                    hash: hash.clone(),
+                },
+                cx,
+            );
+        }
+    }
+
+    fn toggle_peer_approval(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(Dialog::Approve(approve)) = &mut self.automations.dialog
+            && let Some(peer) = approve.peers.get_mut(index)
+        {
+            peer.checked = !peer.checked;
+            cx.notify();
+        }
     }
 
     fn confirm_automation_enable(&mut self, cx: &mut Context<Self>) {
@@ -296,6 +348,59 @@ impl SheprdWindow {
             .plan
             .is_some()
             .then(|| fl!("automations-approve-confirm", host = approve.host.as_str()));
+        let peers_block = (!approve.peers.is_empty()).then(|| {
+            div()
+                .debug_selector(|| "automation-approve-peers".into())
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(self.automation_small())
+                        .text_color(rgb(theme.subtext()))
+                        .child(fl!("automations-approve-also-on")),
+                )
+                .children(approve.peers.iter().enumerate().map(|(index, peer)| {
+                    let checked = peer.checked;
+                    let host = peer.host.clone();
+                    div()
+                        .id(("automation-approve-peer", index))
+                        .debug_selector(move || format!("automation-approve-peer-{index}"))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_peer_approval(index, cx);
+                        }))
+                        .child(
+                            div()
+                                .w(px(14.))
+                                .h(px(14.))
+                                .rounded(px(3.))
+                                .border_1()
+                                .border_color(rgb(if checked {
+                                    theme.primary()
+                                } else {
+                                    theme.muted
+                                }))
+                                .when(checked, |box_el| box_el.bg(rgb(theme.primary())))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .when(checked, |box_el| {
+                                    box_el.child(
+                                        svg()
+                                            .path("icons/check.svg")
+                                            .size(px(10.))
+                                            .text_color(rgb(theme.text_on(theme.primary()))),
+                                    )
+                                }),
+                        )
+                        .child(div().text_size(self.automation_small()).child(host))
+                }))
+        });
         self.automation_dialog_frame(
             "automation-approve",
             fl!(
@@ -316,6 +421,7 @@ impl SheprdWindow {
                 .overflow_y_scroll()
                 .child(plan),
         )
+        .children(peers_block)
         .child(self.automation_dialog_buttons(
             "automation-approve",
             confirm,

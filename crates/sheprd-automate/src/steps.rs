@@ -173,6 +173,7 @@ pub fn execute(
             worktree,
             base,
             space,
+            cwd,
             wait,
         } => agents::execute_agent(
             context,
@@ -186,6 +187,7 @@ pub fn execute(
                 worktree: worktree.as_deref(),
                 base: base.as_deref(),
                 space: space.as_deref(),
+                cwd: cwd.as_deref(),
                 wait: wait.then_some(timeout),
             },
             until,

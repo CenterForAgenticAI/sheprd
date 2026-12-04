@@ -413,7 +413,33 @@ impl SheprdWindow {
             }
             return this;
         }
-        Self::poll_on_frame(cx.entity().downgrade(), window);
+        // GPUI's `TestScheduler` rejects waking a foreground task from an
+        // OS thread; tests drive endpoint updates explicitly via `tick()`.
+        if !cx.is_test() {
+            let (wake_tx, wake_rx) = crate::wake::pair();
+            this.catalog.set_surface_wake(wake_tx.clone());
+            this.endpoints[0].connection.set_notifier(wake_tx);
+            cx.spawn_in(window, async move |this, cx| {
+                while wake_rx.recv().await {
+                    if this
+                        .update_in(cx, |this, window, cx| {
+                            if this
+                                .endpoints
+                                .iter()
+                                .any(|endpoint| endpoint.connection.has_update())
+                                || this.group_terminals_updated()
+                            {
+                                this.tick(window, cx);
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         this.sidebar_preferences = this.endpoints[0]
             .connection
             .target

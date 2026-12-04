@@ -130,6 +130,9 @@ impl SettingsWindow {
                     cx,
                 )),
             )
+            .when(chat.message_effects, |card| {
+                card.child(self.wizz_shake_row(cx))
+            })
             .child(
                 ui::row(
                     theme,
@@ -399,5 +402,39 @@ impl SettingsWindow {
                         )),
                 )
             })
+    }
+
+    /// How far a `::wizz` shakes the chat: a percentage slider, zero for
+    /// still. Shown only while message effects play at all.
+    fn wizz_shake_row(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = NumberField::WizzShake;
+        let value = self.number_value(field, f32::from(self.config.chat.wizz_shake));
+        let view = cx.entity().downgrade();
+        ui::row(
+            &self.theme,
+            "chat-wizz-shake",
+            fl!("settings-chat-wizz-shake"),
+        )
+        .description(fl!("settings-chat-wizz-shake-description"))
+        .control(ui::number(
+            &self.theme,
+            ui::Number {
+                id: field.selector(),
+                value,
+                range: field.range(),
+                unit: ui::Unit::Percent,
+                look: ui::Look::Slider,
+                enabled: !self.quitting && self.closing.is_none(),
+            },
+            self.number_edit_for(field),
+            on_value(cx, move |this, change, _, cx| {
+                this.commit_number(field, change, cx)
+            }),
+            move |window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.begin_number_edit(field, value, window, cx)
+                });
+            },
+        ))
     }
 }

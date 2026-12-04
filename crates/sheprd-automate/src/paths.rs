@@ -98,6 +98,11 @@ impl Paths {
         self.config.join("automations")
     }
 
+    /// Personal scripts synced from another host (never overwrites local edits).
+    pub fn synced_personal(&self) -> PathBuf {
+        self.personal().join("synced")
+    }
+
     pub fn settings(&self) -> PathBuf {
         self.config.join("config.toml")
     }

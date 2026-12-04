@@ -142,14 +142,18 @@ pub(crate) fn scene(
     }
 }
 
-/// How far a wizz shakes the chat `t` seconds into its `length`: fast and
-/// wide at first, settling to rest as it ends.
-pub(crate) fn wizz_shake(t: f32, length: f32) -> (f32, f32) {
+/// The widest a wizz at full strength shakes the chat, in points.
+pub(crate) const WIZZ_AMPLITUDE: f32 = 12.;
+
+/// How far a wizz shakes the chat `t` seconds into its `length`, at
+/// `strength` (0 still, 1 [`WIZZ_AMPLITUDE`]): fast and wide at first,
+/// settling to rest as it ends.
+pub(crate) fn wizz_shake(t: f32, length: f32, strength: f32) -> (f32, f32) {
     let k = t / length;
     if t < 0. || k >= 1. {
         return (0., 0.);
     }
-    let amp = 12. * (1. - k);
+    let amp = WIZZ_AMPLITUDE * strength.clamp(0., 1.) * (1. - k);
     (
         (t * TAU * 14.).sin() * amp,
         (t * TAU * 9. + 1.).sin() * amp * 0.4,

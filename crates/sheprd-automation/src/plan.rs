@@ -11,10 +11,10 @@
 
 use crate::{
     Caps, Error, Limits, Result,
-    report::ForEach,
+    report::InputKind,
     schedule::{Schedule, Zone},
     source::Source,
-    step::{Call, Verdict},
+    step::{Call, Step, Verdict},
 };
 use serde::Serialize;
 use std::{convert::Infallible, fmt};
@@ -35,11 +35,16 @@ pub struct Plan {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct TriggerPlan {
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub schedule: Schedule,
     pub zone: Zone,
-    /// What the steps run once per; `None` runs them once.
+    /// What the steps accept; `None` runs once without an item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub for_each: Option<ForEach>,
+    pub for_each: Option<InputKind>,
+    /// When true, all resolved items reach one pass through `fire.batch`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub batch: bool,
     /// The steps when every one succeeds, each with what failing does.
     pub steps: Vec<PlannedStep>,
 }
@@ -73,22 +78,28 @@ impl Plan {
             .map(|trigger| {
                 (
                     trigger.name.clone(),
+                    trigger.title.clone(),
                     trigger.schedule.clone(),
                     trigger.zone.clone(),
                     trigger.for_each,
+                    trigger.batch,
                 )
             })
             .collect::<Vec<_>>();
         drop(script);
         let mut plans = Vec::with_capacity(triggers.len());
-        for (index, (name, schedule, zone, for_each)) in triggers.into_iter().enumerate() {
+        for (index, (name, title, schedule, zone, for_each, batch)) in
+            triggers.into_iter().enumerate()
+        {
             let mut paths = 0;
             let steps = explore(source, limits, index, &[], &mut paths)?;
             plans.push(TriggerPlan {
                 name,
+                title,
                 schedule,
                 zone,
                 for_each,
+                batch,
                 steps,
             });
         }
@@ -98,6 +109,17 @@ impl Plan {
             caps,
             triggers: plans,
         })
+    }
+
+    /// Whether any path of any trigger calls `run(...)` (`.herdr/worktree.toml`).
+    pub fn uses_run(&self) -> bool {
+        fn any(steps: &[PlannedStep]) -> bool {
+            steps.iter().any(|step| {
+                matches!(step.call.step, Step::Run { .. })
+                    || matches!(&step.on_failure, Failure::Branch(instead) if any(instead))
+            })
+        }
+        self.triggers.iter().any(|trigger| any(&trigger.steps))
     }
 }
 
@@ -224,7 +246,11 @@ impl fmt::Display for Plan {
             }
             writeln!(f)?;
             if let Some(for_each) = trigger.for_each {
-                writeln!(f, "    {}", crate::script::for_each_label(for_each))?;
+                writeln!(
+                    f,
+                    "    {}",
+                    crate::script::input_label(for_each, trigger.batch)
+                )?;
             }
             if trigger.steps.is_empty() {
                 writeln!(f, "    (no steps)")?;

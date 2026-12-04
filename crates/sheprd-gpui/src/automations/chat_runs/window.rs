@@ -11,7 +11,7 @@ use crate::{
     sidebar::ActivityPanel,
 };
 use gpui::{prelude::*, *};
-use sheprd_automation::report::{RunDetail, RunInput, RunSummary};
+use sheprd_automation::report::{ForEach, ItemRef, RunDetail, RunInput, RunSummary};
 use std::{sync::Arc, time::Instant};
 
 /// What reading a chat's run found.
@@ -70,24 +70,51 @@ impl SheprdWindow {
         if self.chat_automation_busy(&machine) {
             return;
         }
-        let pane = match self.automations.chats.scope(pane_id) {
-            Scope::Pane => Some(automate_pane(&pane.target)),
-            Scope::All => None,
+        let pane_target = automate_pane(&pane.target);
+        let cwd = pane
+            .session
+            .transcript()
+            .session
+            .as_ref()
+            .and_then(|session| session.cwd.as_deref())
+            .map(str::to_owned);
+        let input = match automation.kind {
+            ForEach::Pr => match self.automations.chats.scope(pane_id) {
+                Scope::Pane => Some(RunInput::pr_pane(pane_target)),
+                Scope::All => None,
+            },
+            ForEach::Pane => Some(RunInput::new(
+                ForEach::Pane,
+                vec![ItemRef::Pane { id: pane_target }],
+            )),
+            ForEach::Space => cwd.map(|path| {
+                RunInput::new(
+                    ForEach::Space,
+                    vec![ItemRef::Space {
+                        id: None,
+                        path: Some(path),
+                        name: None,
+                    }],
+                )
+            }),
+            ForEach::Repo => {
+                cwd.map(|path| RunInput::new(ForEach::Repo, vec![ItemRef::Repo { path }]))
+            }
+            ForEach::Issue | ForEach::File => None,
         };
         self.automation_action(
             &machine,
             Action::RunNow {
                 path: automation.path.clone(),
                 trigger: Some(automation.trigger.clone()),
-                pane: pane.clone(),
-                spaces: Vec::new(),
+                input: input.clone(),
             },
             cx,
         );
         let now = unix_now();
         self.automations.chats.runs.insert(
             pane_id.to_owned(),
-            ChatRun::new(machine, automation, pane.map(RunInput::Pane), now),
+            ChatRun::new(machine, automation, input, now),
         );
         cx.notify();
     }

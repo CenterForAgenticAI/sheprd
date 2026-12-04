@@ -141,13 +141,25 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.show_core_pane_in(None, tab, terminal, window, cx);
+    }
+
+    /// Shows `tab` with `terminal` active in `group` (or its existing group).
+    pub(crate) fn show_core_pane_in(
+        &mut self,
+        group: Option<crate::browser::GroupId>,
+        tab: TabId,
+        terminal: &TerminalId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {
             if shown.zoom.is_open() && shown.zoomed.as_ref() != Some(terminal) {
                 shown.set_zoom(None);
             }
             shown.activate(terminal.clone());
         }
-        self.show_browser_tab(tab, window, cx);
+        self.show_browser_tab_in(group, tab, window, cx);
         cx.notify();
     }
 

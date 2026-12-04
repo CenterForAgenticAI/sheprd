@@ -65,35 +65,40 @@ OK: 2 triggers. Every trigger can also be started by hand.
 The exit status is 0 for a valid script, 1 for an invalid or unreadable one,
 and 2 for a usage error.
 
-## Triggers
+## Triggers and actions
 
 | Declaration | Fires |
 | --- | --- |
-| `sheprd.at("03:00", { days = "mon-fri", tz = "Europe/Paris" }, fn)` | At a time of day; `days` is `daily` (default), `weekdays`, `weekends`, a range or a list |
-| `sheprd.every("6h", fn)` | Every interval, from 1m to 30d |
-| `sheprd.cron("*/15 9-17 * * mon-fri", { tz = ... }, fn)` | On a five-field cron expression |
+| `sheprd.action({ name?, title?, accepts?, batch? }, fn)` | Reusable on-demand action; returns a handle schedules can bind with `{ action = handle }` |
+| `sheprd.at("03:00", { days = "mon-fri", tz = "Europe/Paris", action? }, fn?)` | At a time of day; `days` is `daily` (default), `weekdays`, `weekends`, a range or a list |
+| `sheprd.every("6h", { action? }, fn?)` | Every interval, from 1m to 30d |
+| `sheprd.cron("*/15 9-17 * * mon-fri", { tz?, action? }, fn?)` | On a five-field cron expression |
 | `sheprd.manual(fn)` | Only when someone starts it |
 
-Every trigger can also be started by hand. Each takes an optional
-`{ name = "..." }`, unique within the script; a script has at most 16
-triggers. Times are read in the host's zone unless `tz` names one.
+Every trigger and action can also be started by hand. Each takes an optional
+`{ name = "..." }` (unique within the script) and `{ title = "..." }`; a script
+has at most 16 triggers. Times are read in the host's zone unless `tz` names one.
+Binding a schedule with `{ action = handle }` (or `{ action = "name" }`) reuses
+the action's handler without duplicating it in the plan.
 
 The handler gets `fire`, whose `date` and `time` are tokens (see below).
 
-## Once per pull request
+## Reusable inputs (`accepts` / `for_each`) and `batch = true`
 
-A trigger declared with `for_each = "pr"` runs its handler once per pull
-request, the way a shell loop reads its input:
+An action or trigger declared with `accepts = "space" | "pane" | "pr" | "issue" | "repo" | "file"` (or the `for_each` alias) runs its handler once per item (up to 16), or once as a single batch when `batch = true`:
 
-- Started from a chat (the automations button beside the composer's text
-  shortcuts, or `run-now SCRIPT --pane PANE`), it runs once, for the pull
-  request of that chat's branch.
-- Fired by its schedule, or by `run-now` without `--pane`, it runs once for
-  every open pull request of the repository that has an opened agent, up to
-  16. Fork pull requests are never matched to an agent.
+- **`pr`**: `fire.pr` (`number`, `title`, `url`, `branch`, `base`, `head_sha`, `repo`, `agent`, `failed_checks`, `greptile_score`). Started from a chat (`--pane PANE`), it runs for that chat's PR; with `--pr [REPO#]N`, it runs on those PRs with or without an open agent; unattended, it runs for open PRs with an opened agent. Fork pull requests are never matched to an agent.
+- **`space`**: `fire.space` (`id`, `name`, `path`, `branch`, `repo`, `keeper`). Works on both Herdr 1 workspaces (`--space ID`) and Herdr 2 checkouts (`--space /path/to/checkout`). Pass `space = fire.space.id, cwd = fire.space.path` to `agent` so it works on both backends.
+- **`pane`**: `fire.pane` (`id`, `title`, `cwd`, `branch`, `agent`, `mode`, `space_id`, `repo`). Targets open agent/chat panes (`--pane ID`).
+- **`issue`**: `fire.issue` (`number`, `title`, `body`, `url`, `labels`, `repo`). Targets selected issues (`--issue [REPO#]N`) or open issues ranked by importance.
+- **`repo`**: `fire.repo` (`path`, `name`, `default_branch`, `slug`). Targets selected repos (`--repo PATH`) or registered repositories.
+- **`file`**: `fire.file` (`path`, `rel_path`, `name`, `dir`, `repo`). Targets explicit or dropped files (`--file PATH`).
+- **`batch = true`**: Folds 1..16 resolved items into a single pass with `fire.batch` (`count`, `kind`, `items`, `ids`, `paths`, `json` — tokens `{batch_count}`, `{batch_kind}`, `{batch_items}`, `{batch_ids}`, `{batch_paths}`, `{batch_json}`). All untrusted item and batch fields reach `sh` commands only through quoted `SHEPRD_*` environment variables.
 
 ```lua
-sheprd.every("30m", { name = "pr-gate", for_each = "pr" }, function(fire)
+sheprd.caps { agents_per_run = 4, tokens_per_day = 2_000_000, wall_time = "1h" }
+
+local gate = sheprd.action({ name = "pr-gate", title = "PR Gate", accepts = "pr" }, function(fire)
   if not pr_check("no_conflicts", { check = false }).ok then
     prompt_agent { target = fire.pr.agent, prompt = "PR #{pr_number} conflicts. Rebase and push." }
     return
@@ -106,49 +111,19 @@ sheprd.every("30m", { name = "pr-gate", for_each = "pr" }, function(fire)
     prompt_agent { target = fire.pr.agent, prompt = "Greptile gave {greptile_score}. Get it to 5/5." }
   end
 end)
+
+sheprd.every("30m", { action = gate })
 ```
 
-A script cannot loop over pull requests itself: their number is not known
-when the plan is approved. Each pull request is a pass of its own instead,
-on the same approved plan, which shows the trigger as `for each PR`. A pass
-loads the script afresh, keeps to 32 steps, and numbers its `{log_tail:N}`
-from 1; `agents_per_run` and the wall time count across every pass. A pass
-whose checked step fails stops; the other pull requests still get theirs.
-Each step's summary in the run starts with its pull request (`#1862 · …`).
-
-### Once per space
-
-`for_each = "space"` runs the handler once per space (a Herdr workspace):
-for the spaces selected in Sheprd's sidebar when started from there
-(click one, then Shift-click for a range or Command-click, Control-click
-elsewhere, to add or remove one, and right-click the selection), or, with
-none given, for every open space of the script's repository (every space,
-for a personal script). `run-now SCRIPT --space ID --space ID` does the
-same from a terminal. `agent { ..., space = fire.space.id }` opens a new tab
-in that space and starts the agent or native chat there, in the space's
-own checkout, instead of making a worktree:
-
-```lua
-sheprd.manual({ name = "review", for_each = "space" }, function(fire)
-  agent { harness = "claude", mode = "chat", space = fire.space.id,
-          prompt = "Review the code on {space_branch} in {space_name}." }
-end)
-```
-
-`fire.space` holds `id`, `name`, `path` and `branch`, also written
-`{space_id}`, `{space_name}`, `{space_path}` and `{space_branch}`. Spaces
-are Herdr 1 workspaces: on a host that drives Herdr 2, whose spaces Sheprd
-keeps itself, such a run fails and says so. A space asked for that is no
-longer open is skipped, and the run's detail names it. A space step's
-summary starts with the space's name.
-
-`fire.pr` holds tokens, like `fire.date`: `number`, `title`, `url`,
-`branch`, `head_sha`, `agent` (the pane of its agent, for `prompt_agent`'s
-`target`), `failed_checks` and `greptile_score`. Text can name the same
-values as `{pr_number}`, `{pr_title}`, `{pr_url}`, `{pr_branch}`,
-`{pr_head_sha}`, `{pr_agent}`, `{failed_checks}` and `{greptile_score}`.
-They come from GitHub, so a `sh` command gets them only through the
-environment (`SHEPRD_PR_TITLE` and so on), as it gets step output.
+A script cannot loop over items itself: their count is not known when the plan
+is approved. Each item is a pass of its own instead (or one `batch = true` pass),
+on the same approved plan. A pass loads the script afresh, keeps to 32 steps,
+and numbers its `{log_tail:N}` from 1; `agents_per_run` and the wall time count
+across every pass. A pass whose checked step fails stops; the other items still
+get theirs. Personal scripts (`~/.config/herdr-automate/automations/`) inherit
+each pass's repository from its input item (and across a batch when all items
+share one repository), while `run(...)` remains disallowed in personal scripts
+because `.herdr/worktree.toml` is not pinned into a personal script's approval hash.
 
 ## Caps
 
@@ -161,7 +136,7 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 
 | Step | Does |
 | --- | --- |
-| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree, or in a new tab of an existing space with `space`, and send its prompt(s) |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, cwd?, wait? }` | Start a terminal agent (`mode = "terminal"`) or native chat (`mode = "chat"`) in a new worktree, or in an existing space/directory with `space`/`cwd`, and send its prompt(s) |
 | `issue_agents { harness, mode?, prompt\|prompts, follow_ups?, base?, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open GitHub issues, sort them (default `importance`), skip already-handled issues, and start new workspaces/worktrees with native chats or terminal agents |
 | `notify("text")` | Post a notification |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open GitHub PRs that have an opened agent tab and prompt matching idle agents (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, or `any`) |
@@ -293,7 +268,7 @@ hostile agent: an agent with a shell could run commands directly.
 | Command | Does |
 | --- | --- |
 | `status`, `watch` | Scripts, their state and next firing, recent runs; `watch` redraws live |
-| `run-now SCRIPT [--trigger NAME\|N] [--pane PANE \| --space ID...]` | Start any trigger by hand, at any time; `--pane` runs a `for_each = "pr"` trigger only for that agent's pull request, `--space` (repeated) a `for_each = "space"` one only for those spaces |
+| `run-now SCRIPT [--trigger NAME\|N] [--space ID\|PATH... \| --pane ID... \| --pr [REPO#]N... \| --issue [REPO#]N... \| --repo PATH... \| --file PATH...]` | Start any trigger or action by hand on 1..16 items; `--pane` works for both `pane` actions and a chat's `pr` trigger, `--space` accepts Herdr 1 workspace IDs or Herdr 2 checkout paths |
 | `pause\|resume SCRIPT\|--all`, `disable\|enable SCRIPT` | Stop or restart scheduling |
 | `runs [SCRIPT]`, `runs show RUN`, `log RUN [--step N]` | Runs, a run's steps, a step's full output |
 | `stop RUN` | Stop a running run |
@@ -317,8 +292,25 @@ Every command takes `--json`; errors are then `{"ok": false, "message": ...}`.
   logged; a timeout or `stop` ends the whole process group. `worktree`,
   `agent` and `notify` drive the host's Herdr (below); when a step needs it
   and it is not running, the daemon starts it.
-- Personal scripts have no repository, so they can use only `sh`,
-  `notify`, `usage_check`, and `agent` with `space`.
+- Personal scripts have no fixed repository, so they cannot call `run(...)`
+  (which executes `.herdr/worktree.toml`). When declared with `accepts`, each
+  pass inherits the repository of its input item; without `accepts`, they can
+  use `sh`, `notify`, `usage_check`, and `agent` with `space`/`cwd`.
+- Cross-host personal sync: local personal scripts can be synced to connected
+  SSH hosts with **Sync to hosts** in the script page (or automatically on poll
+  when `[automations] sync_personal = true` is set in `config-gpui.toml`).
+  Synced copies are written via `sheprd-automate personal put NAME [--sha256 H]`
+  into `~/.config/herdr-automate/automations/synced/` and always land awaiting
+  explicit approval on each host; when multiple hosts hold the exact same
+  unapproved SHA-256, Sheprd's approval dialog offers checkboxes to approve
+  those peer hosts alongside the primary host.
+- Running from anywhere: approved actions appear automatically wherever a
+  compatible item is selected or dragged — single/multi-space context menus
+  (Herdr 1 and Herdr 2), the Command Palette, the chat composer (`pane`, `pr`,
+  `space`, and `repo` actions), pinned droplets in the sidebar (`[automations]
+  pinned`), the pop-out Droplet Drawer when dragging files or Orchestrator
+  PRs/issues over the Automations activity-bar icon, direct drop targets on
+  automation rows, and `sheprd automation run`.
 - Three failed runs in a row pause a script.
 
 ### Caps and usage

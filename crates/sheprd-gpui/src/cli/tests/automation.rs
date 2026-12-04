@@ -44,8 +44,85 @@ fn approve_names_a_file_and_maybe_a_host() {
 fn approve_refuses_a_missing_file_or_an_unknown_verb() {
     assert!(command(&["automation", "approve"]).is_err());
     assert!(command(&["automation"]).is_err());
-    assert!(command(&["automation", "run", "a.luau"]).is_err());
+    assert!(command(&["automation", "pause", "a.luau"]).is_err());
     assert!(command(&["automation", "approve", "a.luau", "b.luau"]).is_err());
+}
+
+#[test]
+fn run_parses_selection_and_typed_inputs() {
+    use sheprd_automation::report::{InputKind, ItemRef, RunInput};
+
+    assert_eq!(
+        command(&["automation", "run", "review-spaces", "--selection"]).unwrap(),
+        ControlCommand::Automation(AutomationCommand::Run {
+            file: "review-spaces".into(),
+            trigger: None,
+            host: None,
+            selection: true,
+            input: None,
+        })
+    );
+    assert_eq!(
+        command(&[
+            "automation",
+            "run",
+            "/repo/.herdr/automations/review.luau",
+            "--trigger",
+            "review",
+            "--host",
+            "buildbox",
+            "--space",
+            "w1",
+            "--space",
+            "/repo/wt-2",
+        ])
+        .unwrap(),
+        ControlCommand::Automation(AutomationCommand::Run {
+            file: "/repo/.herdr/automations/review.luau".into(),
+            trigger: Some("review".into()),
+            host: Some("buildbox".into()),
+            selection: false,
+            input: Some(RunInput::new(
+                InputKind::Space,
+                vec![
+                    ItemRef::Space {
+                        id: Some("w1".into()),
+                        path: None,
+                        name: None,
+                    },
+                    ItemRef::Space {
+                        id: None,
+                        path: Some("/repo/wt-2".into()),
+                        name: None,
+                    },
+                ],
+            )),
+        })
+    );
+    // Cannot mix --selection with explicit inputs, or mix two kinds.
+    assert!(
+        command(&[
+            "automation",
+            "run",
+            "a.luau",
+            "--selection",
+            "--space",
+            "w1"
+        ])
+        .is_err()
+    );
+    assert!(
+        command(&[
+            "automation",
+            "run",
+            "a.luau",
+            "--space",
+            "w1",
+            "--file",
+            "/a.rs"
+        ])
+        .is_err()
+    );
 }
 
 #[test]

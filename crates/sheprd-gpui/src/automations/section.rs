@@ -413,6 +413,11 @@ impl SheprdWindow {
             .as_ref()
             .map_or_else(|| "—".to_owned(), |run| model::result(run, now));
         let hover = theme.active;
+        let primary = theme.primary();
+        let drop_machine = host.machine.clone();
+        let drop_path = script.path.clone();
+        let drop_path_int = script.path.clone();
+        let active_drop = script.state == sheprd_automation::report::ScriptState::Active;
         div()
             .id(SharedString::from(format!(
                 "automations-script-{}-{}",
@@ -427,6 +432,29 @@ impl SheprdWindow {
             .border_color(rgb(theme.active))
             .cursor_pointer()
             .hover(move |style| style.bg(rgb(hover)))
+            .when(active_drop, |row| {
+                row.drag_over::<ExternalPaths>(move |style, _, _, _| {
+                    style.bg(rgb(hover)).border_color(rgb(primary))
+                })
+                .drag_over::<super::DraggedDroplet>(move |style, _, _, _| {
+                    style.bg(rgb(hover)).border_color(rgb(primary))
+                })
+                .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                    let items = this.external_paths_context(paths, cx);
+                    this.drop_items_onto_script(&drop_machine, &drop_path, None, &items, cx);
+                }))
+                .on_drop(cx.listener(
+                    move |this, dragged: &super::DraggedDroplet, _, cx| {
+                        this.drop_items_onto_script(
+                            &dragged.machine,
+                            &drop_path_int,
+                            None,
+                            &dragged.items,
+                            cx,
+                        );
+                    },
+                ))
+            })
             .child(self.automation_icon(look, 14.))
             .child(
                 div()

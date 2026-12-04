@@ -118,6 +118,22 @@ pub enum HostOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<String>,
     },
+    /// Start an already-approved automation script (`path` or unique script
+    /// name) on `host` (an endpoint ID or label; absent, the caller's host
+    /// or the active selection's host). Never approves a script.
+    AutomationRun {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        host: Option<String>,
+        /// Use the window's active selection/context as input.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        selection: bool,
+        /// Explicit typed input items (mutually exclusive with `selection`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        input: Option<sheprd_automation::report::RunInput>,
+    },
     /// Open the settings that add cloud machines.
     Cloud,
     /// Run the configured setup script again on the cloud device `id`, in a

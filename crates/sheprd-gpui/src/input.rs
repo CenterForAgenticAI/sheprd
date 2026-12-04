@@ -126,12 +126,16 @@ impl EntityInputHandler for SheprdWindow {
         (!self.marked.is_empty()).then(|| 0..self.marked.encode_utf16().count())
     }
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let mut changed = !self.marked.is_empty() || self.marked_selection.is_some();
         if let Some(input) = self.menu.input.as_mut() {
             input.unmark();
+            changed = true;
         }
         self.marked.clear();
         self.marked_selection = None;
-        cx.notify();
+        if changed {
+            cx.notify();
+        }
     }
     fn replace_text_in_range(
         &mut self,
@@ -156,12 +160,15 @@ impl EntityInputHandler for SheprdWindow {
         {
             self.input_probe.text += 1;
         }
+        let had_marked = !self.marked.is_empty() || self.marked_selection.is_some();
         self.marked.clear();
         self.marked_selection = None;
         if !text.is_empty() {
             self.send(ClientPaneInputEvent::TextCommit(text.into()), cx);
         }
-        cx.notify();
+        if had_marked {
+            cx.notify();
+        }
     }
     fn replace_and_mark_text_in_range(
         &mut self,
