@@ -529,7 +529,8 @@ machines) reaches them through the same relays:
   `{"source", "relays"}`: this computer's host name and its `[remote]
   relays`, whole. It offers at once when the list changes or a machine
   connects, every 10 minutes after, and 2 minutes after a machine did not
-  take it. An empty list is offered once per run, so a relay removed while
+  take it. Pairing a phone with a machine offers them too, right after the
+  machine takes the phone (`remote::links::pair`). An empty list is offered once per run, so a relay removed while
   Sheprd was closed is withdrawn too.
 - The machine's daemon keeps each source's list in
   `STATE_DIR/relay/shared.json` (0600; 16 sources, 16 relays each), the
@@ -936,9 +937,11 @@ sequenceDiagram
   relay's limit per dial key. A computer whose link gave up and that has
   no relay record is reached through another one that is online
   (`RelayCarrier`): the one that paired it first, else any, each asked again
-  at most every 30 minutes, and none for a day once the computer keeps the
-  keys with no relay or no computer online connects to it. The relays it
-  answers with become its record.
+  at most every 30 minutes, and none for a day once no computer online
+  connects to it. A computer that keeps the keys with no relay is asked
+  again after 10 minutes (`HostRelayPlan.unlisted`), through any computer,
+  since the one that paired it shares its relays with it as soon as it
+  lists one. The relays it answers with become its record.
   Still to come: QUIC on iOS, a relay label in
   the app, pairing over a relay, and the relay for intents, notification
   actions, and the share extension, which still go direct.

@@ -915,7 +915,7 @@ impl Auth {
             },
             now_ms,
             Some(via),
-            Vec::new(),
+            links::HostGrant::default(),
             // As a phone paired here directly: on until the user turns it
             // off in this host's Sheprd.
             true,

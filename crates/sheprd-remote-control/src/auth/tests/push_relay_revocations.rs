@@ -108,7 +108,13 @@ fn fleet_removals_queue_their_devices_push_relay_handles() {
     device.id = DeviceId("fleet-abcd".into());
     let id = device.id.clone();
     auth.devices_mut()
-        .add_with(device, T0, Some("fleet abcd".into()), Vec::new(), false)
+        .add_with(
+            device,
+            T0,
+            Some("fleet abcd".into()),
+            crate::auth::links::HostGrant::default(),
+            false,
+        )
         .unwrap();
     auth.devices_mut()
         .set_apns(&id, Some(registration()))

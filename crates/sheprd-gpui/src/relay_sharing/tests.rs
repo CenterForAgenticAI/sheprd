@@ -161,3 +161,26 @@ fn a_changed_token_offers_the_same_relays_again_at_once() {
     };
     assert!(!running.due(&list, now));
 }
+
+#[gpui::test]
+fn a_host_just_paired_is_offered_the_relays_this_computer_lists(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        // Before the settings were read, there is nothing to offer.
+        assert_eq!(Shared::current(cx), None);
+        cx.set_global(RelaySharing {
+            source: "studio".into(),
+            relays: Some(Vec::new()),
+            ..RelaySharing::default()
+        });
+        // Nor while the settings list no relay.
+        assert_eq!(Shared::current(cx), None);
+        cx.global_mut::<RelaySharing>().relays = Some(relays(&["https://relay.example.org"]));
+        assert_eq!(
+            Shared::current(cx),
+            Some(Shared {
+                source: "studio".into(),
+                relays: relays(&["https://relay.example.org"]),
+            })
+        );
+    });
+}

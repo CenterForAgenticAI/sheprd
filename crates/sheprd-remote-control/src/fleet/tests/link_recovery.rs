@@ -85,7 +85,7 @@ async fn a_device_only_named_like_the_fleets_is_not_taken() {
             },
             now_ms(),
             Some("studio".into()),
-            Vec::new(),
+            crate::auth::links::HostGrant::default(),
             true,
         )
         .unwrap();

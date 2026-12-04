@@ -305,9 +305,10 @@ impl Supervisor {
         };
         cx.global_mut::<Self>().links.running.insert(key.clone());
         let public_key = job.pairing.public_key.clone();
+        let relays = crate::relay_sharing::Shared::current(cx);
         let task = cx
             .background_executor()
-            .spawn(async move { links::pair(&job, &AtomicBool::new(false)) });
+            .spawn(async move { links::pair(&job, relays, &AtomicBool::new(false)) });
         let executor = cx.background_executor().clone();
         cx.spawn(async move |cx| {
             let outcome = task.await;

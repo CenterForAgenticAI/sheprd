@@ -60,6 +60,14 @@ pub(crate) struct Link {
     pub(crate) paired: Option<Enrolled>,
 }
 
+/// What the desktop's Allow gave a device: the hosts it ticked, and the
+/// ones it left unticked, which stay offered.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct HostGrant {
+    pub(crate) links: Vec<Link>,
+    pub(crate) declined: Vec<HostId>,
+}
+
 #[derive(Debug)]
 struct Ask {
     name: String,
@@ -115,18 +123,33 @@ impl Links {
         Ok(())
     }
 
-    /// What the desktop's Allow records for the hosts it ticked; ids Herdr
-    /// UI never named are dropped.
-    pub(crate) fn allowed(&self, ids: &[HostId]) -> Vec<Link> {
-        self.hosts
-            .iter()
-            .filter(|host| ids.contains(&host.id))
-            .map(|host| Link {
-                host: host.id.clone(),
-                name: host.name.clone(),
-                paired: None,
-            })
-            .collect()
+    /// What the desktop's Allow records for the hosts it ticked, and the
+    /// hosts Sheprd named that it left unticked; ids Sheprd never named are
+    /// dropped. A host Sheprd names only later is not declined: the phone
+    /// is paired with it without asking.
+    pub(crate) fn allowed(&self, ids: &[HostId]) -> HostGrant {
+        let (ticked, declined): (Vec<&Host>, Vec<&Host>) =
+            self.hosts.iter().partition(|host| ids.contains(&host.id));
+        HostGrant {
+            links: ticked
+                .into_iter()
+                .map(|host| Link {
+                    host: host.id.clone(),
+                    name: host.name.clone(),
+                    paired: None,
+                })
+                .collect(),
+            declined: declined.into_iter().map(|host| host.id.clone()).collect(),
+        }
+    }
+
+    /// Whether `device` is allowed on `host` without a link for it: a
+    /// device paired here directly is allowed on every host the desktop did
+    /// not leave unticked, since it already runs terminals on this
+    /// computer, which reaches them. A device another computer vouched for
+    /// never is, so pairings do not chain.
+    fn follows(device: &DeviceRecord, host: &HostId) -> bool {
+        device.via.is_none() && !device.declined.contains(host)
     }
 
     /// Every host as `device` sees it: the ones Sheprd names, then the
@@ -165,6 +188,7 @@ impl Links {
                 ..
             }) => HostState::Paired(enrolled.clone()),
             Some(_) => HostState::Allowed,
+            None if Self::follows(device, host) => HostState::Allowed,
             None => HostState::Offered,
         }
     }
@@ -198,7 +222,7 @@ impl Links {
             Ask {
                 name: device_name(&device.name)?,
                 public_key,
-                confirm: link.is_none(),
+                confirm: link.is_none() && !Self::follows(device, host),
                 replace: link
                     .and_then(|link| link.paired.as_ref())
                     .map(|paired| paired.device.clone()),

@@ -94,6 +94,59 @@ fn allow_covers_the_ticked_hosts_and_offers_the_rest() {
 }
 
 #[test]
+fn a_host_added_after_the_allow_is_allowed_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut auth, device) = paired(dir.path(), &[devbox()]);
+    // The desktop adds a host the Allow never listed.
+    auth.set_hosts(vec![
+        host("ssh:devbox", "devbox"),
+        host("ssh:gpu", "gpu box"),
+        host("ssh:later", "later"),
+    ])
+    .unwrap();
+    let later = HostId("ssh:later".into());
+    assert_eq!(state_of(&mut auth, &device, &later, T0), HostState::Allowed);
+    // The host left unticked stays offered, across a restart too.
+    assert_eq!(state_of(&mut auth, &device, &gpu(), T0), HostState::Offered);
+    let key = public_key(&signing_key(2));
+    assert_eq!(
+        auth.ask_host(&device, &later, &key, T0).unwrap(),
+        HostState::Pending
+    );
+    assert!(!auth.take_host_pairings(T0)[0].confirm);
+    let mut reloaded = super::auth(dir.path());
+    reloaded
+        .set_hosts(vec![host("ssh:gpu", "gpu box"), host("ssh:later", "later")])
+        .unwrap();
+    assert_eq!(
+        state_of(&mut reloaded, &device, &gpu(), T0),
+        HostState::Offered
+    );
+}
+
+#[test]
+fn a_phone_another_computer_enrolled_is_offered_this_ones_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut auth = auth(dir.path());
+    auth.set_hosts(vec![host("ssh:devbox", "devbox")]).unwrap();
+    let device = auth
+        .enroll(
+            &Enroll {
+                name: "iPhone".into(),
+                public_key: public_key(&signing_key(3)),
+                via: "MacBook Pro".into(),
+                replace: None,
+            },
+            T0,
+        )
+        .unwrap();
+    assert_eq!(
+        state_of(&mut auth, &device, &devbox(), T0),
+        HostState::Offered
+    );
+}
+
+#[test]
 fn an_allowed_host_is_paired_through_herdr_ui() {
     let dir = tempfile::tempdir().unwrap();
     let (mut auth, device) = paired(dir.path(), &[devbox()]);
@@ -372,6 +425,7 @@ fn a_device_list_from_before_hosts_still_loads() {
     let record = devices.get(&DeviceId("d1".into())).unwrap();
     assert_eq!(record.via, None);
     assert!(record.links.is_empty());
+    assert!(record.declined.is_empty());
 }
 
 #[test]
