@@ -151,7 +151,7 @@ GPU and video memory are off by default. Turn on **GPU and video memory** in Set
 
 ## Dropped connections
 
-Each host reconnects on its own, with backoff capped at 30 seconds. A selected host that drops stays selected: its last picture stays up, dimmed, under a card with the reason and a **Reconnect now** button, until the new connection draws its own frame. Keys typed meanwhile are not sent, and a flash says so.
+Each host reconnects on its own, with backoff capped at 30 seconds. Hosts that dropped together, such as when the network goes away, retry at slightly different times rather than all at once. A selected host that drops stays selected: its last picture stays up, dimmed, under a card with the reason and a **Reconnect now** button, until the new connection draws its own frame. Keys typed meanwhile are not sent, and a flash says so.
 
 The card names why SSH refused a host: an untrusted host key, failed authentication, an unreachable host, or no Herdr installed. Those need you, so such hosts wait the full 30 seconds between retries. After your computer sleeps, every live SSH link must answer within three seconds or reconnect, and dropped hosts are dialled at once.
 
