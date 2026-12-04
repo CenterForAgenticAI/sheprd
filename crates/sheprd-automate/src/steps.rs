@@ -12,6 +12,7 @@ use crate::{
     process::{self, Job},
     runner::Reservation,
     store::Store,
+    usage_gate,
 };
 use sheprd_automation::{PrValues, Resolved, Step};
 use sheprd_core_client::agent::Until;
@@ -68,6 +69,16 @@ pub enum Error {
         "a command that uses an earlier step's output needs a Unix shell; cmd cannot keep it from being read as commands"
     )]
     TokensNeedUnixShell,
+    #[error("{provider} is not a usage provider; use an id such as claude or codex")]
+    UnknownUsageProvider { provider: String },
+    #[error("could not read {provider} usage: {source}")]
+    Usage {
+        provider: String,
+        #[source]
+        source: sheprd_usage::Error,
+    },
+    #[error("{provider} has no sign-in on this host that can be read without asking")]
+    UsageNotSignedIn { provider: String },
     #[error("the checkout is on {current}, not {wanted}; the step does not switch branches")]
     WrongBranch { current: String, wanted: String },
 }
@@ -251,6 +262,12 @@ pub fn execute(
             wait_seconds.map(Duration::from_secs),
             until,
         ),
+        Step::UsageCheck {
+            provider,
+            window,
+            spare,
+            max_used,
+        } => usage_gate::execute(&log, provider, *window, *spare, *max_used),
     };
     match result {
         Ok(mut result) => {

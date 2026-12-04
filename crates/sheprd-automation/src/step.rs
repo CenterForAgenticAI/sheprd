@@ -9,7 +9,7 @@ use std::{fmt, time::Duration};
 
 mod types;
 
-pub use types::{AgentMode, Dedupe, IssueSort, PrCheck, PrCondition};
+pub use types::{AgentMode, Dedupe, IssueSort, PrCheck, PrCondition, UsageWindow};
 
 /// The `.herdr/worktree.toml` scripts `run` may start; `archive` removes
 /// the worktree, so it stays behind the app's own dialog.
@@ -70,6 +70,7 @@ kinds! {
     Pull => "pull", "pull(\"main\")", "Fast-forward a branch in the repository's main checkout; fails if it is dirty or has diverged";
     Run => "run", "run(\"setup\") or run(\"run\")", "Run the setup or run script from .herdr/worktree.toml and keep its output";
     Sh => "sh", "sh(\"command\")", "Run a shell command and keep its output; the plan marks it as an arbitrary command";
+    UsageCheck => "usage_check", "usage_check(\"claude\", { window = \"weekly\", spare = 20, check = false })", "Check an AI provider's plan usage on this host: passes when, at the rate used so far, at least `spare` percent of each window is left at its reset";
     Worktree => "worktree", "worktree { name = \"name\", base = \"main\" }", "Create a worktree";
     // keep-sorted end
 }
@@ -142,6 +143,17 @@ pub enum Step {
     Sh {
         command: String,
     },
+    UsageCheck {
+        /// The usage provider's id, such as `claude` or `codex`.
+        provider: String,
+        window: UsageWindow,
+        /// The percent of the window that must be left over at its reset
+        /// at the rate used so far.
+        spare: u32,
+        /// The most percent of the window that may already be used.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_used: Option<u32>,
+    },
     Worktree {
         name: String,
         base: Option<String>,
@@ -160,6 +172,7 @@ impl Step {
             Self::Pull { .. } => Kind::Pull,
             Self::Run { .. } => Kind::Run,
             Self::Sh { .. } => Kind::Sh,
+            Self::UsageCheck { .. } => Kind::UsageCheck,
             Self::Worktree { .. } => Kind::Worktree,
         }
     }
@@ -235,6 +248,7 @@ impl Call {
                     timeout,
                 })
             }
+            Kind::UsageCheck => read_usage_check(site, first, second),
             Kind::Notify | Kind::PrCheck | Kind::Pull | Kind::Run | Kind::Sh => {
                 if kind == Kind::PrCheck {
                     return read_pr_check(site, first, second);
@@ -325,6 +339,49 @@ fn read_pr_check(site: Site, first: Value, second: Value) -> mlua::Result<Call> 
         step: Step::PrCheck {
             requires,
             wait_seconds: wait.map(|wait| wait.as_secs()),
+        },
+        check,
+        timeout,
+    })
+}
+
+fn read_usage_check(site: Site, first: Value, second: Value) -> mlua::Result<Call> {
+    let provider = site.text(first, Text::identifier("provider"))?;
+    let (check, timeout, window, spare, max_used) = match second {
+        Value::Nil => (true, None, UsageWindow::All, 0, None),
+        Value::Table(table) => {
+            site.only(&table, &["window", "spare", "max_used", "check", "timeout"])?;
+            let (check, timeout) = options(site, &table)?;
+            let window = match site.optional_text(&table, Text::identifier("window"))? {
+                None => UsageWindow::All,
+                Some(text) => UsageWindow::parse(&text).ok_or_else(|| {
+                    site.refuse(crate::Problem::Range {
+                        field: "window",
+                        range: "`all`, `session`, `daily`, `weekly`, or `monthly`",
+                    })
+                })?,
+            };
+            let spare = site
+                .optional_whole(&table, "spare", 0, 99, "0 to 99 percent")?
+                .unwrap_or(0) as u32;
+            let max_used = site
+                .optional_whole(&table, "max_used", 0, 100, "0 to 100 percent")?
+                .map(|used| used as u32);
+            (check, timeout, window, spare, max_used)
+        }
+        _ => {
+            return Err(site.refuse(crate::Problem::Type {
+                field: "options",
+                expected: "a table such as { window = \"weekly\", spare = 20, check = false }",
+            }));
+        }
+    };
+    Ok(Call {
+        step: Step::UsageCheck {
+            provider,
+            window,
+            spare,
+            max_used,
         },
         check,
         timeout,
@@ -675,6 +732,22 @@ impl fmt::Display for Call {
             Step::Pull { branch } => write!(f, "pull {branch}")?,
             Step::Run { name } => write!(f, "run worktree script {name}")?,
             Step::Sh { command } => write!(f, "sh `{}` (arbitrary command)", shorten(command, 60))?,
+            Step::UsageCheck {
+                provider,
+                window,
+                spare,
+                max_used,
+            } => {
+                write!(f, "usage_check {provider}: {window} ")?;
+                if *spare == 0 {
+                    f.write_str("lasts until its reset at the current pace")?;
+                } else {
+                    write!(f, "keeps {spare}% spare at its reset at the current pace")?;
+                }
+                if let Some(used) = max_used {
+                    write!(f, ", at most {used}% used")?;
+                }
+            }
             Step::Worktree { name, base } => {
                 write!(f, "worktree {name}")?;
                 if let Some(base) = base {
