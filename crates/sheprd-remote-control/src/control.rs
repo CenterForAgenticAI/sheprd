@@ -416,6 +416,9 @@ pub enum Request {
         include_tools: bool,
         #[serde(default)]
         card: sharing::ShareCard,
+        /// The previewed card to publish ([`sharing::CardImage::token`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_token: Option<String>,
         lifetime_secs: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,

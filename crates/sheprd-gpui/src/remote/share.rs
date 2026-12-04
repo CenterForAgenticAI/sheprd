@@ -680,6 +680,15 @@ impl SheprdWindow {
         let history = dialog.history;
         let include_tools = dialog.include_tools;
         let card = dialog.card;
+        // The host publishes exactly the card it previewed, named here.
+        let card_token = match &dialog.preview {
+            PreviewState::Ready(preview) => preview
+                .card
+                .as_ref()
+                .map(|card| card.token.clone())
+                .filter(|token| !token.is_empty()),
+            _ => None,
+        };
         let lifetime_secs = dialog.lifetime_secs;
         let relay = dialog.selected_relay().map(str::to_owned);
         match &dialog.backend {
@@ -699,6 +708,7 @@ impl SheprdWindow {
                     history,
                     include_tools,
                     card,
+                    card_token,
                     lifetime_secs,
                     relay,
                 };
@@ -768,6 +778,7 @@ impl SheprdWindow {
                     history,
                     include_tools,
                     card,
+                    card_token,
                     lifetime_secs,
                     relay,
                     endpoint: None,

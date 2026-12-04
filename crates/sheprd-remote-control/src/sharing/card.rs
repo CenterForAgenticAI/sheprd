@@ -6,8 +6,7 @@
 mod svg;
 mod text;
 
-use crate::control::sharing::{CardImage, ShareCard};
-use base64::{Engine, engine::general_purpose::STANDARD};
+use crate::control::sharing::ShareCard;
 use resvg::{
     tiny_skia::Pixmap,
     usvg::{self, fontdb},
@@ -70,6 +69,8 @@ struct Item {
     title: String,
     body: String,
     failed: bool,
+    /// A tool's state; a message is always complete.
+    status: ToolStatus,
 }
 
 /// What a card shows of a share's projection.
@@ -134,6 +135,7 @@ impl Data {
                         title: String::new(),
                         body,
                         failed: false,
+                        status: ToolStatus::Completed,
                     }
                 }
                 EntryKind::Agent { text: body } => Item {
@@ -141,6 +143,7 @@ impl Data {
                     title: String::new(),
                     body: text::plain(body),
                     failed: false,
+                    status: ToolStatus::Completed,
                 },
                 EntryKind::Tool(tool) => {
                     match tool.kind {
@@ -165,6 +168,7 @@ impl Data {
                         title: text::plain(&tool.title),
                         body: body.to_owned(),
                         failed,
+                        status: tool.status,
                     }
                 }
                 _ => continue,
@@ -259,26 +263,6 @@ pub(crate) fn png(
         return Err(Error::TooLarge);
     }
     Ok(Some(png))
-}
-
-/// The card `style` draws from `projected`, what a guest would see, for the
-/// owner's preview; nothing when none was asked for or it cannot be drawn.
-pub(crate) fn image(
-    projected: &Transcript,
-    style: ShareCard,
-    expires_ms: Option<u64>,
-) -> Option<CardImage> {
-    match png(projected, style, expires_ms) {
-        Ok(png) => png.map(|png| CardImage {
-            png: STANDARD.encode(png),
-            width: WIDTH,
-            height: HEIGHT,
-        }),
-        Err(error) => {
-            tracing::debug!(%error, "shared-session card not drawn");
-            None
-        }
-    }
 }
 
 #[cfg(test)]

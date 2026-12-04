@@ -44,6 +44,7 @@ fn fixture_card() -> CardImage {
         png: STANDARD.encode(b"\x89PNG\r\n\x1a\nfixture"),
         width: 1200,
         height: 630,
+        token: "fixture-token".into(),
     }
 }
 
@@ -88,6 +89,7 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
             history,
             include_tools,
             card,
+            card_token,
             lifetime_secs,
             relay,
             ..
@@ -105,7 +107,12 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
                     relay: relay
                         .clone()
                         .unwrap_or_else(|| "https://relay.example.test".into()),
-                    card: *card,
+                    // Only the previewed card, named by its token, is published.
+                    card: if card_token.as_deref() == Some("fixture-token") {
+                        *card
+                    } else {
+                        ShareCard::None
+                    },
                     viewers: 0,
                 },
                 grant: Uuid::new_v4(),
@@ -712,6 +719,7 @@ fn only_a_png_card_decodes() {
         png: "bm90IGEgcG5n".into(),
         width: 1200,
         height: 630,
+        token: String::new(),
     });
     assert!(card::decode(&preview).is_none());
     preview.card = None;

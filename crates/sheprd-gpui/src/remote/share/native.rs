@@ -28,7 +28,6 @@ pub(crate) fn start(handle: WindowHandle<SheprdWindow>, cx: &mut gpui::App) {
 }
 
 fn preview(png: &[u8]) -> SharePreview {
-    // i18n: data
     let entry = |role, text: &str| PreviewEntry {
         role,
         text: text.into(),
@@ -37,14 +36,17 @@ fn preview(png: &[u8]) -> SharePreview {
         entries: vec![
             entry(
                 PreviewRole::User,
+                // i18n: data
                 "Can you wire the mailbox into the provider and add a test?",
             ),
             entry(
                 PreviewRole::Agent,
+                // i18n: data
                 "Now wiring the mailbox into the provider: it writes the current edit there and answers the inbox on each tick.",
             ),
             entry(
                 PreviewRole::Tool,
+                // i18n: data
                 "Run cargo test -p moonframe-edits: test result: ok. 7 passed",
             ),
         ],
@@ -54,6 +56,7 @@ fn preview(png: &[u8]) -> SharePreview {
             png: STANDARD.encode(png),
             width: 1200,
             height: 630,
+            token: String::new(),
         }),
     }
 }
@@ -61,9 +64,10 @@ fn preview(png: &[u8]) -> SharePreview {
 async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()> {
     let path = std::env::var_os("HERDR_TEST_SHARE_CARD").context("HERDR_TEST_SHARE_CARD")?;
     let png = std::fs::read(&path).context("read the card PNG")?;
-    // i18n: data
     for (theme, label, history) in [
+        // i18n: data
         ("Catppuccin Mocha", "dark", ShareHistory::All),
+        // i18n: data
         ("Catppuccin Latte", "light", ShareHistory::FromNow),
     ] {
         let preview = preview(&png);

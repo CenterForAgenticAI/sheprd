@@ -114,6 +114,7 @@ fn run_with(
             history,
             include_tools,
             card,
+            card_token,
             lifetime_secs,
             relay,
         } => match send(&Request::ShareCreate {
@@ -121,6 +122,7 @@ fn run_with(
             history,
             include_tools,
             card,
+            card_token,
             lifetime_secs,
             relay,
             endpoint,

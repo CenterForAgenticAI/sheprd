@@ -6,8 +6,8 @@
 
 use crate::{
     control::sharing::{
-        PreviewEntry, PreviewRole, ShareCard, ShareCreated, ShareHistory, ShareLink, SharePreview,
-        ShareSource, ShareSummary,
+        CardImage, PreviewEntry, PreviewRole, ShareCard, ShareCreated, ShareHistory, ShareLink,
+        SharePreview, ShareSource, ShareSummary,
     },
     hub::{Chat, Event, Hub},
     relay::Relays,
@@ -21,6 +21,7 @@ use crate::{
     },
     web::now_ms,
 };
+use base64::Engine as _;
 use secrecy::ExposeSecret;
 use sheprd_chat_protocol::{EndpointId, EntryKind, ToolContent, Transcript, sharing::Update};
 use sheprd_relay::{Endpoint, client, wire::MAX_INVITATION_SECS};
@@ -117,6 +118,8 @@ pub(crate) struct CreateRequest<'a> {
     pub(crate) history: ShareHistory,
     pub(crate) include_tools: bool,
     pub(crate) card: ShareCard,
+    /// The previewed card to publish, named by its preview.
+    pub(crate) card_token: Option<&'a str>,
     pub(crate) lifetime: Duration,
     pub(crate) relay: Option<&'a str>,
     pub(crate) source: Option<&'a ShareSource>,
@@ -142,15 +145,35 @@ pub(crate) struct Policy {
 pub(crate) struct Service {
     owner: Owner,
     live: Mutex<BTreeMap<ShareId, LiveShare>>,
+    approved: approved::Approved,
 }
 
 impl Service {
+    /// Names the previewed card so creating the share publishes exactly it.
+    fn approve(
+        &self,
+        pane: &str,
+        style: ShareCard,
+        previewed: Result<(SharePreview, Option<Vec<u8>>)>,
+    ) -> std::result::Result<SharePreview, ServiceError> {
+        let (mut preview, png) = previewed.map_err(ServiceError::Sharing)?;
+        if let (Some(card), Some(png)) = (preview.card.as_mut(), png) {
+            match self.approved.keep(pane, style, png) {
+                Some(token) => card.token = token,
+                // An image that cannot be approved is not offered.
+                None => preview.card = None,
+            }
+        }
+        Ok(preview)
+    }
+
     /// Opens the persistent sharing store in `directory` (durably closing any
     /// shares from prior runs) and starts its bounded serial worker. Blocking.
     pub(crate) fn open(directory: &Path) -> Result<Self> {
         Ok(Self {
             owner: Owner::open(directory)?,
             live: Mutex::new(BTreeMap::new()),
+            approved: approved::Approved::default(),
         })
     }
 
@@ -205,7 +228,11 @@ impl Service {
         if cursor.is_none() {
             return Err(ServiceError::NotReady);
         }
-        project_preview(&transcript, policy, expires_ms).map_err(ServiceError::Sharing)
+        self.approve(
+            pane,
+            policy.card,
+            project_preview(&transcript, policy, expires_ms),
+        )
     }
 
     /// Exact host-side allowlist projection for a remote chat reached via
@@ -225,7 +252,11 @@ impl Service {
         if cursor.is_none() {
             return Err(ServiceError::NotReady);
         }
-        project_preview(&transcript, policy, expires_ms).map_err(ServiceError::Sharing)
+        self.approve(
+            pane,
+            policy.card,
+            project_preview(&transcript, policy, expires_ms),
+        )
     }
 
     /// Owner-confirmed creation of a share for `pane`, its first revocable
@@ -303,6 +334,10 @@ impl Service {
                 include_tools: request.include_tools,
                 card: request.card,
             },
+            request
+                .card_token
+                .filter(|_| request.card != ShareCard::None)
+                .and_then(|token| self.approved.take(token, request.pane, request.card)),
             request.lifetime,
         )
         .await
@@ -320,10 +355,12 @@ impl Service {
         support: Support,
         token: &[u8],
         policy: Policy,
+        card_png: Option<Vec<u8>>,
         lifetime: Duration,
     ) -> std::result::Result<ShareCreated, ServiceError> {
         self.create_with_chat(
-            pane, feed, feed_task, None, relay, connection, support, token, policy, lifetime,
+            pane, feed, feed_task, None, relay, connection, support, token, policy, card_png,
+            lifetime,
         )
         .await
     }
@@ -340,6 +377,7 @@ impl Service {
         support: Support,
         token: &[u8],
         policy: Policy,
+        card_png: Option<Vec<u8>>,
         lifetime: Duration,
     ) -> std::result::Result<ShareCreated, ServiceError> {
         let Policy {
@@ -358,8 +396,6 @@ impl Service {
             tools: include_tools,
         };
         let created_ms = now_ms();
-        // The share takes the feed; a card is drawn from the same source.
-        let source = feed.clone();
         let share = match self
             .owner
             .create(feed, share_history, content, lifetime)
@@ -400,11 +436,12 @@ impl Service {
                     .inspect_err(|error| tracing::debug!(%error, "shared-session link not sealed"))
                     .ok()
             });
-        // A card goes only beside a short link, drawn from what a guest of
-        // this share sees as it starts.
-        let drawn = match (&sealed, support.cards, card) {
-            (Some(_), true, ShareCard::Activity | ShareCard::Transcript) => {
-                draw_card(&source, history, include_tools, card, invite.expires_ms).await
+        // A card goes only beside a short link: the exact image the owner
+        // approved in the preview, under a fresh public id.
+        let drawn = match (&sealed, support.cards, card_png) {
+            (Some(_), true, Some(png)) => {
+                let mut id = [0; sheprd_relay::wire::INVITATION_ID_LEN];
+                getrandom::fill(&mut id).ok().map(|()| (id, png))
             }
             _ => None,
         };
@@ -571,41 +608,6 @@ impl Drop for Service {
     }
 }
 
-/// The card for a share starting now from `feed`, with a fresh public id;
-/// nothing when it cannot be drawn. Drawn off the async runtime.
-async fn draw_card(
-    feed: &Feed,
-    history: ShareHistory,
-    include_tools: bool,
-    style: ShareCard,
-    expires_ms: u64,
-) -> Option<(sheprd_relay::wire::InvitationId, Vec<u8>)> {
-    let transcript = feed
-        .borrow()
-        .as_ref()
-        .map(|snapshot| Arc::clone(&snapshot.transcript))?;
-    let drawn = tokio::task::spawn_blocking(move || {
-        card::png(
-            &card_view(&transcript, history, include_tools),
-            style,
-            Some(expires_ms),
-        )
-        .map_err(|error| error.to_string())
-    })
-    .await;
-    let png = match drawn {
-        Ok(Ok(png)) => png?,
-        Ok(Err(error)) => {
-            tracing::debug!(%error, "shared-session card not drawn");
-            return None;
-        }
-        Err(_) => return None,
-    };
-    let mut id = [0; sheprd_relay::wire::INVITATION_ID_LEN];
-    getrandom::fill(&mut id).ok()?;
-    Some((id, png))
-}
-
 fn to_history(history: ShareHistory) -> History {
     match history {
         ShareHistory::All => History::All,
@@ -652,18 +654,32 @@ fn card_view(transcript: &Transcript, history: ShareHistory, include_tools: bool
 }
 
 /// Runs the exact guest projection filter for the owner's preview dialog,
-/// and draws the card the link would show through the same filter.
+/// and draws the card the link would show through the same filter; the PNG
+/// comes back beside the preview, for [`Service::approve`].
 pub(crate) fn project_preview(
     transcript: &Transcript,
     policy: Policy,
     expires_ms: Option<u64>,
-) -> Result<SharePreview> {
+) -> Result<(SharePreview, Option<Vec<u8>>)> {
     let projected = project(transcript, policy.history, policy.include_tools)?;
-    let card = card::image(
-        &card_view(transcript, policy.history, policy.include_tools),
-        policy.card,
-        expires_ms,
-    );
+    // Nothing to copy or draw when no image was asked for.
+    let png = match policy.card {
+        ShareCard::None => None,
+        style => card::png(
+            &card_view(transcript, policy.history, policy.include_tools),
+            style,
+            expires_ms,
+        )
+        .inspect_err(|error| tracing::debug!(%error, "shared-session card not drawn"))
+        .ok()
+        .flatten(),
+    };
+    let card = png.as_ref().map(|png| CardImage {
+        png: base64::engine::general_purpose::STANDARD.encode(png),
+        width: card::WIDTH,
+        height: card::HEIGHT,
+        token: String::new(),
+    });
     let total_entries = projected.entries.len();
     let truncated = projected.truncated || total_entries > MAX_PREVIEW_ENTRIES;
     let start = total_entries.saturating_sub(MAX_PREVIEW_ENTRIES);
@@ -696,12 +712,15 @@ pub(crate) fn project_preview(
             _ => None,
         })
         .collect();
-    Ok(SharePreview {
-        entries,
-        truncated,
-        total_entries,
-        card,
-    })
+    Ok((
+        SharePreview {
+            entries,
+            truncated,
+            total_entries,
+            card,
+        },
+        png,
+    ))
 }
 
 fn excerpt(text: &str, max_chars: usize) -> String {
@@ -793,6 +812,8 @@ pub(crate) fn feed_from_chat(endpoint: EndpointId, chat: Arc<Chat>) -> (Feed, Jo
     });
     (rx, handle)
 }
+
+mod approved;
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]

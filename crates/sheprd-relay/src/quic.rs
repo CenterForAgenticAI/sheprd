@@ -300,6 +300,11 @@ impl Messages {
             let wanted = match Message::parse(&self.bytes).ok()? {
                 Parse::Done(message, used) => {
                     self.bytes.drain(..used);
+                    // Give a large message's memory back before its share
+                    // of the budget: a kept buffer would sit outside it.
+                    if self.bytes.capacity() > MAX_SMALL_MESSAGE {
+                        self.bytes.shrink_to(MAX_SMALL_MESSAGE);
+                    }
                     self.release();
                     messages.push(message);
                     continue;
@@ -313,6 +318,8 @@ impl Messages {
                     return None;
                 }
                 self.held = wanted;
+                // Exactly what was held, never doubled by growth.
+                self.bytes.reserve_exact(wanted - self.bytes.len());
             }
             if chunk.is_empty() {
                 return Some(messages);
@@ -321,6 +328,12 @@ impl Messages {
             self.bytes.extend_from_slice(&chunk[..take]);
             chunk = &chunk[take..];
         }
+    }
+
+    /// The bytes the buffer holds allocated, for tests.
+    #[cfg(test)]
+    pub(crate) fn capacity(&self) -> usize {
+        self.bytes.capacity()
     }
 
     fn release(&mut self) {

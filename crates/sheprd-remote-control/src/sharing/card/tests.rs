@@ -154,3 +154,18 @@ fn a_live_card_says_until_when_its_link_works_in_utc() {
     let svg = svg(&ended, ShareCard::Activity, Some(1_796_362_068_549)).unwrap();
     assert!(!svg.contains("UTC"));
 }
+
+#[test]
+fn only_finished_tools_are_marked_done() {
+    let mut running = sample();
+    running.entries[3].kind = tool(
+        "Run cargo test",
+        ToolKind::Execute,
+        "",
+        ToolStatus::InProgress,
+    );
+    running.entries[2].kind = tool("Edit src/a.rs", ToolKind::Edit, "", ToolStatus::Pending);
+    let svg = svg(&running, ShareCard::Transcript, None).unwrap();
+    assert!(!svg.contains("✓"), "{svg}");
+    assert!(svg.contains("…") && svg.contains("·"));
+}

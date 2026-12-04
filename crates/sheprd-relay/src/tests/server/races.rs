@@ -57,8 +57,11 @@ fn a_card_is_read_within_the_budget_all_listeners_share() {
     assert!(other.take(&bytes[..30]).is_none());
     budget.release(MAX_LARGE_READING - bytes.len());
     // The first finishes, and gives back what it held.
+    assert!(messages.capacity() <= bytes.len(), "no more than was held");
     let taken = messages.take(&bytes[1000..]).unwrap();
     assert_eq!(taken, vec![card]);
+    // Its memory goes back with its share of the budget.
+    assert!(messages.capacity() <= crate::wire::MAX_SMALL_MESSAGE);
     assert!(budget.hold(MAX_LARGE_READING));
     budget.release(MAX_LARGE_READING);
     // A listener that leaves mid-card gives it back too.

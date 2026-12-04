@@ -100,6 +100,14 @@ async fn browser_share_fixture() {
                         ShareCard::None
                     },
                 },
+                // The image the owner approved in the preview.
+                (scenario == "history")
+                    .then(|| {
+                        card::png(&transcript, ShareCard::Transcript, None)
+                            .ok()
+                            .flatten()
+                    })
+                    .flatten(),
                 Duration::from_secs(if scenario == "expiry" { 6 } else { 120 }),
             )
             .await

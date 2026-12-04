@@ -6,6 +6,7 @@ use super::{
     Data, HEIGHT, Item, Role, WIDTH,
     text::{Face, escape, plain, wrap},
 };
+use sheprd_chat_protocol::ToolStatus;
 use std::fmt::Write;
 
 const CANVAS: &str = "#101419";
@@ -20,6 +21,7 @@ const ACCENT: &str = "#9b7ee8";
 const ACCENT_SOFT: &str = "#2b2840";
 const GREEN: &str = "#8fd179";
 const RED: &str = "#f08a8a";
+const YELLOW: &str = "#f0c674";
 const AGENT: &str = "#e8a46c";
 
 fn open(out: &mut String) {
@@ -359,10 +361,12 @@ fn messages(out: &mut String, data: &Data) {
                     text(out, x + 18.0, y, Face::mono(20.0), color, line);
                     y += 30.0;
                 }
-                let (mark, color) = if block.failed {
-                    ("✕", RED)
-                } else {
-                    ("✓", GREEN)
+                // Only finished work is marked done.
+                let (mark, color) = match block.status {
+                    ToolStatus::Completed => ("✓", GREEN),
+                    ToolStatus::Failed => ("✕", RED),
+                    ToolStatus::InProgress => ("…", YELLOW),
+                    ToolStatus::Pending => ("·", MUTED),
                 };
                 text(
                     out,
@@ -393,7 +397,7 @@ struct Block {
     role: Role,
     name: String,
     lines: Vec<String>,
-    failed: bool,
+    status: ToolStatus,
     height: f32,
 }
 
@@ -408,7 +412,7 @@ fn layout(item: &Item, agent: &str, width: f32) -> Block {
                 name: String::new(),
                 height: 20.0 + 30.0 * lines.len() as f32,
                 lines,
-                failed: item.failed,
+                status: item.status,
             }
         }
         Role::User | Role::Agent => {
@@ -422,7 +426,7 @@ fn layout(item: &Item, agent: &str, width: f32) -> Block {
                 },
                 height: 36.0 + 36.0 * lines.len() as f32,
                 lines,
-                failed: false,
+                status: ToolStatus::Completed,
             }
         }
     }

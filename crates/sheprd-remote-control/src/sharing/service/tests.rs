@@ -72,21 +72,24 @@ fn policy(history: ShareHistory, include_tools: bool) -> Policy {
 fn preview_enforces_from_now_and_tool_opt_in() {
     let transcript = sample_transcript();
 
-    let from_now =
-        project_preview(&transcript, policy(ShareHistory::FromNow, false), None).unwrap();
+    let from_now = project_preview(&transcript, policy(ShareHistory::FromNow, false), None)
+        .unwrap()
+        .0;
     assert!(from_now.entries.is_empty());
     assert_eq!(from_now.total_entries, 0);
 
-    let all_no_tools =
-        project_preview(&transcript, policy(ShareHistory::All, false), None).unwrap();
+    let all_no_tools = project_preview(&transcript, policy(ShareHistory::All, false), None)
+        .unwrap()
+        .0;
     assert_eq!(all_no_tools.total_entries, 2);
     assert_eq!(all_no_tools.entries[0].role, PreviewRole::User);
     assert_eq!(all_no_tools.entries[1].role, PreviewRole::Agent);
     assert!(!format!("{all_no_tools:?}").contains("Internal chain of thought"));
     assert!(!format!("{all_no_tools:?}").contains("Read stream.rs"));
 
-    let all_with_tools =
-        project_preview(&transcript, policy(ShareHistory::All, true), None).unwrap();
+    let all_with_tools = project_preview(&transcript, policy(ShareHistory::All, true), None)
+        .unwrap()
+        .0;
     assert_eq!(all_with_tools.total_entries, 3);
     assert_eq!(all_with_tools.entries[1].role, PreviewRole::Tool);
     assert!(all_with_tools.entries[1].text.contains("Read stream.rs"));
@@ -155,6 +158,7 @@ async fn service_creates_lists_streams_and_revokes_over_real_loopback_relay() {
                 include_tools: false,
                 card: ShareCard::None,
             },
+            None,
             Duration::from_secs(600),
         )
         .await
@@ -264,6 +268,7 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
                 include_tools: false,
                 card: ShareCard::None,
             },
+            None,
             Duration::from_secs(1),
         )
         .await
@@ -323,6 +328,10 @@ async fn a_short_link_opens_the_sealed_invitation_its_relay_holds_until_the_shar
                 include_tools: false,
                 card: ShareCard::Activity,
             },
+            // The image the owner approved in the preview.
+            card::png(&sample_transcript(), ShareCard::Activity, None)
+                .ok()
+                .flatten(),
             Duration::from_secs(600),
         )
         .await

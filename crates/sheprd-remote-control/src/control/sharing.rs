@@ -38,6 +38,11 @@ pub struct CardImage {
     pub png: String,
     pub width: u32,
     pub height: u32,
+    /// Names this exact image for the create request, so the link publishes
+    /// what the owner saw rather than one redrawn later. An older host
+    /// sends none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
 }
 
 impl fmt::Debug for CardImage {
@@ -215,6 +220,10 @@ pub enum HostRequest {
         include_tools: bool,
         #[serde(default)]
         card: ShareCard,
+        /// The previewed card to publish ([`CardImage::token`]); without it
+        /// the link has no card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_token: Option<String>,
         lifetime_secs: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,
