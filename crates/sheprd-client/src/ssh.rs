@@ -585,6 +585,11 @@ pub struct Bridge {
 
 impl Bridge {
     /// The stream to the child; the child lives as long as the bridge.
+    pub fn stream(&self) -> &Stream {
+        &self.stream
+    }
+
+    /// The stream to the child; the child lives as long as the bridge.
     pub fn stream_mut(&mut self) -> &mut Stream {
         &mut self.stream
     }

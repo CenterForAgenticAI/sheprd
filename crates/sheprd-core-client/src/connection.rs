@@ -23,8 +23,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long a read waits before the worker writes what is queued.
+/// How long a read waits before the worker writes what is queued when no
+/// descriptor wake is available (Windows pipes and non-fd test streams).
 pub(crate) const POLL: Duration = Duration::from_millis(10);
+/// Upper bound on an idle `poll()` wait on Unix; wakes end it immediately.
+#[cfg(unix)]
+const IDLE_WAIT: Duration = Duration::from_secs(5);
 /// How long a write may take before the connection counts as lost.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the core has to answer the handshake.
@@ -107,6 +111,29 @@ pub struct Core {
     stop: Arc<AtomicBool>,
 }
 
+/// A framed core transport; on Unix, exposing its descriptor lets the worker
+/// block in `poll()` beside a wake socket instead of waiting for `SO_RCVTIMEO`.
+pub(crate) trait CoreStream: Read + Write + Send + 'static {
+    #[cfg(unix)]
+    fn as_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+        None
+    }
+}
+
+impl CoreStream for sheprd_client::Stream {
+    #[cfg(unix)]
+    fn as_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+        Some(std::os::fd::AsFd::as_fd(self))
+    }
+}
+
+impl CoreStream for sheprd_client::Bridge {
+    #[cfg(unix)]
+    fn as_fd(&self) -> Option<std::os::fd::BorrowedFd<'_>> {
+        Some(std::os::fd::AsFd::as_fd(self.stream()))
+    }
+}
+
 impl Core {
     /// Connects to a running core. Blocking: never call it on the UI thread.
     /// A core that is not running is `Error::Connect`; this never starts one.
@@ -129,9 +156,10 @@ impl Core {
         Self::over(bridge)
     }
 
-    /// Runs the protocol over `stream`, whose reads must time out after
-    /// about `POLL` so the worker can write in between.
-    pub(crate) fn over(mut stream: impl Read + Write + Send + 'static) -> Result<Self> {
+    /// Runs the protocol over `stream`. On Unix, streams that expose a file
+    /// descriptor wake immediately on outbound frames; others fall back to
+    /// `POLL` read timeouts.
+    pub(crate) fn over(mut stream: impl CoreStream) -> Result<Self> {
         let hello = json!({"jsonrpc": "2.0", "id": 0, "method": Method::Hello.as_str(),
             "params": {"framed": true, "generation": GENERATION}});
         let mut line = serde_json::to_vec(&hello)?;
@@ -148,6 +176,7 @@ impl Core {
         hello.check()?;
 
         let (outbound, queue) = crossbeam_channel::bounded(MAX_OUTBOUND);
+        let (wake, wait) = crate::wake::pair()?;
         let shared = Arc::new(Shared::default());
         let stop = Arc::new(AtomicBool::new(false));
         let mut decoder = Decoder::default();
@@ -158,13 +187,17 @@ impl Core {
             shared: Arc::clone(&shared),
             stop: Arc::clone(&stop),
             stream,
+            #[cfg(unix)]
+            wait,
+            #[cfg(not(unix))]
+            _wait: wait,
         };
         std::thread::Builder::new()
             .name("herdr-core".into())
             .spawn(move || worker.run())?;
         Ok(Self {
             hello,
-            link: Link { outbound },
+            link: Link { outbound, wake },
             next_id: AtomicU64::new(1),
             shared,
             stop,
@@ -324,6 +357,7 @@ impl Drop for Core {
     fn drop(&mut self) {
         // Streams keep the worker's queue open; they end with the core's link.
         self.stop.store(true, Ordering::Release);
+        self.link.wake();
     }
 }
 
@@ -378,9 +412,13 @@ struct Worker<S> {
     shared: Arc<Shared>,
     stop: Arc<AtomicBool>,
     stream: S,
+    #[cfg(unix)]
+    wait: crate::wake::Wait,
+    #[cfg(not(unix))]
+    _wait: crate::wake::Wait,
 }
 
-impl<S: Read + Write> Worker<S> {
+impl<S: CoreStream> Worker<S> {
     fn run(mut self) {
         if let Err(error) = self.serve() {
             tracing::info!(%error, "herdr-core connection ended");
@@ -390,9 +428,22 @@ impl<S: Read + Write> Worker<S> {
 
     fn serve(&mut self) -> Result<()> {
         let mut buffer = vec![0; 64 << 10];
+        // Frames may have arrived right after the hello reply line.
+        while let Some(frame) = self.decoder.next_frame()? {
+            self.dispatch(frame)?;
+        }
         while !self.stop.load(Ordering::Acquire) {
             if !self.write_queued()? {
                 return Ok(());
+            }
+            #[cfg(unix)]
+            if let Some(fd) = self.stream.as_fd() {
+                if !self.queue.is_empty() {
+                    continue;
+                }
+                if !self.wait.wait(fd, IDLE_WAIT)? {
+                    continue;
+                }
             }
             match self.stream.read(&mut buffer) {
                 Ok(0) => return Err(Error::Lost),

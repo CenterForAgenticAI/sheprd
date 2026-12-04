@@ -19,6 +19,7 @@ pub mod sessions;
 pub mod spaces;
 mod start;
 mod stream;
+mod wake;
 pub mod wire;
 
 #[cfg(test)]

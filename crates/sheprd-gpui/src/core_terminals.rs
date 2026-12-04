@@ -469,11 +469,6 @@ impl CoreTerminals {
         self.views.values().chain(fallback)
     }
 
-    /// Whether any shown terminal has output the window has not drawn.
-    pub(crate) fn updated(&self, cx: &App) -> bool {
-        self.shown().any(|view| view.read(cx).changed())
-    }
-
     /// Whether a herdr-core terminal holds the keyboard.
     pub(crate) fn focused(&self, window: &Window, cx: &App) -> bool {
         self.shown()
