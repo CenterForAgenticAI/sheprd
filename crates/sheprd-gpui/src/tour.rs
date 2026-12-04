@@ -166,6 +166,8 @@ pub(crate) struct Tour {
     /// Where the chapter's words are scrolled to, back at the top for each
     /// chapter shown, so none opens partway down.
     pub(crate) page: ScrollHandle,
+    /// Whether the last frame left the tour behind a menu or an agent's card.
+    pub(crate) held: bool,
 }
 
 impl Tour {
@@ -176,6 +178,7 @@ impl Tour {
             focus,
             anchors: Anchors::default(),
             page: ScrollHandle::new(),
+            held: false,
         }
     }
 

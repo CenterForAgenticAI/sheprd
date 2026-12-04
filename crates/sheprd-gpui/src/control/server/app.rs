@@ -361,7 +361,10 @@ pub(super) fn ui(call: Call<UiOp>, cx: &mut App) -> Response {
                 );
             }
             if !view.open_tour(chapter, window, cx) {
-                return Response::error(ErrorCode::WindowBusy, "A dialog is open in the window");
+                return Response::error(
+                    ErrorCode::WindowBusy,
+                    "A dialog or an agent's card is open in the window",
+                );
             }
             Response::done(format!("Showing the tour at {}", chapter.name()))
         }

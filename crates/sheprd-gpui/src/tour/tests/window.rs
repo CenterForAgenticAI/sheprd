@@ -322,3 +322,54 @@ fn show_me_ignores_a_hidden_part_and_does_not_keep_redrawing(cx: &mut gpui::Test
         assert!(!view.bubble_unmeasured(stage));
     });
 }
+
+#[gpui::test]
+fn the_tour_never_covers_an_agents_card(cx: &mut gpui::TestAppContext) {
+    use crate::agent_interactions::{
+        BlockDirective, ChatEntrySync, InteractionStore, Presence, parse,
+    };
+    let (view, cx) = window(1000., cx);
+    // The tour is open when an agent asks for a one-time code.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_tour(Chapter::Welcome, window, cx))
+    });
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| view.tour_drawn()));
+    let card = parse::parse_block(BlockDirective::Urgent, "Enter the code", "From your phone");
+    cx.update(|window, cx| {
+        let id = window.window_handle().window_id();
+        let store = InteractionStore::global(cx);
+        store.update(cx, |store, _| {
+            assert!(store.begin_pane_sync("p1", 1));
+            assert!(store.sync_chat_entry(ChatEntrySync {
+                window_id: id,
+                pane_id: "p1",
+                agent_label: "Claude",
+                workspace_label: "repo",
+                workspace_root: None,
+                entry_id: sheprd_chat_protocol::EntryId(2),
+                revision: 1,
+                history: false,
+                presence: Presence::OtherApp,
+                interactions: &[card],
+                cues: &[],
+                now: std::time::Instant::now(),
+                volume: 0,
+                window_modals_enabled: true,
+                global_modals_enabled: true,
+                progress_pill_enabled: true,
+            }));
+        });
+    });
+    draw(cx);
+    // The tour steps aside, and native pages are not held back for it.
+    assert!(cx.debug_bounds("tour").is_none());
+    assert!(view.read_with(cx, |view, _| !view.tour_drawn()));
+    // Nor can anything open it over the card, by hand or by `ui tour`.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            assert!(view.agent_interaction_shown(window, cx));
+            assert!(!view.open_tour(Chapter::Chats, window, cx));
+        })
+    });
+}

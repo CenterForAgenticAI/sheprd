@@ -151,7 +151,9 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.hosted {
+        // An agent's card, such as a secret prompt, is never covered: the
+        // tour waits until it is answered.
+        if self.hosted || self.agent_interaction_shown(window, cx) {
             return false;
         }
         if self.menu.page.is_some() {
@@ -175,7 +177,13 @@ impl SheprdWindow {
     /// only macOS and Windows have them. Tests check it on every platform.
     #[cfg(any(target_os = "macos", windows, test, feature = "integration-test"))]
     pub(crate) fn tour_drawn(&self) -> bool {
-        !self.hosted && self.menu.page.is_none() && self.tour.stage().is_some()
+        !self.hosted && !self.tour.held && self.menu.page.is_none() && self.tour.stage().is_some()
+    }
+
+    /// Whether the tour steps aside this frame: behind a menu, which takes
+    /// the window until it closes, or an agent's card, which it never covers.
+    fn tour_held(&self, window: &Window, cx: &App) -> bool {
+        self.hosted || self.menu.page.is_some() || self.agent_interaction_shown(window, cx)
     }
 
     pub(crate) fn close_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -188,7 +196,7 @@ impl SheprdWindow {
     /// for it, then keeps the keyboard in an open tour: it covers the window,
     /// so nothing under it should take typing. Runs every tick.
     pub(crate) fn tick_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hosted || self.menu.page.is_some() {
+        if self.tour_held(window, cx) {
             return;
         }
         if self.tour.is_open() {
@@ -276,7 +284,8 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if self.hosted || self.menu.page.is_some() {
+        self.tour.held = self.tour_held(window, cx);
+        if self.tour.held {
             return None;
         }
         let shown = self.tour.shown();
