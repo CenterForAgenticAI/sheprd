@@ -75,3 +75,34 @@ fn workspace_list_results_parse() {
     assert_eq!(parsed[0].repo_key.as_deref(), Some("/code/moonframe/.git"));
     assert_eq!(parsed[1].path, None);
 }
+
+#[cfg(unix)]
+#[test]
+fn herdr_core_spaces_resolve_existing_checkouts_and_report_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("green-harbor");
+    crate::testing::git(
+        dir.path(),
+        &["init", "-q", "-b", "feat/actions", repo.to_str().unwrap()],
+    );
+    let missing = dir.path().join("does-not-exist");
+    let spaces = choose_core_refs(&[
+        ItemRef::Space {
+            id: Some("space-1".to_owned()),
+            path: Some(repo.to_string_lossy().into_owned()),
+            name: Some("Green Harbor".to_owned()),
+        },
+        ItemRef::Space {
+            id: None,
+            path: Some(missing.to_string_lossy().into_owned()),
+            name: None,
+        },
+    ]);
+    assert_eq!(spaces.passes.len(), 1);
+    assert_eq!(spaces.passes[0].id, "space-1");
+    assert_eq!(spaces.passes[0].name, "Green Harbor");
+    assert_eq!(spaces.passes[0].branch, "feat/actions");
+    assert_eq!(spaces.passes[0].keeper, "herdr-core");
+    assert!(!spaces.passes[0].repo.is_empty());
+    assert_eq!(spaces.missing.len(), 1);
+}

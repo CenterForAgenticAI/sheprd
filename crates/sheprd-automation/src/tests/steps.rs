@@ -45,6 +45,7 @@ fn each_step_reads_its_arguments() {
             worktree: Some("fix".to_owned()),
             base: None,
             space: None,
+            cwd: None,
             wait: true,
         },
         Step::Notify {

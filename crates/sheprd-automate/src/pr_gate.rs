@@ -40,11 +40,12 @@ pub fn passes(
         .into_iter()
         .filter(|agent| pane.is_none_or(|pane| agent.pane == pane))
         .collect::<Vec<_>>();
+    let repo_text = repo.to_string_lossy().into_owned();
     Ok(prs
         .iter()
         .filter_map(|pr| {
             let agent = agents::find_agent_for_pr(&open, pr, &slug, repo_common.as_deref())?;
-            Some(values(pr, &agent.pane))
+            Some(values_in(pr, &agent.pane, &repo_text))
         })
         .take(MAX_PASSES)
         .collect())
@@ -52,12 +53,19 @@ pub fn passes(
 
 /// What the `{pr_…}` tokens of a pass fill in with.
 pub fn values(pr: &PullRequest, agent: &str) -> PrValues {
+    values_in(pr, agent, "")
+}
+
+/// What the `{pr_…}` tokens of a pass fill in with, including the owning repo.
+pub fn values_in(pr: &PullRequest, agent: &str, repo: &str) -> PrValues {
     PrValues {
         number: pr.number,
         title: pr.title.clone(),
         url: pr.url.clone(),
         branch: pr.head_branch.clone(),
+        base: String::new(),
         head_sha: pr.head_sha.clone(),
+        repo: repo.to_owned(),
         agent: agent.to_owned(),
         failed_checks: if pr.failed_checks.is_empty() {
             "none".to_owned()
@@ -95,7 +103,8 @@ pub fn execute(
         {
             let mut current = current.borrow_mut();
             let agent = std::mem::take(&mut current.agent);
-            *current = values(&pr, &agent);
+            let repo_val = std::mem::take(&mut current.repo);
+            *current = values_in(&pr, &agent, &repo_val);
         }
         let (ok, line) = match github::gate(&pr, requires) {
             PrGate::Passed(line) => (true, line),

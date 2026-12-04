@@ -11,6 +11,7 @@ use crate::{
 mod accent;
 mod agent_skill;
 mod agents_placement;
+mod automations;
 mod azure;
 pub(crate) mod backdrop;
 mod bitmap_fonts;
@@ -79,6 +80,7 @@ mod zen;
 pub use accent::Accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
+pub use automations::AutomationsConfig;
 pub use backdrop::{Backdrop, Material};
 pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, HtmlRender};
 pub use cloud::CloudConfig;
@@ -324,6 +326,8 @@ pub struct Config {
     pub sidebar_load: status_bar::Detail,
     /// Spacing overrides, host colours, and selection marking for the sidebar.
     pub sidebar_style: SidebarStyle,
+    /// Cross-host personal script sync and pinned sidebar droplets.
+    pub automations: AutomationsConfig,
     /// Wheel scrollback draws panes between rows, following the OS deltas.
     pub smooth_scroll: bool,
     /// How loud agent notification sounds play.
@@ -524,6 +528,7 @@ impl Default for Config {
             sidebar_layout: SidebarLayout::default(),
             sidebar_load: status_bar::Detail::Compact,
             sidebar_style: SidebarStyle::default(),
+            automations: AutomationsConfig::default(),
             smooth_scroll: true,
             sound: SoundConfig::default(),
             sprites: SpritesConfig::default(),
@@ -823,6 +828,7 @@ impl Config {
         config.layout = settings.layout;
         config.language = settings.language.unwrap_or_default();
         config.sidebar_style = settings.sidebar.style()?;
+        config.automations = settings.automations;
         config.keybindings =
             Keymap::with_overrides(&settings.keybindings, &settings.pane_keys, &base.keys)?;
         config.keybinding_overrides = settings.keybindings;

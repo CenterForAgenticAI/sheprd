@@ -155,7 +155,7 @@ impl SheprdWindow {
         id
     }
 
-    pub(super) fn orchestrator_view(&self, id: ViewId) -> Option<&Entity<OrchestratorView>> {
+    pub(crate) fn orchestrator_view(&self, id: ViewId) -> Option<&Entity<OrchestratorView>> {
         self.orchestrators
             .get(&id)
             .map(|orchestrator| &orchestrator.view)

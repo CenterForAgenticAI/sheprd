@@ -11,6 +11,7 @@ use crate::{
     window::Flash,
 };
 use gpui::{prelude::*, *};
+use sheprd_automation::report::{ItemRef, RunInput};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -37,11 +38,8 @@ pub(crate) enum Action {
         /// A trigger's name or its number from 1; `None` starts the first
         /// manual trigger, else the first.
         trigger: Option<String>,
-        /// The pane a chat starts a `for_each = "pr"` trigger for.
-        pane: Option<String>,
-        /// The spaces (Herdr workspace ids) a `for_each = "space"` trigger
-        /// runs on, as the sidebar's selection gives them.
-        spaces: Vec<String>,
+        /// Typed items passed to an input-taking action or `for_each` trigger.
+        input: Option<RunInput>,
     },
     Start,
     Stop {
@@ -52,35 +50,88 @@ pub(crate) enum Action {
 impl Action {
     /// The command line after `herdr-automate`, before `--json`.
     pub(crate) fn args(&self) -> Vec<String> {
-        let words: Vec<&str> = match self {
-            Self::Approve { path, hash } => vec!["approve", path, "--hash", hash],
-            Self::InstallSample { id, repo } => vec!["install-sample", id, "--repo", repo],
-            Self::Pause { path } => vec!["pause", path],
-            Self::PauseAll => vec!["pause", "--all"],
-            Self::Resume { path } => vec!["resume", path],
-            Self::ResumeAll => vec!["resume", "--all"],
+        let mut owned: Vec<String> = Vec::new();
+        match self {
+            Self::Approve { path, hash } => {
+                owned.extend(["approve", path.as_str(), "--hash", hash.as_str()].map(str::to_owned))
+            }
+            Self::InstallSample { id, repo } => owned.extend(
+                ["install-sample", id.as_str(), "--repo", repo.as_str()].map(str::to_owned),
+            ),
+            Self::Pause { path } => owned.extend(["pause", path.as_str()].map(str::to_owned)),
+            Self::PauseAll => owned.extend(["pause", "--all"].map(str::to_owned)),
+            Self::Resume { path } => owned.extend(["resume", path.as_str()].map(str::to_owned)),
+            Self::ResumeAll => owned.extend(["resume", "--all"].map(str::to_owned)),
             Self::RunNow {
                 path,
                 trigger,
-                pane,
-                spaces,
+                input,
             } => {
-                let mut words = vec!["run-now", path.as_str()];
+                owned.push("run-now".to_owned());
+                owned.push(path.clone());
                 if let Some(trigger) = trigger {
-                    words.extend(["--trigger", trigger.as_str()]);
+                    owned.push("--trigger".to_owned());
+                    owned.push(trigger.clone());
                 }
-                if let Some(pane) = pane {
-                    words.extend(["--pane", pane.as_str()]);
+                if let Some(input) = input {
+                    if let Some(pane) = input.single_pane_id() {
+                        owned.push("--pane".to_owned());
+                        owned.push(pane.to_owned());
+                    } else {
+                        for item in &input.items {
+                            match item {
+                                ItemRef::Space { id, path, .. } => {
+                                    // Prefer path for Herdr 2 checkouts, ID for Herdr 1 workspaces.
+                                    if let Some(val) = id.as_deref().or(path.as_deref()) {
+                                        owned.push("--space".to_owned());
+                                        owned.push(val.to_owned());
+                                    }
+                                }
+                                ItemRef::Pane { id } => {
+                                    owned.push("--pane".to_owned());
+                                    owned.push(id.clone());
+                                }
+                                ItemRef::Pr { repo, number, pane } => {
+                                    if let Some(number) = number {
+                                        owned.push("--pr".to_owned());
+                                        let arg = match repo.as_deref() {
+                                            Some(r) if !r.is_empty() => format!("{r}#{number}"),
+                                            _ => number.to_string(),
+                                        };
+                                        owned.push(arg);
+                                    } else if let Some(pane) = pane {
+                                        owned.push("--pane".to_owned());
+                                        owned.push(pane.clone());
+                                    }
+                                }
+                                ItemRef::Issue { repo, number } => {
+                                    owned.push("--issue".to_owned());
+                                    let arg = match repo.as_deref() {
+                                        Some(r) if !r.is_empty() => format!("{r}#{number}"),
+                                        _ => number.to_string(),
+                                    };
+                                    owned.push(arg);
+                                }
+                                ItemRef::Repo { path } => {
+                                    owned.push("--repo".to_owned());
+                                    owned.push(path.clone());
+                                }
+                                ItemRef::File { path } => {
+                                    owned.push("--file".to_owned());
+                                    owned.push(path.clone());
+                                }
+                            }
+                        }
+                    }
                 }
-                for space in spaces {
-                    words.extend(["--space", space.as_str()]);
-                }
-                words
             }
-            Self::Start => vec!["start"],
-            Self::Stop { run } => return vec!["stop".to_owned(), run.to_string()],
-        };
-        words.into_iter().map(str::to_owned).collect()
+            Self::Start => owned.push("start".to_owned()),
+            Self::Stop { run } => {
+                owned.push("stop".to_owned());
+                owned.push(run.to_string());
+            }
+        }
+        owned
     }
 
     /// What the button says while the host works on it.

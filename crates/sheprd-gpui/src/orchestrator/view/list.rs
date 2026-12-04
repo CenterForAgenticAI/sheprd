@@ -516,6 +516,15 @@ impl OrchestratorView {
         let selected = self.selected.as_deref() == Some(key.as_str());
         let open = self.detail.as_ref().is_some_and(|detail| detail.key == key);
         let hover = theme.surface;
+        let drag = self
+            .item_automation_context(&key)
+            .map(
+                |(machine, ctx_item, label)| crate::automations::DraggedDroplet {
+                    machine,
+                    label,
+                    items: vec![ctx_item],
+                },
+            );
         div()
             .id(id)
             .role(Role::ListItem)
@@ -540,6 +549,13 @@ impl OrchestratorView {
             // keys moved to, with no page, wears the hover's quiet tint.
             .when(open, |el| el.bg(rgb(theme.primary_wash())))
             .when(selected && !open, |el| el.bg(rgb(hover)))
+            .when_some(drag, |el, drag| {
+                el.on_drag(drag, |drag, _, _, cx| {
+                    cx.new(|_| {
+                        crate::automations::droplets::DropletDragChip::new(drag.label.clone())
+                    })
+                })
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _: &MouseDownEvent, _, cx| {

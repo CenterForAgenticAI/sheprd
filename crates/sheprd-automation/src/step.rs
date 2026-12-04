@@ -91,6 +91,10 @@ pub enum Step {
         /// worktree; usually `fire.space.id`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<String>,
+        /// An existing directory to start the agent in, instead of a new
+        /// worktree; usually `fire.space.path` (required on Herdr 2 spaces).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
         /// Whether the step waits for the agent to finish.
         wait: bool,
     },
@@ -387,6 +391,7 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
             "worktree",
             "base",
             "space",
+            "cwd",
             "wait",
             "check",
             "timeout",
@@ -394,12 +399,19 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
     )?;
     let (prompt, follow_ups) = read_prompts(site, table)?;
     let space = site.optional_text(table, Text::name("space"))?;
+    let cwd = site.optional_text(table, Text::body("cwd", 4_096))?;
     let worktree = site.optional_text(table, Text::reference("worktree"))?;
     let base = site.optional_text(table, Text::reference("base"))?;
     if space.is_some() && (worktree.is_some() || base.is_some()) {
         return Err(site.refuse(crate::Problem::Shape {
             field: "space",
             rule: "given without `worktree` and `base`: the agent opens in a new tab of the space",
+        }));
+    }
+    if cwd.is_some() && (worktree.is_some() || base.is_some()) {
+        return Err(site.refuse(crate::Problem::Shape {
+            field: "cwd",
+            rule: "given without `worktree` and `base`: the agent opens in that existing directory",
         }));
     }
     Ok(Step::Agent {
@@ -410,6 +422,7 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
         worktree,
         base,
         space,
+        cwd,
         wait: site.optional_bool(table, "wait")?.unwrap_or(false),
     })
 }
@@ -565,6 +578,7 @@ impl fmt::Display for Call {
                 worktree,
                 base,
                 space,
+                cwd,
                 wait,
             } => {
                 if *mode == AgentMode::Chat {
@@ -572,10 +586,11 @@ impl fmt::Display for Call {
                 } else {
                     write!(f, "agent {harness}")?;
                 }
-                match (space, worktree) {
-                    (Some(space), _) => write!(f, " in a new tab of space {space}")?,
-                    (None, Some(worktree)) => write!(f, " in worktree {worktree}")?,
-                    (None, None) => f.write_str(" in a new worktree")?,
+                match (space, cwd, worktree) {
+                    (Some(space), _, _) => write!(f, " in a new tab of space {space}")?,
+                    (None, Some(cwd), _) => write!(f, " in {cwd}")?,
+                    (None, None, Some(worktree)) => write!(f, " in worktree {worktree}")?,
+                    (None, None, None) => f.write_str(" in a new worktree")?,
                 }
                 if let Some(base) = base {
                     write!(f, " off {base}")?;

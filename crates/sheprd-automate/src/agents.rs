@@ -51,6 +51,8 @@ pub struct LaunchAgent<'a> {
     pub base: Option<&'a str>,
     /// A space to open a new tab in instead of a new worktree.
     pub space: Option<&'a str>,
+    /// An existing directory to start the agent in instead of a new worktree.
+    pub cwd: Option<&'a str>,
     pub wait: Option<Duration>,
 }
 
@@ -90,9 +92,19 @@ pub fn execute_agent(
     step: &LaunchAgent<'_>,
     until: Until<'_>,
 ) -> Outcome {
-    let launched = match step.space {
-        Some(space) => launch_in_space(context, space, step.harness, step.mode, step.position)?,
-        None => {
+    let space = step.space.filter(|space| !space.is_empty());
+    let cwd = step.cwd.filter(|cwd| !cwd.is_empty());
+    let launched = match (space, cwd) {
+        (Some(_), _) | (None, Some(_)) => launch_in_space(
+            context,
+            space,
+            cwd,
+            step.harness,
+            step.mode,
+            step.position,
+            until,
+        )?,
+        (None, None) => {
             let repo = context.repo.ok_or(Error::NoRepository)?;
             let branch = step.worktree.map(str::to_owned).unwrap_or_else(|| {
                 format!(
@@ -677,52 +689,115 @@ fn record_existing_agent(
     Ok(())
 }
 
-/// Opens a tab in an existing space (Herdr workspace) and starts the
-/// agent or native chat there, in the space's own checkout.
+/// Opens a tab in an existing space (Herdr 1 workspace) or starts an agent
+/// directly in an existing checkout directory (`cwd`, including Herdr 2 spaces).
+#[allow(clippy::too_many_arguments)]
 fn launch_in_space(
     context: &StepContext<'_>,
-    space: &str,
+    space: Option<&str>,
+    cwd: Option<&str>,
     harness: &str,
     mode: AgentMode,
     agent_position: u32,
+    until: Until<'_>,
 ) -> Result<Launched, Error> {
-    let Drive::Herdr(herdr) = context.drive else {
-        return Err(Error::SpacesNeedHerdr);
-    };
-    // A chat needs its program: look before opening a tab, so a missing
-    // one leaves no empty tab behind.
     let acp = match mode {
         AgentMode::Chat => {
             Some(chat::find_program().ok_or(Error::Chat(chat::Error::ProgramMissing))?)
         }
         AgentMode::Terminal => None,
     };
-    herdr.ensure_server()?;
     let label = format!("{}-{}", context.script_name, context.run);
-    let pane = herdr.create_tab(space, &label)?;
-    let chat_endpoint = match acp {
-        None => {
-            herdr.start_agent(&label, harness, &pane)?;
-            None
+    match context.drive {
+        Drive::Herdr(herdr) => {
+            herdr.ensure_server()?;
+            let open = herdr.list_workspaces().unwrap_or_default();
+            let resolved_space = space
+                .map(str::to_owned)
+                .or_else(|| {
+                    let target = cwd?;
+                    let target_canon =
+                        std::fs::canonicalize(target).unwrap_or_else(|_| PathBuf::from(target));
+                    open.iter()
+                        .find(|ws| {
+                            ws.path.as_deref().is_some_and(|p| {
+                                std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p))
+                                    == target_canon
+                            })
+                        })
+                        .map(|ws| ws.id.clone())
+                })
+                .ok_or(Error::SpacesNeedHerdr)?;
+            let pane = herdr.create_tab(&resolved_space, &label)?;
+            let chat_endpoint = match acp {
+                None => {
+                    herdr.start_agent(&label, harness, &pane)?;
+                    None
+                }
+                Some(acp) => {
+                    let endpoint = EndpointId::random();
+                    herdr.start_chat_in_pane(&pane, &acp, harness, &endpoint)?;
+                    Some(endpoint)
+                }
+            };
+            let resolved_cwd = cwd
+                .map(str::to_owned)
+                .or_else(|| {
+                    open.into_iter()
+                        .find(|workspace| workspace.id == resolved_space)
+                        .and_then(|workspace| workspace.path)
+                })
+                .unwrap_or_default();
+            record_tracked_agent(context, agent_position, harness, &pane, &resolved_cwd)?;
+            Ok(Launched {
+                pane,
+                cwd: resolved_cwd,
+                chat_endpoint,
+            })
         }
-        Some(acp) => {
-            let endpoint = EndpointId::random();
-            herdr.start_chat_in_pane(&pane, &acp, harness, &endpoint)?;
-            Some(endpoint)
+        Drive::HerdrCore(core) => {
+            let dir = cwd
+                .map(PathBuf::from)
+                .or_else(|| space.map(PathBuf::from).filter(|p| p.is_dir()))
+                .ok_or(Error::SpacesNeedHerdr)?;
+            let dir_name = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+            let (started, chat_endpoint) = match acp {
+                None => (
+                    core.start_agent_in_dir(&dir, harness, &label, space, until)?,
+                    None,
+                ),
+                Some(acp) => {
+                    let endpoint = EndpointId::random();
+                    let started = core.start_chat_in_dir(
+                        &dir,
+                        harness,
+                        &label,
+                        space,
+                        dir_name.as_deref(),
+                        &acp,
+                        &endpoint,
+                        until,
+                    )?;
+                    (started, Some(endpoint))
+                }
+            };
+            let cwd_text = started.checkout.to_string_lossy().into_owned();
+            record_tracked_agent(
+                context,
+                agent_position,
+                harness,
+                &started.terminal,
+                &cwd_text,
+            )?;
+            Ok(Launched {
+                pane: started.terminal,
+                cwd: cwd_text,
+                chat_endpoint,
+            })
         }
-    };
-    let cwd = herdr
-        .list_workspaces()
-        .ok()
-        .and_then(|open| open.into_iter().find(|workspace| workspace.id == space))
-        .and_then(|workspace| workspace.path)
-        .unwrap_or_default();
-    record_tracked_agent(context, agent_position, harness, &pane, &cwd)?;
-    Ok(Launched {
-        pane,
-        cwd,
-        chat_endpoint,
-    })
+    }
 }
 
 #[allow(clippy::too_many_arguments)]

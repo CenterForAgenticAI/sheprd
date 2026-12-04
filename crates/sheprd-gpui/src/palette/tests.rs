@@ -118,6 +118,7 @@ fn command_badges_mark_daemon_commands_and_go_to_badges_mark_agent_status(cx: &m
                     Action::Core { terminal: None, .. } => "Tab",
                     Action::Core { .. } => "Terminal",
                     Action::Mod { .. } => "Mod",
+                    Action::Automation { .. } => "Automation",
                 };
                 assert_eq!(entry.badge, expected, "{}", entry.label);
             }

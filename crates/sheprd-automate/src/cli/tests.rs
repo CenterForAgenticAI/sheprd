@@ -62,7 +62,7 @@ fn parses_every_command() {
             Command::RunNow {
                 file: "a.luau".into(),
                 trigger: Some("pr-gate".to_owned()),
-                input: Some(RunInput::Pane("w1-p3".to_owned())),
+                input: Some(RunInput::panes(["w1-p3".to_owned()])),
                 json: false,
             },
         ),
@@ -371,7 +371,7 @@ fn commands_that_leave_scripts_to_run_start_the_daemon() {
     fs::write(with_scripts.join(".herdr/automations/nightly.luau"), "").unwrap();
     let without = dir.path().join("without");
     fs::create_dir_all(&without).unwrap();
-    let repo_add = |repo: &std::path::Path| Command::Repo {
+    let repo_add = |repo: &Path| Command::Repo {
         action: RepoAction::Add(repo.to_path_buf()),
         json: false,
     };
@@ -449,4 +449,222 @@ fn samples_list_and_install_sample_into_repository() {
         "{:?}",
         status.scripts
     );
+}
+
+#[test]
+fn parses_repeatable_run_now_input_flags_and_refuses_mixed_kinds() {
+    let parsed = parse(args(&[
+        "run-now",
+        "a.luau",
+        "--pr",
+        "org/app#1862",
+        "--pr",
+        "#1870",
+    ]))
+    .unwrap();
+    assert_eq!(
+        parsed,
+        Command::RunNow {
+            file: "a.luau".into(),
+            trigger: None,
+            input: Some(RunInput::new(
+                InputKind::Pr,
+                vec![
+                    ItemRef::Pr {
+                        repo: Some("org/app".to_owned()),
+                        number: Some(1862),
+                        pane: None,
+                    },
+                    ItemRef::Pr {
+                        repo: None,
+                        number: Some(1870),
+                        pane: None,
+                    },
+                ],
+            )),
+            json: false,
+        }
+    );
+
+    let spaces = parse(args(&[
+        "run-now", "a.luau", "--space", "w1", "--space", "/tmp/wt",
+    ]))
+    .unwrap();
+    assert_eq!(
+        spaces,
+        Command::RunNow {
+            file: "a.luau".into(),
+            trigger: None,
+            input: Some(RunInput::new(
+                InputKind::Space,
+                vec![
+                    ItemRef::Space {
+                        id: Some("w1".to_owned()),
+                        path: None,
+                        name: None,
+                    },
+                    ItemRef::Space {
+                        id: None,
+                        path: Some("/tmp/wt".to_owned()),
+                        name: None,
+                    },
+                ],
+            )),
+            json: false,
+        }
+    );
+
+    let issues = parse(args(&[
+        "run-now",
+        "a.luau",
+        "--issue",
+        "org/app#42",
+        "--issue",
+        "99",
+    ]))
+    .unwrap();
+    assert_eq!(
+        issues,
+        Command::RunNow {
+            file: "a.luau".into(),
+            trigger: None,
+            input: Some(RunInput::new(
+                InputKind::Issue,
+                vec![
+                    ItemRef::Issue {
+                        repo: Some("org/app".to_owned()),
+                        number: 42,
+                    },
+                    ItemRef::Issue {
+                        repo: None,
+                        number: 99,
+                    },
+                ],
+            )),
+            json: false,
+        }
+    );
+
+    let files = parse(args(&[
+        "run-now", "a.luau", "--file", "a.rs", "--file", "b.rs",
+    ]))
+    .unwrap();
+    assert_eq!(
+        files,
+        Command::RunNow {
+            file: "a.luau".into(),
+            trigger: None,
+            input: Some(RunInput::new(
+                InputKind::File,
+                vec![
+                    ItemRef::File {
+                        path: "a.rs".to_owned(),
+                    },
+                    ItemRef::File {
+                        path: "b.rs".to_owned(),
+                    },
+                ],
+            )),
+            json: false,
+        }
+    );
+
+    let repos = parse(args(&["run-now", "a.luau", "--repo", "/code/app"])).unwrap();
+    assert_eq!(
+        repos,
+        Command::RunNow {
+            file: "a.luau".into(),
+            trigger: None,
+            input: Some(RunInput::new(
+                InputKind::Repo,
+                vec![ItemRef::Repo {
+                    path: "/code/app".to_owned(),
+                }],
+            )),
+            json: false,
+        }
+    );
+
+    assert!(
+        parse(args(&[
+            "run-now", "a.luau", "--space", "w1", "--issue", "42"
+        ]))
+        .is_err()
+    );
+    assert!(parse(args(&["run-now", "a.luau", "--pr", "0"])).is_err());
+    assert!(parse(args(&["run-now", "a.luau", "--pr", "abc"])).is_err());
+}
+
+#[test]
+fn personal_put_and_remove_manage_synced_scripts_safely() {
+    assert_eq!(
+        parse(args(&["personal", "put", "review", "--sha256", "abc"])).unwrap(),
+        Command::Personal {
+            action: PersonalAction::Put {
+                name: "review".to_owned(),
+                sha256: Some("abc".to_owned()),
+            },
+            json: false,
+        }
+    );
+    assert_eq!(
+        parse(args(&["personal", "remove", "review.luau", "--json"])).unwrap(),
+        Command::Personal {
+            action: PersonalAction::Remove {
+                name: "review.luau".to_owned(),
+            },
+            json: true,
+        }
+    );
+
+    let fixture = crate::testing::Fixture::new();
+    let paths = &fixture.paths;
+    let store = fixture.store();
+    let body = "sheprd.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"5m\" }\n\
+                sheprd.action({ name = \"review\", accepts = \"space\" }, function() sh(\"true\") end)\n";
+    let expected_hash = sheprd_automation::Source::new("review", body).hash;
+
+    // Traversal and bad hash are refused.
+    assert!(
+        personal::put_from_reader(paths, &store, "../escape.luau", None, &mut body.as_bytes())
+            .is_err()
+    );
+    assert!(
+        personal::put_from_reader(
+            paths,
+            &store,
+            "review",
+            Some("deadbeef"),
+            &mut body.as_bytes()
+        )
+        .is_err()
+    );
+
+    // Valid put writes atomically into automations/synced/ and registers as AwaitingApproval.
+    let msg = personal::put_from_reader(
+        paths,
+        &store,
+        "review",
+        Some(&expected_hash),
+        &mut body.as_bytes(),
+    )
+    .unwrap();
+    assert!(msg.contains("synced personal script review.luau"), "{msg}");
+    let synced_path = paths.synced_personal().join("review.luau");
+    assert!(synced_path.is_file());
+    let found = crate::scan::find(paths, &store).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].repo, None);
+    let scripts = store.scripts().unwrap();
+    assert_eq!(scripts.len(), 1);
+    assert_eq!(scripts[0].hash, expected_hash);
+
+    // Removing deletes only from synced/ and clears from store.
+    let removed = personal::remove(paths, &store, "review").unwrap();
+    assert!(
+        removed.contains("removed synced personal script"),
+        "{removed}"
+    );
+    assert!(!synced_path.exists());
+    assert!(store.scripts().unwrap().is_empty());
 }

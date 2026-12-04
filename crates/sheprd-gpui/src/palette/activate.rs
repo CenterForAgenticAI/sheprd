@@ -94,6 +94,11 @@ impl SheprdWindow {
             );
             return;
         }
+        if let Action::Automation { machine, matched } = action {
+            self.dismiss_menu(window, cx);
+            self.run_matched_automation(&machine, &matched, cx);
+            return;
+        }
         if let Action::Project(project) = action {
             remember(cx);
             self.activate_project(project, window, cx);
@@ -157,7 +162,8 @@ impl SheprdWindow {
                 | Action::NewProject(_)
                 | Action::Note { .. }
                 | Action::Core { .. }
-                | Action::Mod { .. } => unreachable!(),
+                | Action::Mod { .. }
+                | Action::Automation { .. } => unreachable!(),
             }
         })();
         match result {

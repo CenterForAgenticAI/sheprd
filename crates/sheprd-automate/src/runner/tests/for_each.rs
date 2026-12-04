@@ -159,7 +159,7 @@ fn run_gate(host: &Host, pane: Option<&str>) -> (i64, Ended) {
             scheduled: None,
             hash: source.hash.clone(),
             started_at: now(),
-            input: pane.map(|pane| RunInput::Pane(pane.to_owned())),
+            input: pane.map(RunInput::pr_pane),
         })
         .unwrap()
         .unwrap();
@@ -172,7 +172,7 @@ fn run_gate(host: &Host, pane: Option<&str>) -> (i64, Ended) {
         trigger: 0,
         date: "2026-12-03".to_owned(),
         time: "09:00".to_owned(),
-        input: pane.map(|pane| RunInput::Pane(pane.to_owned())),
+        input: pane.map(RunInput::pr_pane),
         stop: Arc::new(AtomicBool::new(false)),
     };
     let ended = execute(
@@ -240,7 +240,7 @@ fn a_pane_limits_the_run_to_its_own_pr() {
     );
     assert_eq!(
         host.fixture.store().run(run).unwrap().unwrap().input,
-        Some(RunInput::Pane("p12".to_owned()))
+        Some(RunInput::pr_pane("p12"))
     );
 
     let (_, none) = run_gate(&host, Some("p99"));
@@ -295,7 +295,7 @@ fn selected_spaces_each_get_a_new_tab_with_the_agent() {
     fs::write(&script, REVIEW).unwrap();
     let source = Source::read(&script).unwrap();
     let path = script.to_string_lossy().into_owned();
-    let input = RunInput::Spaces(vec!["w2".to_owned(), "gone".to_owned(), "w1".to_owned()]);
+    let input = RunInput::spaces(["w2".to_owned(), "gone".to_owned(), "w1".to_owned()]);
     let run = fixture
         .store()
         .start_run(&NewRun {

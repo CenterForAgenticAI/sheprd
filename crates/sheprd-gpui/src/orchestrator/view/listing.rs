@@ -522,6 +522,71 @@ impl OrchestratorView {
             })
             .unwrap_or(0)
     }
+
+    /// Automation context and drag label for the orchestrator item `key`.
+    pub(crate) fn item_automation_context(
+        &self,
+        key: &str,
+    ) -> Option<(
+        crate::automations::Machine,
+        crate::automations::ContextItem,
+        String,
+    )> {
+        let repo_idx = self.repo_of(key)?;
+        let repo = self.repos.get(repo_idx)?;
+        let machine = crate::automations::Machine::of(&repo.request.target)?;
+        let item = self.item(key)?;
+        let repo_path = (!repo.request.checkout.is_empty()).then(|| repo.request.checkout.clone());
+        if let Some(pr) = &item.pull_request {
+            let label = format!("PR #{} · {}", pr.number, item.title);
+            return Some((
+                machine,
+                crate::automations::ContextItem::Pr {
+                    repo: item.key.source.repository.clone(),
+                    number: pr.number,
+                    space_id: (!repo.request.workspace_id.is_empty())
+                        .then(|| repo.request.workspace_id.clone()),
+                    space_path: repo_path,
+                    pane: None,
+                },
+                label,
+            ));
+        }
+        if let Ok(number) = item.key.native_id.parse::<u64>() {
+            let label = format!("#{} · {}", number, item.title);
+            return Some((
+                machine,
+                crate::automations::ContextItem::Issue {
+                    repo: item.key.source.repository.clone(),
+                    number,
+                },
+                label,
+            ));
+        }
+        repo_path.map(|path| {
+            (
+                machine,
+                crate::automations::ContextItem::Repo {
+                    path,
+                    name: item.key.source.repository.clone(),
+                },
+                item.title.clone(),
+            )
+        })
+    }
+
+    /// Automation context for the currently open or selected orchestrator item.
+    pub(crate) fn active_automation_item(
+        &self,
+    ) -> Option<(crate::automations::Machine, crate::automations::ContextItem)> {
+        let key = self
+            .detail
+            .as_ref()
+            .map(|detail| detail.key.as_str())
+            .or(self.selected.as_deref())?;
+        let (machine, item, _) = self.item_automation_context(key)?;
+        Some((machine, item))
+    }
 }
 
 /// A stand-in for each item a run works on that the snapshot no longer lists.

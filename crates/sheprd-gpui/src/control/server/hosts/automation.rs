@@ -5,10 +5,11 @@
 use super::Place;
 use crate::{
     SheprdWindow,
-    automations::{Error, Machine},
+    automations::{Action, Error, Machine, match_automations},
     control::protocol::{Caller, ErrorCode, Response},
 };
 use gpui::{Context, Window};
+use sheprd_automation::report::{InputKind, ItemRef, RunInput, ScriptState};
 
 pub(super) fn approve(
     view: &mut SheprdWindow,
@@ -50,6 +51,136 @@ pub(super) fn approve(
             refused(&error)
         }
     }
+}
+
+/// `automation run`: starts an already-approved script on its host, optionally
+/// fed by the window's active selection (`--selection`), explicit typed inputs,
+/// or the caller's pane. Never approves a script.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run(
+    view: &mut SheprdWindow,
+    caller: &Caller,
+    path_or_name: &str,
+    trigger: Option<&str>,
+    host: Option<&str>,
+    selection: bool,
+    input: Option<RunInput>,
+    cx: &mut Context<SheprdWindow>,
+) -> Response {
+    if !view.activity_panel_listed(crate::sidebar::ActivityPanel::Automations) {
+        return refused(&Error::Off);
+    }
+    if selection && input.is_some() {
+        return Response::error(
+            ErrorCode::InvalidRequest,
+            "Cannot combine --selection with explicit input flags",
+        );
+    }
+    let active_ctx = selection
+        .then(|| view.active_automation_context(cx))
+        .flatten();
+    if selection && active_ctx.is_none() {
+        return Response::error(
+            ErrorCode::NotFound,
+            "Nothing is selected in the window to pass to the automation",
+        );
+    }
+    let machine = match host {
+        Some(name) => match named(view, name) {
+            Some(machine) => machine,
+            None => return refused(&Error::UnknownHost(name.to_owned())),
+        },
+        None => active_ctx
+            .as_ref()
+            .map(|(m, _)| m.clone())
+            .unwrap_or_else(|| callers(view, caller)),
+    };
+    let Some(host_entry) = view.automations.host(&machine) else {
+        return refused(&Error::UnknownHost(host.unwrap_or("local").to_owned()));
+    };
+    let host_label = host_entry.label.clone();
+    let Some(status) = host_entry.status() else {
+        view.automations.refresh();
+        return refused(&Error::NotRead { host: host_label });
+    };
+
+    // Match by exact path, else unique script name when no path separator is present.
+    let script = status
+        .scripts
+        .iter()
+        .find(|s| s.path == path_or_name)
+        .or_else(|| {
+            if path_or_name.contains('/') || path_or_name.contains('\\') {
+                return None;
+            }
+            let matches: Vec<_> = status
+                .scripts
+                .iter()
+                .filter(|s| s.name == path_or_name)
+                .collect();
+            (matches.len() == 1).then(|| matches[0])
+        });
+    let Some(script) = script.cloned() else {
+        return refused(&Error::NoScript {
+            path: path_or_name.to_owned(),
+            host: host_label,
+        });
+    };
+    if script.state != ScriptState::Active {
+        return Response::error(
+            ErrorCode::Failed,
+            format!(
+                "{} is not approved ({:?}); approve it first",
+                script.name, script.state
+            ),
+        );
+    }
+
+    let (resolved_trigger, resolved_input) = if let Some(explicit) = input {
+        (trigger.map(str::to_owned), Some(explicit))
+    } else if let Some((_, items)) = active_ctx {
+        let matched = match_automations(status, &items)
+            .into_iter()
+            .find(|m| m.path == script.path && trigger.is_none_or(|wanted| m.trigger == wanted));
+        let Some(matched) = matched else {
+            return Response::error(
+                ErrorCode::Failed,
+                format!("The current selection does not match {}", script.name),
+            );
+        };
+        (Some(matched.trigger), matched.input)
+    } else {
+        let caller_pane = caller.terminal_id.as_deref().or(caller.pane_id.as_deref());
+        let trigger_entry = trigger
+            .and_then(|wanted| {
+                script.triggers.iter().find(|t| {
+                    t.name.as_deref() == Some(wanted) || (t.index + 1).to_string() == wanted
+                })
+            })
+            .or_else(|| script.triggers.first());
+        let inferred = match (trigger_entry.and_then(|t| t.for_each), caller_pane) {
+            (Some(InputKind::Pr), Some(pane)) => Some(RunInput::pr_pane(pane)),
+            (Some(InputKind::Pane), Some(pane)) => Some(RunInput::new(
+                InputKind::Pane,
+                vec![ItemRef::Pane {
+                    id: pane.to_owned(),
+                }],
+            )),
+            _ => None,
+        };
+        (trigger.map(str::to_owned), inferred)
+    };
+
+    view.automation_action(
+        &machine,
+        Action::RunNow {
+            path: script.path.clone(),
+            trigger: resolved_trigger,
+            input: resolved_input,
+        },
+        cx,
+    );
+    Response::done(format!("Started {} on {host_label}", script.name))
 }
 
 /// The machine a host named by endpoint ID, or else by label, reaches.
