@@ -47,6 +47,7 @@ mod routes;
 mod service_worker;
 mod shared_files;
 mod shortcuts;
+mod show;
 mod stream;
 #[cfg(unix)]
 mod streaming;

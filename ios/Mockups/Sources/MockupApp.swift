@@ -158,6 +158,11 @@ struct Mockup: View {
         case ("queue", "B"): QueueTray(state: state)
         case ("queue", "C"): QueueBubble(state: state)
         case ("queue", "D"): QueueHeader(state: state)
+        case ("nearby", "Now"): OpenNearbyNow()
+        case ("nearby", "A"): OpenNearbyButton(state: state)
+        case ("nearby", "B"): OpenNearbyCapsule(state: state)
+        case ("nearby", "C"): OpenNearbySheet(state: state)
+        case ("nearby", "D"): OpenNearbyFollow(state: state)
         default: Text("No mockup \(screen) \(variant)")
         }
     }
