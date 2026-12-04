@@ -5,6 +5,8 @@ use super::*;
 mod badge;
 #[cfg(unix)]
 mod batch;
+#[cfg(unix)]
+mod bench;
 mod en_xa;
 #[cfg(unix)]
 mod naming;
