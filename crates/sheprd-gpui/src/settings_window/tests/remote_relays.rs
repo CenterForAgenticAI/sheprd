@@ -51,7 +51,7 @@ fn plain(line: String) -> String {
 fn with_relays(view: &Entity<SettingsWindow>, cx: &mut VisualTestContext) {
     cx.update(|_, cx| Supervisor::set_health(cx, listening(), None));
     view.update(cx, |view, cx| {
-        view.config.remote.relays = vec![HOME.into(), AWAY.into()];
+        view.config.remote.relays = Some(vec![HOME.into(), AWAY.into()]);
         cx.notify();
     });
     draw(cx);
@@ -135,6 +135,36 @@ fn removing_a_relay_saves_the_list_without_it(cx: &mut TestAppContext) {
         *edits.lock().unwrap(),
         [Preference::Remote(Edit::Relays(vec![AWAY.into()]))]
     );
+}
+
+#[gpui::test]
+fn sheprds_relays_once_agreed_to_are_listed_and_stand_by_until_a_phone_uses_them(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx, _) = page(cx);
+    let relays = crate::config::remote::sheprd_relays();
+    let mut standing_by = status();
+    standing_by.relays = relays
+        .iter()
+        .map(|relay| (relay.endpoint.clone(), RelayState::Standby.into()))
+        .collect();
+    let health = Health::Running(standing_by);
+    cx.update(|_, cx| Supervisor::set_health(cx, health.clone(), None));
+    view.update(cx, |view, cx| {
+        view.config.remote.relays = Some(crate::config::remote::sheprd_relays());
+        cx.notify();
+    });
+    draw(cx);
+    for selector in ["remote-relay-0", "remote-relay-1"] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    for relay in &relays {
+        assert_eq!(Standing::of(&relay.endpoint, &health), Standing::Standby);
+        assert_eq!(
+            plain(Standing::of(&relay.endpoint, &health).line()),
+            "Standing by: connects once a paired phone uses it"
+        );
+    }
 }
 
 #[test]
@@ -262,7 +292,7 @@ fn reading_the_list_brings_a_listed_relays_pin_up_to_date(cx: &mut TestAppContex
         pin: Some([1; 32]),
     };
     view.update(cx, |view, cx| {
-        view.config.remote.relays = vec![named.clone(), AWAY.into()];
+        view.config.remote.relays = Some(vec![named.clone(), AWAY.into()]);
         view.load_public_relays(|| Ok(sheprd_list()), cx);
     });
     cx.run_until_parked();
@@ -288,7 +318,7 @@ fn a_list_read_while_settings_saves_updates_pins_once_idle(cx: &mut TestAppConte
         ..Relay::default()
     };
     view.update(cx, |view, cx| {
-        view.config.remote.relays = vec![pinned.clone()];
+        view.config.remote.relays = Some(vec![pinned.clone()]);
         view.saving = true;
         view.load_public_relays(|| Ok(sheprd_list()), cx);
     });

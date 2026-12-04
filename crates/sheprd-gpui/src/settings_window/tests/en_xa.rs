@@ -62,6 +62,29 @@ fn configuration_data(view: &SettingsWindow, _: &App) -> Vec<String> {
         .collect()
 }
 
+/// Remote control: each relay `[remote] relays` names, Sheprd's by
+/// default, and its line, a message beside the relay's own address.
+fn remote_control_data(view: &SettingsWindow, _: &App) -> Vec<String> {
+    use crate::settings_window::pages::remote_control::{Standing, relay_line};
+    view.config
+        .remote
+        .relays()
+        .iter()
+        .flat_map(|relay| {
+            [
+                Standing::Off,
+                Standing::Standby,
+                Standing::Connecting,
+                Standing::Unreported,
+            ]
+            .iter()
+            .map(|standing| relay_line(relay, standing))
+            .chain(relay.label.name.clone())
+            .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// The Plugins preview's example workspace and agent, drawn from the same
 /// reports and rows as the page: names, as the sidebar's are, not messages.
 /// The preview is narrow and truncates them, so each name's prefixes count.
@@ -177,7 +200,7 @@ pages! {
     plugins: Plugins, plugin_preview;
     #[cfg(feature = "cloud")]
     cloud_devices: CloudDevices, cloud_devices_data;
-    remote_control: RemoteControl, none;
+    remote_control: RemoteControl, remote_control_data;
     labs: Labs, none;
     configuration: Configuration, configuration_data;
 }

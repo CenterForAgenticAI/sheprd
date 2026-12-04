@@ -364,3 +364,72 @@ fn herdr_close_target_carries_wsl_distribution_and_session() {
         })
     );
 }
+
+#[test]
+fn a_workspace_holding_only_herdr_2_tabs_closes_them() {
+    let mut core_only = workspace("w7", "/code/app", None);
+    core_only.terminals = vec![
+        crate::hub::layout_terminal("core:tab:4", "editor"),
+        crate::hub::layout_terminal("core:0000-74", "zsh"),
+        crate::hub::layout_terminal("core:tab:4", "split"),
+    ];
+    assert_eq!(
+        crate::hub::core_tabs(&core_only),
+        Some(vec!["core:tab:4".to_owned(), "core:0000-74".to_owned()])
+    );
+    let mut mixed = core_only.clone();
+    mixed
+        .terminals
+        .push(crate::hub::layout_terminal("t2", "zsh"));
+    assert_eq!(crate::hub::core_tabs(&mixed), None, "Herdr 1 closes it");
+    assert_eq!(
+        crate::hub::core_tabs(&workspace("w8", "/code/app", None)),
+        None,
+        "nothing to close"
+    );
+}
+
+#[tokio::test]
+async fn closing_a_herdr_2_only_workspace_never_asks_herdr_1() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut core_only = workspace("w7", "/code/app", None);
+    core_only.terminals = vec![crate::hub::layout_terminal("core:tab:4", "editor")];
+    let layout = Layout {
+        connected: true,
+        boot: "b".into(),
+        working: 0,
+        workspaces: vec![core_only],
+    };
+    let state = state_with(dir.path(), Hub::offline(layout));
+    let (_, token) = signed_in(&state, 7);
+    let request = terminal::authorized(post("/api/v2/workspaces/w7/close", json!({})), &token);
+    let (_, _, body) = send(&state, request).await;
+    // This hub has no core: the close went to it, not to Herdr 1.
+    assert!(!body.contains("unavailable for Herdr 2"), "{body}");
+    assert!(
+        body.contains("Herdr 2 terminal connection was lost"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_herdr_app_space_is_left_to_the_herdr_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut space = workspace("core:space:6131", "/code/app", None);
+    space.terminals = vec![crate::hub::layout_terminal("core:app-tab:31", "editor")];
+    let layout = Layout {
+        connected: true,
+        boot: "b".into(),
+        working: 0,
+        workspaces: vec![space],
+    };
+    let state = state_with(dir.path(), Hub::offline(layout));
+    let (_, token) = signed_in(&state, 7);
+    for path in ["close", "remove-worktree"] {
+        let uri = format!("/api/v2/workspaces/core:space:6131/{path}");
+        let request = terminal::authorized(post(&uri, json!({})), &token);
+        let (status, _, body) = send(&state, request).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+        assert!(body.contains("belongs to the Herdr app"), "{path}: {body}");
+    }
+}

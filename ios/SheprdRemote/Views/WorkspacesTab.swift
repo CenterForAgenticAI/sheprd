@@ -152,8 +152,8 @@ struct WorkspacesTab: View {
     }
 }
 
-/// A computer above its repositories: its name, how the phone reaches it,
-/// whether it is connected, and its CPU and memory. A tap on it collapses
+/// A computer above its repositories: its name, whether it is connected,
+/// and its CPU and memory. A tap on it collapses
 /// or opens the computer; collapsed, it says what it holds, and its status
 /// still says when an agent needs you.
 private struct MachineHeader<Actions: View>: View {
@@ -192,10 +192,10 @@ private struct MachineHeader<Actions: View>: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(collapsed ? "Expand" : "Collapse") \(model.displayName(machine.computer))")
                 Image(systemName: machine.computer.via == nil ? "laptopcomputer" : "server.rack")
+                // No "via NAME" here: the phone reaches a host directly, not
+                // through the computer that added it, and the caption cut
+                // every host's name short. Settings > Computers says it.
                 Text(model.displayName(machine.computer)).font(.headline).lineLimit(1)
-                if let vouching = model.vouching(machine.computer) {
-                    Text("via \(model.displayName(vouching))").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
                 Spacer()
                 MachineStatus(machine: machine)
             }
@@ -249,8 +249,8 @@ struct MachineStatus: View {
             HStack(spacing: 6) {
                 if let waiting = machine.home?.waiting, waiting > 0 {
                     Text(waiting == 1 ? "1 needs you" : "\(waiting) need you").font(.caption.weight(.semibold)).foregroundStyle(.white)
-                        // Squeezed by a long name and "via ...", the pill broke
-                        // "need you" across two lines; the name truncates instead.
+                        // Squeezed by a long name, the pill broke "need you"
+                        // across two lines; the name truncates instead.
                         .fixedSize()
                         .padding(.horizontal, 8).padding(.vertical, 2).background(Home.AgentStatus.blocked.color, in: .capsule)
                 }

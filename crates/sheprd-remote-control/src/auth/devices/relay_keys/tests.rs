@@ -43,7 +43,13 @@ fn device(id: &str, relay: Option<RelayKeys>) -> NewDevice {
 
 fn add(devices: &mut Devices, id: &str, relay: Option<RelayKeys>) -> Result<()> {
     let via = id.starts_with(FLEET_ID).then(|| format!("{FLEET_VIA}abcd"));
-    devices.add_with(device(id, relay), 1, via, Vec::new(), false)
+    devices.add_with(
+        device(id, relay),
+        1,
+        via,
+        crate::auth::links::HostGrant::default(),
+        false,
+    )
 }
 
 fn relay(devices: &Devices, id: &str) -> Option<RelayKeys> {

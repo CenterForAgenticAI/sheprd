@@ -1,7 +1,7 @@
 import SwiftUI
 import SheprdRemoteCore
 
-/// A permission request without choices, in a half-height sheet: what the
+/// A permission request without choices, in a sheet sized to it: what the
 /// agent asks for, shortened to a peek, and the answers pinned in thumb
 /// reach. A long list of answers (an extension's pick list) scrolls with
 /// the request instead, so none falls off the screen. A command shows as
@@ -11,7 +11,7 @@ struct PermissionRequest: View {
     let permission: Permission
     let answer: (PermissionOption) -> Void
     @State private var expanded = false
-    @State private var detent: PresentationDetent = .medium
+    @State private var fit = SheetFit()
 
     var body: some View {
         ScrollView {
@@ -24,13 +24,22 @@ struct PermissionRequest: View {
                 }
                 if !pinsAnswers { answers.padding(.horizontal, -24) }
             }
-            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 12)
+            .measuring($fit.content, frozen: expanded)
         }
-        .safeAreaInset(edge: .bottom) { if pinsAnswers { answers } }
-        .presentationDetents([.medium, .large], selection: $detent)
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom) {
+            if pinsAnswers { answers.measuring($fit.bar) }
+        }
+        .presentationDetents([fit.detent, .large], selection: detent)
         .presentationContentInteraction(.resizes)
         .presentationDragIndicator(.visible)
-        .onChange(of: detent) { _, now in expanded = now == .large }
+    }
+
+    /// Closed, the sheet fits the request; opened, it takes the screen.
+    private var detent: Binding<PresentationDetent> {
+        Binding(get: { expanded ? .large : fit.detent }, set: { expanded = $0 == .large })
     }
 
     /// Approvals stay in thumb reach; a longer list scrolls.
@@ -99,10 +108,7 @@ struct PermissionRequest: View {
     }
 
     private func toggle() {
-        withAnimation(.snappy) {
-            expanded.toggle()
-            detent = expanded ? .large : .medium
-        }
+        withAnimation(.snappy) { expanded.toggle() }
     }
 
     /// Two answers side by side, refusing first; more stack. The "always"

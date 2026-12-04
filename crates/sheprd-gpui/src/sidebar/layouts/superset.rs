@@ -11,7 +11,7 @@ use super::{
         line_height,
         row::{
             Elbow, RowIcon, RowKind, RowLift, RowTree, TokenLook, configured_status_style, guide,
-            leading_status, left_behind, removing_dot, token_column,
+            leading_status, removing_dot, token_column, workspace_name_color,
         },
         scaled,
         tokens::ResolvedToken,
@@ -240,6 +240,7 @@ impl RowLayout for Superset {
             badge,
             removing,
             closed,
+            dormant,
             lines,
             ..
         } = row;
@@ -314,13 +315,14 @@ impl RowLayout for Superset {
             line.fill(
                 div()
                     .debug_selector(|| format!("name-{label}"))
-                    .text_color(rgb(if teleported {
-                        left_behind(text_color(state, theme), theme)
-                    } else if closed {
-                        theme.muted
-                    } else {
-                        text_color(state, theme)
-                    })),
+                    .text_color(rgb(workspace_name_color(
+                        text_color(state, theme),
+                        state.selected,
+                        teleported,
+                        closed,
+                        dormant,
+                        theme,
+                    ))),
                 label,
             )
             // Configured rows show the counts only through `git_status`.
@@ -339,6 +341,7 @@ impl RowLayout for Superset {
                         focused: state.selected,
                         teleported,
                         closed,
+                        dormant,
                     },
                     width,
                     cx,
@@ -410,6 +413,7 @@ impl RowLayout for Superset {
                         focused: state.selected,
                         teleported: false,
                         closed: false,
+                        dormant: false,
                     },
                     width,
                     cx,

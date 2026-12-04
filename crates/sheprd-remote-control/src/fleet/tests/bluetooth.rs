@@ -85,6 +85,7 @@ async fn allow(
                     allow: true,
                     code,
                     hosts: Vec::new(),
+                    declined: Vec::new(),
                     share_github: true,
                     fleet: agreed,
                 },

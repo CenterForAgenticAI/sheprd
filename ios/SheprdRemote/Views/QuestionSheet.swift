@@ -1,8 +1,9 @@
 import SwiftUI
 import SheprdRemoteCore
 
-/// Questions A + B: a bottom sheet in thumb reach that scrolls, so a long
-/// question is never cut short, and grows to full screen when scrolled up.
+/// Questions A + B: a bottom sheet in thumb reach, as tall as the question,
+/// that scrolls, so a long question is never cut short, and grows to full
+/// screen when scrolled up.
 /// A question the agent asked with choices shows each option's
 /// description, takes several picks when the agent allows them, and takes
 /// the person's own words; other requests keep their plain options, the
@@ -15,6 +16,7 @@ struct QuestionSheet: View {
     @State private var chosen: Set<String> = []
     @State private var own = ""
     @FocusState private var typing: Bool
+    @State private var fit = SheetFit()
 
     var body: some View {
         if let question = permission.question {
@@ -36,11 +38,13 @@ struct QuestionSheet: View {
                     .textSelection(.enabled)
                 choices(question)
             }
-            .padding(24)
+            .padding(.horizontal, 24).padding(.top, 28).padding(.bottom, 12)
+            .measuring($fit.content)
         }
+        .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .bottom) { sendBar(question) }
-        .presentationDetents([.medium, .large])
+        .safeAreaInset(edge: .bottom) { sendBar(question).measuring($fit.bar) }
+        .presentationDetents([fit.detent, .large])
         .presentationContentInteraction(.resizes)
         .presentationDragIndicator(.visible)
     }

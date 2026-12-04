@@ -93,6 +93,8 @@ pub struct Stamp {
     navigation: bool,
     moonframe_tools: bool,
     panel: ActivityPanel,
+    /// Bumps when a background checkout activity scan completes with a change.
+    project_activity: u64,
     section: bool,
     sidebar_visible: bool,
     snapshot: Option<Arc<ClientShellSnapshot>>,
@@ -126,6 +128,7 @@ impl PartialEq for Stamp {
             && self.moonframe_tools == other.moonframe_tools
             && self.navigation == other.navigation
             && self.panel == other.panel
+            && self.project_activity == other.project_activity
             && self.section == other.section
             && self.sidebar_visible == other.sidebar_visible
             && self.status == other.status
@@ -294,6 +297,7 @@ impl SheprdWindow {
             devices: self.hosted_devices_stamp(),
             merged: self.merged_worktrees().len(),
             panel: self.activity_panel(),
+            project_activity: self.project_activity.revision(),
             section: self.activity_section().is_some() || self.mod_app().is_some(),
             metrics: self.hosted_metrics(),
             moonframe_tools: self.config.features.moonframe_tools,

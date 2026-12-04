@@ -190,13 +190,20 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             allow,
             code,
             hosts,
+            declined,
             share_github,
             fleet,
         } => {
             let answered = crate::fleet::bluetooth::answer(state, &id, allow, fleet, now, || {
-                state
-                    .auth()
-                    .answer_with_hosts(&id, allow, &code, &hosts, share_github, now)
+                state.auth().answer_with_hosts(
+                    &id,
+                    allow,
+                    &code,
+                    &hosts,
+                    &declined,
+                    share_github,
+                    now,
+                )
             })
             .map(Response::Pairing);
             // An approved phone that sent relay keys reaches this computer

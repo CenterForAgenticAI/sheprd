@@ -19,6 +19,7 @@ mod computer_fleet;
 mod fleet_line;
 mod hosts;
 mod link;
+mod relays;
 mod share_github;
 
 /// What keeps this computer advertised for nearby pairing.
@@ -57,6 +58,12 @@ pub(crate) struct PairingDialog {
     /// advertising this computer for pairing.
     _nearby: Option<NearbyAdvert>,
     _task: Option<Task<()>>,
+    /// Whether to use Sheprd's relays, asked before the first QR while
+    /// `[remote] relays` is unset (`relays`).
+    relays: relays::RelayAsk,
+    _relays_task: Option<Task<()>>,
+    #[cfg(test)]
+    pub(crate) saved_relays: Vec<Vec<crate::config::remote::Relay>>,
 }
 
 impl PairingDialog {
@@ -67,6 +74,7 @@ impl PairingDialog {
         self._nearby = None;
         self._lease = None;
         self._task = None;
+        self._relays_task = None;
         self._addresses_task = None;
         if let (Some(client), Some(id)) = (self.client.take(), self.pairing.id())
             && self.pairing.cancels_on_close()
@@ -107,9 +115,14 @@ impl SheprdWindow {
             (Some(_), true) => Pairing::new(true),
             (None, true) => Pairing::failed(fl!("remote-pair-unavailable-here")),
         };
+        let ask = relays::RelayAsk::when(
+            self.config.remote.relays_undecided(),
+            client.is_some() && self.config.remote.enabled,
+        );
+        // Asking first: the QR waits for the answer.
         let task = client
             .clone()
-            .filter(|_| self.config.remote.enabled)
+            .filter(|_| self.config.remote.enabled && ask == relays::RelayAsk::Settled)
             .map(|client| Self::drive_pairing(client, cx));
         self.menu.remote_pairing = Some(PairingDialog {
             pairing: pairing.with_address(address),
@@ -123,6 +136,10 @@ impl SheprdWindow {
             _lease: Supervisor::lease(cx),
             _nearby: None,
             _task: task,
+            relays: ask,
+            _relays_task: None,
+            #[cfg(test)]
+            saved_relays: Vec::new(),
         });
         self.menu.page = Some(Page::RemoteControl);
         cx.notify();
@@ -222,6 +239,7 @@ impl SheprdWindow {
                 .filter(|_| allow && dialog.join_fleet)
                 .and_then(|line| line.agrees().map(str::to_owned));
             dialog.pairing.set_fleet(agreed);
+            dialog.pairing.set_declined(hosts::unticked(&dialog.hosts));
             dialog.pairing.answer_with_hosts(allow, ticked);
             cx.notify();
         }
@@ -330,6 +348,7 @@ impl SheprdWindow {
             return div();
         };
         let body = match dialog.pairing.phase() {
+            _ if let Some(question) = self.pairing_relays(cx) => question,
             Phase::Off => self.pairing_message(
                 &fl!("remote-pair-off"),
                 &fl!("remote-pair-off-detail"),
