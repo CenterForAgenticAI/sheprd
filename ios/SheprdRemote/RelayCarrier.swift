@@ -44,8 +44,8 @@ final class RelayCarrier {
         }
         for pick in plan.due(machines, at: .now) {
             Task {
-                let settled = await follow(pick)
-                plan.finished(pick.far.device, settled: settled, at: .now)
+                let quiet = await follow(pick)
+                plan.finished(pick.far.device, quiet: quiet, at: .now)
             }
         }
     }
@@ -60,8 +60,8 @@ final class RelayCarrier {
         generations[device, default: 0] == generation
     }
 
-    /// Follows one attempt; whether its answer holds for a while.
-    private func follow(_ pick: HostRelayPlan.Pick) async -> Bool {
+    /// Follows one attempt; how long its answer holds, nil when it does not.
+    private func follow(_ pick: HostRelayPlan.Pick) async -> TimeInterval? {
         let far = pick.far
         let generation = generations[far.device, default: 0]
         let keys = RelayKeyPair()
@@ -70,7 +70,7 @@ final class RelayCarrier {
             request = try Self.sign(keys, for: far)
         } catch {
             log.error("could not sign relay keys for \(far.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return false
+            return nil
         }
         let deadline = ContinuousClock.now + Self.patience
         while ContinuousClock.now < deadline, current(far.device, generation) {
@@ -82,39 +82,39 @@ final class RelayCarrier {
                 state = .pending
             } catch {
                 log.info("\(pick.near.name, privacy: .public) did not carry relay keys to \(far.name, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                return false
+                return nil
             }
             switch state {
             case .pending:
-                do { try await Task.sleep(for: Self.poll) } catch { return false }
+                do { try await Task.sleep(for: Self.poll) } catch { return nil }
             case let .relayed(info, proof):
                 guard HostRelay.proven(proof, info: info, for: request) else {
                     log.error("an answer for \(far.name, privacy: .public) was not signed by it")
-                    return false
+                    return nil
                 }
                 // Reached directly meanwhile: what it holds now came from
                 // there, and these keys would replace them here.
-                guard current(far.device, generation) else { return false }
-                guard let record = RelayRecord.make(from: info, keys: keys) else { return false }
+                guard current(far.device, generation) else { return nil }
+                guard let record = RelayRecord.make(from: info, keys: keys) else { return nil }
                 log.notice("\(pick.near.name, privacy: .public) carried relay keys to \(far.name, privacy: .public)")
                 onRelay(far.device, record)
-                return true
+                return HostRelayPlan.settled
             case let .kept(proof):
                 guard HostRelay.proven(proof, info: nil, for: request) else {
                     log.error("an answer for \(far.name, privacy: .public) was not signed by it")
-                    return false
+                    return nil
                 }
-                log.info("\(far.name, privacy: .public) keeps relay keys but listens on no relay")
-                return true
+                log.info("\(far.name, privacy: .public) keeps relay keys but listens on no relay yet")
+                return HostRelayPlan.unlisted
             case .elsewhere:
                 log.info("\(pick.near.name, privacy: .public) does not connect to \(far.name, privacy: .public)")
-                return true
+                return HostRelayPlan.settled
             case let .failed(reason):
                 log.error("\(pick.near.name, privacy: .public) could not carry relay keys to \(far.name, privacy: .public): \(reason, privacy: .public)")
-                return false
+                return nil
             }
         }
-        return false
+        return nil
     }
 
     /// `keys`, signed with this phone's key for `far`.

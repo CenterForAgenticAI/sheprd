@@ -60,7 +60,7 @@ fn a_labelled_row_names_its_address_description_and_tags() {
 fn removing_a_relay_keeps_the_others_labels(cx: &mut TestAppContext) {
     let (view, cx, edits) = page(cx);
     view.update(cx, |view, cx| {
-        view.config.remote.relays = vec!["https://sfo3.example.org".into(), fra3()];
+        view.config.remote.relays = Some(vec!["https://sfo3.example.org".into(), fra3()]);
         cx.notify();
     });
     draw(cx);

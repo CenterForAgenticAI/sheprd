@@ -278,6 +278,9 @@ impl SheprdWindow {
             // under it whichever backend keeps each.
             let merged = sessions.merged();
             let sharing = crate::shared_checkout::HostSharing::of_sessions([&*merged]);
+            let activity = (!multi || !endpoint.collapsed).then(|| {
+                self.device_activity(endpoint_index, endpoint, selected, &merged, kept_front, cx)
+            });
             let workspaces = &merged.workspaces;
             let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
                 workspaces,
@@ -601,6 +604,9 @@ impl SheprdWindow {
                         ),
                         removing: removing_row,
                         closed: closed_project,
+                        dormant: activity.as_ref().is_some_and(|activity| {
+                            activity.dormant(workspace, closed_project, focused, shown_status)
+                        }),
                         status: shown_status,
                         lines,
                     })),

@@ -91,14 +91,32 @@ struct HostRelayTests {
             (studio, .online(origin: "o")), (m4, .online(origin: "o")), (framework, .offline(reason: "")),
         ]
         #expect(plan.due(machines, at: now).count == 1)
-        plan.finished("framework", settled: true, at: now)
+        plan.finished("framework", quiet: HostRelayPlan.settled, at: now)
         // Another near computer is not tried either, until the day is over.
         #expect(plan.due(machines, at: now + HostRelayPlan.retry).isEmpty)
         #expect(plan.due(machines, at: now + HostRelayPlan.settled).count == 1)
         // Reached directly, it starts over.
-        plan.finished("framework", settled: true, at: now)
+        plan.finished("framework", quiet: HostRelayPlan.settled, at: now)
         plan.forget("framework")
         #expect(plan.due(machines, at: now + 1).count == 1)
+    }
+
+    @Test func keysKeptWithoutARelayAreCarriedAgainSoonThroughTheSameComputer() {
+        var plan = HostRelayPlan()
+        let studio = Self.computer("studio", fingerprint: "11")
+        let host = Self.computer("framework", fingerprint: "22", via: "11")
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let machines: [(computer: Computer, status: LinkStatus)] = [
+            (studio, .online(origin: "o")), (host, .offline(reason: "")),
+        ]
+        #expect(plan.due(machines, at: now).count == 1)
+        // The host was paired before the computer that vouched for it
+        // shared its relays: it gets them soon, so the phone asks again
+        // then, through that same computer, not a day later.
+        plan.finished("framework", quiet: HostRelayPlan.unlisted, at: now)
+        #expect(plan.due(machines, at: now + HostRelayPlan.unlisted - 1).isEmpty)
+        #expect(plan.due(machines, at: now + HostRelayPlan.unlisted).map(\.near.device) == ["studio"])
+        #expect(HostRelayPlan.unlisted < HostRelayPlan.retry)
     }
 
     @Test func theComputerThatVouchedIsAskedFirstAndOneWithRelaysIsLeftAlone() {

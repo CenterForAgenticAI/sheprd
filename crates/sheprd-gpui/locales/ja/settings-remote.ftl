@@ -45,6 +45,7 @@ settings-remote-relays-none = リレーなし。スマートフォンは同じ�
 settings-remote-relays-note = ペアリング済みのスマートフォンは、直接の経路がない場合にリレーを経由します。リレーから見えるのは暗号化された通信だけです。新しいリレーは、スマートフォンが次に直接接続したときに伝わります。
 settings-remote-relay-listening = 待ち受け中
 settings-remote-relay-listening-rtt = 待ち受け中 · { $ms } ms
+settings-remote-relay-standby = 待機中: ペアリングしたスマートフォンが使うと接続します
 settings-remote-relay-connecting = 接続中…
 settings-remote-relay-failed = 失敗：{ $error }
 settings-remote-relay-unreported = デーモンからまだ報告がありません。

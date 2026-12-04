@@ -149,6 +149,12 @@ pub enum Request {
         /// with too (`hosts`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         hosts: Vec<hosts::HostId>,
+        /// The hosts the dialog listed and the user left unticked, which
+        /// stay asking (`hosts`), even ones this daemon no longer lists.
+        /// An older Sheprd sends none; the hosts listed here and not
+        /// ticked are declined either way.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        declined: Vec<hosts::HostId>,
         /// Whether the phone may borrow this computer's GitHub sign-in
         /// (`github`), as the dialog's switch says. On unless an approval
         /// says otherwise, as an older Sheprd's never does.
@@ -660,6 +666,9 @@ impl From<RelayState> for RelayStatus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum RelayState {
+    /// Configured, not connected: no paired device can dial in yet, so the
+    /// daemon connects once one gives its relay keys or a pairing opens.
+    Standby,
     Connecting,
     Listening {
         /// The round trip to the relay, in milliseconds, which tells how

@@ -165,21 +165,22 @@ fn remote_edits_write_what_loading_reads() -> anyhow::Result<()> {
             port: 9443,
             presence: true,
             push_relay: true,
-            relays: vec![
+            relays: Some(vec![
                 "https://relay.example.org".into(),
                 "https://eu.example.org/relay".into(),
-            ],
+            ]),
             web_share: false,
         }
     );
-    // Removing the last relay leaves an empty list, not a stale one.
+    // Removing the last relay leaves an empty list, not a stale one, and
+    // the layered loader keeps it: an empty list is a decision, never read
+    // back as undecided, or pairing would ask again.
     Config::save_preference_path(Preference::Remote(Edit::Relays(Vec::new())), &path)?;
-    assert!(
-        Config::parse(&fs::read_to_string(&path)?)?
-            .remote
-            .relays
-            .is_empty()
+    assert_eq!(
+        Config::parse(&fs::read_to_string(&path)?)?.remote.relays,
+        Some(Vec::new())
     );
+    assert!(Config::parse("")?.remote.relays_undecided());
     Config::save_preference_path(
         Preference::Remote(Edit::Certificate(Certificate::Own)),
         &path,

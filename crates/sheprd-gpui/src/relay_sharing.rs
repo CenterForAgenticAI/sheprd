@@ -69,6 +69,49 @@ impl Link {
     }
 }
 
+/// This computer's relays and the name it shares them under, to offer
+/// one machine at once: a machine just set up for a phone takes them before
+/// the phone first looks for it there, so a phone that cannot reach it
+/// directly finds it on a relay rather than giving up on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Shared {
+    source: String,
+    relays: Vec<String>,
+}
+
+impl Shared {
+    /// What this computer shares now; `None` before the settings were read
+    /// or while it lists no relay.
+    pub(crate) fn current(cx: &App) -> Option<Self> {
+        let this = cx.try_global::<RelaySharing>()?;
+        let relays = this.relays.clone().filter(|relays| !relays.is_empty())?;
+        Some(Self {
+            source: this.source.clone(),
+            relays,
+        })
+    }
+
+    /// Offers these relays to the machine `target` reaches; whether it took
+    /// them. Blocking: it reads the listen tokens and runs SSH.
+    pub(crate) fn share(
+        self,
+        target: &ConnectTarget,
+        cancelled: &AtomicBool,
+    ) -> Result<bool, Error> {
+        sync::share(target, self.offer(), cancelled)
+    }
+
+    /// The offer, with this computer's listen tokens for these relays. Reads
+    /// a file: call it off the UI thread.
+    fn offer(self) -> sheprd_remote_control::control::relays::Offer {
+        sheprd_remote_control::control::relays::Offer {
+            tokens: crate::remote::relay_token::shared(&self.relays),
+            source: self.source,
+            relays: self.relays,
+        }
+    }
+}
+
 /// This computer's relays and each connected machine's link.
 #[derive(Default)]
 pub(crate) struct RelaySharing {
@@ -106,6 +149,7 @@ impl RelaySharing {
                 config
                     .remote
                     .relays
+                    .unwrap_or_default()
                     .into_iter()
                     .map(|relay| relay.endpoint)
                     .collect()
@@ -138,6 +182,28 @@ impl RelaySharing {
         cx.update_global::<Self, _>(|this, _| {
             for link in this.links.values_mut() {
                 link.resend = true;
+            }
+        });
+        Self::tick(cx);
+    }
+
+    /// A pairing job offered `target` the relays as they were when it
+    /// started, outside the offers tracked here: offer it the current ones
+    /// again, so a relay removed meanwhile is withdrawn there too.
+    pub(crate) fn reoffer(cx: &mut App, target: &ConnectTarget) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let now = Instant::now();
+        cx.update_global::<Self, _>(|this, _| {
+            let ids: Vec<String> = this
+                .machines(now)
+                .into_iter()
+                .filter(|(_, reached)| reached == target)
+                .map(|(id, _)| id)
+                .collect();
+            for id in ids {
+                this.links.entry(id).or_default().resend = true;
             }
         });
         Self::tick(cx);
@@ -211,11 +277,11 @@ impl RelaySharing {
             let (source, offered) = (source.clone(), relays.clone());
             let task = cx.background_executor().spawn(async move {
                 // Read here, off the UI thread: the tokens are a file.
-                let offer = sheprd_remote_control::control::relays::Offer {
-                    tokens: crate::remote::relay_token::shared(&offered),
+                let offer = Shared {
                     source,
                     relays: offered,
-                };
+                }
+                .offer();
                 sync::share(&target, offer, &AtomicBool::new(false))
             });
             let sent = relays.clone();

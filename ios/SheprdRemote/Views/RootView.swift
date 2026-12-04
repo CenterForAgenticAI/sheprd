@@ -249,6 +249,16 @@ extension RootView {
         // `-demo YES` explores the demo, as its button does, and
         // `-demoChat PANE` then opens one of its chats (`DemoData`).
         if defaults.bool(forKey: "demo") { model.startDemo() }
+        // `-demoChurn YES` has its computers report every 0.3 s, as live
+        // ones do with each agent's status (`MenuScrollTests`).
+        if defaults.bool(forKey: "demoChurn") {
+            Task { [fleet = model.fleet] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    fleet.demoChurn()
+                }
+            }
+        }
         if let pane = defaults.string(forKey: "demoChat"),
            let item = model.fleet.chatItems.first(where: { $0.key.pane == pane && DemoFleet.owns($0.key.device) }) {
             model.pendingRoute = .chat(item.key, title: item.chat.title)

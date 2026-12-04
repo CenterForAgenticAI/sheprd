@@ -115,7 +115,7 @@ impl Plan {
         for host in &config.github_hosts {
             args.extend(["--github-host".into(), host.into()]);
         }
-        for relay in &config.relays {
+        for relay in config.relays() {
             args.extend(["--relay".into(), relay.endpoint.as_str().into()]);
             for (option, value) in relay.label.args() {
                 args.extend([option.into(), value.into()]);

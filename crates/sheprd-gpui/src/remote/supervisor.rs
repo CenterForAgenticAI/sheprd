@@ -598,6 +598,22 @@ impl Supervisor {
         cx.try_global::<Self>()?.failure.clone()
     }
 
+    /// Whether the service was last changed to run with `relays` as
+    /// `[remote] relays`, and is not being changed now: saved settings
+    /// reach the daemon only once applied, by a restart.
+    pub(crate) fn applied_relays(
+        cx: &App,
+        relays: &[sheprd_remote_control::app::config::Relay],
+    ) -> bool {
+        cx.try_global::<Self>().is_some_and(|supervisor| {
+            !supervisor.reconciling
+                && supervisor
+                    .synced
+                    .as_ref()
+                    .is_some_and(|synced| synced.relays.as_deref() == Some(relays))
+        })
+    }
+
     /// Whether the service is being changed now.
     pub(crate) fn busy(cx: &App) -> bool {
         cx.try_global::<Self>()
@@ -718,6 +734,13 @@ impl Supervisor {
             send,
             ..Self::default()
         });
+    }
+
+    /// Takes settings as the config watcher would, as tests outside this
+    /// module do.
+    #[cfg(test)]
+    pub(crate) fn apply_config_for_tests(cx: &mut App, config: RemoteConfig) {
+        Self::apply_config(cx, config);
     }
 
     /// Replaces the restart, as tests outside this module do.
