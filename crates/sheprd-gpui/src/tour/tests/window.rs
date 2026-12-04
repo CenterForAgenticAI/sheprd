@@ -293,3 +293,32 @@ fn the_spotlight_bubble_fits_the_window_at_large_text(cx: &mut gpui::TestAppCont
         draw(cx);
     }
 }
+
+#[gpui::test]
+fn show_me_ignores_a_hidden_part_and_does_not_keep_redrawing(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(1000., cx);
+    view.update(cx, |view, cx| {
+        view.status_bar_visible = false;
+        cx.notify();
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.open_tour(Chapter::Machines, window, cx))
+    });
+    draw(cx);
+    // The status bar is hidden: no button, and Shift-Enter does nothing.
+    assert!(cx.debug_bounds("tour-show-me").is_none());
+    cx.simulate_keystrokes("shift-enter");
+    assert_eq!(stage(&view, cx), Some(Stage::Deck(Chapter::Machines)));
+    // A spot whose part went away shows the deck and asks for no frames.
+    view.update(cx, |view, _| view.tour.show_me());
+    draw(cx);
+    draw(cx);
+    assert!(cx.debug_bounds("tour-bubble").is_none());
+    assert!(cx.debug_bounds("tour-deck").is_some());
+    view.read_with(cx, |view, _| {
+        let stage = view.tour.stage().unwrap();
+        assert!(matches!(stage, Stage::Spot(..)));
+        assert!(!view.bubble_unmeasured(stage));
+    });
+}

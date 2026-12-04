@@ -216,10 +216,12 @@ impl SheprdWindow {
             ("escape", Some(Stage::Spot(..))) => self.tour.back(),
             ("escape", _) => return self.close_tour(window, cx),
             ("enter" | "space", Some(Stage::Deck(chapter)))
-                if keystroke.modifiers.shift && Spot::of(chapter).is_some() =>
+                if keystroke.modifiers.shift && self.spot_shown(chapter).is_some() =>
             {
                 self.tour.show_me();
             }
+            // Show me with nothing drawn to show: the deck stays.
+            ("enter" | "space", Some(Stage::Deck(_))) if keystroke.modifiers.shift => {}
             ("enter" | "space", _) => self.tour.next(),
             ("right", _) if !rtl => self.tour.next(),
             ("left", _) if rtl => self.tour.next(),
@@ -231,6 +233,29 @@ impl SheprdWindow {
             window.focus(&self.focus, cx);
         }
         cx.notify();
+    }
+
+    /// Where `stage` lights the window, if it is a spot whose part is drawn.
+    fn tour_lit(&self, stage: Stage) -> Option<Bounds<Pixels>> {
+        match stage {
+            Stage::Spot(_, spot) => self.tour_chrome()?.area(spot),
+            Stage::Deck(_) => None,
+        }
+    }
+
+    /// Whether `stage` draws a bubble the last frame did not measure, which
+    /// is placed from an estimate and again once the next frame knows its
+    /// size. Only a lit spot draws one: a spot whose part is hidden shows
+    /// the deck, with nothing to measure and no frame to wait for.
+    pub(super) fn bubble_unmeasured(&self, stage: Stage) -> bool {
+        self.tour_lit(stage).is_some() && self.tour.anchors.bubble.get().is_none()
+    }
+
+    /// The part of the window `chapter` points at, while it is drawn: what
+    /// Show me, by button or Shift-Enter, can light.
+    fn spot_shown(&self, chapter: Chapter) -> Option<Spot> {
+        let spot = Spot::of(chapter)?;
+        self.tour_chrome()?.area(spot).map(|_| spot)
     }
 
     pub(super) fn tour_chrome(&self) -> Option<Chrome> {
@@ -256,18 +281,11 @@ impl SheprdWindow {
         }
         let shown = self.tour.shown();
         let stage = self.tour.stage()?;
-        // A bubble not measured yet is placed from an estimate, and again
-        // once the next frame knows its size.
-        let unmeasured =
-            matches!(stage, Stage::Spot(..)) && self.tour.anchors.bubble.get().is_none();
-        if self.tour.moving() || unmeasured {
+        let viewport = window.viewport_size();
+        let lit = self.tour_lit(stage);
+        if self.tour.moving() || self.bubble_unmeasured(stage) {
             window.request_animation_frame();
         }
-        let viewport = window.viewport_size();
-        let lit = match stage {
-            Stage::Spot(_, spot) => self.tour_chrome().and_then(|chrome| chrome.area(spot)),
-            Stage::Deck(_) => None,
-        };
         let root = div()
             .id("tour")
             .debug_selector(|| "tour".into())
@@ -375,10 +393,7 @@ impl SheprdWindow {
                         cx.notify();
                     }))
             }));
-        let show_me = Spot::of(current).filter(|spot| {
-            self.tour_chrome()
-                .is_some_and(|chrome| chrome.area(*spot).is_some())
-        });
+        let show_me = self.spot_shown(current);
         let page = div()
             .flex_1()
             .min_w_0()
