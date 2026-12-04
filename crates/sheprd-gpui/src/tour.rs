@@ -168,6 +168,8 @@ pub(crate) struct Tour {
     pub(crate) page: ScrollHandle,
     /// Whether the last frame left the tour behind a menu or an agent's card.
     pub(crate) held: bool,
+    /// What held the keyboard when the tour opened, which it gets back.
+    pub(crate) return_focus: Option<FocusHandle>,
 }
 
 impl Tour {
@@ -179,6 +181,7 @@ impl Tour {
             anchors: Anchors::default(),
             page: ScrollHandle::new(),
             held: false,
+            return_focus: None,
         }
     }
 

@@ -4,6 +4,7 @@ use super::{Chapter, Chrome, Offer, Spot, Stage, Text, content};
 use crate::{
     SheprdWindow,
     config::{Theme, corners, mix},
+    core_terminals::recent::RecentCorePane,
     direction::Logical,
     i18n::fl,
 };
@@ -162,6 +163,10 @@ impl SheprdWindow {
                 return false;
             }
         }
+        // What holds the keyboard now gets it back when the tour closes.
+        if !self.tour.is_open() {
+            self.tour.return_focus = window.focused(cx).filter(|focus| *focus != self.tour.focus);
+        }
         // However it opens, it was seen: the first-run offer is spent.
         if let Some(save) = Offer::take(cx) {
             save.detach();
@@ -188,8 +193,36 @@ impl SheprdWindow {
 
     pub(crate) fn close_tour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tour.close();
-        window.focus(&self.focus, cx);
+        self.return_tour_focus(window, cx);
         cx.notify();
+    }
+
+    /// Gives the keyboard back as the tour closes: to what held it when the
+    /// tour opened, else to the pane in front. The window's own handle alone
+    /// is not enough: a Herdr 2 tab or shell keeps its own, and on a first
+    /// run the tour opens before that pane ever had the keyboard.
+    fn return_tour_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self
+            .tour
+            .return_focus
+            .take()
+            .filter(|focus| *focus != self.focus);
+        if let Some(focus) = held {
+            window.focus(&focus, cx);
+            return;
+        }
+        window.focus(&self.focus, cx);
+        match self.recent_core_focus(None, cx) {
+            Some(RecentCorePane::Tab { tab, .. }) => {
+                self.focus_core_terminal(tab, window, cx);
+            }
+            Some(RecentCorePane::Shell { .. }) => {
+                if let Some(view) = self.core_fallback_view() {
+                    window.focus(&view.read(cx).focus_handle().clone(), cx);
+                }
+            }
+            None => {}
+        }
     }
 
     /// Offers the tour on a new install's first run, once a window is ready
@@ -238,7 +271,7 @@ impl SheprdWindow {
         }
         cx.stop_propagation();
         if !self.tour.is_open() {
-            window.focus(&self.focus, cx);
+            self.return_tour_focus(window, cx);
         }
         cx.notify();
     }
@@ -518,7 +551,7 @@ impl SheprdWindow {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.tour.next();
                             if !this.tour.is_open() {
-                                window.focus(&this.focus, cx);
+                                this.return_tour_focus(window, cx);
                             }
                             cx.notify();
                         })),

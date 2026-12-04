@@ -373,3 +373,28 @@ fn the_tour_never_covers_an_agents_card(cx: &mut gpui::TestAppContext) {
         })
     });
 }
+
+#[gpui::test]
+fn closing_gives_the_keyboard_back_to_what_held_it(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = window(1000., cx);
+    // Something of its own holds the keyboard, as a Herdr 2 pane does.
+    let pane = cx.update(|_, cx| cx.focus_handle());
+    cx.update(|window, cx| {
+        window.focus(&pane, cx);
+        view.update(cx, |view, cx| view.open_tour(Chapter::Welcome, window, cx));
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        assert!(view.read(cx).tour.focus.is_focused(window));
+    });
+    click("tour-skip", cx);
+    cx.update(|window, _| assert!(pane.is_focused(window)));
+    // With nothing held before, the window's own terminal takes it.
+    cx.update(|window, cx| {
+        window.blur(cx);
+        view.update(cx, |view, cx| view.open_tour(Chapter::Welcome, window, cx));
+    });
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| assert!(view.read(cx).focus.is_focused(window)));
+}
