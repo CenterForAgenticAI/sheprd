@@ -6,7 +6,7 @@
 //! carry that.
 
 use crate::SheprdWindow;
-#[cfg(windows)]
+#[cfg(any(target_os = "macos", windows))]
 use crate::browser::TabId;
 use gpui::*;
 
@@ -57,10 +57,7 @@ impl SheprdWindow {
         #[cfg(any(target_os = "macos", windows))]
         {
             self.browser.pages.set_theme(&self.theme);
-            let mut live = self.live_pages(cx);
-            live.extend(self.shown_chat_pages());
-            #[cfg(target_os = "macos")]
-            live.retain(|id| !self.machine_is_dark(*id, cx));
+            let live = self.presentable_pages(cx);
             // A tab's zoom may change in any window, or from the command
             // line, so each window's pages follow the store as they show.
             if let Some(store) = super::store(cx) {
@@ -88,6 +85,24 @@ impl SheprdWindow {
             let _ = cx;
             false
         }
+    }
+
+    /// The pages the window draws this frame, before any covered on
+    /// Windows are left out. A section or mod app takes the body and draws
+    /// no groups or chats, so none is laid out: a page left shown would keep
+    /// its last place, or wry's top left corner if it never had one, and take
+    /// the clicks there from the section drawn over it.
+    #[cfg(any(target_os = "macos", windows))]
+    pub(crate) fn presentable_pages(&self, cx: &App) -> Vec<TabId> {
+        if self.activity_section().is_some() || self.mod_app().is_some() {
+            self.chats.presented.borrow_mut().clear();
+            return Vec::new();
+        }
+        let mut live = self.live_pages(cx);
+        live.extend(self.shown_chat_pages());
+        #[cfg(target_os = "macos")]
+        live.retain(|id| !self.machine_is_dark(*id, cx));
+        live
     }
 
     /// The pages of `live` that nothing the window draws reaches, and

@@ -199,7 +199,7 @@ jobs:
     # fork's pull request, or a bot's such as Dependabot's, which brings in
     # new dependencies' build scripts, stays on hosted runners.
     runs-on: ${{ fromJSON((github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.pull_request.author_association))) && (matrix.runner == 'macos-15' && vars.CI_MACOS_RUNNER || matrix.runner == 'ubuntu-24.04-arm' && vars.CI_LINUX_ARM_RUNNER) || toJSON(matrix.runner)) }}
-    timeout-minutes: ${{ matrix.runner == 'macos-15' && 120 || 60 }}
+    timeout-minutes: ${{ matrix.runner == 'macos-15' && 120 || (matrix.runner == 'ubuntu-24.04-arm' && matrix.features == 'all') && 90 || 60 }}
     permissions:
       contents: read
     env:
@@ -314,6 +314,11 @@ jobs:
       - name: Test default features and executable CLI
         if: matrix.features == 'default' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}"
+      # Hosted ubuntu-24.04-arm runners OOM when Cargo compiles and links
+      # sheprd-gpui's lib, bin, and integration-test targets in parallel.
+      - name: Limit build jobs on hosted Linux ARM64 all-features
+        if: runner.environment != 'self-hosted' && matrix.runner == 'ubuntu-24.04-arm' && matrix.features == 'all'
+        run: echo "CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV"
       - name: Test integration-feature build and executable CLI
         if: matrix.features == 'all' && env.SCOPE != ''
         run: read -ra scope <<< "$SCOPE" && cargo test --locked "${scope[@]}" --all-features
