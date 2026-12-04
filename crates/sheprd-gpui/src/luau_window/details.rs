@@ -166,7 +166,7 @@ fn repositories(root: &Path, deadline: Instant) -> Vec<PathBuf> {
     found
 }
 
-fn checkout_details(repo: &Path, deadline: Instant) -> Value {
+fn checkout_counts(repo: &Path, deadline: Instant) -> HashMap<String, (String, String)> {
     let read = |args: &[&str]| git(repo, args, deadline);
     let diff = read(&[
         "diff",
@@ -189,14 +189,33 @@ fn checkout_details(repo: &Path, deadline: Instant) -> Value {
         ])
     })
     .unwrap_or_default();
-    let counts: HashMap<_, _> = diff
-        .split_terminator('\0')
+    parse_counts(&diff)
+}
+
+fn parse_counts(diff: &str) -> HashMap<String, (String, String)> {
+    diff.split_terminator('\0')
         .filter_map(|row| {
             let mut fields = row.splitn(3, '\t');
-            let counts = (fields.next()?, fields.next()?);
-            Some((fields.next()?, counts))
+            // Some Git versions write CRLF warnings before the first record.
+            let added = fields.next()?.rsplit('\n').next()?.trim();
+            let removed = fields.next()?.trim();
+            let valid = |count: &str| {
+                count == "-" || count.bytes().all(|c| c.is_ascii_digit()) && !count.is_empty()
+            };
+            if !valid(added) || !valid(removed) {
+                return None;
+            }
+            Some((
+                fields.next()?.to_owned(),
+                (added.to_owned(), removed.to_owned()),
+            ))
         })
-        .collect();
+        .collect()
+}
+
+fn checkout_details(repo: &Path, deadline: Instant) -> Value {
+    let read = |args: &[&str]| git(repo, args, deadline);
+    let counts = checkout_counts(repo, deadline);
     let changes = read(&["status", "--porcelain=v1", "--no-renames", "-z"]).map(|status| {
         status.split_terminator('\0').take(200).filter_map(|row| {
             let path = row.get(3..)?;
@@ -286,25 +305,17 @@ fn snapshot(scope: &str, wanted: &str, directory: &str) -> Value {
         .find(|repo| repo.as_path() == Path::new(wanted))
         .or_else(|| repos.first());
     let git = selected.map(|repo| checkout_details(repo, deadline));
-    let counts: HashMap<String, (String, String)> = git
-        .as_ref()
-        .and_then(|git| git.get("changes"))
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|change| {
-            let path = change.get("path")?.as_str()?.to_owned();
-            let counts = change.get("counts")?.as_array()?;
-            Some((
-                path,
-                (
-                    counts.first()?.as_str()?.to_owned(),
-                    counts.get(1)?.as_str()?.to_owned(),
-                ),
-            ))
-        })
-        .collect();
-    let files = files(root, directory, selected.map(PathBuf::as_path), &counts);
+    let browsed = root.join(directory).canonicalize().ok();
+    let files_repo = browsed.as_ref().and_then(|dir| {
+        repos
+            .iter()
+            .filter(|repo| repo.canonicalize().is_ok_and(|repo| dir.starts_with(repo)))
+            .max_by_key(|repo| repo.components().count())
+    });
+    let counts = files_repo
+        .map(|repo| checkout_counts(repo, deadline))
+        .unwrap_or_default();
+    let files = files(root, directory, files_repo.map(PathBuf::as_path), &counts);
     json!({ "scope": scope, "repos": repos, "git": git, "files": files,
         "directory": directory, "parent": Path::new(directory).parent() })
 }

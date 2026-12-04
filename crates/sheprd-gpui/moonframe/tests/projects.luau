@@ -10,7 +10,7 @@ local app = {
 	sheprd = desktop,
 	sheprd_details = { scope = "/projects", repos = { "/projects/web", "/projects/api" }, directory = "",
 		files = { {name = "src", relative = "src", dir = true} },
-		git = { path = "/projects/web", branch = "main", changes = { { path = "notes.md", status = "M", counts = {"2","1"} } }, commits = {"abc123 Update notes"} } },
+		git = { path = "/projects/web", branch = "main", changes = { { path = "notes.md", status = "M", counts = {"2","1"} } }, log = { { sha = "abc123", short = "abc123", parents = {}, author = "Ada", subject = "Update notes" } } } },
 }
 local function has(node, value)
 	if type(node) ~= "table" then return false end
@@ -42,7 +42,7 @@ return mod {
 		local pane = details.init(nil)
 		assert(has(details.view(pane, app), "notes.md"))
 		details.update(pane, {tab = "files"})
-		assert(has(details.view(pane, app), "▸ src"))
+		assert(has(details.view(pane, app), "src"))
 		details.update(pane, {tab = "agents"})
 		assert(has(details.view(pane, app), "Builder"))
 		app.sheprd_details.scope = "/other"
