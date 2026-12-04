@@ -294,7 +294,7 @@ async fn send(
     let Ok(json) = serde_json::to_string(message) else {
         return Some(Ending::SendFailed);
     };
-    let frame = match encoding.frame(json) {
+    let frame = match encoding.frame(message, json) {
         Ok(frame) => frame,
         Err(error) => {
             tracing::warn!(%error, "a live message could not be compressed");

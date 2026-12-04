@@ -6,7 +6,10 @@
 //! messages.
 
 use super::fixtures::dir;
-use crate::native::frames::{LiveQuery, tests::inflate};
+use crate::native::{
+    frames::{LiveQuery, tests::inflate},
+    wire::ServerMessage,
+};
 use axum::extract::ws::Message;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use flate2::Decompress;
@@ -31,9 +34,10 @@ fn message(name: &str) -> String {
 fn live_deflate_frames_inflate_to_their_messages() {
     let path = dir().join("live_deflate.json");
     if std::env::var_os("HERDR_UPDATE_FIXTURES").is_some() {
-        // A home, a screen, and the same home again, which the stream
-        // sends as little more than a back reference.
-        let messages: Vec<String> = ["home", "term_screen", "home", "bye"]
+        // A home, what changed of it, and the home again, which the
+        // stream sends as little more than a back reference. Only the
+        // lists are compressed.
+        let messages: Vec<String> = ["home", "home_changes", "home"]
             .into_iter()
             .map(message)
             .collect();
@@ -42,7 +46,11 @@ fn live_deflate_frames_inflate_to_their_messages() {
             .encoding();
         let frames = messages
             .iter()
-            .map(|message| match encoding.frame(message.clone()).unwrap() {
+            .map(|json| {
+                let message: ServerMessage = serde_json::from_str(json).unwrap();
+                encoding.frame(&message, json.clone()).unwrap()
+            })
+            .map(|frame| match frame {
                 Message::Binary(bytes) => STANDARD.encode(bytes),
                 other => panic!("not binary: {other:?}"),
             })

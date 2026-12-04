@@ -1,4 +1,5 @@
 use super::*;
+use crate::native::wire::View;
 use flate2::{Decompress, FlushDecompress};
 
 /// What a phone does with each binary frame: inflates it through the
@@ -57,14 +58,83 @@ fn home(working: usize) -> String {
         .to_string()
 }
 
+/// The fixture home the Swift tests decode, as a message.
+fn listed() -> ServerMessage {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../ios/SheprdRemoteCore/Tests/SheprdRemoteCoreTests/Fixtures/v2/home.json"
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+/// `message` as its socket writes it in `encoding`.
+fn frame(encoding: &mut Encoding, message: &ServerMessage) -> Message {
+    encoding
+        .frame(message, serde_json::to_string(message).unwrap())
+        .unwrap()
+}
+
 #[test]
 fn a_phone_that_does_not_ask_reads_text() {
     for compress in [None, Some("gzip"), Some("")] {
-        let frame = query(compress)
-            .encoding()
-            .frame(r#"{"type":"bye"}"#.into())
-            .unwrap();
-        assert_eq!(frame, Message::Text(r#"{"type":"bye"}"#.into()));
+        let home = listed();
+        let frame = frame(&mut query(compress).encoding(), &home);
+        assert_eq!(
+            frame,
+            Message::Text(serde_json::to_string(&home).unwrap().into())
+        );
+    }
+}
+
+/// A terminal screen or a transcript can hold a secret beside text an
+/// attacker chose, and compressing both together tells whoever sees frame
+/// sizes how much of the secret a guess matched: only the lists go out
+/// compressed.
+#[test]
+fn only_the_lists_are_compressed() {
+    let mut encoding = query(Some("deflate")).encoding();
+    let pane = || "p1".to_owned();
+    let text = [
+        ServerMessage::TermScreen {
+            pane: pane(),
+            columns: 80,
+            rows: Vec::new(),
+        },
+        ServerMessage::ChatChanges {
+            pane: pane(),
+            changes: Vec::new(),
+        },
+        ServerMessage::ChatConnection {
+            pane: pane(),
+            connected: true,
+        },
+        ServerMessage::Error {
+            message: "This terminal could not be read".into(),
+            view: Some(View::Term { pane: pane() }),
+        },
+        ServerMessage::Reload {
+            view: View::Chat { pane: pane() },
+        },
+    ];
+    for message in &text {
+        assert!(
+            matches!(frame(&mut encoding, message), Message::Text(_)),
+            "{message:?}"
+        );
+    }
+    let ServerMessage::Home { home } = listed() else {
+        panic!("not home");
+    };
+    let changes = ServerMessage::HomeChanges {
+        home: home.clone(),
+        order: Vec::new(),
+    };
+    for message in [ServerMessage::Home { home }, changes] {
+        let mut phone = Decompress::new(false);
+        let mut encoding = query(Some("deflate")).encoding();
+        let bytes = bytes(frame(&mut encoding, &message));
+        let inflated: ServerMessage = serde_json::from_str(&inflate(&mut phone, &bytes)).unwrap();
+        assert_eq!(inflated, message);
     }
 }
 
@@ -75,15 +145,10 @@ fn a_phone_that_does_not_ask_reads_text() {
 fn deflated_frames_inflate_in_order_and_repeats_cost_little() {
     let mut encoding = query(Some("deflate")).encoding();
     let mut phone = Decompress::new(false);
-    let messages = [
-        home(1),
-        home(2),
-        r#"{"type":"bye","reason":"expired"}"#.into(),
-        home(3),
-    ];
+    let listed = listed();
     let mut sizes = Vec::new();
-    for message in messages {
-        let frame = bytes(encoding.frame(message.clone()).unwrap());
+    for message in [home(1), home(2), home(3)] {
+        let frame = bytes(encoding.frame(&listed, message.clone()).unwrap());
         // Every frame ends in the sync flush's empty stored block.
         assert!(frame.ends_with(&[0, 0, 0xff, 0xff]));
         sizes.push(frame.len());
@@ -105,6 +170,6 @@ fn a_message_that_does_not_compress_goes_out_whole() {
     let noise: String = (0..20_000_u32)
         .map(|n| char::from(b'!' + u8::try_from(n.wrapping_mul(2_654_435_761) >> 26).unwrap()))
         .collect();
-    let frame = bytes(encoding.frame(noise.clone()).unwrap());
+    let frame = bytes(encoding.frame(&listed(), noise.clone()).unwrap());
     assert_eq!(inflate(&mut phone, &frame), noise);
 }

@@ -91,9 +91,9 @@ class RemoteClient(
     }
 
     /**
-     * The live socket, its messages compressed: [listener] reads every one as
-     * text, inflated from the daemon's binary frames. A daemon that predates
-     * compression ignores the query and sends text.
+     * The live socket, its lists compressed: [listener] reads every message
+     * as text, the lists inflated from the daemon's binary frames. A daemon
+     * that predates compression ignores the query and sends text.
      */
     fun openLiveSocket(bearer: String, listener: WebSocketListener): WebSocket {
         val wsUrl = origin.replaceFirst("https://", "wss://") + "/api/v2/live?compress=deflate"

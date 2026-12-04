@@ -4,7 +4,8 @@ import Testing
 
 /// `Fixtures/v2/live_deflate.json`, written by the daemon's Rust tests
 /// (`native/tests/deflate_fixture.rs`): the frames of one socket opened
-/// with `?compress=deflate`, and the messages they inflate to.
+/// with `?compress=deflate` (a `home`, its `home_changes`, and the `home`
+/// again), and the messages they inflate to.
 struct LiveInflaterTests {
     struct Fixture: Decodable {
         let frames: [String]
@@ -25,14 +26,14 @@ struct LiveInflaterTests {
         }
     }
 
-    @Test func inflatedFramesDecodeAsLiveEvents() throws {
+    @Test func inflatedFramesReadAsHomes() throws {
         let fixture = try Self.fixture()
         let inflater = try LiveInflater()
-        let events = try fixture.frames.map { frame in
-            try JSONDecoder().decode(LiveEvent.self, from: inflater.inflate(try #require(Data(base64Encoded: frame))))
+        var live = LiveHome()
+        for frame in fixture.frames {
+            let data = try inflater.inflate(try #require(Data(base64Encoded: frame)))
+            guard case .home = try live.event(from: data) else { Issue.record("not home"); return }
         }
-        guard case .home = events.first else { Issue.record("not home"); return }
-        guard case .home = events[2] else { Issue.record("not home"); return }
     }
 
     /// A frame out of order breaks the stream, as a lost frame would.

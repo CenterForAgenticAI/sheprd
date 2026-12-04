@@ -12,7 +12,8 @@ import java.util.zip.DataFormatException
 /**
  * `live_deflate.json`, written by the daemon's Rust tests
  * (`native/tests/deflate_fixture.rs`): the frames of one socket opened with
- * `?compress=deflate`, and the messages they inflate to.
+ * `?compress=deflate` (a `home`, its `home_changes`, and the `home` again),
+ * and the messages they inflate to.
  */
 class LiveInflaterTests {
     @Serializable
@@ -39,11 +40,10 @@ class LiveInflaterTests {
     }
 
     @Test
-    fun inflatedFramesDecodeAsLiveEvents() {
+    fun inflatedFramesReadAsHomes() {
+        val live = LiveHome()
         LiveInflater().use { inflater ->
-            val events = fixture().frames.map { SheprdJson.decodeFromString<LiveEvent>(inflater.inflate(frame(it))) }
-            assertTrue(events[0] is LiveEvent.HomeEvent)
-            assertTrue(events[2] is LiveEvent.HomeEvent)
+            fixture().frames.forEach { assertTrue(live.event(inflater.inflate(frame(it))) is LiveEvent.HomeEvent) }
         }
     }
 

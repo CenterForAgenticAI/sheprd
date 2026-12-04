@@ -127,8 +127,8 @@ async fn a_subscription_answers_and_a_bad_message_is_answered_with_an_error() {
     ));
 }
 
-/// A phone that asks for `deflate` gets binary frames, one stream across
-/// them, and still reads every message.
+/// A phone that asks for `deflate` gets its lists as binary frames, one
+/// stream across them, and everything else as text.
 #[tokio::test]
 async fn a_phone_that_asks_for_deflate_reads_binary_frames() {
     let dir = tempfile::tempdir().unwrap();
@@ -159,8 +159,8 @@ async fn a_phone_that_asks_for_deflate_reads_binary_frames() {
     ));
     send(&mut socket, "not json").await;
     assert!(matches!(
-        next_inflated(&mut socket).await,
-        ServerMessage::Error { .. }
+        next(&mut socket).await,
+        Some(ServerMessage::Error { .. })
     ));
 }
 

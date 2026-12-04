@@ -105,8 +105,9 @@ This is a new module beside `web/`. It reads the same hub and uses the same
     `chat_changes {pane, revision, changes: [Change]}` (coalesced at 120 ms),
     `term_screen {pane, rows: [[Run]]}` (only when it changed, 300 ms), and
     `reload {view}` when the client lagged past the bounded queue.
-  - `?compress=deflate` sends those as binary frames of one DEFLATE
-    stream, several times smaller than their JSON.
+  - `?compress=deflate` sends `home` and `home_changes` as binary frames
+    of one DEFLATE stream, several times smaller than their JSON; the
+    rest stays text.
   - Commands keep the existing `POST` routes. The socket carries
     subscriptions and data, not writes, so one rate-limit and `Origin`
     policy still covers every write.
@@ -272,18 +273,23 @@ phone searches its own index of the chats it has cached instead.
 `GET /api/v2/live` upgrades to a WebSocket. Text frames only, one JSON
 object each, at most 4 KiB from the phone; binary frames close the socket.
 
-`GET /api/v2/live?compress=deflate` asks for the daemon's messages
-compressed. Each then goes out as one binary frame instead of a text
-frame: raw DEFLATE (RFC 1951, no zlib or gzip header), all of one socket's
-frames continuing a single stream, each ending in a sync flush (an empty
-stored block, `00 00 ff ff`). The phone keeps one inflater per socket and
-inflates every frame in order, each to exactly one JSON message. The JSON
-compresses about sixfold, and a message that repeats much of one within
-the stream's last 32 KiB, such as a small `home` or a terminal screen
-after one line changed, costs little more than what changed. A frame that does not inflate breaks the
-stream: the phone closes the socket and connects again. Another value, or
-none, gets text frames, as does a daemon that predates compression, so
-the phone reads both. The phone's own frames stay text.
+`GET /api/v2/live?compress=deflate` asks for the lists compressed: each
+`home` and `home_changes` then goes out as one binary frame instead of a
+text frame. A binary frame is raw DEFLATE (RFC 1951, no zlib or gzip
+header), all of one socket's binary frames continuing a single stream,
+each ending in a sync flush (an empty stored block, `00 00 ff ff`). The
+phone keeps one inflater per socket and inflates every binary frame in
+order, each to exactly one JSON message. The JSON compresses about
+sixfold, and a message that repeats much of one within the stream's last
+32 KiB, such as a workspace sent again after one row changed, costs little
+more than what changed. A frame that does not inflate breaks the stream:
+the phone closes the socket and connects again. Every other message stays
+a text frame: a terminal screen or a transcript can hold a secret beside
+text an attacker chose (a token on screen beside a page an agent read),
+and compressing the two together tells whoever sees the encrypted frame
+sizes how much of the secret a guess matched (CRIME, BREACH). Another
+value, or none, gets only text frames, as does a daemon that predates
+compression, so the phone reads both. The phone's own frames stay text.
 `Fixtures/v2/live_deflate.json` holds such frames, base64, and the
 messages they inflate to.
 

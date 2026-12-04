@@ -615,7 +615,7 @@ final class RemoteClient: Sendable {
     }
 
     /// The live socket, authenticated like every other call.
-    /// The live socket, its messages compressed (`LiveInflater`): a daemon
+    /// The live socket, its lists compressed (`LiveInflater`): a daemon
     /// that predates compression ignores the query and sends text.
     func live(bearer: String) -> URLSessionWebSocketTask {
         let url = URL(string: origin.replacingOccurrences(of: "https://", with: "wss://") + "/api/v2/live?compress=deflate")
