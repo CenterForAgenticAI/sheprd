@@ -193,7 +193,7 @@ pub(super) fn nothing_to_do(job: &Job, for_each: Option<InputKind>) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn fold_batch_for_test(kind: InputKind, passes: Vec<Pass>) -> Pass {
     resolve::fold_batch(kind, passes)
 }

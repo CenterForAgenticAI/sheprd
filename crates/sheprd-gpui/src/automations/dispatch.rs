@@ -527,8 +527,8 @@ mod tests {
             triggers: vec![TriggerStatus {
                 index: 0,
                 name: Some(name.to_owned()),
-                title: Some(format!("Title {name}")),
-                schedule: "manual only".to_owned(),
+                title: Some(format!("Title {name}")), // i18n: data
+                schedule: "manual only".to_owned(),   // i18n: data
                 zone: String::new(),
                 next: None,
                 for_each: Some(kind),
