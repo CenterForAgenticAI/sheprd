@@ -1,5 +1,5 @@
 use super::*;
-use sheprd_usage::model::{Account, WEEK};
+use sheprd_usage::model::{Account, Section, WEEK};
 
 fn at(seconds: u64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -98,4 +98,22 @@ fn no_current_window_fails() {
     );
     assert!(!ok);
     assert_eq!(lines, ["Claude reports no monthly limit"]);
+}
+
+#[test]
+fn a_window_without_timing_fails() {
+    let now = at(10_000_000);
+    let untimed = Window::new(Kind::Weekly, 10., None, None);
+    let (ok, lines) = judge(&claude(vec![untimed]), UsageWindow::Weekly, 0, None, now);
+    assert!(!ok);
+    assert!(lines[0].contains("pace unknown"), "{lines:?}");
+}
+
+#[test]
+fn further_limits_count_too() {
+    let now = at(10_000_000);
+    let report = claude(vec![weekly(now, 10.)]).with_sections([Section::Limit(weekly(now, 70.))]);
+    let (ok, lines) = judge(&report, UsageWindow::All, 10, None, now);
+    assert!(!ok, "{lines:?}");
+    assert_eq!(lines.len(), 2);
 }

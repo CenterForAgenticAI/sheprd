@@ -79,6 +79,12 @@ pub enum Error {
     },
     #[error("{provider} has no sign-in on this host that can be read without asking")]
     UsageNotSignedIn { provider: String },
+    #[error("could not start the usage read: {0}")]
+    UsageThread(#[source] std::io::Error),
+    #[error("the usage read was stopped on request")]
+    UsageStopped,
+    #[error("the usage read ran past the step's timeout")]
+    UsageTimedOut,
     #[error("the checkout is on {current}, not {wanted}; the step does not switch branches")]
     WrongBranch { current: String, wanted: String },
 }
@@ -267,7 +273,7 @@ pub fn execute(
             window,
             spare,
             max_used,
-        } => usage_gate::execute(&log, provider, *window, *spare, *max_used),
+        } => usage_gate::execute(&log, provider, *window, *spare, *max_used, until),
     };
     match result {
         Ok(mut result) => {

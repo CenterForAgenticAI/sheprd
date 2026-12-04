@@ -192,12 +192,15 @@ end)
 
 The provider is an id from [plan usage](usage-providers.md), such as
 `claude` or `codex`. `window` is `all` (the default: every window the
-provider reports must pass), `session`, `daily`, `weekly` or `monthly`. A
+provider reports must pass, including further limits its panel lists, such
+as Codex's code review limit), `session`, `daily`, `weekly` or `monthly`. A
 window passes when, if use keeps the rate it had since the window began, at
 least `spare` percent of it (0 to 99, default 0, which means it lasts until
 its reset) is left at its reset, and, with `max_used`, no more than that
 percent is used already. Before a hundredth of a window has passed its rate
-says too little, so what is used so far stands in for the projection. The
+says too little, so what is used so far stands in for the projection. A
+window whose service gives no length or reset has no pace to judge and
+fails. The
 step's log names each window's use, projection and reset.
 
 The daemon reads the usage on its own host, as Sheprd's status bar does,
@@ -205,7 +208,8 @@ but only what needs no permission, so macOS never asks from the background:
 Claude Code's and Codex's own sign-ins work; a provider whose sign-in sits
 behind a Keychain prompt or browser cookies does not. A provider it cannot
 read, or one reporting no current window, fails the check: unknown room is
-never taken for spare room. An answer is reused for five minutes.
+never taken for spare room. An answer is reused for five minutes, and a
+stop or the step's `timeout` ends a read in progress.
 
 Built-in sample scripts can be browsed and installed from the **Samples** tab in Sheprd's Automations section, or via `sheprd-automate samples` and `sheprd-automate install-sample ID --repo PATH`. Every installed sample still requires explicit approval before it runs.
 
