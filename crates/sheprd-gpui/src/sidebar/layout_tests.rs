@@ -132,6 +132,7 @@ mod sidebar_cache;
 mod space_origin;
 #[cfg(test)]
 mod space_picks;
+#[cfg(test)]
 mod space_progress;
 #[cfg(test)]
 mod spacing_overrides;

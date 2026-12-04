@@ -146,11 +146,11 @@ fn status_column(child: impl IntoElement, cx: &RowContext<'_>) -> Div {
         .child(child)
 }
 
-/// The reported amount at text `size`, and the room it takes.
+/// The reported amount drawn at text `size`, and the room it takes at it.
 fn amount(key: &str, progress: &Progress, size: f32, cx: &RowContext<'_>) -> (f32, Div) {
     let width = super::super::progress::amount_width(progress.state, cx.font, size);
     let text = super::super::progress::amount_text(key, progress.state, width, cx.theme);
-    (width, text)
+    (width, text.text_size(px(size)))
 }
 
 /// A card being removed fades to this while its worktree goes.
@@ -313,7 +313,7 @@ impl RowLayout for Orca {
             // A card with no meta line keeps one: the amount ends its title.
             .when_some(progress.filter(|_| !meta), |title, progress| {
                 let (width, amount) = amount(label, progress, small, cx);
-                title.fixed(width, amount.text_size(px(small)))
+                title.fixed(width, amount)
             })
             .when_some(repository.filter(|_| !meta), |title, name| {
                 title.shrink(line * 1.4, Tile::new(name, theme).chip(label, line))

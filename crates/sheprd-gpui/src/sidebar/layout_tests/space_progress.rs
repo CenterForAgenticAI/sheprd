@@ -113,7 +113,15 @@ fn check(fixture: Fixture, cx: &mut gpui::TestAppContext) {
             assert!(inside(row, piece), "{context}: {piece:?} outside {row:?}");
             assert!(piece.size.width > px(0.), "{context}");
             let probes = cx.update(|_, cx| cx.global::<TextProbes>().0.clone());
-            assert!(probes.contains_key("15%"), "{context}");
+            // The amount is drawn at the size it was measured at, so none
+            // of it is clipped.
+            let (bounds, _, glyphs) = probes
+                .get("15%")
+                .unwrap_or_else(|| panic!("{context}: no 15%"));
+            assert!(
+                *glyphs <= bounds.size.width + px(1.),
+                "{context}: 15% overflows {bounds:?} with {glyphs:?}"
+            );
             // A plain two-line row shows the label where the branch was.
             let two_lines = match (fixture, mode) {
                 (Fixture::Plain, LayoutMode::Classic { .. }) => {
