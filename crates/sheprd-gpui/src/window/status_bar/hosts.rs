@@ -1,12 +1,16 @@
 //! The Devices item of the status bar: a dot for every other device the
 //! window lists and how many are connected, and on a click the ones that are
-//! not, each a click away from its own reconnect card.
+//! not: an unreachable one a click away from its reconnect card, a paused
+//! one a click away from resuming.
 
 use crate::{SheprdWindow, devices_overview::Link, direction::Logical, i18n::fl};
 use gpui::{prelude::*, *};
 
 /// Dots drawn before the count; more devices share the count alone.
 const DOTS: usize = 16;
+/// The tallest the list of waiting devices grows before it scrolls, so the
+/// heading and the overview link stay in reach.
+const LIST_HEIGHT: f32 = 320.;
 
 impl SheprdWindow {
     /// Every device but this computer, by endpoint index, with its link.
@@ -145,7 +149,18 @@ impl SheprdWindow {
                         .child(fl!("status-bar-hosts-all-connected")),
                 )
             })
-            .children(waiting)
+            .when(!waiting.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .id("hosts-popover-list")
+                        .debug_selector(|| "hosts-popover-list".into())
+                        .flex()
+                        .flex_col()
+                        .max_h(px(LIST_HEIGHT))
+                        .overflow_y_scroll()
+                        .children(waiting),
+                )
+            })
             .child(
                 div()
                     .id("hosts-popover-overview")
@@ -165,12 +180,16 @@ impl SheprdWindow {
             )
     }
 
-    /// A device not connected: its name and why, and a click that shows it,
-    /// with its reconnect card.
+    /// A device not connected: its name and why. A click shows an
+    /// unreachable one, with its reconnect card, and resumes a paused one;
+    /// a paused device this window cannot resume is only listed.
     fn waiting_host(&self, index: usize, link: Link, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = &self.theme;
         let endpoint = &self.endpoints[index];
+        let paused = link == Link::Disabled;
+        let resumable = paused && self.device_pausable(&endpoint.id);
         let why = match link {
+            Link::Disabled if resumable => fl!("status-bar-hosts-resume"),
             Link::Disabled => fl!("devices-overview-disabled"),
             Link::Connecting => fl!("devices-overview-connecting"),
             Link::Offline | Link::Online => endpoint
@@ -188,8 +207,10 @@ impl SheprdWindow {
             .px_1()
             .py(px(2.))
             .rounded(px(crate::config::corners::CONTROL))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme.active)))
+            .when(!paused || resumable, |row| {
+                row.cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme.active)))
+            })
             .child(
                 div()
                     .flex_none()
@@ -212,11 +233,22 @@ impl SheprdWindow {
                     .text_color(rgb(theme.subtext()))
                     .child(why),
             )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.hosts_popover = false;
-                this.select_endpoint(&id, cx);
-                cx.notify();
-            }))
+            .when(!paused || resumable, |row| {
+                row.on_click(cx.listener(move |this, _, window, cx| {
+                    this.hosts_popover = false;
+                    if paused {
+                        this.set_device_paused(&id, false, cx);
+                    } else if this.select_endpoint(&id, cx) && this.activity_section().is_some() {
+                        // An activity page covers the reconnect card.
+                        this.show_activity_panel(
+                            crate::sidebar::ActivityPanel::Workspaces,
+                            window,
+                            cx,
+                        );
+                    }
+                    cx.notify();
+                }))
+            })
     }
 }
 

@@ -93,3 +93,56 @@ fn the_popover_lists_waiting_devices_and_a_row_shows_its_device(cx: &mut TestApp
     });
     assert_eq!(selected, "ssh:build-1");
 }
+
+#[gpui::test]
+fn a_paused_device_this_window_cannot_resume_is_only_listed(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, 3);
+    draw(cx);
+    press(cx, "hosts-status");
+    let before = view.read_with(cx, |view, _| view.selected_endpoint);
+    // The last host is paused; this fixture keeps no catalog to resume it in.
+    assert!(!view.read_with(cx, |view, _| view.device_pausable("ssh:build-2")));
+    press(cx, "hosts-popover-row-3");
+    assert!(
+        cx.debug_bounds("hosts-popover").is_some(),
+        "the press does nothing"
+    );
+    assert_eq!(view.read_with(cx, |view, _| view.selected_endpoint), before);
+}
+
+#[gpui::test]
+fn a_long_list_scrolls_and_keeps_the_overview_link_in_reach(cx: &mut TestAppContext) {
+    let (_, cx) = window(cx, 40);
+    cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(900.)));
+    draw(cx);
+    press(cx, "hosts-status");
+    let list = cx.debug_bounds("hosts-popover-list").unwrap();
+    assert!(list.size.height <= gpui::px(super::LIST_HEIGHT), "{list:?}");
+    let link = cx.debug_bounds("hosts-popover-overview").unwrap();
+    let window = cx.update(|window, _| window.viewport_size());
+    assert!(
+        link.bottom() <= window.height && link.top() >= gpui::px(0.),
+        "{link:?}"
+    );
+}
+
+#[gpui::test]
+fn a_row_leaves_an_activity_page_for_the_reconnect_card(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, 3);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.config.sidebar_style.activity_bar = true;
+            view.show_activity_panel(crate::sidebar::ActivityPanel::Overview, window, cx);
+        })
+    });
+    draw(cx);
+    let section = view.read_with(cx, |view, _| view.activity_section());
+    assert_eq!(section, Some(crate::sidebar::ActivityPanel::Overview));
+    press(cx, "hosts-status");
+    press(cx, "hosts-popover-row-1");
+    assert_eq!(view.read_with(cx, |view, _| view.activity_section()), None);
+    let selected = view.read_with(cx, |view, _| {
+        view.endpoints[view.selected_endpoint].id.clone()
+    });
+    assert_eq!(selected, "ssh:build-0");
+}

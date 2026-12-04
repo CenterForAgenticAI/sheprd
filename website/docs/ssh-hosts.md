@@ -113,7 +113,7 @@ The device picker lists **All Devices**, **Local**, and your saved devices. `Cmd
 
 The history starts empty each time the window opens; nothing is saved. `sheprd devices` opens the same tab.
 
-With two or more other devices, the status bar's **Devices** item shows a dot for each, green when connected, amber while connecting, red when offline and grey when disabled, and how many are connected. Clicking it lists the devices that are not, with why; clicking one shows that device and its reconnect card, and **Devices overview** opens the tab. Turn it off with **Devices** in **Settings > Status bar**, or:
+With two or more other devices, the status bar's **Devices** item shows a dot for each, green when connected, amber while connecting, red when offline and grey when disabled, and how many are connected. Clicking it lists the devices that are not, with why. Clicking an unreachable one shows that device and its reconnect card, leaving any activity page; clicking a paused one resumes it. **Devices overview** opens the tab. Turn it off with **Devices** in **Settings > Status bar**, or:
 
 ```toml
 [status_bar]
