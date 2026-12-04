@@ -133,6 +133,9 @@ pub(super) fn create_now(
         let Dialog::Create(branch, backend, base) = dialog else {
             return Response::error(ErrorCode::InvalidRequest, "Only a creation runs at once");
         };
+        if let Err(refused) = at_once(backend) {
+            return refused;
+        }
         match view.create_kept_worktree_now(&id, branch, base.as_deref(), backend, told, cx) {
             Ok(()) => Response::done("Creating the worktree"),
             Err(error @ crate::Error::InvalidBranchName) => {
@@ -155,6 +158,18 @@ pub(super) fn create_now(
         ),
         cx,
     );
+}
+
+/// Refuses a backend a creation without the dialog cannot land on: a Herdr 1
+/// worktree is made by Herdr 1's daemon, which only the dialog asks.
+pub(super) fn at_once(backend: Option<sheprd_backend::WorktreeBackend>) -> Result<(), Response> {
+    if backend == Some(sheprd_backend::WorktreeBackend::HERDR) {
+        return Err(Response::error(
+            ErrorCode::Unsupported,
+            "--yes cannot create a Herdr 1 worktree; leave out --yes to use the dialog",
+        ));
+    }
+    Ok(())
 }
 
 /// How a creation without the dialog ended, for its caller.
