@@ -51,6 +51,8 @@ mod device_tag_pause;
 #[cfg(test)]
 mod devices_layout;
 #[cfg(test)]
+mod dormant_rows;
+#[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
 mod favorite_agents;
@@ -829,6 +831,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         painter: Default::default(),
         backdrop: Default::default(),
         device_themes: Default::default(),
+        project_activity: Default::default(),
         recent_panes: Default::default(),
         regions: Vec::new(),
         mark_layer,

@@ -20,10 +20,11 @@ use crate::{
 use gpui::App;
 use serde_json::{Value, json};
 use sheprd_session::{Keeper, Workspace};
+#[cfg(feature = "moonframe")]
+use std::path::Path;
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
-    path::Path,
 };
 
 /// One row's place: its device, the repository it folds when it heads a
@@ -172,6 +173,14 @@ impl SheprdWindow {
         // Both keepers' workspaces as one list, as the sidebar lays them out.
         let session = sessions.merged();
         let sharing = HostSharing::of_sessions([&*session]);
+        let activity = self.device_activity(
+            self.selected_endpoint,
+            endpoint,
+            true,
+            &session,
+            kept_front,
+            cx,
+        );
         for (number, (row, child)) in (1..).zip(workspace_entries(&session.workspaces)) {
             let workspace = &session.workspaces[row];
             let front = Sessions::front_of(workspace.keeper, &session, kept_front);
@@ -186,7 +195,7 @@ impl SheprdWindow {
                 status: workspace.status,
                 shared: SharedMark::of(&sharing, 0, row),
             };
-            rows.push(self.hosted_row(workspace, child, &place, cx));
+            rows.push(self.hosted_row(workspace, child, &place, &activity, cx));
         }
         rows
     }
@@ -233,6 +242,7 @@ impl SheprdWindow {
         // Both keepers' workspaces as one list, as the sidebar lays them out.
         let session = sessions.merged();
         let sharing = HostSharing::of_sessions([&*session]);
+        let activity = self.device_activity(index, endpoint, selected, &session, kept_front, cx);
         let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
             &session.workspaces,
             collapsed,
@@ -268,13 +278,20 @@ impl SheprdWindow {
                 },
                 shared: SharedMark::of(&sharing, 0, row),
             };
-            rows.push(self.hosted_row(workspace, child, &place, cx));
+            rows.push(self.hosted_row(workspace, child, &place, &activity, cx));
         }
         rows
     }
 
     /// One row: what the window's row shows, its device, and its fold.
-    fn hosted_row(&self, workspace: &Workspace, child: bool, place: &Place<'_>, cx: &App) -> Value {
+    fn hosted_row(
+        &self,
+        workspace: &Workspace,
+        child: bool,
+        place: &Place<'_>,
+        activity: &crate::project_activity::DeviceActivity<'_>,
+        cx: &App,
+    ) -> Value {
         let origin = self
             .workspace_origin(place.index, workspace, cx)
             .map(|origin| {
@@ -288,26 +305,7 @@ impl SheprdWindow {
         let retained = closed.is_some();
         // A session left alone for a week, with nothing running in it, recedes
         // in the sidebar; the user still sees it is there.
-        let dormant = {
-            let busy = matches!(
-                place.status,
-                sheprd_client::protocol::AgentStatus::Working
-                    | sheprd_client::protocol::AgentStatus::Blocked,
-            );
-            let touched = (place.endpoint.id == crate::endpoint::LOCAL
-                && !place.endpoint.connection.target.is_remote()
-                && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index))
-                && !retained)
-                .then_some(&workspace.cwd)
-                .and_then(|folder| {
-                    crate::project_activity::touched(Path::new(folder), place.focused || busy)
-                });
-            crate::project_activity::is_dormant(
-                touched,
-                crate::project_activity::now(),
-                place.focused || busy,
-            )
-        };
+        let dormant = activity.dormant(workspace, retained, place.focused, place.status);
         let saved_pr = closed.as_ref().and_then(|project| project.pr.as_ref());
         let note = workspace_note(
             workspace,

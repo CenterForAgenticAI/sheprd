@@ -302,6 +302,7 @@ impl SheprdWindow {
             prefix_armed: false,
             presentation: Default::default(),
             pressed_terminal_link: None,
+            project_activity: Default::default(),
             recent_panes: Default::default(),
             regions: Vec::new(),
             remote_browser: Vec::new(),
