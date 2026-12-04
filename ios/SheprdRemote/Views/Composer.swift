@@ -161,12 +161,8 @@ struct Composer: View {
 
     // MARK: Parts
 
-    /// Drawn apart from the composer, which redraws with each word the
-    /// agent streams: a menu drawn again while open jumps back to its top.
     private var attachMenu: some View {
         AttachMenu(
-            key: key,
-            destination: destination,
             clipboardHasImage: clipboardHasImage,
             full: pictures.count >= 4,
             shortcuts: model.shortcuts.shortcuts.filter(\.isUsable),
@@ -176,7 +172,6 @@ struct Composer: View {
             take: { takingPhoto = true },
             use: use
         )
-        .equatable()
     }
 
     @ViewBuilder
@@ -586,12 +581,10 @@ struct CameraPicker: UIViewControllerRepresentable {
     }
 }
 
-/// The composer's attach menu: pictures, and the text shortcuts. It is
-/// drawn again only when what it offers changes; its actions belong to the
-/// composer of `key` and `destination`.
-private struct AttachMenu: View, Equatable {
-    let key: PaneKey
-    let destination: Composer.Destination
+/// The composer's attach menu: pictures, and the text shortcuts. A
+/// `StableMenu`, so the composer redrawing as the agent streams leaves an
+/// open menu where it was scrolled.
+private struct AttachMenu: View {
     let clipboardHasImage: Bool
     let full: Bool
     let shortcuts: [TextShortcut]
@@ -601,36 +594,30 @@ private struct AttachMenu: View, Equatable {
     let take: () -> Void
     let use: (TextShortcut) -> Void
 
-    nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.key == b.key && a.destination == b.destination && a.clipboardHasImage == b.clipboardHasImage && a.full == b.full
-            && a.shortcuts == b.shortcuts && a.readOnly == b.readOnly
+    var body: some View {
+        StableMenu(
+            systemImage: "plus",
+            accessibilityLabel: "Add a picture or shortcut",
+            look: .glassCircle(diameter: 36),
+            isDisabled: readOnly,
+            entries: entries
+        )
     }
 
-    var body: some View {
-        Menu {
-            Section {
-                if clipboardHasImage {
-                    Button("Paste Photo", systemImage: "doc.on.clipboard", action: paste)
-                }
-                Button("Photo Library", systemImage: "photo.on.rectangle", action: choose)
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button("Take Photo", systemImage: "camera", action: take)
-                }
-            }
-            .disabled(full)
-            if !shortcuts.isEmpty {
-                Section("Shortcuts") {
-                    ForEach(shortcuts) { shortcut in
-                        Button(shortcut.label, systemImage: "text.bubble") { use(shortcut) }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "plus").font(.body.bold()).frame(width: 36, height: 36)
+    private var entries: [MenuEntry] {
+        var pictures: [MenuEntry] = []
+        if clipboardHasImage { pictures.append(.button("Paste Photo", systemImage: "doc.on.clipboard", isDisabled: full, perform: paste)) }
+        pictures.append(.button("Photo Library", systemImage: "photo.on.rectangle", isDisabled: full, perform: choose))
+        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            pictures.append(.button("Take Photo", systemImage: "camera", isDisabled: full, perform: take))
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .disabled(readOnly)
-        .accessibilityLabel("Add a picture or shortcut")
+        var entries: [MenuEntry] = [.section(nil, pictures)]
+        if !shortcuts.isEmpty {
+            let use = self.use
+            entries.append(.section("Shortcuts", shortcuts.map { shortcut in
+                .button(shortcut.label, systemImage: "text.bubble") { use(shortcut) }
+            }))
+        }
+        return entries
     }
 }
