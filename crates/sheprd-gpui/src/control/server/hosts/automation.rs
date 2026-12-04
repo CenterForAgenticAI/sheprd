@@ -142,6 +142,19 @@ pub(super) fn run(
         );
     }
 
+    let requested_trigger = match trigger {
+        Some(wanted) => {
+            let Some(found) = resolve_trigger(&script.triggers, wanted) else {
+                return Response::error(
+                    ErrorCode::NotFound,
+                    format!("{} has no trigger named {wanted}", script.name),
+                );
+            };
+            Some(found)
+        }
+        None => None,
+    };
+
     let (resolved_trigger, resolved_input) = if let Some(explicit) = input {
         (trigger.map(str::to_owned), Some(explicit))
     } else if let Some((sel_machine, items)) = active_ctx {
@@ -151,11 +164,10 @@ pub(super) fn run(
                 "The active selection belongs to a different host than --host",
             );
         }
-        let matched = match_automations(status, &items).into_iter().find(|m| {
-            m.path == script.path
-                && trigger
-                    .is_none_or(|wanted| m.trigger == wanted || (m.index + 1).to_string() == wanted)
-        });
+        let target_index = requested_trigger.map(|t| t.index);
+        let matched = match_automations(status, &items)
+            .into_iter()
+            .find(|m| m.path == script.path && target_index.is_none_or(|idx| m.index == idx));
         let Some(matched) = matched else {
             return Response::error(
                 ErrorCode::Failed,
@@ -165,17 +177,13 @@ pub(super) fn run(
         (Some(matched.trigger), matched.input)
     } else {
         let caller_pane = caller.terminal_id.as_deref().or(caller.pane_id.as_deref());
-        let trigger_entry = match trigger {
-            Some(wanted) => script
-                .triggers
-                .iter()
-                .find(|t| t.name.as_deref() == Some(wanted) || (t.index + 1).to_string() == wanted),
-            None => script
+        let trigger_entry = requested_trigger.or_else(|| {
+            script
                 .triggers
                 .iter()
                 .find(|t| t.schedule == "manual")
-                .or_else(|| script.triggers.first()),
-        };
+                .or_else(|| script.triggers.first())
+        });
         let inferred = match (trigger_entry.and_then(|t| t.for_each), caller_pane) {
             (Some(InputKind::Pr), Some(pane)) => Some(RunInput::pr_pane(pane)),
             (Some(InputKind::Pane), Some(pane)) => Some(RunInput::new(
@@ -202,6 +210,22 @@ pub(super) fn run(
         cx,
     );
     Response::done(format!("Started {} on {host_label}", script.name))
+}
+
+/// Resolves a requested trigger matching daemon precedence: exact trigger name
+/// first, falling back to 1-based trigger number only when no name matches.
+fn resolve_trigger<'a>(
+    triggers: &'a [sheprd_automation::report::TriggerStatus],
+    wanted: &str,
+) -> Option<&'a sheprd_automation::report::TriggerStatus> {
+    triggers
+        .iter()
+        .find(|t| t.name.as_deref() == Some(wanted))
+        .or_else(|| {
+            triggers
+                .iter()
+                .find(|t| (t.index + 1).to_string() == wanted)
+        })
 }
 
 /// The machine a host named by endpoint ID, or else by label, reaches.

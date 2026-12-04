@@ -137,15 +137,27 @@ impl SheprdWindow {
         else {
             return;
         };
+        let is_synced_copy = |path: &str| {
+            Path::new(path)
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|dir| dir == "synced")
+        };
+        let mut seen_filenames = std::collections::HashSet::new();
         let local_personal: Vec<(String, String, String)> = local_status
             .scripts
             .iter()
-            .filter(|script| script.repo.is_none() && script.plan.is_some())
+            .filter(|script| {
+                script.repo.is_none() && script.plan.is_some() && !is_synced_copy(&script.path)
+            })
             .filter_map(|script| {
                 let filename = Path::new(&script.path)
                     .file_name()?
                     .to_string_lossy()
                     .into_owned();
+                if !seen_filenames.insert(filename.clone()) {
+                    return None;
+                }
                 Some((script.path.clone(), filename, script.hash.clone()))
             })
             .collect();
@@ -170,6 +182,7 @@ impl SheprdWindow {
             for (local_path, filename, hash) in &local_personal {
                 let already_present = remote_status.scripts.iter().any(|remote| {
                     remote.repo.is_none()
+                        && is_synced_copy(&remote.path)
                         && Path::new(&remote.path)
                             .file_name()
                             .is_some_and(|f| f.to_string_lossy() == *filename)
