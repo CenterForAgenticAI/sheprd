@@ -249,7 +249,7 @@ impl SettingsWindow {
                     this.drop_linked(&offer);
                     return;
                 }
-                let mut relays = this.config.remote.relays.clone();
+                let mut relays = this.config.remote.relays().to_vec();
                 relays.push(address.into());
                 // Runs inside the save's own update, so the offer is
                 // dropped just after it.

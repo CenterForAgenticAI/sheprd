@@ -76,7 +76,7 @@ fn a_host_job_without_a_host_fails_without_running_anything() {
         via: "MacBook Pro".into(),
     };
     assert!(matches!(
-        pair(&job, &AtomicBool::new(false)),
+        pair(&job, None, &AtomicBool::new(false)),
         HostOutcome::Failed { reason } if reason == Error::Gone.to_string()
     ));
 }

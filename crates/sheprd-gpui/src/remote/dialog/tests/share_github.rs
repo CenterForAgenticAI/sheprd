@@ -55,6 +55,7 @@ fn turning_the_switch_off_pairs_without_sharing_github(cx: &mut TestAppContext) 
         allow: true,
         code: "428913".into(),
         hosts: Vec::new(),
+        declined: Vec::new(),
         share_github: false,
         fleet: None,
     }));

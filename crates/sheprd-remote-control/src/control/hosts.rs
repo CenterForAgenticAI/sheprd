@@ -34,6 +34,12 @@ pub struct Host {
     pub name: String,
 }
 
+impl HostId {
+    pub fn valid(&self) -> bool {
+        text(&self.0)
+    }
+}
+
 impl Host {
     pub fn valid(&self) -> bool {
         text(&self.id.0) && text(&self.name)
