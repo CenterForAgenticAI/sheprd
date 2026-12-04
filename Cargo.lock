@@ -11483,6 +11483,7 @@ dependencies = [
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-usage",
  "sysinfo 0.39.6",
  "tempfile",
  "thiserror 2.0.21",

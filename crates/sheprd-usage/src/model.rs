@@ -226,6 +226,13 @@ impl Window {
             .filter(|full| *full < left);
         Some(Pace { expected, runs_out })
     }
+
+    /// Percent of the window used by its reset if use keeps the rate it had
+    /// so far, which can pass 100. `None` until [`Window::pace`] can judge.
+    pub fn projected(&self, now: SystemTime) -> Option<f32> {
+        let pace = self.pace(now)?;
+        (pace.expected > 0.).then(|| self.used / pace.expected * 100.)
+    }
 }
 
 impl Pace {

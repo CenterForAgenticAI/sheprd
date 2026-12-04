@@ -16,6 +16,8 @@ sheprd-automation           = { features = ["engine"], workspace = true }
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace     = true
 sheprd-core-client.workspace = true
+# Plan usage of AI providers, for the usage_check step.
+sheprd-usage.workspace      = true
 jiff.workspace             = true
 rusqlite.workspace         = true
 serde.workspace            = true
