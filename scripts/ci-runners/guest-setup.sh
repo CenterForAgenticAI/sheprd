@@ -49,6 +49,9 @@ printf '%s\n' "$job_path" >.path
 grep -q '^SHEPRD_CI_TARGET_LIMIT_GB=' .env 2>/dev/null || echo "SHEPRD_CI_TARGET_LIMIT_GB=$limit" >>.env
 # The hook that fails every job not running members' code: a pull request
 # from a fork can name these runners in its own copy of the workflow.
+# The repositories whose jobs the hook lets run here, one per line; written
+# first, as a job starting meanwhile reads it with the new hook.
+printf '%s\n' sheprd-labs/sheprd >job-started.repositories
 install -m 0755 /tmp/guest-job-started.sh job-started.sh
 hook="ACTIONS_RUNNER_HOOK_JOB_STARTED=$PWD/job-started.sh"
 if ! grep -qxF "$hook" .env 2>/dev/null; then
@@ -71,6 +74,7 @@ try_hook() {
   dir="$(mktemp -d)"
   mkdir -p "$dir/_work/_temp/_github_workflow"
   install -m 0755 job-started.sh "$dir/job-started.sh"
+  cp job-started.repositories "$dir/"
   printf '{"repository":{"full_name":"sheprd-labs/sheprd"},"pull_request":{"head":{"repo":{"full_name":"%s"}},"user":{"type":"User"},"author_association":"%s"}}' \
     "$1" "$2" >"$dir/_work/_temp/_github_workflow/event.json"
   env PATH="$job_path" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=sheprd-labs/sheprd \

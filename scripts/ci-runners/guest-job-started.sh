@@ -17,7 +17,9 @@
 # whatever the payload's shape says it is, a payload with a pull request in
 # it gets the pull request rules whatever GITHUB_EVENT_NAME claims, and
 # GITHUB_EVENT_NAME, GITHUB_EVENT_PATH and GITHUB_REPOSITORY must agree with
-# it.
+# it. The repository must be one listed in job-started.repositories beside
+# this script (one per line, written by `setup`): a runner group's settings
+# could let another repository's jobs reach these runners.
 #
 # The merge queue may carry an outside contributor's pull request: neither
 # its event nor its workflow files, which include the pull request's own
@@ -40,6 +42,7 @@ work="${work:-_work}"
 [[ "$work" == /* ]] || work="$runner/$work"
 payload="$work/_temp/_github_workflow/event.json"
 
+trusted="$runner/job-started.repositories"
 [[ -r "$payload" ]] || refuse "a job with no event to check"
 [[ "${GITHUB_EVENT_PATH:-$payload}" -ef "$payload" ]] ||
   refuse "a job whose GITHUB_EVENT_PATH is not the runner's event"
@@ -71,3 +74,5 @@ detail="${verdict#* }"
   refuse "a ${GITHUB_EVENT_NAME:-nameless} event whose payload is a $kind"
 [[ "${GITHUB_REPOSITORY:-}" == "$detail" ]] ||
   refuse "a job whose GITHUB_REPOSITORY is not the event's repository"
+grep -qxF "$detail" "$trusted" 2>/dev/null ||
+  refuse "a job of $detail, a repository this runner does not serve"

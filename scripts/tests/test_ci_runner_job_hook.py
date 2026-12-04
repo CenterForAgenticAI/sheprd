@@ -40,6 +40,7 @@ class JobStartedHook(unittest.TestCase):
         self.runner = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.runner)
         shutil.copy(HOOK, self.runner / "job-started.sh")
+        (self.runner / "job-started.repositories").write_text(REPO + "\n")
         (self.runner / ".runner").write_bytes(b"\xef\xbb\xbf" + json.dumps(
             {"agentName": "test", "workFolder": "_work"}, indent=2).encode())
         self.event = self.runner / "_work/_temp/_github_workflow/event.json"
@@ -104,6 +105,16 @@ class JobStartedHook(unittest.TestCase):
         self.assert_refused("push", pull_request(head="attacker/sheprd"), "not the runner's event",
                             path=elsewhere)
         self.assert_refused("push", PUSH, "not the event's repository", repository="attacker/sheprd")
+
+    def test_only_the_repositories_listed_on_the_runner_run(self):
+        other = {**PUSH, "repository": {"full_name": "sheprd-labs/other"}}
+        self.assert_refused("push", other, "a repository this runner does not serve",
+                            repository="sheprd-labs/other")
+        # A listed name must match a whole line, not a prefix of one.
+        prefix = {**PUSH, "repository": {"full_name": "sheprd-labs/she"}}
+        self.assert_refused("push", prefix, "does not serve", repository="sheprd-labs/she")
+        (self.runner / "job-started.repositories").unlink()
+        self.assert_refused("push", PUSH, "does not serve")
 
     def test_missing_or_odd_input_is_refused(self):
         self.assert_refused("push", None, "no event to check")

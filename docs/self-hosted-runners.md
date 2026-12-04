@@ -71,7 +71,11 @@ runner therefore has a job-started hook, `~/actions-runner/job-started.sh`
 fails a job before its first step unless it comes from a push, the merge
 queue, a manual or scheduled run, or a pull request from a branch here by
 the owner, a member, or a collaborator, not a bot. A pull request cannot
-change a file on the runner. `setup` refuses a runner too old for job
+change a file on the runner. The hook reads the event the runner wrote into
+its own work folder rather than trusting the job's `GITHUB_*` variables,
+and runs only jobs of the repositories listed in
+`~/actions-runner/job-started.repositories` (this one, written by `setup`),
+whatever repositories the runner group lets reach the runners. `setup` refuses a runner too old for job
 hooks (one that would ignore the variable and run every job) and checks
 that the installed hook refuses a fork's pull request and lets a member's
 run; `status` shows whether each runner has loaded the hook and when it
