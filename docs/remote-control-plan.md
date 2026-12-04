@@ -513,7 +513,8 @@ phone never disturbs the desktop's layout.
     phone was allowed is allowed too, and the phone pairs it the next time
     it reaches this computer, without asking: the phone already runs
     terminals here, which reach that machine. The machines the Allow step
-    left unticked are kept on the device (`declined`); the phone offers
+    left unticked are kept on the device (`declined`), as its dialog sent
+    them, so one paused before Allow still asks when it returns; the phone offers
     those with a Pair button, Sheprd asks on the desktop before pairing
     one, and closing the question declines. A phone another computer
     enrolled here is never allowed on this computer's machines, so

@@ -239,6 +239,7 @@ impl SheprdWindow {
                 .filter(|_| allow && dialog.join_fleet)
                 .and_then(|line| line.agrees().map(str::to_owned));
             dialog.pairing.set_fleet(agreed);
+            dialog.pairing.set_declined(hosts::unticked(&dialog.hosts));
             dialog.pairing.answer_with_hosts(allow, ticked);
             cx.notify();
         }

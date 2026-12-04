@@ -149,6 +149,12 @@ pub enum Request {
         /// with too (`hosts`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         hosts: Vec<hosts::HostId>,
+        /// The hosts the dialog listed and the user left unticked, which
+        /// stay asking (`hosts`), even ones this daemon no longer lists.
+        /// An older Sheprd sends none; the hosts listed here and not
+        /// ticked are declined either way.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        declined: Vec<hosts::HostId>,
         /// Whether the phone may borrow this computer's GitHub sign-in
         /// (`github`), as the dialog's switch says. On unless an approval
         /// says otherwise, as an older Sheprd's never does.

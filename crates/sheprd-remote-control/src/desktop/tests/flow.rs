@@ -104,7 +104,7 @@ pub(super) async fn allow(other: &Other) -> String {
             other
                 .state
                 .auth()
-                .answer_with_hosts(&other.pairing, true, &code, &[], true, now_ms())
+                .answer_with_hosts(&other.pairing, true, &code, &[], &[], true, now_ms())
                 .unwrap();
             // As the control socket's approval does.
             if let Some(relay) = &other.state.relay {
@@ -247,7 +247,7 @@ async fn a_denied_desktop_learns_so_and_gets_no_key_in() {
                 other
                     .state
                     .auth()
-                    .answer_with_hosts(&other.pairing, false, "", &[], true, now_ms())
+                    .answer_with_hosts(&other.pairing, false, "", &[], &[], true, now_ms())
                     .unwrap();
                 return;
             }

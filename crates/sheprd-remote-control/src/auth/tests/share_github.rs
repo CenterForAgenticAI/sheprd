@@ -19,7 +19,7 @@ fn a_new_pairing_shares_github_unless_the_approval_says_not() {
         )
         .unwrap();
     let PairingState::Approved { device } = auth
-        .answer_with_hosts(&offer.id, true, &claim.code, &[], false, T0)
+        .answer_with_hosts(&offer.id, true, &claim.code, &[], &[], false, T0)
         .unwrap()
     else {
         panic!("not approved");

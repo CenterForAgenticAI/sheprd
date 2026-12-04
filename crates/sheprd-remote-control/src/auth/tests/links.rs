@@ -49,7 +49,7 @@ pub(super) fn paired(dir: &Path, allowed: &[HostId]) -> (Auth, DeviceId) {
         )
         .unwrap();
     let device = match auth
-        .answer_with_hosts(&offer.id, true, &claim.code, allowed, true, T0)
+        .answer_with_hosts(&offer.id, true, &claim.code, allowed, &[], true, T0)
         .unwrap()
     {
         PairingState::Approved { device } => device,
@@ -121,6 +121,56 @@ fn a_host_added_after_the_allow_is_allowed_without_asking() {
     assert_eq!(
         state_of(&mut reloaded, &device, &gpu(), T0),
         HostState::Offered
+    );
+}
+
+#[test]
+fn a_host_left_unticked_and_paused_before_allow_still_asks_when_it_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut auth = auth(dir.path());
+    auth.set_hosts(vec![
+        host("ssh:devbox", "devbox"),
+        host("ssh:gpu", "gpu box"),
+    ])
+    .unwrap();
+    let offer = auth.mint(T0, &origins(), FINGERPRINT).unwrap();
+    let claim = auth
+        .claim(
+            IpAddr::from([192, 168, 1, 30]),
+            &token(&offer),
+            "iPhone",
+            &public_key(&signing_key(1)),
+            T0,
+        )
+        .unwrap();
+    // The dialog listed both; the user unticked the gpu box, then paused
+    // it in another window before choosing Allow.
+    auth.set_hosts(vec![host("ssh:devbox", "devbox")]).unwrap();
+    let PairingState::Approved { device } = auth
+        .answer_with_hosts(
+            &offer.id,
+            true,
+            &claim.code,
+            &[devbox()],
+            &[gpu()],
+            true,
+            T0,
+        )
+        .unwrap()
+    else {
+        panic!("not approved");
+    };
+    // Back again, it is not taken for a host added later.
+    auth.set_hosts(vec![
+        host("ssh:devbox", "devbox"),
+        host("ssh:gpu", "gpu box"),
+    ])
+    .unwrap();
+    assert_eq!(state_of(&mut auth, &device, &gpu(), T0), HostState::Offered);
+    let key = public_key(&signing_key(2));
+    assert_eq!(
+        auth.ask_host(&device, &gpu(), &key, T0).unwrap(),
+        HostState::Asking
     );
 }
 

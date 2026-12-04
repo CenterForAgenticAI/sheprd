@@ -125,13 +125,25 @@ impl Links {
         Ok(())
     }
 
-    /// What the desktop's Allow records for the hosts it ticked, and the
-    /// hosts Sheprd named that it left unticked; ids Sheprd never named are
-    /// dropped. A host Sheprd names only later is not declined: the phone
-    /// is paired with it without asking.
-    pub(crate) fn allowed(&self, ids: &[HostId]) -> HostGrant {
-        let (ticked, declined): (Vec<&Host>, Vec<&Host>) =
+    /// What the desktop's Allow records for the hosts it ticked (ids Sheprd
+    /// never named are dropped), and the hosts that keep asking: the ones
+    /// its dialog left unticked, `declined`, even those Sheprd no longer
+    /// names, such as one paused meanwhile, and the ones Sheprd names that
+    /// it did not tick. A host Sheprd names only later is not declined: the
+    /// phone is paired with it without asking.
+    pub(crate) fn allowed(&self, ids: &[HostId], declined: &[HostId]) -> HostGrant {
+        let (ticked, unticked): (Vec<&Host>, Vec<&Host>) =
             self.hosts.iter().partition(|host| ids.contains(&host.id));
+        let mut kept: Vec<HostId> = Vec::new();
+        let named = declined
+            .iter()
+            .filter(|host| host.valid() && !ids.contains(host))
+            .chain(unticked.into_iter().map(|host| &host.id));
+        for host in named {
+            if kept.len() < MAX_HOSTS && !kept.contains(host) {
+                kept.push(host.clone());
+            }
+        }
         HostGrant {
             links: ticked
                 .into_iter()
@@ -141,7 +153,7 @@ impl Links {
                     paired: None,
                 })
                 .collect(),
-            declined: Some(declined.into_iter().map(|host| host.id.clone()).collect()),
+            declined: Some(kept),
         }
     }
 

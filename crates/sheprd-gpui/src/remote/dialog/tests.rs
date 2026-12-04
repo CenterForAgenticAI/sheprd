@@ -202,6 +202,7 @@ fn a_phone_scans_claims_and_is_allowed(cx: &mut TestAppContext) {
         allow: true,
         code: "428913".into(),
         hosts: Vec::new(),
+        declined: Vec::new(),
         share_github: true,
         fleet: None,
     }));
