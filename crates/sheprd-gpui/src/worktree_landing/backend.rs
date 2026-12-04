@@ -14,19 +14,24 @@ use sheprd_chat_protocol::{EndpointId, TOKEN};
 use std::path::PathBuf;
 
 impl SheprdWindow {
+    /// Keeps a workspace at `checkout` and opens its first terminals on
+    /// `backend`, bringing it to the front when `focus` says to. A shell
+    /// landing only reveals a workspace already kept there.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn land_worktree_backend(
         &mut self,
         backend: Backend,
         chosen: Option<Landing>,
         label: Option<String>,
         checkout: PathBuf,
+        focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if chosen.is_none()
             && let Some(workspace) = self.kept_workspace_at(&checkout)
         {
-            return self.focus_kept_workspace(&workspace, cx);
+            return !focus || self.focus_kept_workspace(&workspace, cx);
         }
         // The existing Herdr 2 agent path starts the agent inside a shell
         // and can recover a terminal whose launch acknowledgement was lost.
@@ -47,9 +52,11 @@ impl SheprdWindow {
         else {
             return false;
         };
-        self.focus_kept_workspace(&workspace, cx);
+        if focus {
+            self.focus_kept_workspace(&workspace, cx);
+        }
         let purpose = || Purpose::Tab {
-            focus: true,
+            focus,
             group: None,
             scope: scope.clone(),
             workspace: workspace.clone(),

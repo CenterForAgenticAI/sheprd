@@ -75,6 +75,7 @@ fn worktree_backend_routes_the_t3_thread_into_the_created_checkout(cx: &mut Test
                 None,
                 None,
                 "/src/test".into(),
+                true,
                 window,
                 cx
             ));

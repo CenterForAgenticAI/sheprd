@@ -87,25 +87,30 @@ pub(crate) enum KeptDone {
 #[derive(Debug)]
 pub(crate) struct Landing {
     /// The name the dialog gave the workspace, else its folder's.
-    label: Option<String>,
+    pub(super) label: Option<String>,
     /// The landing chosen; `None` lands in a shell.
-    chosen: Option<crate::worktree_landing::Landing>,
-    backend: Option<crate::menu::worktree_backend::Backend>,
+    pub(super) chosen: Option<crate::worktree_landing::Landing>,
+    pub(super) backend: Option<crate::menu::worktree_backend::Backend>,
     /// The repository group the sidebar unfolds to show the checkout.
-    group: Option<String>,
+    pub(super) group: Option<String>,
     /// The repository, whose dispatch ranking learns this computer's pick.
-    repo: Option<String>,
+    pub(super) repo: Option<String>,
     /// The device the checkout was asked on, which that ranking names.
-    endpoint: String,
-    target: ConnectTarget,
+    pub(super) endpoint: String,
+    pub(super) target: ConnectTarget,
     /// The pull request or issue note the new checkout gets.
-    note: Option<crate::menu::worktree_source::Note>,
+    pub(super) note: Option<crate::menu::worktree_source::Note>,
     /// A reused checkout's pull result, shown once its workspace opens.
-    notice: Option<String>,
+    pub(super) notice: Option<String>,
     /// The setup script a new checkout runs once its workspace is kept, as
     /// Herdr 1 runs one in a new worktree's tab; its folder is set once Git
     /// made it.
-    setup: Option<Box<crate::worktree_scripts::Launch>>,
+    pub(super) setup: Option<Box<crate::worktree_scripts::Launch>>,
+    /// Whether its workspace comes to the front once kept. A creation from
+    /// the command line leaves the person's workspace in front.
+    pub(super) focus: bool,
+    /// Told how a creation from the command line ended.
+    pub(super) answer: Option<super::kept_request::Asked>,
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
@@ -124,6 +129,23 @@ impl Landing {
             note: None,
             notice: None,
             setup: None,
+            focus: true,
+            answer: None,
+        }
+    }
+
+    /// A command-line creation's landing in a herdr-core shell, kept in the
+    /// background, telling `answer` how it ended.
+    pub(crate) fn in_background(
+        target: ConnectTarget,
+        answer: super::kept_request::Answer,
+        branch: &str,
+    ) -> Self {
+        Self {
+            backend: Some(crate::menu::worktree_backend::Backend::CORE),
+            focus: false,
+            answer: Some(super::kept_request::Asked::new(answer, branch)),
+            ..Self::shell(None, target)
         }
     }
 
@@ -372,6 +394,8 @@ impl SheprdWindow {
                 .then(|| self.kept_setup_launch())
                 .flatten()
                 .map(Box::new),
+            focus: true,
+            answer: None,
         };
         let remote = super::reuse::pull_remote(
             self.menu
@@ -436,12 +460,22 @@ impl SheprdWindow {
         match done {
             KeptDone::Checkout {
                 request,
-                landing,
+                mut landing,
                 result,
             } => {
                 let current = self.menu.creation.as_deref() == Some(request.as_str());
                 if current {
                     self.menu.creation = None;
+                }
+                // A command-line creation hears how it ended, and only it does.
+                if let Some(asked) = landing.answer.take() {
+                    let endpoint = landing.endpoint.clone();
+                    let made = result.map(|(ask, path)| {
+                        self.land_kept_checkout(&ask, *landing, path.clone(), false, window, cx);
+                        path
+                    });
+                    self.tell_cli_creation(asked, &endpoint, made, cx);
+                    return;
                 }
                 match result {
                     Ok((ask, path)) => {
@@ -543,7 +577,15 @@ impl SheprdWindow {
             .then_some(landing.chosen)
             .flatten();
         if let Some(backend) = landing.backend {
-            self.land_worktree_backend(backend, chosen, landing.label, path.into(), window, cx);
+            self.land_worktree_backend(
+                backend,
+                chosen,
+                landing.label,
+                path.into(),
+                landing.focus,
+                window,
+                cx,
+            );
         } else {
             self.land_kept(chosen, landing.label, path.into(), window, cx);
         }

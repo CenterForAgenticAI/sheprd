@@ -29,7 +29,8 @@ fn worktree_dialog_commands_keep_global_targeting_and_reject_extra_arguments() {
         control::ControlCommand::Worktree(control::WorktreeCommand::Create {
             backend: None,
             base: None,
-            branch: Some("feature/remote".into())
+            branch: Some("feature/remote".into()),
+            yes: false,
         })
     );
 }
@@ -55,6 +56,7 @@ fn create_accepts_the_four_worktree_backends() {
                 branch: Some("feature/test".into()),
                 backend: Some(backend),
                 base: None,
+                yes: false,
             })
         );
     }
@@ -74,7 +76,54 @@ fn create_takes_the_base_to_preselect() {
             backend: None,
             base: Some("main".into()),
             branch: Some("feature/test".into()),
+            yes: false,
         })
     );
     assert!(LaunchOptions::parse(["worktree", "create", "--base"]).is_err());
+}
+
+fn create(args: &[&str]) -> control::ControlCommand {
+    let options = LaunchOptions::parse(args.iter().copied()).unwrap();
+    let LaunchMode::Control(invocation) = options.mode else {
+        panic!("control command")
+    };
+    invocation.command
+}
+
+#[test]
+fn create_with_yes_skips_the_dialog_with_or_without_a_branch() {
+    assert_eq!(
+        create(&[
+            "worktree",
+            "create",
+            "--yes",
+            "--base",
+            "main",
+            "feature/test"
+        ]),
+        control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            backend: None,
+            base: Some("main".into()),
+            branch: Some("feature/test".into()),
+            yes: true,
+        })
+    );
+    // As in the dialog, the branch is generated and the base is `HEAD`.
+    assert_eq!(
+        create(&["worktree", "create", "--yes"]),
+        control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            backend: None,
+            base: None,
+            branch: None,
+            yes: true,
+        })
+    );
+    // The flag goes anywhere, as other flags do.
+    assert_eq!(
+        create(&["worktree", "create", "feature/test", "--yes"]),
+        create(&["worktree", "create", "--yes", "feature/test"])
+    );
+    assert!(LaunchOptions::parse(["worktree", "create", "--yes", "a", "b"]).is_err());
+    assert!(LaunchOptions::parse(["worktree", "open", "--yes"]).is_err());
+    assert!(LaunchOptions::parse(["worktree", "delete", "--yes"]).is_err());
 }

@@ -2237,7 +2237,10 @@ checkouts on the selected SSH, cloud or WSL host as well as this computer.
 Git metadata and scripts are read on that host. A completed operation keeps
 its originating host even if you switch devices; an edited or removed device
 is refused rather than applying its paths on another machine. The
-`sheprd worktree` commands open the same confirmation dialogs.
+`sheprd worktree` commands open the same confirmation dialogs;
+`sheprd worktree create --yes` instead creates the worktree at once, keeping
+its workspace behind the caller's, for agents that need a checkout of their
+own.
 
 Saved SSH hosts also prefetch desktop pull requests for kept and shown Herdr 2
 checkouts without Herdr 1, using the device's GitHub account selection. See
@@ -2258,7 +2261,8 @@ worktrees, in `.herdr/worktree.toml` at the repository root:
 
 ```toml
 [scripts]
-# Runs when a new worktree is created from the New worktree dialog.
+# Runs when a new worktree is created from the New worktree dialog
+# or with `sheprd worktree create --yes`.
 setup = """
 cp "$HERDR_ROOT_PATH/.env" .env
 ln -s "$HERDR_ROOT_PATH/node_modules" node_modules
