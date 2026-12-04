@@ -1,5 +1,5 @@
 //! The rail's Pull requests section: shown once the agent worked on one,
-//! a row for each, and a click opens the pull request.
+//! a row for each, and a click opens the pull request's page in the browser.
 
 use super::{
     overlay::{attach_with, open, poll},
@@ -7,7 +7,9 @@ use super::{
 };
 use crate::chat::rail_folds::RailSection;
 use gpui::{Modifiers, TestAppContext};
-use sheprd_chat_protocol::{Change, PullRequest, PullRequestAction};
+use sheprd_chat_protocol::{
+    Change, PullRequest, PullRequestAction, Tool, ToolContent, ToolKind, ToolStatus,
+};
 use sheprd_client::ConnectTarget;
 
 const URL: &str = "https://github.com/sheprd-labs/herdr-gpui/pull/1446";
@@ -59,4 +61,141 @@ fn a_pull_request_the_agent_worked_on_gets_a_section_and_opens_on_click(cx: &mut
     cx.simulate_click(row.center(), Modifiers::default());
     poll(&view, &program, cx);
     assert_eq!(cx.opened_url().as_deref(), Some(URL));
+}
+
+/// The Pull requests section's item for the pull request at `URL`.
+fn listed_pull_request() -> crate::orchestrator::Item {
+    use crate::orchestrator::{Item, ItemKey, Provider, PullRequest, SourceKey};
+    Item {
+        key: ItemKey {
+            source: SourceKey {
+                provider: Provider::Github,
+                host: "github.com".into(),
+                repository: "sheprd-labs/herdr-gpui".into(),
+            },
+            native_id: "pr/1446".into(),
+        },
+        identifier: "#1446".into(),
+        title: "Listed in the section".into(),
+        description: None,
+        acceptance: None,
+        state: "open".into(),
+        url: Some(URL.into()),
+        author: None,
+        assignee: None,
+        labels: Vec::new(),
+        parent_id: None,
+        blocked_by: Vec::new(),
+        priority: None,
+        created_at: None,
+        updated_at: None,
+        pull_request: Some(PullRequest {
+            number: 1446,
+            additions: None,
+            deletions: None,
+            base_ref: "main".into(),
+            head_ref: "topic".into(),
+            base_sha: String::new(),
+            head_sha: String::new(),
+            head_repository: None,
+        }),
+        activity: None,
+    }
+}
+
+#[gpui::test]
+fn a_pull_request_the_section_lists_still_opens_its_page(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    cx.update(|_, cx| {
+        view.update(cx, |window, cx| {
+            window.config.sidebar_style.activity_bar = true;
+            let id = window.sections_view(cx);
+            window.activity.section_view = Some(id);
+            let specs = window.repo_specs();
+            let section = window.section_view().unwrap();
+            section.update(cx, |section, cx| {
+                section.set_repos(specs, cx);
+                section.seed_test_snapshot(vec![listed_pull_request()], Vec::new(), Vec::new(), cx);
+            });
+        });
+    });
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![agent(1, "Opened it.")])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    let mut pull = PullRequest::parse(URL).unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    transcript.pull_requests = vec![pull];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    let panel = view.read_with(cx, |window, _| window.activity_panel());
+
+    let row = cx.debug_bounds("chat-rail-pull-request-0").expect("row");
+    cx.simulate_click(row.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert_eq!(cx.opened_url().as_deref(), Some(URL));
+    view.read_with(cx, |window, cx| {
+        assert_eq!(window.activity_panel(), panel, "the section stays closed");
+        let section = window.section_view().unwrap();
+        assert!(
+            section.read(cx).open_detail_key().is_none(),
+            "the section opens no page for it"
+        );
+    });
+}
+
+#[gpui::test]
+fn pull_requests_lead_the_rail_above_the_changed_files(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let edit = Entry {
+        id: EntryId(1),
+        kind: EntryKind::Tool(Tool {
+            call_id: "call".into(),
+            content: vec![ToolContent::Diff {
+                path: "/work/src/lib.rs".into(),
+                old: Some("a\n".into()),
+                new: "b\n".into(),
+            }],
+            kind: ToolKind::Edit,
+            locations: Vec::new(),
+            parent: None,
+            started_ms: None,
+            status: ToolStatus::Completed,
+            title: "Edit".into(),
+        }),
+    };
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = idle(vec![edit])
+    else {
+        unreachable!("idle is a snapshot");
+    };
+    let mut pull = PullRequest::parse(URL).unwrap();
+    pull.actions = vec![PullRequestAction::Created];
+    transcript.pull_requests = vec![pull];
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+
+    let changed = format!("chat-rail-section-{}", RailSection::Changed.index());
+    let changed = Box::leak(changed.into_boxed_str());
+    let pulls = cx.debug_bounds(section()).expect("pull requests section");
+    let files = cx.debug_bounds(changed).expect("changed section");
+    assert!(
+        pulls.top() < files.top(),
+        "pull requests {pulls:?} lead the changed files {files:?}"
+    );
 }

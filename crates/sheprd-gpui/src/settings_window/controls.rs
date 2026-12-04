@@ -226,6 +226,8 @@ impl SettingsWindow {
         self.sync_px0_field(cx);
         self.sync_chat_env_field(cx);
         self.sync_remote_fields(cx);
+        #[cfg(feature = "cloud")]
+        self.sync_cloud_fields(cx);
         if let Some(edit) = &self.number_edit {
             edit.input.update(cx, |input, cx| {
                 input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
@@ -330,6 +332,7 @@ impl SettingsWindow {
             Section::Notifications => self.render_notifications(cx),
             Section::Voice => self.render_voice(cx),
             Section::TextShortcuts => self.render_text_shortcuts(cx),
+            Section::Labs => self.render_labs(cx),
             Section::Configuration => self.render_configuration(cx),
             Section::Theme | Section::Integrations | Section::Plugins | Section::Code => div(),
             #[cfg(feature = "cloud")]

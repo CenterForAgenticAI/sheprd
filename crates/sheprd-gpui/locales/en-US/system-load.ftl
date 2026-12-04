@@ -6,6 +6,9 @@ system-load-cpu = CPU
 system-load-memory = MEM
 system-load-gpu = GPU
 system-load-video-memory = VRAM
+system-load-disk = DISK
+# $free is a size such as "42 GB".
+system-load-disk-free = { $free } free
 # The device never answered.
 system-load-unavailable = CPU and memory unavailable
 # Waiting for the device's first answer.

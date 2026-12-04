@@ -6,10 +6,46 @@ import Foundation
 public struct Entry: Codable, Hashable, Sendable, Identifiable {
     public var id: EntryId
     public var kind: EntryKind
+    /// The person said this message aloud, and its answer was read aloud:
+    /// the note Sheprd sent ahead of it says `spoken="yes"`.
+    public var spoken: Bool
 
-    public init(id: EntryId, kind: EntryKind) {
+    public init(id: EntryId, kind: EntryKind, spoken: Bool = false) {
         self.id = id
         self.kind = kind
+        self.spoken = spoken
+    }
+
+    enum CodingKeys: String, CodingKey { case id, kind, spoken }
+    enum NoteKeys: String, CodingKey { case note }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(EntryId.self, forKey: .id)
+        kind = try c.decode(EntryKind.self, forKey: .kind)
+        // The chat program's entries carry the note; this app's cache the flag.
+        if let cached = try c.decodeIfPresent(Bool.self, forKey: .spoken) {
+            spoken = cached
+        } else if case .user = kind,
+                  let note = try? c.nestedContainer(keyedBy: NoteKeys.self, forKey: .kind)
+                      .decodeIfPresent(String.self, forKey: .note) {
+            spoken = Self.spoken(note: note)
+        } else {
+            spoken = false
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(kind, forKey: .kind)
+        if spoken { try c.encode(true, forKey: .spoken) }
+    }
+
+    /// Whether a note's opening tag says the words after it were spoken.
+    static func spoken(note: String) -> Bool {
+        guard note.hasPrefix("<sheprd "), let end = note.firstIndex(of: ">") else { return false }
+        return note[..<end].contains(" spoken=\"yes\"")
     }
 }
 
@@ -251,12 +287,24 @@ public enum ToolContent: Codable, Hashable, Sendable {
 
 public struct TurnSummary: Codable, Hashable, Sendable {
     public var durationMs: UInt64
+    /// When the turn ended, in Unix milliseconds; absent from older chat
+    /// programs.
+    public var endedMs: UInt64?
     public var end: TurnEnd
     public var tokens: Tokens?
 
     enum CodingKeys: String, CodingKey {
         case end, tokens
         case durationMs = "duration_ms"
+        case endedMs = "ended_ms"
+    }
+
+    /// When the prompt was sent and when the reply ended, or `nil` when the
+    /// chat program did not record the end.
+    public var interval: DateInterval? {
+        guard let endedMs, endedMs >= durationMs else { return nil }
+        let end = Date(timeIntervalSince1970: Double(endedMs) / 1000)
+        return DateInterval(start: end.addingTimeInterval(-Double(durationMs) / 1000), end: end)
     }
 }
 
@@ -300,6 +348,20 @@ public struct Permission: Codable, Hashable, Sendable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, options, question, title
         case callId = "call_id"
+    }
+
+    public init(
+        id: PermissionId,
+        title: String,
+        options: [PermissionOption],
+        question: AskedQuestion? = nil,
+        callId: String? = nil
+    ) {
+        self.callId = callId
+        self.id = id
+        self.options = options
+        self.question = question
+        self.title = title
     }
 
     /// What auto-accepting picks: allowing once, else always.
@@ -360,6 +422,12 @@ public struct PermissionOption: Codable, Hashable, Sendable, Identifiable {
     public var name: String
 
     enum CodingKeys: String, CodingKey { case id, kind, name }
+
+    public init(id: String, kind: PermissionKind, name: String) {
+        self.id = id
+        self.kind = kind
+        self.name = name
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

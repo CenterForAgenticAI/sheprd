@@ -257,6 +257,7 @@ impl SheprdWindow {
             (RailSection::Subagents, fl!("chat-rail-subagents")),
             (RailSection::Shells, fl!("chat-rail-shells")),
             (RailSection::Monitors, fl!("chat-rail-monitors")),
+            (RailSection::Tasks, fl!("chat-rail-tasks")),
         ]
         .into_iter()
         .filter_map(|(section, title)| {
@@ -298,10 +299,12 @@ impl SheprdWindow {
             .border_l_1()
             .border_color(rgb(theme.active))
             .bg(rgb(theme.surface))
+            // Pull requests lead, where a long list of changed files
+            // cannot push them out of sight.
+            .children(pull_requests)
             .children(work)
             .children(plan)
             .children(files)
-            .children(pull_requests)
             .when(moving, |rail| {
                 // Draws the next frame while a fold still moves.
                 rail.child(

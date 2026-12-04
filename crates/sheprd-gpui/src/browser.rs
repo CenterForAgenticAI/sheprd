@@ -99,7 +99,10 @@ pub(crate) use page_keys::bind as bind_page_keys;
 #[cfg(target_os = "macos")]
 pub(crate) use snapshot::png as page_png;
 pub(crate) use store::spaces as shared;
-pub(crate) use store::{Ending, Scope, Store, Tab, TabId, is_kept_id};
+pub(crate) use store::{
+    ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, Scope, Store, Tab, TabId,
+    herdr_app_id, is_herdr_app, is_kept_id,
+};
 pub(crate) use tab_appear::{Leaving, Listed};
 pub(crate) use tab_scroll::{Thumb, ThumbDrag};
 #[cfg(target_os = "macos")]
@@ -116,6 +119,20 @@ pub(crate) use zoom::Zoom;
 pub(crate) const EMBEDDED: bool = cfg!(any(target_os = "macos", windows));
 
 const MAX_URL_BYTES: usize = 8192;
+
+/// The explainer kit's theme sheet for `theme`, as local pages get it;
+/// empty where pages are not shown in the window.
+pub(crate) fn kit_theme(theme: &crate::config::Theme) -> String {
+    #[cfg(any(target_os = "macos", windows, test))]
+    {
+        kit::theme_css(theme)
+    }
+    #[cfg(not(any(target_os = "macos", windows, test)))]
+    {
+        let _ = theme;
+        String::new()
+    }
+}
 
 /// An address a browser tab may show: http or https with a host, bounded,
 /// and free of whitespace and control characters. Anything that reaches a

@@ -18,7 +18,7 @@ use sheprd_client::Method;
 
 mod note;
 
-pub(in crate::menu) use note::{Note, write_note};
+pub(crate) use note::Note;
 
 /// Which part of the new worktree dialog is showing. A closed set: the tab
 /// strip, the key routing, and the panel geometry all match on it.
@@ -147,6 +147,7 @@ pub(super) struct Branches {
 /// The dialog's tab state and the listings behind its tabs.
 pub(crate) struct WorktreeSource {
     pub(super) tab: Tab,
+    pub(crate) backend: Option<super::worktree_backend::Backend>,
     pub(super) search: Entity<SearchInput>,
     /// The workspace name for a typed branch. Left empty, the daemon keeps its
     /// own default label.
@@ -169,6 +170,8 @@ pub(crate) struct WorktreeSource {
     pub(super) lookup: repo_items::Lookup,
     pub(super) checkouts: Checkouts,
     pub(super) branches: Branches,
+    /// The branch form's base: the commit a typed branch starts from.
+    pub(crate) base: super::worktree_base::BasePicker,
     /// The row a creation is running for, kept from the moment it is picked
     /// until the daemon answers.
     pub(super) pending: Option<Pending>,
@@ -397,8 +400,15 @@ impl SheprdWindow {
             .as_ref()
             .map(|input| input.text.clone())
             .unwrap_or_default();
+        let linked = self
+            .menu
+            .target
+            .as_ref()
+            .and_then(|target| target.base.clone());
+        let base = super::worktree_base::BasePicker::new(linked, cx);
         self.menu.worktree = Some(WorktreeSource {
             tab: Tab::New,
+            backend: None,
             search,
             name,
             written: proposal.clone(),
@@ -411,6 +421,7 @@ impl SheprdWindow {
             lookup: Default::default(),
             checkouts: Default::default(),
             branches: Default::default(),
+            base,
             pending: None,
             checking: None,
             create_branch: None,
@@ -423,6 +434,7 @@ impl SheprdWindow {
         // issues without one, and its tab can only open once that is known.
         self.list_checkouts(cx);
         self.list_branches(cx);
+        self.list_worktree_bases(cx);
         if !self.pr_signed_in() {
             self.list_repo_items();
         }
@@ -812,71 +824,6 @@ impl SheprdWindow {
                     source.pending = Some(pending.clone());
                 }
                 self.submit_pick(&pending, cx);
-            }
-        }
-    }
-
-    /// Queue the daemon request for a picked row, under the same fences a
-    /// typed branch submission uses.
-    fn submit_pick(&mut self, pending: &Pending, cx: &mut Context<Self>) {
-        if self.kept_checkout().is_some() {
-            let ask = self
-                .menu
-                .target
-                .as_ref()
-                .ok_or(crate::Error::StaleWorkspace)
-                .and_then(|target| target.base_ref())
-                .and_then(|base| super::workspace::Ask::of(pending, base));
-            match ask {
-                Ok(ask) => self.submit_kept_checkout(ask, cx),
-                Err(error) => {
-                    if let Some(source) = &mut self.menu.worktree {
-                        source.pending = None;
-                    }
-                    self.menu.error = Some(error.to_string());
-                    cx.notify();
-                }
-            }
-            return;
-        }
-        let result = (|| {
-            if !self.menu_target_current() {
-                return Err(crate::Error::StaleConnection);
-            }
-            if !self.live.status.is_connected() {
-                return Err(crate::Error::NotConnected);
-            }
-            let target = self
-                .menu
-                .target
-                .as_ref()
-                .ok_or(crate::Error::StaleWorkspace)?;
-            let snapshot = self
-                .live
-                .snapshot
-                .as_ref()
-                .ok_or(crate::Error::NoSnapshot)?;
-            let (method, params) = pick_request(target, snapshot, pending)?;
-            let boot = target.boot_id.clone();
-            self.request_checkout(&boot, method, params, pending.opens())
-        })();
-        match result {
-            Ok(id) => {
-                self.menu.creation = Some(id);
-                self.menu.error = None;
-                self.local_error = None;
-                if let Some(source) = &mut self.menu.worktree {
-                    source.superseded();
-                }
-                self.fence_focus_change(None);
-                cx.notify();
-            }
-            Err(error) => {
-                if let Some(source) = &mut self.menu.worktree {
-                    source.pending = None;
-                }
-                self.menu.error = Some(error.to_string());
-                cx.notify();
             }
         }
     }

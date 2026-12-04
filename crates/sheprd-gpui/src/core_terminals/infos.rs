@@ -91,10 +91,43 @@ impl Infos {
         self.tmux_available
     }
 
+    /// Forgets a previous tmux reachability result once tmux is no longer
+    /// being polled for this host, so a closed remote tmux session cannot
+    /// leave an unreachable machine appearing online.
+    pub(super) fn clear_tmux_available(&mut self) -> bool {
+        std::mem::replace(&mut self.tmux_available, false)
+    }
+
     /// How many lists have been read; none means nothing is known yet.
     #[cfg(any(target_os = "macos", windows, test))]
     pub(super) fn lists(&self) -> u64 {
         self.lists
+    }
+
+    /// Applies a fresh authoritative core terminal listing (non-tmux) read at
+    /// `asked`, matching [`Self::poll`]'s replacement semantics.
+    pub(super) fn apply_core_list(&mut self, list: Vec<TerminalInfo>, asked: Instant) -> bool {
+        let mut changed = false;
+        self.core_read = Some(asked);
+        let mut missing: HashSet<_> = self
+            .known
+            .keys()
+            .filter(|id| !id.is_tmux())
+            .cloned()
+            .collect();
+        for info in list {
+            missing.remove(&info.id);
+            changed |= self.known.get(&info.id) != Some(&info);
+            self.known.insert(info.id.clone(), info);
+        }
+        for id in missing.difference(&self.fresh) {
+            self.known.remove(id);
+            changed = true;
+        }
+        self.fresh.retain(TerminalId::is_tmux);
+        self.read = Some(asked);
+        self.lists += 1;
+        changed
     }
 
     /// Takes `list` as a finished read would.
@@ -107,6 +140,12 @@ impl Infos {
         self.read = Some(Instant::now());
         self.core_read = self.read;
         self.lists += 1;
+    }
+
+    /// Marks tmux as available or unavailable on this host for tests.
+    #[cfg(test)]
+    pub(super) fn set_tmux_available_for_test(&mut self, available: bool) {
+        self.tmux_available = available;
     }
 
     /// Records a terminal just started, until the next list replaces it,

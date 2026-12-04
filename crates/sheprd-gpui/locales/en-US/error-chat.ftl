@@ -37,7 +37,7 @@ error-chat-start-not-local = this pane has no supported chat route
 error-chat-start-program-missing = sheprd-acp was not found beside Sheprd or on PATH
 error-chat-start-program-unknown = Sheprd is still looking for sheprd-acp
 error-chat-start-response = Herdr's answer did not name the chat's tab
-error-chat-start-slot-busy = another tab is still opening
+error-chat-start-slot-busy = Another tab operation is in progress. This chat has not started; wait for it to finish, then try again.
 error-chat-start-timeout = Herdr did not open the chat's tab in time
 
 # Moving a terminal agent into a chat. $agent is an agent's name, such as
@@ -80,15 +80,13 @@ error-chat-page-too-large = the page is too large
 # A picture, diagram, or formula in a chat message that could not be drawn.
 error-chat-visual-base64 = the image is not valid base64
 error-chat-visual-decode = the image could not be decoded
-error-chat-visual-diagram = the diagram could not be read
 error-chat-visual-fetch = the picture could not be fetched
 # $reason is the formula renderer's own reason, in English.
 error-chat-visual-math = the formula could not be drawn: { $reason }
 error-chat-visual-math-limit = the formula exceeds the rendering limits
 error-chat-visual-math-parse = the formula could not be parsed
 error-chat-visual-not-an-image = the address does not answer with a picture
-error-chat-visual-panicked = the diagram renderer failed
-error-chat-visual-raster = the diagram could not be drawn
+error-chat-visual-panicked = the formula renderer failed
 
 # Why the chat program did nothing with a command the window sent it.
 error-chat-rejection-empty-prompt = the prompt is empty

@@ -24,7 +24,7 @@ fn the_daemon_runs_an_approved_script_on_request_and_shuts_down() {
     let script = fixture.script(
         &repo,
         "hello",
-        "herdr.manual({ name = \"greet\" }, function(fire) notify(\"hello on \" .. fire.date) end)\n",
+        "sheprd.manual({ name = \"greet\" }, function(fire) notify(\"hello on \" .. fire.date) end)\n",
     );
     let store = fixture.store();
     store.add_repo(&repo.to_string_lossy(), 1).unwrap();
@@ -47,6 +47,7 @@ fn the_daemon_runs_an_approved_script_on_request_and_shuts_down() {
             &RequestKind::RunNow {
                 path: path.clone(),
                 trigger: Some("greet".to_owned()),
+                input: None,
             },
             runner::now(),
         )
@@ -89,7 +90,7 @@ fn an_unapproved_script_never_runs() {
     let script = fixture.script(
         &repo,
         "sneaky",
-        "herdr.manual(function() notify(\"x\") end)\n",
+        "sheprd.manual(function() notify(\"x\") end)\n",
     );
     let store = fixture.store();
     store.add_repo(&repo.to_string_lossy(), 1).unwrap();
@@ -106,6 +107,7 @@ fn an_unapproved_script_never_runs() {
             &RequestKind::RunNow {
                 path: path.clone(),
                 trigger: None,
+                input: None,
             },
             runner::now(),
         )
@@ -123,10 +125,10 @@ fn an_unapproved_script_never_runs() {
 fn manual_runs_pick_their_trigger() {
     let source = Source::new(
         "t",
-        "herdr.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"1h\" }\n\
-         herdr.every(\"1h\", function() end)\n\
-         herdr.manual({ name = \"deploy\" }, function() end)\n\
-         herdr.manual(function() end)\n",
+        "sheprd.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"1h\" }\n\
+         sheprd.every(\"1h\", function() end)\n\
+         sheprd.manual({ name = \"deploy\" }, function() end)\n\
+         sheprd.manual(function() end)\n",
     );
     let plan = Plan::build(&source, sheprd_automation::Limits::default()).unwrap();
     assert_eq!(
@@ -142,4 +144,29 @@ fn manual_runs_pick_their_trigger() {
     );
     assert_eq!(manual_trigger(&plan, Some("9")), None);
     assert_eq!(manual_trigger(&plan, Some("nope")), None);
+}
+
+#[test]
+fn runs_with_an_input_start_only_triggers_of_its_kind() {
+    let source = Source::new(
+        "t",
+        "sheprd.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"1h\" }\n\
+         sheprd.manual({ name = \"deploy\" }, function() end)\n\
+         sheprd.every(\"30m\", { name = \"gate\", for_each = \"pr\" }, function() end)\n\
+         sheprd.manual({ name = \"review\", for_each = \"space\" }, function() end)\n",
+    );
+    let plan = Plan::build(&source, sheprd_automation::Limits::default()).unwrap();
+    let pane = RunInput::Pane("w1-p3".to_owned());
+    let spaces = RunInput::Spaces(vec!["w4Y".to_owned()]);
+    assert_eq!(
+        input_trigger(&plan, None, &pane),
+        Some(1),
+        "the first pr one"
+    );
+    assert_eq!(input_trigger(&plan, Some("gate"), &pane), Some(1));
+    assert_eq!(input_trigger(&plan, Some("2"), &pane), Some(1));
+    assert_eq!(input_trigger(&plan, Some("deploy"), &pane), None);
+    assert_eq!(input_trigger(&plan, Some("review"), &pane), None);
+    assert_eq!(input_trigger(&plan, None, &spaces), Some(2));
+    assert_eq!(input_trigger(&plan, Some("gate"), &spaces), None);
 }

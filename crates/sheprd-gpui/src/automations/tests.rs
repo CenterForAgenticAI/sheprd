@@ -18,6 +18,7 @@ mod notify;
 mod parse;
 mod review;
 mod rows;
+mod samples;
 mod section;
 mod stale;
 mod timeline;
@@ -44,6 +45,7 @@ pub(crate) fn run(id: i64, script: &str, state: RunState, started_at: i64) -> Ru
         current_step: (state == RunState::Running).then_some(2),
         agents: 1,
         tokens: Some(1_200_000),
+        input: None,
     }
 }
 
@@ -66,6 +68,7 @@ pub(crate) fn script(name: &str, state: ScriptState) -> ScriptStatus {
             schedule: "daily at 03:00".to_owned(),
             zone: "UTC".to_owned(),
             next: (state == ScriptState::Active).then_some(NOW + 15 * HOUR),
+            for_each: None,
         }],
         plan: Some(format!("{name}\n  daily at 03:00\n    1. pull main\n")),
         last_run: None,
@@ -103,6 +106,7 @@ pub(crate) fn status() -> Status {
             cache_read: 0,
             cache_write: 0,
         },
+        repos: vec!["/repo".to_owned()],
         scripts: vec![running, failing, waiting, paused],
         runs: vec![
             run(128, "nightly", RunState::Running, NOW - 12 * 60),

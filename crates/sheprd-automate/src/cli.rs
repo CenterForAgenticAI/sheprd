@@ -2,6 +2,7 @@
 //! UTF-8, into commands that `run` carries out against any writer.
 
 use crate::report::By;
+use sheprd_automation::report::RunInput;
 use std::{ffi::OsString, path::PathBuf};
 
 mod help;
@@ -35,6 +36,11 @@ pub enum Command {
         json: bool,
     },
     Help,
+    InstallSample {
+        id: String,
+        repo: PathBuf,
+        json: bool,
+    },
     InstallService {
         json: bool,
     },
@@ -58,6 +64,9 @@ pub enum Command {
     RunNow {
         file: PathBuf,
         trigger: Option<String>,
+        /// Limits a `for_each` trigger to a chat's PR (`--pane`) or to
+        /// spaces (`--space`, repeated).
+        input: Option<RunInput>,
         json: bool,
     },
     RunShow {
@@ -66,6 +75,9 @@ pub enum Command {
     },
     Runs {
         script: Option<PathBuf>,
+        json: bool,
+    },
+    Samples {
         json: bool,
     },
     Serve,
@@ -164,10 +176,13 @@ struct Arguments {
     daemon: bool,
     hash: Option<String>,
     trigger: Option<String>,
+    pane: Option<String>,
+    spaces: Vec<String>,
     step: Option<String>,
     lines: Option<String>,
     since: Option<String>,
     by: Option<String>,
+    repo: Option<OsString>,
 }
 
 impl Arguments {
@@ -182,6 +197,11 @@ impl Arguments {
             let Some(flag) = allowed.iter().copied().find(|known| *known == flag) else {
                 return Err(Error::Unexpected(flag.to_owned()));
             };
+            if flag == "--repo" {
+                let value = args.next().ok_or(Error::Missing(flag))?;
+                parsed.repo = Some(value);
+                continue;
+            }
             let mut value = || -> Result<String, Error> {
                 args.next()
                     .and_then(|value| value.into_string().ok())
@@ -194,6 +214,8 @@ impl Arguments {
                 "--daemon" => parsed.daemon = true,
                 "--hash" => parsed.hash = Some(value()?),
                 "--trigger" => parsed.trigger = Some(value()?),
+                "--pane" => parsed.pane = Some(value()?),
+                "--space" => parsed.spaces.push(value()?),
                 "--step" => parsed.step = Some(value()?),
                 "--lines" => parsed.lines = Some(value()?),
                 "--since" => parsed.since = Some(value()?),
@@ -251,8 +273,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
     let name = command.to_string_lossy().into_owned();
     let flags: &[&'static str] = match name.as_str() {
         "approve" => &["--json", "--hash"],
+        "install-sample" => &["--json", "--repo"],
         "pause" | "resume" => &["--json", "--all"],
-        "run-now" => &["--json", "--trigger"],
+        "run-now" => &["--json", "--trigger", "--pane", "--space"],
         "log" => &["--json", "--follow", "--daemon", "--step", "--lines"],
         "usage" => &["--json", "--since", "--by"],
         "serve" | "watch" | "help" | "-h" | "--help" | "-V" | "--version" => &[],
@@ -278,6 +301,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         },
         "enable" => Command::Enable {
             file: parsed.one("script")?.into(),
+            json,
+        },
+        "install-sample" => Command::InstallSample {
+            id: parsed.one("sample")?.to_string_lossy().into_owned(),
+            repo: parsed.repo.ok_or(Error::Missing("--repo"))?.into(),
             json,
         },
         "install-service" => parsed.none().map(|()| Command::InstallService { json })?,
@@ -344,6 +372,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
         "run-now" => Command::RunNow {
             file: parsed.one("script")?.into(),
             trigger: parsed.trigger,
+            input: match (parsed.pane, parsed.spaces) {
+                (None, spaces) if spaces.is_empty() => None,
+                (Some(pane), spaces) if spaces.is_empty() => Some(RunInput::Pane(pane)),
+                (None, spaces) => Some(RunInput::Spaces(spaces)),
+                (Some(_), _) => return Err(Error::Unexpected("--space".to_owned())),
+            },
             json,
         },
         "runs" => match parsed
@@ -360,6 +394,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, Error>
                 json,
             },
         },
+        "samples" => parsed.none().map(|()| Command::Samples { json })?,
         "serve" => parsed.none().map(|()| Command::Serve)?,
         "shutdown" => parsed.none().map(|()| Command::Shutdown { json })?,
         "start" => parsed.none().map(|()| Command::Start { json })?,

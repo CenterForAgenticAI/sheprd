@@ -16,6 +16,7 @@ struct ChatScreen: View {
     @State private var showingPanel = false
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
+    @State private var dismissedQuestion: PermissionId?
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
@@ -45,17 +46,41 @@ struct ChatScreen: View {
         store?.transcript.map { ChatTurns.promptCount(in: $0.entries) } ?? 0
     }
 
+    private var liveTranscript: Transcript? {
+        store?.transcript.map { model.fleet.chat($0, for: key) }
+    }
+
     private var subtitle: String {
-        store?.transcript.map { sessionLine(model.fleet.chat($0, for: key)) } ?? ""
+        liveTranscript.map(sessionLine) ?? ""
+    }
+
+    /// The question carried in the push notification that opened this chat
+    /// while the live transcript catches up, else the oldest waiting question
+    /// in the transcript.
+    private var activeQuestion: Permission? {
+        if let pushed = store?.pushedQuestion,
+           pushed.id != dismissedQuestion,
+           !model.fleet.pending.answered(key, permission: pushed.id) {
+            return pushed
+        }
+        return liveTranscript?.permissions.first(where: { $0.id != dismissedQuestion })
+    }
+
+    /// The oldest question, shown until answered or swiped away.
+    private var question: Binding<Permission?> {
+        Binding(
+            get: { activeQuestion },
+            set: { if $0 == nil { dismissedQuestion = activeQuestion?.id } }
+        )
     }
 
     var body: some View {
         Group {
-            if let store, let transcript = store.transcript {
+            if let store, let transcript = liveTranscript {
                 ChatDocument(
                     key: key,
                     store: store,
-                    transcript: model.fleet.chat(transcript, for: key),
+                    transcript: transcript,
                     terminal: terminal,
                     name: name,
                     subtitle: subtitle,
@@ -132,7 +157,7 @@ struct ChatScreen: View {
         }
         .sheet(isPresented: $showingSession) {
             if let store {
-                SessionSheet(key: key, store: store, name: name) {
+                SessionSheet(key: key, store: store, name: name, backend: item?.chat.backendName) {
                     showingSession = false
                     dismiss()
                 }
@@ -147,6 +172,15 @@ struct ChatScreen: View {
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))
             }
+        }
+        .onChange(of: store?.pushedQuestionGeneration) { _, _ in
+            if let id = store?.reopenedQuestion, dismissedQuestion == id {
+                dismissedQuestion = nil
+            }
+        }
+        .sheet(item: question) { permission in
+            QuestionSheet(key: key, permission: permission)
+                .environment(model)
         }
         .onAppear {
             #if DEBUG
@@ -276,7 +310,6 @@ private struct ChatDocument: View {
     let openSession: () -> Void
     @Binding var filter: TurnFilterState
     @State private var problem: String?
-    @State private var dismissedQuestion: PermissionId?
     @State private var position = ScrollPosition(edge: .bottom)
     /// Scrolled away from the latest, so the jump back shows.
     @State private var away = false
@@ -303,7 +336,6 @@ private struct ChatDocument: View {
     var body: some View {
         let snapshot = store.rowCache.snapshot(entries: transcript.entries, shownTurns: shownTurns, filter: filter)
         let turns = snapshot.turns
-        let promptCount = snapshot.promptCount
         let latestTurnId = snapshot.latestTurnId
         let rows = snapshot.rows
         let tools: [Tool] = (turns.last ?? []).compactMap { entry in
@@ -334,32 +366,8 @@ private struct ChatDocument: View {
                     ForEach(rows) { row in
                         rowView(row, allTurns: turns)
                     }
-                    if !transcript.queued.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Queued").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                            ForEach(transcript.queued, id: \.id) { queued in
-                                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Image(systemName: queued.steered ? "arrow.turn.down.right" : queued.held ? "pause.circle" : "clock").foregroundStyle(.secondary)
-                                        .accessibilityLabel(queued.steered ? "Steering" : queued.held ? "Held" : "Queued")
-                                    Text(queued.text).font(.subheadline).lineLimit(3)
-                                    if !queued.attachments.isEmpty {
-                                        Label("\(queued.attachments.count)", systemImage: "photo").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    // A steered prompt is already with the agent.
-                                    if !queued.steered {
-                                        Button { sendNow(queued) } label: { Image(systemName: "arrow.up.circle.fill").foregroundStyle(.tint) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel("Send now")
-                                        Button { unqueue(queued) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-                                            .buttonStyle(.plain)
-                                            .accessibilityLabel("Remove from the queue")
-                                    }
-                                }
-                                .padding(10)
-                                .background(.fill.quinary, in: .rect(cornerRadius: 12))
-                            }
-                        }
+                    ForEach(transcript.queued, id: \.id) { queued in
+                        QueuedRow(queued: queued, sendNow: { sendNow(queued) }, remove: { unqueue(queued) })
                     }
                     ForEach(store.outgoing) { outgoing in
                         OutgoingRow(outgoing: outgoing, computer: computerName, agent: transcript.agent)
@@ -437,6 +445,7 @@ private struct ChatDocument: View {
         .scrollDismissesKeyboard(.interactively)
         .coordinateSpace(.named(ChatEffectsModel.space))
         .environment(\.chatEffects, store.effects)
+        .environment(\.interactionReplies, snapshot.interactionStates(queued: transcript.queued))
         .environment(\.sendChatReply, { [fleet = model.fleet, key, terminal] text in
             if terminal != nil {
                 do {
@@ -469,14 +478,7 @@ private struct ChatDocument: View {
                     title: LockState.shared.hidesNames ? "Sheprd" : name,
                     subtitle: subtitle,
                     canOpenSession: canOpenSession,
-                    promptsOnly: filter.promptsOnly,
-                    promptCount: promptCount,
-                    openSession: openSession,
-                    clearFilter: {
-                        withAnimation(.snappy(duration: 0.34)) {
-                            filter.clear()
-                        }
-                    }
+                    openSession: openSession
                 )
                 if !filter.promptsOnly, let prompt, promptAbove, let latestId = latestTurnId {
                     PinnedPrompt(text: String(InlineMarkdown.plainSized(prompt).characters)) {
@@ -528,10 +530,6 @@ private struct ChatDocument: View {
         }
         .opensScreenLinks(on: key.device)
         .browsesLinks(schemes: MarkdownView.webSchemes)
-        .sheet(item: question) { permission in
-            QuestionSheet(key: key, permission: permission)
-                .environment(model)
-        }
     }
 
     @ViewBuilder
@@ -539,9 +537,10 @@ private struct ChatDocument: View {
         switch row.kind {
         case .divider:
             Divider().padding(.vertical, filter.promptsOnly ? 2 : 6)
-        case let .prompt(turnId, text, isLatest, collapsedMeta):
+        case let .prompt(turnId, text, isLatest, collapsedMeta, spoken):
             ChatPromptRow(
                 text: text,
+                spoken: spoken,
                 promptAbove: !filter.promptsOnly && isLatest ? $promptAbove : nil,
                 brief: transcript.brief(turnId),
                 promptsOnly: filter.promptsOnly,
@@ -561,8 +560,8 @@ private struct ChatDocument: View {
             AgentMessageView(id: id, text: text, parsed: message)
         case let .markdownBlock(block):
             BlockView(block: block)
-        case let .diff(path, old, new):
-            DiffBlock(path: path, old: old, new: new)
+        case let .changes(files):
+            ChatChangesRow(files: files)
         case let .showFullHere(turnId):
             ChatShowFullRow {
                 shownTurns = TurnFilterState.expandedShownTurns(
@@ -581,16 +580,6 @@ private struct ChatDocument: View {
     private var computerName: String {
         model.fleet.machines.first { $0.id == key.device }?.computer.name ?? "your computer"
     }
-
-    /// The oldest question, shown until answered or swiped away.
-    private var question: Binding<Permission?> {
-        Binding(
-            get: { transcript.permissions.first { $0.id != dismissedQuestion } },
-            set: { if $0 == nil { dismissedQuestion = transcript.permissions.first?.id } }
-        )
-    }
-
-
 
     private func unqueue(_ queued: Queued) {
         Task { problem = await model.fleet.send(.unqueue(queued.id), to: key) }
@@ -646,29 +635,19 @@ private struct ActiveToolbarGlass: ViewModifier {
 }
 
 /// Full-width Liquid Glass ribbon directly under the navigation bar: gives the
-/// chat title and model line room to breathe, and merges the active prompts
-/// filter chip inline so filtering adds no third bar.
+/// chat title and model line room to breathe. The prompts filter shows only
+/// as the selected toolbar button, so filtering adds nothing here.
 private struct ChatTitleRibbon: View {
     let title: String
     let subtitle: String
     let canOpenSession: Bool
-    let promptsOnly: Bool
-    let promptCount: Int
     let openSession: () -> Void
-    let clearFilter: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
             Button(action: openSession) {
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        if canOpenSession {
-                            Image(systemName: "chevron.down.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
-                    }
+                    Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
                     if !subtitle.isEmpty {
                         Text(subtitle)
                             .font(.caption)
@@ -680,33 +659,27 @@ private struct ChatTitleRibbon: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-session-title")
             .disabled(!canOpenSession)
             .accessibilityHint(canOpenSession ? "Shows the session's settings" : "")
-
-            if promptsOnly {
-                Button(action: clearFilter) {
-                    HStack(spacing: 4) {
-                        Text("\(promptCount) prompt\(promptCount == 1 ? "" : "s")")
-                        Image(systemName: "xmark").font(.caption2.weight(.bold))
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(.tint, in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .transition(.scale(scale: 0.85).combined(with: .opacity))
-                .accessibilityLabel("Showing \(promptCount) prompt\(promptCount == 1 ? "" : "s"). Show all messages")
-            }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .chatBarGlass(.rect(cornerRadius: 18))
         .frame(maxWidth: ChatDocument.readableWidth + 40)
         .padding(.horizontal, 14)
         .padding(.top, 4)
         .padding(.bottom, 2)
+    }
+}
+
+private extension View {
+    /// Glass for the bars over the top of the chat. Plain glass over a white
+    /// page all but vanishes, so a hairline and a soft shadow outline it.
+    func chatBarGlass(_ shape: some InsettableShape) -> some View {
+        glassEffect(.regular, in: shape)
+            .overlay(shape.strokeBorder(.separator, lineWidth: 1))
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
     }
 }
 
@@ -726,7 +699,7 @@ struct PinnedPrompt: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 14).padding(.vertical, 10)
-            .glassEffect(.regular, in: .rect(cornerRadius: 16))
+            .chatBarGlass(.rect(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .frame(maxWidth: ChatDocument.readableWidth + 40)

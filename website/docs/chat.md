@@ -137,6 +137,8 @@ Limits:
 
 The header shows how long the running turn has taken, how full the context window is (yellow past 75%, red past 90%), and what the session has cost when the agent reports it. It also stops a turn and switches back to the pane's terminal. Buttons under it pick the agent's model, thinking level, and mode; the gear lists the rest. In the prompt box, `/` completes the agent's commands and Up recalls earlier prompts. During a turn, Enter or Send queues your message for the next turn. To steer an agent that supports it, click the curved arrow on the queued message. Hover over the arrow to see what it does, or click × to withdraw the message.
 
+When a turn finishes, its divider shows how long it took. If the chat recorded a finish time, the divider also shows that time in your local time zone and how long ago it was, such as `1h01 ago`.
+
 ### What the agent is doing
 
 While a turn runs, the row above the composer says what the agent is doing, such as `Editing server/purpose.ts… · 42s +1 more 11m 10s`. Click it to list the running steps, each with its own time.
@@ -147,17 +149,18 @@ A folded tool call says what it did: the command, file, search, or sub-agent tas
 
 ### Sub-agents and background shells
 
-When the agent hands work to a sub-agent or leaves a command running in the background, the row says so, such as `Writing… 12s · 2 sub-agents · 1 background shell`. Once the agent is idle it keeps saying what still runs until everything ends. Click it for a table of each one and its state. A sub-agent's call is marked **Sub-agent**, with its steps inside its card.
+When the agent hands work to a sub-agent or leaves a command running in the background, the row says so, such as `Writing… 12s · 2 sub-agents · 1 shell`. Once the agent is idle it keeps saying what still runs until everything ends. Click it for a table of each one and its state. A sub-agent's call is marked **Sub-agent**, with its steps inside its card.
 
-Claude (run directly), Codex, and Claude through its ACP adapter report these, the adapter only for foreground sub-agents.
+All supported agents can report shell calls in the right pane. Antigravity’s steps and Muse’s to-dos appear under **Plan**, and workflow calls under **Tasks**. Jobs with a provider-reported lifecycle can continue showing progress after the turn ends.
 
 ## Messages and controls
 
-Messages render Markdown and TeX: headings, lists, links, tables, Mermaid, code with syntax colors, inline and display equations, and attached images. **Ctrl+-**, **Ctrl++** and **Ctrl+0** change text size on Linux and Windows; macOS uses Cmd.
+Messages render Markdown and TeX: headings, lists, links, tables, Mermaid and Graphviz diagrams, code with syntax colors, inline and display equations, and attached images. **Ctrl+-**, **Ctrl++** and **Ctrl+0** change text size on Linux and Windows; macOS uses Cmd.
 
 - **Selecting.** Drag across text to select across messages, code, and tables. Tables copy as tab-separated cells, and formulas copy their TeX. Releasing the drag copies the selection, as in terminals; with Herdr's `[ui] copy_on_select = false` it waits for Cmd-C or Ctrl-C instead.
 - **Pictures.** A local image the agent links or a tool wrote shows in the chat, on SSH hosts too. A web picture shows as a card and loads only when you press **Load**, since loading it tells that server your address.
 - **Code blocks.** Each has **Wrap** and **Copy code** buttons. Settings > Chat sets whether blocks start wrapped (`chat.wrap_code`), with line numbers (`chat.code_line_numbers`), or with alternating line colors (`chat.code_stripes`); a block's own **Wrap** button still changes that block alone.
+- **Diagrams.** A `mermaid`, `dot`, or `graphviz` code block draws as a diagram in your theme's colors once its closing fence arrives; while the agent is still writing it, it shows as code. Flowcharts, sequence, class, state, and ER diagrams are drawn; any other kind, or one that does not parse, stays a code block. **Diagram** and **Source** switch a block between the drawing and its text, which you can then select, and **Copy code** copies the text. Turn off **Chat diagrams** in Settings > General (`[features] chat_diagrams`) to keep every such block as code.
 - **Pages.** An `html` code block, or an HTML file a tool wrote on this machine, gets a **Show page** button. On macOS and Windows the page runs inside the message; on Linux the button opens your browser. **HTML blocks** in Settings > Chat (`chat.render_html`) starts an agent's `html` block as this card (`default`), with its page already loaded (`always`, macOS and Windows), or as code (`never`). **Show code** and **Render webpage** switch each block either way.
 - **Permissions and questions.** Chats answer permission requests and single-choice questions. Multi-question, multi-select, and free-text prompts are not supported by every agent.
 - **Cards.** A `herdr-ui` code block can render cards, choices, toggles, sliders, tables, and charts. Editing one only changes local state; nothing runs and no prompt is sent until you use an explicit action.
@@ -168,7 +171,7 @@ When you scroll up, the conversation stays put and a round button appears, sayin
 
 Besides your words, a chat tells the agent two things it cannot see, in a note ahead of your message that the chat itself does not show:
 
-- **Your instructions.** Instructions for every chat go in `~/.config/herdr/chat-prompts/instructions.md` (under `XDG_CONFIG_HOME` when set, `%APPDATA%` on Windows), on the machine the agent runs on. The first message of each chat sends them, once: a chat restored after a restart does not send them again unless you edited the file. The file may hold up to 16 KiB; an empty file means no instructions. An older `~/.config/herdr/chat-system-prompt.md` is still read only when `instructions.md` does not exist.
+- **Your instructions.** Instructions for every chat go in `~/.config/sheprd/chat-prompts/instructions.md` (under `XDG_CONFIG_HOME` when set, `%APPDATA%` on Windows), on the machine the agent runs on; existing files under `~/.config/herdr/chat-prompts/` are migrated automatically. The first message of each chat sends them, once: a chat restored after a restart does not send them again unless you edited the file. The file may hold up to 16 KiB; an empty file means no instructions. An older `chat-system-prompt.md` is still read only when `instructions.md` does not exist.
 - **Where you are typing.** The desktop app on the agent's machine or on another computer over SSH, the terminal pane's own chat view, or Sheprd's iPhone and iPad app or web app, along with how the phone reached the computer: the local network, Tailscale, or Sheprd's relay. The note goes again only when you switch devices, so moving from your desk to your phone and back mid-chat tells the agent each time, while a phone changing networks does not. Opening the same chat from the desktop app on another computer over SSH also counts, since paths are no longer yours to open.
 
 Where you cannot open files on the agent's machine, as on a phone, the agent is asked to put pictures in the chat instead of giving a path: it saves a screenshot or a mockup as an image and links it, which attaches the picture to the message. HTML mockups are rendered to screenshots first.
@@ -179,7 +182,7 @@ Where you cannot open files on the agent's machine, as on a phone, the agent is 
 
 ### Changing what the agent is told
 
-Every part of the note is a template you can replace. Copy the built-in file from [`crates/sheprd-acp/prompts`](https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-acp/prompts) into `~/.config/herdr/chat-prompts/` on the machine the agent runs on and edit it; chats started afterwards use it, and an empty file brings the built-in text back.
+Every part of the note is a template you can replace. Copy the built-in file from [`crates/sheprd-acp/prompts`](https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-acp/prompts) into `~/.config/sheprd/chat-prompts/` on the machine the agent runs on and edit it; chats started afterwards use it, and an empty file brings the built-in text back.
 
 | File | Sent when you are typing |
 | --- | --- |
@@ -203,6 +206,16 @@ Every part of the note is a template you can replace. Copy the built-in file fro
 | `max_image_mb` | The largest picture, in MB |
 
 `instructions.md` may use all but `where`, `device`, and `connection`, since it goes once wherever you are; it is filled in when sent, so `{{ agent }}` follows a switch to another agent. Before any client has said where you are, the place names read as an unknown Sheprd client. A name Sheprd does not know is sent as written, and the chat shows a warning, as it does for a file larger than 16 KiB or not UTF-8 text, which is then skipped for the built-in one.
+
+## Voice mode
+
+Click the waveform button beside a chat's send button to talk with its agent. Voice mode covers that chat with big waves, coloured for who is talking: blue while it listens, orange while the agent works, terracotta while it reads the answer, grey when muted. Speak, then pause: what you said is written down by your transcription provider and sent as a prompt, the answer is read aloud as it arrives, and the microphone listens again. Everything stays in the chat as text, and your prompts are marked **Spoken**.
+
+The buttons under the waves mute the microphone and do what fits the moment: send now without waiting for a pause, interrupt the answer being read, stop the agent while it works, or try again after a problem. The red button or Escape ends voice mode. Without a transcription provider, voice mode asks you to choose one and opens Settings > Voice. Agents can open it with `sheprd chat voice`.
+
+## Voice settings
+
+Settings > Voice connects the speaking voice that reads answers aloud, and below it the **Transcription** provider that writes down what you say in voice mode. The desktop app has no speech recognition of its own, so voice mode needs a cloud provider: OpenAI, Groq, Deepgram, ElevenLabs, Mistral, Google Cloud, or any OpenAI-compatible service at an `https://` address. Choose one, paste its API key, and leave **Model** empty for the provider's default. When none is chosen and the speaking voice uses OpenAI, ElevenLabs, or Deepgram, its key transcribes too, shown as **Speaking voice's provider**. Your audio goes to the provider and uses your credits; the key stays on this computer and is never copied to a paired phone.
 
 ## Existing CLI sessions
 

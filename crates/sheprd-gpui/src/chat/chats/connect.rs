@@ -35,7 +35,8 @@ pub(crate) fn connect(
                     .map(|arg| sheprd_client::shell_quote(arg))
                     .collect::<Vec<_>>()
                     .join(" ");
-                return Link::start(
+                return Link::start_for_pane(
+                    target.pane_id.clone(),
                     Dial::Remote(host.clone(), crate::chat::remote_program_script(&args)),
                     since,
                     resend,
@@ -54,14 +55,20 @@ pub(crate) fn connect(
                     .map(|arg| sheprd_client::shell_quote(arg))
                     .collect::<Vec<_>>()
                     .join(" ");
-                return Link::start(
+                return Link::start_for_pane(
+                    target.pane_id.clone(),
                     Dial::Ssh(host.clone(), crate::chat::remote_program_script(&args)),
                     since,
                     resend,
                 );
             }
         };
-        return Link::start(Dial::Process(command), since, resend);
+        return Link::start_for_pane(
+            target.pane_id.clone(),
+            Dial::Process(command),
+            since,
+            resend,
+        );
     }
     let dial = match &target.route {
         crate::chat::Route::Remote(host) => Dial::Remote(
@@ -73,5 +80,5 @@ pub(crate) fn connect(
         ),
         crate::chat::Route::Ssh(host) => Dial::Mux(host.clone(), target.endpoint.clone()),
     };
-    Link::start(dial, since, resend)
+    Link::start_for_pane(target.pane_id.clone(), dial, since, resend)
 }

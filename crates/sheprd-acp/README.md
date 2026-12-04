@@ -16,6 +16,43 @@ sheprd-acp restore ENDPOINT  # recover the chat in its kept Herdr 2 shell
 
 `sheprd-acp --help` lists every option and key.
 
+## Scripted chats for recordings
+
+From the repository root, start a scripted chat in a terminal pane:
+
+```sh
+cargo run --locked -p sheprd-acp --features integration-test -- mockup scripts/screencast/fixtures/chat.json
+```
+
+Send **What changed in the sidebar?** in the chat, then **Show me an example.**
+Both prompts use the regular chat session, including streaming Markdown,
+queuing another prompt, and stopping a reply. The `mockup` command is compiled
+only with the `sheprd-acp/integration-test` feature.
+
+A Herdr 1 pane advertises the chat to Sheprd automatically. For a Herdr 2
+native chat, create a recording terminal with the endpoint label that Sheprd
+uses to discover chats. From the repository root on macOS or Linux, with
+`hc` on the path and the test build in the default Cargo target directory:
+
+```sh
+cargo build --locked -p sheprd-acp --features integration-test
+endpoint=$(python3 -c 'from uuid import uuid4; print(uuid4().hex)')
+hc run --bg --label "acp=$endpoint" -- env HERDR_PANE_ID= HERDR_ACP_ENDPOINT="$endpoint" \
+  "$PWD/target/debug/sheprd-acp" mockup "$PWD/scripts/screencast/fixtures/chat.json"
+```
+
+Open that terminal in Sheprd to record. An automated attach client can use
+`mockup --headless FILE` to drive the same chat without a terminal display.
+
+Copy the [example script](../../scripts/screencast/fixtures/chat.json) to
+prepare another take. Each key in `replies` is the exact text to type and its
+value is the Markdown to stream. Prompts can be repeated or used in any order.
+An unmatched prompt shows an error and the next prompt can still run. Set
+`tokens_per_second` to an integer from 1 to 240. Each simulated token is up to
+four Unicode characters, including whitespace. An optional top-level `name`
+sets the display name (default `Mockup`). Restart the chat to load an edited
+script. Scripts may be up to 1 MiB.
+
 ## Herdr-core session helpers
 
 These commands connect to the local core using `HC_SOCKET`, its configured
@@ -83,6 +120,42 @@ using your editor, retaining existing array entries and comments:
 Use actual absolute paths and shell-escape apostrophes when needed. Restart the
 agent after installation. `HC_TERMINAL_ID` must be present for reports to bind
 to a core terminal; installing a reporter does not create session evidence.
+
+### Hook-based mid-turn steering (`steer-install` / `steer-pop`)
+
+Native bridges (Claude, Codex, Pi) steer a running turn directly. ACP agents
+such as Antigravity, Gemini CLI, and Copilot CLI have no standard ACP steering
+request, so clicking **Send now** cancels the running turn unless a steering
+hook is configured.
+
+Run `sheprd-acp steer-install antigravity|claude|copilot|gemini` explicitly on
+each host to install an owned hook that calls `sheprd-acp steer-pop --format …`
+at the agent's next tool or invocation boundary (pass `--uninstall` to remove
+it). Normal startup never installs or modifies hook files:
+
+- **Antigravity**: installs an owned plugin at
+  `~/.gemini/config/plugins/sheprd-steer/` (`plugin.json` + `hooks.json`) using
+  `PreInvocation` and `PostInvocation` (`injectSteps` with `userMessage`, plus
+  `force_continue` on `PostInvocation`).
+- **Gemini CLI**: adds an `AfterTool` hook in `~/.gemini/settings.json`
+  returning `hookSpecificOutput.additionalContext`.
+- **Copilot CLI**: installs an owned hook file at
+  `$COPILOT_HOME/hooks/sheprd-steer.json` (`postToolUse` returning
+  `additionalContext`).
+- **Claude (`--acp`)**: adds a `PostToolUse` hook in
+  `$CLAUDE_CONFIG_DIR/settings.json` returning
+  `hookSpecificOutput.additionalContext` (native Claude keeps its own steering).
+
+When `sheprd-acp` detects an installed hook (or receives a `steer-pop` probe
+matching the active agent session id on the chat's private
+`SHEPRD_CHAT_ENDPOINT` socket, including from a custom workspace hook or
+plugin), the chat enables steering automatically without cancelling the active
+turn. Probes without a matching session id (`conversationId`, `sessionId`,
+`session_id`, or `--session-id`) are ignored so nested child agents or
+subagents cannot consume the parent chat's prompts. Prompts are batched within
+the socket frame limit and remain queued until delivery is acknowledged.
+Outside a Sheprd chat (`SHEPRD_CHAT_ENDPOINT` unset), `steer-pop` returns `{}`
+immediately.
 
 ## Why a program in the pane
 
@@ -527,7 +600,19 @@ A custom command (`-- COMMAND`) keeps agent switching off, and passing
     which it belongs to, and its words stay out of the conversation. Copilot
     sends none of its sub-agent's steps. Neither can be stopped, as ACP has no
     request for it.
-  - **Gemini** and **Pi** report no sub-agents or background shells.
+  - **All supported agents**: ordinary ACP execution calls populate **Shells**.
+    Tool updates are matched by call ID, including updates carrying only a status.
+    Explicit bridge reports take precedence for background work and stop controls.
+    Antigravity's `invoke_subagent` and workflow tools and Muse's monitor and
+    workflow calls also appear under their activity sections.
+  - **Antigravity**: `update_steps` supplies the plan. Older `run_command`
+    background receipts keep the shell active until a final exit or the held
+    prompt returns. **Muse**: `write_todos` or a native ACP plan supplies the
+    checklist. A managed bash invocation can outlive the prompt and ends with
+    its final ACP status, even when its raw output repeats the launch receipt.
+  - **Kimi**: the adapter streams a title such as `Shell: pwd` and JSON arguments
+    in the tool's text block. Complete arguments supply commands, file locations
+    and checklist entries. A later ACP plan takes precedence.
   - Anything still running when the agent exits is marked as stopped.
 
 ## Limits

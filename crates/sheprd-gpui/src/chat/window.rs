@@ -132,15 +132,22 @@ impl SheprdWindow {
             self.locate_chat_program(cx);
             self.probe_chat_agents(cx);
         }
-        self.poll_chat_restore(enabled, route.as_ref());
+        self.poll_chat_restore(enabled, route.as_ref(), cx);
         self.poll_chat_start(cx);
         self.poll_chat_convert(cx);
         self.poll_chat_auto_convert(now);
         let mut changed = self.chats.reconcile_within(targets, &known, now, connect) || discovered;
         // A layout saved from Settings or the command line arrives here.
         changed |= self.chats.relayout(self.config.chat.layout);
-        changed |= self.chats.rewidth(self.config.chat.max_width);
+        // The reading width, and whether the column leaves a ruler's gutter.
+        changed |= self
+            .chats
+            .rewidth((self.config.chat.max_width, self.chat_ruler()));
         changed |= self.chats.recode(&self.config.chat);
+        #[cfg(feature = "diagram")]
+        {
+            changed |= self.chats.rediagram(self.config.features.chat_diagrams);
+        }
         changed |= self.chats.relocale(crate::i18n::shown_locale());
         for pane in self.chats.panes_mut() {
             if pane.effects.set_enabled(self.config.chat.message_effects) {
@@ -152,6 +159,7 @@ impl SheprdWindow {
         let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
+        changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
         self.chats.log_focused_attachment(
             focusing.as_deref(),
@@ -223,16 +231,19 @@ impl SheprdWindow {
                     let composer = cx.new(MultilineInput::new);
                     let pane_id = pane.target.pane_id.clone();
                     pane.draft_seen = None;
+                    pane.shared_draft = Default::default();
                     if let Some((_, (text, version))) = drafts.iter().find(|(id, _)| *id == pane_id)
                     {
                         composer.update(cx, |input, cx| input.set_text_at(text, text.len(), cx));
                         pane.draft_seen = Some(*version);
+                        pane.shared_draft.restored(text);
                     }
                     pane.composer_typed = Some(cx.subscribe_in(
                         &composer,
                         window,
                         move |this, _, _: &crate::multiline_input::Changed, window, cx| {
                             this.save_chat_draft(&pane_id, cx);
+                            this.shared_draft_typed(&pane_id, cx);
                             this.close_chat_menu_on_typing(&pane_id, window, cx);
                         },
                     ));
@@ -241,6 +252,12 @@ impl SheprdWindow {
                 }
             };
             let accepts = pane.session.transcript().status.accepts_prompts();
+            // An agent that exited starts again with the next prompt.
+            let restarts = matches!(
+                pane.session.transcript().status,
+                Status::Exited { restarts: true, .. }
+            )
+            .then(|| pane.session.transcript().agent.clone());
             // The selected command shows as ghost text after the typed name.
             let text = composer.read(cx).text().to_owned();
             let send = pane.send_button(&text);
@@ -269,7 +286,9 @@ impl SheprdWindow {
                 input.set_appearance(font.clone(), theme.clone(), cx);
                 input.set_placeholder_with(
                     move || {
-                        if accepts {
+                        if let Some(agent) = &restarts {
+                            fl!("chat-composer-restart", agent = agent.as_str())
+                        } else if accepts {
                             fl!("chat-composer-placeholder")
                         } else {
                             fl!("chat-composer-closed")
@@ -279,9 +298,12 @@ impl SheprdWindow {
                 );
             });
         }
+        self.follow_shared_drafts(cx);
         // A running turn's timer moves once a second, and so does the time
         // of a shell that outlives its turn.
-        let second = super::now_ms() / 1000;
+        let now_ms = super::now_ms();
+        changed |= self.chats.age_clock.refresh_due(now_ms);
+        let second = now_ms / 1000;
         if self.chats.panes().any(|pane| {
             let transcript = pane.session.transcript();
             transcript.turn.is_some() || transcript.running().total() > 0
@@ -575,6 +597,15 @@ impl SheprdWindow {
     ) {
         // A picture shown large takes the keyboard: Escape closes it, and
         // nothing typed reaches the composer hidden behind it.
+        // Voice mode takes it the same way; Escape ends it.
+        if self.chat_voice_open(pane_id) {
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                self.close_chat_voice(pane_id, window, cx);
+            }
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if self.chat_viewer_open(pane_id) {
             if !event.keystroke.modifiers.modified() {
                 match event.keystroke.key.as_str() {
@@ -689,7 +720,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> bool {
         // Nothing pastes into the composer hidden behind a picture.
-        if self.chat_viewer_open(pane_id) {
+        if self.chat_viewer_open(pane_id) || self.chat_voice_open(pane_id) {
             return true;
         }
         if self.chat_reader_focused(pane_id, window) {
@@ -742,7 +773,8 @@ impl SheprdWindow {
         };
         // Long text, such as a log, attaches as a file rather than flood the
         // composer, where the chat's host can take files from here.
-        if super::pasted::is_long_text(&text) && self.chat_takes_pasted_files(pane_id) {
+        let long = super::pasted::is_long_text(&text, &self.config.chat);
+        if long && self.chat_takes_pasted_files(pane_id) {
             self.attach_chat_text(pane_id, text, window, cx);
             return true;
         }

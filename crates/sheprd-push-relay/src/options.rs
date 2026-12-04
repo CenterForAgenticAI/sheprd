@@ -9,14 +9,25 @@ use std::{
 };
 
 pub const USAGE: &str = "\
-sheprd-push-relay: forwards sealed pushes to APNs for the iOS app.
+sheprd-push-relay: forwards sealed pushes to APNs and FCM for the iOS and Android apps.
 
 Usage: sheprd-push-relay --secrets DIR [--store STORE] [--listen ADDRESS] [--behind-proxy]
        sheprd-push-relay --secrets DIR --check
 
-  --secrets DIR      Holds apns/config.json, apns/AuthKey.p8, relay-key.pem,
-                     optionally relay-key-previous.pem, and credential-secret
-                     (32 or more bytes as hex). All private to this user.
+  --secrets DIR      Holds relay-key.pem, optionally relay-key-previous.pem,
+                     credential-secret (32 or more bytes as hex), and at least
+                     one push provider:
+                       - APNs (iOS): apns/config.json and the APNs keys it
+                         names in apns/. It holds one app (team_id, key_id,
+                         topic, sandbox), with its key in apns/AuthKey.p8,
+                         or an \"apps\" list of them, each also naming its
+                         key_file, a .p8 in apns/ (default AuthKey.p8), so
+                         apps can have their own keys or share one. All apps
+                         are for one environment; credentials issued before
+                         the list belong to the first.
+                       - FCM (Android): fcm/config.json, fcm/service-account.json,
+                         and fcm/attestation-roots.pem
+                     All files must be private to this user.
                      With dashboard-token there too (24 or more characters),
                      /dashboard and /metrics are served behind that token.
   --store STORE      Where revocations live: memory (default), sqlite:FILE, or
@@ -27,8 +38,9 @@ Usage: sheprd-push-relay --secrets DIR [--store STORE] [--listen ADDRESS] [--beh
   --listen ADDRESS   Where to listen (default 127.0.0.1:8080).
   --behind-proxy     Take the caller's address from X-Forwarded-For. Use only
                      when nothing can reach the relay except that proxy.
-  --check            Load the secrets as the relay would, then exit: 0 when
-                     it could start with them. Opens no store or socket.
+  --check            Load the secrets as the relay would, log each APNs app
+                     it would push for, then exit: 0 when it could start
+                     with them. Opens no store or socket.
   --help             Show this.";
 
 const DEFAULT_LISTEN: ([u8; 4], u16) = ([127, 0, 0, 1], 8080);

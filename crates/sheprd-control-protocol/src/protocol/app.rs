@@ -22,6 +22,7 @@ pub enum ActivityPanel {
     Ports,
     Usage,
     Traces,
+    Memory,
 }
 
 impl ActivityPanel {
@@ -36,6 +37,7 @@ impl ActivityPanel {
         Self::Ports,
         Self::Usage,
         Self::Traces,
+        Self::Memory,
     ];
 
     /// The name the CLI and the preferences file use.
@@ -51,6 +53,7 @@ impl ActivityPanel {
             Self::Ports => "ports",
             Self::Usage => "usage",
             Self::Traces => "traces",
+            Self::Memory => "memory",
         }
     }
 

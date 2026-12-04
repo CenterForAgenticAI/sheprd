@@ -126,7 +126,7 @@ impl SheprdWindow {
     }
 
     /// The sections' view, made if the window has none yet.
-    pub(super) fn sections_view(&mut self, cx: &mut Context<Self>) -> ViewId {
+    pub(crate) fn sections_view(&mut self, cx: &mut Context<Self>) -> ViewId {
         if let Some(id) = self
             .activity
             .section_view
@@ -264,6 +264,7 @@ impl SheprdWindow {
         }
         self.sync_activity_section(cx);
         self.prepare_activity_sections(cx);
+        self.poll_worktree_origins(cx);
         let views = self.orchestrator_views();
         // The bar's counts read what the views polled last tick.
         if self.activity.observe_sources(&views, cx) {
@@ -317,6 +318,7 @@ impl SheprdWindow {
                 )
             })
             .collect();
+        let chats = self.orchestrator_chats();
         // Only the shown Pull requests or Issues section is on screen; the
         // bar's counts alone do not need a sync a minute.
         let shown_view = self
@@ -341,6 +343,7 @@ impl SheprdWindow {
                 view.set_look(look.clone(), cx);
                 view.set_live(live.clone(), branches.clone(), cx);
                 view.set_terminals(terminals.clone());
+                view.set_chats(chats.clone(), cx);
                 for (target, token, login) in accounts {
                     view.set_github(&target, token, login, cx);
                 }
@@ -456,6 +459,31 @@ impl SheprdWindow {
                 cx.notify();
             }
         }
+    }
+
+    /// How a dispatch starts a chat on this machine, as a new worktree's
+    /// chat starts; `None` while chats are off, or `herdr-acp` is not found
+    /// or too old to take the brief that carries the prompt.
+    pub(crate) fn orchestrator_chats(&self) -> Option<super::view::Chats> {
+        if !self.config.features.acp_chats {
+            return None;
+        }
+        let crate::chat::Program::Found(program) = &self.chats.program else {
+            return None;
+        };
+        if !self.chats.program_briefs {
+            return None;
+        }
+        Some(super::view::Chats {
+            program: program.clone(),
+            choice: self.chats.program_choice,
+            env: self.config.chat.env.clone(),
+            agents: self
+                .config
+                .chat
+                .agents
+                .filter(sheprd_chat_protocol::Agent::ALL),
+        })
     }
 
     /// Sets `request` up for host `endpoint` as smart dispatch does, then
@@ -628,7 +656,7 @@ pub(super) fn scripts_run_on(target: &ConnectTarget) -> bool {
     sheprd_remote::teleport::Host::new(target).is_ok()
 }
 
-fn same_run_host(left: &ConnectTarget, right: &ConnectTarget) -> bool {
+pub(super) fn same_run_host(left: &ConnectTarget, right: &ConnectTarget) -> bool {
     match (
         sheprd_remote::teleport::Host::new(left),
         sheprd_remote::teleport::Host::new(right),

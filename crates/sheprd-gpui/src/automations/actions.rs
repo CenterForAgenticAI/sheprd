@@ -19,6 +19,11 @@ pub(crate) enum Action {
         path: String,
         hash: String,
     },
+    /// Copy a built-in sample into `repo/.herdr/automations` and register it.
+    InstallSample {
+        id: String,
+        repo: String,
+    },
     Pause {
         path: String,
     },
@@ -29,6 +34,14 @@ pub(crate) enum Action {
     ResumeAll,
     RunNow {
         path: String,
+        /// A trigger's name or its number from 1; `None` starts the first
+        /// manual trigger, else the first.
+        trigger: Option<String>,
+        /// The pane a chat starts a `for_each = "pr"` trigger for.
+        pane: Option<String>,
+        /// The spaces (Herdr workspace ids) a `for_each = "space"` trigger
+        /// runs on, as the sidebar's selection gives them.
+        spaces: Vec<String>,
     },
     Start,
     Stop {
@@ -41,11 +54,29 @@ impl Action {
     pub(crate) fn args(&self) -> Vec<String> {
         let words: Vec<&str> = match self {
             Self::Approve { path, hash } => vec!["approve", path, "--hash", hash],
+            Self::InstallSample { id, repo } => vec!["install-sample", id, "--repo", repo],
             Self::Pause { path } => vec!["pause", path],
             Self::PauseAll => vec!["pause", "--all"],
             Self::Resume { path } => vec!["resume", path],
             Self::ResumeAll => vec!["resume", "--all"],
-            Self::RunNow { path } => vec!["run-now", path],
+            Self::RunNow {
+                path,
+                trigger,
+                pane,
+                spaces,
+            } => {
+                let mut words = vec!["run-now", path.as_str()];
+                if let Some(trigger) = trigger {
+                    words.extend(["--trigger", trigger.as_str()]);
+                }
+                if let Some(pane) = pane {
+                    words.extend(["--pane", pane.as_str()]);
+                }
+                for space in spaces {
+                    words.extend(["--space", space.as_str()]);
+                }
+                words
+            }
             Self::Start => vec!["start"],
             Self::Stop { run } => return vec!["stop".to_owned(), run.to_string()],
         };
@@ -56,6 +87,7 @@ impl Action {
     pub(crate) fn doing(&self) -> String {
         match self {
             Self::Approve { .. } => fl!("automations-doing-approve"),
+            Self::InstallSample { .. } => fl!("automations-doing-install-sample"),
             Self::Pause { .. } | Self::PauseAll => fl!("automations-doing-pause"),
             Self::Resume { .. } | Self::ResumeAll => fl!("automations-doing-resume"),
             Self::RunNow { .. } => fl!("automations-doing-run"),

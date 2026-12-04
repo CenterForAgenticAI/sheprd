@@ -15,6 +15,7 @@
 // i18n: migrated
 
 mod actions;
+mod chat_runs;
 mod clean;
 mod dialog;
 mod error;
@@ -27,6 +28,7 @@ mod logs;
 mod model;
 mod notify;
 mod page;
+mod samples;
 mod section;
 mod timeline;
 
@@ -34,6 +36,11 @@ mod timeline;
 mod tests;
 
 pub(crate) use actions::Action;
+pub(crate) use chat_runs::{
+    ChatAutomation, Mark, Outcome, Scope as ChatScope, offered_for_spaces, strip as chat_strip,
+};
+#[cfg(test)]
+pub(crate) use chat_runs::{ChatRun, tests as chat_fixtures};
 pub(crate) use dialog::Dialog;
 pub use error::Error;
 pub(crate) use format::bytes;
@@ -168,6 +175,7 @@ pub(crate) enum Mode {
     #[default]
     Hosts,
     Timeline,
+    Samples,
 }
 
 impl Mode {
@@ -176,6 +184,7 @@ impl Mode {
         match self {
             Self::Hosts => crate::i18n::fl!("automations-mode-hosts"),
             Self::Timeline => crate::i18n::fl!("automations-mode-timeline"),
+            Self::Samples => crate::i18n::fl!("automations-mode-samples"),
         }
     }
 
@@ -184,6 +193,7 @@ impl Mode {
         match self {
             Self::Hosts => "hosts",
             Self::Timeline => "timeline",
+            Self::Samples => "samples",
         }
     }
 }
@@ -241,12 +251,18 @@ pub(crate) struct Automations {
     pub(crate) list_hidden: bool,
     /// The one machine the timeline shows, or all.
     pub(crate) filter: Option<Machine>,
+    /// Selected target `(machine, repo)` in the Samples view.
+    pub(crate) sample_repo: Option<(Machine, String)>,
+    /// Which built-in sample has its Luau script preview expanded.
+    pub(crate) sample_expanded: Option<&'static str>,
     pub(crate) runs: HashMap<(Machine, i64), Loaded<RunDetail>>,
     pub(crate) logs: HashMap<LogKey, Loaded<LogText>>,
     /// The version of the `herdr-automate` this app ships, once read.
     pub(crate) local_version: Option<String>,
     local_version_task: Option<Task<()>>,
     pub(crate) dialog: Option<Dialog>,
+    /// What each chat's automations button chose and started.
+    pub(crate) chats: chat_runs::ChatRuns,
     /// Whether the section was on screen at the last tick, to read again
     /// what is not read on the timer when it comes back.
     shown: bool,
@@ -493,6 +509,7 @@ impl SheprdWindow {
         for machine in due {
             self.read_automation_host(&machine, cx);
         }
+        self.poll_chat_automation_runs(cx);
     }
 
     fn read_automation_host(&mut self, machine: &Machine, cx: &mut Context<Self>) {

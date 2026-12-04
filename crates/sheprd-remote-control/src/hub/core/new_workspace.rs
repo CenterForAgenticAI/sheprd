@@ -17,8 +17,10 @@ use std::{collections::BTreeMap, path::Path};
 const TAB_PREFIX: &str = "tab-";
 
 impl Source {
-    /// Keeps a workspace in `cwd` in the shared document, unless one there
-    /// already has that folder, with a tab titled `title` for the terminal
+    /// Keeps a workspace in `cwd` in the shared document, named `title` when
+    /// the person gave one and for its folder otherwise, unless one there
+    /// already has that folder and the workspace is not `separate`, with a
+    /// tab titled `title`, else `named`, for the terminal
     /// of `pane`. Answers the workspace's id; `None` while the document was
     /// never written, as Sheprd then adopts the terminal from its label and
     /// writes the document from what it keeps.
@@ -26,7 +28,9 @@ impl Source {
         &self,
         cwd: &str,
         pane: &str,
-        title: &str,
+        title: Option<&str>,
+        named: &str,
+        separate: bool,
     ) -> Result<Option<String>> {
         if lock(&self.poller).shared().is_none() {
             return Ok(None);
@@ -35,9 +39,8 @@ impl Source {
         let address = TerminalId::new(terminal.address.as_str())
             .map_err(|error| Error::Client(error.into()))?;
         let (space_id, tab_id) = (new_id(ID_PREFIX)?, new_id(TAB_PREFIX)?);
-        let label = Path::new(cwd)
-            .file_name()
-            .and_then(|name| name.to_str())
+        let label = title
+            .or_else(|| Path::new(cwd).file_name().and_then(|name| name.to_str()))
             .unwrap_or(cwd)
             .to_owned();
         let mut kept = None;
@@ -45,7 +48,7 @@ impl Source {
             let joined = spaces
                 .workspaces()
                 .iter()
-                .find(|workspace| workspace.cwd == cwd)
+                .find(|workspace| !separate && workspace.cwd == cwd)
                 .map(|workspace| workspace.id.clone());
             let id = match joined {
                 Some(id) => id,
@@ -53,7 +56,7 @@ impl Source {
                     spaces.apply(Edit::KeepWorkspace(Workspace {
                         id: space_id.clone(),
                         label: label.clone(),
-                        custom: false,
+                        custom: title.is_some(),
                         cwd: cwd.to_owned(),
                     }))?;
                     space_id.clone()
@@ -63,7 +66,7 @@ impl Source {
                 spaces.apply(Edit::OpenTab(Tab {
                     id: tab_id.clone(),
                     workspace_id: id.clone(),
-                    title: title.to_owned(),
+                    title: title.unwrap_or(named).to_owned(),
                     name: None,
                     names: BTreeMap::new(),
                     panes: Panes::single(address.clone()),

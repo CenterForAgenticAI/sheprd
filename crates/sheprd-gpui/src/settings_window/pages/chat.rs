@@ -9,16 +9,42 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+mod agents;
+pub(in crate::settings_window) use agents::ChatAgentsState;
+#[cfg(test)]
+pub(crate) use agents::agent_summary;
+
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let page = div().flex().flex_col();
+        let voice_drill = self.drill_row(
+            "chat-drill-voice",
+            super::super::Section::Voice,
+            None,
+            false,
+            cx,
+        );
+        let shortcuts_drill = self.drill_row(
+            "chat-drill-text-shortcuts",
+            super::super::Section::TextShortcuts,
+            None,
+            true,
+            cx,
+        );
+        let drill_section = div()
+            .flex()
+            .flex_col()
+            .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
+            .child(ui::card(theme).child(voice_drill).child(shortcuts_drill));
         if !self.config.features.acp_chats {
-            return page.child(
-                div()
-                    .debug_selector(|| "chat-off".into())
-                    .child(self.control_note(fl!("settings-chat-off"))),
-            );
+            return page
+                .child(
+                    div()
+                        .debug_selector(|| "chat-off".into())
+                        .child(self.control_note(fl!("settings-chat-off"))),
+                )
+                .child(drill_section);
         }
         let enabled = !self.quitting && self.closing.is_none();
         let chat = &self.config.chat;
@@ -34,10 +60,11 @@ impl SettingsWindow {
             .iter()
             .map(|&mode| (mode, mode.label()))
             .collect();
-        page.child(ui::section(theme, &fl!("settings-chat-section-view"), None))
+        let view_card = ui::card(theme)
             .child(
                 ui::row(theme, "chat-layout", fl!("settings-chat-layout"))
                     .description(fl!("settings-chat-layout-description"))
+                    .stacked()
                     .control(ui::segmented(
                         theme,
                         "chat-layout-control",
@@ -53,6 +80,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "chat-launcher", fl!("settings-chat-launcher"))
                     .description(fl!("settings-chat-launcher-description"))
+                    .stacked()
                     .control(ui::segmented(
                         theme,
                         "chat-launcher-control",
@@ -137,14 +165,16 @@ impl SettingsWindow {
                     fl!("settings-chat-progress-pill"),
                 )
                 .description(fl!("settings-chat-progress-pill-description"))
+                .last()
                 .switch(self.preference_toggle(
                     "chat-progress-pill-toggle",
                     chat.progress_pill,
                     Preference::ChatProgressPill(!chat.progress_pill),
                     cx,
                 )),
-            )
-            .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
+            );
+
+        let code_card = ui::card(theme)
             .child(
                 ui::row(theme, "chat-wrap-code", fl!("settings-chat-wrap-code"))
                     .description(fl!("settings-chat-wrap-code-description"))
@@ -186,6 +216,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "chat-render-html", fl!("settings-chat-render-html"))
                     .description(fl!("settings-chat-render-html-description"))
+                    .last()
                     .control(ui::segmented(
                         theme,
                         "chat-render-html-control",
@@ -196,7 +227,126 @@ impl SettingsWindow {
                             this.save_preference(Preference::ChatRenderHtml(mode), cx)
                         }),
                     )),
+            );
+
+        page.child(ui::section(theme, &fl!("settings-chat-section-view"), None))
+            .child(view_card)
+            .child(self.chat_agent_controls(enabled, cx))
+            .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
+            .child(code_card)
+            .child(self.long_text_controls(cx))
+            .child(drill_section)
+            .children(self.render_chat_env_controls(cx))
+    }
+
+    /// Each long-text rule's switch, then its limits, which only take edits
+    /// while the switch is on.
+    fn long_text_controls(&self, cx: &mut Context<Self>) -> Div {
+        let theme = &self.theme;
+        let chat = &self.config.chat;
+        let card = ui::card(theme)
+            .child(
+                ui::row(theme, "chat-long-paste", fl!("settings-chat-long-paste"))
+                    .description(fl!("settings-chat-long-paste-description"))
+                    .switch(self.preference_toggle(
+                        "chat-long-paste-toggle",
+                        chat.long_paste_as_file,
+                        Preference::ChatLongPaste(!chat.long_paste_as_file),
+                        cx,
+                    )),
             )
+            .child(self.long_text_limit(
+                "chat-long-paste-chars",
+                fl!("settings-chat-long-paste-chars"),
+                fl!("settings-chat-long-paste-chars-description"),
+                NumberField::LongPasteChars,
+                (chat.long_paste_chars, chat.long_paste_as_file),
+                cx,
+            ))
+            .child(self.long_text_limit(
+                "chat-long-paste-lines",
+                fl!("settings-chat-long-paste-lines"),
+                fl!("settings-chat-long-paste-lines-description"),
+                NumberField::LongPasteLines,
+                (chat.long_paste_lines, chat.long_paste_as_file),
+                cx,
+            ))
+            .child(
+                ui::row(
+                    theme,
+                    "chat-long-message",
+                    fl!("settings-chat-long-message"),
+                )
+                .description(fl!("settings-chat-long-message-description"))
+                .switch(self.preference_toggle(
+                    "chat-long-message-toggle",
+                    chat.long_message_as_file,
+                    Preference::ChatLongMessage(!chat.long_message_as_file),
+                    cx,
+                )),
+            )
+            .child(self.long_text_limit(
+                "chat-long-message-chars",
+                fl!("settings-chat-long-message-chars"),
+                fl!("settings-chat-long-message-chars-description"),
+                NumberField::LongMessageChars,
+                (chat.long_message_chars, chat.long_message_as_file),
+                cx,
+            ))
+            .child(
+                self.long_text_limit(
+                    "chat-long-message-lines",
+                    fl!("settings-chat-long-message-lines"),
+                    fl!("settings-chat-long-message-lines-description"),
+                    NumberField::LongMessageLines,
+                    (chat.long_message_lines, chat.long_message_as_file),
+                    cx,
+                )
+                .last(),
+            );
+        div()
+            .child(ui::section(
+                theme,
+                &fl!("settings-chat-section-long-text"),
+                None,
+            ))
+            .child(card)
+    }
+
+    /// A limit's row: the `saved` count, editable only while its rule is `on`.
+    fn long_text_limit(
+        &self,
+        id: &'static str,
+        title: String,
+        description: String,
+        field: NumberField,
+        (saved, on): (u32, bool),
+        cx: &mut Context<Self>,
+    ) -> ui::Row {
+        let value = self.number_value(field, saved as f32);
+        let view = cx.entity().downgrade();
+        ui::row(&self.theme, id, title)
+            .description(description)
+            .control(ui::number(
+                &self.theme,
+                ui::Number {
+                    id: field.selector(),
+                    value,
+                    range: field.range(),
+                    unit: ui::Unit::None,
+                    look: ui::Look::Steppers,
+                    enabled: on && !self.quitting && self.closing.is_none(),
+                },
+                self.number_edit_for(field),
+                on_value(cx, move |this, change, _, cx| {
+                    this.commit_number(field, change, cx)
+                }),
+                move |window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        this.begin_number_edit(field, value, window, cx)
+                    });
+                },
+            ))
     }
 
     fn chat_width_controls(&self, cx: &mut Context<Self>) -> Div {

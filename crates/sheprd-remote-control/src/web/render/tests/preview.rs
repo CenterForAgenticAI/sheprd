@@ -270,6 +270,7 @@ fn write_preview_pages() {
         chat(&layout.workspaces[0], &row("p1"), &view, 72_000),
     );
     let folders = Folders {
+        home: None,
         recent: vec!["/code/herdr-gpui".into(), "/code/moltis".into()],
         roots: vec![(
             "/code".into(),

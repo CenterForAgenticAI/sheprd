@@ -11,6 +11,7 @@
 
 use crate::{
     Caps, Error, Limits, Result,
+    report::ForEach,
     schedule::{Schedule, Zone},
     source::Source,
     step::{Call, Verdict},
@@ -36,6 +37,9 @@ pub struct TriggerPlan {
     pub name: Option<String>,
     pub schedule: Schedule,
     pub zone: Zone,
+    /// What the steps run once per; `None` runs them once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_each: Option<ForEach>,
     /// The steps when every one succeeds, each with what failing does.
     pub steps: Vec<PlannedStep>,
 }
@@ -71,18 +75,20 @@ impl Plan {
                     trigger.name.clone(),
                     trigger.schedule.clone(),
                     trigger.zone.clone(),
+                    trigger.for_each,
                 )
             })
             .collect::<Vec<_>>();
         drop(script);
         let mut plans = Vec::with_capacity(triggers.len());
-        for (index, (name, schedule, zone)) in triggers.into_iter().enumerate() {
+        for (index, (name, schedule, zone, for_each)) in triggers.into_iter().enumerate() {
             let mut paths = 0;
             let steps = explore(source, limits, index, &[], &mut paths)?;
             plans.push(TriggerPlan {
                 name,
                 schedule,
                 zone,
+                for_each,
                 steps,
             });
         }
@@ -217,6 +223,9 @@ impl fmt::Display for Plan {
                 write!(f, " ({})", trigger.zone)?;
             }
             writeln!(f)?;
+            if let Some(for_each) = trigger.for_each {
+                writeln!(f, "    {}", crate::script::for_each_label(for_each))?;
+            }
             if trigger.steps.is_empty() {
                 writeln!(f, "    (no steps)")?;
             }
@@ -234,7 +243,7 @@ fn write_steps(f: &mut fmt::Formatter<'_>, steps: &[PlannedStep], indent: usize)
         let under = " ".repeat(indent + number.len() + 1);
         // Everything that runs is shown before it is approved: the summary
         // shortens, so the whole text follows, every line escaped.
-        if let Some((label, text)) = step.call.full_text() {
+        for (label, text) in step.call.full_texts() {
             writeln!(f, "{under}┆ {label}:")?;
             for line in text.split('\n') {
                 writeln!(f, "{under}┆ {}", crate::visible(line))?;

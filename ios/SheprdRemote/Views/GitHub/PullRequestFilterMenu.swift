@@ -5,10 +5,35 @@ import SwiftUI
 /// filter is: to pull requests in some states, one section, and one
 /// owner's repositories or one. Filled while it lists other than the open
 /// pull requests of both sections on every repository.
+///
+/// It reads the lists here and hands the menu only their repositories,
+/// taking nothing from the list it sits over: a menu drawn again while
+/// open jumps back to its top, so it must not be redrawn each time the
+/// list is or a refresh sets the lists again.
 struct PullRequestFilterMenu: View {
-    @Binding var filter: PullRequestFilter
-    /// The repositories the lists read hold, by owner.
-    var owners: [(owner: String, repositories: [String])]
+    var body: some View {
+        PullRequestFilterMenuContent(owners: OwnerRepositories.of(GitHubDirect.shared.lists.lists?.owners ?? []))
+            .equatable()
+    }
+}
+
+/// An owner's repositories, as the filter menus offer them.
+struct OwnerRepositories: Equatable {
+    var owner: String
+    var repositories: [String]
+
+    static func of(_ owners: [(owner: String, repositories: [String])]) -> [Self] {
+        owners.map { Self(owner: $0.owner, repositories: $0.repositories) }
+    }
+}
+
+/// The pull request filter's menu, drawn again only when the filter or the
+/// repositories offered change.
+private struct PullRequestFilterMenuContent: View, Equatable {
+    @AppStorage(PullRequestFilter.key) private var filter = PullRequestFilter()
+    let owners: [OwnerRepositories]
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.owners == b.owners }
 
     var body: some View {
         let filtered = !filter.isStandard
@@ -44,6 +69,7 @@ struct PullRequestFilterMenu: View {
     /// An owner's repositories under it, with all of them first. One chosen
     /// that the lists no longer hold stays offered, so it can be cleared.
     @ViewBuilder private var repositories: some View {
+        let owners = self.owners
         let names = Set(owners.flatMap { [$0.owner] + $0.repositories })
         if owners.count > 1 || owners.first.map({ $0.repositories.count > 1 }) == true || filter.repository != nil {
             Section("Repositories") {

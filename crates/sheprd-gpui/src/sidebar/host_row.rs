@@ -50,7 +50,7 @@ impl SheprdWindow {
     pub(super) fn host_row(
         &self,
         endpoint: &Endpoint,
-        selected: bool,
+        (selected, mark): (bool, wash::HostMark),
         look: SidebarLook,
         width: f32,
         pinned: bool,
@@ -75,7 +75,7 @@ impl SheprdWindow {
         let removing = self.device_removing(endpoint);
         let endpoint_collapsed = endpoint.collapsed;
         let endpoint_label = endpoint.label.clone();
-        let connected = endpoint.live.status.is_connected();
+        let connected = self.host_online(endpoint);
         // Of cloud machines, only Azure's load is read so far.
         let host = crate::usage::Host::load_of(&endpoint.connection.target);
         let reading = host.as_ref().and_then(|host| self.system_load.get(host));
@@ -90,9 +90,13 @@ impl SheprdWindow {
                     .latest()
                     .is_some_and(|sample| sample.gpu.is_some_and(|gpu| gpu.busy.is_some()))
             });
+        let disk_gauge = self.config.show_sidebar_disk_space
+            && reading.is_some_and(|reading| {
+                reading.latest().is_some_and(|sample| sample.disk.is_some())
+            });
         let gauges = reading
             .filter(|_| !layout.workspace_details())
-            .filter(|_| self.config.show_system_load || gpu_gauge)
+            .filter(|_| self.config.show_system_load || gpu_gauge || disk_gauge)
             .map(|reading| {
                 let (width, gauges) = crate::system_load::gauges(
                     reading,
@@ -101,6 +105,7 @@ impl SheprdWindow {
                     (font.size * 0.8).round(),
                     self.config.show_system_load,
                     self.config.show_sidebar_gpu_load,
+                    self.config.show_sidebar_disk_space,
                 );
                 (width, gauges, reading)
             });
@@ -145,15 +150,37 @@ impl SheprdWindow {
                 )?;
                 Some((line, reading, host.clone()))
             });
+        let disk_line = host
+            .as_ref()
+            .filter(|_| self.config.show_sidebar_disk_space && layout.workspace_details())
+            .and_then(|host| {
+                let reading = self.system_load.get(host)?;
+                let line = crate::system_load::disk_line(
+                    reading,
+                    theme,
+                    Some(super::metrics::glyph_width(font)),
+                    crate::config::status_bar::Detail::Detailed,
+                )?;
+                Some((line, reading, host.clone()))
+            });
         let lines = 1.
             + if load_line.is_some() { 1. } else { 0. }
-            + if gpu_line.is_some() { 1. } else { 0. };
+            + if gpu_line.is_some() { 1. } else { 0. }
+            + if disk_line.is_some() { 1. } else { 0. };
         // The layout decides whether headers have a mark; the setting turns it off.
         let origin = (self.config.show_device_icons && self.config.layout.mode.device_icons())
             .then(|| crate::endpoint::origin::Origin::of(&endpoint.connection.target));
         let icon_size = (font.size * 0.9).round();
         let icon_room = origin.map_or(0., |_| icon_size + host_gap);
-        let label_width = (label_width - icon_room).max(0.);
+        let drop_key = super::DropRowKey::Host(endpoint_id.clone());
+        let drop_bg = (!pinned).then(|| self.inline_drop_bg(&drop_key)).flatten();
+        let drop_controls = (!pinned)
+            .then(|| self.inline_drop_controls(&drop_key, cx))
+            .flatten();
+        let drop_room = drop_controls
+            .as_ref()
+            .map_or(0., |(width, _)| width + host_gap);
+        let label_width = (label_width - icon_room - drop_room).max(0.);
         div()
             .id(SharedString::from(format!("{prefix}host-{endpoint_id}")))
             .debug_selector(|| format!("{prefix}host-{endpoint_id}"))
@@ -203,12 +230,6 @@ impl SheprdWindow {
             // hover group.
             // A carried header is a card lifted over the headers it passes.
             .map(|row| {
-                let mark = wash::HostMark::resolve(
-                    &self.config.sidebar_style,
-                    &endpoint.label,
-                    selected,
-                    theme,
-                );
                 let key = format!("{prefix}host-{endpoint_id}");
                 if !pinned
                     && self
@@ -247,6 +268,7 @@ impl SheprdWindow {
                     this.menu.opening_right_click = this.menu.page == Some(crate::menu::Page::Host);
                 }),
             )
+            .children(drop_bg)
             .child(
                 div()
                     .row()
@@ -336,6 +358,7 @@ impl SheprdWindow {
                         },
                     )
                     .when_some(update, |row, (_, pill)| row.child(pill))
+                    .when_some(drop_controls, |row, (_, controls)| row.child(controls))
                     .when(muted, |row| {
                         row.child(
                             crate::icons::muted(theme, muted_size)
@@ -348,7 +371,7 @@ impl SheprdWindow {
                             .size(px(dot))
                             .flex_none()
                             .rounded_full()
-                            .bg(rgb(if endpoint.live.status.is_connected() {
+                            .bg(rgb(if connected {
                                 crate::menu::online(theme)
                             } else {
                                 theme.muted
@@ -382,6 +405,22 @@ impl SheprdWindow {
                             "{prefix}host-gpu-{endpoint_id}"
                         )))
                         .debug_selector(|| format!("{prefix}host-gpu-{endpoint_id}"))
+                        .h(px(line_height(font)))
+                        .row()
+                        .items_center()
+                        .ps(px(arrow_width + host_gap + icon_room))
+                        .overflow_hidden()
+                        .child(line)
+                        .tooltip(crate::system_load::tooltip(reading, &host, theme)),
+                )
+            })
+            .when_some(disk_line, |row, (line, reading, host)| {
+                row.child(
+                    div()
+                        .id(SharedString::from(format!(
+                            "{prefix}host-disk-{endpoint_id}"
+                        )))
+                        .debug_selector(|| format!("{prefix}host-disk-{endpoint_id}"))
                         .h(px(line_height(font)))
                         .row()
                         .items_center()
@@ -511,9 +550,11 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
         let endpoint = self.endpoints.get(pinned.host)?;
+        let selected = pinned.host == self.selected_endpoint;
+        let host_mark = self.sidebar_host_marks();
         let row = self.host_row(
             endpoint,
-            pinned.host == self.selected_endpoint,
+            (selected, host_mark(endpoint, selected)),
             look,
             width,
             true,

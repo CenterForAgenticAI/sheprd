@@ -223,11 +223,16 @@ impl Store {
             keep
         });
         for id in dropped {
-            if self.dropped.len() >= MAX_DROPPED {
-                self.dropped.pop_front();
-            }
-            self.dropped.push_back(id);
+            self.remember_dropped(id);
         }
+    }
+
+    /// Remembers that `id` went because a core's document dropped it.
+    pub(in crate::browser::store) fn remember_dropped(&mut self, id: TabId) {
+        if self.dropped.len() >= MAX_DROPPED {
+            self.dropped.pop_front();
+        }
+        self.dropped.push_back(id);
     }
 
     fn mirror_workspaces(
@@ -237,7 +242,10 @@ impl Store {
         pending: &Pending,
         gone: &impl Fn(Record<'_>) -> bool,
     ) {
-        let ours = |workspace: &SavedWorkspace| workspace.scope == scope.as_str();
+        // The Herdr desktop app's spaces are not the document's.
+        let ours = |workspace: &SavedWorkspace| {
+            workspace.scope == scope.as_str() && !crate::browser::store::is_herdr_app(&workspace.id)
+        };
         let at = self.workspaces.iter().position(ours);
         let mine: Vec<SavedWorkspace> = self
             .workspaces
@@ -246,7 +254,7 @@ impl Store {
             .cloned()
             .collect();
         let held = |id: &str| mine.iter().find(|workspace| workspace.id == id);
-        let others = self.workspaces.len() - mine.len();
+        let others = self.own_workspaces() - mine.len();
         // Those already here stay; a new one comes while there is room.
         let staying = |workspace: &SavedWorkspace| match document.workspace(&workspace.id) {
             Some(_) => !pending.forgotten.contains(&workspace.id),
@@ -306,7 +314,7 @@ impl Store {
         self.drop_tabs(|tab| &tab.scope == scope && gone_ids.contains(&tab.workspace_id));
         self.workspaces.retain(|workspace| !ours(workspace));
         let at = at
-            .unwrap_or(self.workspaces.len())
+            .unwrap_or_else(|| self.own_workspace_slot(scope))
             .min(self.workspaces.len());
         self.workspaces.splice(at..at, taken);
     }
@@ -319,12 +327,14 @@ impl Store {
         gone: &impl Fn(Record<'_>) -> bool,
     ) {
         self.drop_tabs(|tab| {
-            tab.space.as_deref().is_some_and(|space| {
-                &tab.scope == scope && document.tab(space).is_none() && gone(Record::Tab(space))
-            })
+            !tab.is_herdr_app()
+                && tab.space.as_deref().is_some_and(|space| {
+                    &tab.scope == scope && document.tab(space).is_none() && gone(Record::Tab(space))
+                })
         });
         for shared in &document.tabs {
             if pending.closed.contains(&shared.id)
+                || crate::browser::store::is_herdr_app(&shared.workspace_id)
                 || self.kept_workspace(scope, &shared.workspace_id).is_none()
             {
                 continue;

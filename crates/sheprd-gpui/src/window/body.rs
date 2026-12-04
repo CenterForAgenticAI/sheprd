@@ -21,6 +21,13 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let rail_drop = (self.sidebar_mode() == crate::sidebar::SidebarMode::Rail
+            && self.showing_host_drop_zones(cx))
+        .then(|| {
+            let rail_width = sidebar.as_ref().map_or(0., |(_, width)| *width);
+            let top_inset = if merged { self.tab_strip_height() } else { 0. };
+            self.render_rail_drop_drawer(rail_width, top_inset, cx)
+        });
         let sidebar = sidebar.map(|(sidebar, width)| {
             let column = match merged {
                 true => self.sidebar_column(sidebar, window, cx).into_any_element(),
@@ -28,6 +35,7 @@ impl SheprdWindow {
             };
             self.sliding_sidebar(column, width)
         });
+        let drag_view = cx.entity().downgrade();
         div()
             .debug_selector(|| "window-body".into())
             // The sidebar leads, on the right in a right-to-left language; the
@@ -37,6 +45,16 @@ impl SheprdWindow {
             .min_h_0()
             .relative()
             .child(crate::tour::probe(&self.tour.anchors.body))
+            .drag_over::<gpui::ExternalPaths>(move |style, _, window, cx| {
+                let view = drag_view.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        let over = this.sidebar_drop_contains_x(window);
+                        this.note_sidebar_file_drag(over, cx);
+                    });
+                });
+                style
+            })
             .children(sidebar)
             .child(
                 div()
@@ -65,6 +83,9 @@ impl SheprdWindow {
                         column.children(self.zen_status_bar(cx))
                     }),
             )
+            // Paint the collapsed-rail pop-out drop drawer above the terminal
+            // area so it is never occluded by the content background.
+            .children(rail_drop)
             .into_any_element()
     }
 }

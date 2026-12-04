@@ -8,6 +8,7 @@
 //! the theme, live agent statuses, and the GitHub account from its tick.
 
 mod adoption;
+mod banners;
 mod browse;
 mod by_url;
 mod conversation;
@@ -21,9 +22,11 @@ mod list;
 mod listing;
 mod look;
 mod markdown;
+mod origin;
 pub(crate) mod pane;
 mod pills;
 mod pr_cells;
+mod problems;
 mod projects;
 mod pull;
 mod remote;
@@ -37,8 +40,10 @@ mod tasks;
 #[allow(clippy::unwrap_used)]
 mod tests;
 
+pub(crate) use dispatch::Chats;
 pub(crate) use look::Look;
 pub(crate) use markdown::without_html;
+pub(crate) use origin::{PaneQuery, WorkspaceQuery};
 use pane::{PANE_DEFAULT, PaneDrag, Resize};
 pub(crate) use repo::RepoSpec;
 pub(crate) use rows::{LiveAgent, Tab as List, key_label};
@@ -124,6 +129,8 @@ pub(crate) enum Menu {
     Projects,
     /// Which listed projects the list shows.
     Repos,
+    /// What keeps listed projects from syncing.
+    Problems,
 }
 
 /// The detail page of one item.
@@ -217,6 +224,8 @@ pub(crate) struct OrchestratorView {
     yours: rows::Yours,
     /// Whether the Issues filters' column is unfolded.
     filters_open: bool,
+    /// The sync problems seen, dismissed, and what synced before them.
+    problem_state: problems::ProblemState,
     /// Only issues with this label.
     label: Option<String>,
     /// What only the Tasks list narrows by.
@@ -270,6 +279,10 @@ pub(crate) struct OrchestratorView {
     hosts: Arc<Vec<crate::dispatch::Candidate>>,
     /// Which Herdr starts a dispatch on this machine.
     terminals: Vec<(sheprd_client::ConnectTarget, super::Terminals)>,
+    /// How a dispatch starts a chat on this machine, where one can.
+    chats: Option<Chats>,
+    /// Whether the dispatch dialog last started its agent in a chat.
+    chat_dispatch: bool,
     /// Herdr 2 runs being removed here, by ID, with their checkouts, whose
     /// kept workspaces close once the worker forgot the run.
     core_removals: Vec<(String, core_removal::Checkout)>,
@@ -324,6 +337,7 @@ impl OrchestratorView {
             filters: Filters::default(),
             yours: rows::Yours::default(),
             filters_open: false,
+            problem_state: problems::ProblemState::default(),
             label: None,
             task_filters: tasks::TaskFilters::default(),
             collapsed: HashSet::new(),
@@ -353,6 +367,8 @@ impl OrchestratorView {
             stack: stack::Popover::default(),
             hosts: Arc::default(),
             terminals: Vec::new(),
+            chats: None,
+            chat_dispatch: false,
             core_removals: Vec::new(),
             pending_core_open: None,
             adoption_pending: false,
@@ -428,6 +444,7 @@ impl OrchestratorView {
         }
         if read {
             self.discard_non_projects();
+            self.note_healthy();
             self.sync_remotes();
             self.reconcile_agents();
             self.refresh_rows();

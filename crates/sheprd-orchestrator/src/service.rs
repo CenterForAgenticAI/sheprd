@@ -37,6 +37,8 @@ mod gitlab_source;
 pub mod remote;
 mod schedule;
 mod sources;
+mod sync;
+mod wal;
 
 pub use remote::{RemoteRequest, RemoteScope};
 pub use sources::sources;
@@ -128,8 +130,12 @@ enum Command {
     /// Do what the user asked, on a thread of its own.
     Act(Action),
     /// An action finished: read the database again, and sync when it changed
-    /// a source.
-    Acted { resync: bool },
+    /// a source. `repaired` is a source it fixed, read again without waiting
+    /// out its last failure's backoff.
+    Acted {
+        resync: bool,
+        repaired: Option<SourceKey>,
+    },
     /// Look up a pull request's status, checks, and merge state by number.
     LoadPullRequest(u64),
     LoadAgents {
@@ -200,6 +206,9 @@ pub struct SourceStatus {
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     pub repo: Option<RepoInfo>,
+    /// Whether the host answered with `repo`, rather than `repo` being shown
+    /// from the cache while detection waits on it.
+    pub repo_reached: bool,
     pub access: Option<Access>,
     pub items: Arc<Vec<Item>>,
     pub runs: Arc<Vec<Run>>,
@@ -272,6 +281,7 @@ impl Service {
             cancelled: cancelled.clone(),
             snapshot: Snapshot::default(),
             store: None,
+            wal: wal::WalMaintainer::default(),
             host: None,
             unreached: false,
             branches_fresh: false,
@@ -366,6 +376,7 @@ struct Worker {
     cancelled: Arc<AtomicBool>,
     snapshot: Snapshot,
     store: Option<Store>,
+    wal: wal::WalMaintainer,
     host: Option<Host>,
     /// The host could not be reached to find the repository: what was shown
     /// stays, beside the failure, and each sync looks again first.
@@ -452,7 +463,10 @@ impl Worker {
                     }
                     self.publish();
                 }
-                Ok(Command::Acted { resync }) => {
+                Ok(Command::Acted { resync, repaired }) => {
+                    if let Some(key) = repaired {
+                        self.repaired(&key);
+                    }
                     if resync {
                         let token = self.request.token.clone();
                         self.sync(token.as_ref());
@@ -465,10 +479,14 @@ impl Worker {
                     self.sync(token.as_ref());
                     last_sync = Instant::now();
                 }
-                Err(RecvTimeoutError::Timeout) => self.reload_if_changed(),
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {
+                    self.reload_if_changed();
+                    self.wal.checkpoint_on_idle(self.store.as_ref());
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
             }
         }
+        self.wal.checkpoint_on_shutdown(self.store.as_ref());
     }
 
     /// Forgets what spaced out the next sync, so Refresh (or a new account)
@@ -480,6 +498,13 @@ impl Worker {
         self.azure_token = None;
         self.retry.clear();
         self.checks.clear();
+    }
+
+    /// Forgets `key`'s failures, which an action just fixed, so the next
+    /// sync reads it rather than waiting out their backoff.
+    fn repaired(&mut self, key: &SourceKey) {
+        self.retry.retain(|(waiting, _)| waiting != key);
+        self.failures.remove(key);
     }
 
     /// Reads pasted tokens from `stores`, forgetting those read from the old
@@ -512,16 +537,51 @@ impl Worker {
             return;
         }
         let resync = action.changes_items();
+        let repaired = action.repairs().cloned();
         let (notices, commands, actions) = (
             self.notices.clone(),
             self.commands.clone(),
             self.actions.clone(),
         );
         let spawned = spawn_action(move |cancelled| {
-            let outcome = super::actions::perform(&site, &action, cancelled).map_err(Arc::new);
-            push(&notices, Notice { outcome });
+            // A dispatch is said to have started at once; its agent's first
+            // answer is watched after, without holding an action slot.
+            let (outcome, started) = match &action {
+                Action::Dispatch(request) => {
+                    match super::actions::perform_dispatch(&site, request, cancelled) {
+                        Ok(run) => (Ok(super::actions::Done::Started), Some(run)),
+                        Err(error) => (Err(error), None),
+                    }
+                }
+                action => (super::actions::perform(&site, action, cancelled), None),
+            };
+            let repaired = repaired.filter(|_| outcome.is_ok());
+            push(
+                &notices,
+                Notice {
+                    outcome: outcome.map_err(Arc::new),
+                },
+            );
             actions.fetch_sub(1, Ordering::SeqCst);
-            let _ = commands.try_send(Command::Acted { resync });
+            let _ = commands.try_send(Command::Acted { resync, repaired });
+            // A chat reads its prompt from its brief and is no terminal
+            // agent to type it to again.
+            if let (Some(run), Action::Dispatch(request)) = (started, &action)
+                && request.chat.is_none()
+                && let Some(error) =
+                    super::actions::first_answer::watch(&site, &run, &request.prompt, cancelled)
+            {
+                push(
+                    &notices,
+                    Notice {
+                        outcome: Err(Arc::new(error)),
+                    },
+                );
+                let _ = commands.try_send(Command::Acted {
+                    resync: false,
+                    repaired: None,
+                });
+            }
         });
         if let Err(error) = spawned {
             self.actions.fetch_sub(1, Ordering::SeqCst);
@@ -581,7 +641,7 @@ impl Worker {
     fn open(&mut self) -> Result<()> {
         let host = Host::new(&self.request.target).map_err(|_| Error::UnsupportedHost)?;
         let key = cache_key(&self.request.target, &self.request.checkout);
-        let cached = self.cache(false).and_then(|cache| {
+        let cached = self.cache(false, false).and_then(|cache| {
             cache
                 .get::<RepoInfo>(Kind::Repository, &key)
                 .inspect_err(|error| tracing::debug!(%error, "Cannot read a cached repository"))
@@ -622,12 +682,12 @@ impl Worker {
 
     /// Acts on what [`Worker::find`] detected.
     fn found(&mut self, host: &Host, detected: Result<(RepoInfo, Extras)>) -> Result<()> {
-        let cache = self.cache(false);
         let key = cache_key(&self.request.target, &self.request.checkout);
         let (mut info, extras) = match detected {
             Ok(found) => found,
             Err(Error::Script { operation, source }) if source.host_unreached() => {
                 self.unreached = true;
+                self.snapshot.repo_reached = false;
                 self.snapshot.error = Some(Arc::new(Error::Script { operation, source }));
                 self.publish();
                 return Ok(());
@@ -636,7 +696,7 @@ impl Worker {
                 if !matches!(error, Error::Cancelled) {
                     self.unreached = false;
                     self.forget_repository();
-                    if let Some(cache) = &cache
+                    if let Some(cache) = self.cache(true, false)
                         && let Err(error) = cache.remove(Kind::Repository, &key)
                     {
                         tracing::debug!(%error, "Cannot drop a cached repository");
@@ -651,13 +711,14 @@ impl Worker {
         }
         if self.snapshot.repo.as_ref() != Some(&info) {
             self.show(info.clone(), host)?;
-            if let Some(cache) = cache.or_else(|| self.cache(true))
+            if let Some(cache) = self.cache(true, true)
                 && let Err(error) = cache.put(Kind::Repository, &key, &info)
             {
                 tracing::debug!(%error, "Cannot cache the repository");
             }
         }
         self.settle_beads(&info)?;
+        self.snapshot.repo_reached = true;
         if let Some(branches) = extras.branches {
             self.snapshot.branches = Arc::new(branches);
             self.branches_fresh = true;
@@ -676,27 +737,23 @@ impl Worker {
         Ok(())
     }
 
-    /// The app's cache database, beside the databases in `data_root` when
-    /// a test sets one; only made when `create` is set, so a folder outside
-    /// Git leaves nothing behind. Without it nothing is cached and nothing
-    /// fails.
-    fn cache(&self, create: bool) -> Option<Cache> {
+    fn cache(&self, writable: bool, create: bool) -> Option<Cache> {
         let path = match &self.request.data_root {
             Some(root) => crate::cache::path_in(root),
-            None => crate::cache::path()
-                .inspect_err(|error| tracing::debug!(%error, "No cache"))
-                .ok()?,
+            None => crate::cache::path().ok()?,
         };
+        if !writable {
+            return Cache::open_read_only(&path).ok().flatten();
+        }
         if !create && !path.is_file() {
             return None;
         }
-        Cache::open_at(&path)
-            .inspect_err(|error| tracing::debug!(%error, "Cannot open the cache"))
-            .ok()
+        Cache::open_at(&path).ok()
     }
 
     /// Drops a repository shown from the cache that git no longer finds.
     fn forget_repository(&mut self) {
+        self.wal.checkpoint_on_shutdown(self.store.as_ref());
         self.store = None;
         self.site = None;
         self.data_version = None;
@@ -743,6 +800,8 @@ impl Worker {
             tracing::debug!(%error, "Cannot read stored pull request checks");
             HashMap::new()
         }));
+        self.wal.checkpoint_on_shutdown(self.store.as_ref());
+        self.wal.attach(&store);
         self.store = Some(store);
         self.host = Some(host.clone());
         self.reload()?;
@@ -755,17 +814,21 @@ impl Worker {
         let Some(store) = &self.store else {
             return Ok(());
         };
-        self.data_version = Some(store.data_version()?);
-        let mut items = store.items()?;
-        sources::keep_current_beads(&mut items, self.snapshot.repo.as_ref());
+        let mut snapshot = store.read_snapshot()?;
+        self.data_version = Some(snapshot.data_version);
+        sources::keep_current_beads(&mut snapshot.items, self.snapshot.repo.as_ref());
         if !self.uncached.is_empty() {
             let replaced = replaced_by(&self.uncached);
-            items.retain(|item| !replaced.contains(&item.key.source));
-            items.extend(self.uncached.values().flatten().cloned());
+            snapshot
+                .items
+                .retain(|item| !replaced.contains(&item.key.source));
+            snapshot
+                .items
+                .extend(self.uncached.values().flatten().cloned());
         }
-        self.snapshot.items = Arc::new(items);
-        self.snapshot.runs = Arc::new(store.runs()?);
-        self.snapshot.sessions = Arc::new(store.sessions()?);
+        self.snapshot.items = Arc::new(snapshot.items);
+        self.snapshot.runs = Arc::new(snapshot.runs);
+        self.snapshot.sessions = Arc::new(snapshot.sessions);
         Ok(())
     }
 
@@ -782,173 +845,6 @@ impl Worker {
                 self.snapshot.error = Some(Arc::new(error));
             }
             self.publish();
-        }
-    }
-
-    fn sync(&mut self, token: Option<&Tokens>) {
-        if self.unreached {
-            let found = Host::new(&self.request.target)
-                .map_err(|_| Error::UnsupportedHost)
-                .and_then(|host| self.find(&host));
-            if let Err(error) = found
-                && !matches!(error, Error::Cancelled)
-            {
-                self.snapshot.error = Some(Arc::new(error));
-                self.publish();
-            }
-            // Still unreached: the sources' scripts would not reach it either.
-            if self.unreached {
-                return;
-            }
-        }
-        self.recognize(gitlab::cli_hosts::read);
-        let Some(info) = self.snapshot.repo.clone() else {
-            return;
-        };
-        let (target, cancelled) = (&self.request.target, &self.cancelled);
-        if !std::mem::take(&mut self.branches_fresh)
-            && let Some(host) = &self.host
-        {
-            // The branches last read stay when they cannot be read now.
-            match ssh_slots::run(target, cancelled, || {
-                naming::local_branches(host, &info.main_root, cancelled)
-            }) {
-                Ok(branches) => self.snapshot.branches = Arc::new(branches),
-                Err(error) => tracing::debug!(%error, "Cannot read the branches"),
-            }
-        }
-        for (key, supported) in sources(&info, self.request.token.as_ref()) {
-            if self.cancelled() {
-                return;
-            }
-            let now = Instant::now();
-            self.retry.retain(|(_, until)| *until > now);
-            if !supported || self.retry.iter().any(|(waiting, _)| *waiting == key) {
-                continue;
-            }
-            self.set_syncing(&key);
-            self.publish();
-            // Only this source's own GitHub reply may set its pause: a delay
-            // left by a pull request lookup or another source must not apply.
-            self.cooldown = None;
-            let state = match self.sync_source(&key, token) {
-                // The view shows no sync times, so the log keeps them.
-                Ok(state) => {
-                    self.failures.remove(&key);
-                    tracing::debug!(
-                        category = "orchestrator_sync",
-                        provider = ?key.provider,
-                        host = key.host.as_str(),
-                        repository = key.repository.as_str(),
-                        elapsed_ms = now.elapsed().as_millis(),
-                        state = ?state,
-                        "Orchestrator source synced"
-                    );
-                    state
-                }
-                Err(Error::Cancelled) => return,
-                Err(error) => {
-                    let failures = self.failures.entry(key.clone()).or_default();
-                    *failures = failures.saturating_add(1);
-                    let wait =
-                        schedule::backoff(retry_wait(&error, self.cooldown.take()), *failures);
-                    tracing::warn!(
-                        category = "orchestrator_sync",
-                        provider = ?key.provider,
-                        host = key.host.as_str(),
-                        repository = key.repository.as_str(),
-                        retry_in_secs = wait.as_secs(),
-                        error = %error,
-                        "Orchestrator source sync failed"
-                    );
-                    self.retry.push((key.clone(), Instant::now() + wait));
-                    match &error {
-                        // Waits as a failure does, but offers the sign-in.
-                        Error::Azure(source) if source.needs_sign_in() => SyncState::SignIn,
-                        Error::Gitlab(source) if source.needs_sign_in() => SyncState::SignIn,
-                        _ => SyncState::Failed(Arc::new(error)),
-                    }
-                }
-            };
-            self.set_state(&key, state);
-            if let Err(error) = self.reload() {
-                self.snapshot.error = Some(Arc::new(error));
-            }
-            self.publish();
-        }
-    }
-
-    fn sync_source(&mut self, key: &SourceKey, token: Option<&Tokens>) -> Result<SyncState> {
-        let (Some(store), Some(host)) = (self.store.as_mut(), self.host.as_ref()) else {
-            return Ok(SyncState::Unsupported);
-        };
-        let writable = store.access() == Access::ReadWrite;
-        match key.provider {
-            Provider::Beads => {
-                let (items, checkpoint) =
-                    ssh_slots::run(&self.request.target, &self.cancelled, || {
-                        beads::sync(host, key, &self.cancelled)
-                    })?;
-                let count = items.len();
-                if writable {
-                    store.replace_items(key, &items, &checkpoint)?;
-                    self.uncached.remove(key);
-                } else {
-                    self.uncached.insert(key.clone(), items);
-                }
-                Ok(SyncState::Synced {
-                    at: Utc::now(),
-                    count,
-                })
-            }
-            Provider::Github => match token {
-                Some(tokens) => self.github_listing(key, tokens),
-                None => Ok(SyncState::SignIn),
-            },
-            Provider::Azure => self.sync_azure(key, writable),
-            Provider::Gitlab => {
-                let previous = store.checkpoint(key)?;
-                let listing = self.gitlab_listing(key, previous.as_ref())?;
-                let Some(store) = self.store.as_mut() else {
-                    return Ok(SyncState::Unsupported);
-                };
-                let count = listing.items.len();
-                if !listing.complete || !writable {
-                    self.uncached.insert(key.clone(), listing.items);
-                    return Ok(if listing.complete {
-                        SyncState::Synced {
-                            at: Utc::now(),
-                            count,
-                        }
-                    } else {
-                        SyncState::Capped { count }
-                    });
-                }
-                store.replace_items(key, &listing.items, &listing.checkpoint)?;
-                self.uncached.remove(key);
-                Ok(SyncState::Synced {
-                    at: Utc::now(),
-                    count,
-                })
-            }
-        }
-    }
-
-    /// Reads the shown remote as GitLab once glab knows its host, such as
-    /// through an `ssh_host` added after the repository was found.
-    fn recognize(&mut self, cli: impl FnOnce() -> Vec<gitlab::cli_hosts::CliHost>) {
-        let Some(mut info) = self.snapshot.repo.clone() else {
-            return;
-        };
-        if recognize(&mut info, cli) {
-            self.snapshot.sources = statuses(&info, self.request.token.as_ref());
-            self.snapshot.repo = Some(info);
-        }
-    }
-
-    fn set_state(&mut self, key: &SourceKey, state: SyncState) {
-        if let Some(status) = self.snapshot.sources.iter_mut().find(|s| s.key == *key) {
-            status.state = state;
         }
     }
 }

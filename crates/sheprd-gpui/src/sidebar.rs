@@ -9,6 +9,7 @@ mod animated;
 mod cell;
 mod device_drag;
 mod front_watch;
+mod host_drop;
 mod host_row;
 pub(crate) mod hosted;
 mod hover;
@@ -17,6 +18,7 @@ mod layouts;
 mod metrics;
 mod note_line;
 mod order;
+mod origin_line;
 mod rail;
 mod render;
 mod reorder;
@@ -24,6 +26,7 @@ mod repository;
 mod row;
 mod search;
 pub(crate) mod slide;
+mod space_selection;
 mod sticky;
 mod tag_groups;
 mod tokens;
@@ -45,6 +48,7 @@ pub(crate) use {
     activity::{Activity, ActivityPanel, BAR_WIDTH, BUTTON as BAR_BUTTON, ICON as BAR_ICON},
     agents::{Indicators, agent_name, pane_name, state_label, status_indicator, status_text},
     device_drag::DeviceDrag,
+    host_drop::{DropRowKey, HostDrops},
     hover::{HoverMenu, HoverRest},
     metrics::{ARROW_RESERVE, HOST_ARROW_WIDTH, HOST_GAP, ICON_RESERVE, LABEL_GAP, STATUS_WIDTH},
     rail::SidebarMode,
@@ -59,6 +63,7 @@ pub(crate) use {
 pub(crate) use front_watch::FrontWatch;
 pub(crate) use layout::SidebarMetrics;
 pub(crate) use order::step as sidebar_step;
+pub(crate) use space_selection::SpaceSelection;
 
 #[cfg(any(test, feature = "integration-test"))]
 pub(crate) use metrics::LABEL_WIDTH;

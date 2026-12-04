@@ -98,7 +98,7 @@ fn size(text: std::ffi::OsString) -> Result<Size, CliError> {
 
 /// The panel names `ui panel` takes, as its errors and help name them.
 const PANELS: &str =
-    "workspaces|overview|pull-requests|issues|tasks|security|automations|ports|usage|traces";
+    "workspaces|overview|pull-requests|issues|tasks|security|automations|ports|usage|traces|memory";
 
 /// The chapter names `ui tour` takes, as its errors and help name them.
 const CHAPTERS: &str =

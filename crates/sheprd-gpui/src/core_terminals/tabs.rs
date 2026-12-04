@@ -41,10 +41,21 @@ struct Unended {
 impl Global for Unended {}
 
 impl super::CoreTerminals {
-    /// A window's herdr-core state, sharing the app's unended kills.
+    /// A window's herdr-core state, sharing the app's unended kills and
+    /// seeded with cached local checkout identities for instant startup.
     pub(crate) fn shared(cx: &mut App) -> Self {
         let shared = cx.default_global::<Unended>().clone();
+        let checkouts = cx
+            .try_global::<super::CachedCheckouts>()
+            .map(|cached| {
+                super::checkouts::Checkouts::from_cached(
+                    cached,
+                    &sheprd_client::ConnectTarget::Local,
+                )
+            })
+            .unwrap_or_default();
         Self {
+            checkouts,
             unended: shared.list,
             #[cfg(feature = "tmux")]
             tmux_kill_retry: shared.tmux_retry,
@@ -576,7 +587,7 @@ impl SheprdWindow {
 
     /// Ends the terminals of closed tabs, joining the core to do it when
     /// the window is not connected yet.
-    pub(super) fn end_closed_core_terminals(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn end_closed_core_terminals(&mut self, cx: &mut Context<Self>) {
         // Panes closed, or kills sent, while their core did not answer. They
         // wait here rather than with closed tabs, whose queue passes over a
         // terminal a saved layout still holds, as a pane just closed is

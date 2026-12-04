@@ -1,0 +1,170 @@
+//! Built-in sample automations so users can see what Sheprd automations can do
+//! and install any of them into a repository with one click before approving.
+
+/// One built-in sample automation script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sample {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub filename: &'static str,
+    pub category: &'static str,
+    pub schedule: &'static str,
+    pub summary: &'static str,
+    pub description: &'static str,
+    pub source: &'static str,
+}
+
+/// Every built-in sample automation, in display order.
+pub const ALL: &[Sample] = &[
+    Sample {
+        id: "pr-gate",
+        name: "PR gate",
+        filename: "pr-gate.luau",
+        category: "Pull requests",
+        schedule: "every 30m, or from a chat",
+        summary: "Check each PR for conflicts, CI and Greptile 5/5; prompt its agent only when one fails.",
+        description: "Goes through every open pull request that has an opened agent, or only the chat's own when started from a chat's automations button. Checks for merge conflicts, waits for CI to finish and for Greptile's review, and prompts that PR's agent with what failed. A green pull request costs no agent turn.",
+        source: r#"sheprd.caps { agents_per_run = 4, tokens_per_day = 2_000_000, wall_time = "1h" }
+
+sheprd.every("30m", { name = "pr-gate", for_each = "pr" }, function(fire)
+  local agent = fire.pr.agent
+  if not pr_check("no_conflicts", { wait = "5m", check = false }).ok then
+    prompt_agent {
+      target = agent,
+      prompt = "PR #{pr_number} conflicts with its base. Rebase on it, resolve the conflicts, run the tests, and push.",
+    }
+    return
+  end
+  if not pr_check("ci_passed", { wait = "30m", check = false }).ok then
+    prompt_agent {
+      target = agent,
+      prompt = "CI failed on PR #{pr_number}: {failed_checks}. Inspect the logs, fix the root cause, and push.",
+    }
+    return
+  end
+  if not pr_check("greptile_5", { wait = "15m", check = false }).ok then
+    prompt_agent {
+      target = agent,
+      prompt = "Greptile scored PR #{pr_number} {greptile_score}. Address its comments, resolve the conversations, and push until it is 5/5.",
+    }
+  end
+end)
+"#,
+    },
+    Sample {
+        id: "review-spaces",
+        name: "Review selected spaces",
+        filename: "review-spaces.luau",
+        category: "Review",
+        schedule: "from the sidebar",
+        summary: "Open a new tab with an agent chat in each selected space, asking it to review the code.",
+        description: "Select spaces in Sheprd's sidebar (Shift for a range, Command to add or remove one), right-click them, and run it: each space gets a new tab with a Claude chat that reviews the work on its branch. Started without a selection, it reviews every open space of the repository.",
+        source: r#"sheprd.caps { agents_per_run = 8, tokens_per_day = 4_000_000, wall_time = "2h" }
+
+sheprd.manual({ name = "review", for_each = "space" }, function(fire)
+  agent {
+    harness = "claude",
+    mode = "chat",
+    space = fire.space.id,
+    prompt = "Review the code on {space_branch} in {space_name}: correctness bugs first, then tests that are missing, then simplifications. List each finding with its file and line, most severe first. Do not change any file.",
+  }
+end)
+"#,
+    },
+    Sample {
+        id: "pr-greptile-five",
+        name: "PR Greptile 5/5",
+        filename: "pr-greptile-five.luau",
+        category: "Pull requests",
+        schedule: "every 15m",
+        summary: "Prompt opened PR agents until Greptile reaches 5/5.",
+        description: "Checks every open pull request that has an opened agent tab. When Greptile's review score is below 5/5, sends a prompt to that opened agent asking it to reach 5/5, resolve all conversations, re-trigger Greptile, and iterate until 5/5.",
+        source: r#"sheprd.caps { agents_per_run = 4, tokens_per_day = 4_000_000, wall_time = "2h" }
+
+sheprd.every("15m", function()
+  pr_agents {
+    when = "greptile_below_5",
+    prompt = "Make greptile 5/5, resolve all conversations, trigger greptile manually and proceed until it is 5/5",
+    limit = 4,
+    idle_only = true,
+    once_per = "review",
+  }
+end)
+"#,
+    },
+    Sample {
+        id: "pr-fix-ci",
+        name: "Fix PR CI failures",
+        filename: "pr-fix-ci.luau",
+        category: "Pull requests",
+        schedule: "every 15m",
+        summary: "Prompt opened PR agents whenever CI checks fail.",
+        description: "Checks every open pull request that has an opened agent tab. Whenever a CI check fails on the current commit, sends the failing check names to that opened agent so it can inspect the logs, fix the failure, and push.",
+        source: r#"sheprd.caps { agents_per_run = 4, tokens_per_day = 4_000_000, wall_time = "2h" }
+
+sheprd.every("15m", function()
+  pr_agents {
+    when = "ci_failed",
+    prompt = "CI failed on PR #{pr_number} ({pr_url}). Failing checks: {failed_checks}. Inspect the failure logs, fix the root cause, verify tests pass, and push your fix.",
+    limit = 4,
+    idle_only = true,
+    once_per = "commit",
+  }
+end)
+"#,
+    },
+    Sample {
+        id: "triage-issues",
+        name: "Triage issues to PRs",
+        filename: "triage-issues.luau",
+        category: "Issues",
+        schedule: "weekdays at 09:00",
+        summary: "Rank open issues by importance and launch agent chats to plan, fix, and open PRs.",
+        description: "Pulls open repository issues, ranks them by importance (priority labels, reactions, and activity), skips issues already worked on, creates a new workspace and worktree with a native agent chat for each top issue, asks it to plan a fix, and then proceeds to implement, commit, push, and open a PR.",
+        source: r#"sheprd.caps { agents_per_run = 3, tokens_per_day = 6_000_000, wall_time = "4h" }
+
+sheprd.at("09:00", { days = "weekdays" }, function()
+  issue_agents {
+    harness = "claude",
+    mode = "chat",
+    sort = "importance",
+    limit = 3,
+    once_per = "issue",
+    prompts = {
+      "Look at issue #{issue_number}: {issue_title}\nURL: {issue_url}\nLabels: {issue_labels}\n\n{issue_body}\n\nInvestigate the codebase and write a concrete plan for fixing this issue.",
+      "Proceed with your plan to fix issue #{issue_number}. Implement the fix, add regression tests, verify they pass, commit and push your branch, and create a pull request referencing Closes #{issue_number}.",
+    },
+  }
+end)
+"#,
+    },
+    Sample {
+        id: "nightly-ci",
+        name: "Nightly main CI fixer",
+        filename: "nightly-ci.luau",
+        category: "Validation",
+        schedule: "mon-fri at 03:00",
+        summary: "Pull main overnight, run validation, and open an agent chat if it fails.",
+        description: "Fast-forwards main on weekday nights, runs the repository's validation command, and starts an agent chat in a fresh worktree with the failure tail whenever validation fails.",
+        source: r#"sheprd.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = "3h" }
+
+sheprd.at("03:00", { days = "mon-fri" }, function(fire)
+  pull("main")
+  local v = sh("just ci", { check = false, timeout = "45m" })
+  if not v.ok then
+    agent {
+      harness = "claude",
+      mode = "chat",
+      worktree = "fix-ci-" .. fire.date,
+      prompt = "Nightly validation failed on main:\n" .. v.log_tail .. "\nFind the root cause, fix it, and verify `just ci` passes.",
+    }
+  end
+end)
+"#,
+    },
+];
+
+/// Looks up a built-in sample by its identifier.
+pub fn find(id: &str) -> Option<&'static Sample> {
+    ALL.iter().find(|sample| sample.id == id)
+}

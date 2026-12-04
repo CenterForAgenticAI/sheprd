@@ -24,14 +24,29 @@ fn main() -> ExitCode {
         }
         Ok(()) => ExitCode::SUCCESS,
         Err(error) if check => {
+            let error = chain(&error);
             tracing::error!(%error, "the relay cannot start with these secrets");
             ExitCode::FAILURE
         }
         Err(error) => {
+            let error = chain(&error);
             tracing::error!(%error, "the relay stopped");
             ExitCode::FAILURE
         }
     }
+}
+
+/// `error` and each of its causes, so the operator sees why: which app in a
+/// list, then what is wrong with it.
+fn chain(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 fn run(options: Options) -> Result<()> {

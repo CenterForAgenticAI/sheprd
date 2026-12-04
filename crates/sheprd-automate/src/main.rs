@@ -3,17 +3,21 @@
 //! commands read and change its state, as text for people or JSON for
 //! Sheprd.
 
+mod agents;
 mod approve;
+mod chat;
 mod cli;
 mod daemon;
 mod drive;
 mod error;
 mod fingerprint;
+mod github;
 mod herdr;
 mod herdr_core;
 mod logbook;
 mod notify;
 mod paths;
+mod pr_gate;
 mod process;
 mod report;
 mod runner;
@@ -21,6 +25,7 @@ mod sampler;
 mod scan;
 mod service;
 mod settings;
+mod spaces;
 mod steps;
 mod store;
 #[cfg(all(test, unix))]

@@ -7,12 +7,16 @@ use crate::{reorder::Beside, state_file};
 use gpui::{App, Global};
 use serde::{Deserialize, Serialize};
 use sheprd_session::SavedWorkspace;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 
+mod closed_projects;
+mod herdr_app;
 mod kept;
 pub(crate) mod spaces;
 
-pub(crate) use kept::is_kept_id;
+pub(crate) use herdr_app::{HerdrSpace, HerdrSpaces, HerdrTab, herdr_app_id, is_herdr_app};
+pub(crate) use kept::{WorkspacePromotion, is_kept_id};
 
 const MAX_TABS: usize = 256;
 const MAX_FILE_BYTES: u64 = 1024 * 1024;
@@ -219,15 +223,104 @@ struct Saved {
     synced: std::collections::BTreeMap<String, spaces::Synced>,
 }
 
+/// A project path retained in Spaces after Herdr 1 closes its last tab.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ClosedProject {
+    pub(crate) id: String,
+    pub(crate) scope: String,
+    pub(crate) cwd: String,
+    pub(crate) label: String,
+    #[serde(default)]
+    pub(crate) custom_label: bool,
+    pub(crate) branch: Option<String>,
+    #[serde(default)]
+    pub(crate) worktree: Option<ClosedProjectWorktree>,
+    /// Last known pull request for this checkout so merged PR links stay
+    /// reachable after the folder's terminal tabs close.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pr: Option<crate::pull_request::SavedPullRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ClosedProjectWorktree {
+    pub(crate) key: String,
+    pub(crate) label: String,
+    pub(crate) linked: bool,
+}
+
+impl ClosedProject {
+    fn valid(&self) -> bool {
+        !self.id.is_empty()
+            && self.id.len() <= 256
+            && self
+                .id
+                .strip_prefix("closed-project-")
+                .is_some_and(|suffix| {
+                    suffix.parse::<u64>().is_ok() || uuid::Uuid::parse_str(suffix).is_ok()
+                })
+            && !self.scope.is_empty()
+            && self.scope.len() <= 1024
+            && !self.scope.chars().any(char::is_control)
+            && !self.cwd.is_empty()
+            && self.cwd.len() <= sheprd_session::saved::MAX_CWD_BYTES
+            && std::path::Path::new(&self.cwd).is_absolute()
+            && !self.cwd.chars().any(char::is_control)
+            && !self.label.is_empty()
+            && self.label.chars().count() <= sheprd_session::saved::MAX_LABEL_CHARS
+            && !self.label.chars().any(char::is_control)
+            && self.branch.as_ref().is_none_or(|branch| {
+                !branch.is_empty() && branch.len() <= 1024 && !branch.chars().any(char::is_control)
+            })
+            && self.worktree.as_ref().is_none_or(|tree| {
+                !tree.key.is_empty()
+                    && tree.key.len() <= 8192
+                    && !tree.key.chars().any(char::is_control)
+                    && !tree.label.is_empty()
+                    && tree.label.chars().count() <= sheprd_session::saved::MAX_LABEL_CHARS
+                    && !tree.label.chars().any(char::is_control)
+            })
+            && self
+                .pr
+                .as_ref()
+                .is_none_or(crate::pull_request::SavedPullRequest::valid)
+    }
+
+    pub(crate) fn workspace(&self) -> sheprd_session::Workspace {
+        sheprd_session::Workspace {
+            ahead_behind: None,
+            branch: self.branch.clone(),
+            cwd: self.cwd.clone(),
+            custom_label: self.custom_label,
+            id: self.id.clone(),
+            keeper: sheprd_session::Keeper::Herdr1,
+            label: self.label.clone(),
+            status: sheprd_client::protocol::AgentStatus::Idle,
+            tabs: Vec::new(),
+            tokens: Vec::new(),
+            worktree: self.worktree.as_ref().map(|tree| sheprd_session::Worktree {
+                key: tree.key.clone(),
+                label: tree.label.clone(),
+                linked: tree.linked,
+            }),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Store {
     tabs: Vec<Tab>,
     /// Herdr 2 workspaces, in the user's order (`kept.rs`).
     pub(super) workspaces: Vec<SavedWorkspace>,
+    /// Herdr 1 projects preserved after their final tab closes.
+    pub(super) closed_projects: Vec<ClosedProject>,
+    /// Closes asked for from a menu: their folders never come back as rows.
+    pub(super) suppressed: VecDeque<(String, String, String)>,
+    closed_project_writer: Option<state_file::Writer<closed_projects::Saved>>,
+    _closed_project_owner: Option<std::fs::File>,
     next: u64,
     /// Tabs taken out because a core's shared document dropped them, whose
     /// terminals the client that closed them ends, not a window here.
-    pub(super) dropped: std::collections::VecDeque<TabId>,
+    pub(super) dropped: VecDeque<TabId>,
     /// What each core's shared document held when last read (`spaces.rs`).
     pub(super) synced: std::collections::BTreeMap<String, spaces::Synced>,
     pub(super) closed: super::closed::ClosedTabs,
@@ -239,6 +332,19 @@ pub(crate) struct Store {
     /// herdr-core terminals of closed tabs and the core each runs in, for a
     /// window connected to that core to end.
     ending: Vec<Ending>,
+    /// Herdr 1 workspaces explicitly closed or removed by the app, so their
+    /// disappearance drops their tabs instead of promoting them to kept ones.
+    closing_herdr: Vec<(Scope, String, std::time::Instant)>,
+    /// Herdr 1 workspaces with an active archive-script tab that will run
+    /// `herdr worktree remove` on success. Lives as long as that archive tab
+    /// stays open on that daemon boot (no TTL).
+    archiving_herdr: Vec<kept::ArchivingHerdr>,
+    /// Recent Herdr 1 workspaces promoted or rescued when their last Herdr 1
+    /// pane closed while Herdr 2 tabs remained: `(scope, from, to, is_new_kept, at)`.
+    promoted_herdr: Vec<(Scope, String, String, bool, std::time::Instant)>,
+    /// The Herdr desktop app's spaces and tabs closed here, by scope and
+    /// store id, hidden until Herdr drops them (`herdr_app.rs`).
+    herdr_hidden: std::collections::HashSet<(Scope, String)>,
 }
 
 impl Global for Store {}
@@ -339,6 +445,8 @@ impl Store {
         let (tabs, workspaces, synced) = saved.map_or_else(Default::default, |saved| {
             (saved.tabs, saved.workspaces, saved.synced)
         });
+        let (projects, project_writer, project_owner) =
+            closed_projects::load(path.as_deref(), OWN_WAIT);
         let writer = path.and_then(
             |path| match state_file::Writer::start("browser-tabs", path) {
                 Ok(writer) => Some(writer),
@@ -351,6 +459,9 @@ impl Store {
         let mut store = Self::with_tabs(tabs, writer);
         store.workspaces = workspaces;
         store.synced = synced;
+        store.closed_projects = projects;
+        store.closed_project_writer = project_writer;
+        store._closed_project_owner = project_owner;
         store._owner = owner;
         Ok(store)
     }
@@ -364,6 +475,10 @@ impl Store {
             _owner: None,
             tabs,
             workspaces: Vec::new(),
+            closed_projects: Vec::new(),
+            closed_project_writer: None,
+            suppressed: VecDeque::new(),
+            _closed_project_owner: None,
             next,
             dropped: Default::default(),
             synced: Default::default(),
@@ -371,6 +486,10 @@ impl Store {
             writer,
             quitting: false,
             ending: Vec::new(),
+            closing_herdr: Vec::new(),
+            archiving_herdr: Vec::new(),
+            promoted_herdr: Vec::new(),
+            herdr_hidden: Default::default(),
         }
     }
 
@@ -380,8 +499,12 @@ impl Store {
             let store = cx.global_mut::<Self>();
             store.quitting = true;
             let writer = store.writer.take();
+            let project_writer = store.closed_project_writer.take();
             cx.background_executor().spawn(async move {
                 if let Some(writer) = writer {
+                    writer.finish();
+                }
+                if let Some(writer) = project_writer {
                     writer.finish();
                 }
             })
@@ -403,11 +526,23 @@ impl Store {
             return;
         }
         if let Some(writer) = &self.writer {
-            writer.save(Saved {
-                tabs: self.tabs.clone(),
-                workspaces: self.workspaces.clone(),
-                synced: self.synced.clone(),
-            });
+            writer.save(self.saved());
+        }
+    }
+
+    /// What the file holds: all but the Herdr desktop app's spaces and
+    /// tabs, which are that app's and read again each run.
+    fn saved(&self) -> Saved {
+        Saved {
+            tabs: (self.tabs.iter())
+                .filter(|tab| !tab.is_herdr_app())
+                .cloned()
+                .collect(),
+            workspaces: (self.workspaces.iter())
+                .filter(|workspace| !is_herdr_app(&workspace.id))
+                .cloned()
+                .collect(),
+            synced: self.synced.clone(),
         }
     }
 
@@ -575,7 +710,9 @@ impl Store {
     /// reorders that workspace's strip alone.
     pub(crate) fn move_tab(&mut self, id: TabId, beside: Beside<TabId>) -> bool {
         let (Beside::Before(anchor) | Beside::After(anchor)) = beside;
-        if anchor == id {
+        // Herdr's tabs keep the order Herdr gives them.
+        let herdr = |id: TabId| self.get(id).is_some_and(Tab::is_herdr_app);
+        if anchor == id || herdr(id) || herdr(anchor) {
             return false;
         }
         let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else {
@@ -600,9 +737,12 @@ impl Store {
 
     /// Closes a tab. A herdr-core tab's terminals end with it, as a Herdr
     /// tab's panes do, so it cannot be reopened; a mirror only stops
-    /// watching.
+    /// watching, and one of the Herdr desktop app's tabs is only hidden.
     pub(crate) fn close(&mut self, id: TabId) -> Option<Tab> {
         let tab = self.detach(id)?;
+        if let Some(space) = tab.space.clone().filter(|space| is_herdr_app(space)) {
+            self.hide_herdr_app(&tab.scope.clone(), &space, [&tab]);
+        }
         match &tab.location {
             Some(Location::CoreTerminal { .. }) => self.ending.extend(Self::driven_terminals(&tab)),
             _ => self.closed.push_page(tab.clone()),
@@ -610,9 +750,13 @@ impl Store {
         Some(tab)
     }
 
-    /// The herdr-core terminals `tab` types into; none for a mirror or a
-    /// page.
+    /// The herdr-core terminals `tab` types into; none for a mirror, a
+    /// page, or one of the Herdr desktop app's tabs, whose terminals are
+    /// that app's.
     fn driven_terminals(tab: &Tab) -> Vec<Ending> {
+        if tab.is_herdr_app() {
+            return Vec::new();
+        }
         match &tab.location {
             Some(Location::CoreTerminal {
                 panes,
@@ -677,7 +821,12 @@ impl Store {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return false;
         };
-        if self.tabs[index].workspace_id == workspace_id || workspace_id.is_empty() {
+        // Herdr's tabs stay in its spaces, which hold only its tabs.
+        if self.tabs[index].workspace_id == workspace_id
+            || workspace_id.is_empty()
+            || self.tabs[index].is_herdr_app()
+            || is_herdr_app(workspace_id)
+        {
             return false;
         }
         let mut tab = self.tabs.remove(index);
@@ -732,6 +881,10 @@ impl Store {
 
     /// Drops the tabs of workspaces the daemon closed.
     pub(crate) fn forget_workspaces(&mut self, scope: &Scope, closed: &[String]) -> bool {
+        self.closing_herdr
+            .retain(|(saved, workspace, _)| saved != scope || !closed.contains(workspace));
+        self.archiving_herdr
+            .retain(|entry| !entry.matches_any(scope, closed));
         self.closed.forget_workspaces(scope, closed);
         let before = self.tabs.len();
         let gone = |tab: &Tab| &tab.scope == scope && closed.contains(&tab.workspace_id);
@@ -779,10 +932,18 @@ impl Store {
         moved
     }
 
-    /// Whether any tab belongs to one of `closed`, without claiming the
-    /// store for writing, which would redraw every window.
+    /// Whether any tab or pending close mark belongs to one of `closed`,
+    /// without claiming the store for writing, which would redraw every window.
     pub(crate) fn has_workspaces(&self, scope: &Scope, closed: &[String]) -> bool {
         self.closed.has_workspaces(scope, closed)
+            || self
+                .closing_herdr
+                .iter()
+                .any(|(saved, workspace, _)| saved == scope && closed.contains(workspace))
+            || self
+                .archiving_herdr
+                .iter()
+                .any(|entry| entry.matches_any(scope, closed))
             || self
                 .tabs
                 .iter()

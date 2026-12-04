@@ -78,9 +78,13 @@ pub(crate) fn powershell_command() -> String {
 /// background thread; `stop` cancels it.
 pub fn ssh(target: &str, stop: &AtomicBool) -> Result<Bridge> {
     crate::catalog::validate_target(target)?;
-    let posix = ssh::command(target, &format!("/bin/sh -c {}", quote(&script())));
-    match open(posix, stop)? {
-        Ok(bridge) => Ok(bridge),
+    let (posix, channel) =
+        ssh::shared_bridge_command(target, &format!("/bin/sh -c {}", quote(&script())), stop)?;
+    match open_with_channel(posix, channel, stop)? {
+        Ok(bridge) => {
+            ssh::mux::bridge_connected(target);
+            Ok(bridge)
+        }
         Err(closed) if ssh::powershell::rejected_posix(closed.code) => {
             tracing::info!(code = ?closed.code, "host cannot run /bin/sh; trying PowerShell");
             open(ssh::command(target, &powershell_command()), stop)?.map_err(refused)
@@ -133,10 +137,22 @@ impl Write for Bridge {
 }
 
 fn open(command: Command, stop: &AtomicBool) -> Result<std::result::Result<Bridge, Closed>> {
+    open_with_channel(command, None, stop)
+}
+
+fn open_with_channel(
+    command: Command,
+    channel: Option<ssh::mux::Channel>,
+    stop: &AtomicBool,
+) -> Result<std::result::Result<Bridge, Closed>> {
     let opened = ssh::start_bridge(command, stop, |stream, stop| {
         ssh::await_ready(stream, stop, Instant::now()).map(drop)
     })?;
-    Ok(opened.map(|(stream, child)| Bridge { stream, child }))
+    Ok(opened.map(|(stream, child)| Bridge {
+        stream,
+        child,
+        channel,
+    }))
 }
 
 /// Why the bridge closed before its banner: the script's own 127 says the

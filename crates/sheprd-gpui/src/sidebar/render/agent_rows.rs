@@ -9,7 +9,7 @@ use crate::{
         agents::status_text,
         cell::{AgentRow, Cell, RowContext, RowData, layout_for},
         layout::SidebarLook,
-        line_height, tokens, wash,
+        line_height, tokens,
     },
 };
 use gpui::{prelude::*, *};
@@ -78,6 +78,7 @@ impl SheprdWindow {
         // a rule under them. Both count as rows, as the reveal scrolls to a
         // row by its place among the list's children.
         let mut favorites = Favorites::default();
+        let host_mark = self.sidebar_host_marks();
         for (index, agent) in self.panel_agents() {
             let Some(endpoint) = self.endpoints.get(index) else {
                 continue;
@@ -92,12 +93,7 @@ impl SheprdWindow {
                 // Agents list under their own heading, not under a host, but
                 // each carries its host's colour.
                 nest: 0.,
-                mark: wash::HostMark::resolve(
-                    &self.config.sidebar_style,
-                    &endpoint.label,
-                    selected,
-                    theme,
-                ),
+                mark: host_mark(endpoint, selected),
                 host: (multi && endpoint.id != crate::endpoint::LOCAL)
                     .then_some(endpoint.label.as_str()),
             };
@@ -185,18 +181,31 @@ impl SheprdWindow {
                 Listed::Herdr1 { .. } => self.pane_menu_target() == Some(id.as_str()),
                 Listed::Core(_) => false,
             };
-        let name = agent.name();
-        let pane = agent.pane();
+        let agent_name = agent.name();
+        let tab_name = if nested
+            && self.config.sidebar_style.show_agent_tab_names
+            && !self.custom_agent_rows()
+        {
+            self.nested_agent_tab_name(&agent, cx)
+        } else {
+            None
+        };
+        let name = tab_name.as_deref().unwrap_or(agent_name);
+        let pane = agent.pane().filter(|pane| pane != name);
         let place = (!nested).then(|| agent.place()).flatten();
         let status = status_text(agent.status());
         let state = agent.state_label(&status);
         let spoken = crate::sidebar::accessibility::agent_name(
-            name,
+            agent_name,
             pane.as_deref(),
             &state,
             place,
             row_cx.host,
         );
+        let spoken = match tab_name.as_deref() {
+            Some(tab) => format!("{tab}, {spoken}"),
+            None => spoken,
+        };
         let icon = agent.icon(&self.config.sidebar_style);
         let spoken = if icon == crate::icons::AgentIcon::Coordinator {
             fl!("sidebar-coordinator-row", row = spoken)

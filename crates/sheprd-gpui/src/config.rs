@@ -19,6 +19,7 @@ mod boxd;
 pub(crate) mod chat;
 mod cjk_fonts;
 mod cloud;
+mod code;
 mod coder;
 mod container;
 pub(crate) mod corners;
@@ -38,6 +39,7 @@ mod github;
 mod herdr_2;
 mod keybindings;
 mod layout;
+mod locks;
 mod machine;
 mod notifications;
 mod omarchy;
@@ -46,6 +48,7 @@ mod option_as_alt;
 mod padding;
 pub(crate) mod preferences;
 pub(crate) use sheprd_remote_control::app::config as remote;
+mod settings;
 pub(crate) mod sidebar;
 mod sidebar_style;
 mod sprites;
@@ -77,7 +80,7 @@ pub use accent::Accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
 pub use backdrop::{Backdrop, Material};
-pub use chat::{ChatLauncher, ChatLayoutMode, HtmlRender};
+pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, HtmlRender};
 pub use cloud::CloudConfig;
 #[cfg(test)]
 use daemon::MAX_DAEMON_CONFIG_BYTES;
@@ -100,6 +103,7 @@ pub(crate) use github::MAX_ACCOUNTS;
 pub use github::{EnterpriseAccount, GitHubAccount, GitHubConfig};
 pub(crate) use herdr_2::HERDR_2_SCROLLBACK;
 pub use layout::{Density, Layout, LayoutMode, Style};
+pub use locks::LocksConfig;
 pub use machine::MachineConfig;
 pub(crate) use notifications::NotificationDelivery;
 pub use notifications::{
@@ -143,7 +147,7 @@ pub(crate) use sidebar::{
     SidebarScope, SpaceLayout, SpaceToken, TokenStyle,
 };
 pub(crate) use sidebar_style::{ChangeCounts, DeviceFooter};
-pub use sidebar_style::{SelectMode, SidebarOverrides, SidebarStyle};
+pub use sidebar_style::{SelectMode, SidebarOverrides, SidebarStyle, WorkspaceGroups};
 pub use ssh_hosts::SshConfig;
 pub use status_bar::StatusBar;
 pub use status_icons::StatusIcons;
@@ -246,6 +250,8 @@ pub struct Config {
     pub layout: Layout,
     pub(crate) link_handlers: crate::link_handlers::Handlers,
     pub(crate) link_plugins: Vec<crate::link_handlers::Plugin>,
+    /// Path-scoped tab file locks and automatic agent tool hooks.
+    pub locks: LocksConfig,
     /// Lending virtual Macs to the user's other computers, and borrowing.
     pub machine: MachineConfig,
     /// Configured families, sorted, that font resolution found no installed
@@ -284,6 +290,8 @@ pub struct Config {
     /// The mark before a device's name in the sidebar, in the layouts that
     /// draw one: where the device runs and how it is reached.
     pub show_device_icons: bool,
+    /// The selected host's home disk space in the status bar. Off by default.
+    pub show_disk_space: bool,
     /// The selected host's GPU and video memory in the status bar. Off by
     /// default; see [`Self::gpu_sampled`].
     pub show_gpu_load: bool,
@@ -294,6 +302,9 @@ pub struct Config {
     pub show_network_quality: bool,
     /// The repository owner's avatar, or the GitHub mark, before a space's name.
     pub show_repository_icons: bool,
+    /// Each host's home disk space on a sidebar line under its load. Off by
+    /// default.
+    pub show_sidebar_disk_space: bool,
     /// Each host's GPU and video memory on a sidebar line under its CPU and
     /// memory. Off by default; see [`Self::gpu_sampled`].
     pub show_sidebar_gpu_load: bool,
@@ -381,6 +392,12 @@ pub struct CodeConfig {
     /// The user accepted VS Code's server license in the app. Until then
     /// the app starts nothing, since it would accept it for them.
     pub(crate) license_accepted: bool,
+    /// A file holding `url`'s connection token, such as the
+    /// `~/.vscode/cli/serve-web-token` that `code serve-web` keeps, so the
+    /// token stays out of this file. Read at load.
+    pub(crate) token_file: Option<PathBuf>,
+    #[serde(skip)]
+    pub(crate) file_token: code::FileToken,
 }
 
 /// Where VS Code tabs' server comes from.
@@ -402,7 +419,6 @@ pub(crate) enum CodeEdit {
     Port(std::num::NonZeroU16),
     AcceptLicense,
 }
-
 /// Where a clicked file path opens. Alt-click (Option on macOS) opens it in
 /// the other one.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -473,6 +489,7 @@ impl Default for Config {
             layout: Layout::default(),
             link_handlers: crate::link_handlers::Handlers::default(),
             link_plugins: Vec::new(),
+            locks: LocksConfig::default(),
             machine: MachineConfig::default(),
             missing_fonts: Vec::new(),
             missing_weight: None,
@@ -492,11 +509,13 @@ impl Default for Config {
             show_agents_header: true,
             show_changes_panel: false,
             show_device_icons: true,
+            show_disk_space: false,
             show_gpu_load: false,
             show_listening_ports: true,
             show_menu_bar: true,
             show_network_quality: false,
             show_repository_icons: true,
+            show_sidebar_disk_space: false,
             show_sidebar_gpu_load: false,
             show_sidebar_search: true,
             show_system_load: true,
@@ -532,105 +551,16 @@ impl Default for Config {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Settings {
-    // keep-sorted start
-    accent: Accent,
-    agent_checkpoints: Option<bool>,
-    agent_skill: AgentSkillConfig,
-    agents_placement: AgentsPlacement,
-    azure: AzureConfig,
-    azure_devops: AzureDevOpsConfig,
-    backdrop: Backdrop,
-    bell: BellConfig,
-    boat: BoatConfig,
-    boxd: BoxdConfig,
-    chat: chat::ChatConfig,
-    clipboard_toast: ClipboardToastSettings,
-    cloud: CloudConfig,
-    code: CodeConfig,
-    coder: CoderConfig,
-    confirm_close_pane: Option<bool>,
-    confirm_close_tab: Option<bool>,
-    confirm_close_workspace: Option<bool>,
-    container: ContainerConfig,
-    contrast: Contrast,
-    daytona: DaytonaConfig,
-    devices: BTreeMap<String, DeviceSettings>,
-    edge_light: EdgeLight,
-    edge_rail: Option<bool>,
-    editor_command: Option<crate::editor::EditorCommand>,
-    favorite_themes: Vec<String>,
-    features: Features,
-    focus_follows_mouse: Option<bool>,
-    github: GitHubConfig,
-    gitlab: GitLabConfig,
-    herdr_2_scrollback: Option<usize>,
-    herdr_2_terminals: Option<bool>,
-    keep_selection_after_copy: Option<bool>,
-    keybindings: BTreeMap<String, Binding>,
-    language: Option<sheprd_i18n::Language>,
-    layout: Layout,
-    link_handlers: Vec<crate::link_handlers::Handler>,
-    link_plugins: Vec<crate::link_handlers::Plugin>,
-    machine: MachineConfig,
-    mods: crate::mods::Config,
-    notifications: NotificationSettings,
-    open_files_in: FileTarget,
-    open_links_in: LinkTarget,
-    opensandbox: OpenSandboxConfig,
-    option_as_alt: OptionAsAlt,
-    palette: crate::palette::PaletteConfig,
-    pane_keys: PaneKeys,
-    px0: crate::px0::Config,
-    remote: RemoteConfig,
-    remove_merged_worktrees: Option<bool>,
-    show_agents: Option<bool>,
-    show_agents_header: Option<bool>,
-    show_changes_panel: Option<bool>,
-    show_device_icons: Option<bool>,
-    show_gpu_load: Option<bool>,
-    show_listening_ports: Option<bool>,
-    show_menu_bar: Option<bool>,
-    show_network_quality: Option<bool>,
-    show_repository_icons: Option<bool>,
-    show_sidebar_gpu_load: Option<bool>,
-    show_sidebar_search: Option<bool>,
-    show_system_load: Option<bool>,
-    show_window_controls: Option<bool>,
-    sidebar: sidebar_style::SidebarSettings,
-    sidebar_load: Option<status_bar::Detail>,
-    smooth_scroll: Option<bool>,
-    sound: SoundConfig,
-    sprites: SpritesConfig,
-    ssh: SshConfig,
-    status_bar: StatusBar,
-    status_icons: Option<status_icons::SavedIcons>,
-    tab_labels: TabLabels,
-    tab_layout: TabLayoutMode,
-    tabs: FontSettings,
-    terminal: FontSettings,
-    terminal_backend: Option<TerminalBackend>,
-    theme: Option<String>,
-    ui: FontSettings,
-    undo_close_tab: undo_close::UndoCloseTabSettings,
-    updates: UpdatesConfig,
-    usage: crate::usage::UsageConfig,
-    worktrees: worktrees::WorktreeSettings,
-    zen: zen::ZenSettings,
-    // keep-sorted end
-}
+use settings::Settings;
 
 /// Windows sets `USERPROFILE` rather than `HOME`, and upstream Herdr reads both.
 pub(crate) fn home() -> Result<PathBuf> {
     sheprd_client::local_path::home_dir().ok_or(crate::Error::MissingHome)
 }
 
-/// The directory holding this app's `herdr` configuration directory. Upstream
-/// Herdr puts it under `%APPDATA%` on Windows, and the GUI config lives beside
-/// the daemon's, so the same root has to be used on both sides, including the
-/// login shell's `XDG_CONFIG_HOME` for a launch that did not inherit it.
+/// The directory holding `sheprd` (and sibling `herdr`) configuration
+/// directories, including the login shell's `XDG_CONFIG_HOME` for a launch
+/// that did not inherit it.
 fn config_root() -> Result<PathBuf> {
     use sheprd_client::local_path::PathError;
     sheprd_client::local_path::config_root().map_err(|error| match error {
@@ -639,12 +569,23 @@ fn config_root() -> Result<PathBuf> {
     })
 }
 
+/// Sheprd's own configuration directory (`<config_root>/sheprd`).
+fn config_dir() -> Result<PathBuf> {
+    Ok(config_root()?.join(sheprd_client::local_path::CONFIG_DIR_NAME))
+}
+
 impl Config {
     /// Whether hosts' GPUs are read: while the status bar or the sidebar
     /// shows them. The Overview and Devices pages then show them too; with
     /// both off no GPU tool runs on any host.
     pub(crate) fn gpu_sampled(&self) -> bool {
         self.show_gpu_load || self.show_sidebar_gpu_load
+    }
+
+    /// Whether hosts' home disk space is shown in the status bar or sidebar,
+    /// so system load stays sampled even with CPU and memory hidden.
+    pub(crate) fn disk_shown(&self) -> bool {
+        self.show_disk_space || self.show_sidebar_disk_space
     }
 
     /// The provider tables `herdr-remote` reads, from a full load.
@@ -664,14 +605,13 @@ impl Config {
     }
 
     pub fn path() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/config-gpui.toml"))
+        Ok(config_dir()?.join("config-gpui.toml"))
     }
 
-    /// Where mods live, one folder each (`docs/mods-plan.md`). Beside this
-    /// app's config rather than at Herdr's top level, so a folder Herdr adds
-    /// later cannot collide with it.
+    /// Where mods live, one folder each (`docs/mods-plan.md`). Kept under
+    /// `gpui-mods` so it does not collide with Moonframe's `mods/` folder.
     pub fn mods_dir() -> Result<PathBuf> {
-        Ok(config_root()?.join("herdr/gpui-mods"))
+        Ok(config_dir()?.join("gpui-mods"))
     }
 
     pub fn local_path() -> Result<PathBuf> {
@@ -698,25 +638,7 @@ impl Config {
         let (text, source) = Self::overrides_text(path)?;
         Self::parse_layers([DEFAULT_CONFIG, &text], &daemon_settings(daemon))
             .map_err(|error| error.at_path(&source))
-            .map(|config| config.with_desktop_theme(&text))
-    }
-
-    /// The user's overrides as the app reads them now, and the file they
-    /// come from, without writing anything.
-    pub(super) fn overrides_text(path: &Path) -> Result<(String, PathBuf)> {
-        let local = path.with_extension("local.toml");
-        Ok(match fs::read_to_string(&local) {
-            Ok(text) => (text, local),
-            // Without overrides or a personal config to migrate, maintenance
-            // will seed the first-launch overrides; show them from frame one.
-            Err(error) if error.kind() == ErrorKind::NotFound => match fs::read_to_string(path) {
-                Ok(text) if text.lines().next() != Some(MANAGED_HEADER) => (text, path.to_owned()),
-                Ok(_) => (LOCAL_CONFIG.into(), local),
-                Err(error) if error.kind() == ErrorKind::NotFound => (LOCAL_CONFIG.into(), local),
-                Err(error) => return Err(crate::Error::from(error).at_path(path)),
-            },
-            Err(error) => return Err(crate::Error::from(error).at_path(&local)),
-        })
+            .map(|config| config.with_desktop_theme(&text).with_code_token())
     }
 
     /// `daemon` is the herdr config whose settings this GUI also honors. It is
@@ -731,7 +653,12 @@ impl Config {
         Self::parse_over(&text, &base).map_err(|error| error.at_path(&local))?;
         Self::parse_layers([DEFAULT_CONFIG, &text], &base)
             .map_err(|error| error.at_path(&local))
-            .map(|config| config.with_desktop_theme(&text))
+            .map(|config| config.with_desktop_theme(&text).with_code_token())
+    }
+
+    fn with_code_token(mut self) -> Self {
+        self.code.read_token_file(home().ok().as_deref());
+        self
     }
 
     /// Without a home directory there is no desktop theme to find, and the
@@ -927,11 +854,13 @@ impl Config {
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);
         config.show_changes_panel = settings.show_changes_panel.unwrap_or(false);
         config.show_device_icons = settings.show_device_icons.unwrap_or(true);
+        config.show_disk_space = settings.show_disk_space.unwrap_or(false);
         config.show_gpu_load = settings.show_gpu_load.unwrap_or(false);
         config.show_listening_ports = settings.show_listening_ports.unwrap_or(true);
         config.show_menu_bar = settings.show_menu_bar.unwrap_or(true);
         config.show_network_quality = settings.show_network_quality.unwrap_or(false);
         config.show_repository_icons = settings.show_repository_icons.unwrap_or(true);
+        config.show_sidebar_disk_space = settings.show_sidebar_disk_space.unwrap_or(false);
         config.show_sidebar_gpu_load = settings.show_sidebar_gpu_load.unwrap_or(false);
         config.show_sidebar_search = settings.show_sidebar_search.unwrap_or(true);
         config.show_system_load = settings.show_system_load.unwrap_or(true);
@@ -967,6 +896,7 @@ impl Config {
         config.link_handlers = crate::link_handlers::Handlers::compile(settings.link_handlers)?;
         crate::link_handlers::validate_plugins(&settings.link_plugins)?;
         config.link_plugins = settings.link_plugins;
+        config.locks = settings.locks.resolved();
         config.machine = settings.machine;
         config.code = settings.code;
         settings.px0.check()?;

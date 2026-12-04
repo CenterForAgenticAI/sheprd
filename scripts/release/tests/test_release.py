@@ -448,7 +448,23 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse(output.exists())
         self.assertFalse(list(self.work.glob(".herdr-sign.*")))
         (self.work / "xcrun-failures").unlink()
-        self.env.update(MOCK_XCRUN_FAILURES="0", APPLE_RETRY_DELAY="soon")
+        # A busy disk image device four times in a row still makes the DMG.
+        self.env.update(MOCK_XCRUN_FAILURES="0", MOCK_HDIUTIL_FAILURES="4")
+        result = self.run_script("sign-macos.sh", "20260920.3", app, self.work)
+        self.assertIn("hdiutil create failed (attempt 4 of 5)", result.stderr)
+        self.assertTrue(output.exists())
+        for path in (output, self.work / "sheprd-20260920.3-macos-universal.app.tar.gz",
+                     self.work / "hdiutil-failures"):
+            path.unlink()
+        # Five give up, leaving no output behind.
+        self.env["MOCK_HDIUTIL_FAILURES"] = "5"
+        result = self.run_script("sign-macos.sh", "20260920.3", app, self.work, success=False)
+        self.assertIn("could not create the disk image", result.stderr)
+        self.assertFalse(output.exists())
+        self.assertFalse(list(self.work.glob(".herdr-sign.*")))
+        (self.work / "hdiutil-failures").unlink()
+        del self.env["MOCK_HDIUTIL_FAILURES"]
+        self.env.update(APPLE_RETRY_DELAY="soon")
         self.run_script("sign-macos.sh", "20260920.3", app, self.work, success=False)
         self.assertFalse(output.exists())
 

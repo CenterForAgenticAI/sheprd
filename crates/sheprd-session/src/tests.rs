@@ -1,3 +1,4 @@
+mod herdr_app;
 mod new_workspace_title;
 mod panes;
 mod recovery;

@@ -10,7 +10,6 @@ use crate::{
     SheprdWindow,
     browser::{Location, Scope, Store, scope},
     i18n::fl,
-    reorder::Beside,
     window::Flash,
 };
 use gpui::{prelude::*, *};
@@ -450,8 +449,13 @@ impl SheprdWindow {
         crate::notification_mutes::Mutes::update(cx, |mutes| {
             mutes.forget_kept(scope.as_str(), id, &closed)
         });
+        // One of the Herdr desktop app's spaces is only hidden: its
+        // terminals are that app's.
         if matches!(terminals, WorkspaceTerminals::End) {
-            for location in tabs.iter().filter_map(|tab| tab.location.as_ref()) {
+            for location in (tabs.iter())
+                .filter(|tab| !tab.is_herdr_app())
+                .filter_map(|tab| tab.location.as_ref())
+            {
                 self.end_location(&host, location);
             }
         }
@@ -495,14 +499,14 @@ impl SheprdWindow {
     }
 
     /// Moves a kept workspace beside another of the selected host's.
-    pub(crate) fn move_kept_workspace(
+    pub(crate) fn move_kept_workspaces(
         &mut self,
-        id: &str,
-        beside: Beside<&str>,
+        ids: &[String],
+        before: Option<&str>,
         cx: &mut Context<Self>,
     ) -> bool {
         let scope = scope_of(self);
-        let moved = Store::update(cx, |store| store.move_kept(&scope, id, beside));
+        let moved = Store::update(cx, |store| store.move_kept(&scope, ids, before));
         if moved {
             self.refresh_core_session(cx);
             cx.notify();

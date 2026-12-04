@@ -96,6 +96,48 @@ pub fn enroll(input: &Input, state_dir: &Path, program: PathBuf) -> super::Resul
     )
 }
 
+/// Adds the desktop `input` names to this host's daemon so it can reach this
+/// host over SSH through its relays, starting the daemon first when it does
+/// not run. Blocking.
+pub fn enroll_desktop(
+    input: &control::desktop::DesktopEnroll,
+    state_dir: &Path,
+    program: PathBuf,
+) -> super::Result<control::desktop::DesktopEnrolled> {
+    match add_desktop(input, state_dir) {
+        Ok(enrolled) => return Ok(enrolled),
+        Err(super::Error::Control(control::Error::Connect(_))) => {}
+        Err(error) => return Err(error),
+    }
+    let settings = settings_path();
+    let plan = settings.as_deref().map(plan_settings).transpose()?;
+    match &plan {
+        Some(plan) => ensure_running(&plan.config, state_dir, program)?,
+        None => ensure_running(&enabled(RemoteConfig::default()), state_dir, program)?,
+    }
+    let enrolled = add_desktop(input, state_dir)?;
+    if let (Some(path), Some(plan)) = (settings.as_deref(), plan)
+        && let Err(error) = enable_settings_at(path, SETTINGS_LOCK_WAIT)
+        && plan.state != State::Fresh
+    {
+        return Err(error);
+    }
+    Ok(enrolled)
+}
+
+fn add_desktop(
+    input: &control::desktop::DesktopEnroll,
+    state_dir: &Path,
+) -> super::Result<control::desktop::DesktopEnrolled> {
+    let address = control::address(state_dir);
+    match control::request(&address, &Request::DesktopEnroll(Box::new(input.clone()))) {
+        Ok(Response::DesktopEnrolled(enrolled)) => Ok(enrolled),
+        Ok(_) => Err(Error::Unexpected.into()),
+        Err(control::Error::NoAnswer | control::Error::Frame(_)) => Err(Error::Outdated.into()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// `start`s the daemon with the settings at `path` and `add`s the phone,
 /// then turns those settings on. Settings that cannot be changed stop it
 /// before anything starts.
@@ -208,8 +250,40 @@ fn ensure_running(config: &RemoteConfig, state_dir: &Path, program: PathBuf) -> 
 /// Sheprd's settings on this host, `None` when it has no configuration
 /// root.
 fn settings_path() -> Option<PathBuf> {
-    let root = sheprd_client::local_path::config_root().ok()?;
-    Some(root.join("herdr/config-gpui.toml"))
+    let dir = sheprd_client::local_path::config_dir().ok()?;
+    Some(dir.join("config-gpui.toml"))
+}
+
+/// If `path` is `<root>/sheprd/config-gpui.toml` and neither it nor its
+/// overrides exist yet while `<root>/herdr/` still holds Sheprd settings,
+/// target the legacy path so a running older Sheprd sees the change and an
+/// upgraded Sheprd migrates it with remote control enabled.
+fn effective_settings_path(path: &Path) -> PathBuf {
+    let local = settings_files::overrides_path(path);
+    if fs::symlink_metadata(path).is_ok() || fs::symlink_metadata(&local).is_ok() {
+        return path.to_owned();
+    }
+    let Some(legacy_dir) = path
+        .parent()
+        .and_then(sheprd_client::local_path::legacy_config_dir_for)
+    else {
+        return path.to_owned();
+    };
+    let legacy = legacy_dir.join("config-gpui.toml");
+    let legacy_local = settings_files::overrides_path(&legacy);
+    if fs::symlink_metadata(&legacy_local).is_ok() {
+        return legacy;
+    }
+    let has_legacy_non_managed = match settings_files::read(&legacy) {
+        Ok(Some(text)) => settings_files::personal(&text).is_some(),
+        Ok(None) => fs::symlink_metadata(&legacy).is_ok(),
+        Err(_) => true,
+    };
+    if has_legacy_non_managed {
+        legacy
+    } else {
+        path.to_owned()
+    }
 }
 
 /// What turning on the settings at a path takes, worked out before any of
@@ -249,6 +323,10 @@ impl SettingsChange {
 /// missing. A personal `path` from before overrides, which Sheprd moves
 /// into them, takes it instead. Writes nothing. Blocking.
 fn plan_settings(path: &Path) -> super::Result<SettingsPlan> {
+    plan_settings_for(&effective_settings_path(path))
+}
+
+fn plan_settings_for(path: &Path) -> super::Result<SettingsPlan> {
     let local = settings_files::overrides_path(path);
     let original = settings_files::read(path).map_err(io_error("read", path))?;
     let personal = original.as_deref().and_then(settings_files::personal);
@@ -308,23 +386,38 @@ fn plan_settings(path: &Path) -> super::Result<SettingsPlan> {
 /// Sheprd's own lock, waited for up to `wait`, keeps its saves and moves
 /// apart from this. Blocking.
 fn enable_settings_at(path: &Path, wait: Duration) -> super::Result<RemoteConfig> {
-    let parent = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(parent).map_err(io_error("create", parent))?;
-    let _lock = lock_settings(path, wait)?;
-    let plan = plan_settings(path)?;
-    for change in &plan.changes {
-        change.apply()?;
+    let deadline = Instant::now() + wait;
+    for _ in 0..4 {
+        let effective = effective_settings_path(path);
+        let parent = effective.parent().unwrap_or(Path::new("."));
+        sheprd_client::config_migration::create_config_dir(parent)
+            .map_err(io_error("create", parent))?;
+        let lock = lock_settings_until(&effective, deadline)?;
+        // Recheck against the canonical `path` under the lock: if Sheprd
+        // migrated `herdr/` into `sheprd/` while we waited, retry against the
+        // current location instead of creating fresh legacy overrides.
+        if effective_settings_path(path) != effective {
+            drop(lock);
+            continue;
+        }
+        let plan = plan_settings_for(&effective)?;
+        for change in &plan.changes {
+            change.apply()?;
+        }
+        return Ok(plan.config);
     }
-    Ok(plan.config)
+    Err(Error::SettingsLocked {
+        path: settings_files::lock_path(path),
+    }
+    .into())
 }
 
 /// Takes Sheprd's lock on the settings at `path`, held until the file
 /// returned is dropped. Sheprd may be stopped while holding it, so this
-/// gives up after `wait` rather than outlasting the SSH job that ran it.
-fn lock_settings(path: &Path, wait: Duration) -> super::Result<fs::File> {
+/// gives up after `deadline` rather than outlasting the SSH job that ran it.
+fn lock_settings_until(path: &Path, deadline: Instant) -> super::Result<fs::File> {
     let lock_path = settings_files::lock_path(path);
     let lock = settings_files::open_lock(&lock_path).map_err(io_error("open", &lock_path))?;
-    let deadline = Instant::now() + wait;
     loop {
         match lock.try_lock() {
             Ok(()) => return Ok(lock),

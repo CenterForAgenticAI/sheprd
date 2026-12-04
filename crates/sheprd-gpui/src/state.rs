@@ -86,6 +86,9 @@ pub struct LiveState {
     pub(crate) agent_recency: AgentRecency,
     /// `snapshot` as a [`sheprd_session::Session`], built when first read.
     session: crate::session_model::SnapshotSession,
+    /// What Git found for the folders of `snapshot`'s workspaces the daemon
+    /// reports no worktree for; asked only on this computer.
+    pub(crate) folder_checkouts: crate::session_model::FolderCheckouts,
     /// The pane focused before the current one, in any workspace or tab of
     /// this daemon boot, for Herdr's `last_pane`.
     pub(crate) previous_pane: Option<String>,
@@ -219,6 +222,7 @@ impl Default for LiveState {
             pending_snapshot: None,
             agent_recency: AgentRecency::default(),
             session: Default::default(),
+            folder_checkouts: Default::default(),
             previous_pane: None,
             surface: None,
             surface_images: Default::default(),
@@ -366,6 +370,8 @@ impl LiveState {
             // Changes only with `snapshot`, which is compared below.
             agent_recency: _,
             session: _,
+            // The window's own, carried across connection states.
+            folder_checkouts: _,
             previous_pane,
             surface: _,
             surface_images: _,
@@ -580,13 +586,13 @@ impl LiveState {
         } else {
             self.error.as_deref()
         };
-        match error {
-            Some(error) => fl!(
+        match error.map(single_line_status) {
+            Some(error) if !error.is_empty() => fl!(
                 "status-bar-status-error",
                 status = self.status.label(),
-                error = error
+                error = error.as_ref()
             ),
-            None => self.status.label(),
+            _ => self.status.label(),
         }
     }
 
@@ -618,14 +624,17 @@ impl LiveState {
     /// cells included, with that snapshot's boot.
     pub(crate) fn latest_session(&self) -> Option<(&str, Arc<sheprd_session::Session>)> {
         let snapshot = self.latest_snapshot()?;
-        Some((snapshot.boot_id.as_str(), self.session.get(snapshot)))
+        Some((
+            snapshot.boot_id.as_str(),
+            self.session.get(snapshot, &self.folder_checkouts),
+        ))
     }
 
     /// The session Herdr 1's snapshot describes, if one landed.
     pub(crate) fn session(&self) -> Option<Arc<sheprd_session::Session>> {
         self.snapshot
             .as_ref()
-            .map(|snapshot| self.session.get(snapshot))
+            .map(|snapshot| self.session.get(snapshot, &self.folder_checkouts))
     }
 
     pub fn set_outer_focus(&mut self, focused: bool) {
@@ -951,6 +960,23 @@ fn sanitize_daemon_version(version: &str) -> Option<String> {
         .collect::<String>();
     let version = version.trim();
     (!version.is_empty()).then(|| version.to_owned())
+}
+
+/// Collapses line breaks in a status-bar diagnostic into single spaces so
+/// multi-line SSH or host-script stderr stays on one line instead of clipping
+/// vertically inside the single-row status bar.
+fn single_line_status(text: &str) -> std::borrow::Cow<'_, str> {
+    const BREAKS: [char; 5] = ['\n', '\r', '\u{0085}', '\u{2028}', '\u{2029}'];
+    if !text.contains(BREAKS) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let joined = text
+        .split(BREAKS)
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    std::borrow::Cow::Owned(joined)
 }
 
 fn coherent(snapshot: &ClientShellSnapshot, surface: &PaneSurfaceFrame) -> bool {

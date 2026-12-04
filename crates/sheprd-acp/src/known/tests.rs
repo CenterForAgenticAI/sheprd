@@ -55,3 +55,36 @@ fn a_damaged_or_oversized_file_is_not_known() {
     .unwrap();
     assert!(load(dir).is_empty());
 }
+
+#[test]
+fn inventory_pairs_installed_agents_with_cached_settings_and_picks() {
+    use sheprd_chat_protocol::{OptionValue, Setting};
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("settings");
+    save(&dir, Agent::Claude, &settings()).unwrap();
+    save(&dir, Agent::Codex, &settings()).unwrap();
+    let picked = sheprd_chat_protocol::Settings {
+        agent: "claude".to_owned(),
+        mode: None,
+        options: vec![Setting {
+            id: "model".to_owned(),
+            value: OptionValue::Choice {
+                id: "opus".to_owned(),
+            },
+        }],
+        auto_accept: false,
+    };
+    save_picked(&dir, Agent::Claude, &picked).unwrap();
+
+    // Only Claude and Pi are installed; stale Codex settings are omitted.
+    let report = inventory(vec![Agent::Claude, Agent::Pi], Some(&dir));
+    assert_eq!(report.agent_list(), [Agent::Claude, Agent::Pi]);
+    let claude = report.get(Agent::Claude).unwrap();
+    assert_eq!(claude.modes, settings().modes);
+    assert_eq!(claude.picked.as_ref(), Some(&picked));
+    let pi = report.get(Agent::Pi).unwrap();
+    assert_eq!(pi.modes, None);
+    assert!(pi.options.is_empty());
+    assert_eq!(pi.picked, None);
+}

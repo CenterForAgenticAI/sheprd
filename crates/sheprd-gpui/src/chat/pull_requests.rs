@@ -94,6 +94,7 @@ fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
         revision: REVISION,
         since: None,
         version: VERSION,
+        drafts: false,
     };
     write_frame(&mut writer, &hello)?;
     writer.flush()?;

@@ -4,13 +4,14 @@
 use super::count;
 use rusqlite::Row;
 use sheprd_automation::report::{
-    Reason, RunState, ScriptCaps, StepState, Terminals, Tokens, TriggerStatus,
+    Reason, RunInput, RunState, ScriptCaps, StepState, Terminals, Tokens, TriggerStatus,
 };
 
-pub(super) const RUN_COLUMNS: &str = "id, path, name, trigger, trigger_name, reason, scheduled, hash, started_at, finished_at, state, detail, steps";
+pub(super) const RUN_COLUMNS: &str = "id, path, name, trigger, trigger_name, reason, scheduled, hash, started_at, finished_at, state, detail, steps, input";
 pub(super) const STEP_COLUMNS: &str = "run, position, kind, summary, started_at, finished_at, state, exit, log_tail, worktree, pane, cpu_ms, peak_memory, terminals";
 pub(super) const AGENT_COLUMNS: &str = "run, position, path, harness, pane, cwd, started_at, done_at, \
-     input, output, cache_read, cache_write, cpu_ms, peak_memory, sampled_at, terminals";
+     input, output, cache_read, cache_write, cpu_ms, peak_memory, sampled_at, terminals, \
+     existing, base_input, base_output, base_cache_read, base_cache_write";
 
 /// A script as the daemon last loaded it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -80,6 +81,8 @@ pub struct NewRun {
     pub scheduled: Option<i64>,
     pub hash: String,
     pub started_at: i64,
+    /// What a person started it for: a chat's pane or selected spaces.
+    pub input: Option<RunInput>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +100,8 @@ pub struct RunRow {
     pub state: RunState,
     pub detail: Option<String>,
     pub steps: u32,
+    /// What a person started it for (`run-now --pane` or `--space`).
+    pub input: Option<RunInput>,
 }
 
 impl RunRow {
@@ -115,6 +120,7 @@ impl RunRow {
             state: run_state_from_name(&row.get::<_, String>(10)?),
             detail: row.get(11)?,
             steps: u32::try_from(row.get::<_, i64>(12)?).unwrap_or(0),
+            input: input_from_column(row.get(13)?),
         })
     }
 }
@@ -177,6 +183,12 @@ pub struct AgentRow {
     pub peak_memory: Option<u64>,
     pub sampled_at: Option<i64>,
     pub terminals: Terminals,
+    /// True when the automation prompted an already-opened agent rather than
+    /// launching a fresh worktree session.
+    pub existing: bool,
+    /// Cumulative session tokens already spent before this prompt, subtracted
+    /// from subsequent session samples so earlier work is never billed again.
+    pub base_tokens: Tokens,
 }
 
 impl AgentRow {
@@ -190,6 +202,12 @@ impl AgentRow {
                 cache_write: count(row, 11)?.unwrap_or(0),
             })
         });
+        let base_tokens = Tokens {
+            input: count(row, 17)?.unwrap_or(0),
+            output: count(row, 18)?.unwrap_or(0),
+            cache_read: count(row, 19)?.unwrap_or(0),
+            cache_write: count(row, 20)?.unwrap_or(0),
+        };
         Ok(Self {
             run: row.get(0)?,
             position: row.get(1)?,
@@ -204,17 +222,23 @@ impl AgentRow {
             peak_memory: count(row, 13)?,
             sampled_at: row.get(14)?,
             terminals: terminals(row, 15)?,
+            existing: row.get(16)?,
+            base_tokens,
         })
     }
 }
 
+pub(super) type Columns = (&'static str, Option<String>, Option<String>, Option<String>);
+
 /// What a command asks the daemon to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RequestKind {
-    /// Start a trigger by hand: its name or 1-based number, or the first.
+    /// Start a trigger by hand: its name or 1-based number, or the first;
+    /// `input` limits a `for_each` trigger to a chat's PR or to spaces.
     RunNow {
         path: String,
         trigger: Option<String>,
+        input: Option<RunInput>,
     },
     /// Stop a running run.
     Stop { run: i64 },
@@ -223,11 +247,21 @@ pub enum RequestKind {
 }
 
 impl RequestKind {
-    pub(super) fn columns(&self) -> (&'static str, Option<String>, Option<String>) {
+    /// `(kind, path, argument, input)` as the `requests` table keeps them.
+    pub(super) fn columns(&self) -> Columns {
         match self {
-            Self::RunNow { path, trigger } => ("run-now", Some(path.clone()), trigger.clone()),
-            Self::Stop { run } => ("stop", None, Some(run.to_string())),
-            Self::Shutdown => ("shutdown", None, None),
+            Self::RunNow {
+                path,
+                trigger,
+                input,
+            } => (
+                "run-now",
+                Some(path.clone()),
+                trigger.clone(),
+                input_column(input.as_ref()),
+            ),
+            Self::Stop { run } => ("stop", None, Some(run.to_string()), None),
+            Self::Shutdown => ("shutdown", None, None, None),
         }
     }
 }
@@ -247,7 +281,11 @@ impl Request {
             row.get::<_, Option<String>>(2)?,
             row.get::<_, Option<String>>(3)?,
         ) {
-            ("run-now", Some(path), trigger) => RequestKind::RunNow { path, trigger },
+            ("run-now", Some(path), trigger) => RequestKind::RunNow {
+                path,
+                trigger,
+                input: input_from_column(row.get(5)?),
+            },
             ("stop", _, Some(run)) => match run.parse() {
                 Ok(run) => RequestKind::Stop { run },
                 Err(_) => return Ok(None),
@@ -324,4 +362,15 @@ pub(crate) fn step_state_from_name(name: &str) -> StepState {
 fn terminals(row: &Row<'_>, index: usize) -> rusqlite::Result<Terminals> {
     let name = row.get::<_, String>(index)?;
     Ok(Terminals::from_name(&name).unwrap_or_default())
+}
+
+/// A run's input as its column keeps it: JSON, such as `{"spaces":["w1"]}`.
+pub(crate) fn input_column(input: Option<&RunInput>) -> Option<String> {
+    input.and_then(|input| serde_json::to_string(input).ok())
+}
+
+/// Written by this module, so a value it cannot read is a damaged row: it
+/// reads as no input, which runs the trigger as its schedule would.
+fn input_from_column(text: Option<String>) -> Option<RunInput> {
+    text.and_then(|text| serde_json::from_str(&text).ok())
 }

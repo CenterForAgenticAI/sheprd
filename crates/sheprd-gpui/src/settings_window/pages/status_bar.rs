@@ -54,6 +54,7 @@ impl SettingsWindow {
         let system_load = self.config.show_system_load;
         let network_quality = self.config.show_network_quality;
         let gpu = self.config.show_gpu_load;
+        let disk = self.config.show_disk_space;
         let keep_awake = items.keep_awake;
         let buttons = [
             ButtonRow {
@@ -81,14 +82,7 @@ impl SettingsWindow {
                 edit: Edit::ReportIssue,
             },
         ];
-        div()
-            .flex()
-            .flex_col()
-            .child(ui::section(
-                theme,
-                &fl!("settings-status-bar-section-items"),
-                Some(ui::Source::Sheprd),
-            ))
+        let mut card = ui::card(theme)
             .child(
                 ui::row(theme, "status-usage", fl!("settings-status-usage"))
                     .description(fl!("settings-status-bar-usage-hint"))
@@ -146,6 +140,23 @@ impl SettingsWindow {
                     )),
             )
             .child(
+                ui::row(theme, "status-disk", fl!("settings-status-disk"))
+                    .description(fl!("settings-status-bar-disk-hint"))
+                    .control(self.detail_control(
+                        "status-disk-detail",
+                        items.disk_detail,
+                        disk,
+                        Edit::DiskDetail,
+                        cx,
+                    ))
+                    .switch(self.preference_toggle(
+                        "status-disk-toggle",
+                        disk,
+                        Preference::ShowDiskSpace(!disk),
+                        cx,
+                    )),
+            )
+            .child(
                 ui::row(
                     theme,
                     "status-network-quality",
@@ -183,7 +194,38 @@ impl SettingsWindow {
                     cx,
                 )),
             )
-            .children(buttons.map(|button| self.button_row(button, cx)))
+            .child(
+                ui::row(
+                    theme,
+                    "status-keep-awake-on-launch",
+                    fl!("settings-status-keep-awake-on-launch"),
+                )
+                .description(fl!("settings-status-keep-awake-on-launch-description"))
+                .switch(self.preference_toggle(
+                    "status-keep-awake-on-launch-toggle",
+                    items.keep_awake_on_launch,
+                    Preference::StatusBar(Edit::KeepAwakeOnLaunch(!items.keep_awake_on_launch)),
+                    cx,
+                )),
+            );
+        let button_count = buttons.len();
+        for (index, button) in buttons.into_iter().enumerate() {
+            let mut row = self.button_row(button, cx);
+            if index + 1 == button_count {
+                row = row.last();
+            }
+            card = card.child(row);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .child(self.render_mini_preview())
+            .child(ui::section(
+                theme,
+                &fl!("settings-status-bar-section-items"),
+                Some(ui::Source::Sheprd),
+            ))
+            .child(card)
             .child(
                 self.control_note(fl!("settings-status-bar-note"))
                     .mt(px(10.))

@@ -102,6 +102,18 @@ found on this machine's `PATH`: Sheprd asks for the choice only when the
 program's `--help` offers `--choose`. The other launcher placements put a
 button per agent in the strip instead, and those chats can switch too.
 
+To see only the agents you use on a host, turn the others off in **Settings >
+Chat > Agents**, or name them in `[chat] agents` (`sheprd config set chat.agents
+'["pi"]'`) for this computer and `[chat.host_agents]` for remote hosts. Left
+out, every agent that host's `sheprd-acp` reports installed is offered, and
+Settings > Chat shows the models, thinking levels, and modes each host's
+`sheprd-acp agents --json` cached for it. The list narrows the tab strip's
+launcher, the group menu, the composer's agent menu (the running agent still
+shows there), and the new worktree dialog's chat row for that host; at least
+one agent stays on. A chat started by name, as `sheprd chat new codex` does,
+still starts. The phone's agent menu comes from the chat's own program and is
+not narrowed.
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher
@@ -443,6 +455,22 @@ composer shows that meter in its header, when the pane is wide enough.
 
 ## Tool calls
 
+During a turn, the tool activity pane above the composer shows up to five rows.
+Its header counts the turn's calls and how many are running, waiting, failed,
+and done. By default, **Timeline** shows calls in the order they started; scroll
+up to read earlier calls and click **Latest** to follow new calls again.
+**By tool** groups calls by kind, and commands by the program they
+run (`git`, `cargo`, `bun`), so an agent that runs everything through one shell
+tool still shows what it did. Each group shows its count and latest call, and
+a command that starts with `cd DIR &&` shows the folder as a tag before what
+ran there. A group keeps pending, running, failed and stopped states visible even
+when a newer call succeeds. Expand the group to inspect individual calls.
+A running call shows how long it has run.
+Screen readers can expand and collapse both groups and completed-turn summaries.
+At the end of the turn, click the tool-call count beneath the
+reply to reopen the pane. Selecting a call opens its original card at its place
+in the conversation. Permission requests stay beside the composer.
+
 A folded tool call says what it did: the command, file, search, or sub-agent
 task. Click anywhere on its header to open or fold it. Screen readers hear the
 same expanded state and can use the Expand and Collapse actions.
@@ -470,13 +498,13 @@ following an existing CLI session can only show what that CLI saves to its log.
 
 When the agent hands a task to a sub-agent, leaves a command running in the
 background, or starts a monitor, the row above the composer says so after what
-the agent is doing, such as `Writing… 12s · 2 sub-agents · 1 background shell`.
+the agent is doing, such as `Writing… 12s · 2 sub-agents · 1 shell`.
 A background shell outlives the turn that started it, so once the agent is idle
-the row keeps saying what still runs (`1 background shell still running`) and
+the row keeps saying what still runs (`1 shell still running`) and
 clears when everything has ended.
 
 The rail beside the conversation lists each one under **Sub-agents**,
-**Shells**, or **Monitors**, running work first with how long it has run and
+**Shells**, **Monitors**, or **Tasks**, running work first with how long it has run and
 its latest step, and what ended folded under **N ended**. Click a row to go to
 its card. Hover a running row and its time becomes a Stop button, which ends
 that one piece of work at once, without asking, and leaves the turn running.
@@ -484,7 +512,7 @@ Only work the agent can really stop offers it: Claude's sub-agents, shells, and
 monitors once Claude has named them, and Codex's sub-agents. Codex offers no
 way to stop a command inside a thread, so its shells have no Stop, and Copilot's
 and OpenCode's sub-agents are listed without one, as ACP has no request for it.
-Gemini and Pi report none of this, so these sections stay away.
+All supported agents can populate **Shells** through ACP execution updates. Antigravity and Muse also report structured checklists for **Plan**. A Muse background shell stays in the rail across prompt turns until Muse sends its final tool status. Workflow calls appear under **Tasks**.
 
 OpenCode versions advertising child-session updates show both foreground and
 background sub-agents. Each gets a card linked from the rail, with its own
@@ -532,12 +560,25 @@ characters shows a first-line preview and a **Message.txt** button. Click the
 button to open the full text in your default text editor. Tab or Shift-Tab
 reaches the file buttons. Enter or Space opens a file, and Escape returns to
 the chat input. This applies to
-existing conversations too. In the desktop composer, a new paste of at least
-800 characters or more than 10 lines becomes a separate text attachment.
+existing conversations too. The agent receives the full text either way. In
+the desktop composer, a new paste of at least 800 characters or 11 lines
+becomes a separate text attachment, which the agent receives as a file.
+
+Settings > Chat > **Long text** turns each of these off or changes its limits:
+
+```toml
+[chat]
+long_paste_as_file = true    # off: every paste goes in as text
+long_paste_chars = 800       # 1–99999
+long_paste_lines = 11        # 1–999
+long_message_as_file = true  # off: every message shows as text
+long_message_chars = 2048    # 1–99999
+long_message_lines = 12      # 1–999
+```
 
 Write normal Markdown and TeX in user and agent messages. Rich chat supports
-headings, lists, links, aligned tables with horizontal scrolling, Mermaid,
-attached images, and explicitly loaded remote pictures. Conversation prose uses
+headings, lists, links, aligned tables with horizontal scrolling, Mermaid and
+Graphviz diagrams, attached images, and explicitly loaded remote pictures. Conversation prose uses
 the UI font (the terminal font in **Terminal** layout), at the terminal's
 configured font size with the same zoom controls. Inline code and code fences
 use the terminal font. Code blocks
@@ -553,6 +594,22 @@ out: **Wrap code** (`chat.wrap_code`), **Number code lines**
 from the next one; neither is copied. Unwrapped, the numbers stay put while the
 code scrolls sideways. A diff keeps its added and removed colors rather than
 alternating.
+
+A closed `mermaid`, `dot`, `graphviz`, or `gv` fence draws as a diagram with
+Moonframe's diagram crate (the `diagram` cargo feature, on by default):
+flowcharts, sequence, class, state, and ER diagrams, and DOT graphs, in the
+theme's colors and UI font. A fence still streaming stays code until its
+closing line arrives, so the card never grows or jumps while the agent
+writes. One that does not parse, names another kind (gantt, pie), is over
+16 KiB, has more than 300 nodes or 600 edges, or would cost its layout more
+than 3,000 placed items stays a code block, as does a message's ninth
+diagram. A diagram keeps its proportions at the column's width, at most
+100 % and 480 points tall. It is parsed once per text when its message is
+prepared and laid out once per font the first time it shows; a **Diagram** |
+**Source** switch leads its header, and **Copy code** copies its source. Its
+source is selectable text while **Source** shows it. With **Chat diagrams**
+(`[features] chat_diagrams`) off, no fence is parsed and each stays a code
+block; turning it back on prepares every open chat's messages again.
 
 An agent's `html` block starts as a card with **Show page**, unless
 **HTML blocks** (`chat.render_html`) says otherwise: `always` loads its page
@@ -614,6 +671,21 @@ computer's and every connected SSH host's that has the program, keeps the
 latest edit, and offers it to the others, so an edit made anywhere reaches all
 of them. A host without the program is skipped.
 
+Automations can run on a chat too. When the chat's host has an approved
+automation whose trigger runs `for_each = "pr"` (see
+[Automations](automations.md)), an automations button shows beside the
+shortcuts button. Its popover names the chat's pull request, switches between
+**This chat's PR** and **All open PRs**, and lists those automations, each
+with **Run**. **This chat's PR** runs the trigger once, for the pull request of
+the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane
+PANE`); **All open PRs** runs it as its schedule does. The run then shows in a
+strip over the composer: the automation and where it is, the PR, and a row
+per `pr_check` with a pass, fail or pending mark. **Stop** ends it while it
+goes; once it ends, the strip says whether every check passed or the agent was
+prompted, and × dismisses it. Clicking its title opens the run in the
+Automations section. The automations listed are those of the chat's
+repository: its checkout, or one of the worktrees Herdr makes for it.
+
 During a turn, Enter or Send queues the message for the next turn. Queued
 messages appear above the composer in send order. Click × to withdraw one.
 
@@ -624,7 +696,11 @@ agent takes it, then the message appears in the conversation. If the turn
 ends first, the message goes as a follow-up.
 
 On other agents, **Send now** stops the running turn and sends the selected
-message first. With the agent idle, **Send now** starts a turn.
+message first. For ACP agents that support lifecycle hooks (Antigravity, Gemini
+CLI, Copilot CLI, or Claude via `--acp`), run
+`sheprd-acp steer-install <agent>` once on that host to steer on the next tool
+or invocation step without stopping the running turn. With the agent idle,
+**Send now** starts a turn.
 **Stop** keeps what you typed: queued prompts, and those still marked
 **Steering**, wait marked **Held**, and no later turn sends them on its own.
 Send one now, or withdraw it with ×; a new prompt goes at once meanwhile.
@@ -750,6 +826,37 @@ host. Embedded HTML pages use the platform webview; see the
 [Linux browser plan](linux-browser-plan.md). Rich chat does not provide hosted
 ChatGPT services such as account history, voice/video chat or hosted tools.
 
+## Voice mode
+
+The waveform button beside the composer's send button opens voice mode over
+that chat pane, or `sheprd chat voice [on|off|toggle] [--pane ID]`
+([CLI](cli.md)). It covers the pane, not the window: the agent's name, how
+long voice mode has been open, big layered waves coloured for the moment
+(blue listening, orange working, terracotta speaking, grey muted, red after a
+failure), what is going on, and round controls for the microphone,
+the step at hand (send now, interrupt, stop the agent, try again), and a red
+button that ends it. Escape ends it too, and so does the pane leaving the
+screen or turning back to its terminal.
+
+The microphone listens until you pause for about 1.3 seconds
+(`voice/listen.rs`). The recording goes to the transcription provider chosen in
+Settings > Voice (`voice/transcribe.rs`), off the UI thread, and the words go to
+the chat as a normal prompt whose origin says `spoken`. The answer is followed
+in the transcript after that prompt (`chat/talk/turn.rs`, the phone's
+`SpokenTurn`), even once a long turn trims the prompt from the kept entries, and
+it ends at the turn's summary, at an idle chat after it worked, or when the
+chat fails or exits. The speaking voice reads each sentence as it arrives
+(`voice/reply.rs`), the system voice when none is connected or it fails, and
+then the microphone opens again. The microphone is closed while the agent
+works and speaks, so it never hears the answer. A transcription that fails
+shows a notice and listens again: the desktop has no speech recognition of its
+own to fall back on. Without a transcription provider, voice mode asks for one
+and offers **Open Voice settings**, and starts once one is chosen.
+
+The conversation's steps are pure state (`chat/talk/conversation.rs`) that the
+window carries out, tested without a microphone or provider. The waves ask for
+frames only while they show, and hold still when the system reduces motion.
+
 ## What the agent is told
 
 `Command::Prompt` carries an optional `Origin`: the device (`desktop`,
@@ -785,6 +892,15 @@ iPhone and iPad app's `phone-app.md` follows `phone.md`, so says it once
 through it). An older program ignores the origin field, and an older client sends none.
 Antigravity receives direct prompts without these annotations or Sheprd's
 prompt templates and memory notes.
+A message the person said aloud carries `spoken` in its origin, which the
+remote control daemon keeps from the phone's claimed origin (the one part
+only the phone knows). Its note ends with `spoken.md`, which asks for an
+answer written for the ear, the way Moltis's voice reply mode does, and its
+tag says `spoken="yes"`, so a client reading the conversation back, restored
+logs included, marks the message as spoken and its answer as read aloud. The
+iPhone and iPad app's voice mode and the desktop's ([Voice mode](#voice-mode))
+set it and read the answer aloud as it streams in; both mark such a prompt
+**Spoken** in the conversation.
 The transcript shows only the person's words, and keeps what went ahead of
 them in the user entry's optional `note`: the note and, on a live prompt, a
 handed-over conversation; on a replay or a restored log, the note alone. The

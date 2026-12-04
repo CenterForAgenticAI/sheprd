@@ -1,0 +1,25 @@
+# PK — the PK preset's dark chrome, built on MonoCode's default palette.
+# Chrome: #171717 base, #ebebeb ink, #4da3f5 accent.
+background = 171717
+foreground = ebebeb
+cursor-color = 4da3f5
+bold-color = ffffff
+
+# 0 black, 1 red, 2 green, 3 yellow, 4 blue, 5 magenta (the accent),
+# 6 cyan, 7 white, then the bright half.
+palette = 0=0b0b0b
+palette = 1=fda4af
+palette = 2=6ee7b7
+palette = 3=fbbf24
+palette = 4=9589f5
+palette = 5=4da3f5
+palette = 6=7dd3fc
+palette = 7=ebebeb
+palette = 8=969696
+palette = 9=fda4af
+palette = 10=6ee7b7
+palette = 11=fbbf24
+palette = 12=9589f5
+palette = 13=a78bfa
+palette = 14=7dd3fc
+palette = 15=ffffff

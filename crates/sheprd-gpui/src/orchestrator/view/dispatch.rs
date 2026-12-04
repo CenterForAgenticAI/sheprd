@@ -7,7 +7,7 @@ use crate::{
     config::{corners, mix},
     i18n::{Localize, fl},
     orchestrator::{
-        Action, DispatchRequest, Item, Notice, Provider, SourceKey, Terminals,
+        Action, DispatchRequest, Item, Notice, Provider, SourceKey,
         actions::valid_model,
         prompt::{self, MAX_EXTRA},
     },
@@ -18,8 +18,12 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_orchestrator::actions::Done;
 
+mod chat;
+mod model;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use chat::Chats;
 
 /// The dispatch dialog's choices.
 pub(crate) struct Dialog {
@@ -29,13 +33,21 @@ pub(crate) struct Dialog {
     kind: Option<AgentKind>,
     branch: Entity<SearchInput>,
     extra: Entity<SearchInput>,
-    /// The model the agent is started with; its own default when empty.
+    /// The model the agent is started with; when empty, the one last
+    /// picked for it in a chat, else its own default.
     model: Entity<SearchInput>,
+    /// The models last picked in chats on this computer, read as the
+    /// dialog opens; `None` until read.
+    picks: Option<model::Picks>,
+    /// Dispatch was pressed before the picks were read: it goes once they are.
+    submit_on_picks: bool,
     /// Another host to start on, by endpoint; the tab's own when `None`.
     pub(super) host: Option<String>,
     problem: Option<Problem>,
     /// A read-only review of a pull request rather than work on an issue.
     review: bool,
+    /// The agent starts in a chat, where one is offered, not its terminal.
+    chat: bool,
 }
 
 /// Why the dialog will not dispatch yet.
@@ -104,6 +116,7 @@ pub(super) fn done(done: Done) -> String {
     match done {
         Done::Adopted => fl!("orchestrator-done-adopted"),
         Done::BeadDeleted => fl!("orchestrator-done-bead-deleted"),
+        Done::DoltStarted => fl!("orchestrator-done-dolt-started"),
         Done::Removed => fl!("orchestrator-done-removed"),
         Done::Sent => fl!("orchestrator-done-sent"),
         Done::Started => fl!("orchestrator-done-started"),
@@ -274,6 +287,7 @@ impl OrchestratorView {
         {
             dialog.kind = installed.first().copied();
         }
+        self.fit_chat_agent();
     }
 
     /// Opens the dispatch dialog for the item with canonical key `item`.
@@ -339,11 +353,15 @@ impl OrchestratorView {
             branch,
             extra,
             model,
+            picks: None,
+            submit_on_picks: false,
             host: None,
             problem: None,
             review,
+            chat: self.chat_dispatch,
         });
         self.select_agent_host(cx);
+        self.load_picks(window, cx);
         window.focus(&focus, cx);
         cx.notify();
     }
@@ -357,22 +375,27 @@ impl OrchestratorView {
         open
     }
 
-    fn submit_dispatch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn submit_dispatch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The dialog's item is in the active repository, which the dialog
         // made active when it opened.
-        let (snapshot, workspace_id, terminals) = match self.repos.get(self.active) {
-            Some(repo) => (
-                &repo.snapshot,
-                repo.request.workspace_id.clone(),
-                self.terminals
-                    .iter()
-                    .find(|(target, _)| target == &repo.request.target)
-                    .map_or(Terminals::Herdr1, |(_, terminals)| *terminals),
-            ),
-            None => (&self.blank, String::new(), Terminals::Herdr1),
+        let terminals = self.repo_terminals();
+        let (snapshot, workspace_id) = match self.repos.get(self.active) {
+            Some(repo) => (&repo.snapshot, repo.request.workspace_id.clone()),
+            None => (&self.blank, String::new()),
         };
+        let here = self.dispatches_here();
+        let chat = self.dialog.as_ref().map(|dialog| self.dialog_chat(dialog));
         let Some(dialog) = &mut self.dialog else {
             return;
+        };
+        let chat = match chat {
+            Some(Ok(chat)) => chat,
+            Some(Err(problem)) => {
+                dialog.problem = Some(problem);
+                cx.notify();
+                return;
+            }
+            None => None,
         };
         let Some(kind) = dialog.kind.filter(|kind| {
             dialog.host == snapshot.installed_endpoint
@@ -397,10 +420,19 @@ impl OrchestratorView {
             cx.notify();
             return;
         }
-        let model = dialog.model.read(cx).text().trim().to_owned();
+        // A chat starts with the model last picked in its own picker.
+        let model = match chat {
+            Some(_) => String::new(),
+            None => dialog.model.read(cx).text().trim().to_owned(),
+        };
         if !model.is_empty() && !valid_model(&model) {
             dialog.problem = Some(Problem::Model);
             cx.notify();
+            return;
+        }
+        if chat.is_none() && dialog.awaits_picks(here, &model) {
+            // Sent once the picks are read, so the saved model is not missed.
+            dialog.submit_on_picks = true;
             return;
         }
         let host = dialog.host.clone();
@@ -426,7 +458,12 @@ impl OrchestratorView {
         let request = DispatchRequest {
             item_key: dialog.item.clone(),
             kind,
-            model: (!model.is_empty()).then_some(model),
+            model: (!model.is_empty()).then_some(model).or_else(|| {
+                dialog
+                    .picked_model(here)
+                    .filter(|_| chat.is_none())
+                    .map(str::to_owned)
+            }),
             prompt: text,
             title: crate::orchestrator::naming::title(item),
             branch,
@@ -434,6 +471,7 @@ impl OrchestratorView {
             base: None,
             elsewhere: None,
             terminals,
+            chat,
         };
         match host {
             // The window knows the other host and sets the request up for it.
@@ -692,8 +730,16 @@ impl OrchestratorView {
             .installed
             .as_ref()
             .filter(|_| dialog.host == self.snapshot().installed_endpoint)
-            .map(|installed| installed.iter().copied().take(8).collect())
+            .map(|installed| {
+                installed
+                    .iter()
+                    .copied()
+                    .filter(|&kind| self.offers_agent(dialog, kind))
+                    .take(8)
+                    .collect()
+            })
             .unwrap_or_default();
+        let chat = self.dispatches_chat(dialog);
         let tiles = if agents.is_empty() {
             look.muted(
                 if dialog.host == self.snapshot().installed_endpoint
@@ -704,6 +750,8 @@ impl OrchestratorView {
                     || dialog.host != self.snapshot().installed_endpoint
                 {
                     fl!("orchestrator-agents-looking")
+                } else if chat {
+                    fl!("orchestrator-agents-no-chat")
                 } else {
                     fl!("orchestrator-agents-none")
                 },
@@ -784,17 +832,44 @@ impl OrchestratorView {
                 fl!("orchestrator-section-prompt"),
                 segmented.into_any_element(),
             ))
-            .child(section(fl!("orchestrator-section-agent"), tiles))
+            .child(section(
+                fl!("orchestrator-section-agent"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(self.render_run_in(dialog, cx))
+                    .child(tiles)
+                    .into_any_element(),
+            ))
             // A bead's database stays on its own host, out of an agent's
             // reach on any other.
             .when_some(
                 (!bead).then(|| self.render_hosts(dialog, cx)).flatten(),
                 |el, hosts| el.child(section(fl!("orchestrator-section-host"), hosts)),
             )
-            .child(section(
-                fl!("orchestrator-section-model"),
-                field(&dialog.model).into_any_element(),
-            ))
+            .when(!chat, |el| {
+                el.child(section(
+                    fl!("orchestrator-section-model"),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(field(&dialog.model))
+                        .when_some(
+                            dialog
+                                .picked_model(self.dispatches_here())
+                                .filter(|_| dialog.model.read(cx).text().trim().is_empty()),
+                            |el, model| {
+                                el.child(
+                                    look.muted(fl!("orchestrator-model-picked", model = model))
+                                        .debug_selector(|| "orchestrator-model-picked".into()),
+                                )
+                            },
+                        )
+                        .into_any_element(),
+                ))
+            })
             .child(section(
                 fl!("orchestrator-section-branch"),
                 field(&dialog.branch).into_any_element(),

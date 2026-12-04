@@ -9,6 +9,7 @@ pub mod agent_choice;
 mod catalog;
 pub mod clipboard;
 mod compat;
+pub mod config_migration;
 mod connect;
 #[cfg(unix)]
 mod control_dir;
@@ -82,7 +83,7 @@ pub use environment::set_command_environment;
 pub use error::Error as SendError;
 pub use error::{Error, Result, StorageOperation};
 pub use event::ClientEvent;
-pub use forward::{ForwardEvent, PortForward, preferred_local_port};
+pub use forward::{ForwardEvent, PortForward, SharedForward, preferred_local_port};
 pub use handle::{Client, ClientHandle};
 pub use host_theme::HostTheme;
 pub use liveness::Suspicion;
@@ -104,6 +105,7 @@ pub use ssh::mux::Lane as SshLane;
 pub use ssh::{
     Bridge, SshChannel, connect_command, powershell_command, remote_socket, rides_own_master,
     script_command, serve_command, shared_generation, shared_script_command,
+    shared_script_command_until,
 };
 pub use ssh::{
     Destination, FORWARD_READY, HostKeyFingerprint, HostKeyScan, HostKeys, HostProbe,
@@ -121,6 +123,7 @@ pub use transport::Stream;
 #[cfg(windows)]
 pub use transport::{overlapped_output, pipe_available};
 pub use upload::{
+    DeliveryDestination, DeliveryError, deliver_to_host, deliver_to_host_with,
     remove_uploaded_files, remove_uploaded_files_with, upload_files, upload_files_with,
 };
 pub use wsl::{

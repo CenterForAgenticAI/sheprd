@@ -15,7 +15,9 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
   paired computer, merged into one list, with what needs you first. Agent and worktree labels appear together on each row. Agents manage them with `sheprd labels` on the host.
 - **What you can do:** answer questions in place, open a chat or a terminal,
   and send prompts.
+- In **Settings → Relays**, choose **Browse public relays** and tap **Add** beside a relay your paired computer listens on. **Add by address** accepts a custom relay.
 - **New project:** In Workspaces, open the computer’s ⋯ menu and choose **New Project**. Create an empty Git repository or clone one, select a parent folder on that computer, and open the first workspace there.
+- **Chat outside a project:** In Workspaces, open the computer’s ⋯ menu and choose **New Chat**. Pick an agent and an optional first prompt; the chat opens in a workspace of its own in that computer’s home folder, named for its title or the prompt’s first line. A computer must run a Sheprd that offers its home folder.
 - **Chat text:** an agent's replies are Markdown with the desktop's text sizes
   (`:big[…]` and the other steps) and message effects (`:::slam` bubbles,
   invisible ink revealed by a tap, and `::confetti` and the other screen
@@ -120,6 +122,8 @@ and nothing goes through your phone.
      its edge index does; `-homeJumpRow YES` jumps to that section's first
      row, as its first dot does, and `-homeJumpSweep YES` first crosses every
      entry from the bottom up, as a drag along the index does.
+   - `-newChat YES` opens the New Chat form, for a chat outside any
+     project, of the first computer to connect.
    - `-tab workspaces|pullRequests|settings` opens that tab, and `-openWorkspace ID`
      opens that workspace's screen in it.
    - `-otherAgents YES` unfolds a workspace's other agents.
@@ -196,9 +200,17 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   pass the same arguments and read `Documents/prs-bench.json` or the
   `PRS_BENCH` log line.
 
+## Files shared in chat
+
+Tap a shared screencast to download it from the chat’s paired computer and
+play it in the native video player. Supported documents open in Quick Look.
+Use Share to keep a copy in Files. Closing the viewer releases its temporary
+copy. Only the link is stored in the chat. Desktop agents create these links
+with [`sheprd phone share FILE`](../docs/cli.md#phone).
+
 ## Speaking voices and dictation
 
-In Settings > Voice, tap Change to open the provider sheet. The active provider is marked In use. Choose Apple on-device speech or connect a personal ElevenLabs, OpenAI, Deepgram or OpenRouter account. Preview uses a sample sentence and the provider bills your account. Cloud voices play as MP3 packets arrive. Stop preview cancels the download and clears queued audio. OpenRouter sign-in opens the browser, then asks for the authorization code using PKCE. ElevenLabs can load the first 100 account voices, or accept a voice ID. Use This Voice saves the active account.
+In Settings > Voice, tap Change to open the provider sheet. The active provider is marked In use. Choose Apple on-device speech or connect a personal ElevenLabs, OpenAI, Gemini, Deepgram or OpenRouter account. Preview uses a sample sentence and the provider bills your account. Cloud voices stream: playback starts with the first audio to arrive. Each provider uses its quickest model, and OpenAI, Deepgram and Gemini send bare 16-bit samples, which start sooner than MP3. Stop preview cancels the download and clears queued audio. OpenRouter sign-in opens the browser, then asks for the authorization code using PKCE. ElevenLabs can load the first 100 account voices, or accept a voice ID. Gemini offers its 30 prebuilt voices, with a key from Google AI Studio. Use This Voice saves the active account.
 
 Direct pairing exchanges accounts over pinned TLS after approval and proof of the device key. If one side has a cloud voice, the other imports it. Two configured devices keep their own accounts. Disconnect forgets the key on that device. Revoke it at the provider to invalidate paired copies.
 

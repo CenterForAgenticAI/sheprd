@@ -12,6 +12,9 @@ use crate::{
 };
 use gpui::{Entity, VisualTestContext};
 
+mod backend;
+mod base_picker;
+mod base_request;
 mod branch_first;
 mod branch_follows_name;
 mod branch_only;
@@ -127,6 +130,9 @@ fn open_dialog(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, connecte
             }
         });
     });
+    // The base listing answers before anything is clicked, so its result
+    // never moves the form under the pointer.
+    cx.run_until_parked();
     draw(cx);
 }
 

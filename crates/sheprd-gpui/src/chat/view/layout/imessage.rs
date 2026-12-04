@@ -159,8 +159,10 @@ impl ChatLayout for IMessage {
         look: &Look<'_>,
     ) -> Option<Div> {
         use super::super::working::{Phase, sign};
-        // Stopped on the user's answer, the other side is not typing.
-        let waiting = working.filter(|working| working.phase == Phase::Waiting);
+        // Stopped on the user's answer, or waiting on something outside,
+        // the other side is not typing.
+        let waiting =
+            working.filter(|working| matches!(working.phase, Phase::Waiting | Phase::Polling));
         Some(
             div()
                 .flex()
@@ -170,6 +172,8 @@ impl ChatLayout for IMessage {
                     row.debug_selector(|| {
                         if working.phase == Phase::Waiting {
                             "chat-waiting".into()
+                        } else if working.phase == Phase::Polling {
+                            "chat-polling".into()
                         } else {
                             "chat-typing".into()
                         }
@@ -240,12 +244,21 @@ impl ChatLayout for IMessage {
                 div()
                     .debug_selector(|| "chat-settings".into())
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .gap(px(6.))
                     .pl(px(36.))
-                    .children(parts.settings)
-                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("chat-settings-options")
+                            .debug_selector(|| "chat-settings-options".into())
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .map(crate::chat::code_block::scroll_sideways)
+                            .items_center()
+                            .gap(px(6.))
+                            .children(parts.settings),
+                    )
                     .children(parts.usage),
             )
     }

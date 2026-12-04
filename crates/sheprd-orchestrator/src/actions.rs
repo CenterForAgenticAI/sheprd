@@ -21,11 +21,17 @@ use sheprd_remote::{
 };
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
+mod chat;
+pub(crate) mod first_answer;
 mod herdr2;
 pub mod legacy;
 pub(crate) mod lock;
+mod parent;
 mod restart;
 mod start;
+
+pub use chat::Chat;
+pub use parent::parent_of;
 
 /// How long `herdr agent start` may wait for the agent to be ready.
 const AGENT_START_TIMEOUT_MS: &str = "90000";
@@ -70,6 +76,9 @@ pub struct DispatchRequest {
     /// Which Herdr starts work on the repository's own host. A dispatch
     /// elsewhere uses that destination's declared keeper.
     pub terminals: Terminals,
+    /// A chat to open instead of the agent's own command line, with the
+    /// prompt as its brief; only on this machine's Herdr 1.
+    pub chat: Option<Chat>,
 }
 
 impl DispatchRequest {
@@ -113,13 +122,17 @@ pub enum Action {
         source: SourceKey,
         id: String,
     },
+    /// Start the Dolt server a Beads source reads from.
+    StartDolt {
+        source: SourceKey,
+    },
 }
 
 impl Action {
     /// Whether it changes a source's items, which the next sync then shows.
     pub(crate) fn changes_items(&self) -> bool {
         match self {
-            Self::DeleteBead { .. } => true,
+            Self::DeleteBead { .. } | Self::StartDolt { .. } => true,
             Self::Dispatch(request) => request.bead().is_some(),
             Self::Adopt { .. }
             | Self::Stop { .. }
@@ -127,6 +140,14 @@ impl Action {
             | Self::Remove { .. }
             | Self::Recover { .. }
             | Self::Restart { .. } => false,
+        }
+    }
+
+    /// The source it fixes, which syncs again at once when it succeeds.
+    pub(crate) fn repairs(&self) -> Option<&SourceKey> {
+        match self {
+            Self::StartDolt { source } => Some(source),
+            _ => None,
         }
     }
 
@@ -141,6 +162,7 @@ impl Action {
             Self::Send { .. } => Done::Sent,
             Self::Remove { .. } => Done::Removed,
             Self::DeleteBead { .. } => Done::BeadDeleted,
+            Self::StartDolt { .. } => Done::DoltStarted,
         }
     }
 }
@@ -151,12 +173,24 @@ pub enum Done {
     // keep-sorted start
     Adopted,
     BeadDeleted,
+    DoltStarted,
     Recovered,
     Removed,
     Sent,
     Started,
     Stopped,
     // keep-sorted end
+}
+
+/// Starts the agent `request` asks for, as [`perform`] does; the id of the
+/// run it started, for [`first_answer::watch`] once the lease is let go.
+pub fn perform_dispatch(
+    site: &Site,
+    request: &DispatchRequest,
+    cancelled: &AtomicBool,
+) -> Result<String> {
+    let _lease = lock::take(site)?;
+    dispatch(site, request, cancelled)
 }
 
 /// Runs `action` to completion; what it did, or why it failed.
@@ -166,7 +200,7 @@ pub fn perform(site: &Site, action: &Action, cancelled: &AtomicBool) -> Result<D
         Action::Adopt { run, receipt } => legacy::adopt(site, run, receipt, cancelled)?,
         Action::Recover { run } => restart::recover(site, run, cancelled)?,
         Action::Restart { run } => restart::restart(site, run, cancelled)?,
-        Action::Dispatch(request) => dispatch(site, request, cancelled)?,
+        Action::Dispatch(request) => drop(dispatch(site, request, cancelled)?),
         Action::Stop { run } => {
             let (mut store, mut found, session, host) = own_run(site, run, cancelled)?;
             match &session.pane {
@@ -219,6 +253,7 @@ pub fn perform(site: &Site, action: &Action, cancelled: &AtomicBool) -> Result<D
             store.delete_run(&found.id)?;
         }
         Action::DeleteBead { source, id } => beads::delete(&site.host, source, id, cancelled)?,
+        Action::StartDolt { source } => beads::start_dolt(&site.host, source, cancelled)?,
     }
     Ok(action.done())
 }
@@ -532,7 +567,8 @@ struct Attempt {
 /// host of its database, so a bead someone holds starts nothing. A launch
 /// that fails gives the claim back, so nothing stays in progress that no
 /// agent is working on; the bead's status is otherwise the agent's to change.
-fn dispatch(site: &Site, request: &DispatchRequest, cancelled: &AtomicBool) -> Result<()> {
+/// The id of the run started.
+fn dispatch(site: &Site, request: &DispatchRequest, cancelled: &AtomicBool) -> Result<String> {
     let mut retained = false;
     let Some(key) = request.bead() else {
         return start_run(site, request, cancelled, &mut retained);
@@ -559,12 +595,19 @@ fn start_run(
     request: &DispatchRequest,
     cancelled: &AtomicBool,
     retained: &mut bool,
-) -> Result<()> {
+) -> Result<String> {
     let target = request
         .elsewhere
         .as_ref()
         .map_or(&site.target, |elsewhere| &elsewhere.target);
     Host::new(target).map_err(|_| Error::UnsupportedHost)?;
+    if request.chat.is_some()
+        && (request.elsewhere.is_some()
+            || request.terminals != Terminals::Herdr1
+            || !site.host.is_local())
+    {
+        return Err(Error::ChatElsewhere);
+    }
     let mut store = Store::open(&site.database)?;
     let name = agent_name();
     let now = Utc::now();
@@ -680,7 +723,7 @@ fn start_run(
             Err(error) => return Err(error),
         }
     }
-    outcome.map_err(|source| {
+    outcome.map(|()| run.id).map_err(|source| {
         if *retained {
             Error::Retained {
                 source: Box::new(source),
@@ -744,7 +787,7 @@ fn destination(
     }
     let repository = match request.terminals {
         Terminals::Herdr1 => work::Repository::Herdr1 {
-            workspace_id: parent_workspace(site, &request.workspace_id, cancelled)?,
+            workspace_id: parent::parent_workspace(site, &request.workspace_id, cancelled)?,
         },
         // Git makes the worktree from any checkout of the repository.
         Terminals::Herdr2 => work::Repository::Herdr2 {
@@ -771,64 +814,6 @@ fn host_snapshot(
     serde_json::from_slice::<Envelope<SnapshotResult>>(&output)
         .map(|envelope| envelope.result.snapshot)
         .map_err(|source| Error::OutputJson { operation, source })
-}
-
-/// The workspace new worktrees of `workspace_id`'s repository are created
-/// from. Herdr creates them only from a repository's parent workspace, so a
-/// view opened in a linked worktree goes through its parent, opening one on
-/// the main checkout when none is.
-fn parent_workspace(site: &Site, workspace_id: &str, cancelled: &AtomicBool) -> Result<String> {
-    const READING: &str = "Reading the workspaces";
-    const OPENING: &str = "Opening the repository";
-    let snapshot = host_snapshot(&site.host, READING, cancelled)?;
-    if let Some(parent) = parent_of(&snapshot, workspace_id) {
-        return Ok(parent.to_owned());
-    }
-    let output = herdr(
-        &site.host,
-        &[
-            "workspace",
-            "create",
-            "--cwd",
-            &site.main_root,
-            "--no-focus",
-        ],
-        OPENING,
-        cancelled,
-    )?;
-    Ok(
-        serde_json::from_slice::<Envelope<WorkspaceCreated>>(&output)
-            .map_err(|source| Error::OutputJson {
-                operation: OPENING,
-                source,
-            })?
-            .result
-            .workspace
-            .workspace_id,
-    )
-}
-
-/// `workspace_id` unless it is a linked worktree, else an open parent
-/// workspace of its repository; `None` when no parent is open. A workspace
-/// the snapshot lacks is passed through for Herdr to report.
-pub fn parent_of<'a>(snapshot: &'a HostSnapshot, workspace_id: &'a str) -> Option<&'a str> {
-    let Some(linked) = snapshot
-        .workspace(workspace_id)
-        .and_then(|workspace| workspace.worktree.as_ref())
-        .filter(|tree| tree.is_linked_worktree)
-    else {
-        return Some(workspace_id);
-    };
-    snapshot
-        .workspaces
-        .iter()
-        .find(|workspace| {
-            workspace
-                .worktree
-                .as_ref()
-                .is_some_and(|tree| tree.repo_key == linked.repo_key && !tree.is_linked_worktree)
-        })
-        .map(|workspace| workspace.workspace_id.as_str())
 }
 
 fn launch(
@@ -913,6 +898,27 @@ fn launch(
         updated_at: run.updated_at,
     };
     store.update_run(run, Some(&herdr_session))?;
+    if let Some(chat) = &request.chat {
+        // Named first, so a failure after the chat started cannot remove
+        // its checkout from under it. The prompt rides in the chat's brief.
+        name_tab(
+            host,
+            &created.tab.tab_id,
+            &created.root_pane.pane_id,
+            &request.title,
+            cancelled,
+        )?;
+        chat::start(
+            host,
+            &created.root_pane.pane_id,
+            chat,
+            &request.prompt,
+            cancelled,
+        )?;
+        run.state = RunState::Running;
+        run.updated_at = Utc::now();
+        return store.update_run(run, Some(&herdr_session));
+    }
     let mut start = vec![
         "agent",
         "start",
@@ -935,28 +941,13 @@ fn launch(
         created.root_pane.terminal_id.as_deref(),
         cancelled,
     )?;
-    let title = sheprd_client::text::safe_text(&request.title, 80);
-    // Herdr's variadic labels treat `--` as text; keep a title from being
-    // parsed as an option without inserting a visible separator.
-    let title = if title.trim_start().starts_with('-') {
-        format!("Task {title}").chars().take(80).collect()
-    } else {
-        title
-    };
-    if !title.trim().is_empty() {
-        herdr(
-            host,
-            &["tab", "rename", &created.tab.tab_id, &title],
-            "Naming the agent tab",
-            cancelled,
-        )?;
-        herdr(
-            host,
-            &["pane", "rename", &created.root_pane.pane_id, &title],
-            "Naming the agent pane",
-            cancelled,
-        )?;
-    }
+    name_tab(
+        host,
+        &created.tab.tab_id,
+        &created.root_pane.pane_id,
+        &request.title,
+        cancelled,
+    )?;
     // The pane is the target: a name could match an agent started elsewhere.
     herdr(
         host,
@@ -972,5 +963,32 @@ fn launch(
     run.state = RunState::Running;
     run.updated_at = Utc::now();
     store.update_run(run, Some(&herdr_session))?;
+    Ok(())
+}
+
+/// Names the new worktree's tab and root pane after the item.
+fn name_tab(host: &Host, tab: &str, pane: &str, title: &str, cancelled: &AtomicBool) -> Result<()> {
+    let title = sheprd_client::text::safe_text(title, 80);
+    // Herdr's variadic labels treat `--` as text; keep a title from being
+    // parsed as an option without inserting a visible separator.
+    let title = if title.trim_start().starts_with('-') {
+        format!("Task {title}").chars().take(80).collect()
+    } else {
+        title
+    };
+    if !title.trim().is_empty() {
+        herdr(
+            host,
+            &["tab", "rename", tab, &title],
+            "Naming the agent tab",
+            cancelled,
+        )?;
+        herdr(
+            host,
+            &["pane", "rename", pane, &title],
+            "Naming the agent pane",
+            cancelled,
+        )?;
+    }
     Ok(())
 }

@@ -17,9 +17,17 @@ pub(in super::super) struct Herdr;
 impl RowLayout for Herdr {
     fn workspace(&self, row: WorkspaceRow<'_>, state: RowState, cx: &RowContext<'_>) -> Div {
         let density = cx.look.density;
-        let badge_lines = row.badge.as_ref().map_or(0, |badge| badge.lines(&density));
+        let details = if row.tree == RowTree::None {
+            density.workspace_details()
+        } else {
+            density.child_details()
+        };
+        let badge_lines = row
+            .badge
+            .as_ref()
+            .map_or(0, |badge| badge.lines(&density, details));
         let text_lines = if row.lines.is_empty() {
-            if density.workspace_details() { 2 } else { 1 }
+            if details { 2 } else { 1 }
         } else {
             row.lines.len().max(badge_lines).max(1)
         };
@@ -32,6 +40,7 @@ impl RowLayout for Herdr {
             grouped,
             badge,
             removing,
+            closed,
             lines,
             ..
         } = row;
@@ -49,6 +58,7 @@ impl RowLayout for Herdr {
             status,
             cx.indicators,
             removing,
+            closed,
             state,
             tree,
             grouped,
@@ -76,6 +86,7 @@ impl RowLayout for Herdr {
             RowKind::Agent(agent.icon),
             agent.status,
             cx.indicators,
+            false,
             false,
             state,
             RowTree::None,

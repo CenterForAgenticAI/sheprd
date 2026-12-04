@@ -15,7 +15,11 @@ mod harness;
 mod herdr;
 mod history;
 mod known;
+mod locks;
+mod mcp;
 mod mirror;
+#[cfg(feature = "integration-test")]
+mod mockup;
 mod multiplex;
 mod observe;
 mod pi;
@@ -29,6 +33,7 @@ mod resume;
 mod rpc;
 mod session;
 mod session_helpers;
+mod steer_hook;
 mod t3;
 mod thread_mcp;
 mod traces;
@@ -42,21 +47,40 @@ fn main() -> ExitCode {
     match cli::parse(std::env::args_os().skip(1)) {
         Ok(cli::Parsed::Help) => {
             print!("{}", cli::HELP);
+            #[cfg(feature = "integration-test")]
+            println!(
+                "\nTest chats:\n  sheprd-acp mockup FILE    Stream scripted replies from a JSON fixture (mockup --headless FILE for attach clients)"
+            );
             ExitCode::SUCCESS
         }
         Ok(cli::Parsed::Version) => {
             println!("sheprd-acp {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Ok(cli::Parsed::Agents) => {
+        Ok(cli::Parsed::Agents { json }) => {
             let path = agents::search_path(
                 std::env::var_os("PATH").as_deref(),
                 std::env::home_dir().as_deref(),
             );
-            for agent in agents::installed(Some(&path)) {
-                println!("{agent}");
+            let installed = agents::installed(Some(&path));
+            if json {
+                let report = known::inventory(installed, known::dir().as_deref());
+                match serde_json::to_string(&report) {
+                    Ok(text) => {
+                        println!("{text}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("sheprd-acp: {error:#}");
+                        ExitCode::FAILURE
+                    }
+                }
+            } else {
+                for agent in installed {
+                    println!("{agent}");
+                }
+                ExitCode::SUCCESS
             }
-            ExitCode::SUCCESS
         }
         Ok(cli::Parsed::Connect(id)) => match relay::run(&id) {
             Ok(()) => ExitCode::SUCCESS,
@@ -103,6 +127,20 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Ok(cli::Parsed::SteerPop(options)) => match steer_hook::run_pop(options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Ok(cli::Parsed::SteerInstall(options)) => match steer_hook::install::run(options) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("sheprd-acp: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         Ok(cli::Parsed::Mirror(options)) => match mirror::run(options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -124,6 +162,12 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        #[cfg(feature = "integration-test")]
+        Ok(cli::Parsed::Mockup { file, headless }) => {
+            mockup_result(mockup::launch(&file, headless))
+        }
+        #[cfg(feature = "integration-test")]
+        Ok(cli::Parsed::MockupServe(path)) => mockup_result(mockup::serve(&path)),
         Ok(cli::Parsed::Run(options)) => match app::run(options) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -134,6 +178,17 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("sheprd-acp: {error}\n\nRun `sheprd-acp --help` for usage.");
             ExitCode::from(2)
+        }
+    }
+}
+
+#[cfg(feature = "integration-test")]
+fn mockup_result(result: anyhow::Result<()>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("sheprd-acp mockup: {error:#}");
+            ExitCode::FAILURE
         }
     }
 }

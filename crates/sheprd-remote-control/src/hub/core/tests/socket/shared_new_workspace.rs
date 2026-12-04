@@ -47,6 +47,7 @@ async fn a_phones_new_workspace_is_kept_in_the_document_with_its_first_tab() {
             agent: Agent::Claude,
             branch: None,
             cwd: "/code/new",
+            separate: false,
             session: None,
             title: None,
         })
@@ -86,6 +87,7 @@ async fn a_new_workspace_in_a_kept_folder_joins_that_workspace() {
             agent: Agent::Claude,
             branch: None,
             cwd: "/code/app",
+            separate: false,
             session: None,
             title: None,
         })
@@ -95,6 +97,45 @@ async fn a_new_workspace_in_a_kept_folder_joins_that_workspace() {
     let spaces = shared(&fake);
     assert_eq!(spaces.workspaces().len(), 1);
     assert_eq!(spaces.tabs_of("space-a").count(), 2);
+    drop((hub, source));
+    fake.server.join().unwrap();
+}
+
+#[tokio::test]
+async fn a_separate_workspace_in_a_kept_folder_is_one_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, fake) = fake_sharing(dir.path(), Some(document()), vec![record("t1")]);
+    source.poll().unwrap();
+    let hub = hub_on(&source);
+    let created = hub
+        .create_workspace(NewWorkspace {
+            base: None,
+            checkout: None,
+            shell: false,
+            agent: Agent::Claude,
+            branch: None,
+            cwd: "/code/app",
+            separate: true,
+            session: None,
+            title: Some("Taxes"),
+        })
+        .await
+        .unwrap();
+    assert_ne!(created.workspace, "space-a");
+    let spaces = shared(&fake);
+    assert_eq!(spaces.workspaces().len(), 2);
+    assert_eq!(
+        spaces.tabs_of("space-a").count(),
+        1,
+        "the folder's own stays as it was"
+    );
+    let kept = spaces.workspace(&created.workspace).unwrap();
+    assert_eq!(
+        (kept.label.as_str(), kept.custom, kept.cwd.as_str()),
+        ("Taxes", true, "/code/app"),
+        "named as the person asked, as a desktop adopting it would"
+    );
+    assert_eq!(spaces.tabs_of(&kept.id).next().unwrap().title, "Taxes");
     drop((hub, source));
     fake.server.join().unwrap();
 }
@@ -113,6 +154,7 @@ async fn a_new_workspace_waits_for_sheprd_while_the_document_was_never_written()
             agent: Agent::Claude,
             branch: None,
             cwd: "/code/new",
+            separate: false,
             session: None,
             title: None,
         })
@@ -150,6 +192,7 @@ async fn a_phones_new_worktree_is_kept_in_its_new_checkout() {
             agent: Agent::Claude,
             branch: Some("topic"),
             cwd: repository.to_str().unwrap(),
+            separate: false,
             session: None,
             title: None,
         })

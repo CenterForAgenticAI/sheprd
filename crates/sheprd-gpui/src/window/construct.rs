@@ -101,6 +101,7 @@ impl SheprdWindow {
         // Starts the thread that reads and saves the marks file.
         let teleport_marks = crate::teleport::Marks::start();
         let sidebar_search = sidebar::SidebarSearch::new(cx);
+        let local_ports_search = crate::local_ports::LocalPortsSearch::new(cx);
         let security_search = crate::security::SecuritySearch::new(cx);
         let surface_signal = cx.new(|_| SurfaceSignal);
         let sidebar_invalidation = Self::invalidate_sidebar(cx);
@@ -208,7 +209,7 @@ impl SheprdWindow {
             core_terminals,
             daemon_text: Default::default(),
             deliveries: Default::default(),
-            details_visible: false,
+            details_position: Default::default(),
             device_drag: None,
             device_filter: Default::default(),
             device_order: Vec::new(),
@@ -241,6 +242,7 @@ impl SheprdWindow {
             git_anchor: Default::default(),
             gui_config_diagnostic,
             held_keys: Default::default(),
+            host_drops: sidebar::HostDrops::default(),
             hosted: false,
             hosted_full_header: None,
             hover: None,
@@ -266,9 +268,11 @@ impl SheprdWindow {
             live: LiveState::default(),
             local_error: error,
             local_ports: Default::default(),
+            local_ports_search,
             mark_layer,
             marked: String::new(),
             marked_selection: None,
+            memory: Default::default(),
             menu,
             menu_bar_visible,
             merged_cleanup: Default::default(),
@@ -341,6 +345,7 @@ impl SheprdWindow {
             sidebar_visible: true,
             sidebar_width: None,
             sound: Default::default(),
+            space_selection: Default::default(),
             split_cursor: None,
             split_drag: None,
             status_bar_visible,
@@ -370,6 +375,7 @@ impl SheprdWindow {
             wake: endpoint::WakeClock::now(),
             wheel: WheelAccumulator::default(),
             workspace_drag: None,
+            worktree_origins: Default::default(),
             worktree_script: None,
             wsl_paste: None,
             zen: Default::default(),
@@ -378,15 +384,23 @@ impl SheprdWindow {
         // Quitting need not drop this window, so its SSH children (port
         // forwards and listening-port tunnels) are killed here rather than
         // left forwarding after the app is gone.
-        cx.on_app_quit(|this, _| {
+        cx.on_app_quit(|this, cx| {
             this.port_forwards.stop_all();
             this.tunnels.close_all();
             this.flush_undo_close();
-            async {}
+            let memory_flush = this.flush_memory_on_quit(cx);
+            async move {
+                memory_flush.await;
+            }
         })
         .detach();
-        // Closing the window, the tabs it hid for undo still close.
-        cx.on_release(|this, _| this.flush_undo_close()).detach();
+        // Closing the window, the tabs it hid for undo still close, and any
+        // staged memory deletions commit before app exit.
+        cx.on_release(|this, cx| {
+            this.flush_undo_close();
+            this.flush_memory_on_release(cx);
+        })
+        .detach();
         #[cfg(feature = "integration-test")]
         if sidebar_test {
             this._poll = Task::ready(());

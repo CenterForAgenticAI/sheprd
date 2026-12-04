@@ -11,7 +11,7 @@ fn catalog_search_matches_title_description_and_page() {
     assert!(catalog::search("TOAST").iter().all(|i| {
         matches!(
             catalog::CATALOG[*i].section,
-            Section::Notifications | Section::General
+            Section::Notifications | Section::General | Section::Labs
         )
     }));
     assert!(
@@ -26,13 +26,25 @@ fn catalog_search_matches_title_description_and_page() {
 }
 
 #[test]
-fn every_feature_flag_has_a_general_catalog_entry() {
-    for feature in crate::config::Feature::ALL {
+fn every_feature_flag_has_a_catalog_entry_in_its_owning_section() {
+    for &feature in crate::config::Feature::ALL {
+        let expected = if feature.is_cloud() {
+            #[cfg(feature = "cloud")]
+            {
+                Section::CloudDevices
+            }
+            #[cfg(not(feature = "cloud"))]
+            {
+                Section::Labs
+            }
+        } else {
+            Section::Labs
+        };
         assert!(
             catalog::CATALOG
                 .iter()
-                .any(|entry| entry.id == feature.setting_id() && entry.section == Section::General),
-            "{}",
+                .any(|entry| entry.id == feature.setting_id() && entry.section == expected),
+            "{} -> {expected:?}",
             feature.key()
         );
     }
@@ -43,30 +55,33 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
     let mut seen = std::collections::HashSet::new();
     for entry in catalog::CATALOG {
         assert!(seen.insert(entry.id), "duplicate {}", entry.id);
-        let prefix = match entry.section {
-            Section::Theme => "theme-",
-            Section::Sidebar => "sidebar-",
-            Section::Indicators => "indicators-",
-            Section::Fonts => "fonts-",
-            Section::General => "general-",
-            Section::Tabs => "tabs-",
-            Section::Chat => "chat-",
-            Section::Notifications => "notif-",
-            Section::Voice => "voice-",
-            Section::TextShortcuts => "text-shortcuts-",
-            Section::StatusBar => "status-",
-            Section::Code => "code-",
-            Section::Integrations => "integrations-",
-            Section::Plugins => "plugins-",
+        let ok = match entry.section {
+            Section::Theme => entry.id.starts_with("theme-"),
+            Section::Sidebar => entry.id.starts_with("sidebar-"),
+            Section::Indicators => entry.id.starts_with("indicators-"),
+            Section::Fonts => entry.id.starts_with("fonts-"),
+            Section::General => entry.id.starts_with("general-"),
+            Section::Tabs => entry.id.starts_with("tabs-"),
+            Section::Chat => entry.id.starts_with("chat-"),
+            Section::Notifications => entry.id.starts_with("notif-"),
+            Section::Voice => entry.id.starts_with("voice-"),
+            Section::TextShortcuts => entry.id.starts_with("text-shortcuts-"),
+            Section::StatusBar => entry.id.starts_with("status-"),
+            Section::Code => entry.id.starts_with("code-"),
+            Section::Integrations => entry.id.starts_with("integrations-"),
+            Section::Plugins => entry.id.starts_with("plugins-"),
             #[cfg(feature = "cloud")]
-            Section::CloudDevices => "cloud-",
+            Section::CloudDevices => {
+                entry.id.starts_with("cloud-") || entry.id.starts_with("general-feature-cloud_")
+            }
             #[cfg(target_os = "macos")]
-            Section::Machines => "machine-",
-            Section::RemoteControl => "remote-",
-            Section::Fleet => "fleet-",
-            Section::Configuration => "config-",
+            Section::Machines => entry.id.starts_with("machine-"),
+            Section::RemoteControl => entry.id.starts_with("remote-"),
+            Section::Fleet => entry.id.starts_with("fleet-"),
+            Section::Labs => entry.id.starts_with("general-"),
+            Section::Configuration => entry.id.starts_with("config-"),
         };
-        assert!(entry.id.starts_with(prefix), "{}", entry.id);
+        assert!(ok, "{} in {:?}", entry.id, entry.section);
     }
 }
 
@@ -223,4 +238,42 @@ fn every_catalog_row_names_english_messages_without_arguments() {
     for section in Section::ALL {
         assert_eq!(crate::i18n::takes(section.message()), Some(none));
     }
+}
+
+#[gpui::test]
+fn keep_awake_on_launch_is_searchable_modified_and_toggleable_inline(cx: &mut TestAppContext) {
+    use crate::config::{preferences::Preference, status_bar::Edit};
+    use crate::settings_window::controls::preferences::PreferenceIo;
+    use std::sync::{Arc, Mutex};
+
+    let hits = catalog::search("keep awake on launch");
+    assert!(hits.iter().any(|&index| {
+        catalog::CATALOG[index].id == "status-keep-awake-on-launch"
+            && catalog::CATALOG[index].section == Section::StatusBar
+    }));
+
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(900.)));
+    let edits = Arc::new(Mutex::new(Vec::new()));
+    let captured = edits.clone();
+    view.update(cx, |view, cx| {
+        view.controls.preference_io = Some(PreferenceIo::recording(move |edit| {
+            captured.lock().unwrap().push(edit);
+        }));
+        assert!(!view.is_modified("status-keep-awake-on-launch"));
+        view.config.status_bar.keep_awake_on_launch = true;
+        assert!(view.is_modified("status-keep-awake-on-launch"));
+        view.set_search_query("keep awake on launch", cx);
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    let toggle = cx
+        .debug_bounds("search-inline-status-keep-awake-on-launch")
+        .unwrap()
+        .center();
+    cx.simulate_click(toggle, Default::default());
+    cx.run_until_parked();
+    assert_eq!(
+        edits.lock().unwrap().pop(),
+        Some(Preference::StatusBar(Edit::KeepAwakeOnLaunch(false)))
+    );
 }

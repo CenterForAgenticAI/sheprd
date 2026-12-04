@@ -1,13 +1,13 @@
-//! Automation scripts for Herdr: sandboxed Luau that declares triggers and
+//! Automation scripts for Sheprd: sandboxed Luau that declares triggers and
 //! caps, and calls steps from a closed catalog. Steps are a script's only
 //! effects, and what a script cannot know (the date, what a step printed)
 //! reaches it only as tokens, so [`Plan::build`] can show every path it can
 //! take before anyone approves it, and [`Walker`] keeps real runs on it.
 //!
 //! ```lua
-//! herdr.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = "3h" }
+//! sheprd.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = "3h" }
 //!
-//! herdr.at("03:00", { tz = "Europe/Paris" }, function(fire)
+//! sheprd.at("03:00", { tz = "Europe/Paris" }, function(fire)
 //!   pull("main")
 //!   run("validation")
 //!   agent { harness = "claude", prompt = "..." }
@@ -22,6 +22,7 @@ mod error;
 #[cfg(feature = "engine")]
 mod plan;
 pub mod report;
+pub mod samples;
 #[cfg(feature = "engine")]
 mod schedule;
 #[cfg(feature = "engine")]
@@ -53,9 +54,9 @@ pub use script::{End, Script, Trigger};
 #[cfg(feature = "engine")]
 pub use source::{MAX_SCRIPT_BYTES, Source};
 #[cfg(feature = "engine")]
-pub use step::{Call, Kind, Step, Verdict};
+pub use step::{AgentMode, Call, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, Verdict};
 #[cfg(feature = "engine")]
-pub use tokens::{DATE, Resolved, TIME, Values};
+pub use tokens::{DATE, PR_FIELDS, PrValues, Resolved, SPACE_FIELDS, SpaceValues, TIME, Values};
 #[cfg(feature = "engine")]
 pub use vm::Limits;
 

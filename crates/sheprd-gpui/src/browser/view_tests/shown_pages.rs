@@ -128,3 +128,31 @@ fn a_machine_tab_of_another_hosts_workspace_never_shows_the_machine(cx: &mut gpu
         })
     });
 }
+
+/// A section takes the window's body and draws no groups, so the page a
+/// group shows is not laid out. Left shown, it would stay where it last
+/// was, or at the corner a new page starts in, and take the clicks there
+/// from the section drawn over it, such as the activity bar's own icons.
+#[gpui::test]
+fn a_section_over_the_groups_shows_none_of_their_pages(cx: &mut gpui::TestAppContext) {
+    use crate::sidebar::ActivityPanel;
+
+    let (view, cx, id) = restored(cx);
+    let presentable = |view: &Entity<SheprdWindow>, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| view.read(cx).presentable_pages(cx))
+    };
+    assert_eq!(presentable(&view, cx), [id]);
+
+    view.update(cx, |view, _| {
+        view.config.sidebar_style.activity_bar = true;
+        view.activity.pick(ActivityPanel::Usage);
+    });
+    draw(cx);
+    assert!(presentable(&view, cx).is_empty());
+
+    view.update(cx, |view, _| {
+        view.activity.pick(ActivityPanel::Workspaces);
+    });
+    draw(cx);
+    assert_eq!(presentable(&view, cx), [id]);
+}

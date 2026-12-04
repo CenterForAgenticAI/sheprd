@@ -72,7 +72,9 @@ pub enum Error {
     Request(#[source] std::sync::Arc<crate::Error>),
     #[error("Herdr's answer did not name the chat's tab")]
     Response,
-    #[error("another tab is still opening")]
+    #[error(
+        "Another tab operation is in progress. This chat has not started; wait for it to finish, then try again."
+    )]
     SlotBusy,
     #[error("Herdr did not open the chat's tab in time")]
     Timeout,
@@ -147,19 +149,29 @@ pub(crate) fn shell_line(
     choice: AgentChoice,
     env: &BTreeMap<String, String>,
 ) -> Option<String> {
-    let assignments: Vec<String> = env
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect();
-    let mut words = Vec::with_capacity(assignments.len() + 4);
-    if !assignments.is_empty() {
-        words.push("env");
-        words.extend(assignments.iter().map(String::as_str));
-    }
-    words.push(program.to_str()?);
-    words.extend(choice.option());
-    words.push(agent.name());
+    let words = shell_words(agent, program, choice, env)?;
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     sheprd_client::quoted_line(&words)
+}
+
+/// The words [`shell_line`] quotes: any `env` assignments, the program,
+/// its choice option, and the agent's name last, where options such as a
+/// brief go before it. `None` when the program's path is not UTF-8.
+pub(crate) fn shell_words(
+    agent: Agent,
+    program: &Path,
+    choice: AgentChoice,
+    env: &BTreeMap<String, String>,
+) -> Option<Vec<String>> {
+    let mut words = Vec::with_capacity(env.len() + 4);
+    if !env.is_empty() {
+        words.push("env".to_owned());
+        words.extend(env.iter().map(|(name, value)| format!("{name}={value}")));
+    }
+    words.push(program.to_str()?.to_owned());
+    words.extend(choice.option().map(str::to_owned));
+    words.push(agent.name().to_owned());
+    Some(words)
 }
 
 /// The line typed into a new tab on an SSH host: the first `herdr-acp`
@@ -224,7 +236,8 @@ pub(crate) struct Starting {
 
 impl SheprdWindow {
     /// Looks for the program once, off the UI thread, and checks whether it
-    /// accepts `--choose` before publishing it so no early start omits it.
+    /// accepts `--choose` and a brief before publishing it so no early start
+    /// omits the one or gives the other to a program that refuses it.
     pub(super) fn locate_chat_program(&mut self, cx: &mut Context<Self>) {
         if self.chats.program != Program::Unknown {
             return;
@@ -234,18 +247,22 @@ impl SheprdWindow {
         let found = executor.spawn(async {
             let program = locate()?;
             let choice = AgentChoice::of(&program);
-            Some((program, choice))
+            let briefs = takes_briefs(&program);
+            Some((program, choice, briefs))
         });
         cx.spawn(async move |this, cx| {
             let found = found.await;
             let _ = this.update(cx, |this, cx| {
                 match found {
-                    Some((program, choice)) => {
+                    Some((program, choice, briefs)) => {
                         this.chats.program = Program::Found(program);
                         this.chats.program_choice = choice;
+                        this.chats.program_briefs = briefs;
+                        this.retry_deferred_local_chat_agents(cx);
                     }
                     None => {
                         this.chats.program = Program::Missing;
+                        this.chats.agents.clear_deferred_local();
                     }
                 }
                 this.refresh_landing_chats();
@@ -499,10 +516,13 @@ impl SheprdWindow {
     }
 
     fn flash_chat_error(&mut self, error: &Error, cx: &mut Context<Self>) {
-        self.show_flash(
-            Flash::warning(fl!("chat-start-failed", error = error.localize())),
-            cx,
-        );
+        let text = fl!("chat-start-failed", error = error.localize());
+        let flash = if matches!(error, Error::SlotBusy) {
+            Flash::hint(text)
+        } else {
+            Flash::warning(text)
+        };
+        self.show_flash(flash, cx);
     }
 
     /// Runs every tick: once the tab exists, types the line that starts the
@@ -546,50 +566,107 @@ impl SheprdWindow {
         let Some(starting) = self.chats.starting.take() else {
             return;
         };
-        let typed = result
+        let created = result
             .map_err(|error| super::Error::from(Error::Request(error)).into())
             .and_then(|response| {
-                crate::worktree_scripts::created_tab(&response).map_err(|error| match error {
-                    crate::Error::WorktreeScripts(crate::worktree_scripts::Error::Response) => {
-                        super::Error::from(Error::Response).into()
-                    }
-                    error => error,
-                })
-            })
-            .and_then(|(tab, pane)| {
-                let line = if starting.remote {
-                    remote_command_line(starting.agent)
-                } else {
-                    command_line(
-                        starting.agent,
-                        self.chats.program_choice,
-                        starting.brief.as_ref(),
-                    )
-                };
-                self.type_script_line(&starting.boot, &pane, &line)?;
-                tracing::info!(
-                    agent = %starting.agent,
-                    %pane,
-                    remote = starting.remote,
-                    "Typed a new chat's line into its tab"
-                );
-                Ok(tab)
+                let terminal = crate::worktree_scripts::created_tab_terminal(&response);
+                crate::worktree_scripts::created_tab(&response)
+                    .map(|(tab, pane)| (tab, pane, terminal))
+                    .map_err(|error| match error {
+                        crate::Error::WorktreeScripts(crate::worktree_scripts::Error::Response) => {
+                            super::Error::from(Error::Response).into()
+                        }
+                        error => error,
+                    })
             });
-        match typed {
-            Ok(tab) => {
-                if starting.focus {
-                    self.navigate_endpoint(&starting.endpoint_id, NavigationTarget::Tab(&tab), cx);
-                }
-                cx.notify();
-            }
+        let (tab, pane, terminal_id) = match created {
+            Ok(created) => created,
             Err(error) => {
                 discard_brief(Some(starting), cx);
                 self.show_flash(
                     Flash::warning(fl!("chat-start-failed", error = error.localize())),
                     cx,
                 );
+                return;
             }
+        };
+        let line = if starting.remote {
+            remote_command_line(starting.agent)
+        } else {
+            command_line(
+                starting.agent,
+                self.chats.program_choice,
+                starting.brief.as_ref(),
+            )
+        };
+        if starting.focus {
+            match self.type_script_line(&starting.boot, &pane, &line) {
+                Ok(()) => {
+                    tracing::info!(
+                        agent = %starting.agent,
+                        %pane,
+                        remote = starting.remote,
+                        "Typed a new chat's line into its tab"
+                    );
+                    self.navigate_endpoint(&starting.endpoint_id, NavigationTarget::Tab(&tab), cx);
+                    cx.notify();
+                }
+                Err(error) => {
+                    discard_brief(Some(starting), cx);
+                    self.show_flash(
+                        Flash::warning(fl!("chat-start-failed", error = error.localize())),
+                        cx,
+                    );
+                }
+            }
+            return;
         }
+        // Background tabs (`focus: false`, e.g. `sheprd chat new`) are not
+        // viewed by this client, so Herdr drops `ClientShellPaneInput` for
+        // them. Deliver the launch line through Herdr's public API instead
+        // without stealing focus.
+        cx.notify();
+        let send = self.send_background_script_line(
+            &starting.boot,
+            &pane,
+            terminal_id.as_deref(),
+            &line,
+            cx,
+        );
+        let agent = starting.agent;
+        let remote = starting.remote;
+        cx.spawn(async move |this, cx| match send.await {
+            Ok(()) => {
+                tracing::info!(
+                    %agent,
+                    %pane,
+                    remote,
+                    "Typed a new chat's line into its background tab"
+                );
+            }
+            Err(error) => {
+                tracing::warn!(
+                    %agent,
+                    %pane,
+                    remote,
+                    %error,
+                    "Failed to type a new chat's line into its background tab"
+                );
+                let _ = this.update(cx, |this, cx| {
+                    this.show_flash(
+                        Flash::warning(fl!("chat-start-failed", error = error.localize())),
+                        cx,
+                    );
+                });
+                if let Some(brief) = starting.brief {
+                    cx.background_executor()
+                        .spawn(async move { brief.discard() })
+                        .detach();
+                }
+            }
+        })
+        .detach();
+        cx.notify();
     }
 }
 

@@ -6,7 +6,7 @@
 
 use crate::notifications::unsafe_char;
 use sheprd_automation::report::{
-    RunDetail, RunSummary, ScriptStatus, Status, StepRecord, TriggerStatus,
+    RunDetail, RunInput, RunSummary, ScriptStatus, Status, StepRecord, TriggerStatus,
 };
 
 /// A name: a script's, a trigger's, a step kind.
@@ -61,6 +61,11 @@ pub(crate) fn status(status: Status) -> Status {
     Status {
         version: line(&status.version, SHORT),
         daemon,
+        repos: status
+            .repos
+            .into_iter()
+            .map(|repo| line(&repo, PATH))
+            .collect(),
         scripts: status.scripts.into_iter().map(script).collect(),
         runs: status.runs.into_iter().map(run).collect(),
         ..status
@@ -96,8 +101,24 @@ fn run(run: RunSummary) -> RunSummary {
         name: line(&run.name, NAME),
         trigger_name: opt(run.trigger_name, NAME),
         detail: opt(run.detail, REASON),
+        input: run.input.map(input),
         ..run
     }
+}
+
+/// What a run was started for: each pane or space id cut short.
+fn input(input: RunInput) -> RunInput {
+    match input {
+        RunInput::Pane(pane) => RunInput::Pane(line(&pane, SHORT)),
+        RunInput::Spaces(spaces) => {
+            RunInput::Spaces(spaces.iter().map(|space| line(space, SHORT)).collect())
+        }
+    }
+}
+
+/// `runs SCRIPT --json`: each run made safe as a status's are.
+pub(crate) fn runs(runs: Vec<RunSummary>) -> Vec<RunSummary> {
+    runs.into_iter().map(run).collect()
 }
 
 pub(crate) fn detail(detail: RunDetail) -> RunDetail {

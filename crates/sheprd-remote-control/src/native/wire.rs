@@ -35,6 +35,11 @@ pub(crate) enum ClientMessage {
         /// view a screen shows from starting.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         background: bool,
+        /// For `chat`: the phone reads the chat's draft changes. Without
+        /// it each is sent as the attached-client count, which apps that
+        /// predate drafts decode.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        drafts: bool,
     },
     Unsubscribe {
         #[serde(flatten)]

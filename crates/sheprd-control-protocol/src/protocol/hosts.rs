@@ -9,6 +9,8 @@ pub const FORWARD_WAIT_SECONDS: u64 = 20;
 /// How long `ports all` and `ports stop|pause|resume` may wait for a fresh
 /// scan of this computer.
 pub const LOCAL_PORTS_WAIT_SECONDS: u64 = 20;
+/// How long `host pause|resume --tag` may wait for every device's pause write.
+pub const PAUSE_TAG_WAIT_SECONDS: u64 = 30;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -32,6 +34,12 @@ pub enum HostOp {
         host: String,
         paused: bool,
     },
+    /// Pause every saved SSH or cloud device carrying `tag` (or resume them
+    /// when `paused` is false).
+    PauseTag {
+        tag: String,
+        paused: bool,
+    },
     /// Replaces the tags that group `id` in the sidebar.
     Tag {
         id: String,
@@ -44,6 +52,10 @@ pub enum HostOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         host: Option<String>,
     },
+    /// Open the confirmation that updates Sheprd on every connected machine
+    /// running Sheprd and this computer. Only the dialog opens: the user
+    /// confirms there.
+    UpdateAll,
     /// The pull request of the caller's workspace's branch.
     Pr,
     /// Its review comments, loaded on request.
@@ -135,6 +147,7 @@ impl HostOp {
             Self::OpenPort { .. } => FORWARD_WAIT_SECONDS,
             // A command waits for a fresh scan before it lists or asks.
             Self::LocalPorts | Self::SignalPort { .. } => LOCAL_PORTS_WAIT_SECONDS,
+            Self::PauseTag { .. } => PAUSE_TAG_WAIT_SECONDS,
             _ => 0,
         }
     }
@@ -463,6 +476,37 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// `host update --all`: the machines the open confirmation will update,
+    /// and any skipped with why. When `targets` is empty, no dialog opened.
+    UpdateAll {
+        targets: Vec<UpdateTarget>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skipped: Vec<UpdateSkipped>,
+    },
+}
+
+/// One machine a batch Sheprd update (`host update --all` or `fleet update`)
+/// will ask to update once the user confirms.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateTarget {
+    pub host: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    /// True when the machine already knows a newer release waits; false when
+    /// it will check and update if a newer release is available.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offered: bool,
+}
+
+/// One machine left out of a batch Sheprd update, with why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdateSkipped {
+    pub host: String,
+    pub reason: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

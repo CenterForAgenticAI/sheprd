@@ -398,6 +398,9 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::PortSignal) => {
                 self.confirm_port_signal(window, cx);
             }
+            "enter" if self.menu.page == Some(Page::LockUnlock) => {
+                self.confirm_lock_unlock(window, cx);
+            }
             "enter" if self.menu.page == Some(Page::RemoteUpdate) => {
                 self.remote_update_enter(window, cx);
             }

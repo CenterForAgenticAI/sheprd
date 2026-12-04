@@ -136,9 +136,13 @@ struct ConnectionToast: View {
     }
 }
 
-extension EnvironmentValues {
-    /// How tall the connection toast over this screen is, 0 when none shows.
-    @Entry var connectionToastHeight: CGFloat = 0
+/// How tall the connection toast over a screen is, 0 when none shows. An
+/// object rather than an environment value: a changed value redraws every
+/// open menu below it, and iOS scrolls a menu drawn again back to its top.
+@MainActor
+@Observable
+private final class ConnectionToastSpace {
+    var height: CGFloat = 0
 }
 
 extension View {
@@ -165,23 +169,23 @@ extension View {
 
 private struct ConnectionToastHost: ViewModifier {
     @Binding var pairing: Bool
-    @State private var height: CGFloat = 0
+    @State private var space = ConnectionToastSpace()
 
     func body(content: Content) -> some View {
         content
-            .environment(\.connectionToastHeight, height)
+            .environment(space)
             .overlay(alignment: .bottom) {
                 ConnectionToast(pairing: $pairing)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
             }
     }
 }
 
 private struct ConnectionToastRoom: ViewModifier {
-    @Environment(\.connectionToastHeight) private var height
+    @Environment(ConnectionToastSpace.self) private var space: ConnectionToastSpace?
 
     func body(content: Content) -> some View {
-        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: height) }
+        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: space?.height ?? 0) }
     }
 }
 

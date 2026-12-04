@@ -13,8 +13,8 @@ fn output(command: &Command, paths: &Paths) -> (ExitCode, String) {
 }
 
 const NIGHTLY: &str = r#"
-herdr.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = "3h" }
-herdr.at("03:00", { tz = "Europe/Paris" }, function(fire)
+sheprd.caps { agents_per_run = 1, tokens_per_day = 2_000_000, wall_time = "3h" }
+sheprd.at("03:00", { tz = "Europe/Paris" }, function(fire)
   pull("main")
   sh("just ci")
   agent { harness = "claude", worktree = "nightly-" .. fire.date, prompt = "Review main." }
@@ -46,7 +46,24 @@ fn parses_every_command() {
             Command::RunNow {
                 file: "a.luau".into(),
                 trigger: Some("deploy".to_owned()),
+                input: None,
                 json: true,
+            },
+        ),
+        (
+            &[
+                "run-now",
+                "a.luau",
+                "--trigger",
+                "pr-gate",
+                "--pane",
+                "w1-p3",
+            ],
+            Command::RunNow {
+                file: "a.luau".into(),
+                trigger: Some("pr-gate".to_owned()),
+                input: Some(RunInput::Pane("w1-p3".to_owned())),
+                json: false,
             },
         ),
         (
@@ -209,7 +226,7 @@ fn errors_are_json_when_asked() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::under(dir.path());
     let file = dir.path().join("broken.luau");
-    fs::write(&file, "herdr.manual(function() end)").unwrap();
+    fs::write(&file, "sheprd.manual(function() end)").unwrap();
     let (code, text) = output(&Command::Check { file, json: true }, &paths);
     assert_eq!(code, ExitCode::FAILURE);
     let value = serde_json::from_str::<serde_json::Value>(&text).unwrap();
@@ -233,6 +250,10 @@ fn status_works_with_no_daemon_and_no_scripts() {
     assert!(!status.daemon.running);
     assert!(status.scripts.is_empty());
     assert_eq!(status.protocol, sheprd_automation::report::PROTOCOL);
+    assert!(
+        !paths.database().exists(),
+        "read-only status should not create a database file on disk"
+    );
 }
 
 #[test]
@@ -262,7 +283,7 @@ fn a_script_is_approved_by_hash_then_can_be_run_by_hand() {
     let script = fixture.script(
         &repo,
         "deploy",
-        "herdr.manual(function() notify(\"go\") end)\n",
+        "sheprd.manual(function() notify(\"go\") end)\n",
     );
     let paths = &fixture.paths;
     let repo_add = Command::Repo {
@@ -313,6 +334,7 @@ fn a_script_is_approved_by_hash_then_can_be_run_by_hand() {
     let run_now = Command::RunNow {
         file: script.clone(),
         trigger: None,
+        input: None,
         json: true,
     };
     let (code, text) = output(&run_now, paths);
@@ -364,6 +386,7 @@ fn commands_that_leave_scripts_to_run_start_the_daemon() {
         Command::RunNow {
             file: "a.luau".into(),
             trigger: None,
+            input: None,
             json: false,
         },
     ] {
@@ -372,7 +395,58 @@ fn commands_that_leave_scripts_to_run_start_the_daemon() {
     for command in [
         Command::Status { json: false },
         Command::Steps { json: false },
+        Command::Samples { json: false },
     ] {
         assert!(!run::leaves_scripts_to_run(&command), "{command:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn samples_list_and_install_sample_into_repository() {
+    let fixture = crate::testing::Fixture::new();
+    let repo = fixture.repo();
+    let paths = &fixture.paths;
+
+    let (code, text) = output(&Command::Samples { json: true }, paths);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let listed: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let ids: Vec<&str> = listed["samples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"pr-greptile-five"), "{ids:?}");
+    assert!(ids.contains(&"pr-fix-ci"), "{ids:?}");
+    assert!(ids.contains(&"triage-issues"), "{ids:?}");
+
+    let install = Command::InstallSample {
+        id: "pr-greptile-five".to_owned(),
+        repo: repo.clone(),
+        json: true,
+    };
+    let (code, text) = output(&install, paths);
+    assert_eq!(code, ExitCode::SUCCESS, "{text}");
+    assert!(
+        repo.join(".herdr/automations/pr-greptile-five.luau")
+            .is_file()
+    );
+
+    // Installing again refuses rather than overwriting local edits.
+    let (code, text) = output(&install, paths);
+    assert_eq!(code, ExitCode::FAILURE, "{text}");
+    assert!(text.contains("already exists"), "{text}");
+
+    // Status immediately sees the registered repo and the new awaiting-approval script.
+    let (code, text) = output(&Command::Status { json: true }, paths);
+    assert_eq!(code, ExitCode::SUCCESS);
+    let status: sheprd_automation::report::Status = serde_json::from_str(&text).unwrap();
+    assert_eq!(status.repos.len(), 1);
+    assert!(
+        status.scripts.iter().any(|s| s.name == "pr-greptile-five"
+            && s.state == sheprd_automation::report::ScriptState::AwaitingApproval),
+        "{:?}",
+        status.scripts
+    );
 }

@@ -1,10 +1,10 @@
 //! The `pull-requests` and `pull-requests-before` cases: an agent that
 //! pushed a branch, opened a pull request, and merged and commented on
 //! others, with the rail open. The first lists them in the rail's Pull
-//! requests section; the second is the same chat without that list.
+//! requests section, above the file it changed; the second is the same chat without that list.
 //! With the `mockup` feature, the app's pull request lookups know three of
-//! them, so their rows show titles and badge colors; the fourth shows as
-//! one no lookup knows.
+//! them, so their rows show titles and badge colors; the fourth, reviewed
+//! on an enterprise managed user's fork, shows as one no lookup knows.
 
 use sheprd_chat_protocol::{
     Entry, EntryId, EntryKind, PullRequest, PullRequestAction, Tool, ToolContent, ToolKind,
@@ -12,6 +12,9 @@ use sheprd_chat_protocol::{
 };
 
 const REPO: &str = "sheprd-labs/sheprd"; // i18n: data
+/// A fork owned by an enterprise managed user, whose name ends in a
+/// `_shortcode`.
+const FORK: &str = "mona_octocorp/sheprd"; // i18n: data
 
 fn shell(id: u64, call: &str, title: &str, output: &str) -> Entry {
     Entry {
@@ -48,6 +51,23 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
         shell(5, "comment", "`gh pr comment 1440 --body-file reply.md`", "https://github.com/sheprd-labs/sheprd/pull/1440#issuecomment-1"), // i18n: data
         Entry {
             id: EntryId(6),
+            kind: EntryKind::Tool(Tool {
+                call_id: "edit".into(),
+                content: vec![ToolContent::Diff {
+                    path: "/work/crates/sheprd-gpui/src/chat/view/rail.rs".into(), // i18n: data
+                    old: Some("work\nplan\nfiles\n".into()), // i18n: data
+                    new: "pulls\nwork\nplan\nfiles\n".into(), // i18n: data
+                }],
+                kind: ToolKind::Edit,
+                locations: Vec::new(),
+                parent: None,
+                started_ms: None,
+                status: ToolStatus::Completed,
+                title: "Edit rail.rs".into(), // i18n: data
+            }),
+        },
+        Entry {
+            id: EntryId(7),
             kind: EntryKind::Agent {
                 text: "Opened #1455, merged #1452, and answered the review on #1440. The rail lists every pull request I touched in this chat.".into(), // i18n: data
             },
@@ -59,7 +79,7 @@ pub(super) fn apply(transcript: &mut Transcript, listed: bool) {
     let pull =
         |number, actions: &[PullRequestAction]| PullRequest::new(REPO, number, actions.to_vec());
     transcript.pull_requests = [
-        pull(1436, &[PullRequestAction::Reviewed]),
+        PullRequest::new(FORK, 1436, vec![PullRequestAction::Reviewed]),
         pull(1440, &[PullRequestAction::Commented]),
         pull(1452, &[PullRequestAction::Merged]),
         pull(

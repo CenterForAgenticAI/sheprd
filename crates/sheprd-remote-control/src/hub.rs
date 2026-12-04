@@ -36,7 +36,7 @@ pub(crate) use layout::{
 pub(crate) use new_workspace::NewWorkspace;
 pub(crate) use observed::observable;
 pub(crate) use row_summary::RowSummary;
-pub(crate) use sessions::wsl_distribution;
+pub(crate) use sessions::{split_id as split_workspace_id, wsl_distribution};
 
 use serde_json::{Value, json};
 use sheprd_chat_protocol::{Agent, Command, EndpointId, Rejection};
@@ -822,6 +822,19 @@ fn direct_command_line(launcher: &Launcher, agent: Agent) -> String {
 /// this computer's own processes cannot read.
 pub(crate) fn in_wsl(id: &str) -> bool {
     sessions::in_wsl(id)
+}
+
+/// The terminal backend that runs `pane`, from the namespace its id is in:
+/// tmux's and Herdr 2's panes are prefixed, Herdr 1's are not.
+pub(crate) fn pane_backend(pane: &str) -> sheprd_backend::TerminalBackend {
+    use sheprd_backend::TerminalBackend;
+    if pane.starts_with("tmux:") {
+        TerminalBackend::Tmux
+    } else if Hub::is_core_pane(pane) {
+        TerminalBackend::Core
+    } else {
+        TerminalBackend::Herdr
+    }
 }
 
 /// A terminal row, for other modules' tests.

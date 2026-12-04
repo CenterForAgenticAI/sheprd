@@ -5,6 +5,8 @@ pub enum Error {
     // keep-sorted start
     #[error(transparent)]
     Apns(#[from] sheprd_apns::Error),
+    #[error(transparent)]
+    Apps(#[from] crate::apps::Error),
     #[error("{argument:?} is not a valid argument")]
     Argument { argument: OsString },
     #[error(transparent)]
@@ -17,7 +19,11 @@ pub enum Error {
     },
     #[error(transparent)]
     Dashboard(#[from] sheprd_relay::ops::Error),
-    #[error("{} has no APNs config", path.display())]
+    #[error("APNs and FCM configs disagree on sandbox mode")]
+    EnvironmentMismatch,
+    #[error(transparent)]
+    Fcm(#[from] crate::fcm::Error),
+    #[error("{} has no APNs or FCM config", path.display())]
     NoApnsConfig { path: PathBuf },
     #[cfg(not(feature = "postgres"))]
     #[error("this relay was built without Postgres")]

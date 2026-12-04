@@ -10,6 +10,7 @@ use sheprd_chat_protocol::{read_frame, write_frame};
 use sheprd_client::private_endpoint::Listener;
 use std::{
     io::{BufReader, BufWriter, Write},
+    net::IpAddr,
     path::Path,
     sync::Arc,
     thread,
@@ -301,13 +302,14 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
         }),
         Request::HostRevoked(revoke) => state.auth().host_revoked(&revoke).map(|()| Response::Done),
         Request::Enroll(enroll) => state.auth().enroll(&enroll, now).map(|device| {
-            Response::Enrolled(control::hosts::Enrolled {
-                device,
-                computer: state.computer.clone(),
-                fingerprint: state.fingerprint.clone(),
-                origins: state.origins(),
-            })
+            let interfaces = super::addresses::system_interfaces();
+            let pairs: Vec<(&str, IpAddr)> = interfaces
+                .iter()
+                .map(|(name, ip)| (name.as_str(), *ip))
+                .collect();
+            Response::Enrolled(enrolled(state, device, &pairs))
         }),
+        Request::DesktopEnroll(enroll) => return desktop_enroll(state, *enroll, now),
         Request::HostRelays => Ok(Response::HostRelays {
             jobs: state.auth().take_host_relays(now),
         }),
@@ -444,6 +446,24 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             stop.send_replace(true);
             return Response::Done;
         }
+        Request::BrowserTabs { snapshot } => {
+            if !snapshot.valid() {
+                return Response::Error {
+                    code: ErrorCode::Unsupported,
+                    message: "Invalid browser tabs".into(),
+                };
+            }
+            if snapshot.boot_id != state.hub.layout().boot {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "The daemon layout changed".into(),
+                };
+            }
+            if state.browser_tabs.borrow().as_ref() != &snapshot {
+                state.browser_tabs.send_replace(Arc::new(snapshot));
+            }
+            return Response::Done;
+        }
         Request::PullRequests { snapshot } => {
             if !snapshot.valid() {
                 return Response::Error {
@@ -567,6 +587,89 @@ fn relay_enroll(state: &State, request: &control::host_relay::Request, now: u64)
     Response::Relayed(outcome)
 }
 
+/// Admits a desktop over SSH (`desktop-enroll`), returning this computer's
+/// relay record and SSH login details so the desktop reaches it through its
+/// relays without direct SSH.
+fn desktop_enroll(state: &State, enroll: control::desktop::DesktopEnroll, now: u64) -> Response {
+    // Check SSH server and host keys without holding the auth lock.
+    let access = match state.auth().ssh_access() {
+        Ok(access) => access.clone(),
+        Err(error) => {
+            return Response::Error {
+                code: ErrorCode::Unsupported,
+                message: error.to_string(),
+            };
+        }
+    };
+    if !access.server_listening() {
+        return Response::Error {
+            code: ErrorCode::Other,
+            message: crate::ssh_access::Error::ServerOff.to_string(),
+        };
+    }
+    let login = match crate::ssh_access::Login::here(&access.host_key_dir) {
+        Ok(login) if !login.host_keys.is_empty() => login,
+        Ok(_) => {
+            return Response::Error {
+                code: ErrorCode::Unsupported,
+                message: "this computer has no SSH host keys to pin".into(),
+            };
+        }
+        Err(error) => {
+            return Response::Error {
+                code: ErrorCode::Other,
+                message: error.to_string(),
+            };
+        }
+    };
+    let Some(relay) = &state.relay else {
+        return Response::Error {
+            code: ErrorCode::NoRelays,
+            message: "this computer listens on no relay".into(),
+        };
+    };
+    let info = match relay.info() {
+        Some(info) => info,
+        None => {
+            if let Some(offer) = enroll.relay_offer.clone()
+                && let Err(error) = relay.share(offer)
+            {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: error.to_string(),
+                };
+            }
+            match relay.info() {
+                Some(info) => info,
+                None => {
+                    return Response::Error {
+                        code: ErrorCode::NoRelays,
+                        message: "this computer listens on no relay".into(),
+                    };
+                }
+            }
+        }
+    };
+    if let Err(error) = state.auth().enroll_desktop(&enroll, now) {
+        return Response::Error {
+            code: ErrorCode::Other,
+            message: error.to_string(),
+        };
+    }
+    relay.devices_changed();
+    let mut enrolled = control::desktop::DesktopEnrolled {
+        computer: state.computer.clone(),
+        identity: info.identity,
+        relays: info.relays,
+        route: info.route,
+        user: login.user,
+        host_keys: login.host_keys,
+        attestation: None,
+    };
+    enrolled.attestation = relay.attest_desktop_enroll(&enrolled, &enroll.dial, &enroll.tunnel);
+    Response::DesktopEnrolled(enrolled)
+}
+
 /// A nonce for the phone whose hint is `hint`, signed with this computer's
 /// CA key, so the phone knows which computer asks before it signs.
 fn presence_challenge(state: &State, hint: &str, now: u64) -> Result<Response, crate::auth::Error> {
@@ -607,6 +710,26 @@ fn sealed_addresses(state: &State, device: &DeviceId) -> Option<String> {
     let sealed =
         crate::apns::seal::seal(&key, &plaintext, crate::apns::seal::ADDRESSES_INFO).ok()?;
     Some(crate::auth::encode(&sealed))
+}
+
+/// Builds an `Enrolled` answer from `state`, ranked with `interfaces` as for a
+/// QR (Tailscale, the LAN, then bridges and loopback) and trimmed to
+/// `MAX_ORIGINS` (`Enrolled::valid`), so a host with many Docker bridges drops
+/// the origins a phone is least likely to reach.
+pub(super) fn enrolled(
+    state: &State,
+    device: DeviceId,
+    interfaces: &[(&str, IpAddr)],
+) -> control::hosts::Enrolled {
+    let mut origins = state.origins();
+    super::addresses::with_interfaces(&mut origins, interfaces);
+    origins.truncate(control::hosts::MAX_ORIGINS);
+    control::hosts::Enrolled {
+        device,
+        computer: state.computer.clone(),
+        fingerprint: state.fingerprint.clone(),
+        origins,
+    }
 }
 
 fn status(state: &State) -> Status {

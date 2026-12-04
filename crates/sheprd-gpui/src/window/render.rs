@@ -9,7 +9,7 @@ use super::{
 use crate::direction::Logical;
 use crate::{
     CheckForUpdates, Minimize, PlaySound, RunCommand, ShowHerdrNotDetected, ShowUpdatePreview,
-    ZoomWindow,
+    UpdateAllSheprd, ZoomWindow,
     actions::{RingBellPreview, ShowToastPreview},
     browser::Shown,
     fonts::StyledFont,
@@ -167,6 +167,7 @@ impl Render for SheprdWindow {
         self.cell_width = self.painter.borrow_mut().cell_width(&font, window, cx);
         // Registers the window for surface-only redraws; see `redraw_terminal`.
         self.surface_signal.read(cx);
+        self.sync_sidebar_file_drag(window, cx);
         let sidebar = self
             .sidebar_column_width(f32::from(window.viewport_size().width))
             .filter(|_| !self.hosted)
@@ -760,6 +761,7 @@ impl Render for SheprdWindow {
                 },
                 _ => self.render_stand_in(slot, &shown, owns_keyboard, cx),
             };
+            let body = self.with_backend_label(body, &shown, slot, terminal_slot == Some(slot), cx);
             let ends = merged.then(|| crate::titlebar::Ends::of(slot.index, count));
             let reach = Reach::of(&pages, slot.index);
             groups.push(self.render_group(slot, body, ends, reach, window, cx));
@@ -865,6 +867,9 @@ impl Render for SheprdWindow {
             .on_action(cx.listener(|this, _: &CheckForUpdates, window, cx| {
                 this.open_app_update(false, window, cx);
                 this.updater.check();
+            }))
+            .on_action(cx.listener(|this, _: &UpdateAllSheprd, window, cx| {
+                this.ask_remote_update_all(crate::remote_update::Scope::Everywhere, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowUpdatePreview, window, cx| {
                 this.open_app_update(true, window, cx);

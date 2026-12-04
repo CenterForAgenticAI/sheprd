@@ -302,14 +302,28 @@ impl SettingsWindow {
         }
     }
 
+    /// Forgets the test when a reload changed the address pages use, as a
+    /// new token file does with the field's text unchanged: its result, or
+    /// its answer still on the way, is not this address's.
+    pub(in crate::settings_window) fn forget_code_test_unless(
+        &mut self,
+        before: &crate::config::CodeConfig,
+    ) {
+        if before.address() != self.config.code.address() {
+            self.code.test = Test::Idle;
+            self.code.generation += 1;
+        }
+    }
+
     /// The address a test asks: the field's, when it holds one, else the
-    /// saved one.
+    /// saved one, carrying the token from `token_file` if there is one.
     fn code_test_url(&self, cx: &App) -> Option<WebUrl> {
         self.code
             .field
             .as_ref()
             .and_then(|field| WebUrl::from_typed(field.input.read(cx).text()).ok())
             .or_else(|| self.config.code.url.clone())
+            .map(|url| self.config.code.with_file_token(url))
     }
 
     /// Asks the server whether it answers, off the UI thread.
@@ -347,10 +361,29 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) -> Div {
         let mode = self.code_mode(cx);
+        let theme = &self.theme;
+        let ecosystem = div()
+            .flex()
+            .flex_col()
+            .child(crate::settings_window::ui::section(
+                theme,
+                &fl!("settings-drill-ecosystem"),
+                None,
+            ))
+            .child(
+                crate::settings_window::ui::card(theme)
+                    .child(self.drill_row(
+                        "code-drill-integrations",
+                        Section::Integrations,
+                        None,
+                        false,
+                        cx,
+                    ))
+                    .child(self.drill_row("code-drill-plugins", Section::Plugins, None, true, cx)),
+            );
         div()
             .flex()
             .flex_col()
-            .gap(px(4.))
             .child(self.render_code_mode(mode, cx))
             .map(|page| match mode {
                 Some(CodeMode::Start) => page.child(self.render_code_start(cx)),
@@ -358,6 +391,7 @@ impl SettingsWindow {
                 None => page,
             })
             .child(self.render_px0_controls(cx))
+            .child(ecosystem)
     }
 
     /// The address of the user's own server, and its check.
@@ -376,25 +410,28 @@ impl SettingsWindow {
         let invalid = self.code.field.as_ref().is_some_and(|field| field.invalid);
         let testing = self.code.test == Test::Testing;
         let can_test = !testing && self.code_test_url(cx).is_some();
-        let button = self
-            .control_choice(
-                "settings-code-test",
-                if testing {
-                    fl!("settings-code-testing")
-                } else {
-                    fl!("settings-code-test")
-                },
-                false,
-                can_test,
-            )
-            .debug_selector(|| "settings-code-test".into())
-            .flex_none()
-            .when(can_test, |button| {
-                button.on_click(cx.listener(|this, _, _, cx| this.test_code_connection(cx)))
-            });
+        let button = crate::settings_window::ui::button(
+            &self.theme,
+            "settings-code-test",
+            if testing {
+                fl!("settings-code-testing")
+            } else {
+                fl!("settings-code-test")
+            },
+            can_test,
+        )
+        .when(can_test, |button| {
+            button.on_click(cx.listener(|this, _, _, cx| this.test_code_connection(cx)))
+        });
         self.control_card(&fl!("settings-code-server"))
             .child(self.control_note(fl!("settings-code-address-note")))
             .child(field)
+            .when_some(self.config.code.token_file.as_ref(), |card, path| {
+                card.child(self.control_note(fl!(
+                    "settings-code-token-file",
+                    path = sheprd_client::text::safe_text(&path.to_string_lossy(), 200)
+                )))
+            })
             .when(invalid, |card| {
                 card.child(
                     self.control_note(fl!("settings-code-address-invalid", example = EXAMPLE)),
@@ -409,6 +446,7 @@ impl SettingsWindow {
                     .child(button)
                     .children(self.render_code_test_result()),
             )
+            .into_element()
     }
 
     /// What the last test found: an icon, what it means, and what the

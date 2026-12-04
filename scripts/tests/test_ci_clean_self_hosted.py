@@ -57,6 +57,18 @@ class CleanSelfHosted(unittest.TestCase):
         self.assertEqual((self.root / "tracked").read_text(), "kept\n")
         self.assertTrue(all(path.exists() for path in files.values()))
 
+    def test_job_finds_the_installed_toolchain_when_the_service_path_omits_it(self):
+        with tempfile.TemporaryDirectory() as temp:
+            cargo_home = Path(temp) / "cargo"
+            rustup = cargo_home / "bin/rustup"
+            rustup.parent.mkdir(parents=True)
+            rustup.touch(mode=0o755)
+            job_path = Path(temp) / "github_path"
+            job_path.write_text("/existing/bin\n")
+            env = dict(os.environ, CARGO_HOME=str(cargo_home), GITHUB_PATH=str(job_path), PATH="/usr/bin:/bin")
+            subprocess.run(["bash", str(SCRIPT)], cwd=self.root, env=env, check=True)
+            self.assertEqual(job_path.read_text().splitlines(), ["/existing/bin", str(rustup.parent)])
+
     def test_incremental_caches_go_first(self):
         files = self.build()
         # 800 KB is over three quarters of 10 "GB" (750 KB); 500 KB is not.
@@ -90,6 +102,39 @@ class CleanSelfHosted(unittest.TestCase):
         result = subprocess.run(["bash", str(SCRIPT)], cwd=self.root, env=env, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("SHEPRD_CI_TARGET_LIMIT_GB must be a whole number", result.stderr)
+
+    def test_old_timestamp_out_dir_files_survive_when_build_unit_is_fresh(self):
+        files = self.build()
+        (self.root / "target/.ci-clean-v2").touch()
+        bindgen = self.file("debug/build/libsqlite3-sys-abc/out/bindgen.rs", 20, read_long_ago=True)
+        stamp = self.file("debug/build/libsqlite3-sys-abc/invoked.timestamp", 1)
+        fp = self.file("debug/.fingerprint/libsqlite3-sys-abc/run-build-script-build-script-build", 1)
+        stale_out = self.file("debug/build/old-crate-def/out/gen.rs", 20, read_long_ago=True)
+        stale_stamp = self.file("debug/build/old-crate-def/invoked.timestamp", 1, read_long_ago=True)
+        stale_fp = self.file("debug/.fingerprint/old-crate-def/run-build-script-build-script-build", 1)
+
+        output = self.clean(limit=6)
+        self.assertIn("dropped what no build read in 3 days", output)
+        self.assertFalse(files["stale"].exists())
+        self.assertTrue(files["fresh"].exists())
+        # Active build unit keeps copied files that carry old crate timestamps.
+        self.assertTrue(bindgen.exists() and stamp.exists() and fp.exists())
+        # Stale build unit is removed together with its matching fingerprint.
+        self.assertFalse(stale_out.exists() or stale_stamp.exists() or stale_fp.exists())
+
+    def test_one_time_migration_clears_poisoned_build_script_fingerprints(self):
+        files = self.build()
+        lib = self.file("debug/build/libsqlite3-sys-abc/out/libsqlite3.a", 10)
+        fp = self.file("debug/.fingerprint/libsqlite3-sys-abc/run-build-script-build-script-build", 1)
+        self.clean(limit=100)
+        self.assertFalse(lib.exists() or fp.exists())
+        self.assertTrue((self.root / "target/.ci-clean-v2").exists())
+        self.assertTrue(files["fresh"].exists())
+        # Once migrated, subsequent cleans leave fresh build-script state intact.
+        lib2 = self.file("debug/build/libsqlite3-sys-abc/out/libsqlite3.a", 10)
+        fp2 = self.file("debug/.fingerprint/libsqlite3-sys-abc/run-build-script-build-script-build", 1)
+        self.clean(limit=100)
+        self.assertTrue(lib2.exists() and fp2.exists())
 
 
 if __name__ == "__main__":

@@ -62,7 +62,10 @@ impl Counts {
     fn count(self, panel: ActivityPanel) -> Option<Count> {
         match panel {
             ActivityPanel::Overview => Some(self.needs),
-            ActivityPanel::Workspaces | ActivityPanel::Usage | ActivityPanel::Traces => None,
+            ActivityPanel::Workspaces
+            | ActivityPanel::Usage
+            | ActivityPanel::Traces
+            | ActivityPanel::Memory => None,
             ActivityPanel::Ports => Some(self.ports),
             ActivityPanel::PullRequests => Some(self.pull_requests),
             ActivityPanel::Issues => Some(self.issues),
@@ -108,7 +111,9 @@ impl SheprdWindow {
             // a server starting is not news, so it carries no time.
             ports: Count {
                 items: if self.config.sidebar_style.ports_count {
-                    self.local_ports.serving().unwrap_or(0)
+                    self.local_ports
+                        .serving_with(|pid| self.local_port_owner(pid).is_some())
+                        .unwrap_or(0)
                 } else {
                     0
                 },

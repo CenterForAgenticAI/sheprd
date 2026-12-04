@@ -60,13 +60,6 @@ settings-unit-seconds = 秒
 # A host with no colour of its own, in place of a colour's hex code.
 settings-swatch-none = なし
 
-## Groups of pages in the section list.
-
-settings-group-appearance = 外観
-settings-group-behaviour = 動作
-settings-group-connect = 接続
-settings-group-advanced = 詳細
-
 ## Pages, and the line under each page's title.
 
 settings-section-general = 一般
@@ -143,6 +136,8 @@ settings-sidebar-device-icons = デバイスのアイコンを表示
 settings-sidebar-device-icons-description = 各デバイス名の前に付くマーク（このマシン、クラウドプロバイダ、SSH）です。
 settings-sidebar-gpu-load = GPU とビデオメモリを表示
 settings-sidebar-gpu-load-description = 各ホストの GPU 使用率と VRAM を CPU とメモリの下の行に表示します。コンパクトなレイアウトでは名前の後に GPU ゲージを表示します。デフォルトはオフです。
+settings-sidebar-disk-space = ディスク容量を表示
+settings-sidebar-disk-space-description = 各ホストのホームボリュームの使用率と空き容量を負荷の下の行に表示します。コンパクトなレイアウトでは名前の後にディスクゲージを表示します。デフォルトはオフです。
 settings-sidebar-load = ホストの負荷
 settings-sidebar-load-description = Moonframe ウィンドウのサイドバーに表示する各ホストの CPU、メモリ、GPU です。コンパクトは名前の横に使用率を表示し、詳細は名前の下の行にグラフとビデオメモリを表示します。
 settings-sidebar-indent = インデント
@@ -170,6 +165,8 @@ settings-status-system-load = CPU とメモリ
 settings-status-system-load-description = CPU とメモリを非表示にすると、サイドバーのホスト行からも削除されます。
 settings-status-gpu = GPU とビデオメモリ
 settings-status-gpu-description = 選択中のホストの GPU 使用率と VRAM です。nvidia-smi、amdgpu ドライバ、または Mac では ioreg から取得します。デフォルトはオフです。
+settings-status-disk = ディスク容量
+settings-status-disk-description = 選択中のホストのホームボリュームの使用率と空き容量です。80% で黄色、90% で赤になります。デフォルトはオフです。
 settings-status-network-quality = ネットワークの遅延とパケットロス
 settings-status-network-quality-description = このマシンから 15 秒ごとに 1.1.1.1:443 への TCP 接続 1 回の時間を計測します。通信量は 1 日あたり約 1 MB です。
 settings-status-keep-awake = スリープさせない
@@ -195,6 +192,8 @@ settings-general-browser-skill = ローカルのエージェントにブラウ�
 settings-general-browser-skill-description = ~/.claude と ~/.agents にインストールされ、常に最新の状態に保たれます。
 settings-general-launch-at-login = ログイン時に起動
 settings-general-launch-at-login-description = Windows にサインインしたときに Sheprd を開きます。
+settings-general-auto-update = アップデートを自動的にインストール
+settings-general-auto-update-description = 新しいリリースが利用可能になると、Sheprd を自動的にダウンロードしてインストールし、再起動します。ターミナルとエージェントは実行されたままになります。
 settings-general-update-beta = ベータ版をインストール
 settings-general-update-beta-description = ベータ版は安定版に昇格する前にリリースされます。オフにしてもダウングレードはされません。オンの間、Homebrew でのインストールはその場でアップデートされます。
 settings-tabs-layout = タブのレイアウト

@@ -24,8 +24,13 @@ pub enum Error {
     NoHome,
     #[error("{} is not in a personal or repository automations folder", .0.display())]
     NotAutomation(PathBuf),
-    #[error("{0} is not approved on this host in its current form; run `herdr-automate approve`")]
+    #[error("{0} is not approved on this host in its current form; run `sheprd-automate approve`")]
     NotApproved(String),
+    #[error("{script} has no such trigger declared with for_each = \"{for_each}\"")]
+    NotForEach {
+        script: String,
+        for_each: &'static str,
+    },
     #[error("{} is not a git repository", .0.display())]
     NotRepository(PathBuf),
     #[error("run {0} is not running")]
@@ -34,8 +39,10 @@ pub enum Error {
     NoRun(i64),
     #[error("no script {} is known; is its repository added with `repo add`?", .0.display())]
     NoScript(PathBuf),
+    #[error("sample script already exists at {}", .0.display())]
+    SampleExists(PathBuf),
     #[error(
-        "the state database has schema {found}; this herdr-automate reads schema {} and older",
+        "the state database has schema {found}; this sheprd-automate reads schema {} and older",
         crate::store::SCHEMA_VERSION
     )]
     Schema { found: i64 },
@@ -45,8 +52,12 @@ pub enum Error {
     Settings(#[from] crate::settings::Error),
     #[error("state database: {0}")]
     Store(#[from] rusqlite::Error),
-    #[error("the daemon did not start within {seconds} seconds; see `herdr-automate log --daemon`")]
+    #[error(
+        "the daemon did not start within {seconds} seconds; see `sheprd-automate log --daemon`"
+    )]
     StartTimeout { seconds: u64 },
+    #[error("unknown sample `{0}`; run `sheprd-automate samples` to list available samples")]
+    UnknownSample(String),
 }
 
 impl Error {

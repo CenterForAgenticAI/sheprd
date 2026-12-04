@@ -161,12 +161,51 @@ impl CoreTerminals {
         self.backend_of(host)
     }
 
+    pub(crate) fn active_terminal(&self, tab: TabId) -> Option<&TerminalId> {
+        Some(&self.tabs.get(&tab)?.active)
+    }
+
     /// Every terminal of `tab`, the panes a zoom hides included.
     pub(crate) fn tab_terminals(&self, tab: TabId) -> Vec<&TerminalId> {
         self.tabs
             .get(&tab)
             .map(|shown| shown.panes.terminals())
             .unwrap_or_default()
+    }
+
+    /// Live panes and observer flag of `tab`, when this window holds it.
+    pub(crate) fn tab_layout(&self, tab: TabId) -> Option<(&super::panes::Panes, bool)> {
+        self.tabs
+            .get(&tab)
+            .map(|shown| (&shown.panes, shown.observe))
+    }
+
+    /// Whether any pane of `tab` currently holds keyboard focus in `window`.
+    pub(crate) fn tab_holds_focus(&self, tab: TabId, window: &Window, cx: &gpui::App) -> bool {
+        self.views.iter().any(|((shown, _), view)| {
+            *shown == tab && view.read(cx).focus_handle().contains_focused(window, cx)
+        })
+    }
+
+    /// Saved deferred focus target, so background tab closes can preserve it.
+    pub(crate) fn focus_wanted(&self) -> Option<TabId> {
+        self.focus_wanted
+    }
+
+    /// Restores a previously captured deferred focus target.
+    pub(crate) fn set_focus_wanted(&mut self, tab: Option<TabId>) {
+        self.focus_wanted = tab;
+    }
+
+    /// Applies a fresh authoritative core terminal listing for `host`.
+    pub(crate) fn apply_core_list(
+        &mut self,
+        host: &Host,
+        list: Vec<TerminalInfo>,
+        read_at: Instant,
+    ) -> bool {
+        self.infos_of_mut(host)
+            .is_some_and(|infos| infos.apply_core_list(list, read_at))
     }
 
     /// The tabs of the kept workspace `workspace` on `scope`'s host that
@@ -276,6 +315,19 @@ impl CoreTerminals {
             .insert(tab, super::TabPanes::new(host, panes, false));
     }
 
+    /// Shows a multi-pane layout of `host`'s core in `tab` for tests.
+    #[cfg(test)]
+    pub(crate) fn show_panes_on_host_for_test(
+        &mut self,
+        tab: TabId,
+        host: Host,
+        panes: super::panes::Panes,
+        observe: bool,
+    ) {
+        self.tabs
+            .insert(tab, super::TabPanes::new(host, panes, observe));
+    }
+
     /// A terminal for `purpose` on `host` that started as `outcome` says,
     /// waiting to be placed.
     #[cfg(test)]
@@ -308,6 +360,15 @@ impl CoreTerminals {
     ) -> bool {
         let mut changed = false;
         for host in self.hosts() {
+            let poll_tmux = cfg!(feature = "tmux")
+                && ((host == Host::Local && tmux_preferred)
+                    || self.tabs.values().any(|shown| {
+                        shown.host == host
+                            && shown.panes.terminals().into_iter().any(TerminalId::is_tmux)
+                    }));
+            if !poll_tmux && let Some(infos) = self.infos_of_mut(&host) {
+                changed |= infos.clear_tmux_available();
+            }
             if !self
                 .infos_of(&host)
                 .is_some_and(|infos| infos.needs_poll(now))
@@ -324,18 +385,13 @@ impl CoreTerminals {
                 .then(|| self.backend_of(&host).cloned())
                 .flatten()
                 .map(super::provider::Provider::Core);
-            let tmux = if cfg!(feature = "tmux")
-                && ((host == Host::Local && tmux_preferred)
-                    || self.tabs.values().any(|shown| {
-                        shown.host == host
-                            && shown.panes.terminals().into_iter().any(TerminalId::is_tmux)
-                    })) {
-                self.tmux_on(&host, 0)
-            } else {
-                None
-            };
+            let tmux = poll_tmux.then(|| self.tmux_on(&host, 0)).flatten();
+            let has_tmux = tmux.is_some();
             if let Some(infos) = self.infos_of_mut(&host) {
                 changed |= infos.poll(core, tmux, now);
+                if !has_tmux {
+                    changed |= infos.clear_tmux_available();
+                }
             }
         }
         changed
@@ -433,27 +489,7 @@ impl SheprdWindow {
             }
             changed = true;
             if connected && self.core_terminals.backend_of(&host).is_none() {
-                let terminals = &self.core_terminals;
-                let fallback = (host == Host::Local)
-                    .then(|| match &terminals.fallback {
-                        super::fallback::Fallback::Shown(_, view)
-                            if !view.read(cx).terminal().is_tmux() =>
-                        {
-                            Some(view.clone())
-                        }
-                        _ => None,
-                    })
-                    .flatten();
-                let views: Vec<_> = terminals
-                    .views
-                    .iter()
-                    .filter(|((tab, id), _)| terminals.host_of(*tab) == host && !id.is_tmux())
-                    .map(|(_, view)| view.clone())
-                    .chain(fallback)
-                    .collect();
-                for view in views {
-                    view.update(cx, |view, cx| view.set_stale(cx));
-                }
+                self.stale_core_views(&host, cx);
             }
             let failed = match self.core_terminals.hub_of(&host).map(Hub::state) {
                 Some(State::Unavailable(error)) => Some(std::sync::Arc::clone(error)),
@@ -477,6 +513,41 @@ impl SheprdWindow {
             self.start_core_shell();
             cx.notify();
         }
+    }
+
+    /// Marks every Herdr 2 view of `host`, the stand-in shell's included, as
+    /// on a link that ended, so each attaches again once the hub has a core.
+    fn stale_core_views(&mut self, host: &Host, cx: &mut Context<Self>) {
+        let terminals = &self.core_terminals;
+        let fallback = (*host == Host::Local)
+            .then(|| match &terminals.fallback {
+                super::fallback::Fallback::Shown(_, view)
+                    if !view.read(cx).terminal().is_tmux() =>
+                {
+                    Some(view.clone())
+                }
+                _ => None,
+            })
+            .flatten();
+        let views: Vec<_> = terminals
+            .views
+            .iter()
+            .filter(|((tab, id), _)| terminals.host_of(*tab) == *host && !id.is_tmux())
+            .map(|(_, view)| view.clone())
+            .chain(fallback)
+            .collect();
+        for view in views {
+            view.update(cx, |view, cx| view.set_stale(cx));
+        }
+    }
+
+    /// Takes `core`, a link a start made to the core it restarted or found
+    /// restarted (`super::heal`), as this computer's. The views on the old
+    /// link are marked stale first: it may have ended before a poll saw it,
+    /// and then none would notice, so they would never attach again.
+    pub(super) fn adopt_local_core(&mut self, core: CoreBackend, cx: &mut Context<Self>) {
+        self.stale_core_views(&Host::Local, cx);
+        self.core_terminals.hub.adopt(core);
     }
 
     /// Tells the user why a terminal wanted for `purpose` did not start. A

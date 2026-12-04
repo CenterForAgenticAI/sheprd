@@ -273,7 +273,7 @@ The phone sends:
 
 ```json
 {"type": "subscribe", "view": "home"}
-{"type": "subscribe", "view": "chat", "pane": "p1", "since": {"epoch": "uuid", "seq": 41}}
+{"type": "subscribe", "view": "chat", "pane": "p1", "since": {"epoch": "uuid", "seq": 41}, "drafts": true}
 {"type": "subscribe", "view": "term", "pane": "p2", "size": {"cols": 46, "rows": 30}}
 {"type": "unsubscribe", "view": "chat", "pane": "p1"}
 {"type": "term_scroll", "pane": "p2", "lines": 3}
@@ -288,6 +288,12 @@ at most eight views; when it is full, a view a screen shows takes a
 background chat's place, which ends with `error` "this chat gave way to
 a view on screen", and a background chat never takes another view's
 place. The phone follows at most three in the background per computer.
+
+`drafts` (multi-device drafts) is optional and only read for `chat`:
+`true` says the phone reads the chat's `draft` changes, the unsent text of its composers, which
+it shows and edits with `set_draft` commands. Without it each is sent as a
+`clients` change with the current count, so apps before drafts keep
+their cursor.
 
 `size` is optional and only read for `term`: the columns and rows the
 phone draws. While the view runs, the daemon holds a direct terminal
@@ -1152,7 +1158,7 @@ A `ios-testflight` job in `.github/workflows/ios.yml` builds and uploads on
 every push to `main` that touches `ios/**` or the v2 fixtures, and on each
 release tag; pull requests run only `ios-test` and the unsigned build.
 
-- `xcode-27` runner (macOS 27, Xcode 27): App Store Connect requires the iOS 27 SDK from April 2027, and the workflow fails on an older one.
+- The upload runs on GitHub's `xcode-27` runner (macOS 27, Xcode 27), never on our own Macs, since it imports signing keys; the tests and unsigned build use our macOS 27 runners (`CI_MACOS_RUNNER`) for members' code. App Store Connect requires the iOS 27 SDK from April 2027, and both jobs fail on an older one.
 - `xcodegen`, then `xcodebuild archive` with automatic signing through an
   App Store Connect API key (`-allowProvisioningUpdates
   -authenticationKeyPath ... -authenticationKeyID ... -authenticationKeyIssuerID ...`),

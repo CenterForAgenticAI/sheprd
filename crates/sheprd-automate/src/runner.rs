@@ -12,12 +12,13 @@ use crate::{
     steps::{self, StepContext},
     store::{StepRow, Store, Switch},
 };
+use passes::{Pass, choose_passes, nothing_to_do};
 use sheprd_automation::{
-    End, Kind, Limits, Plan, Source, Values, Verdict, Walker,
-    report::{RunState, StepState},
+    End, Kind, Limits, Plan, PrValues, Source, SpaceValues, Values, Verdict, Walker,
+    report::{ForEach, RunInput, RunState, StepState},
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fmt,
     path::PathBuf,
     sync::{
@@ -40,6 +41,9 @@ pub struct Job {
     /// `{date}` and `{time}` in the trigger's zone.
     pub date: String,
     pub time: String,
+    /// What a person started a `for_each` run for: a chat's pane, whose PR
+    /// is the only one it goes through, or the spaces it goes through.
+    pub input: Option<RunInput>,
     pub stop: Arc<AtomicBool>,
 }
 
@@ -107,13 +111,23 @@ pub fn execute(
             detail: Some(format!("the script has no trigger {}", job.trigger + 1)),
         });
     };
-    let mut walker = Walker::new(trigger);
     let deadline = Instant::now() + plan.caps.wall_time;
     let reserved = Cell::new(None);
+    let pr = RefCell::new(PrValues::default());
+    let space = RefCell::new(SpaceValues::default());
+    let agents = Cell::new(0u32);
+    let reserve_agent = || -> std::result::Result<Reservation, String> {
+        let count = agents.get();
+        let slot = agent_cap(&store, settings, slots, &plan, &job.path, count)
+            .map_err(|halt| halt.to_string())?;
+        agents.set(count + 1);
+        Ok(slot)
+    };
     let context = StepContext {
         paths,
         store: &store,
         drive,
+        gh: settings.gh.as_deref(),
         run: job.run,
         script_path: &job.path,
         script_name: &job.source.name,
@@ -121,116 +135,170 @@ pub fn execute(
         worktree: job.worktree.as_ref(),
         stop: &job.stop,
         reserved: &reserved,
+        reserve_agent: &reserve_agent,
+        pr: (trigger.for_each == Some(ForEach::Pr)).then_some(&pr),
         now,
     };
-    let mut log_tails = Vec::<Option<String>>::new();
-    let mut run_ids = Vec::<Option<String>>::new();
-    let mut agents = 0u32;
-    let mut failure = None::<String>;
-    let end = job
-        .source
-        .load(Limits::default())?
-        .run(job.trigger, |call| {
-            let position = u32::try_from(log_tails.len() + 1).unwrap_or(u32::MAX);
-            if job.stop.load(Ordering::Relaxed) {
-                return Verdict::Halt(Halt::Stopped);
+    let (passes, mut notes) = match choose_passes(settings, drive, job, trigger.for_each, deadline)
+    {
+        Ok(Some(chosen)) => chosen,
+        Ok(None) => {
+            return Ok(Ended {
+                state: RunState::Completed,
+                detail: Some(nothing_to_do(job, trigger.for_each)),
+            });
+        }
+        Err(detail) => {
+            return Ok(Ended {
+                state: RunState::Failed,
+                detail: Some(detail),
+            });
+        }
+    };
+    let mut position = 0u32;
+    let mut stopped = Vec::new();
+    for pass in passes {
+        // Each pass is a run of its own on the same approved plan: a fresh
+        // script, its own walker, and its own `{log_tail:N}` numbering.
+        let label = pass.label();
+        let (for_pr, for_space) = match pass {
+            Pass::Once => (false, false),
+            Pass::Pr(values) => {
+                *pr.borrow_mut() = values;
+                (true, false)
             }
-            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-                return Verdict::Halt(Halt::WallTime);
-            };
-            if !walker.expects(call) {
-                return Verdict::Halt(Halt::OffPlan);
+            Pass::Space(values) => {
+                *space.borrow_mut() = values;
+                (false, true)
             }
-            if call.step.kind() == Kind::Agent {
-                match agent_cap(&store, settings, slots, &plan, &job.path, agents) {
-                    Ok(slot) => reserved.set(Some(slot)),
-                    Err(halt) => return Verdict::Halt(halt),
+        };
+        let mut walker = Walker::new(trigger);
+        let mut log_tails = Vec::<Option<String>>::new();
+        let mut run_ids = Vec::<Option<String>>::new();
+        let mut failure = None::<String>;
+        let end = job
+            .source
+            .load(Limits::default())?
+            .run(job.trigger, |call| {
+                position = position.saturating_add(1);
+                if job.stop.load(Ordering::Relaxed) {
+                    return Verdict::Halt(Halt::Stopped);
                 }
-                agents += 1;
-            }
-            let values = Values {
-                date: &job.date,
-                time: &job.time,
-                log_tails: &log_tails,
-                run_ids: &run_ids,
-            };
-            let resolved = call.resolve(&values);
-            let summary = resolved.call.to_string();
-            let kind = call.step.kind().name();
-            let _ = store.start_step(job.run, position, kind, &summary, now());
-            let timeout = call
-                .timeout
-                .map_or(remaining, |timeout| timeout.min(remaining));
-            let result = steps::execute(&context, &resolved, position, timeout);
-            // A start that failed before its row was recorded frees its slot.
-            drop(reserved.take());
-            let row = StepRow {
-                run: job.run,
-                position,
-                kind: kind.to_owned(),
-                summary,
-                started_at: 0,
-                finished_at: None,
-                state: if result.ok {
-                    StepState::Succeeded
-                } else {
-                    StepState::Failed
-                },
-                exit: result.exit,
-                log_tail: result.log_tail.clone(),
-                worktree: result.worktree.clone(),
-                pane: result.pane.clone(),
-                cpu_ms: result.cpu_ms,
-                peak_memory: result.peak_memory,
-                terminals: drive.terminals(),
-            };
-            let _ = store.finish_step(job.run, position, &row, now());
-            if !result.ok && call.check {
-                failure = Some(format!("step {position} ({kind}) failed"));
-            }
-            log_tails.push(Some(result.log_tail));
-            run_ids.push(result.run_id);
-            walker.record(result.ok);
-            // A stop that ended the step ends the run, whatever the step's
-            // result would make the script do next.
-            if job.stop.load(Ordering::Relaxed) {
-                return Verdict::Halt(Halt::Stopped);
-            }
-            if result.ok {
-                Verdict::Succeeded
-            } else {
-                Verdict::Failed
-            }
-        });
-    Ok(match end {
-        Ok(End::Completed) => Ended {
-            state: RunState::Completed,
-            detail: None,
-        },
-        Ok(End::Stopped { .. }) => Ended {
-            state: RunState::Stopped,
-            detail: failure,
-        },
-        Ok(End::Halted { step, halt }) => {
-            if halt == Halt::ScriptTokens {
-                let _ = store.set_switch(
-                    &job.path,
-                    &Switch {
-                        paused: true,
-                        disabled: false,
-                        reason: Some("reached its daily token budget".to_owned()),
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    return Verdict::Halt(Halt::WallTime);
+                };
+                if !walker.expects(call) {
+                    return Verdict::Halt(Halt::OffPlan);
+                }
+                if call.step.kind() == Kind::Agent {
+                    let count = agents.get();
+                    match agent_cap(&store, settings, slots, &plan, &job.path, count) {
+                        Ok(slot) => reserved.set(Some(slot)),
+                        Err(halt) => return Verdict::Halt(halt),
+                    }
+                    agents.set(count + 1);
+                }
+                let resolved = {
+                    let (pr, space) = (pr.borrow(), space.borrow());
+                    call.resolve(&Values {
+                        date: &job.date,
+                        time: &job.time,
+                        log_tails: &log_tails,
+                        run_ids: &run_ids,
+                        pr: for_pr.then_some(&*pr),
+                        space: for_space.then_some(&*space),
+                    })
+                };
+                let summary = match &label {
+                    Some(label) => format!("{label} · {}", resolved.call),
+                    None => resolved.call.to_string(),
+                };
+                let kind = call.step.kind().name();
+                let _ = store.start_step(job.run, position, kind, &summary, now());
+                let timeout = call
+                    .timeout
+                    .map_or(remaining, |timeout| timeout.min(remaining));
+                let result = steps::execute(&context, &resolved, position, timeout);
+                // A start that failed before its row was recorded frees its slot.
+                drop(reserved.take());
+                let row = StepRow {
+                    run: job.run,
+                    position,
+                    kind: kind.to_owned(),
+                    summary,
+                    started_at: 0,
+                    finished_at: None,
+                    state: if result.ok {
+                        StepState::Succeeded
+                    } else {
+                        StepState::Failed
                     },
-                );
+                    exit: result.exit,
+                    log_tail: result.log_tail.clone(),
+                    worktree: result.worktree.clone(),
+                    pane: result.pane.clone(),
+                    cpu_ms: result.cpu_ms,
+                    peak_memory: result.peak_memory,
+                    terminals: drive.terminals(),
+                };
+                let _ = store.finish_step(job.run, position, &row, now());
+                if !result.ok && call.check {
+                    failure = Some(format!("step {position} ({kind}) failed"));
+                }
+                log_tails.push(Some(result.log_tail));
+                run_ids.push(result.run_id);
+                walker.record(result.ok);
+                // A stop that ended the step ends the run, whatever the step's
+                // result would make the script do next.
+                if job.stop.load(Ordering::Relaxed) {
+                    return Verdict::Halt(Halt::Stopped);
+                }
+                if result.ok {
+                    Verdict::Succeeded
+                } else {
+                    Verdict::Failed
+                }
+            });
+        let prefix = label.map(|label| format!("{label}: ")).unwrap_or_default();
+        match end {
+            // A pass that stopped leaves the other pull requests to go on.
+            Ok(End::Completed) => {}
+            Ok(End::Stopped { .. }) => {
+                stopped.push(format!("{prefix}{}", failure.unwrap_or_default()));
             }
-            Ended {
-                state: RunState::Halted,
-                detail: Some(format!("halted before step {}: {halt}", step + 1)),
+            Ok(End::Halted { halt, .. }) => {
+                if halt == Halt::ScriptTokens {
+                    let _ = store.set_switch(
+                        &job.path,
+                        &Switch {
+                            paused: true,
+                            disabled: false,
+                            reason: Some("reached its daily token budget".to_owned()),
+                        },
+                    );
+                }
+                return Ok(Ended {
+                    state: RunState::Halted,
+                    detail: Some(format!("{prefix}halted before step {position}: {halt}")),
+                });
+            }
+            Err(error) => {
+                return Ok(Ended {
+                    state: RunState::Failed,
+                    detail: Some(format!("{prefix}{error}")),
+                });
             }
         }
-        Err(error) => Ended {
-            state: RunState::Failed,
-            detail: Some(error.to_string()),
-        },
+    }
+    let state = if stopped.is_empty() {
+        RunState::Completed
+    } else {
+        RunState::Stopped
+    };
+    notes.extend(stopped);
+    Ok(Ended {
+        state,
+        detail: (!notes.is_empty()).then(|| notes.join("; ")),
     })
 }
 
@@ -286,6 +354,8 @@ pub fn start_of_day() -> i64 {
         .map(|midnight| midnight.timestamp().as_second())
         .unwrap_or_else(|_| now() - 86_400)
 }
+
+mod passes;
 
 #[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used)]

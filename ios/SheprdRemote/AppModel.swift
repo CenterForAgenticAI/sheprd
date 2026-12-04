@@ -16,14 +16,20 @@ enum Route: Codable, Hashable {
     case chat(PaneKey, title: String)
     case term(PaneKey, title: String)
     case workspace(WorkspaceKey)
+    /// Every worktree of a workspace's repository (`WorktreesScreen`).
+    case worktrees(WorkspaceKey)
     case changes(WorkspaceKey)
+    /// A browser tab the computer serves (`ServedBrowserScreen`).
+    case browser(BrowserKey, title: String)
 
     /// Whether this opens the same tab as `other`, whatever either's title:
     /// a renamed chat, or a tab opened before its name arrived, is still it.
     func opensSameTab(as other: Route) -> Bool {
         switch (self, other) {
         case let (.chat(one, _), .chat(two, _)), let (.term(one, _), .term(two, _)): one == two
-        case let (.workspace(one), .workspace(two)), let (.changes(one), .changes(two)): one == two
+        case let (.workspace(one), .workspace(two)), let (.worktrees(one), .worktrees(two)),
+             let (.changes(one), .changes(two)): one == two
+        case let (.browser(one, _), .browser(two, _)): one == two
         default: false
         }
     }
@@ -525,8 +531,10 @@ final class AppModel {
         }
     }
 
-    /// Opens a Live Activity's or notification's link in the app.
-    func open(_ url: URL) {
+    /// Opens a Live Activity's or notification's link in the app. When a
+    /// question notification carried the full `question`, seeds it on the
+    /// chat so the sheet shows at once before the computer answers.
+    func open(_ url: URL, question: Permission? = nil) {
         guard let link = ChatLink(url: url) else { return }
         // The test activity this phone started on itself opens no chat.
         guard link.computerId != SelfTestPush.sender else { return }
@@ -542,6 +550,7 @@ final class AppModel {
         let terminal = fleet.terminalItems.first { $0.computer.device == computer.device && $0.terminal.panes.contains { $0.pane == link.pane } }
         // Its conversation, when the computer shows the agent's as a chat.
         if !link.terminal, let terminal, terminal.agent?.pane == link.pane, case let .chat(key, title)? = terminal.route {
+            if let question { fleet.seedQuestion(question, for: key) }
             pendingRoute = .chat(key, title: title)
             return
         }
@@ -549,6 +558,7 @@ final class AppModel {
             pendingRoute = .term(key, title: terminal?.terminal.label ?? "Terminal")
             return
         }
+        if let question { fleet.seedQuestion(question, for: key) }
         let title = fleet.chatItems.first { $0.computer.device == computer.device && $0.chat.pane == link.pane }?.chat.title
         pendingRoute = .chat(key, title: title ?? "Chat")
     }

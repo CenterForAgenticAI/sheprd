@@ -357,7 +357,11 @@ Server-Sent Events. It changes nothing.
 ### Logs
 
 One line at start (addresses, limits, whether the dashboard is on) and one
-per failed dashboard login. No addresses, routes, sessions, or payloads.
+per failed dashboard login. Busy dial refusals also log a reason and a
+process-local count at doubling milestones (1, 2, 4, 8, …): per-route,
+total-session, per-key, per-dialer-address, listener-queue-full, or
+listener-unavailable. These warnings include no addresses, keys, routes,
+session ids, or payloads. Counters reset when the relay restarts.
 
 Routes and session ids are in URL paths (`/v1/dial/{route}`,
 `/v1/accept/{session}`), so whatever sits in front could log them.
@@ -1120,8 +1124,15 @@ that `IdentityFile` with `IdentitiesOnly`, the machine's own known hosts
 file (`UserKnownHostsFile=…/known_hosts.d/%h`, OpenSSH 8.4 or later), and
 `StrictHostKeyChecking=yes`, ahead of the user's own options.
 `.invalid` never resolves, so nothing else can reach it. `relay-connect`
-dials B's route with A's dial key on the first relay that lets it
-through. B's daemon admits that tunnel key, sees that the device has an
+dials B's route with A's dial key on B's relays: the one that last
+carried a connection first (`desktop/paths/ID`, 0600), then each next one
+1.5 s after the one before or as soon as one fails, and the first tunnel
+through its handshake wins. A relay that routes the dial but never
+completes it, such as one answering `Busy` because A's dial key holds all
+the sessions a public relay allows it, so costs a head start rather than
+the whole 10 s attempt. The tunnel must open within 12 s, and `ssh` gets
+`ConnectTimeout=15` for these machines (`relay_host::CONNECT_TIMEOUT`),
+leaving the banner time to cross. B's daemon admits that tunnel key, sees that the device has an
 SSH key, splices the session to its SSH server instead of serving the
 API, and marks the device seen.
 

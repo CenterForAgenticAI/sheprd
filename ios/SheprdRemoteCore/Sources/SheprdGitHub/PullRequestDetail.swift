@@ -28,6 +28,9 @@ public struct PullRequestDetail: Hashable, Sendable {
     public var reactions: [ReactionGroup]
     public var baseRef: String
     public var headRef: String
+    /// Who owns the repository `headRef` is on: the repository's owner, or
+    /// a fork's. Nil when GitHub did not say, as for a deleted fork.
+    public var headOwner: String?
     public var createdAt: Date?
     public var additions: Int
     public var deletions: Int
@@ -37,15 +40,17 @@ public struct PullRequestDetail: Hashable, Sendable {
     public var timeline: [TimelineItem]
     /// Items before `timeline`'s first that were not read.
     public var earlierItems: Int
+    /// What merging it takes; nil when GitHub did not say.
+    public var merge: Merge?
 
     public init(
         id: String = "",
         number: UInt64, title: String, url: String, repository: String, state: GitHubPullRequest.State, isDraft: Bool,
         reviewDecision: GitHubPullRequest.ReviewDecision, author: String?, body: String,
         viewerCanReact: Bool = false, reactions: [ReactionGroup] = [],
-        baseRef: String, headRef: String,
+        baseRef: String, headRef: String, headOwner: String? = nil,
         createdAt: Date?, additions: Int, deletions: Int, changedFiles: Int, reviewers: [Reviewer], timeline: [TimelineItem],
-        earlierItems: Int
+        earlierItems: Int, merge: Merge? = nil
     ) {
         self.id = id
         self.number = number
@@ -61,6 +66,7 @@ public struct PullRequestDetail: Hashable, Sendable {
         self.reactions = reactions
         self.baseRef = baseRef
         self.headRef = headRef
+        self.headOwner = headOwner
         self.createdAt = createdAt
         self.additions = additions
         self.deletions = deletions
@@ -68,6 +74,7 @@ public struct PullRequestDetail: Hashable, Sendable {
         self.reviewers = reviewers
         self.timeline = timeline
         self.earlierItems = earlierItems
+        self.merge = merge
     }
 
     /// Whether the phone has both permission and a valid node ID to react.

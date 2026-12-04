@@ -20,12 +20,14 @@ mod carry;
 mod checkpoint;
 mod commands;
 mod continued;
+mod drafts;
 mod flow;
 mod gemini;
 mod guests;
 mod guests_kept;
 mod harnesses;
 mod history;
+mod hook_steering;
 mod kept;
 mod known;
 mod linked_pictures;
@@ -38,6 +40,7 @@ mod picks;
 mod prompt_titles;
 mod pull_requests;
 mod questions;
+mod restart;
 mod resume;
 mod send_now;
 mod sent_notes;
@@ -76,13 +79,13 @@ fn config() -> Config {
         cwd: PathBuf::from("/work"),
         exit_with_agent: false,
         gemini_auth_method: None,
-        given: crate::thread_mcp::Given::Not,
+        given: crate::mcp::Given::Not,
         harness: Some(Agent::Claude),
         history: None,
         known: Default::default(),
         listens: false,
         load: None,
-        login_hint: Some("run `claude` and use /login".to_owned()),
+        login_hint: Some(Agent::Claude.login_hint().to_owned()),
         pane: Some("p_1".to_owned()),
         prompts: Default::default(),
         require_load: false,
