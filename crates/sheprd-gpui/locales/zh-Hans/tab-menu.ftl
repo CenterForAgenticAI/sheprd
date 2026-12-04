@@ -7,6 +7,7 @@ tab-menu-unmute = 取消通知静音
 tab-menu-unmute-workspace = 取消工作区静音
 tab-menu-unmute-device = 取消设备静音
 tab-menu-close = 关闭标签页
+tab-menu-backend = 后端 · { $backend }
 
 tab-menu-rename-placeholder = 标签页名称
 tab-menu-rename-title = 重命名标签页

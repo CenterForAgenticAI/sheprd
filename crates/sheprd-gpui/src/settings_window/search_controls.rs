@@ -114,6 +114,7 @@ impl SettingsWindow {
                 shared.is_some_and(|s| s.tab_bar_position != TabBarPosition::default())
             }
             "tabs-agent-title" => c.tab_labels.agent_title != d.tab_labels.agent_title,
+            "tabs-backend-label" => c.tab_labels.backend != d.tab_labels.backend,
             "tabs-hide-single" => shared.is_some_and(|s| s.hide_tab_bar_when_single_tab),
             "tabs-confirm-tab" => c.confirm_close_tab != d.confirm_close_tab,
             "tabs-confirm-pane" => c.confirm_close_pane != d.confirm_close_pane,
@@ -297,6 +298,10 @@ impl SettingsWindow {
                     "tabs-agent-title" => (
                         c.tab_labels.agent_title,
                         Preference::TabAgentTitle(!c.tab_labels.agent_title),
+                    ),
+                    "tabs-backend-label" => (
+                        c.tab_labels.backend,
+                        Preference::TabBackend(!c.tab_labels.backend),
                     ),
                     "tabs-confirm-tab" => (
                         c.confirm_close_tab,

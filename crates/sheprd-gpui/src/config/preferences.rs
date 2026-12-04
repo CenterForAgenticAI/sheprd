@@ -80,6 +80,8 @@ pub(crate) enum Preference {
     StatusIcons(StatusIcons),
     /// `[tab_labels] agent_title`: unnamed tabs show their agent's title.
     TabAgentTitle(bool),
+    /// `[tab_labels] backend`: tabs draw their backend in a corner.
+    TabBackend(bool),
     /// `tab_layout`: how tab strips draw their tabs.
     TabLayout(TabLayoutMode),
     /// `[undo_close_tab] enabled`: closed tabs wait before Herdr closes them.
@@ -361,6 +363,9 @@ impl Config {
                 Preference::EdgeRail(value) => (None, "edge_rail", Some(value.into())),
                 Preference::TabAgentTitle(value) => {
                     (Some("tab_labels"), "agent_title", Some(value.into()))
+                }
+                Preference::TabBackend(value) => {
+                    (Some("tab_labels"), "backend", Some(value.into()))
                 }
                 Preference::TabLayout(mode) => (None, "tab_layout", Some(mode.name().into())),
                 Preference::UndoCloseTab(value) => {

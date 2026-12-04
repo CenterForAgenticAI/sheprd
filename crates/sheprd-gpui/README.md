@@ -145,6 +145,12 @@ keeps its name, a tab without an agent or a title keeps its number, and the
 rename and close dialogs keep the daemon's label. The phone keeps the
 daemon's label too.
 
+A tab's or pane's right-click menu ends with its terminal backend, such as
+Herdr 1, Herdr 2, or tmux, or T3 Code for a T3 Code chat; a tab's names its
+focused pane's. To also draw it over the tab's lower-right corner, turn on
+**Show the backend in a tab's corner** in **Settings > Tabs & panes > Layout**,
+or run `sheprd config set tab_labels.backend true`.
+
 Normal launches restore the main windows left open at quit, including each
 window's size and screen position, using the current launch's connection options.
 Closing an individual window removes it from the saved set; closing the final

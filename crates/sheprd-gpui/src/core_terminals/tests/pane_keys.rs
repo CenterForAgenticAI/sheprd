@@ -94,7 +94,10 @@ fn backend_overlay_tracks_the_focused_split_in_one_corner(cx: &mut TestAppContex
         window_with_split(cx, &["t1", "tmux-00000000-0000-4000-8000-000000000001"]);
     cx.simulate_resize(size(px(580.), px(470.)));
     cx.update(|window, cx| {
-        view.update(cx, |view, cx| view.show_browser_tab(tab, window, cx));
+        view.update(cx, |view, cx| {
+            view.config.tab_labels.backend = true;
+            view.show_browser_tab(tab, window, cx);
+        });
         full_draw(window, cx).clear(cx);
     });
     let first = cx.debug_bounds("tab-backend").unwrap();
