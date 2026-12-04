@@ -96,53 +96,57 @@ fn inline_click_and_y_key_deliver_exact_answer_and_question_commands(cx: &mut Te
             snap.agents.push(agent2);
             view.endpoints[0].live = view.live.clone();
 
-            let mut perm_transcript = Transcript::default();
-            perm_transcript.agent = "claude".into();
-            perm_transcript.permissions.push(Permission {
-                call_id: None,
-                id: PermissionId(42),
-                options: vec![
-                    PermissionOption {
-                        id: "allow-once".into(),
-                        kind: PermissionKind::AllowOnce,
-                        name: "Allow once".into(),
-                    },
-                    PermissionOption {
-                        id: "deny".into(),
-                        kind: PermissionKind::RejectOnce,
-                        name: "Deny".into(),
-                    },
-                ],
-                question: None,
-                guest: None,
-                title: "Run cargo test?".into(),
-            });
-            attach_chat(view, herdr_target("w1:p1"), perm_transcript);
-
-            let mut q_transcript = Transcript::default();
-            q_transcript.agent = "claude".into();
-            q_transcript.permissions.push(Permission {
-                call_id: None,
-                id: PermissionId(43),
-                options: Vec::new(),
-                question: Some(Question {
-                    header: Some("Rebase".into()),
-                    multiple: false,
+            let perm_transcript = Transcript {
+                agent: "claude".into(),
+                permissions: vec![Permission {
+                    call_id: None,
+                    id: PermissionId(42),
                     options: vec![
-                        QuestionOption {
-                            description: None,
-                            label: "Rebase locally without pushing".into(),
+                        PermissionOption {
+                            id: "allow-once".into(),
+                            kind: PermissionKind::AllowOnce,
+                            name: "Allow once".into(),
                         },
-                        QuestionOption {
-                            description: None,
-                            label: "Rebase and force-push".into(),
+                        PermissionOption {
+                            id: "deny".into(),
+                            kind: PermissionKind::RejectOnce,
+                            name: "Deny".into(),
                         },
                     ],
-                    text: "How should we update the branch?".into(),
-                }),
-                guest: None,
-                title: "Question".into(),
-            });
+                    question: None,
+                    guest: None,
+                    title: "Run cargo test?".into(),
+                }],
+                ..Transcript::default()
+            };
+            attach_chat(view, herdr_target("w1:p1"), perm_transcript);
+
+            let q_transcript = Transcript {
+                agent: "claude".into(),
+                permissions: vec![Permission {
+                    call_id: None,
+                    id: PermissionId(43),
+                    options: Vec::new(),
+                    question: Some(Question {
+                        header: Some("Rebase".into()),
+                        multiple: false,
+                        options: vec![
+                            QuestionOption {
+                                description: None,
+                                label: "Rebase locally without pushing".into(),
+                            },
+                            QuestionOption {
+                                description: None,
+                                label: "Rebase and force-push".into(),
+                            },
+                        ],
+                        text: "How should we update the branch?".into(),
+                    }),
+                    guest: None,
+                    title: "Question".into(),
+                }],
+                ..Transcript::default()
+            };
             attach_chat(view, herdr_target("w2:p1"), q_transcript);
 
             view.open_palette(Filter::All, window, cx);
@@ -185,20 +189,22 @@ fn inline_prompt_is_isolated_to_its_owning_host_and_remote_core_key(cx: &mut Tes
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         // Local host has w1:p1 blocked WITH an attached chat permission.
-        let mut local_transcript = Transcript::default();
-        local_transcript.agent = "claude".into();
-        local_transcript.permissions.push(Permission {
-            call_id: None,
-            id: PermissionId(7),
-            options: vec![PermissionOption {
-                id: "allow-once".into(),
-                kind: PermissionKind::AllowOnce,
-                name: "Allow once".into(),
+        let local_transcript = Transcript {
+            agent: "claude".into(),
+            permissions: vec![Permission {
+                call_id: None,
+                id: PermissionId(7),
+                options: vec![PermissionOption {
+                    id: "allow-once".into(),
+                    kind: PermissionKind::AllowOnce,
+                    name: "Allow once".into(),
+                }],
+                question: None,
+                guest: None,
+                title: "Local secret prompt".into(),
             }],
-            question: None,
-            guest: None,
-            title: "Local secret prompt".into(),
-        });
+            ..Transcript::default()
+        };
         attach_chat(&mut view, herdr_target("w1:p1"), local_transcript);
 
         // Remote host ALSO has pane ID `w1:p1` blocked.
@@ -286,20 +292,22 @@ fn remote_core_tab_uses_host_scoped_chat_key_not_local_core_key(cx: &mut TestApp
         Store::default().install(cx);
         view.update(cx, |view, cx| {
             // Attach a LOCAL `core:t1` chat with a pending permission.
-            let mut local_core_transcript = Transcript::default();
-            local_core_transcript.agent = "claude".into();
-            local_core_transcript.permissions.push(Permission {
-                call_id: None,
-                id: PermissionId(99),
-                options: vec![PermissionOption {
-                    id: "allow-once".into(),
-                    kind: PermissionKind::AllowOnce,
-                    name: "Allow once".into(),
+            let local_core_transcript = Transcript {
+                agent: "claude".into(),
+                permissions: vec![Permission {
+                    call_id: None,
+                    id: PermissionId(99),
+                    options: vec![PermissionOption {
+                        id: "allow-once".into(),
+                        kind: PermissionKind::AllowOnce,
+                        name: "Allow once".into(),
+                    }],
+                    question: None,
+                    guest: None,
+                    title: "Local core prompt".into(),
                 }],
-                question: None,
-                guest: None,
-                title: "Local core prompt".into(),
-            });
+                ..Transcript::default()
+            };
             attach_chat(
                 view,
                 Target {
@@ -371,20 +379,22 @@ fn failed_inline_send_keeps_buttons_visible_and_reports_error(cx: &mut TestAppCo
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let mut transcript = Transcript::default();
-            transcript.agent = "claude".into();
-            transcript.permissions.push(Permission {
-                call_id: None,
-                id: PermissionId(55),
-                options: vec![PermissionOption {
-                    id: "allow-once".into(),
-                    kind: PermissionKind::AllowOnce,
-                    name: "Allow once".into(),
+            let transcript = Transcript {
+                agent: "claude".into(),
+                permissions: vec![Permission {
+                    call_id: None,
+                    id: PermissionId(55),
+                    options: vec![PermissionOption {
+                        id: "allow-once".into(),
+                        kind: PermissionKind::AllowOnce,
+                        name: "Allow once".into(),
+                    }],
+                    question: None,
+                    guest: None,
+                    title: "Run tests?".into(),
                 }],
-                question: None,
-                guest: None,
-                title: "Run tests?".into(),
-            });
+                ..Transcript::default()
+            };
             attach_chat(view, herdr_target("w1:p1"), transcript);
 
             // Fill pending commands to MAX_PENDING (32) so the next submit returns Error::Busy.
@@ -436,30 +446,32 @@ fn long_project_chips_and_long_inline_answer_buttons_stay_within_narrow_360px_wi
             snap.agents[0].agent_status = AgentStatus::Blocked;
             view.endpoints[0].live = view.live.clone();
 
-            let mut transcript = Transcript::default();
-            transcript.agent = "claude".into();
-            transcript.permissions.push(Permission {
-                call_id: None,
-                id: PermissionId(77),
-                options: Vec::new(),
-                question: Some(Question {
-                    header: Some("Choice".into()),
-                    multiple: false,
-                    options: vec![
-                        QuestionOption {
-                            description: None,
-                            label: "Allow this very long command option once".into(),
-                        },
-                        QuestionOption {
-                            description: None,
-                            label: "Always allow this very long command option".into(),
-                        },
-                    ],
-                    text: "Pick a strategy?".into(),
-                }),
-                guest: None,
-                title: "Question".into(),
-            });
+            let transcript = Transcript {
+                agent: "claude".into(),
+                permissions: vec![Permission {
+                    call_id: None,
+                    id: PermissionId(77),
+                    options: Vec::new(),
+                    question: Some(Question {
+                        header: Some("Choice".into()),
+                        multiple: false,
+                        options: vec![
+                            QuestionOption {
+                                description: None,
+                                label: "Allow this very long command option once".into(),
+                            },
+                            QuestionOption {
+                                description: None,
+                                label: "Always allow this very long command option".into(),
+                            },
+                        ],
+                        text: "Pick a strategy?".into(),
+                    }),
+                    guest: None,
+                    title: "Question".into(),
+                }],
+                ..Transcript::default()
+            };
             attach_chat(view, herdr_target("w1:p1"), transcript);
             view.open_palette(Filter::All, window, cx);
         });
@@ -500,11 +512,13 @@ fn live_row_timer_ticks_on_refresh_palette(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
-            let mut transcript = Transcript::default();
-            transcript.agent = "claude".into();
-            transcript.turn = Some(Turn {
-                started_ms: crate::chat::now_ms().saturating_sub(5_000),
-            });
+            let transcript = Transcript {
+                agent: "claude".into(),
+                turn: Some(Turn {
+                    started_ms: crate::chat::now_ms().saturating_sub(5_000),
+                }),
+                ..Transcript::default()
+            };
             attach_chat(view, herdr_target("w1:p1"), transcript);
             view.open_palette(Filter::All, window, cx);
             let palette = view.menu.palette.as_mut().unwrap();
