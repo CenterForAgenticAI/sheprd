@@ -6,6 +6,7 @@ use sheprd_client::protocol::ClientShellCommand;
 
 mod agent_filter;
 mod background_ranking;
+mod command_deck;
 mod core_panes;
 mod en_xa;
 mod frecency_ranking;

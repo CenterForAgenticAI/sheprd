@@ -36,6 +36,12 @@ fn go_to_shows_only_translated_text_under_en_xa() {
                     .flatten(),
             );
             data.extend(snapshot.workspaces.iter().filter_map(|w| w.branch.clone()));
+            data.extend(
+                snapshot
+                    .workspaces
+                    .iter()
+                    .filter_map(|w| w.worktree.as_ref().map(|tree| tree.label.clone())),
+            );
             // Agents' names, and the state labels their integrations report.
             for agent in &snapshot.agents {
                 data.push(crate::sidebar::agent_name(agent).to_owned());

@@ -495,7 +495,7 @@ impl SheprdWindow {
     }
 
     /// Sends `command` to the chat over `pane_id`; a failure shows in the view.
-    pub(super) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
+    pub(crate) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
         self.remember_chat_mode(pane_id, &command, cx);
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;

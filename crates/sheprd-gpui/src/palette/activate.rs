@@ -7,6 +7,109 @@ use gpui::*;
 use sheprd_client::{Method, protocol::ClientShellCommandAction};
 
 impl SheprdWindow {
+    /// Opens a palette destination in a new side-by-side split group (`⇧↵`)
+    /// where the current workspace supports splits (Herdr 2 core tabs/panes
+    /// and same-workspace Herdr 1 tabs/panes); other actions activate normally.
+    pub(super) fn activate_palette_split(
+        &mut self,
+        action: Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.menu.palette.as_ref().is_none_or(Palette::busy) {
+            return;
+        }
+        if !self.menu_target_current() {
+            self.activate_palette(action, window, cx);
+            return;
+        }
+        match &action {
+            Action::Core { tab, terminal } => {
+                let tab = *tab;
+                let terminal = terminal.clone();
+                self.remember_palette_action(&action, cx);
+                self.dismiss_menu(window, cx);
+                self.split_active_group(window, cx);
+                let split_group = self.ensure_layout().map(|layout| layout.active());
+                match terminal {
+                    Some(terminal) => {
+                        self.show_core_pane_in(split_group, tab, &terminal, window, cx)
+                    }
+                    None => self.show_browser_tab_in(split_group, tab, window, cx),
+                }
+                cx.notify();
+            }
+            Action::Go {
+                endpoint,
+                boot,
+                target,
+            } => {
+                let same_workspace_tab = self
+                    .live
+                    .snapshot
+                    .as_ref()
+                    .filter(|_| self.endpoints[self.selected_endpoint].id == *endpoint)
+                    .and_then(|snapshot| {
+                        let focused = snapshot.focused_workspace_id.as_deref()?;
+                        match target {
+                            NavigationTarget::Tab(tab_id) => snapshot
+                                .tabs
+                                .iter()
+                                .find(|tab| tab.tab_id == *tab_id && tab.workspace_id == focused)
+                                .map(|tab| (tab.tab_id.clone(), None)),
+                            NavigationTarget::Pane(pane_id) => snapshot
+                                .panes
+                                .iter()
+                                .find(|pane| {
+                                    pane.pane_id == *pane_id && pane.workspace_id == focused
+                                })
+                                .map(|pane| (pane.tab_id.clone(), Some(pane.pane_id.clone()))),
+                            NavigationTarget::Workspace(_) => None,
+                        }
+                    });
+                let Some((tab_id, pane_id)) = same_workspace_tab else {
+                    self.activate_palette(action, window, cx);
+                    return;
+                };
+                match self.go_to_ready(endpoint, boot, target.as_deref()) {
+                    Ok(true) => {
+                        self.remember_palette_action(&action, cx);
+                        self.dismiss_menu(window, cx);
+                        self.split_active_group(window, cx);
+                        if let Some(group) = self.ensure_layout().map(|layout| layout.active()) {
+                            self.choose_herdr_tab(group, &tab_id, window, cx);
+                        }
+                        if let Some(pane_id) = pane_id {
+                            self.navigate(NavigationTarget::Pane(&pane_id), cx);
+                        }
+                    }
+                    Ok(false) => self.activate_palette(action, window, cx),
+                    Err(error) => {
+                        if let Some(palette) = &mut self.menu.palette {
+                            palette.error = Some(error.to_string());
+                        }
+                        cx.notify();
+                    }
+                }
+            }
+            _ => self.activate_palette(action, window, cx),
+        }
+    }
+
+    fn remember_palette_action(&mut self, action: &Action, cx: &mut Context<Self>) {
+        let identity = action.identity();
+        let remembered = self.menu.palette.as_ref().and_then(|palette| {
+            palette
+                .entries
+                .iter()
+                .find(|entry| entry.action.identity() == identity)
+                .and_then(|entry| entry.frecency.clone())
+        });
+        if let Some(key) = remembered {
+            Frecency::update(cx, |history| history.visit(key, frecency::now()));
+        }
+    }
+
     pub(super) fn activate_palette(
         &mut self,
         action: Action,
