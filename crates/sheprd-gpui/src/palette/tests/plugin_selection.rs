@@ -1,5 +1,5 @@
 use super::*;
-use sheprd_client::scrollback::TextPoint;
+use sheprd_client::scrollback::{SelectionReadParams, TextPoint};
 
 fn commands() -> Vec<ClientShellCommand> {
     [
