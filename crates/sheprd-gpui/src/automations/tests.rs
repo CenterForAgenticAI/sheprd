@@ -69,6 +69,7 @@ pub(crate) fn script(name: &str, state: ScriptState) -> ScriptStatus {
             zone: "UTC".to_owned(),
             next: (state == ScriptState::Active).then_some(NOW + 15 * HOUR),
             for_each: None,
+            ..TriggerStatus::default()
         }],
         plan: Some(format!("{name}\n  daily at 03:00\n    1. pull main\n")),
         last_run: None,

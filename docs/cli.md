@@ -271,6 +271,7 @@ not take it either.
 | `security` | Private vulnerability reports in triage (titles and metadata only, never their descriptions) and open Dependabot alerts of the github.com repositories the window's workspaces hold, most severe first, as the Security section last read them. Exits 4 when there are none |
 | `security open REPOSITORY ALERT\|GHSA` | Show alert `ALERT` (its number) or private report `GHSA` (its GHSA ID) of `REPOSITORY` (`owner/name`) in the Security section, beside its list: the fix, the advisory, and the dependency for an alert; the report, its advisory draft, and its conversation for a report. Only items the section lists open; nothing on GitHub changes |
 | `automation approve FILE [--host ID]` | Open the approval of the automation script `FILE` in the app: its plan, caps, and content hash, for the user to approve or cancel. The command approves nothing. `FILE` is the script's path on the host as `sheprd-automate status` lists it, resolved here when it exists; `--host` names the host by ID or label (default: your workspace's host). Exits 5 when the host does not list the script, 6 while a dialog is open or the host was not read yet |
+| `automation run FILE\|NAME [--trigger T] [--host ID] [--selection \| --space ... \| --pane ... \| --pr ... \| --issue ... \| --repo ... \| --file ...]` | Start an already-approved automation script on its host (by script path or unique script name). Never approves a script. `--selection` passes the window's active selection (multi-selected spaces, open Orchestrator PR/issue, focused chat, or focused space); explicit input flags are repeatable within one kind |
 | `cloud [list]` | Saved cloud machines (no app needed) |
 | `cloud add` | Open the settings that add one |
 | `cloud images [list]` | Sandbox images built from projects' recipes (no app needed) |
@@ -955,6 +956,10 @@ Set the reading width with `sheprd config set chat.max_width 1200`, or use
 pixels; the default is 800. Settings > Chat offers the same width slider and
 **Full-width chat** switch. Turn off desktop message effects with
 `sheprd config set chat.message_effects false` or **Settings > Chat > Message effects**.
+Set how far a chat shakes when an agent asks for attention with `::wizz` with
+`sheprd config set chat.wizz_shake 30`, a percentage of the widest shake from
+0 to 100 (default 30), or **Settings > Chat > Wizz shake**; `0` keeps the chat
+still. With the system's reduce motion on, it never shakes.
 
 A chat on an SSH host shows in the native chat view like a local one. Sheprd
 runs `sheprd-acp connect ID` on the host over the same SSH connection it uses

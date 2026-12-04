@@ -82,7 +82,7 @@ impl Route {
         self.inbox.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn signal(&self) {
+    pub(crate) fn signal(&self) {
         // A full signal already wakes the reader.
         let _ = self.wake.0.try_send(());
     }
@@ -129,6 +129,7 @@ impl Route {
 #[derive(Clone)]
 pub(crate) struct Link {
     pub(crate) outbound: Sender<Vec<u8>>,
+    pub(crate) wake: crate::wake::Wake,
 }
 
 impl Link {
@@ -137,7 +138,13 @@ impl Link {
         self.outbound.try_send(frame).map_err(|error| match error {
             TrySendError::Full(_) => Error::Busy,
             TrySendError::Disconnected(_) => Error::Lost,
-        })
+        })?;
+        self.wake.wake();
+        Ok(())
+    }
+
+    pub(crate) fn wake(&self) {
+        self.wake.wake();
     }
 }
 
@@ -196,6 +203,13 @@ impl Attachment {
     /// What arrived, waiting at most `timeout`. Blocking: worker threads only.
     pub fn read(&self, timeout: Duration) -> Result<Chunk> {
         self.stream.read(timeout)
+    }
+
+    /// Wakes an in-progress `read(timeout)` early so the owning worker can
+    /// apply queued input without waiting for its poll timeout.
+    pub fn waker(&self) -> std::sync::Arc<dyn Fn() + Send + Sync> {
+        let route = std::sync::Arc::clone(&self.stream.route);
+        std::sync::Arc::new(move || route.signal())
     }
 
     /// Bytes for the program: keys already encoded for its modes.

@@ -1,5 +1,6 @@
 //! A sent prompt titles the pane and names its tab through a fake Herdr
-//! API that keeps one tab's label.
+//! API that keeps one tab's label; the tab is its workspace's second, so
+//! Herdr would name it `2`.
 
 #![cfg(unix)]
 
@@ -12,7 +13,8 @@ struct Fake {
     _dir: tempfile::TempDir,
 }
 
-/// Starts a fake API whose pane `p_1` is alone in tab `t_1`, labelled `label`.
+/// Starts a fake API whose pane `p_1` is alone in tab `t_1`, labelled
+/// `label`, after tab `t_0` in workspace `w_1`.
 fn fake(label: &str) -> (Fake, Reporter) {
     failing(label, 0)
 }
@@ -44,7 +46,11 @@ fn failing(label: &str, failures: u32) -> (Fake, Reporter) {
             let result = match request["method"].as_str().unwrap() {
                 "pane.get" => json!({"type": "pane_info", "pane": {"tab_id": "t_1"}}),
                 "tab.get" => json!({"type": "tab_info", "tab": {"tab_id": "t_1",
-                    "label": *shared.lock().unwrap(), "pane_count": 1}}),
+                    "workspace_id": "w_1", "label": *shared.lock().unwrap(), "pane_count": 1}}),
+                "tab.list" => {
+                    assert_eq!(request["params"]["workspace_id"], "w_1");
+                    json!({"type": "tab_list", "tabs": [{"tab_id": "t_0"}, {"tab_id": "t_1"}]})
+                }
                 "tab.rename" => {
                     *shared.lock().unwrap() = request["params"]["label"].as_str().unwrap().into();
                     json!({"type": "tab_info"})
@@ -131,6 +137,29 @@ fn a_label_the_user_gave_stays() {
         .iter()
         .find(|request| request["params"]["clear_title"] == true);
     assert!(cleared.is_some());
+}
+
+#[test]
+fn a_number_the_user_gave_stays() {
+    let (fake, reporter) = fake("Claude");
+    reporter.handle().prompt("first".to_owned());
+    fake.until("tab.rename");
+    *fake.label.lock().unwrap() = "4999".to_owned();
+    reporter.handle().prompt("second".to_owned());
+    fake.until("tab.list");
+    reporter.close();
+    assert_eq!(fake.label(), "4999");
+    let rest: Vec<_> = fake.requests.try_iter().collect();
+    assert!(rest.iter().all(|request| request["method"] != "tab.rename"));
+}
+
+#[test]
+fn herdrs_number_for_the_tab_is_replaced() {
+    let (fake, reporter) = fake("2");
+    reporter.handle().prompt("fix it".to_owned());
+    fake.until("tab.rename");
+    assert_eq!(fake.label(), "Claude: fix it");
+    reporter.close();
 }
 
 #[test]

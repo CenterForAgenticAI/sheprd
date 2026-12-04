@@ -25,6 +25,8 @@ pub(crate) struct Catalog {
     /// The storage failure last warned about. Loads retry every two seconds,
     /// so each distinct failure warns once until a load succeeds.
     last_failure: Option<StorageFailure>,
+    /// Foreground push-wake shared by every Herdr 1 connection in this window.
+    surface_wake: Option<crate::wake::WakeSender>,
 }
 
 pub(super) struct CatalogUpdate {
@@ -130,7 +132,16 @@ impl Catalog {
             queued_write: None,
             writing: None,
             last_failure: None,
+            surface_wake: None,
         }
+    }
+
+    pub(crate) fn set_surface_wake(&mut self, wake: crate::wake::WakeSender) {
+        self.surface_wake = Some(wake);
+    }
+
+    pub(crate) fn surface_wake(&self) -> Option<crate::wake::WakeSender> {
+        self.surface_wake.clone()
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<CatalogUpdate>> {
@@ -349,12 +360,16 @@ impl SheprdWindow {
             {
                 previous.remove(index)
             } else {
-                Endpoint::new(
+                let mut endpoint = Endpoint::new(
                     device.id,
                     device.label.clone(),
                     device.target.clone(),
                     device.enabled,
-                )
+                );
+                if let Some(wake) = self.catalog.surface_wake() {
+                    endpoint.connection.set_notifier(wake);
+                }
+                endpoint
             };
             let changed =
                 endpoint.enabled != device.enabled || entry_changed(&endpoint, &device.target);

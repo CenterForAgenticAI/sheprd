@@ -156,8 +156,8 @@ fn runs_with_an_input_start_only_triggers_of_its_kind() {
          sheprd.manual({ name = \"review\", for_each = \"space\" }, function() end)\n",
     );
     let plan = Plan::build(&source, sheprd_automation::Limits::default()).unwrap();
-    let pane = RunInput::Pane("w1-p3".to_owned());
-    let spaces = RunInput::Spaces(vec!["w4Y".to_owned()]);
+    let pane = RunInput::pr_pane("w1-p3");
+    let spaces = RunInput::spaces(["w4Y".to_owned()]);
     assert_eq!(
         input_trigger(&plan, None, &pane),
         Some(1),

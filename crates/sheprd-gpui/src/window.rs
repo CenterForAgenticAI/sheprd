@@ -584,27 +584,6 @@ impl SheprdWindow {
         self.sync_group_host_theme(&theme);
     }
 
-    /// Runs every display frame while the window draws, so a new surface is
-    /// shown on the refresh it arrives for instead of on the next timer tick.
-    fn poll_on_frame(this: WeakEntity<Self>, window: &mut Window) {
-        window.on_next_frame(move |window, cx| {
-            let alive = this.update(cx, |view, cx| {
-                if view
-                    .endpoints
-                    .iter()
-                    .any(|endpoint| endpoint.connection.has_update())
-                    || view.group_terminals_updated()
-                    || view.core_terminals.updated(cx)
-                {
-                    view.tick(window, cx);
-                }
-            });
-            if alive.is_ok() {
-                Self::poll_on_frame(this, window);
-            }
-        });
-    }
-
     /// Stored chrome yields to anything changed before it arrived. A stored
     /// sort is a past toggle, so it overrides the daemon's from then on.
     pub(crate) fn apply_stored_chrome(&mut self, chrome: preferences::Chrome) {

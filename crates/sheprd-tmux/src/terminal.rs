@@ -11,7 +11,10 @@ use std::{
     fmt::Write as _,
     io::{BufReader, Write},
     process::{Child, Stdio},
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, SyncSender},
+    },
     time::Duration,
 };
 
@@ -35,6 +38,7 @@ pub struct TmuxTerminal {
     _client: Option<Client>,
     commands: SyncSender<Command>,
     output: Receiver<Message>,
+    wake: Option<SyncSender<Message>>,
     emulator: Emulator,
     surface: Surface,
     role: Role,
@@ -152,6 +156,7 @@ impl TmuxTerminal {
             "refresh-client -B 'sheprd-exit::#{{pane_dead}}/#{{pane_dead_status}}'"
         )?;
         let (send, output) = mpsc::sync_channel(16);
+        let wake = send.clone();
         let (ready, attached) = mpsc::sync_channel(1);
         let read_pane = pane.clone();
         std::thread::Builder::new()
@@ -187,6 +192,7 @@ impl TmuxTerminal {
             _client: Some(client),
             commands,
             output,
+            wake: Some(wake),
             emulator,
             surface: Surface::default(),
             role,
@@ -207,6 +213,7 @@ impl TmuxTerminal {
             _client: None,
             commands,
             output,
+            wake: None,
             emulator: Emulator::new(size, 100),
             surface: Surface::default(),
             role: Role::Active,
@@ -230,6 +237,7 @@ impl TmuxTerminal {
                     break;
                 }
                 Ok(Message::Failed(error)) => return Err(error),
+                Ok(Message::Wake) => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Invalid),
             }
@@ -312,5 +320,12 @@ impl sheprd_backend::Terminal for TmuxTerminal {
 
     fn history(&mut self, request: &History) -> Result<HistoryAnswer> {
         Ok(self.emulator.history(request)?)
+    }
+
+    fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        let wake = self.wake.clone()?;
+        Some(Arc::new(move || {
+            let _ = wake.try_send(Message::Wake);
+        }))
     }
 }

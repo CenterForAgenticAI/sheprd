@@ -193,6 +193,7 @@ integration-test = [
 
 [target.'cfg(unix)'.dependencies]
 sheprd-terminal.workspace = true
+listeners.workspace = true
 # `system`: the host name nearby pairing advertises over Bluetooth.
 rustix = { features = ["system"], workspace = true }
 
@@ -202,7 +203,8 @@ rustix = { features = ["system"], workspace = true }
 wry.workspace = true
 
 # `windows-sys` sets the window attributes and reads the
-# system settings GPUI leaves to the app, and opens avatar cache entries without following reparse points. It also
+# system settings GPUI leaves to the app, and opens avatar cache entries without following reparse points. It
+# lists this machine's TCP listeners (`listening_ports/native`). It also
 # registers with Restart Manager (`restart_manager`), and sends the
 # performance fixture its window messages.
 # `clipboard-win` reads the clipboard on a background thread (see
@@ -226,6 +228,8 @@ windows-sys = { features = [
   "Wdk_System_SystemServices",
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
   "Win32_Storage_FileSystem",
   "Win32_System_Console",
   "Win32_System_Recovery",

@@ -97,6 +97,10 @@ user starts it from the chat's automations button (`run-now --pane PANE`).
 `pr_check` gates over prompting an agent to check: a green PR then costs no
 agent turn.
 
+To spend spare plan quota ("when Claude is on pace to leave room this
+week, take the next issue"), gate a step on `usage_check` with
+`check = false`, then start `issue_agents` or `agent` only when it passes.
+
 For work per space (review each selected workspace, start an agent in
 each), declare `for_each = "space"`: the user selects spaces in Sheprd's
 sidebar and runs it from the right-click menu (`run-now --space ID ...`);
@@ -116,6 +120,7 @@ opens a new tab in that space instead of a worktree. `fire.space` holds
 | `pr_check("ci_passed", { wait = "30m", check = false })` | In a `for_each = "pr"` trigger only: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`; `wait` re-asks GitHub every 30s while pending |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open PRs with an opened agent (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, `any`) and prompt matching idle agents |
 | `issue_agents { harness, mode?, prompt\|prompts, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open issues, rank by `importance`/`newest`/`oldest`/`most_commented`, and start agent chats in new worktrees |
+| `usage_check("claude", { window = "weekly", spare = 20, max_used = 80, check = false })` | AI plan usage on this host (provider ids as in Sheprd's status bar, such as `claude`, `codex`): passes when, at the rate used so far, every named window (`all` by default, or `session`, `daily`, `weekly`, `monthly`) keeps at least `spare`% unused at its reset and has no more than `max_used`% used; unreadable usage fails |
 | `notify("text")` | A notification |
 
 Built-in samples are available via `sheprd-automate samples`, `sheprd-automate install-sample ID --repo PATH`, and the **Samples** tab in Sheprd's Automations section.

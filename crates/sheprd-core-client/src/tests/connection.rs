@@ -211,3 +211,43 @@ fn a_subscription_turns_lines_into_notices() {
     let ended = (0..100).find_map(|_| subscription.next(Duration::from_millis(50)).err());
     assert!(matches!(ended, Some(Error::Lost)));
 }
+
+#[cfg(unix)]
+#[test]
+fn outbound_input_wakes_an_idle_connection_immediately() {
+    let (client, mut core) = connected();
+    let (_client, attachment) = attached(client, &mut core, |_| {});
+    // Let the connection worker enter its idle poll() wait.
+    thread::sleep(Duration::from_millis(25));
+    let started = std::time::Instant::now();
+    attachment.write(b"a").unwrap();
+    let frame = core.frame();
+    let elapsed = started.elapsed();
+    assert_eq!(
+        (frame.channel, frame.kind, frame.payload),
+        (5, Kind::Data, b"a".to_vec())
+    );
+    assert!(
+        elapsed < Duration::from_millis(200),
+        "outbound write waited for idle poll: {elapsed:?}"
+    );
+}
+
+#[test]
+fn attachment_waker_interrupts_idle_read() {
+    let (client, mut core) = connected();
+    let (_client, attachment) = attached(client, &mut core, |_| {});
+    let waker = attachment.waker();
+    let started = std::time::Instant::now();
+    let reader = thread::spawn(move || attachment.read(Duration::from_secs(5)).unwrap());
+    thread::sleep(Duration::from_millis(10));
+    waker();
+    let chunk = reader.join().unwrap();
+    let elapsed = started.elapsed();
+    assert!(chunk.bytes.is_empty());
+    assert!(chunk.end.is_none());
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "waker did not interrupt read: {elapsed:?}"
+    );
+}
