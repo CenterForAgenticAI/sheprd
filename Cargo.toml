@@ -65,6 +65,9 @@ font-kit             = { package = "zed-font-kit", version = "=0.14.1-zed" }
 libc                 = "0.2"
 # Safe macOS process birth/parent queries; second-resolution ps stamps can collide.
 libproc              = "0.15.0"
+# The Ports section's TCP listeners, read in process (libproc on macOS,
+# /proc on Linux) rather than by starting `lsof` or `ss` for every scan.
+listeners            = "0.6.1"
 # Fluent messages (docs/i18n.md): `sheprd-i18n` loads them through
 # i18n-embed's loader and negotiates the locale; `sheprd-gpui`'s build script
 # parses them to check `fl!` calls. i18n-embed 0.16 does not build without

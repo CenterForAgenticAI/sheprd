@@ -169,9 +169,13 @@ pub(super) fn describe(
                 pid: socket.pid,
                 started: process.start_time(),
             };
-            // `lsof` cuts names at nine characters; the OS's own is longer.
+            // `sysinfo`'s name is the OS's whole one; the socket's may be cut.
             let own = display(&process.name().to_string_lossy(), NAME_LIMIT);
-            let process_name = if own.is_empty() { socket.process } else { own };
+            let process_name = if own.is_empty() {
+                display(&socket.process, NAME_LIMIT)
+            } else {
+                own
+            };
             let arguments: Vec<String> = process
                 .cmd()
                 .iter()
