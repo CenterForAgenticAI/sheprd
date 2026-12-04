@@ -23,6 +23,7 @@ async fn a_shared_relay_is_listened_on_at_once_and_dropped_when_withdrawn() {
     Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
     let (_stop, stopped) = watch::channel(false);
     relays.start(served(dir.path(), &shared).0, stopped);
+    relays.listen_without_devices();
     assert!(relays.info().is_none());
     assert!(relays.status().is_empty());
 

@@ -32,6 +32,10 @@ fn status_bar_controls_save_typed_edits(cx: &mut TestAppContext) {
             Edit::SystemLoad(Detail::Compact),
         ),
         ("status-keep-awake-toggle", Edit::KeepAwake(false)),
+        (
+            "status-keep-awake-on-launch-toggle",
+            Edit::KeepAwakeOnLaunch(true),
+        ),
         ("status-theme-toggle", Edit::Theme(Button::Hidden)),
         ("status-theme-style-1", Edit::Theme(Button::Icon)),
         ("status-shortcuts-style-1", Edit::Shortcuts(Button::Icon)),
@@ -54,10 +58,15 @@ fn status_bar_controls_save_typed_edits(cx: &mut TestAppContext) {
         click(cx, "status-gpu-toggle"),
         Some(Preference::ShowGpuLoad(true))
     );
+    assert_eq!(
+        click(cx, "status-disk-toggle"),
+        Some(Preference::ShowDiskSpace(true))
+    );
     // The current choice, and the choices of a hidden item, save nothing.
     assert_eq!(click(cx, "status-usage-detail-0"), None);
-    // The GPU is off by default, so its detail waits until it is shown.
+    // The GPU and disk are off by default, so their details wait until shown.
     assert_eq!(click(cx, "status-gpu-detail-1"), None);
+    assert_eq!(click(cx, "status-disk-detail-1"), None);
     view.update(cx, |view, cx| {
         view.config.show_gpu_load = true;
         cx.notify();
@@ -65,6 +74,14 @@ fn status_bar_controls_save_typed_edits(cx: &mut TestAppContext) {
     assert_eq!(
         click(cx, "status-gpu-detail-1"),
         Some(Preference::StatusBar(Edit::GpuDetail(Detail::Compact)))
+    );
+    view.update(cx, |view, cx| {
+        view.config.show_disk_space = true;
+        cx.notify();
+    });
+    assert_eq!(
+        click(cx, "status-disk-detail-1"),
+        Some(Preference::StatusBar(Edit::DiskDetail(Detail::Compact)))
     );
     view.update(cx, |view, cx| {
         view.config.status_bar.theme = Button::Hidden;

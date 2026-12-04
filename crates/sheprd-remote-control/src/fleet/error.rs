@@ -43,6 +43,8 @@ pub enum Error {
     OtherFleet,
     #[error("the fleet's peers file does not read")]
     Peers,
+    #[error("fleet access on this computer was scrubbed; invite it explicitly to join again")]
+    Scrubbed,
     #[error(transparent)]
     SshAccess(#[from] crate::ssh_access::Error),
     #[error(transparent)]

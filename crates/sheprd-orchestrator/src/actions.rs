@@ -21,6 +21,7 @@ use sheprd_remote::{
 };
 use std::{path::PathBuf, sync::atomic::AtomicBool};
 
+mod chat;
 pub(crate) mod first_answer;
 mod herdr2;
 pub mod legacy;
@@ -29,6 +30,7 @@ mod parent;
 mod restart;
 mod start;
 
+pub use chat::Chat;
 pub use parent::parent_of;
 
 /// How long `herdr agent start` may wait for the agent to be ready.
@@ -74,6 +76,9 @@ pub struct DispatchRequest {
     /// Which Herdr starts work on the repository's own host. A dispatch
     /// elsewhere uses that destination's declared keeper.
     pub terminals: Terminals,
+    /// A chat to open instead of the agent's own command line, with the
+    /// prompt as its brief; only on this machine's Herdr 1.
+    pub chat: Option<Chat>,
 }
 
 impl DispatchRequest {
@@ -596,6 +601,13 @@ fn start_run(
         .as_ref()
         .map_or(&site.target, |elsewhere| &elsewhere.target);
     Host::new(target).map_err(|_| Error::UnsupportedHost)?;
+    if request.chat.is_some()
+        && (request.elsewhere.is_some()
+            || request.terminals != Terminals::Herdr1
+            || !site.host.is_local())
+    {
+        return Err(Error::ChatElsewhere);
+    }
     let mut store = Store::open(&site.database)?;
     let name = agent_name();
     let now = Utc::now();
@@ -886,6 +898,27 @@ fn launch(
         updated_at: run.updated_at,
     };
     store.update_run(run, Some(&herdr_session))?;
+    if let Some(chat) = &request.chat {
+        // Named first, so a failure after the chat started cannot remove
+        // its checkout from under it. The prompt rides in the chat's brief.
+        name_tab(
+            host,
+            &created.tab.tab_id,
+            &created.root_pane.pane_id,
+            &request.title,
+            cancelled,
+        )?;
+        chat::start(
+            host,
+            &created.root_pane.pane_id,
+            chat,
+            &request.prompt,
+            cancelled,
+        )?;
+        run.state = RunState::Running;
+        run.updated_at = Utc::now();
+        return store.update_run(run, Some(&herdr_session));
+    }
     let mut start = vec![
         "agent",
         "start",
@@ -908,28 +941,13 @@ fn launch(
         created.root_pane.terminal_id.as_deref(),
         cancelled,
     )?;
-    let title = sheprd_client::text::safe_text(&request.title, 80);
-    // Herdr's variadic labels treat `--` as text; keep a title from being
-    // parsed as an option without inserting a visible separator.
-    let title = if title.trim_start().starts_with('-') {
-        format!("Task {title}").chars().take(80).collect()
-    } else {
-        title
-    };
-    if !title.trim().is_empty() {
-        herdr(
-            host,
-            &["tab", "rename", &created.tab.tab_id, &title],
-            "Naming the agent tab",
-            cancelled,
-        )?;
-        herdr(
-            host,
-            &["pane", "rename", &created.root_pane.pane_id, &title],
-            "Naming the agent pane",
-            cancelled,
-        )?;
-    }
+    name_tab(
+        host,
+        &created.tab.tab_id,
+        &created.root_pane.pane_id,
+        &request.title,
+        cancelled,
+    )?;
     // The pane is the target: a name could match an agent started elsewhere.
     herdr(
         host,
@@ -945,5 +963,32 @@ fn launch(
     run.state = RunState::Running;
     run.updated_at = Utc::now();
     store.update_run(run, Some(&herdr_session))?;
+    Ok(())
+}
+
+/// Names the new worktree's tab and root pane after the item.
+fn name_tab(host: &Host, tab: &str, pane: &str, title: &str, cancelled: &AtomicBool) -> Result<()> {
+    let title = sheprd_client::text::safe_text(title, 80);
+    // Herdr's variadic labels treat `--` as text; keep a title from being
+    // parsed as an option without inserting a visible separator.
+    let title = if title.trim_start().starts_with('-') {
+        format!("Task {title}").chars().take(80).collect()
+    } else {
+        title
+    };
+    if !title.trim().is_empty() {
+        herdr(
+            host,
+            &["tab", "rename", tab, &title],
+            "Naming the agent tab",
+            cancelled,
+        )?;
+        herdr(
+            host,
+            &["pane", "rename", pane, &title],
+            "Naming the agent pane",
+            cancelled,
+        )?;
+    }
     Ok(())
 }

@@ -93,7 +93,15 @@ impl Store {
 
     /// How many more workspaces the app can keep, across every host.
     pub(crate) fn kept_room(&self) -> usize {
-        MAX_WORKSPACES.saturating_sub(self.workspaces.len())
+        MAX_WORKSPACES.saturating_sub(self.own_workspaces())
+    }
+
+    /// How many workspaces the app keeps, across every host: the Herdr
+    /// desktop app's spaces shown among them are that app's.
+    pub(super) fn own_workspaces(&self) -> usize {
+        (self.workspaces.iter())
+            .filter(|workspace| !super::is_herdr_app(&workspace.id))
+            .count()
     }
 
     /// Keeps a new workspace at the end of `scope`'s, and answers its ID, or
@@ -127,21 +135,26 @@ impl Store {
             label: clean_label(label),
             scope: scope.as_str().to_owned(),
         };
-        if self.workspaces.len() >= MAX_WORKSPACES
+        if self.own_workspaces() >= MAX_WORKSPACES
             || cwd.len() > MAX_CWD_BYTES
             || !workspace.valid()
         {
             return false;
         }
         self.forget_closed_project_path(scope, cwd);
-        self.workspaces.push(workspace);
+        let at = self.own_workspace_slot(scope);
+        self.workspaces.insert(at, workspace);
         self.save();
         true
     }
 
     /// Saves the driving terminal's last folder without replacing a user name.
     pub(crate) fn follow_kept_folder(&mut self, scope: &Scope, id: &str, cwd: &str) -> bool {
-        if cwd.is_empty() || cwd.len() > MAX_CWD_BYTES || cwd.contains('\0') {
+        if cwd.is_empty()
+            || cwd.len() > MAX_CWD_BYTES
+            || cwd.contains('\0')
+            || super::is_herdr_app(id)
+        {
             return false;
         }
         let Some(workspace) = self
@@ -165,11 +178,11 @@ impl Store {
     /// folder gives it, so other clients can show it too; whether it changed.
     pub(crate) fn follow_kept_label(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
         let label = clean_label(label);
-        let Some(workspace) = self
-            .workspaces
-            .iter_mut()
-            .find(|workspace| workspace.scope == scope.as_str() && workspace.id == id)
-        else {
+        let Some(workspace) = (self.workspaces.iter_mut()).find(|workspace| {
+            workspace.scope == scope.as_str()
+                && workspace.id == id
+                && !super::is_herdr_app(&workspace.id)
+        }) else {
             return false;
         };
         if workspace.custom || label.is_empty() || workspace.label == label {
@@ -180,8 +193,12 @@ impl Store {
         true
     }
 
-    /// Renames a kept workspace; whether its name changed.
+    /// Renames a kept workspace; whether its name changed. One of the Herdr
+    /// desktop app's spaces is renamed there.
     pub(crate) fn rename_kept(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
+        if super::is_herdr_app(id) {
+            return false;
+        }
         let label = clean_label(label);
         let Some(workspace) = self
             .workspaces
@@ -200,7 +217,8 @@ impl Store {
     }
 
     /// Forgets a kept workspace and hands back the tabs it held, whose
-    /// terminals the caller ends.
+    /// terminals the caller ends. One of the Herdr desktop app's spaces is
+    /// hidden here until Herdr drops it, and its terminals are that app's.
     pub(crate) fn forget_kept(&mut self, scope: &Scope, id: &str) -> Vec<Tab> {
         let before = self.workspaces.len();
         self.workspaces
@@ -211,6 +229,7 @@ impl Store {
             .filter(|tab| &tab.scope == scope && tab.workspace_id == id)
             .cloned()
             .collect();
+        self.hide_herdr_app(scope, id, &tabs);
         let closed = [id.to_owned()];
         if !self.forget_workspaces(scope, &closed) && self.workspaces.len() != before {
             self.save();
@@ -226,8 +245,19 @@ impl Store {
         ids: &[String],
         before: Option<&str>,
     ) -> bool {
-        let belongs = |row: &SavedWorkspace| row.scope == scope.as_str();
-        let current: Vec<_> = self.kept_workspaces(scope).collect();
+        // The Herdr desktop app's spaces keep that app's order, after these.
+        if (ids.iter().map(String::as_str))
+            .chain(before)
+            .any(super::is_herdr_app)
+        {
+            return false;
+        }
+        let belongs =
+            |row: &SavedWorkspace| row.scope == scope.as_str() && !super::is_herdr_app(&row.id);
+        let current: Vec<_> = self
+            .kept_workspaces(scope)
+            .filter(|row| !super::is_herdr_app(&row.id))
+            .collect();
         let mut order = current.clone();
         let mut block = Vec::new();
         for id in ids {
@@ -560,7 +590,7 @@ pub(crate) fn is_kept_id(id: &str) -> bool {
 }
 
 /// A name the user typed, on one line and within bounds.
-fn clean_label(label: &str) -> String {
+pub(super) fn clean_label(label: &str) -> String {
     crate::notifications::safe_text(label, MAX_LABEL_CHARS * 4)
         .chars()
         .take(MAX_LABEL_CHARS)

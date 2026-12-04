@@ -141,6 +141,49 @@ pub struct TriggerStatus {
     pub zone: String,
     /// When it fires next; `None` for manual triggers and inactive scripts.
     pub next: Option<i64>,
+    /// What its handler runs once per, which also lets a chat start it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub for_each: Option<ForEach>,
+}
+
+/// What a trigger's handler runs once per.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ForEach {
+    /// `for_each = "pr"`: started from a chat, once for that chat's pull
+    /// request; otherwise once for every open pull request that has an
+    /// opened agent.
+    Pr,
+    /// `for_each = "space"`: once for each space (Herdr workspace) the user
+    /// selected; otherwise once for every open space of the repository.
+    Space,
+}
+
+impl ForEach {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "pr" => Some(Self::Pr),
+            "space" => Some(Self::Space),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pr => "pr",
+            Self::Space => "space",
+        }
+    }
+}
+
+/// What someone started a `for_each` run for, which limits it to those.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RunInput {
+    /// The pane of the chat whose pull request it runs on.
+    Pane(String),
+    /// The ids of the spaces (Herdr workspaces) it runs on, in order.
+    Spaces(Vec<String>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +232,9 @@ pub struct RunSummary {
     pub current_step: Option<u32>,
     pub agents: u32,
     pub tokens: Option<u64>,
+    /// What a person started the run for; `None` for every other run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<RunInput>,
 }
 
 /// `herdr-automate runs show ID --json`.

@@ -183,6 +183,7 @@ fn a_claim_asks_the_user_and_allow_waits_for_approval() {
             allow: true,
             code: "428913".into(),
             hosts: Vec::new(),
+            declined: Vec::new(),
             share_github: true,
             fleet: None,
         }
@@ -232,6 +233,8 @@ fn deny_ends_the_pairing() {
             fleet: None,
         })),
     );
+    // Hosts the dialog left unticked go with an Allow only.
+    pairing.set_declined(vec![control::hosts::HostId("ssh:gpu".into())]);
     pairing.answer(false);
     assert_eq!(
         step(
@@ -244,6 +247,7 @@ fn deny_ends_the_pairing() {
             allow: false,
             code: "000111".into(),
             hosts: Vec::new(),
+            declined: Vec::new(),
             share_github: true,
             fleet: None,
         }

@@ -131,6 +131,9 @@ pub(crate) enum Page {
     RevokeDevice,
     /// Read-only session sharing dialog for a local chat pane.
     ShareSession,
+    /// The automations that run once per space, for the spaces picked in
+    /// the sidebar.
+    SpaceAutomations,
     Tab,
     /// Moving a linked worktree to another host.
     Teleport,
@@ -238,6 +241,7 @@ impl Page {
                 | Self::CoreMenu
                 | Self::CoreMove
                 | Self::RenameCore
+                | Self::SpaceAutomations
         )
     }
 
@@ -262,6 +266,7 @@ impl Page {
                 | Self::CoreMenu
                 | Self::CoreMove
                 | Self::RenameCore
+                | Self::SpaceAutomations
         )
     }
 

@@ -61,6 +61,10 @@ pub struct Transcript {
     /// Slash commands the agent offers.
     #[serde(default)]
     pub commands: Vec<SlashCommand>,
+    /// The unsent text of the chat's composers; `None` from programs that
+    /// keep no drafts, empty at first from those that do (revision 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<crate::Draft>,
     #[serde(default)]
     pub entries: Vec<Entry>,
     /// The agents this chat may switch to while its agent is idle; `None`
@@ -190,12 +194,21 @@ pub enum Status {
     /// The session could not start or the agent stopped answering.
     Failed { message: String },
     /// The agent process ended.
-    Exited { message: String },
+    Exited {
+        message: String,
+        /// Whether a prompt starts the agent again, continuing its session.
+        /// An earlier program never does, and leaves it out.
+        #[serde(default, skip_serializing_if = "is_false")]
+        restarts: bool,
+    },
 }
 
 impl Status {
     pub fn accepts_prompts(&self) -> bool {
-        matches!(self, Self::Idle | Self::Working | Self::Starting)
+        matches!(
+            self,
+            Self::Idle | Self::Working | Self::Starting | Self::Exited { restarts: true, .. }
+        )
     }
 }
 

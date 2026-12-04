@@ -4,6 +4,7 @@ use crate::config::preferences::Preference;
 #[test]
 fn edge_light_defaults_and_boundaries() -> anyhow::Result<()> {
     let defaults = EdgeLight {
+        enabled: true,
         color: None,
         width: 5,
         trail: 16,
@@ -18,6 +19,7 @@ fn edge_light_defaults_and_boundaries() -> anyhow::Result<()> {
         assert_eq!(
             config.edge_light,
             EdgeLight {
+                enabled: true,
                 color: Some(0xab15c0),
                 width,
                 trail
@@ -66,6 +68,7 @@ fn edge_light_preferences_and_cli_round_trip_individual_keys() -> anyhow::Result
         Preference::EdgeLightWidth(9),
         Preference::EdgeLightTrail(45),
         Preference::EdgeLightColor(Some(0x010203)),
+        Preference::EdgeLightEnabled(false),
     ] {
         Config::save_preference_path(edit, &local)?;
     }
@@ -76,6 +79,7 @@ fn edge_light_preferences_and_cli_round_trip_individual_keys() -> anyhow::Result
     assert_eq!(
         Config::check_files_at(&path, &daemon)?.edge_light,
         EdgeLight {
+            enabled: false,
             color: Some(0x010203),
             width: 9,
             trail: 45
@@ -90,16 +94,28 @@ fn edge_light_preferences_and_cli_round_trip_individual_keys() -> anyhow::Result
         ("edge_light.width", "2"),
         ("edge_light.trail", "8"),
         ("edge_light.color", "#32de87"),
+        ("edge_light.enabled", "true"),
     ] {
         Config::edit_key_at(&local, &daemon, key, Some(parse_value(value)))?;
     }
     assert_eq!(
         Config::check_files_at(&path, &daemon)?.edge_light,
         EdgeLight {
+            enabled: true,
             color: Some(0x32de87),
             width: 2,
             trail: 8
         }
     );
+    Ok(())
+}
+
+/// The off switch is a plain boolean, and the default keeps the light on.
+#[test]
+fn edge_light_enabled_switches_the_light_off() -> anyhow::Result<()> {
+    let config = Config::parse("[edge_light]\nenabled = false\n")?;
+    assert!(config.unknown_keys.is_empty());
+    assert!(!config.edge_light.enabled);
+    assert!(Config::parse("[edge_light]\nenabled = 'no'\n").is_err());
     Ok(())
 }

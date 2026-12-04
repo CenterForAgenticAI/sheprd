@@ -26,6 +26,7 @@ mod repository;
 mod row;
 mod search;
 pub(crate) mod slide;
+mod space_selection;
 mod sticky;
 mod tab_reorder;
 mod tag_groups;
@@ -64,6 +65,7 @@ pub(crate) use {
 pub(crate) use front_watch::FrontWatch;
 pub(crate) use layout::SidebarMetrics;
 pub(crate) use order::step as sidebar_step;
+pub(crate) use space_selection::SpaceSelection;
 
 #[cfg(any(test, feature = "integration-test"))]
 pub(crate) use metrics::LABEL_WIDTH;

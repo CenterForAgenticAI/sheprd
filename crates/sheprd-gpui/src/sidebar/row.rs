@@ -162,6 +162,26 @@ pub(super) fn left_behind(color: u32, theme: &Theme) -> u32 {
     )
 }
 
+/// A workspace label's color after fading teleported checkouts and muting
+/// closed or dormant ones. Focused rows stay unmuted for dormancy, as a
+/// focused session is in use.
+pub(super) fn workspace_name_color(
+    base: u32,
+    focused: bool,
+    teleported: bool,
+    closed: bool,
+    dormant: bool,
+    theme: &Theme,
+) -> u32 {
+    if teleported {
+        left_behind(base, theme)
+    } else if closed || (dormant && !focused) {
+        theme.muted
+    } else {
+        base
+    }
+}
+
 /// Where a row stands while a workspace is dragged: rows the lifted card
 /// passes over stop answering hover, so only the drop line marks a place.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -475,6 +495,7 @@ pub(super) fn row(
     indicators: Indicators,
     removing: bool,
     closed: bool,
+    dormant: bool,
     state: RowState,
     tree: RowTree,
     reserve_arrow: bool,
@@ -519,13 +540,7 @@ pub(super) fn row(
     // spacing in from the row's own.
     let content_top = vertical_padding + look.spacing() / 2.;
     let (name_color, weight, detail_color) = row_text(kind, focused, theme);
-    let name_color = if teleported {
-        left_behind(name_color, theme)
-    } else if closed {
-        theme.muted
-    } else {
-        name_color
-    };
+    let name_color = workspace_name_color(name_color, focused, teleported, closed, dormant, theme);
     let icon_reserve = match workspace_icon {
         RowIcon::None => 0.,
         _ => scaled(font, ICON_RESERVE),
@@ -699,6 +714,7 @@ pub(super) fn row(
                                 focused,
                                 teleported,
                                 closed,
+                                dormant,
                             },
                             (label_width, detail_limit),
                             workspace_icon,

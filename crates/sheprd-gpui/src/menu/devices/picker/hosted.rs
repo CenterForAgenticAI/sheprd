@@ -157,10 +157,8 @@ impl SheprdWindow {
                 "detail": fl!(
                     "devices-all-detail",
                     count = self.endpoints.len(),
-                    connected = self
-                        .endpoints
-                        .iter()
-                        .filter(|e| e.live.status.is_connected())
+                    connected = (0..self.endpoints.len())
+                        .filter(|&index| self.endpoint_online(index))
                         .count()
                 ),
                 "checked": self.device_filter == DeviceScope::All,
@@ -200,11 +198,11 @@ impl SheprdWindow {
                     "detail": fl!(
                         "devices-row-detail",
                         place = Self::device_detail(&endpoint.connection.target),
-                        state = endpoint.status_label()
+                        state = self.endpoint_status_label(*index)
                     ),
                     "checked": self.device_filter.picks(&endpoint.id),
                     "enabled": endpoint.enabled,
-                    "online": endpoint.live.status.is_connected(),
+                    "online": self.endpoint_online(*index),
                     "chip": chip,
                 })
             }

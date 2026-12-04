@@ -67,6 +67,17 @@ may send nothing else. Allowed, it reaches the agent with a note saying who
 wrote it and that it is untrusted, and its `user` entry and queue entry
 carry the `guest`. `docs/chat-guests.md` is the contract for such tools.
 
+**Multi-device drafts** (`Draft`, revision 7): a draft is what the person
+typed in a composer and has not sent, shared so a message begun on one device
+is finished on another.
+A composer sends `Command::SetDraft` with its text and the `EditorId` it chose
+at random; the program keeps the latest as `Transcript::draft` and sends it as
+`Change::Draft`; empty text is no draft. A program that keeps drafts starts
+with an empty one from the nil editor, and a transcript with no `draft` comes
+from a program that keeps none, which a client never sends one. `DraftSync` is
+the rule every composer follows: its own edits coming back change nothing, and
+another's replace its text only while none of its own waits to be sent.
+
 Sub-agents and background shells the agent started are `Activity` records
 in `activities`, keyed by the tool call that started them: a label (the
 sub-agent's description or the shell's command), when it started and ended,
@@ -112,7 +123,11 @@ its session, so a cursor from an earlier run always gets a snapshot.
 protocol version that an older client could not decode. Revision 1 adds
 `Change::Activity`; revision 2 adds `Change::Harnesses`; revision 3 adds
 `Change::PullRequest`; revision 4 adds `Change::Brief`; revision 5 adds
-threads: `Change::Thread`, `Transcript::thread`, and `EntryKind::Handoff`. A client that sends no revision always starts from a
+threads: `Change::Thread`, `Transcript::thread`, and `EntryKind::Handoff`;
+revision 6 adds guests; revision 7 adds drafts: `Change::Draft` and
+`Transcript::draft`. `Hello::drafts` asks for drafts whatever the revision,
+as the remote control daemon does for the phones that read them. A client
+that sends no revision always starts from a
 snapshot, and each change it could not read reaches it as `Change::Clients`
 with the count it already holds, so its cursor still moves one step at a time.
 A client before revision 5 gets each handoff entry as the `Notice` it stands

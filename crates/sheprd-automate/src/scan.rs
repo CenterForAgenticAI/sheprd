@@ -158,6 +158,7 @@ pub fn triggers(plan: &Plan) -> Vec<TriggerStatus> {
                 Schedule::Every { .. } | Schedule::Manual => String::new(),
             },
             next: None,
+            for_each: trigger.for_each,
         })
         .collect()
 }

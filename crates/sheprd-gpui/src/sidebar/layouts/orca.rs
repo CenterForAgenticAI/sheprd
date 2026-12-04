@@ -10,7 +10,9 @@ use super::{
         cell::{AgentRow, RowContext, RowLayout, RowState, WorkspaceRow},
         line_height,
         repository::Tile,
-        row::{Elbow, RowBadge, RowKind, RowTree, TokenLook, guide, left_behind, token_column},
+        row::{
+            Elbow, RowBadge, RowKind, RowTree, TokenLook, guide, token_column, workspace_name_color,
+        },
         scaled,
         tokens::ResolvedToken,
         wash::HostMark,
@@ -165,6 +167,7 @@ impl RowLayout for Orca {
             badge,
             removing,
             closed,
+            dormant,
             lines,
             ..
         } = row;
@@ -220,6 +223,7 @@ impl RowLayout for Orca {
                             focused: state.selected,
                             teleported,
                             closed,
+                            dormant,
                         },
                         width,
                         cx,
@@ -264,13 +268,14 @@ impl RowLayout for Orca {
                 div()
                     .debug_selector(|| format!("name-{label}"))
                     .h(px(line))
-                    .text_color(rgb(if teleported {
-                        left_behind(theme.foreground, theme)
-                    } else if closed {
-                        theme.muted
-                    } else {
-                        theme.foreground
-                    }))
+                    .text_color(rgb(workspace_name_color(
+                        theme.foreground,
+                        state.selected,
+                        teleported,
+                        closed,
+                        dormant,
+                        theme,
+                    )))
                     .when(state.selected, |title| {
                         title.font_weight(FontWeight::SEMIBOLD)
                     }),
@@ -378,6 +383,7 @@ impl RowLayout for Orca {
                     focused: state.selected,
                     teleported: false,
                     closed: false,
+                    dormant: false,
                 },
                 inner(cx, 0.) - icon - GAP + room,
                 cx,

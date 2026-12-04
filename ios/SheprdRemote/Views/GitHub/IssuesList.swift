@@ -70,6 +70,16 @@ struct IssuesList: View {
         }
         #if DEBUG
         .task {
+            // `-gitHubDemoRefreshes YES` sets the same lists again every
+            // 0.3 s, as a quiet refresh may, to check an open filter menu
+            // keeps its place (`IssueFilterMenuScrollTests`).
+            guard UserDefaults.standard.bool(forKey: "gitHubDemoRefreshes") else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(300))
+                direct.showSampleIssues(GitHubSample.issueLists)
+            }
+        }
+        .task {
             let demo = UserDefaults.standard.string(forKey: "githubDemoIssue")
             guard let demo, let first = GitHubSample.issueLists.items.first else { return }
             if demo == "detail" {

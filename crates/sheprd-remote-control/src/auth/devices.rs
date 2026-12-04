@@ -4,8 +4,11 @@
 
 pub(crate) mod relay_keys;
 
-use super::{Error, NewDevice, PublicKey, Result, StoreOperation, links::Link};
-use crate::control::{self, DeviceId};
+use super::{
+    Error, NewDevice, PublicKey, Result, StoreOperation,
+    links::{HostGrant, Link},
+};
+use crate::control::{self, DeviceId, hosts::HostId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
@@ -48,6 +51,13 @@ pub(crate) struct DeviceRecord {
     /// answered.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) links: Vec<Link>,
+    /// The hosts the desktop left unticked when it allowed this device:
+    /// pairing one asks first. Every other host, added later included, is
+    /// allowed for a device paired here directly (`links::Links::state`).
+    /// `None` for a record from before the list was kept, whose unticked
+    /// hosts are unknown: every host it was not allowed on still asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) declined: Option<Vec<HostId>>,
     /// The device's keys for reaching this computer through relays, once
     /// it sent them (`POST /api/relay`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -153,7 +163,7 @@ impl Devices {
     /// Stores an approved device. Blocking.
     #[cfg(test)]
     pub(crate) fn add(&mut self, device: NewDevice, now_ms: u64) -> Result<()> {
-        self.add_with(device, now_ms, None, Vec::new(), true)
+        self.add_with(device, now_ms, None, HostGrant::default(), true)
     }
 
     /// Stores a device with the computer that vouched for it, the hosts
@@ -164,7 +174,7 @@ impl Devices {
         device: NewDevice,
         now_ms: u64,
         via: Option<String>,
-        links: Vec<Link>,
+        hosts: HostGrant,
         share_github: bool,
     ) -> Result<()> {
         self.ensure_relay_free(&device.id, device.relay.as_ref())?;
@@ -178,7 +188,8 @@ impl Devices {
             push: None,
             apns: None,
             via,
-            links,
+            links: hosts.links,
+            declined: hosts.declined,
             relay_ms: device.relay.is_some().then_some(now_ms),
             relay: device.relay,
             share_github,
@@ -261,6 +272,21 @@ impl Devices {
             }
         })?;
         Ok(true)
+    }
+
+    /// Updates a desktop device's SSH public key when it re-enrolls. Blocking.
+    pub(crate) fn set_ssh(&mut self, id: &DeviceId, ssh: crate::ssh_access::SshKey) -> Result<()> {
+        let record = self.record_mut(id)?;
+        if record.ssh.as_ref() == Some(&ssh) {
+            return Ok(());
+        }
+        let before = record.ssh.replace(ssh);
+        let id = id.clone();
+        self.save_or_undo(move |devices| {
+            if let Ok(record) = devices.record_mut(&id) {
+                record.ssh = before;
+            }
+        })
     }
 
     /// Marks a device seen now, writing the store only when its stored time

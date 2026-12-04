@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use sheprd_automation::PrCondition;
 
 #[test]
 fn parses_github_remote_urls() {
@@ -97,6 +98,33 @@ fn parses_greptile_scores_and_rejects_impersonators() {
 }
 
 #[test]
+fn running_checks_are_pending_and_greptile_s_own_check_holds_its_score() {
+    let payload = json!({ "data": { "repository": { "pullRequests": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": [{
+            "number": 12, "title": "Running", "url": "https://github.com/org/app/pull/12",
+            "headRefName": "feat/c", "headRefOid": "aaa",
+            "mergeStateStatus": "UNKNOWN",
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "contexts": { "nodes": [
+                { "__typename": "CheckRun", "name": "ci / test", "status": "IN_PROGRESS", "conclusion": null },
+                { "__typename": "CheckRun", "name": "Greptile Review", "status": "QUEUED", "conclusion": null,
+                  "checkSuite": { "app": { "slug": "greptile-apps" } } },
+                { "__typename": "StatusContext", "context": "deploy", "state": "PENDING" }
+            ] } } } }] },
+            "comments": { "nodes": [] },
+            "reviews": { "nodes": [] }
+        }]
+    } } } });
+    let (prs, _) = parse_open_prs_page(&payload);
+    assert_eq!(
+        prs[0].pending_checks,
+        vec!["ci / test", "Greptile Review", "deploy"]
+    );
+    assert!(prs[0].greptile_pending);
+    assert!(prs[0].failed_checks.is_empty());
+}
+
+#[test]
 fn ranks_issues_by_importance_and_filters_labels() {
     let mut issues = vec![
         Issue {
@@ -141,4 +169,30 @@ fn ranks_issues_by_importance_and_filters_labels() {
         issue_number_from_branch("agent/gh-2-production-crash"),
         Some(2)
     );
+}
+
+#[test]
+fn greptile_s_score_is_tied_to_the_commit_it_reviewed() {
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    let payload = json!({ "data": { "repository": { "pullRequests": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": [{
+            "number": 13, "title": "Reviewed", "url": "https://github.com/org/app/pull/13",
+            "headRefName": "feat/d", "headRefOid": head,
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "FAILURE", "contexts": { "nodes": [
+                { "__typename": "CheckRun", "name": "e2e", "status": "COMPLETED", "conclusion": "CANCELLED" }
+            ] } } } }] },
+            "comments": { "nodes": [
+                { "id": "c1", "updatedAt": "2026-12-03T10:00:00Z", "author": { "__typename": "Bot", "login": "greptile-apps" },
+                  "body": format!("Confidence Score: 5/5\nLast reviewed commit: [\"feat: x\"](https://github.com/org/app/commit/{head})") }
+            ] },
+            "reviews": { "nodes": [] }
+        }]
+    } } } });
+    let (prs, _) = parse_open_prs_page(&payload);
+    let review = prs[0].greptile.as_ref().unwrap();
+    assert_eq!(review.commit.as_deref(), Some(head));
+    assert_eq!(prs[0].ci_state.as_deref(), Some("FAILURE"));
+    assert_eq!(prs[0].cancelled_checks, vec!["e2e"]);
+    assert!(prs[0].failed_checks.is_empty());
 }

@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sheprd_automation::{
     Kind, Limits, Plan, Source,
-    report::{Done, LogText, MAX_LOG_BYTES, RunSummary},
+    report::{Done, ForEach, LogText, MAX_LOG_BYTES, RunInput, RunSummary, TriggerStatus},
 };
 use std::{
     fmt::Write as _,
@@ -380,7 +380,12 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
             let log = log(paths, &store, target)?;
             Answer::of(log.text.clone(), &log)
         }
-        Command::RunNow { file, trigger, .. } => {
+        Command::RunNow {
+            file,
+            trigger,
+            input,
+            ..
+        } => {
             let path = known(&store, file)?;
             let script = store
                 .script(&path)?
@@ -388,10 +393,19 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
             if store.approved_hash(&path)?.as_deref() != Some(script.hash.as_str()) {
                 return Err(Error::NotApproved(script.name));
             }
+            if let Some(input) = input
+                && !runs_for(&script.triggers, trigger.as_deref(), for_each_of(input))
+            {
+                return Err(Error::NotForEach {
+                    script: script.name,
+                    for_each: for_each_of(input).name(),
+                });
+            }
             store.push_request(
                 &RequestKind::RunNow {
                     path,
                     trigger: trigger.clone(),
+                    input: input.clone(),
                 },
                 now(),
             )?;
@@ -675,5 +689,31 @@ fn repo(store: &Store, action: &RepoAction) -> Result<Answer> {
             };
             Answer::done(message, None)
         }
+    }
+}
+
+/// The kind of trigger an input is for.
+fn for_each_of(input: &RunInput) -> ForEach {
+    match input {
+        RunInput::Pane(_) => ForEach::Pr,
+        RunInput::Spaces(_) => ForEach::Space,
+    }
+}
+
+/// Whether `run-now` with an input can start the trigger `wanted` (by name
+/// or number from 1) or, with none named, any trigger: only one declared
+/// `for_each` of the input's kind takes it.
+fn runs_for(triggers: &[TriggerStatus], wanted: Option<&str>, kind: ForEach) -> bool {
+    let takes = |trigger: &TriggerStatus| trigger.for_each == Some(kind);
+    match wanted {
+        None => triggers.iter().any(takes),
+        Some(wanted) => triggers
+            .iter()
+            .find(|trigger| trigger.name.as_deref() == Some(wanted))
+            .or_else(|| {
+                let number = wanted.parse::<usize>().ok()?.checked_sub(1)?;
+                triggers.get(number)
+            })
+            .is_some_and(takes),
     }
 }

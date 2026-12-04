@@ -99,7 +99,10 @@ pub(crate) use page_keys::bind as bind_page_keys;
 #[cfg(target_os = "macos")]
 pub(crate) use snapshot::png as page_png;
 pub(crate) use store::spaces as shared;
-pub(crate) use store::{ClosedProject, Ending, Scope, Store, Tab, TabId, is_kept_id};
+pub(crate) use store::{
+    ClosedProject, Ending, HerdrSpace, HerdrSpaces, HerdrTab, Scope, Store, Tab, TabId,
+    herdr_app_id, is_herdr_app, is_kept_id,
+};
 pub(crate) use tab_appear::{Leaving, Listed};
 pub(crate) use tab_scroll::{Thumb, ThumbDrag};
 #[cfg(target_os = "macos")]

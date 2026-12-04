@@ -52,11 +52,15 @@ async fn the_form_offers_every_agent_and_the_folders_beside_workspaces() {
         .collect();
     assert_eq!(ids, expected);
     assert_eq!(options.recent, vec![app.clone()]);
-    assert_eq!(options.roots.len(), 1);
-    assert_eq!(options.roots[0].path, root);
-    assert!(options.roots[0].folders.contains(&app));
+    // The usual project folders in the real home folder may be roots too.
+    let beside = options
+        .roots
+        .iter()
+        .find(|offered| offered.path == root)
+        .expect("the workspace's parent is a root");
+    assert!(beside.folders.contains(&app));
     assert!(
-        !options.roots[0]
+        !beside
             .folders
             .iter()
             .any(|folder| folder.ends_with(".hidden"))
@@ -119,6 +123,37 @@ async fn a_workspace_request_is_checked_before_anything_is_created() {
 }
 
 #[tokio::test]
+async fn a_workspace_in_no_project_starts_in_the_home_folder() {
+    let Some(home) = sheprd_client::local_path::home_dir()
+        .filter(|home| home.is_absolute())
+        .and_then(|home| home.to_str().map(str::to_owned))
+    else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (state, _, _) = with_folders(dir.path());
+    let (_, token) = signed_in(&state, 7);
+    let request = Request::get("/api/v2/new").body(Body::empty()).unwrap();
+    let (status, _, body) = send(&state, authorized(request, &token)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let options: NewOptions = serde_json::from_str(&body).unwrap();
+    assert_eq!(options.home.as_deref(), Some(home.as_str()));
+    // Past the folder check, to the hub, which has no Herdr behind it here;
+    // a folder inside home is still refused.
+    for (cwd, status) in [
+        (home.clone(), StatusCode::SERVICE_UNAVAILABLE),
+        (format!("{home}/.ssh"), StatusCode::BAD_REQUEST),
+    ] {
+        let request = authorized(
+            post("/api/v2/workspaces", json!({"cwd": cwd, "agent": "claude"})),
+            &token,
+        );
+        let (answer, _, body) = send(&state, request).await;
+        assert_eq!(answer, status, "{cwd}: {body}");
+    }
+}
+
+#[tokio::test]
 async fn a_chat_request_is_checked_before_anything_is_created() {
     let dir = tempfile::tempdir().unwrap();
     let (state, _, _) = with_folders(dir.path());
@@ -146,14 +181,17 @@ fn the_forms_json_matches_the_fixtures() {
         "new",
         &NewOptions::new(
             sheprd_chat_protocol::Agent::ALL,
-            vec!["/Users/me/code/herdr-gpui".into()],
-            vec![(
-                "/Users/me/code".into(),
-                vec![
-                    "/Users/me/code/herdr-gpui".into(),
-                    "/Users/me/code/moltis".into(),
-                ],
-            )],
+            crate::web::Folders {
+                home: Some("/Users/me".into()),
+                recent: vec!["/Users/me/code/herdr-gpui".into()],
+                roots: vec![(
+                    "/Users/me/code".into(),
+                    vec![
+                        "/Users/me/code/herdr-gpui".into(),
+                        "/Users/me/code/moltis".into(),
+                    ],
+                )],
+            },
         ),
     );
     fixtures::check(

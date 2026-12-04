@@ -176,6 +176,11 @@ final class Fleet {
         machines = DemoFleet.machines()
     }
 
+    #if DEBUG
+    /// `-demoChurn YES`: the demo's computers report again, as live ones do with each agent's status.
+    func demoChurn() { if demo { machines = DemoFleet.machines() } }
+    #endif
+
     /// Hides the demo's computers, and forgets the chats followed on them.
     func endDemo() {
         guard demo else { return }
@@ -528,7 +533,7 @@ final class Fleet {
     /// or the chat refused it. Until the chat shows it, `chat(_:for:)`
     /// draws it as done; a prompt has its own outgoing row instead.
     func send(_ command: ChatCommand, to key: PaneKey) async -> String? {
-        let tracked: PendingCommand.ID? = if case .prompt = command { nil } else { pending.start(command, to: key) }
+        let tracked: PendingCommand.ID? = command.isTracked ? pending.start(command, to: key) : nil
         let failure: String?
         do {
             await waitWhileConnecting(key.device)

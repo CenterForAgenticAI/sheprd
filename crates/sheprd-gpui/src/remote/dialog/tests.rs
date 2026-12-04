@@ -24,12 +24,16 @@ mod keyboard;
 mod link;
 mod nearby_code;
 mod networks;
+mod relays;
 mod share_github;
 mod ssh;
 
+/// On, with relays decided (none), so the dialog goes straight to the QR;
+/// `relays` covers asking while they are unset.
 fn on() -> RemoteConfig {
     RemoteConfig {
         enabled: true,
+        relays: Some(Vec::new()),
         ..RemoteConfig::default()
     }
 }
@@ -198,6 +202,7 @@ fn a_phone_scans_claims_and_is_allowed(cx: &mut TestAppContext) {
         allow: true,
         code: "428913".into(),
         hosts: Vec::new(),
+        declined: Vec::new(),
         share_github: true,
         fleet: None,
     }));

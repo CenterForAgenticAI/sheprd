@@ -243,6 +243,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
+        "sidebar-disk-space",
+        "settings-sidebar-disk-space",
+        "settings-sidebar-disk-space-description",
+    ),
+    entry(
+        Section::Sidebar,
         "sidebar-load",
         "settings-sidebar-load",
         "settings-sidebar-load-description",
@@ -282,6 +288,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "indicators-edge-rail",
         "settings-indicators-edge-rail",
         "settings-indicators-edge-rail-description",
+    ),
+    entry(
+        Section::Indicators,
+        "indicators-edge-light-enabled",
+        "settings-indicators-edge-light-enabled",
+        "settings-indicators-edge-light-enabled-description",
     ),
     entry(
         Section::Indicators,
@@ -347,6 +359,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-disk",
+        "settings-status-disk",
+        "settings-status-disk-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-network-quality",
         "settings-status-network-quality",
         "settings-status-network-quality-description",
@@ -356,6 +374,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",
+    ),
+    entry(
+        Section::StatusBar,
+        "status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch-description",
     ),
     entry(
         Section::StatusBar,

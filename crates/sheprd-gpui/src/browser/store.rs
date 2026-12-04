@@ -11,9 +11,11 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 
 mod closed_projects;
+mod herdr_app;
 mod kept;
 pub(crate) mod spaces;
 
+pub(crate) use herdr_app::{HerdrSpace, HerdrSpaces, HerdrTab, herdr_app_id, is_herdr_app};
 pub(crate) use kept::{WorkspacePromotion, is_kept_id};
 
 const MAX_TABS: usize = 256;
@@ -340,6 +342,9 @@ pub(crate) struct Store {
     /// Recent Herdr 1 workspaces promoted or rescued when their last Herdr 1
     /// pane closed while Herdr 2 tabs remained: `(scope, from, to, is_new_kept, at)`.
     promoted_herdr: Vec<(Scope, String, String, bool, std::time::Instant)>,
+    /// The Herdr desktop app's spaces and tabs closed here, by scope and
+    /// store id, hidden until Herdr drops them (`herdr_app.rs`).
+    herdr_hidden: std::collections::HashSet<(Scope, String)>,
 }
 
 impl Global for Store {}
@@ -484,6 +489,7 @@ impl Store {
             closing_herdr: Vec::new(),
             archiving_herdr: Vec::new(),
             promoted_herdr: Vec::new(),
+            herdr_hidden: Default::default(),
         }
     }
 
@@ -520,11 +526,23 @@ impl Store {
             return;
         }
         if let Some(writer) = &self.writer {
-            writer.save(Saved {
-                tabs: self.tabs.clone(),
-                workspaces: self.workspaces.clone(),
-                synced: self.synced.clone(),
-            });
+            writer.save(self.saved());
+        }
+    }
+
+    /// What the file holds: all but the Herdr desktop app's spaces and
+    /// tabs, which are that app's and read again each run.
+    fn saved(&self) -> Saved {
+        Saved {
+            tabs: (self.tabs.iter())
+                .filter(|tab| !tab.is_herdr_app())
+                .cloned()
+                .collect(),
+            workspaces: (self.workspaces.iter())
+                .filter(|workspace| !is_herdr_app(&workspace.id))
+                .cloned()
+                .collect(),
+            synced: self.synced.clone(),
         }
     }
 
@@ -692,7 +710,9 @@ impl Store {
     /// reorders that workspace's strip alone.
     pub(crate) fn move_tab(&mut self, id: TabId, beside: Beside<TabId>) -> bool {
         let (Beside::Before(anchor) | Beside::After(anchor)) = beside;
-        if anchor == id {
+        // Herdr's tabs keep the order Herdr gives them.
+        let herdr = |id: TabId| self.get(id).is_some_and(Tab::is_herdr_app);
+        if anchor == id || herdr(id) || herdr(anchor) {
             return false;
         }
         let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else {
@@ -717,9 +737,12 @@ impl Store {
 
     /// Closes a tab. A herdr-core tab's terminals end with it, as a Herdr
     /// tab's panes do, so it cannot be reopened; a mirror only stops
-    /// watching.
+    /// watching, and one of the Herdr desktop app's tabs is only hidden.
     pub(crate) fn close(&mut self, id: TabId) -> Option<Tab> {
         let tab = self.detach(id)?;
+        if let Some(space) = tab.space.clone().filter(|space| is_herdr_app(space)) {
+            self.hide_herdr_app(&tab.scope.clone(), &space, [&tab]);
+        }
         match &tab.location {
             Some(Location::CoreTerminal { .. }) => self.ending.extend(Self::driven_terminals(&tab)),
             _ => self.closed.push_page(tab.clone()),
@@ -727,9 +750,13 @@ impl Store {
         Some(tab)
     }
 
-    /// The herdr-core terminals `tab` types into; none for a mirror or a
-    /// page.
+    /// The herdr-core terminals `tab` types into; none for a mirror, a
+    /// page, or one of the Herdr desktop app's tabs, whose terminals are
+    /// that app's.
     fn driven_terminals(tab: &Tab) -> Vec<Ending> {
+        if tab.is_herdr_app() {
+            return Vec::new();
+        }
         match &tab.location {
             Some(Location::CoreTerminal {
                 panes,
@@ -794,7 +821,12 @@ impl Store {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return false;
         };
-        if self.tabs[index].workspace_id == workspace_id || workspace_id.is_empty() {
+        // Herdr's tabs stay in its spaces, which hold only its tabs.
+        if self.tabs[index].workspace_id == workspace_id
+            || workspace_id.is_empty()
+            || self.tabs[index].is_herdr_app()
+            || is_herdr_app(workspace_id)
+        {
             return false;
         }
         let mut tab = self.tabs.remove(index);

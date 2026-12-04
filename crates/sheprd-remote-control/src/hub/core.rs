@@ -27,6 +27,7 @@ pub(super) use projection::read as read_tabs;
 mod saved;
 mod screen;
 mod spaces;
+pub(crate) use spaces::herdr_app_space;
 mod wake;
 
 use super::Error as HubError;
@@ -443,11 +444,35 @@ fn pane_id(boot: &str, address: &str) -> String {
 }
 
 pub(super) fn owns(params: &Value) -> bool {
-    super::sessions::ID_KEYS.iter().any(|key| {
-        params[key]
-            .as_str()
-            .is_some_and(|id| id.starts_with(PREFIX))
-    })
+    super::sessions::ID_KEYS
+        .iter()
+        .any(|key| params[key].as_str().is_some_and(owns_id))
+}
+
+fn owns_id(id: &str) -> bool {
+    id.starts_with(PREFIX)
+}
+
+/// The Herdr 2 tabs `workspace` lists, when it holds nothing of Herdr 1's:
+/// such a row, even one named for a Herdr 1 workspace that is gone, stays
+/// listed only for those tabs, so closing it closes them. `None` when any
+/// of it is Herdr 1's, or it lists nothing.
+pub(crate) fn core_tabs(workspace: &Workspace) -> Option<Vec<String>> {
+    let mut tabs: Vec<String> = Vec::new();
+    let listed = workspace
+        .terminals
+        .iter()
+        .map(|terminal| &terminal.tab)
+        .chain(workspace.chats.iter().map(|chat| &chat.tab));
+    for tab in listed {
+        if !owns_id(tab) {
+            return None;
+        }
+        if !tabs.contains(tab) {
+            tabs.push(tab.clone());
+        }
+    }
+    (!tabs.is_empty()).then_some(tabs)
 }
 
 fn merge(daemon: &Layout, core: &Layout) -> Layout {

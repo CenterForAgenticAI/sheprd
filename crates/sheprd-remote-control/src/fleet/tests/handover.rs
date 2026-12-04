@@ -516,3 +516,82 @@ async fn a_shared_host_waits_for_the_denials_signed_with_its_share() {
     assert!(grants::still_allowed(&host.fleet, &a.fleet.me()));
     assert!(!grants::still_allowed(&host.fleet, &b.fleet.me()));
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn automatic_bundle_keeps_a_saved_scrub_guard_intact() {
+    let (http, _, _) = relay().await;
+    let (a, b, c) = (
+        Node::new(http, 1).await,
+        Node::new(http, 2).await,
+        Node::new(http, 3).await,
+    );
+    assert_eq!(a.ask(Ask::Found), Answer::Done);
+    assert_eq!(c.ask(Ask::Found), Answer::Done);
+    let (first, second) = (a.view().fleet, c.view().fleet);
+
+    // An un-scrubbed computer accepts an automatic bundle request.
+    assert!(matches!(
+        ask::answer(
+            &b.state,
+            &b.fleet,
+            Ask::AutoBundle {
+                fleet: first.clone(),
+            },
+            now_ms(),
+        ),
+        Ok(Answer::Bundle { .. })
+    ));
+
+    // Join fleet `first`, then scrub `b`.
+    join(&a, &b);
+    assert_eq!(b.ask(Ask::Scrub { session: None }), Answer::Done);
+
+    // Neither the old fleet nor another fleet may lift the scrub guard
+    // through an automatic invitation.
+    for fleet in [&first, &second] {
+        assert!(matches!(
+            ask::answer(
+                &b.state,
+                &b.fleet,
+                Ask::AutoBundle {
+                    fleet: fleet.clone(),
+                },
+                now_ms(),
+            ),
+            Err(Error::Scrubbed)
+        ));
+    }
+    // The saved scrub guard stays intact across reload: an unsolicited
+    // handover from `a` is still refused.
+    let handover = Apply {
+        fleet: Some(first),
+        heads: a.view().heads,
+        ops: sync::encode_ops(&in_order(&a)),
+        ..Apply::default()
+    };
+    let reloaded = Fleet::load(b.dir.path(), now_ms()).unwrap();
+    assert!(reloaded.apply(&handover, now_ms()).is_err());
+
+    // An explicit invitation (`Ask::Bundle`) still lifts the guard for `second`.
+    let Answer::Bundle { bundle, signature } = b.ask(Ask::Bundle {
+        fleet: second.clone(),
+    }) else {
+        panic!("no bundle");
+    };
+    assert_eq!(
+        c.ask(Ask::Admit {
+            bundle,
+            signature,
+            method: crate::control::fleet::Method::Ssh,
+        }),
+        Answer::Done
+    );
+    let join_second = Apply {
+        fleet: Some(second.clone()),
+        heads: c.view().heads,
+        ops: sync::encode_ops(&in_order(&c)),
+        ..Apply::default()
+    };
+    let applied = b.fleet.apply(&join_second, now_ms()).unwrap();
+    assert_eq!(applied.fleet, second);
+}

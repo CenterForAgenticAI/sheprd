@@ -10,8 +10,8 @@ use super::{
         cell::{AgentRow, RowContext, RowLayout, RowState, WorkspaceRow},
         line_height,
         row::{
-            Elbow, RowKind, RowTree, TokenLook, guide, left_behind, row_text, token_column,
-            tree_gutter,
+            Elbow, RowKind, RowTree, TokenLook, guide, row_text, token_column, tree_gutter,
+            workspace_name_color,
         },
         scaled,
         tokens::ResolvedToken,
@@ -76,19 +76,21 @@ fn name(
     state: RowState,
     teleported: bool,
     closed: bool,
+    dormant: bool,
     theme: &Theme,
 ) -> Div {
     let (color, weight, _) = row_text(kind, state.selected, theme);
     div()
         .debug_selector(|| format!("name-{key}"))
         .font_weight(weight)
-        .text_color(rgb(if teleported {
-            left_behind(color, theme)
-        } else if closed {
-            theme.muted
-        } else {
-            color
-        }))
+        .text_color(rgb(workspace_name_color(
+            color,
+            state.selected,
+            teleported,
+            closed,
+            dormant,
+            theme,
+        )))
 }
 
 impl RowLayout for Minimal {
@@ -126,6 +128,7 @@ impl RowLayout for Minimal {
                     state,
                     teleported,
                     row.closed,
+                    row.dormant,
                     theme,
                 ),
                 row.label,
@@ -141,6 +144,7 @@ impl RowLayout for Minimal {
                         focused: state.selected,
                         teleported,
                         closed: row.closed,
+                        dormant: row.dormant,
                     },
                     row.removing,
                     row.closed,
@@ -255,6 +259,7 @@ impl RowLayout for Minimal {
                         focused: state.selected,
                         teleported: false,
                         closed: false,
+                        dormant: false,
                     },
                     false,
                     false,
@@ -272,7 +277,7 @@ impl RowLayout for Minimal {
             )
             .fixed(size, parts::icon(agent.icon.path(), size, color))
             .lead(
-                name(&agent.key, kind, state, false, false, theme),
+                name(&agent.key, kind, state, false, false, false, theme),
                 agent.name,
                 parts::glyph_at(font, font.size),
                 0.4,

@@ -10,7 +10,8 @@ pub(crate) use sources::{Error as SourceError, new_sources};
 
 use crate::hub;
 use crate::web::{
-    ApiError, Device, NEW_CHAT_WAIT, Shared, TypedFrom, check_new_workspace, folders, parse_agent,
+    ApiError, Device, Folders, NEW_CHAT_WAIT, Shared, TypedFrom, check_new_workspace, folders,
+    parse_agent,
 };
 use axum::{
     Json,
@@ -39,6 +40,10 @@ const START_RETRY: Duration = Duration::from_millis(200);
 pub(crate) struct NewOptions {
     /// The agents installed on this computer, in Herdr's order.
     pub(crate) agents: Vec<AgentChoice>,
+    /// The home folder, where a workspace in no project starts; absent
+    /// when this computer has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) home: Option<String>,
     /// Folders workspaces already use.
     pub(crate) recent: Vec<String>,
     /// Each project root with the folders in it.
@@ -59,11 +64,12 @@ pub(crate) struct Root {
 }
 
 impl NewOptions {
-    pub(crate) fn new(
-        agents: &[Agent],
-        recent: Vec<String>,
-        roots: Vec<(String, Vec<String>)>,
-    ) -> Self {
+    pub(crate) fn new(agents: &[Agent], folders: Folders) -> Self {
+        let Folders {
+            home,
+            recent,
+            roots,
+        } = folders;
         Self {
             agents: agents
                 .iter()
@@ -72,6 +78,7 @@ impl NewOptions {
                     name: agent.display_name().to_owned(),
                 })
                 .collect(),
+            home,
             recent,
             roots: roots
                 .into_iter()
@@ -89,6 +96,10 @@ pub(crate) struct NewWorkspace {
     cwd: String,
     #[serde(default)]
     prompt: String,
+    /// A workspace of its own even when one is already in `cwd`, for a
+    /// chat outside any project.
+    #[serde(default)]
+    separate: bool,
     /// The Herdr 1 session to open it in, as `/api/v2/home` names it; the
     /// primary when absent or not followed.
     #[serde(default)]
@@ -203,11 +214,7 @@ pub(crate) async fn new_options(
         .await
         .map_err(|_| ApiError::Folder)?;
     let agents = offered(installed_agents(state.hub.program().as_deref()).await);
-    Ok(Json(NewOptions::new(
-        &agents,
-        folders.recent,
-        folders.roots,
-    )))
+    Ok(Json(NewOptions::new(&agents, folders)))
 }
 
 /// What `sheprd-acp agents` lists, the same search that starts a chat, or
@@ -316,6 +323,7 @@ pub(crate) async fn create_workspace(
             branch: branch.as_deref(),
             checkout: checkout.as_deref(),
             cwd: &request.cwd,
+            separate: request.separate,
             session: request.session.as_deref(),
             shell,
             title,

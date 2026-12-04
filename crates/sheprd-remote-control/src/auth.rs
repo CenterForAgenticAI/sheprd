@@ -8,6 +8,7 @@
 //! `std::sync::Mutex` and passes every time explicitly, in milliseconds
 //! since the Unix epoch, so the rules are tested without clocks or sockets.
 
+mod desktop_enroll;
 pub(crate) mod devices;
 mod handoff;
 pub(crate) mod host_relays;
@@ -657,17 +658,20 @@ impl Auth {
         shown: &str,
         now_ms: u64,
     ) -> Result<PairingState> {
-        self.answer_with_hosts(id, allow, shown, &[], true, now_ms)
+        self.answer_with_hosts(id, allow, shown, &[], &[], true, now_ms)
     }
 
-    /// [`Self::answer`], allowing the device on the hosts the desktop ticked,
-    /// and to borrow the GitHub sign-in when `share_github` says so.
+    /// [`Self::answer`], allowing the device on the hosts the desktop ticked
+    /// and keeping the ones it left unticked asking, and letting it borrow
+    /// the GitHub sign-in when `share_github` says so.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn answer_with_hosts(
         &mut self,
         id: &PairingId,
         allow: bool,
         shown: &str,
         hosts: &[HostId],
+        declined: &[HostId],
         share_github: bool,
         now_ms: u64,
     ) -> Result<PairingState> {
@@ -682,7 +686,11 @@ impl Auth {
             }
         }
         let devices = &mut self.devices;
-        let links = self.links.allowed(hosts);
+        let links = if allow {
+            self.links.allowed(hosts, declined)?
+        } else {
+            links::HostGrant::default()
+        };
         let keys = self.ssh_access.as_ref().map(|access| &access.keys);
         self.pairings.answer(id, allow, now_ms, |device| {
             // The key goes in before the device is kept, and comes out
@@ -915,7 +923,7 @@ impl Auth {
             },
             now_ms,
             Some(via),
-            Vec::new(),
+            links::HostGrant::default(),
             // As a phone paired here directly: on until the user turns it
             // off in this host's Sheprd.
             true,

@@ -5,7 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use sheprd_remote_control::{
-    app::{enroll, favorites, presence, push_status, read, relay_enroll, shortcuts, tags},
+    app::{enroll, favorites, presence, push_status, read, relay_enroll, share, shortcuts, tags},
     control::{self, DeviceId},
     desktop, fleet,
     server::{self, FleetAction, Invocation},
@@ -35,6 +35,17 @@ fn main() -> ExitCode {
             return host(state_dir, |state_dir| match push_status::read(state_dir) {
                 Some(status) => print_json(&status),
                 None => Ok(()),
+            });
+        }
+        Ok(Invocation::Share { state_dir }) => {
+            return host(state_dir, |state_dir| {
+                let mut text = String::new();
+                std::io::stdin().take(MAX_INPUT).read_to_string(&mut text)?;
+                let request = serde_json::from_str(&text).map_err(std::io::Error::from)?;
+                match share::run(state_dir, request) {
+                    Some(response) => print_json(&response),
+                    None => Ok(()),
+                }
             });
         }
         Ok(Invocation::Presence {
@@ -114,8 +125,12 @@ fn main() -> ExitCode {
                     let apply = serde_json::from_str(&text).map_err(std::io::Error::from)?;
                     print_json(&fleet::run_apply(state_dir, apply)?)
                 }
-                FleetAction::Bundle { fleet: id } => {
-                    let ask = control::fleet::sync::Ask::Bundle { fleet: id };
+                FleetAction::Bundle { fleet: id, auto } => {
+                    let ask = if auto {
+                        control::fleet::sync::Ask::AutoBundle { fleet: id }
+                    } else {
+                        control::fleet::sync::Ask::Bundle { fleet: id }
+                    };
                     print_json(&fleet::run_ask(state_dir, ask)?)
                 }
                 FleetAction::Intro => print_json(&fleet::run_ask(
@@ -145,6 +160,15 @@ fn main() -> ExitCode {
             link,
         }) => {
             return desktop::run_pair(state_dir.as_deref(), name, link);
+        }
+        Ok(Invocation::DesktopKeys { state_dir }) => {
+            return desktop::run_keys(state_dir.as_deref());
+        }
+        Ok(Invocation::DesktopSave { state_dir }) => {
+            return desktop::run_save(state_dir.as_deref());
+        }
+        Ok(Invocation::DesktopEnroll { state_dir }) => {
+            return host(state_dir, run_desktop_enroll);
         }
         Ok(Invocation::RelayConnect { state_dir, host }) => {
             return desktop::run_connect(state_dir.as_deref(), &host);
@@ -215,6 +239,16 @@ fn run_enroll(state_dir: &std::path::Path) -> sheprd_remote_control::Result<()> 
         serde_json::to_string(&enrolled).map_err(std::io::Error::from)?
     );
     Ok(())
+}
+
+fn run_desktop_enroll(state_dir: &std::path::Path) -> sheprd_remote_control::Result<()> {
+    let mut text = String::new();
+    std::io::stdin().take(MAX_INPUT).read_to_string(&mut text)?;
+    let input: control::desktop::DesktopEnroll =
+        serde_json::from_str(&text).map_err(std::io::Error::from)?;
+    let program = std::env::current_exe()?;
+    let enrolled = enroll::enroll_desktop(&input, state_dir, program)?;
+    print_json(&enrolled)
 }
 
 /// `relays`: shares `offer` with the daemon, or with no offer reads what it

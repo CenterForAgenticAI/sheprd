@@ -23,7 +23,7 @@ struct EntryView: View {
         case let .tool(tool):
             ToolRow(tool: tool)
         case let .turn(summary):
-            Text(ChatTurns.turnLine(summary)).font(.caption).foregroundStyle(.secondary)
+            Text(ChatTurns.footerLine(summary)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
         case let .notice(notice):
             if let details = notice.details {
                 // Such as a compaction summary or a command's output: folded,

@@ -25,10 +25,10 @@ const AT_HAND: [OptionCategory; 3] = [
 /// The share of the context window past which the meter warns, then alarms.
 const WARN: u8 = 75;
 const ALARM: u8 = 90;
-const METER: f32 = 48.;
+const METER: f32 = 24.;
 /// The narrowest any footer setting gets once its label is truncated away:
 /// a switch's track and mark. Its tooltip still names the value.
-pub(super) const SHRUNK: f32 = 58.;
+const SHRUNK: f32 = 58.;
 /// A setting with this many choices, other than the model, is a switch
 /// between them rather than a menu: build or plan, say.
 const SWITCH: usize = 2;
@@ -123,7 +123,7 @@ impl SheprdWindow {
             .flex()
             .items_center()
             .gap(px(4.))
-            .px(px(if compact { 7. } else { 8. }))
+            .px(px(6.))
             .h(px(26.))
             .rounded(px(corners::CONTROL))
             .bg(rgb(theme.active))
@@ -199,7 +199,7 @@ impl SheprdWindow {
                         if choices.len() > SEARCHABLE)
                 }),
             Menu::Shortcuts => true,
-            Menu::Agent | Menu::Modes | Menu::Settings => false,
+            Menu::Agent | Menu::Modes | Menu::Settings | Menu::Automations => false,
         };
         let shortcuts = opening && menu == Menu::Shortcuts;
         // The shortcuts' popover keeps its field while it fades out.
@@ -349,8 +349,8 @@ impl SheprdWindow {
             .min_w(px(36.))
             .flex()
             .items_center()
-            .gap(px(5.))
-            .px(px(8.))
+            .gap(px(4.))
+            .px(px(7.))
             .h(px(26.))
             .rounded(px(corners::CONTROL))
             .cursor_pointer()
@@ -442,10 +442,14 @@ impl SheprdWindow {
                 .chat_header_button(selector.clone().into())
                 .tooltip(self.chat_setting_hint(&option.name, &option.current_name()))
                 .child(self.chat_setting_icon(&selector, category_icon(category)))
-                // A button squeezed by a single-line footer, or alone on a
-                // wrapped line narrower than it, truncates its label; the
-                // mark and tooltip still say what it sets.
-                .flex_shrink_1()
+                // A button squeezed by a single-line footer truncates its label;
+                // the model yields width first while short labels like High or
+                // Auto stay readable.
+                .flex_shrink(if category == OptionCategory::Model {
+                    4.
+                } else {
+                    0.25
+                })
                 .min_w(px(46.))
                 .child(
                     div()
@@ -558,23 +562,24 @@ impl SheprdWindow {
             WARN.. => hues.yellow,
             _ => hues.green,
         };
-        let meter = if layout_for(self.config.chat.layout).compact_settings() {
-            34.
-        } else {
-            METER
-        };
-        let filled = meter * f32::from(percent) / 100.;
+        let compact = layout_for(self.config.chat.layout).compact_settings();
+        let filled = METER * f32::from(percent) / 100.;
         Some(
             div()
                 .debug_selector(|| "chat-usage".into())
                 .flex_none()
                 .flex()
                 .items_center()
-                .gap(px(6.))
+                .gap(px(5.))
+                .text_size(if compact {
+                    px((self.config.terminal.size - 1.).max(10.))
+                } else {
+                    self.chat_small_text()
+                })
                 .text_color(rgb(theme.subtext()))
                 .child(
                     div()
-                        .w(px(meter))
+                        .w(px(METER))
                         .h(px(4.))
                         .rounded_full()
                         .bg(rgb(theme.active))
@@ -631,7 +636,7 @@ impl SheprdWindow {
         match menu {
             Menu::Agent => rows.extend(self.chat_agent_rows(chat, row, cx)),
             // Drawn by `render_chat_shortcuts`, which animates it.
-            Menu::Shortcuts => return div().into_any_element(),
+            Menu::Shortcuts | Menu::Automations => return div().into_any_element(),
             Menu::Modes => {
                 let Some(modes) = &transcript.modes else {
                     return div().into_any_element();

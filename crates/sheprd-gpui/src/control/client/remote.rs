@@ -227,6 +227,7 @@ fn relay_line(relay: &str, status: &sheprd_remote_control::control::RelayStatus)
     use sheprd_remote_control::control::RelayState;
     let label = &status.label;
     let state = match &status.state {
+        RelayState::Standby => "standing by until a paired device uses it".to_owned(),
         RelayState::Connecting => "connecting".to_owned(),
         RelayState::Listening { rtt_ms: None } => "listening".to_owned(),
         RelayState::Listening {
