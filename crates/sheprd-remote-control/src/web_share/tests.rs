@@ -387,7 +387,13 @@ fn a_listener_that_ended_never_undoes_a_newer_ones_share() {
         certificate.clone(),
         "b.abcdefghijklmnop.fra1.sheprd-relay.dev".into(),
     );
-    web.set_status(old, WebShareState::Waiting);
+    web.clear_with_status(old, WebShareState::Waiting);
+    web.record_issue_failure(
+        old,
+        "https://b.abcdefghijklmnop.fra1.sheprd-relay.dev/".into(),
+        "stale error".into(),
+        SystemTime::now() + Duration::from_secs(100 * 24 * 3_600),
+    );
     assert!(web.tls().is_some());
     assert!(web.serves_name(Some("a.abcdefghijklmnop.fra1.sheprd-relay.dev")));
     assert!(matches!(web.status(), WebShareState::Ready { .. }));
@@ -395,4 +401,46 @@ fn a_listener_that_ended_never_undoes_a_newer_ones_share() {
     web.stop(new);
     assert!(web.tls().is_none());
     assert_eq!(web.status(), WebShareState::Waiting);
+}
+
+#[test]
+fn an_expired_certificate_is_cleared_and_reports_renewal_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let web = WebShare::load(dir.path(), unreachable_ca()).unwrap();
+    let now = SystemTime::now();
+    let names = vec!["*.abcdefghijklmnop.fra1.sheprd-relay.dev".to_owned()];
+    let (_, chain, key) = issued(&names, now - Duration::from_secs(60), 90);
+    let certificate = TlsCertificate::from_pem(&chain, &key).unwrap();
+    let name = "a.abcdefghijklmnop.fra1.sheprd-relay.dev";
+    let url = format!("https://{name}/");
+    let generation = web.begin(WebShareState::Waiting);
+    web.install(generation, certificate.clone(), name.into());
+
+    // While the installed certificate is still valid, a renewal failure
+    // keeps serving it without hiding its Ready status.
+    web.record_issue_failure(generation, url.clone(), "rate limited".into(), now);
+    assert!(web.tls().is_some());
+    assert!(matches!(web.status(), WebShareState::Ready { .. }));
+
+    // Once past expiry, a failed renewal clears the dead certificate and
+    // surfaces the error instead of staying Ready or Issuing.
+    let expired = certificate.not_after + Duration::from_secs(1);
+    web.record_issue_failure(generation, url.clone(), "rate limited".into(), expired);
+    assert!(web.tls().is_none());
+    assert!(web.origin().is_none());
+    assert_eq!(
+        web.status(),
+        WebShareState::Failed {
+            url: Some(url.clone()),
+            error: "rate limited".into(),
+        }
+    );
+
+    // Moving to Issuing when no valid kept certificate remains also clears
+    // any previously installed expired certificate.
+    web.install(generation, certificate, name.into());
+    web.clear_with_status(generation, WebShareState::Issuing { url: url.clone() });
+    assert!(web.tls().is_none());
+    assert!(web.origin().is_none());
+    assert_eq!(web.status(), WebShareState::Issuing { url });
 }

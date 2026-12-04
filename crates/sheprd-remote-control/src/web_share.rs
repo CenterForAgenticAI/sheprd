@@ -143,11 +143,14 @@ impl TlsCertificate {
         })
     }
 
+    /// Whether it is valid at `now`.
+    fn valid_at(&self, now: SystemTime) -> bool {
+        self.not_before <= now && now < self.not_after
+    }
+
     /// Whether it covers `name` and is valid at `now`.
     fn covers(&self, name: &str, now: SystemTime) -> bool {
-        self.names.iter().any(|covered| covered == name)
-            && self.not_before <= now
-            && now < self.not_after
+        self.names.iter().any(|covered| covered == name) && self.valid_at(now)
     }
 
     /// When to renew: with a third of its life left.
@@ -257,11 +260,36 @@ impl WebShare {
         active.generation
     }
 
-    /// Says `status`, if `generation` still owns the share.
-    fn set_status(&self, generation: u64, status: WebShareState) {
+    /// Clears any certificate that no longer serves and says `status`, if
+    /// `generation` still owns the share.
+    fn clear_with_status(&self, generation: u64, status: WebShareState) {
         let mut active = self.write();
         if active.generation == generation {
+            active.current = None;
             active.status = status;
+        }
+    }
+
+    /// Records a failed issuance for `generation`: clears any expired
+    /// certificate and sets `Failed` unless a still-valid certificate keeps
+    /// serving.
+    fn record_issue_failure(&self, generation: u64, url: String, error: String, now: SystemTime) {
+        let mut active = self.write();
+        if active.generation != generation {
+            return;
+        }
+        if active
+            .current
+            .as_ref()
+            .is_some_and(|current| !current.certificate.valid_at(now))
+        {
+            active.current = None;
+        }
+        if active.current.is_none() {
+            active.status = WebShareState::Failed {
+                url: Some(url),
+                error,
+            };
         }
     }
 
@@ -331,22 +359,14 @@ impl WebShare {
                 // Due for renewal: keep serving it while a new one comes.
                 self.install(generation, certificate, name.clone());
             } else {
-                self.set_status(generation, WebShareState::Issuing { url: url.clone() });
+                self.clear_with_status(generation, WebShareState::Issuing { url: url.clone() });
             }
             match self.issue(&wildcard, &acme).await {
                 Ok(()) => continue,
                 Err(error) => {
                     let error = chain(&error);
                     tracing::warn!(%error, "the web share's certificate could not be issued");
-                    if self.tls().is_none() {
-                        self.set_status(
-                            generation,
-                            WebShareState::Failed {
-                                url: Some(url.clone()),
-                                error,
-                            },
-                        );
-                    }
+                    self.record_issue_failure(generation, url.clone(), error, SystemTime::now());
                     tokio::time::sleep(retry).await;
                     retry = (retry * 2).min(LONGEST_RETRY);
                 }
