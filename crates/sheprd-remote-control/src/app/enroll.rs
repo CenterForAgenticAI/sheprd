@@ -96,6 +96,48 @@ pub fn enroll(input: &Input, state_dir: &Path, program: PathBuf) -> super::Resul
     )
 }
 
+/// Adds the desktop `input` names to this host's daemon so it can reach this
+/// host over SSH through its relays, starting the daemon first when it does
+/// not run. Blocking.
+pub fn enroll_desktop(
+    input: &control::desktop::DesktopEnroll,
+    state_dir: &Path,
+    program: PathBuf,
+) -> super::Result<control::desktop::DesktopEnrolled> {
+    match add_desktop(input, state_dir) {
+        Ok(enrolled) => return Ok(enrolled),
+        Err(super::Error::Control(control::Error::Connect(_))) => {}
+        Err(error) => return Err(error),
+    }
+    let settings = settings_path();
+    let plan = settings.as_deref().map(plan_settings).transpose()?;
+    match &plan {
+        Some(plan) => ensure_running(&plan.config, state_dir, program)?,
+        None => ensure_running(&enabled(RemoteConfig::default()), state_dir, program)?,
+    }
+    let enrolled = add_desktop(input, state_dir)?;
+    if let (Some(path), Some(plan)) = (settings.as_deref(), plan)
+        && let Err(error) = enable_settings_at(path, SETTINGS_LOCK_WAIT)
+        && plan.state != State::Fresh
+    {
+        return Err(error);
+    }
+    Ok(enrolled)
+}
+
+fn add_desktop(
+    input: &control::desktop::DesktopEnroll,
+    state_dir: &Path,
+) -> super::Result<control::desktop::DesktopEnrolled> {
+    let address = control::address(state_dir);
+    match control::request(&address, &Request::DesktopEnroll(Box::new(input.clone()))) {
+        Ok(Response::DesktopEnrolled(enrolled)) => Ok(enrolled),
+        Ok(_) => Err(Error::Unexpected.into()),
+        Err(control::Error::NoAnswer | control::Error::Frame(_)) => Err(Error::Outdated.into()),
+        Err(error) => Err(error.into()),
+    }
+}
+
 /// `start`s the daemon with the settings at `path` and `add`s the phone,
 /// then turns those settings on. Settings that cannot be changed stop it
 /// before anything starts.
