@@ -244,6 +244,12 @@ impl Poller {
             .map(|saved| saved.workspace_id.to_owned())
     }
 
+    /// Drops the cached saved tabs so the next poll re-reads the file even
+    /// when a fast edit lands within the same filesystem timestamp tick.
+    pub(super) fn invalidate_saved(&mut self) {
+        self.saved = None;
+    }
+
     fn refresh_saved(&mut self, path: &Path) {
         let changed = std::fs::metadata(path).and_then(|file| file.modified());
         match (changed, &self.saved) {
