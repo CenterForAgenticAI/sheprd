@@ -823,7 +823,9 @@ mod tests {
         };
         unsafe {
             let layer: Option<Retained<AnyObject>> = msg_send![layer_cls, layer];
-            let layer = layer.expect("CAMetalLayer");
+            let Some(layer) = layer else {
+                panic!("CAMetalLayer");
+            };
             let link = SheprdDirectMetalLink::new(mtm, layer.clone(), None);
             let sync: Bool = msg_send![&*layer, displaySyncEnabled];
             assert!(!sync.as_bool());
@@ -845,10 +847,12 @@ mod tests {
     fn frame_period_from_fps_handles_standard_promotion_and_invalid_rates() {
         assert_eq!(frame_period_from_fps(0), None);
         assert_eq!(frame_period_from_fps(-60), None);
-        let hz60 = frame_period_from_fps(60).expect("60 Hz");
-        assert!(hz60 >= Duration::from_millis(16) && hz60 <= Duration::from_millis(17));
-        let hz120 = frame_period_from_fps(120).expect("120 Hz");
-        assert!(hz120 >= Duration::from_millis(8) && hz120 <= Duration::from_millis(9));
+        assert!(frame_period_from_fps(60).is_some_and(
+            |hz60| hz60 >= Duration::from_millis(16) && hz60 <= Duration::from_millis(17)
+        ));
+        assert!(frame_period_from_fps(120).is_some_and(
+            |hz120| hz120 >= Duration::from_millis(8) && hz120 <= Duration::from_millis(9)
+        ));
         assert_eq!(frame_period_from_fps(1000), Some(MIN_FRAME_PERIOD));
         assert_eq!(frame_period_from_fps(10), Some(MAX_FRAME_PERIOD));
     }
