@@ -423,6 +423,7 @@ bundled_themes![
     "Nightfox",              // i18n: data
     "One Half Dark",         // i18n: data
     "One Half Light",        // i18n: data
+    "PK",                    // i18n: data
     "Rose Pine",             // i18n: data
     "Rose Pine Dawn",        // i18n: data
     "Rose Pine Moon",        // i18n: data
