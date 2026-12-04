@@ -119,9 +119,8 @@ impl Hub {
         }
     }
 
-    /// How many attempts it made.
-    // Only the lifecycle tests, which need Unix sockets, count them.
-    #[cfg(all(test, unix))]
+    /// How many attempts it made, for tests on every platform.
+    #[cfg(test)]
     pub(crate) fn dials(&self) -> usize {
         self.dials
     }

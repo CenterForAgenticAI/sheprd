@@ -44,12 +44,16 @@ impl SheprdWindow {
     /// Where `terminal`, a pane of `tab`, can go: a new tab unless it is the
     /// tab's only pane, a new workspace, every other herdr-core tab of the
     /// workspace that types into its terminals and has room, then every
-    /// other workspace of the host.
+    /// other workspace of the host. The Herdr desktop app's tabs and spaces
+    /// are arranged in that app, so nothing moves out of or into them.
     pub(crate) fn core_moves(&self, tab: TabId, terminal: &TerminalId, cx: &App) -> Vec<Move> {
         let Some(shown) = self.core_terminals.tabs.get(&tab) else {
             return Vec::new();
         };
-        if shown.observe || !shown.panes.contains(terminal) {
+        if shown.observe
+            || !shown.panes.contains(terminal)
+            || super::herdr_app::is_herdr_app_tab(tab, cx)
+        {
             return Vec::new();
         }
         let mut moves = Vec::new();
@@ -73,7 +77,7 @@ impl SheprdWindow {
         moves.extend(
             store
                 .in_workspace(&scope, &workspace)
-                .filter(|other| other.id != tab)
+                .filter(|other| other.id != tab && !other.is_herdr_app())
                 .filter(|other| {
                     matches!(
                         &other.location,
@@ -91,15 +95,16 @@ impl SheprdWindow {
     }
 
     /// Where `tab` can go as a whole: a new workspace, then every other
-    /// workspace of the host. A mirror only watches, so it stays.
-    pub(crate) fn core_tab_moves(&self, tab: TabId) -> Vec<Move> {
+    /// workspace of the host. A mirror only watches, so it stays, as does
+    /// one of the Herdr desktop app's tabs.
+    pub(crate) fn core_tab_moves(&self, tab: TabId, cx: &App) -> Vec<Move> {
         let Some(shown) = self.core_terminals.tabs.get(&tab) else {
             return Vec::new();
         };
         let Some((_, workspace)) = self.browser_key() else {
             return Vec::new();
         };
-        if shown.observe {
+        if shown.observe || super::herdr_app::is_herdr_app_tab(tab, cx) {
             return Vec::new();
         }
         let mut moves = Vec::new();
@@ -126,7 +131,7 @@ impl SheprdWindow {
         sessions
             .each()
             .flat_map(|session| &session.workspaces)
-            .filter(|other| other.id != workspace)
+            .filter(|other| other.id != workspace && !crate::browser::is_herdr_app(&other.id))
             .map(|other| Move {
                 destination: Destination::Workspace(other.id.clone()),
                 place: other.label.clone(),
@@ -159,7 +164,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.core_tab_moves(tab).is_empty() {
+        if self.core_tab_moves(tab, cx).is_empty() {
             self.show_flash(Flash::warning(fl!("core-terminals-nowhere-to-move")), cx);
             return;
         }
@@ -268,7 +273,7 @@ impl SheprdWindow {
     ) {
         self.sync_core_views(cx);
         if !self
-            .core_tab_moves(tab)
+            .core_tab_moves(tab, cx)
             .iter()
             .any(|row| row.destination == destination)
         {
