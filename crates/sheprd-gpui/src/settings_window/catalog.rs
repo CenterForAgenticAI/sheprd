@@ -528,6 +528,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Tabs,
+        "tabs-backend-label",
+        "settings-tabs-backend-label",
+        "settings-tabs-backend-label-description",
+    ),
+    entry(
+        Section::Tabs,
         "tabs-hide-single",
         "settings-tabs-hide-single",
         "",

@@ -736,6 +736,12 @@ impl SheprdWindow {
                     })),
             );
         }
-        body
+        let backend = (self.menu.page == Some(Page::CoreMenu))
+            .then(|| match &menu.target {
+                Target::Tab(tab) => self.core_tab_backend(*tab, None, cx),
+                Target::Pane { tab, terminal } => self.core_tab_backend(*tab, Some(terminal), cx),
+            })
+            .flatten();
+        body.children(backend.map(|backend| self.render_menu_backend(backend)))
     }
 }

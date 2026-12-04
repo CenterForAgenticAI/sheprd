@@ -511,6 +511,10 @@ show_agent_tab_names = false
 # of its number, cut after 28 columns. A tab you named keeps its name, and a
 # tab without an agent or a title keeps its number.
 agent_title = false
+# Draw the focused pane's terminal backend (Herdr 1, Herdr 2, tmux, or T3 Code
+# for a T3 Code chat) over the lower-right corner of its tab. Right-clicking a
+# tab names it either way.
+backend = false
 
 [tabs]
 # Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
