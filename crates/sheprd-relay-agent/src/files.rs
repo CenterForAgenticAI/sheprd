@@ -40,11 +40,19 @@ fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error + '_ {
     }
 }
 
+/// `path`'s parent directory, treating a bare filename's empty parent as `.`.
+pub(crate) fn parent_dir(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
 /// Replaces `path` with `content`, private to this user, creating its
 /// directory (also private) when missing. Blocking.
 pub fn write_private(path: &Path, content: &[u8]) -> Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    let parent = path.parent().unwrap_or(Path::new("."));
+    let parent = parent_dir(path);
     create_private_dir(parent)?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let temp = parent.join(format!(
@@ -72,7 +80,7 @@ pub fn write_private(path: &Path, content: &[u8]) -> Result<()> {
     written.map_err(io_error(path))
 }
 
-fn create_private_dir(dir: &Path) -> Result<()> {
+pub(crate) fn create_private_dir(dir: &Path) -> Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

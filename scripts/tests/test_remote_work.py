@@ -123,6 +123,24 @@ class RemoteWork(unittest.TestCase):
                 self.assertIn("confirm", json.loads(result.stdout)["message"])
                 self.assert_once_and_cleaned()
 
+    def test_create_forwards_its_branch_and_base(self):
+        for args, operation in [
+            (("worktree", "create", "feature", "--base", "main"), {"op":"kept_create", "branch":"feature", "base":"main"}),
+            (("worktree", "create", "--base=HEAD"), {"op":"kept_create", "branch":None, "base":"HEAD"}),
+            (("worktree", "create", "feature"), {"op":"kept_create", "branch":"feature"}),
+        ]:
+            with self.subTest(args=args):
+                self.state.unlink(missing_ok=True)
+                result = self.run_work(*args, "--json")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.assert_once_and_cleaned()["operation"], operation)
+        for args in [("worktree", "create", "--base"), ("worktree", "create", "a", "b", "--base", "main")]:
+            with self.subTest(args=args):
+                self.state.unlink(missing_ok=True)
+                result = self.run_work(*args, "--json")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.state.exists(), "core was contacted")
+
     def test_refusals_and_malformed_responses_are_not_retried(self):
         for mode, status in [("wrong-window",5), ("busy",6), ("invalid",1), ("huge",1), ("cancel",1)]:
             with self.subTest(mode=mode):

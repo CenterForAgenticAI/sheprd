@@ -23,6 +23,10 @@ use std::{
 pub const OPTIONS: &str = r#"from="127.0.0.1,::1",no-agent-forwarding,no-X11-forwarding"#;
 /// What precedes the fleet and member ids in a fleet member's line.
 pub const FLEET_MARKER: &str = "sheprd-fleet:";
+/// What precedes a desktop's tag in a loopback-restricted agent desktop line.
+/// Distinct from the daemon's `sheprd-desktop:` marker so daemon startup
+/// cleanup (`AuthorizedKeys::sweep`) leaves agent-enrolled desktops intact.
+pub const DESKTOP_MARKER: &str = "sheprd-agent-desktop:";
 /// The largest `authorized_keys` rewritten; a bigger one is not ours to
 /// rewrite.
 pub const MAX_FILE: u64 = 1024 * 1024;
@@ -99,6 +103,32 @@ pub fn set_fleet(path: &Path, fleet: &str, members: &[(String, String)]) -> Resu
     rewrite(path, |tag| tag.starts_with(&prefix), &added)
 }
 
+/// The line for a desktop authorized over a relay: `tag` identifies the
+/// desktop, `key` is a key [`ed25519`] accepted.
+#[must_use]
+pub fn desktop_line(tag: &str, key: &str) -> String {
+    format!("{OPTIONS} {key} {DESKTOP_MARKER}{tag}")
+}
+
+/// The tag of a loopback-restricted desktop line; a line the user wrote has none.
+#[must_use]
+pub fn desktop_tag(line: &str) -> Option<&str> {
+    if !line.starts_with(OPTIONS) {
+        return None;
+    }
+    line.split_ascii_whitespace()
+        .last()?
+        .strip_prefix(DESKTOP_MARKER)
+}
+
+/// Writes a loopback-restricted line for desktop `tag` with `key` (replacing
+/// any earlier line for `tag`), leaving user lines and fleet lines untouched.
+/// Refuses a symlink and writes atomically. Blocking.
+pub fn allow_desktop(path: &Path, tag: &str, key: &str) -> Result<()> {
+    let added = vec![desktop_line(tag, key).into_bytes()];
+    rewrite_matching(path, |line| desktop_tag(line) == Some(tag), &added)
+}
+
 /// Removes every fleet's lines from `path`: for an agent that must shut
 /// its fleet out and can no longer tell which fleet that is. Blocking.
 pub fn clear_fleets(path: &Path) -> Result<()> {
@@ -108,12 +138,69 @@ pub fn clear_fleets(path: &Path) -> Result<()> {
 /// Rewrites `path` without the fleet lines whose tag is `ours`, then with
 /// `added`. Lines the user wrote stay byte for byte.
 fn rewrite(path: &Path, ours: impl Fn(&str) -> bool, added: &[Vec<u8>]) -> Result<()> {
-    // Only a line in UTF-8 can be one the fleet wrote; any other is the
-    // user's and is kept as it is.
+    rewrite_matching(path, |line| fleet_tag(line).is_some_and(&ours), added)
+}
+
+/// An exclusive cross-process lock for an `authorized_keys` file, shared by
+/// `sheprd-relay-agent` and `sheprd-remote-control` so concurrent enrollments,
+/// revocations, and fleet updates never overwrite one another or resurrect a
+/// removed key.
+#[derive(Debug)]
+pub struct Lock {
+    _file: fs::File,
+}
+
+/// Waits for an exclusive lock on the sibling lock file next to `path`,
+/// creating `path`'s parent directory with mode `0700` when missing and
+/// refusing a symlinked lock file. Blocking.
+pub fn lock(path: &Path) -> Result<Lock> {
+    let parent = files::parent_dir(path);
+    let name = path
+        .file_name()
+        .filter(|name| !name.is_empty())
+        .map_or_else(
+            || "authorized_keys".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+    let lock_path = parent.join(format!(".{name}.sheprd.lock"));
+    if let Ok(meta) = fs::symlink_metadata(&lock_path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(Error::Linked { path: lock_path });
+    }
+    files::create_private_dir(parent)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(&lock_path).map_err(|source| Error::Io {
+        path: lock_path.clone(),
+        source,
+    })?;
+    if fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return Err(Error::Linked { path: lock_path });
+    }
+    file.lock().map_err(|source| Error::Io {
+        path: lock_path,
+        source,
+    })?;
+    Ok(Lock { _file: file })
+}
+
+/// Rewrites `path` without the UTF-8 lines matching `remove`, then with
+/// `added`. Lines the user wrote stay byte for byte. Serialized across
+/// processes by [`lock`].
+fn rewrite_matching(path: &Path, remove: impl Fn(&str) -> bool, added: &[Vec<u8>]) -> Result<()> {
     let ours = |line: &[u8]| {
-        std::str::from_utf8(line)
-            .is_ok_and(|line| fleet_tag(line.trim_end_matches('\r')).is_some_and(&ours))
+        std::str::from_utf8(line).is_ok_and(|line| remove(line.trim_end_matches('\r')))
     };
+    if added.is_empty() && !files::parent_dir(path).exists() {
+        return Ok(());
+    }
+    let _lock = lock(path)?;
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(Error::Linked {

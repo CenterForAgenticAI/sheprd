@@ -7,6 +7,8 @@ pub enum WorktreeCommand {
     List,
     Create {
         backend: Option<sheprd_backend::WorktreeBackend>,
+        /// The branch, or `HEAD`, the dialog starts the new branch from.
+        base: Option<String>,
         branch: Option<String>,
     },
     Open,
@@ -84,6 +86,7 @@ pub(super) fn worktree(args: &mut Args) -> Result<WorktreeCommand, CliError> {
                     ))
                 })
                 .transpose()?,
+            base: args.text_option("--base")?.map(bounded).transpose()?,
             branch: args.optional_text()?.map(bounded).transpose()?,
         },
         Some("open") => WorktreeCommand::Open,

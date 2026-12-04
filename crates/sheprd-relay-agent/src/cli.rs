@@ -12,7 +12,7 @@ sheprd-relay-agent: lets Sheprd reach this machine's SSH server through relays
 Usage:
   sheprd-relay-agent run --relay ENDPOINT [--token-file FILE] [--relay ENDPOINT ...] [--forward PORT] [--authorized-keys FILE]
   sheprd-relay-agent status [--json]
-  sheprd-relay-agent authorize DIAL_KEY TUNNEL_KEY [LABEL]
+  sheprd-relay-agent authorize DIAL_KEY TUNNEL_KEY [LABEL] [--ssh-key KEY] [--authorized-keys FILE] [--json]
   sheprd-relay-agent revoke DIAL_KEY
   sheprd-relay-agent fleet apply [--authorized-keys FILE] < ACCESS_FILE
   sheprd-relay-agent fleet scrub [--authorized-keys FILE]
@@ -53,7 +53,12 @@ pub struct Invocation {
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Command {
-    Authorize(Entry),
+    Authorize {
+        entry: Entry,
+        ssh_key: Option<String>,
+        authorized_keys: Option<PathBuf>,
+        json: bool,
+    },
     /// `fleet apply`, with where the fleet's lines go (`None`: the
     /// user's).
     FleetApply {
@@ -104,6 +109,8 @@ pub enum Error {
     NoRelay,
     #[error("`{0}` is not a port")]
     Port(String),
+    #[error("`{0}` is not an ssh-ed25519 public key")]
+    SshKey(String),
     #[error("`--token-file` must follow a --relay")]
     TokenWithoutRelay,
     #[error("`{0}` is not a base64url tunnel key")]
@@ -126,6 +133,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Err
     let mut json = false;
     let mut run_flag = None;
     let mut status_flag = false;
+    let mut ssh_key: Option<String> = None;
     while let Some(arg) = args.next() {
         let mut value = |name: &'static str| args.next().ok_or(Error::MissingValue(name));
         match arg.to_str() {
@@ -155,6 +163,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Err
             Some("--authorized-keys") => {
                 run.authorized_keys = Some(PathBuf::from(value("--authorized-keys")?));
             }
+            Some("--ssh-key") => {
+                let text = value("--ssh-key")?.to_string_lossy().into_owned();
+                let clean = crate::authorized_keys::ed25519(&text)
+                    .ok_or_else(|| Error::SshKey(text.clone()))?;
+                ssh_key = Some(clean);
+            }
             Some("--forward") => {
                 run_flag = Some("--forward");
                 let text = value("--forward")?.to_string_lossy().into_owned();
@@ -164,6 +178,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Err
         }
     }
     let keys_flag = run.authorized_keys.is_some();
+    let ssh_key_flag = ssh_key.is_some();
     let mut words = words.into_iter();
     let command = match words.next().as_deref() {
         None => return Err(Error::NoCommand),
@@ -176,7 +191,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Err
             let label = words.by_ref().collect::<Vec<_>>().join(" ");
             authorized::dial_key(&dial).ok_or_else(|| Error::DialKey(dial.clone()))?;
             let entry = Entry::parse(&dial, &tunnel, &label).ok_or(Error::TunnelKey(tunnel))?;
-            Command::Authorize(entry)
+            Command::Authorize {
+                entry,
+                ssh_key: ssh_key.take(),
+                authorized_keys: run.authorized_keys.take(),
+                json,
+            }
         }
         Some("fleet") => match words.next().as_deref() {
             Some("apply") => Command::FleetApply {
@@ -201,12 +221,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Err
     if let (Some(flag), false) = (run_flag, matches!(command, Command::Run(_))) {
         return Err(Error::Unexpected(flag.to_owned()));
     }
-    if status_flag && !matches!(command, Command::Status { .. }) {
+    if status_flag && !matches!(command, Command::Status { .. } | Command::Authorize { .. }) {
         return Err(Error::Unexpected("--json".to_owned()));
+    }
+    if ssh_key_flag && !matches!(command, Command::Authorize { .. }) {
+        return Err(Error::Unexpected("--ssh-key".to_owned()));
     }
     let takes_keys = matches!(
         command,
-        Command::Run(_) | Command::FleetApply { .. } | Command::FleetScrub { .. }
+        Command::Run(_)
+            | Command::Authorize { .. }
+            | Command::FleetApply { .. }
+            | Command::FleetScrub { .. }
     );
     if keys_flag && !takes_keys {
         return Err(Error::Unexpected("--authorized-keys".to_owned()));

@@ -427,6 +427,11 @@ impl SheprdWindow {
         if new_form && (self.menu.creation.is_some() || self.dispatch_job.is_some()) {
             return;
         }
+        // A base a command asked for is chosen once it is listed; creating
+        // before then would start from `HEAD` instead.
+        if new_form && self.worktree_base_pending() {
+            return;
+        }
         if action == WorkspaceAction::OpenWorktree
             && self
                 .menu
@@ -513,6 +518,11 @@ impl SheprdWindow {
                 && let Some(name) = name
             {
                 params["label"] = name.into();
+            }
+            // The commit the form showed, so a branch that moved or went
+            // since cannot change where the checkout starts.
+            if new_form && let Some(base) = self.form_base() {
+                params["base"] = base.into();
             }
             if matches!(
                 action,

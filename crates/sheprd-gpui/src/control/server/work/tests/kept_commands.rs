@@ -177,7 +177,7 @@ fn scripts_and_worktree_dialogs_refuse_a_callers_unselected_host(cx: &mut gpui::
                 assert!(view.worktree_script.is_none());
             }
             for dialog in [
-                worktrees::Dialog::Create(None, None),
+                worktrees::Dialog::Create(None, None, None),
                 worktrees::Dialog::Open,
                 worktrees::Dialog::Delete,
             ] {
@@ -206,7 +206,7 @@ fn kept_worktree_commands_open_confirmation_with_a_valid_branch_selection(
             let response = worktrees::dialog(
                 view,
                 &here,
-                worktrees::Dialog::Create(Some(branch.into()), None),
+                worktrees::Dialog::Create(Some(branch.into()), None, None),
                 window,
                 cx,
             );
@@ -228,6 +228,48 @@ fn kept_worktree_commands_open_confirmation_with_a_valid_branch_selection(
                 Some(Page::Dialog(crate::menu::WorkspaceAction::NewWorktree)),
                 "the user picks a checkout"
             );
+        })
+    });
+}
+
+/// `--base` preselects the branch once the listing has it; a name Git would
+/// refuse is refused before the dialog opens.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[gpui::test]
+fn kept_worktree_create_preselects_a_valid_base(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let here = kept(view, window, cx);
+            let refused = worktrees::dialog(
+                view,
+                &here,
+                worktrees::Dialog::Create(None, None, Some("-x".into())),
+                window,
+                cx,
+            );
+            assert_eq!(error_code(&refused), Some(ErrorCode::InvalidRequest));
+            assert!(view.menu.page.is_none());
+            let response = worktrees::dialog(
+                view,
+                &here,
+                worktrees::Dialog::Create(None, None, Some("main".into())),
+                window,
+                cx,
+            );
+            assert!(matches!(response, Response::Done { .. }), "{response:?}");
+            let commit = crate::repo_items::Commit::parse(&"a".repeat(40)).unwrap();
+            let picker = &mut view.menu.worktree.as_mut().unwrap().base;
+            let missing = picker.listed(Ok(crate::repo_items::Bases {
+                head: Some(commit.clone()),
+                head_branch: Some("feature".into()),
+                branches: vec![crate::repo_items::Tip {
+                    name: "main".into(),
+                    commit,
+                }],
+            }));
+            assert_eq!(missing, None);
+            assert_eq!(picker.label(), "main");
         })
     });
 }

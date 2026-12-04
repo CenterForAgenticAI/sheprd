@@ -73,14 +73,22 @@ mod page {
 
     fn exchanging(view: &mut SheprdWindow, cx: &mut gpui::Context<SheprdWindow>) {
         let link = crate::menu::devices::nearby::link::input(view, cx);
+        let fingerprint = crate::menu::devices::nearby::fingerprint_input(view, cx);
         view.menu.nearby_setup = Some(NearbySetup {
+            discovery_id: crate::menu::devices::nearby::next_attempt(),
             attempt: crate::menu::devices::nearby::next_attempt(),
             found: Vec::new(),
+            remote_hosts: Vec::new(),
+            remote_searching: 0,
+            discovery_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            enroll_cancel: None,
+            _remote_tasks: Vec::new(),
             error: None,
             pairing: None,
             radio: None,
             scanner: None,
             link,
+            fingerprint,
             step: Step::Exchanging(Found {
                 peripheral: "p".into(),
                 name: "Studio".into(),
