@@ -79,6 +79,7 @@ mod running;
 mod selection;
 mod sent_notes;
 mod session;
+mod shared_drafts;
 mod shortcuts;
 mod start;
 mod start_background;
@@ -293,6 +294,7 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         revision: sheprd_chat_protocol::REVISION,
         since,
         version: VERSION,
+        drafts: false,
     }
 }
 

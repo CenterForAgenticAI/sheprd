@@ -270,8 +270,8 @@ async fn follow_lists(state: &Shared, board: bool, sender: &mpsc::Sender<Sse>) {
         loop {
             tokio::select! {
                 event = all.recv() => match event {
-                    // Streamed text alone does not change a list.
-                    Ok((_, Event::Change { change, .. })) if matches!(*change, sheprd_chat_protocol::Change::Append { .. }) => continue,
+                    // Streamed text and drafts alone do not change a list.
+                    Ok((_, Event::Change { change, .. })) if matches!(*change, sheprd_chat_protocol::Change::Append { .. } | sheprd_chat_protocol::Change::Draft { .. }) => continue,
                     Ok(_) | Err(RecvError::Lagged(_)) => break,
                     Err(RecvError::Closed) => return,
                 },

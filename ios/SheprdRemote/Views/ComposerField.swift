@@ -11,6 +11,9 @@ struct ComposerField: UIViewRepresentable {
     let placeholder: String
     @Binding var text: String
     @Binding var focused: Bool
+    /// Whether the keyboard is composing marked text, as Japanese or
+    /// Chinese input does, which text set from outside would break.
+    var composing: Binding<Bool> = .constant(false)
     var maxLines = 6
     let pictures: ([UIImage]) -> Void
 
@@ -39,6 +42,9 @@ struct ComposerField: UIViewRepresentable {
         view.pictures = pictures
         if view.text != text {
             view.text = text
+            // Text set from outside, such as a draft typed elsewhere, is
+            // continued from its end.
+            view.selectedRange = NSRange(location: (text as NSString).length, length: 0)
             view.invalidateIntrinsicContentSize()
         }
         view.placeholder.text = placeholder
@@ -71,6 +77,16 @@ struct ComposerField: UIViewRepresentable {
         func textViewDidChange(_ view: UITextView) {
             parent.text = view.text
             view.invalidateIntrinsicContentSize()
+            noteComposing(view)
+        }
+
+        func textViewDidChangeSelection(_ view: UITextView) {
+            noteComposing(view)
+        }
+
+        private func noteComposing(_ view: UITextView) {
+            let composing = view.markedTextRange != nil
+            if parent.composing.wrappedValue != composing { parent.composing.wrappedValue = composing }
         }
 
         func textViewDidBeginEditing(_ view: UITextView) {
@@ -79,6 +95,7 @@ struct ComposerField: UIViewRepresentable {
 
         func textViewDidEndEditing(_ view: UITextView) {
             if parent.focused { parent.focused = false }
+            noteComposing(view)
         }
     }
 }

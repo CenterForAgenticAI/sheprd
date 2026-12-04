@@ -528,7 +528,7 @@ final class Fleet {
     /// or the chat refused it. Until the chat shows it, `chat(_:for:)`
     /// draws it as done; a prompt has its own outgoing row instead.
     func send(_ command: ChatCommand, to key: PaneKey) async -> String? {
-        let tracked: PendingCommand.ID? = if case .prompt = command { nil } else { pending.start(command, to: key) }
+        let tracked: PendingCommand.ID? = command.isTracked ? pending.start(command, to: key) : nil
         let failure: String?
         do {
             await waitWhileConnecting(key.device)

@@ -30,8 +30,8 @@ use std::{
 use acp::v1 as wire;
 use crossbeam_channel::{Sender, TrySendError};
 use sheprd_chat_protocol::{
-    Agent, ByeReason, Change, Command, CommandId, Cursor, Harnesses, Origin, PermissionId, Queued,
-    Rejection, ServerMessage, Status, Transcript, VERSION,
+    Agent, ByeReason, Change, Command, CommandId, Cursor, Draft, Harnesses, Origin, PermissionId,
+    Queued, Rejection, ServerMessage, Status, Transcript, VERSION,
 };
 use uuid::Uuid;
 
@@ -321,6 +321,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
 impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn new(mut config: Config, outbox: rpc::Outbox, report: R) -> Self {
         let mut transcript = Transcript::new(config.agent.clone());
+        transcript.draft = Some(Draft::default());
         // The saved conversation keeps Sheprd's notes; the chat shows the
         // person's words only, and the notes say what not to tell again.
         let mut told = crate::context::Told::default();
@@ -969,7 +970,10 @@ fn change_size(change: &Change) -> usize {
         Change::Push { entry } | Change::Replace { entry } => {
             entry_size(entry) + entry_media(entry)
         }
-        Change::Append { text, .. } => text.len(),
+        Change::Append { text, .. }
+        | Change::Draft {
+            draft: Draft { text, .. },
+        } => text.len(),
         _ => 64,
     }
 }

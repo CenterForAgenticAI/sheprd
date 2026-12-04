@@ -62,6 +62,7 @@ fn greet(writer: &mut Writer, version: u32, revision: u32, since: Option<Cursor>
             revision,
             since,
             version,
+            drafts: false,
         },
     )
     .unwrap();

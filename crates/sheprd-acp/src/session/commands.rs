@@ -2,8 +2,8 @@
 
 use acp::v1 as wire;
 use sheprd_chat_protocol::{
-    Attachment, Author, Change, Command, CommandId, MAX_ATTACHMENTS, MAX_PROMPT_SIZE, OptionValue,
-    Origin, PermissionId, Queued, Rejection, Status, Turn,
+    Attachment, Author, Change, Command, CommandId, Draft, MAX_ATTACHMENTS, MAX_PROMPT_SIZE,
+    OptionValue, Origin, PermissionId, Queued, Rejection, Status, Turn,
 };
 
 use crate::project::STOP_METHOD;
@@ -83,6 +83,7 @@ impl<R: FnMut(Update)> Session<R> {
             Command::StopActivity { call_id } => self.stop_activity(&call_id),
             Command::SetAgent { agent } => self.set_agent(agent),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
+            Command::SetDraft { text, editor } => self.set_draft(text, editor),
             // Taken by `guest_command` above.
             Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
@@ -472,6 +473,22 @@ impl<R: FnMut(Update)> Session<R> {
         );
         if !self.request("session/set_config_option", &request, Pending::SetOption) {
             return Err(Rejection::AgentUnavailable);
+        }
+        Ok(())
+    }
+
+    /// Keeps a composer's unsent text for every client to show.
+    fn set_draft(
+        &mut self,
+        text: String,
+        editor: sheprd_chat_protocol::EditorId,
+    ) -> Result<(), Rejection> {
+        if !Draft::fits(&text) {
+            return Err(Rejection::PromptTooLong);
+        }
+        let draft = Draft { text, editor };
+        if self.transcript.draft.as_ref() != Some(&draft) {
+            self.emit(Change::Draft { draft });
         }
         Ok(())
     }
