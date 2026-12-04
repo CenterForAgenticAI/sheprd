@@ -54,7 +54,9 @@ pub use script::{End, Script, Trigger};
 #[cfg(feature = "engine")]
 pub use source::{MAX_SCRIPT_BYTES, Source};
 #[cfg(feature = "engine")]
-pub use step::{AgentMode, Call, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, Verdict};
+pub use step::{
+    AgentMode, Call, Dedupe, IssueSort, Kind, PrCheck, PrCondition, Step, UsageWindow, Verdict,
+};
 #[cfg(feature = "engine")]
 pub use tokens::{
     BATCH_FIELDS, BatchValues, DATE, FILE_FIELDS, FileValues, ISSUE_FIELDS, IssueValues,

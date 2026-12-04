@@ -387,6 +387,7 @@ impl Call {
                 branch: fill(branch),
             },
             Step::Run { name } => Step::Run { name: name.clone() },
+            Step::UsageCheck { .. } => self.step.clone(),
             Step::Sh { command } => {
                 let (command, variables) = values.fill_shell(command);
                 env = variables;

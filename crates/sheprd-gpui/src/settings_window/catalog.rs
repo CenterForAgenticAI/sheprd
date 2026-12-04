@@ -27,6 +27,9 @@ pub(super) enum Availability {
     FollowingSystemTheme,
     /// Only on Windows, which has the only platform code for it.
     Windows,
+    /// Only while chats play message effects; Settings > Chat hides the
+    /// rows that tune them otherwise.
+    MessageEffects,
     /// Only while a cloud provider is turned on; Settings > Cloud devices
     /// shows nothing else otherwise.
     #[cfg(feature = "cloud")]
@@ -528,6 +531,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Tabs,
+        "tabs-backend-label",
+        "settings-tabs-backend-label",
+        "settings-tabs-backend-label-description",
+    ),
+    entry(
+        Section::Tabs,
         "tabs-hide-single",
         "settings-tabs-hide-single",
         "",
@@ -624,6 +633,13 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-chat-message-effects",
         "settings-chat-message-effects-description",
     ),
+    entry(
+        Section::Chat,
+        "chat-wizz-shake",
+        "settings-chat-wizz-shake",
+        "settings-chat-wizz-shake-description",
+    )
+    .only(Availability::MessageEffects),
     entry(
         Section::Chat,
         "chat-agent-modals",

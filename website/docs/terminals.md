@@ -14,7 +14,7 @@ Herdr 1, Herdr 2 and tmux are included by default. A build without the `tmux` Ca
 
 Open **Settings → Tabs → Terminal backend** to select **Herdr 1**, **Herdr 2**, or **tmux** for new terminals. Each saved pane reattaches to the backend that created it. Splitting a pane uses its backend too. Closing the desktop leaves the terminal processes running.
 
-The muted label at the bottom right of a terminal tab follows its focused pane. A T3 Code chat shows its conversation service there. Right-click a space or worktree to see its backend beneath the branch name. App-kept spaces with terminals from multiple backends show **Mixed**. An empty app-kept space leaves this detail blank.
+Right-click a terminal tab or pane to see its backend on the menu's last line. For a tab, it names the focused pane's backend. A T3 Code chat shows its conversation service there. To also draw it over the bottom-right corner of the tab, turn on **Settings → Tabs → Show the backend in a tab's corner**, or run `sheprd config set tab_labels.backend true`. Right-click a space or worktree to see its backend beneath the branch name. App-kept spaces with terminals from multiple backends show **Mixed**. An empty app-kept space leaves this detail blank.
 
 - **Herdr 1** supplies workspaces, tabs, panes and their rendered cells.
 - **Herdr 2** streams terminal output from herdr-core to Sheprd. Open one directly with **New Herdr 2 Terminal** or `sheprd run new_core_terminal`. If herdr-core was updated or rebuilt while it ran, it cannot start new terminals until it restarts: Sheprd restarts this computer's herdr-core and tries again, and running programs keep running. When it cannot, or for another host, a notice says to run `herdr-core server restart` there.

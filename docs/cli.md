@@ -956,6 +956,10 @@ Set the reading width with `sheprd config set chat.max_width 1200`, or use
 pixels; the default is 800. Settings > Chat offers the same width slider and
 **Full-width chat** switch. Turn off desktop message effects with
 `sheprd config set chat.message_effects false` or **Settings > Chat > Message effects**.
+Set how far a chat shakes when an agent asks for attention with `::wizz` with
+`sheprd config set chat.wizz_shake 30`, a percentage of the widest shake from
+0 to 100 (default 30), or **Settings > Chat > Wizz shake**; `0` keeps the chat
+still. With the system's reduce motion on, it never shakes.
 
 A chat on an SSH host shows in the native chat view like a local one. Sheprd
 runs `sheprd-acp connect ID` on the host over the same SSH connection it uses

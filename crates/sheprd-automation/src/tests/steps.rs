@@ -66,6 +66,63 @@ fn each_step_reads_its_arguments() {
 }
 
 #[test]
+fn usage_check_reads_its_options() {
+    let steps = calls(
+        "usage_check(\"claude\")\n\
+         usage_check(\"codex\", { window = \"weekly\", spare = 20, max_used = 90, check = false })",
+    );
+    assert_eq!(
+        steps
+            .iter()
+            .map(|call| call.step.clone())
+            .collect::<Vec<_>>(),
+        [
+            Step::UsageCheck {
+                provider: "claude".to_owned(),
+                window: UsageWindow::All,
+                spare: 0,
+                max_used: None,
+            },
+            Step::UsageCheck {
+                provider: "codex".to_owned(),
+                window: UsageWindow::Weekly,
+                spare: 20,
+                max_used: Some(90),
+            },
+        ]
+    );
+    assert_eq!(
+        steps.get(1).unwrap().to_string(),
+        "usage_check codex: the weekly window keeps 20% spare at its reset at the current pace, \
+         at most 90% used · the script handles failure"
+    );
+    assert_eq!(
+        steps.first().unwrap().to_string(),
+        "usage_check claude: every window lasts until its reset at the current pace"
+    );
+    assert_eq!(
+        run_refusal("usage_check(\"claude\", { window = \"yearly\" })"),
+        invalid(
+            "usage_check",
+            Problem::Range {
+                field: "window",
+                range: "`all`, `session`, `daily`, `weekly`, or `monthly`",
+            }
+        )
+    );
+    assert_eq!(
+        run_refusal("usage_check(\"claude\", { spare = 100 })"),
+        invalid(
+            "usage_check",
+            Problem::Range {
+                field: "spare",
+                range: "0 to 99 percent",
+            }
+        )
+    );
+}
+
+#[test]
 fn arguments_are_checked() {
     assert_eq!(
         run_refusal("agent { harness = \"claude\", prompt = \"x\", model = \"big\" }"),

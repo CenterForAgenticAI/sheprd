@@ -511,6 +511,10 @@ show_agent_tab_names = false
 # of its number, cut after 28 columns. A tab you named keeps its name, and a
 # tab without an agent or a title keeps its number.
 agent_title = false
+# Draw the focused pane's terminal backend (Herdr 1, Herdr 2, tmux, or T3 Code
+# for a T3 Code chat) over the lower-right corner of its tab. Right-clicking a
+# tab names it either way.
+backend = false
 
 [tabs]
 # Default: "Menlo" on macOS, "Cascadia Mono" on Windows (Consolas when
@@ -596,6 +600,10 @@ size = 12
 [chat]
 # Play bubble and screen effects in agent replies. Settings > Chat edits this.
 message_effects = true
+# How far a chat shakes when an agent's reply asks for attention with
+# ::wizz, in percent of the widest shake (0-100). 0 keeps the chat still.
+# Settings > Chat edits this.
+# wizz_shake = 30
 # Opt in to auto-accept permission requests when writable chats attach (default off).
 # Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
 # auto_accept = false

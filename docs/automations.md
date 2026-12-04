@@ -145,9 +145,46 @@ the legacy `herdr.*` table continue to load as an alias for `sheprd.*`.
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if it is dirty or has diverged |
 | `run("setup")`, `run("run")` | Run the setup or run script from `.herdr/worktree.toml` |
 | `sh("command")` | Run a shell command; the plan marks it as an arbitrary command |
+| `usage_check("claude", { window?, spare?, max_used? })` | Check an AI provider's plan usage on this host (below) |
 | `worktree { name, base? }` | Create a worktree |
 
 `pr_agents` expands `{pr_number}`, `{pr_title}`, `{pr_url}`, `{pr_branch}`, `{pr_head_sha}`, `{failed_checks}`, and `{greptile_score}` per matched PR, and deduplicates across runs by `once_per = "commit" | "review" | "none"`. `issue_agents` expands `{issue_number}`, `{issue_title}`, `{issue_body}`, `{issue_url}`, and `{issue_labels}` per selected issue, ranks by `sort = "importance" | "newest" | "oldest" | "most_commented"`, and chains multiple turns when `prompts = { ... }` (or `follow_ups`) is given. Both enforce `agents_per_run`, host `max_agents`, and daily token caps.
+
+### Plan usage
+
+`usage_check` lets a script act on how much of an AI plan is left, such as
+taking up an issue only while Claude is on pace to leave part of its weekly
+limit unused:
+
+```lua
+sheprd.every("2h", function()
+  if usage_check("claude", { window = "weekly", spare = 20, check = false }).ok
+     and usage_check("claude", { window = "session", max_used = 80, check = false }).ok then
+    issue_agents { harness = "claude", mode = "chat", limit = 1, prompt = "Fix #{issue_number}: {issue_title}\n\n{issue_body}" }
+  end
+end)
+```
+
+The provider is an id from [plan usage](usage-providers.md), such as
+`claude` or `codex`. `window` is `all` (the default: every window the
+provider reports must pass, including further limits its panel lists, such
+as Codex's code review limit), `session`, `daily`, `weekly` or `monthly`. A
+window passes when, if use keeps the rate it had since the window began, at
+least `spare` percent of it (0 to 99, default 0, which means it lasts until
+its reset) is left at its reset, and, with `max_used`, no more than that
+percent is used already. Before a hundredth of a window has passed its rate
+says too little, so what is used so far stands in for the projection. A
+window whose service gives no length or reset has no pace to judge and
+fails. The
+step's log names each window's use, projection and reset.
+
+The daemon reads the usage on its own host, as Sheprd's status bar does,
+but only what needs no permission, so macOS never asks from the background:
+Claude Code's and Codex's own sign-ins work; a provider whose sign-in sits
+behind a Keychain prompt or browser cookies does not. A provider it cannot
+read, or one reporting no current window, fails the check: unknown room is
+never taken for spare room. An answer is reused for five minutes, and a
+stop or the step's `timeout` ends a read in progress.
 
 Built-in sample scripts can be browsed and installed from the **Samples** tab in Sheprd's Automations section, or via `sheprd-automate samples` and `sheprd-automate install-sample ID --repo PATH`. Every installed sample still requires explicit approval before it runs.
 
@@ -258,7 +295,7 @@ Every command takes `--json`; errors are then `{"ok": false, "message": ...}`.
 - Personal scripts have no fixed repository, so they cannot call `run(...)`
   (which executes `.herdr/worktree.toml`). When declared with `accepts`, each
   pass inherits the repository of its input item; without `accepts`, they can
-  use `sh`, `notify`, and `agent` with `space`/`cwd`.
+  use `sh`, `notify`, `usage_check`, and `agent` with `space`/`cwd`.
 - Cross-host personal sync: local personal scripts can be synced to connected
   SSH hosts with **Sync to hosts** in the script page (or automatically on poll
   when `[automations] sync_personal = true` is set in `config-gpui.toml`).
