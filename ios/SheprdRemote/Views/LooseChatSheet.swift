@@ -90,7 +90,8 @@ struct LooseChatSheet: View {
             cwd: home, agent: choice.id,
             prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
             start: model.startChoice(for: choice.name).start,
-            title: NewWorkspaceRequest.looseTitle(title, prompt: prompt)
+            title: NewWorkspaceRequest.looseTitle(title, prompt: prompt),
+            separate: true
         )
         working = true
         problem = nil

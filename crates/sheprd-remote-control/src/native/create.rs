@@ -96,6 +96,10 @@ pub(crate) struct NewWorkspace {
     cwd: String,
     #[serde(default)]
     prompt: String,
+    /// A workspace of its own even when one is already in `cwd`, for a
+    /// chat outside any project.
+    #[serde(default)]
+    separate: bool,
     /// The Herdr 1 session to open it in, as `/api/v2/home` names it; the
     /// primary when absent or not followed.
     #[serde(default)]
@@ -319,6 +323,7 @@ pub(crate) async fn create_workspace(
             branch: branch.as_deref(),
             checkout: checkout.as_deref(),
             cwd: &request.cwd,
+            separate: request.separate,
             session: request.session.as_deref(),
             shell,
             title,

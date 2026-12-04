@@ -111,6 +111,7 @@ async fn a_worktree_of_a_herdr_1_repository_is_made_there_with_its_chat_in_its_r
             agent: Agent::Claude,
             branch: Some("topic"),
             cwd,
+            separate: false,
             session: None,
             title: Some("Review"),
         })
@@ -154,6 +155,7 @@ async fn a_new_core_workspace_carries_its_title_for_sheprd_to_keep() {
         agent: Agent::Claude,
         branch: None,
         cwd: "/code/one",
+        separate: false,
         session: None,
         title: Some("Review"),
     })

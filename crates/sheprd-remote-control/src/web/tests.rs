@@ -29,6 +29,7 @@ pub(crate) mod fleet;
 mod fleet_copy;
 mod github;
 mod handoff;
+mod home_folder;
 mod hosts;
 mod indicators;
 mod layout;

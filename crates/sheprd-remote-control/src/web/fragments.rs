@@ -127,6 +127,16 @@ pub(super) async fn settings(State(state): State<Shared>, _device: Device) -> Ht
 /// workspaces use, and the folders beside them (their parents are the
 /// project roots). Blocking: it reads directories.
 pub(crate) fn folders(layout: &Layout) -> Folders {
+    let home = sheprd_client::local_path::home_dir()
+        .filter(|home| home.is_absolute())
+        .and_then(|home| home.to_str().map(str::to_owned));
+    folders_in(layout, home)
+}
+
+/// [`folders`] with `home` as the home folder. A workspace there is in no
+/// project, so its parent, which holds other users' homes, is no project
+/// root.
+pub(super) fn folders_in(layout: &Layout, home: Option<String>) -> Folders {
     let mut recent: Vec<String> = Vec::new();
     for workspace in &layout.workspaces {
         if !workspace.cwd.is_empty() && !recent.contains(&workspace.cwd) {
@@ -135,6 +145,9 @@ pub(crate) fn folders(layout: &Layout) -> Folders {
     }
     let mut roots: Vec<String> = Vec::new();
     for folder in &recent {
+        if home.as_ref() == Some(folder) {
+            continue;
+        }
         if let Some(parent) = FsPath::new(folder)
             .parent()
             .and_then(|parent| parent.to_str())
@@ -154,9 +167,6 @@ pub(crate) fn folders(layout: &Layout) -> Folders {
         })
         .filter(|(_, children)| !children.is_empty())
         .collect();
-    let home = sheprd_client::local_path::home_dir()
-        .filter(|home| home.is_absolute())
-        .and_then(|home| home.to_str().map(str::to_owned));
     Folders {
         home,
         recent,

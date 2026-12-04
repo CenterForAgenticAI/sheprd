@@ -31,6 +31,9 @@ import Testing
         #expect(NewWorkspaceRequest.looseTitle("  Taxes ", prompt: "ignored") == "Taxes")
         #expect(NewWorkspaceRequest.looseTitle("", prompt: "\n  Plan the trip  \nmore") == "Plan the trip")
         #expect(NewWorkspaceRequest.looseTitle(" ", prompt: " \n ") == nil)
+        // The computer refuses control characters in a name.
+        #expect(NewWorkspaceRequest.looseTitle("", prompt: "Compare\tthese  files") == "Compare these files")
+        #expect(NewWorkspaceRequest.looseTitle("Tax\u{7}es\t2026", prompt: "") == "Tax es 2026")
         let long = NewWorkspaceRequest.looseTitle("", prompt: String(repeating: "word ", count: 20))
         #expect(long?.count == NewWorkspaceRequest.looseTitleLength)
         #expect(long?.hasSuffix("…") == true)
@@ -46,6 +49,9 @@ import Testing
         let titled = try JSONEncoder().encode(NewWorkspaceRequest(cwd: "/a", branch: "fix", agent: "codex", title: "Review"))
         let withTitle = try #require(JSONSerialization.jsonObject(with: titled) as? [String: String])
         #expect(withTitle["title"] == "Review")
+        let apart = try JSONEncoder().encode(NewWorkspaceRequest(cwd: "/Users/me", agent: "claude", separate: true))
+        let separate = try #require(JSONSerialization.jsonObject(with: apart) as? [String: Any])
+        #expect(separate["separate"] as? Bool == true)
     }
 
     @Test func sourcesListBranchesCheckoutsAndTheRepository() throws {
