@@ -1131,7 +1131,8 @@ sidebar's own marks:
   ringed check when done.
 
 Working always moves, and moving marks turn in step on one shared clock. They
-hold still when the system asks to reduce motion. Drawn icons are about a line
+hold still when the system asks to reduce motion (on macOS, **Reduce motion**
+in System Settings > Accessibility > Display, followed live). Drawn icons are about a line
 tall and replace the dot wherever one shows, tabs and the collapsed sidebar
 included. Herdr's own rows and Orca's cards center them across all of a row's
 lines, and Superset badges its icon slot with them. The **Edge rail** switch at
