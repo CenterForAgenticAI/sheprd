@@ -47,7 +47,7 @@ wait_up() {
 
 copy_in() {
   local file
-  for file in guest-setup.sh guest-warm.sh; do
+  for file in guest-setup.sh guest-warm.sh guest-job-started.sh; do
     tart exec -i "$1" /bin/bash -c "cat > /tmp/$file" < "$here/$file"
   done
 }

@@ -63,6 +63,19 @@ next run. Only members' code runs on these runners, the same trust `main`
 has. A runner that starts each job in a fresh Tart VM keeps nothing between
 jobs, at the cost of building cold.
 
+`runs-on` alone does not hold that line: a pull request runs its own copy
+of the workflows, so a fork can name these runners' labels in it. Each
+runner therefore has a job-started hook, `~/actions-runner/job-started.sh`
+(`scripts/ci-runners/guest-job-started.sh`, set as
+`ACTIONS_RUNNER_HOOK_JOB_STARTED` in the runner's `.env` by `setup`), which
+fails a job before its first step unless it comes from a push, the merge
+queue, a manual or scheduled run, or a pull request from a branch here by
+the owner, a member, or a collaborator, not a bot. A pull request cannot
+change a file on the runner. Behind it, the repository asks for approval
+before running any outside contributor's workflows (Settings > Actions >
+General > Approval for running fork pull request workflows > Require
+approval for all external contributors).
+
 ## Organization runners and a public repository
 
 Runners registered on the organization join a runner group, and a group
@@ -109,8 +122,10 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
   the hosts compressing memory.
 - `setup` installs what the Cirrus Labs base images lack
   (`guest-setup.sh`): Rust through `rustup`, `openssl@3` and a recent
-  Python on macOS, build tools and an 8 GB swap file on Ubuntu, and the
-  runner's `.path` and `.env`. The Ubuntu image has no swap, and one
+  Python on macOS, build tools and an 8 GB swap file on Ubuntu, the
+  runner's `.path` and `.env`, and the job-started hook (see Trust). A
+  runner busy with a job is not restarted, so it picks the hook up only at
+  the next `setup`. The Ubuntu image has no swap, and one
   compiler process of the app takes over 5 GB: without swap the kernel kills
   compilers, and the Tart guest agent with them.
 - `warm` builds `main` once in the runner's own checkout with the commands

@@ -47,10 +47,18 @@ fi
 cd "$HOME/actions-runner"
 printf '%s\n' "$job_path" >.path
 grep -q '^SHEPRD_CI_TARGET_LIMIT_GB=' .env 2>/dev/null || echo "SHEPRD_CI_TARGET_LIMIT_GB=$limit" >>.env
+# The hook that fails every job not running members' code: a pull request
+# from a fork can name these runners in its own copy of the workflow.
+install -m 0755 /tmp/guest-job-started.sh job-started.sh
+hook="ACTIONS_RUNNER_HOOK_JOB_STARTED=$PWD/job-started.sh"
+if ! grep -qxF "$hook" .env 2>/dev/null; then
+  { grep -v '^ACTIONS_RUNNER_HOOK_JOB_STARTED=' .env 2>/dev/null || true; echo "$hook"; } >.env.new
+  mv .env.new .env
+fi
 # The runner reads .path and .env when it starts; restarting it would kill a
 # job it runs, so a busy runner keeps its old settings until the next setup.
 if pgrep -f '[b]in/Runner\.Worker' >/dev/null; then
-  echo "runner busy with a job: not restarted" >&2
+  echo "runner busy with a job: not restarted, so the hook is not on yet; run setup again" >&2
 else
   service stop >/dev/null 2>&1 || true
   service start >/dev/null
