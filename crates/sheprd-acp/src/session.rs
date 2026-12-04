@@ -17,6 +17,7 @@ mod known;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod reset;
 mod sign_in;
 mod steer;
 mod thread;
