@@ -858,6 +858,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         collapsed_repos: Default::default(),
         wheel: WheelAccumulator::default(),
         sidebar_width: None,
+        route_prober: Default::default(),
         sidebar_drag: None,
         workspace_drag: None,
         device_drag: None,

@@ -9,7 +9,7 @@ use gpui::{App, BorrowAppContext};
 use sheprd_client::SavedHost;
 use sheprd_remote_control::control::fleet::View;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
 };
@@ -68,13 +68,57 @@ pub(super) struct Plan {
     pub(super) kept: BTreeSet<String>,
 }
 
+/// One fleet host the fleet could save as a device, together with its trusted
+/// SSH host keys so we never write a duplicate beside a saved SSH profile for
+/// the same machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct WantedHost {
+    pub(super) host: SavedHost,
+    pub(super) ssh_host_keys: Vec<String>,
+}
+
+/// Whether two lists of trusted `TYPE BASE64` SSH host keys share any key.
+pub(crate) fn keys_intersect(left: &[String], right: &[String]) -> bool {
+    !left.is_empty()
+        && left
+            .iter()
+            .any(|key| right.iter().any(|other| other == key))
+}
+
 /// The plan from `before`, the ids the fleet saved, `saved`, every saved
-/// device, and `wanted`. A device a person saved under a wanted id is left
-/// alone and never becomes the fleet's.
-pub(super) fn plan(before: &BTreeSet<String>, saved: &[SavedHost], wanted: &[SavedHost]) -> Plan {
+/// device, `saved_keys`, the trusted SSH host keys of non-fleet saved devices,
+/// and `wanted`. A device a person saved under a wanted id is left alone and
+/// never becomes the fleet's. A wanted fleet host whose SSH host keys already
+/// match a non-fleet saved device is skipped (and any earlier fleet duplicate
+/// for it is forgotten), while its relay target remains available as an
+/// automatic route on that host.
+pub(super) fn plan(
+    before: &BTreeSet<String>,
+    saved: &[SavedHost],
+    saved_keys: &HashMap<String, Vec<String>>,
+    wanted: &[WantedHost],
+) -> Plan {
     let mut plan = Plan::default();
-    for host in wanted {
+    let mut active_wanted_ids = BTreeSet::new();
+    for entry in wanted {
+        let host = &entry.host;
         let ours = before.contains(&host.id);
+        let covered_by_existing = saved.iter().any(|saved| {
+            !before.contains(&saved.id)
+                && saved.id != host.id
+                && saved.session == host.session
+                && (saved.target == host.target
+                    || saved_keys
+                        .get(&saved.id)
+                        .is_some_and(|keys| keys_intersect(keys, &entry.ssh_host_keys)))
+        });
+        if covered_by_existing {
+            if ours {
+                plan.forget.push(host.id.clone());
+            }
+            continue;
+        }
+        active_wanted_ids.insert(host.id.as_str());
         match saved.iter().find(|saved| saved.id == host.id) {
             Some(saved) if saved.target == host.target && saved.session == host.session => {
                 if ours {
@@ -93,19 +137,19 @@ pub(super) fn plan(before: &BTreeSet<String>, saved: &[SavedHost], wanted: &[Sav
             }
         }
     }
-    plan.forget.extend(
-        before
-            .iter()
-            .filter(|id| !wanted.iter().any(|host| host.id == **id))
-            .cloned(),
-    );
+    let stale: Vec<String> = before
+        .iter()
+        .filter(|id| !active_wanted_ids.contains(id.as_str()) && !plan.forget.contains(id))
+        .cloned()
+        .collect();
+    plan.forget.extend(stale);
     plan
 }
 
 /// The devices the fleet wants saved: each host in `view` this computer
 /// may reach. None in no fleet, so a fleet this computer left has all its
 /// devices forgotten.
-pub(super) fn wanted(view: Option<&View>) -> Vec<SavedHost> {
+pub(super) fn wanted(view: Option<&View>) -> Vec<WantedHost> {
     let Some(view) = view else {
         return Vec::new();
     };
@@ -113,12 +157,15 @@ pub(super) fn wanted(view: Option<&View>) -> Vec<SavedHost> {
         .iter()
         .filter(|host| !host.held)
         .filter_map(|host| {
-            Some(SavedHost {
-                id: device_id(&host.id)?,
-                label: host.name.clone(),
-                target: host.target.clone()?,
-                session: SESSION.to_owned(),
-                enabled: true,
+            Some(WantedHost {
+                host: SavedHost {
+                    id: device_id(&host.id)?,
+                    label: host.name.clone(),
+                    target: host.target.clone()?,
+                    session: SESSION.to_owned(),
+                    enabled: true,
+                },
+                ssh_host_keys: host.ssh_host_keys.clone(),
             })
         })
         .collect()
@@ -169,7 +216,7 @@ pub(super) fn keep(cx: &mut App) {
 /// Saves and forgets as [`plan`] says. The fleet's devices afterwards are
 /// those saved, so one that could not be saved is tried again on the next
 /// change rather than counted as saved. Says which could not be saved.
-fn keep_blocking(wanted: &[SavedHost]) -> crate::Result<Option<Unsaved>> {
+fn keep_blocking(wanted: &[WantedHost]) -> crate::Result<Option<Unsaved>> {
     let Some(file) = file() else {
         return Ok(None);
     };
@@ -177,7 +224,31 @@ fn keep_blocking(wanted: &[SavedHost]) -> crate::Result<Option<Unsaved>> {
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let saved = sheprd_client::load_saved_hosts(false)?;
-    let mut plan = plan(&before, &saved, wanted);
+    // Fill in any missing SSH host keys from the daemon's known_hosts.d file
+    // (for older daemons whose Fleet View does not carry `ssh_host_keys` yet).
+    let wanted: Vec<WantedHost> = wanted
+        .iter()
+        .map(|entry| {
+            let ssh_host_keys = if entry.ssh_host_keys.is_empty() {
+                sheprd_client::known_host_keys(&entry.host.target).unwrap_or_default()
+            } else {
+                entry.ssh_host_keys.clone()
+            };
+            WantedHost {
+                host: entry.host.clone(),
+                ssh_host_keys,
+            }
+        })
+        .collect();
+    let saved_keys: HashMap<String, Vec<String>> = saved
+        .iter()
+        .filter(|host| !before.contains(&host.id) && host.session == SESSION)
+        .filter_map(|host| {
+            let keys = sheprd_client::known_host_keys(&host.target).ok()?;
+            (!keys.is_empty()).then(|| (host.id.clone(), keys))
+        })
+        .collect();
+    let mut plan = plan(&before, &saved, &saved_keys, &wanted);
     for id in &plan.forget {
         if let Err(error) = crate::menu::devices::setup::remove(id) {
             tracing::warn!(%error, "Could not forget a fleet host");

@@ -36,6 +36,14 @@ impl SheprdWindow {
             .enumerate()
             .map(|(index, endpoint)| {
                 let selected = index == self.selected_endpoint;
+                let (route, routes) = endpoint
+                    .routes
+                    .as_ref()
+                    .map(|routes| {
+                        let (active, candidates) = routes.to_protocol_info();
+                        (Some(active), candidates)
+                    })
+                    .unwrap_or_else(|| (None, Vec::new()));
                 HostInfo {
                     id: endpoint.id.clone(),
                     label: endpoint.label.clone(),
@@ -44,6 +52,8 @@ impl SheprdWindow {
                     muted: mutes.is_some_and(|mutes| mutes.host(&endpoint.id)),
                     tags: self.device_tags.of(&endpoint.id).to_vec(),
                     update: self.remote_update_offer(endpoint),
+                    route,
+                    routes,
                 }
             })
             .collect()

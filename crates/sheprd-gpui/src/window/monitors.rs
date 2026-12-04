@@ -206,12 +206,9 @@ impl SheprdWindow {
     pub(crate) fn update_port_forwards(&mut self, cx: &mut Context<Self>) {
         let endpoints = &self.endpoints;
         let mut changed = self.port_forwards.retain_hosts(|target| {
-            endpoints.iter().any(|endpoint| {
-                endpoint.enabled
-                    && endpoint
-                        .saved_ssh()
-                        .is_some_and(|(saved, _)| saved == target)
-            })
+            endpoints
+                .iter()
+                .any(|endpoint| endpoint.enabled && endpoint.all_ssh_targets().contains(&target))
         });
         let notices = self.port_forwards.poll();
         if let Some(notice) = notices.last() {

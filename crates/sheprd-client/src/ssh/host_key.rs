@@ -431,9 +431,13 @@ fn found_keys(output: &[u8]) -> Found {
 
 fn known_hosts(target: &str) -> Result<KnownHosts> {
     let mut command = crate::environment::command("ssh");
-    command
-        .args(crate::relay_host::options(target))
-        .args(["-G", "--", target]);
+    let relay = crate::relay_host::options(target);
+    let extra = if relay.is_empty() {
+        super::route::options(target)
+    } else {
+        relay
+    };
+    command.args(extra).args(["-G", "--", target]);
     let (status, output) = super::run(&mut command, Duration::from_secs(5), || false)?;
     if !status.success() {
         return Err(crate::Error::RemoteCommand(status));

@@ -65,6 +65,10 @@ pub(crate) struct HostMenu {
     theme: Option<theme::DeviceThemePicker>,
     /// The tag picker, while it is the page shown.
     tags: Option<tags::TagPicker>,
+    /// The transport route picker, while it is the page shown.
+    route_picker: Option<routes::DeviceRoutePicker>,
+    /// Additional catalog profiles merged into this host (removed alongside it).
+    merged_profiles: Vec<crate::endpoint::routes::MergedProfile>,
 }
 
 impl HostMenu {
@@ -181,6 +185,12 @@ impl SheprdWindow {
                 return;
             }
         };
+        let merged_profiles = endpoint
+            .routes
+            .as_ref()
+            .map(|routes| routes.merged_profiles.clone())
+            .unwrap_or_default();
+        let is_ssh = matches!(saved, Saved::Ssh { .. });
         let menu = HostMenu {
             id: endpoint.id.clone(),
             saved,
@@ -198,6 +208,8 @@ impl SheprdWindow {
             error: None,
             theme: None,
             tags: None,
+            route_picker: None,
+            merged_profiles,
         };
         if !self.open_menu(window, cx) {
             tracing::info!(
@@ -210,6 +222,9 @@ impl SheprdWindow {
         self.menu.anchor = anchor;
         self.menu.page = Some(Page::Host);
         self.menu.host = Some(menu);
+        if is_ssh {
+            self.probe_host_routes(id, false);
+        }
     }
 
     /// Whether the device has a GitHub sign-in of its own saved on this computer.
@@ -247,6 +262,7 @@ impl SheprdWindow {
                 }
                 self.menu.page = Some(Page::RenameDevice);
             }
+            Action::Route => self.open_device_routes(cx),
             Action::Mute => {
                 if let Some(id) = self.menu.host.as_ref().map(|host| host.id.clone()) {
                     let muted = crate::notification_mutes::Mutes::of(cx)
@@ -426,6 +442,7 @@ impl SheprdWindow {
             label,
             target,
             session,
+            merged_profiles,
             ..
         } = host;
         tracing::info!(category = "device_remove", id, "Removing device");
@@ -438,6 +455,9 @@ impl SheprdWindow {
                 Saved::Ssh { profile } => {
                     let _claim = setup::claim_saved(&target, &session)?;
                     setup::remove(&profile)?;
+                    for merged in &merged_profiles {
+                        let _ = setup::remove(&merged.id);
+                    }
                     Ok::<_, crate::Error>(match Account::host(&profile).filter(|_| forget) {
                         Some(account) => crate::github::forget(store, &account).map_err(Into::into),
                         None => Ok(()),
@@ -621,6 +641,33 @@ impl SheprdWindow {
         let theme = &self.theme;
         let mut body = div().flex().flex_col();
         if self.menu.page == Some(Page::Host) {
+            let active_route = self
+                .endpoints
+                .iter()
+                .find(|endpoint| endpoint.id == host.id)
+                .and_then(|endpoint| endpoint.routes.as_ref());
+            let route_badge = active_route.map(|routes| routes.active_badge());
+            let header_subtitle = if let Some(routes) = active_route {
+                let badge = routes.active_badge();
+                if host.session == "default" || host.session.is_empty() {
+                    fl!(
+                        "host-menu-header-route",
+                        route = badge,
+                        target = routes.active.as_str()
+                    )
+                } else {
+                    fl!(
+                        "host-menu-header-route-session",
+                        route = badge,
+                        target = routes.active.as_str(),
+                        session = host.session.as_str()
+                    )
+                }
+            } else if !host.target.is_empty() {
+                format!("{} · {}", host.target, host.session) // i18n: data
+            } else {
+                String::new()
+            };
             // Name the device first, so the destructive row below cannot be
             // mistaken for acting on another host.
             body = body.child(
@@ -642,14 +689,13 @@ impl SheprdWindow {
                             .truncate()
                             .child(host.label.clone()),
                     )
-                    .when(!host.target.is_empty(), |header| {
+                    .when(!header_subtitle.is_empty(), |header| {
                         header.child(
                             div()
                                 .text_size(px(self.config.ui.size * 0.85))
                                 .text_color(rgb(theme.muted))
                                 .truncate()
-                                // The device's target and session.
-                                .child(format!("{} · {}", host.target, host.session)), // i18n: data
+                                .child(header_subtitle),
                         )
                     }),
             );
@@ -696,6 +742,20 @@ impl SheprdWindow {
                                 .min_w_0()
                                 .truncate()
                                 .child(label),
+                        )
+                        .when_some(
+                            route_badge.clone().filter(|_| action == Action::Route),
+                            |row, badge| {
+                                row.child(
+                                    div()
+                                        .debug_selector(|| "host-menu-route".into())
+                                        .ml_auto()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_color(rgb(theme.muted))
+                                        .child(badge),
+                                )
+                            },
                         )
                         .when_some(
                             device_theme.clone().filter(|_| action == Action::Theme),
@@ -752,6 +812,9 @@ impl SheprdWindow {
         }
         if self.menu.page == Some(Page::ForwardPort) {
             return self.render_forward_port(host, cx);
+        }
+        if self.menu.page == Some(Page::DeviceRoute) {
+            return self.render_device_routes(host, cx);
         }
         if self.menu.page == Some(Page::DeviceTheme) {
             return self.render_device_theme(host, cx);
@@ -879,6 +942,7 @@ use destroy::remove_label;
 mod actions;
 mod forwards;
 mod rename;
+mod routes;
 mod tags;
 mod theme;
 

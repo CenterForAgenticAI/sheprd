@@ -70,7 +70,7 @@ pub(crate) enum Outcome {
 /// What a pause changes, read off the endpoint before it runs in the
 /// background.
 enum Pausable {
-    Ssh(String),
+    Ssh(Vec<String>),
     #[cfg(feature = "cloud")]
     Cloud {
         provider: crate::cloud::CloudProvider,
@@ -113,7 +113,17 @@ impl SheprdWindow {
             .find(|endpoint| endpoint.id == id)?;
         match endpoint.saved_target() {
             ConnectTarget::Ssh { .. } if self.device_setup_unavailable().is_none() => {
-                crate::endpoint::saved_profile_id(id).map(|profile| Pausable::Ssh(profile.into()))
+                crate::endpoint::saved_profile_id(id).map(|profile| {
+                    let mut profiles = vec![profile.to_owned()];
+                    if let Some(routes) = &endpoint.routes {
+                        for merged in &routes.merged_profiles {
+                            if !profiles.contains(&merged.id) {
+                                profiles.push(merged.id.clone());
+                            }
+                        }
+                    }
+                    Pausable::Ssh(profiles)
+                })
             }
             #[cfg(feature = "cloud")]
             ConnectTarget::Cloud { provider, id, .. } => Some(Pausable::Cloud {
@@ -215,7 +225,16 @@ impl SheprdWindow {
         tracing::info!(category = "device_pause", id, paused, "Pausing device");
         let background = cx.background_executor().spawn(async move {
             match pausable {
-                Pausable::Ssh(profile) => setup::set_enabled(&profile, !paused),
+                Pausable::Ssh(profiles) => {
+                    let mut first = Ok(());
+                    for profile in &profiles {
+                        let result = setup::set_enabled(profile, !paused);
+                        if first.is_ok() {
+                            first = result;
+                        }
+                    }
+                    first
+                }
                 #[cfg(feature = "cloud")]
                 Pausable::Cloud { provider, id } => {
                     crate::cloud::set_enabled(provider, &id, !paused).map_err(Into::into)

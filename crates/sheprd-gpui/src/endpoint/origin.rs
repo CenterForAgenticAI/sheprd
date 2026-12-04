@@ -14,6 +14,8 @@ pub(crate) enum Origin {
     Ssh,
     /// An SSH host on the user's tailnet.
     Tailscale,
+    /// An SSH host reached through a Sheprd relay (`*.sheprd.invalid`).
+    Relay,
     /// A WSL distribution on this Windows machine.
     Wsl,
     /// A machine a cloud provider created. `ssh` is a host the provider's CLI
@@ -50,6 +52,9 @@ impl Origin {
                 ssh: true,
             };
         }
+        if sheprd_client::relay_host::host_id(host).is_some() {
+            return Self::Relay;
+        }
         if host.ends_with(".ts.net") || host.parse().is_ok_and(tailnet) {
             return Self::Tailscale;
         }
@@ -63,6 +68,7 @@ impl Origin {
             // Add Device marks SSH hosts and WSL distributions this way too.
             Self::Ssh | Self::Wsl => "icons/terminal.svg",
             Self::Tailscale => "icons/network/tailscale.svg",
+            Self::Relay => "icons/globe.svg",
             #[cfg(feature = "cloud")]
             Self::Cloud { provider, .. } => crate::cloud::icon(provider),
         }
@@ -75,6 +81,7 @@ impl Origin {
             Self::Local => fl!("sidebar-origin-local"),
             Self::Ssh => fl!("sidebar-origin-ssh"),
             Self::Tailscale => fl!("sidebar-origin-tailscale"),
+            Self::Relay => fl!("sidebar-origin-relay"),
             Self::Wsl => fl!("sidebar-origin-wsl"),
             #[cfg(feature = "cloud")]
             Self::Cloud {

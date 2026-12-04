@@ -396,6 +396,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) review_files_width: crate::panel_resize::PanelWidth,
     /// Each review tab's state, by its tab.
     pub(crate) reviews: std::collections::HashMap<crate::browser::TabId, crate::review::Review>,
+    /// Background route discovery and ping probes for remote SSH hosts.
+    pub(crate) route_prober: endpoint::routes::probe::RouteProber,
     /// Sandbox images this window was asked to build ahead of a dispatch.
     #[cfg(feature = "cloud")]
     pub(crate) sandbox_image_builds: crate::cloud::image::Prebuilds,

@@ -11,6 +11,7 @@ mod en_xa;
 mod forwards;
 mod menu_width;
 mod mute;
+mod routes;
 mod tags;
 #[cfg(feature = "azure")]
 mod unsynced;

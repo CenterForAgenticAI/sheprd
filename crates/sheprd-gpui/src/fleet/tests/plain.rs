@@ -88,6 +88,7 @@ fn an_agent_of_a_host_removed_everywhere_is_told_to_forget_the_fleet() {
         grants: Vec::new(),
         relays: Vec::new(),
         target: None,
+        ssh_host_keys: Vec::new(),
         rev: 1,
         held: false,
         flagged: false,

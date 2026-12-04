@@ -313,6 +313,7 @@ impl SheprdWindow {
             resize_mode: false,
             review_files_width: crate::panel_resize::REVIEW_FILES,
             reviews: Default::default(),
+            route_prober: Default::default(),
             #[cfg(feature = "cloud")]
             sandbox_image_builds: Default::default(),
             scrollbar_drag: None,

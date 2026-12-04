@@ -741,6 +741,7 @@ impl SheprdWindow {
             Page::Host
                 | Page::RenameDevice
                 | Page::ForwardPort
+                | Page::DeviceRoute
                 | Page::DeviceTags
                 | Page::DeviceTheme
                 | Page::RemoveDevice
