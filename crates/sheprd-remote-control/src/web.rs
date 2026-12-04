@@ -30,6 +30,7 @@ mod relay;
 mod render;
 mod shared_files;
 mod shortcuts;
+mod show;
 mod stream;
 mod tags;
 mod terminal;
@@ -287,6 +288,7 @@ pub(crate) fn router(state: Shared) -> Router {
             post(crate::native::summarize),
         )
         .route("/api/v2/chat/{pane}/title", post(crate::native::title))
+        .route("/api/v2/chat/{pane}/show", post(show::show))
         .route("/api/v2/fleet", get(fleet::status))
         .route(
             "/api/v2/fleet/join",

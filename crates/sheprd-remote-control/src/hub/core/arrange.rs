@@ -146,7 +146,9 @@ impl Source {
                 | Op::RenameWorkspace { .. }
                 | Op::CloseWorkspace { .. }
                 | Op::RemoveWorktree { .. }
-                | Op::HerdrWorkspaceClosing { .. } => {
+                | Op::HerdrWorkspaceClosing { .. }
+                | Op::Show
+                | Op::ShowHerdrPane { .. } => {
                     return Err(super::Error::Unsupported.into());
                 }
             }
@@ -276,7 +278,9 @@ impl Source {
             | Op::RenameWorkspace { .. }
             | Op::CloseWorkspace { .. }
             | Op::RemoveWorktree { .. }
-            | Op::HerdrWorkspaceClosing { .. } => {
+            | Op::HerdrWorkspaceClosing { .. }
+            | Op::Show
+            | Op::ShowHerdrPane { .. } => {
                 return Err(super::Error::Unsupported.into());
             }
         };

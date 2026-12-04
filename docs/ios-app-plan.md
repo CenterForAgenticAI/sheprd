@@ -434,6 +434,16 @@ app learns the pane it should open:
   three agent runs are already going, `409` when no agent that can answer
   is installed, `504` past 90 s, and `502` when the agent fails or answers
   nothing.
+- `POST /api/v2/chat/{pane}/show`, body `{"automatic"?: bool}`, asks
+  Sheprd on this computer to show the chat in front, as a click on its
+  agents-panel row does, and to bring its window forward (Open on your
+  computer, below). Sheprd alone draws its windows, so the ask waits in
+  the daemon's mailbox for Sheprd to take (`Op::Show` for a pane of a
+  Herdr 2 tab, `Op::ShowHerdrPane` with its Herdr 1 daemon otherwise). It
+  answers `{}` once shown, `409` for `automatic` while this computer does
+  not mark the device near, `404` for a chat no window shows, `503` when
+  Sheprd is not open, `502` when an open dialog keeps the window as it
+  is, and `504` past 10 s.
 - `start` is what the chat begins with, as last picked on the phone:
   `{"mode"?, "option"?, "auto_accept"?}`. `mode` is the mode's id, or the
   choice's when `option` names the agent's mode setting. It goes before the
@@ -845,6 +855,20 @@ preserved when turned off.
   - Core Bluetooth state restoration relaunches the app in the background
     when the computer comes back in range. The app then refreshes its home
     badges and Live Activity tokens.
+- **Open on your computer.**
+  - While the phone is near the computer a chat runs on, the chat screen
+    offers to show it in Sheprd there: a bar button, and a capsule over
+    the composer ("You're at Studio", Open). Settings > Chats > Open on
+    Your Computer picks Never, Offer (the default), or Automatically.
+  - Automatically opens the chat there as it opens on the phone, or as
+    the phone comes near with it open, once per chat while near. The
+    computer obeys only while it marks the device near, which needs input
+    there in the last five minutes, so an empty room never has a window
+    brought forward.
+  - Walking away re-arms both: the capsule offers again, and Automatically
+    opens again, the next time the phone is near.
+  - Only the chat's own computer is offered. Showing a chat on another
+    nearby computer that reaches it as an SSH host is left for later.
 - **Fallback transport (after a spike).**
   - An L2CAP channel, piped by Sheprd to the daemon's loopback port. The
     phone runs its ordinary pinned TLS through a loopback `NWListener`, so

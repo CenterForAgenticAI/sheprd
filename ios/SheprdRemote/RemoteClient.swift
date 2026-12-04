@@ -546,6 +546,16 @@ final class RemoteClient: Sendable {
         let _: EmptyAnswer = try await send("POST", "/api/v2/chat/\(Self.segment(pane))/summarize", body: NoBody(), bearer: bearer)
     }
 
+    /// Asks Sheprd on this computer to show the chat `pane` in front, for
+    /// a person who sat down at it. `automatic` asks on the phone's own:
+    /// the computer refuses it (409) unless it saw input lately while this
+    /// phone was near.
+    func showChat(pane: String, automatic: Bool, bearer: String) async throws {
+        struct Body: Encodable { let automatic: Bool }
+        let _: EmptyAnswer = try await send("POST", "/api/v2/chat/\(Self.segment(pane))/show",
+                                            body: Body(automatic: automatic), bearer: bearer, timeout: 15)
+    }
+
     /// A short title for the chat `pane` runs, from Claude run once on its
     /// own; the chat is not renamed. The agent may take up to 90
     /// seconds, so this waits longer than that for the computer to say why.

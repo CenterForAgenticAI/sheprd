@@ -15,6 +15,7 @@ use sheprd_remote_control::control::{
 };
 use std::time::{Duration, Instant};
 
+mod show;
 mod workspaces;
 
 /// How long a phone's split may take before it counts as failed: past the
@@ -93,7 +94,9 @@ impl CoreTerminals {
             Op::RenameWorkspace { .. }
             | Op::CloseWorkspace { .. }
             | Op::RemoveWorktree { .. }
-            | Op::HerdrWorkspaceClosing { .. } => {
+            | Op::HerdrWorkspaceClosing { .. }
+            | Op::Show
+            | Op::ShowHerdrPane { .. } => {
                 return Some(Change::Answered(Answer::Failed(Failure::Refused)));
             }
             Op::Zoom => {
@@ -166,6 +169,9 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Option<Option<Answer>> {
         match &ask.op {
+            Op::Show | Op::ShowHerdrPane { .. } => {
+                return self.phone_show(ask, window, cx).map(Some);
+            }
             Op::RenameWorkspace { workspace, name } => {
                 return self
                     .phone_rename_workspace(workspace, name, cx)
