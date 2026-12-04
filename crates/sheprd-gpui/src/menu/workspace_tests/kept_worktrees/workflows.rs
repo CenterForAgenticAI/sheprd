@@ -85,6 +85,7 @@ pub(super) fn kept_launch(
         }),
         force: false,
         requested: false,
+        focus: true,
     }
 }
 
@@ -141,6 +142,7 @@ fn a_trusted_kept_archive_runs_before_its_checkout_is_removed(cx: &mut TestAppCo
             let launch = Launch {
                 force: true,
                 requested: true,
+                focus: true,
                 ..kept_launch(view, ScriptKind::Archive, &id, &folder)
             };
             cx.default_global::<Trust>().grant(Grant {

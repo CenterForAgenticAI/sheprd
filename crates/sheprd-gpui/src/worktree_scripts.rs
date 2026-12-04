@@ -93,6 +93,9 @@ pub(crate) struct Launch {
     /// Asked for by the user, so a repository without this script says so.
     /// A setup that follows a creation stays quiet instead.
     pub(crate) requested: bool,
+    /// Whether its tab, and the workspace holding it, come to the front. A
+    /// creation from the command line leaves the person's workspace there.
+    pub(crate) focus: bool,
 }
 
 impl Launch {

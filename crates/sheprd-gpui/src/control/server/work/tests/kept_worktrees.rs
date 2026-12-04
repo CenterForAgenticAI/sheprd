@@ -80,3 +80,21 @@ fn a_worktree_dialog_refuses_a_herdr_workspace_instead_of_routing_elsewhere(
         })
     });
 }
+
+/// A Herdr 1 worktree comes from Herdr 1's daemon, which only the dialog
+/// asks, so a creation without the dialog refuses it rather than making a
+/// herdr-core one instead.
+#[test]
+fn a_creation_without_the_dialog_refuses_the_herdr_1_backend() {
+    use sheprd_backend::WorktreeBackend as Backend;
+    let refused = worktrees::at_once(Some(Backend::HERDR)).unwrap_err();
+    assert_eq!(error_code(&refused), Some(ErrorCode::Unsupported));
+    for backend in [
+        None,
+        Some(Backend::CORE),
+        Some(Backend::TMUX),
+        Some(Backend::T3),
+    ] {
+        assert!(worktrees::at_once(backend).is_ok(), "{backend:?}");
+    }
+}

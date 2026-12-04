@@ -522,11 +522,7 @@ impl SheprdWindow {
         target: &sheprd_client::ConnectTarget,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self
-            .endpoints
-            .iter()
-            .any(|known| known.id == endpoint && &known.connection.target == target)
-        {
+        if self.worktree_host_scope(endpoint, target).is_none() {
             return false;
         }
         if self.endpoints[self.selected_endpoint].id != endpoint
@@ -536,6 +532,19 @@ impl SheprdWindow {
         }
         self.refresh_core_session(cx);
         true
+    }
+
+    /// The scope of the captured destination while its saved route is
+    /// unchanged, without selecting it.
+    pub(crate) fn worktree_host_scope(
+        &self,
+        endpoint: &str,
+        target: &sheprd_client::ConnectTarget,
+    ) -> Option<crate::browser::Scope> {
+        self.endpoints
+            .iter()
+            .find(|known| known.id == endpoint && &known.connection.target == target)
+            .map(crate::browser::scope)
     }
 
     /// The landing row for a new worktree dialog on the shown host, looking

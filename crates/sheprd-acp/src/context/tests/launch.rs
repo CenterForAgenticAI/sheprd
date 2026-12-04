@@ -29,6 +29,10 @@ fn the_agent_is_told_it_is_a_chat_and_how_to_start_another() {
     assert!(note.contains("model Opus, thinking High, permission mode Plan"));
     assert!(note.contains("--no-focus"));
     assert!(note.contains("/Apps/Sheprd.app/sheprd chat new --pane PANE"));
+    assert!(
+        note.contains("/Apps/Sheprd.app/sheprd worktree create BRANCH --base BASE --yes --json")
+    );
+    assert!(note.contains("never run `git worktree add`"));
     assert_eq!(context.before(None), None);
 }
 

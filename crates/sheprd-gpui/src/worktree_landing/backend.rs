@@ -14,19 +14,36 @@ use sheprd_chat_protocol::{EndpointId, TOKEN};
 use std::path::PathBuf;
 
 impl SheprdWindow {
+    /// Keeps a workspace at `checkout` and opens its first terminals on
+    /// `backend`: on the shown host, brought to the front, or kept in the
+    /// `background` of the host whose scope it names, leaving the front and
+    /// the selected host as they are. A shell landing only reveals a
+    /// workspace already kept there.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn land_worktree_backend(
         &mut self,
         backend: Backend,
         chosen: Option<Landing>,
         label: Option<String>,
         checkout: PathBuf,
+        background: Option<browser::Scope>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if chosen.is_none()
-            && let Some(workspace) = self.kept_workspace_at(&checkout)
-        {
-            return self.focus_kept_workspace(&workspace, cx);
+        let focus = background.is_none();
+        if chosen.is_none() {
+            match &background {
+                None => {
+                    if let Some(workspace) = self.kept_workspace_at(&checkout) {
+                        return self.focus_kept_workspace(&workspace, cx);
+                    }
+                }
+                Some(scope) => {
+                    if self.kept_workspace_in(scope, &checkout, cx).is_some() {
+                        return true;
+                    }
+                }
+            }
         }
         // The existing Herdr 2 agent path starts the agent inside a shell
         // and can recover a terminal whose launch acknowledgement was lost.
@@ -34,7 +51,8 @@ impl SheprdWindow {
             self.land_kept(chosen, label, checkout, window, cx);
             return true;
         }
-        let scope = browser::scope(&self.endpoints[self.selected_endpoint]);
+        let scope =
+            background.unwrap_or_else(|| browser::scope(&self.endpoints[self.selected_endpoint]));
         let host = Host::of(&scope);
         let provider = match backend {
             Backend::Terminal(backend) => backend,
@@ -47,9 +65,11 @@ impl SheprdWindow {
         else {
             return false;
         };
-        self.focus_kept_workspace(&workspace, cx);
+        if focus {
+            self.focus_kept_workspace(&workspace, cx);
+        }
         let purpose = || Purpose::Tab {
-            focus: true,
+            focus,
             group: None,
             scope: scope.clone(),
             workspace: workspace.clone(),

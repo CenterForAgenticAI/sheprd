@@ -175,6 +175,7 @@ impl Request {
             Self::Remote(call) => call.op.wait_seconds(),
             Self::Fleet(call) => call.op.wait_seconds(),
             Self::Phone(_) => phone::WAIT_SECONDS,
+            Self::Work(call) => call.op.wait_seconds(),
             _ => 0,
         };
         wait.min(MAX_WAIT_SECONDS)
