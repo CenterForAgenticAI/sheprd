@@ -344,7 +344,7 @@ impl SheprdWindow {
 
     /// A visible chat owns the keyboard through its composer or inert mirror
     /// focus. Give it back once Herdr's focus moves on or a popup covers it.
-    fn follow_chat_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn follow_chat_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.focused_chat_handle(window, cx);
         // A herdr-core pane's chat keeps the keyboard as its terminal view
         // would; Herdr's focused pane has no say over it.
@@ -352,8 +352,20 @@ impl SheprdWindow {
             .chats
             .panes()
             .filter(|pane| pane.target.surface == super::Surface::Herdr)
-            .find_map(|pane| pane.focused_handle(window, cx));
-        match (holding, target) {
+            .find_map(|pane| {
+                let focus = pane.focused_handle(window, cx)?;
+                Some((focus, &pane.target.pane_id))
+            });
+        // A click or a selection in another chat gives it the keyboard at
+        // once and asks Herdr to focus its pane. Until Herdr answers, its
+        // focused pane is still the old one: keep the keyboard where the user
+        // put it, or Cmd-C would go to the old pane's composer.
+        if let Some((_, pane_id)) = &holding
+            && self.chat_focus_landing(pane_id)
+        {
+            return;
+        }
+        match (holding.map(|(focus, _)| focus), target) {
             (Some(holding), target) if target.as_ref() != Some(&holding) => {
                 let focus = target.unwrap_or_else(|| self.focus.clone());
                 window.focus(&focus, cx);
@@ -367,6 +379,18 @@ impl SheprdWindow {
             }
             _ => {}
         }
+    }
+
+    /// Whether a focus change to `pane_id` is on its way to Herdr and has
+    /// not failed.
+    fn chat_focus_landing(&self, pane_id: &str) -> bool {
+        self.live.activation.as_ref().is_some_and(|activation| {
+            !activation.failed
+                && matches!(
+                    &activation.focus,
+                    Some(crate::NavigationTarget::Pane(id)) if id == pane_id
+                )
+        })
     }
 
     /// Whether a chat owns the keyboard, so its hidden terminal cannot act
