@@ -20,6 +20,7 @@ mod file_images;
 mod focus;
 mod folders;
 mod herdr_1_folders;
+mod herdr_app;
 mod history;
 mod images;
 mod kept_chat;
