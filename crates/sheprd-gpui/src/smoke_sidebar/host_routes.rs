@@ -1,7 +1,13 @@
 //! Isolated native host-menu & connection-route picker screenshots, without a
 //! running daemon or real network probes.
 use super::*;
-use crate::endpoint::routes::{ProbeResult, RouteProbe, RouteSource};
+use crate::{
+    endpoint::{
+        Endpoint,
+        routes::{ProbeResult, RouteProbe, RouteSource},
+    },
+    state::ConnectionStatus,
+};
 use sheprd_client::{ConnectTarget, RouteKind};
 
 const HOST_A: &str = "ssh:0123456789abcdef0123456789abcdef";
@@ -17,7 +23,7 @@ fn seed_hosts(view: &mut SheprdWindow) {
     let now = Instant::now();
 
     // Host 1: deduplicated multi-route host, currently using Local (LAN, 1 ms).
-    let mut studio = endpoint::Endpoint::new(
+    let mut studio = Endpoint::new(
         HOST_A.into(),
         "studio-1".into(),
         ConnectTarget::Ssh {
@@ -61,7 +67,7 @@ fn seed_hosts(view: &mut SheprdWindow) {
     }
 
     // Host 2: Tailscale-active host.
-    let mut mini = endpoint::Endpoint::new(
+    let mut mini = Endpoint::new(
         HOST_B.into(),
         "studio-2".into(),
         ConnectTarget::Ssh {
@@ -73,7 +79,7 @@ fn seed_hosts(view: &mut SheprdWindow) {
     mini.live.status = ConnectionStatus::Connected;
 
     // Host 3: Relay-active host (shows globe icon in sidebar).
-    let mut build = endpoint::Endpoint::new(
+    let mut build = Endpoint::new(
         HOST_C.into(),
         "build-01".into(),
         ConnectTarget::Ssh {
