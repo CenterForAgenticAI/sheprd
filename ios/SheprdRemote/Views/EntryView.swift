@@ -23,11 +23,7 @@ struct EntryView: View {
         case let .tool(tool):
             ToolRow(tool: tool)
         case let .turn(summary):
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ChatTurns.turnLine(summary))
-                if let times = ChatTurns.timesLine(summary) { Text(times).monospacedDigit() }
-            }
-            .font(.caption).foregroundStyle(.secondary)
+            Text(ChatTurns.footerLine(summary)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
         case let .notice(notice):
             if let details = notice.details {
                 // Such as a compaction summary or a command's output: folded,
