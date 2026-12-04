@@ -490,6 +490,10 @@ fn parses_repeatable_run_now_input_flags_and_refuses_mixed_kinds() {
         "run-now", "a.luau", "--space", "w1", "--space", "/tmp/wt",
     ]))
     .unwrap();
+    let expected_wt = std::path::absolute("/tmp/wt")
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(
         spaces,
         Command::RunNow {
@@ -505,7 +509,7 @@ fn parses_repeatable_run_now_input_flags_and_refuses_mixed_kinds() {
                     },
                     ItemRef::Space {
                         id: None,
-                        path: Some("/tmp/wt".to_owned()),
+                        path: Some(expected_wt),
                         name: None,
                     },
                 ],
