@@ -77,15 +77,21 @@ struct ChatTurnsTests {
         // Sent 2026-12-03 08:09:05 UTC, ended 303m 55s later at 13:13:00.
         let sameDay = try endedTurn(durationMs: 18_235_000, endedMs: 1_796_303_580_000)
         #expect(sameDay.interval?.start == Date(timeIntervalSince1970: 1_796_285_345))
-        #expect(ChatTurns.timesLine(sameDay, locale: locale, timeZone: utc) == "3 Dec at 08:09 → 13:13")
+        #expect(ChatTurns.timesLine(sameDay, locale: locale, timeZone: utc) == "3 Dec, 08:09 → 13:13")
+        #expect(
+            ChatTurns.footerLine(sameDay, locale: locale, timeZone: utc)
+                == "3 Dec, 08:09 → 13:13 · Ended (cancelled) after 5h 3m"
+        )
 
         // A reply ending past midnight names its own day.
         let overnight = try endedTurn(durationMs: 3_600_000, endedMs: 1_796_342_400_000 + 1_800_000)
-        #expect(ChatTurns.timesLine(overnight, locale: locale, timeZone: utc) == "3 Dec at 23:30 → 4 Dec at 00:30")
+        #expect(ChatTurns.timesLine(overnight, locale: locale, timeZone: utc) == "3 Dec, 23:30 → 4 Dec, 00:30")
     }
 
     @Test func timesLineIsAbsentWithoutAnEndTime() throws {
-        #expect(ChatTurns.timesLine(try makeTurnSummary(durationMs: 1000)) == nil)
+        let unrecorded = try makeTurnSummary(durationMs: 262_000)
+        #expect(ChatTurns.timesLine(unrecorded) == nil)
+        #expect(ChatTurns.footerLine(unrecorded) == "Done in 4m 22s")
         let bogus = try endedTurn(durationMs: 5000, endedMs: 1000)
         #expect(bogus.interval == nil)
     }
