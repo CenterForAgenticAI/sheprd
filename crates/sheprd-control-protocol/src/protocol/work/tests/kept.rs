@@ -10,6 +10,7 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
         WorkOp::KeptCreate {
             backend: Some(sheprd_backend::WorktreeBackend::TMUX),
             branch: Some("feature/remote".into()),
+            base: Some("main".into()),
         },
     ] {
         let encoded = serde_json::to_string(&op).unwrap();

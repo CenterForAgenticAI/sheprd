@@ -36,21 +36,10 @@ impl SheprdWindow {
             .enumerate()
             .map(|(index, endpoint)| {
                 let selected = index == self.selected_endpoint;
-                // The selected host's live state is the window's own.
-                let status = match endpoint.status() {
-                    "online" | "connecting" if selected => {
-                        if self.live.status.is_connected() {
-                            "online"
-                        } else {
-                            "connecting"
-                        }
-                    }
-                    status => status,
-                };
                 HostInfo {
                     id: endpoint.id.clone(),
                     label: endpoint.label.clone(),
-                    status: status.to_owned(),
+                    status: self.endpoint_status(index).to_owned(),
                     selected,
                     muted: mutes.is_some_and(|mutes| mutes.host(&endpoint.id)),
                     tags: self.device_tags.of(&endpoint.id).to_vec(),

@@ -181,7 +181,7 @@ impl AuthorizedKeys {
     /// Lets `device` in with `key`, replacing a line it had. Blocking.
     pub(crate) fn allow(&self, device: &DeviceId, key: &SshKey) -> Result<()> {
         let line = format!("{OPTIONS} {} {MARKER}{}", key.as_str(), device.0);
-        self.rewrite(|lines| {
+        self.rewrite(true, |lines| {
             lines.retain(|existing| !ours(existing, device));
             lines.push(line);
         })
@@ -191,10 +191,7 @@ impl AuthorizedKeys {
     /// Blocking.
     pub(crate) fn remove(&self, device: &DeviceId) -> Result<bool> {
         let mut removed = false;
-        if !self.path.exists() {
-            return Ok(false);
-        }
-        self.rewrite(|lines| {
+        self.rewrite(false, |lines| {
             let before = lines.len();
             lines.retain(|existing| !ours(existing, device));
             removed = lines.len() != before;
@@ -207,14 +204,11 @@ impl AuthorizedKeys {
     /// the user wrote, and paired desktops' lines, stay as they are. A
     /// missing file with nothing to add stays missing. Blocking.
     pub(crate) fn set_fleet(&self, members: &[(String, SshKey)]) -> Result<()> {
-        if members.is_empty() && !self.path.exists() {
-            return Ok(());
-        }
         let wanted: Vec<String> = members
             .iter()
             .map(|(tag, key)| sheprd_relay_agent::authorized_keys::fleet_line(tag, key.as_str()))
             .collect();
-        self.rewrite(|lines| {
+        self.rewrite(!wanted.is_empty(), |lines| {
             lines.retain(|line| sheprd_relay_agent::authorized_keys::fleet_tag(line).is_none());
             lines.extend(wanted);
         })
@@ -225,11 +219,8 @@ impl AuthorizedKeys {
     /// device list no longer has. The user's own lines stay. Returns how
     /// many went. Blocking.
     pub(crate) fn sweep(&self, keep: impl Fn(&str) -> bool) -> Result<usize> {
-        if !self.path.exists() {
-            return Ok(0);
-        }
         let mut swept = 0;
-        self.rewrite(|lines| {
+        self.rewrite(false, |lines| {
             let before = lines.len();
             lines.retain(|line| device_of(line).is_none_or(&keep));
             swept = before - lines.len();
@@ -239,7 +230,12 @@ impl AuthorizedKeys {
 
     /// Reads the file's lines, lets `change` edit them, and replaces the
     /// file atomically, private to this user, only when they changed.
-    fn rewrite(&self, change: impl FnOnce(&mut Vec<String>)) -> Result<()> {
+    /// Serialized with `sheprd-relay-agent` through the shared sibling lock.
+    fn rewrite(
+        &self,
+        create_if_missing: bool,
+        change: impl FnOnce(&mut Vec<String>),
+    ) -> Result<()> {
         let path = &self.path;
         let file_error = |operation| {
             move |source| Error::File {
@@ -248,12 +244,37 @@ impl AuthorizedKeys {
                 source,
             }
         };
+        let directory = match path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        if !create_if_missing && !directory.exists() {
+            return Ok(());
+        }
+        let _lock =
+            sheprd_relay_agent::authorized_keys::lock(path).map_err(|error| match error {
+                sheprd_relay_agent::Error::Linked { path } => Error::Linked { path },
+                sheprd_relay_agent::Error::Io { path, source } => Error::File {
+                    operation: "lock",
+                    path,
+                    source,
+                },
+                other => Error::File {
+                    operation: "lock",
+                    path: path.clone(),
+                    source: io::Error::other(other.to_string()),
+                },
+            })?;
         match fs::symlink_metadata(path) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 return Err(Error::Linked { path: path.clone() });
             }
             Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if !create_if_missing {
+                    return Ok(());
+                }
+            }
             Err(error) => return Err(file_error("read")(error)),
         }
         let text = match read_bounded(path, MAX_FILE) {
@@ -270,7 +291,6 @@ impl AuthorizedKeys {
         if lines == before {
             return Ok(());
         }
-        let directory = path.parent().ok_or(Error::NoHome)?;
         create_private_dir(directory).map_err(file_error("create"))?;
         let mut content = lines.join("\n");
         content.push('\n');

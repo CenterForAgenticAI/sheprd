@@ -178,4 +178,20 @@ fn herdr_2_agents_count_on_a_computer_without_herdr_1() {
     let offline = Device::new(0, &endpoint, &live, &Default::default());
     assert_ne!(offline.link, Link::Online);
     assert!(offline.agents.is_empty());
+
+    // Even when Herdr 1 is installed (not marked unavailable) and disconnected,
+    // an answering herdr-core or tmux backend still counts the device as online.
+    let mut disconnected = crate::state::LiveState::default();
+    disconnected.status = crate::state::ConnectionStatus::Disconnected;
+    assert!(!disconnected.herdr_1_unavailable());
+    assert_eq!(
+        online_tally(&endpoint, &disconnected, &sessions)
+            .unwrap()
+            .blocked,
+        1
+    );
+    assert_eq!(
+        Device::new(0, &endpoint, &disconnected, &sessions).link,
+        Link::Online
+    );
 }
