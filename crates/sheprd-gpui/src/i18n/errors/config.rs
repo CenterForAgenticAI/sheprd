@@ -56,6 +56,7 @@ impl Localize for Error {
             Self::InvalidThemePath => fl!("error-config-invalid-theme-path"),
             Self::InvalidUndoCloseSeconds => fl!("error-config-invalid-undo-close-seconds"),
             Self::InvalidUsageTable => fl!("error-config-invalid-usage-table"),
+            Self::InvalidWizzShake => fl!("error-config-invalid-wizz-shake"),
             Self::InvalidZenFontSize => fl!("error-config-invalid-zen-font-size"),
             Self::InvalidZenWidth => fl!("error-config-invalid-zen-width"),
             Self::KeyNotTable { key } => fl!("error-config-key-not-table", key = key.as_str()),

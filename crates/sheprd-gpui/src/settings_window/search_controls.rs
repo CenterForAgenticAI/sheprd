@@ -130,6 +130,7 @@ impl SettingsWindow {
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
+            "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,
             "chat-agent-modals" => c.chat.agent_modals != d.chat.agent_modals,
             "chat-global-modals" => c.chat.global_modals != d.chat.global_modals,
             "chat-progress-pill" => c.chat.progress_pill != d.chat.progress_pill,
