@@ -6,7 +6,7 @@
 
 use super::{
     HISTORY, Reading,
-    render::{CPU_WARN, GPU_WARN, MEMORY_WARN, VRAM_WARN, severity},
+    render::{CPU_WARN, DISK_WARN, GPU_WARN, MEMORY_WARN, VRAM_WARN, severity, storage},
 };
 use crate::{
     config::{Theme, status_bar::Detail},
@@ -19,7 +19,8 @@ use serde_json::{Value, json};
 impl SheprdWindow {
     /// The selected host's load, as the status bar shows it: see
     /// [`host_load`]. CPU and memory while `show_system_load` is on, the
-    /// GPU while `show_gpu_load` is, each at its own detail.
+    /// GPU while `show_gpu_load` is, and disk space while `show_disk_space`
+    /// is, each at its own detail.
     pub(crate) fn hosted_load(&self) -> Value {
         let Some(reading) = self
             .selected_host()
@@ -33,6 +34,7 @@ impl SheprdWindow {
             &self.theme,
             self.config.show_system_load.then_some(bar.system_load),
             self.config.show_gpu_load.then_some(bar.gpu_detail),
+            self.config.show_disk_space.then_some(bar.disk_detail),
         )
     }
 }
@@ -43,17 +45,31 @@ impl SheprdWindow {
 /// `false` for those not sampled yet) and the memory `meter`. `null` while
 /// hidden or before the host's first answer; `unavailable` when it never
 /// answered. While `gpu_detail` shows the GPU and the host has a card,
-/// `gpu` holds its line (see [`gpu`]); alone when `load` hides CPU and
-/// memory.
+/// `gpu` holds its line (see [`gpu`]); while `disk_detail` shows disk space
+/// and the host reports its home volume, `disk` holds its line (see [`disk`]);
+/// either can appear alone when `load` hides CPU and memory.
 pub(crate) fn host_load(
     reading: &Reading,
     theme: &Theme,
     load: Option<Detail>,
     gpu_detail: Option<Detail>,
+    disk_detail: Option<Detail>,
 ) -> Value {
     let gpu = gpu_detail.and_then(|detail| gpu(reading, theme, detail));
+    let disk = disk_detail.and_then(|detail| disk(reading, theme, detail));
     let Some(detail) = load else {
-        return gpu.map_or(Value::Null, |gpu| json!({ "gpu": gpu }));
+        let mut extras = serde_json::Map::new();
+        if let Some(gpu) = gpu {
+            extras.insert("gpu".into(), gpu);
+        }
+        if let Some(disk) = disk {
+            extras.insert("disk".into(), disk);
+        }
+        return if extras.is_empty() {
+            Value::Null
+        } else {
+            Value::Object(extras)
+        };
     };
     let Some(sample) = reading.latest() else {
         return match reading.error() {
@@ -82,7 +98,34 @@ pub(crate) fn host_load(
     if let Some(gpu) = gpu {
         load["gpu"] = gpu;
     }
+    if let Some(disk) = disk {
+        load["disk"] = disk;
+    }
     load
+}
+
+/// The home volume's line as the bar draws it (`render::disk_line`): its
+/// `used` share, `available` and `total` bytes, formatted `free` label with
+/// its severity `color`, and while `detail` is detailed the `meter`. None
+/// before the host reports its home volume.
+fn disk(reading: &Reading, theme: &Theme, detail: Detail) -> Option<Value> {
+    let disk = reading.latest()?.disk?;
+    let used = disk.used_percent();
+    let share = share(reading, theme);
+    let mut line = json!({
+        "available": disk.available,
+        "color": share(used, DISK_WARN),
+        "free": fl!("system-load-disk-free", free = storage(disk.available)),
+        "label": fl!("system-load-disk"),
+        "label_color": hex(theme.muted),
+        "total": disk.total,
+        "used": used,
+    });
+    if detail == Detail::Detailed {
+        line["track"] = hex(theme.active).into();
+        line["meter"] = meter(used, DISK_WARN, theme);
+    }
+    Some(line)
 }
 
 /// The GPU's line as the bar draws it (`render::gpu_line`): its `busy`

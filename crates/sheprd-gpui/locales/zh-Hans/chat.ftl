@@ -45,6 +45,7 @@ chat-empty-read-only-hint = 此聊天无法接收提示词；对话会显示在�
 
 chat-composer-placeholder = 向智能体发送消息 · 按 / 查看命令，按 Shift-Enter 换行
 chat-composer-closed = 智能体无法接收提示词
+chat-composer-restart = { $agent } 已退出 · 发送提示词即可重新启动
 chat-read-only-hint = 可在对应终端中继续此对话。
 chat-reply-in-terminal = 在终端回复
 chat-copying-files = 正在将 { $count } 个文件拷贝到{ $host }…

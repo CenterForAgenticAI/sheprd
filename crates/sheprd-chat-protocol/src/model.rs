@@ -190,12 +190,21 @@ pub enum Status {
     /// The session could not start or the agent stopped answering.
     Failed { message: String },
     /// The agent process ended.
-    Exited { message: String },
+    Exited {
+        message: String,
+        /// Whether a prompt starts the agent again, continuing its session.
+        /// An earlier program never does, and leaves it out.
+        #[serde(default, skip_serializing_if = "is_false")]
+        restarts: bool,
+    },
 }
 
 impl Status {
     pub fn accepts_prompts(&self) -> bool {
-        matches!(self, Self::Idle | Self::Working | Self::Starting)
+        matches!(
+            self,
+            Self::Idle | Self::Working | Self::Starting | Self::Exited { restarts: true, .. }
+        )
     }
 }
 

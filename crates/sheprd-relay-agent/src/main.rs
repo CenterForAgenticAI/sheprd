@@ -85,7 +85,12 @@ fn execute(command: Command, state_dir: &Path) -> Result<()> {
             fleet::Held::scrub(state_dir, Some(&keys))?;
             print_json(state_dir, &Report::read(state_dir, SystemTime::now())?)
         }
-        Command::Authorize(entry) => {
+        Command::Authorize {
+            entry,
+            ssh_key,
+            authorized_keys,
+            json,
+        } => {
             let path = state_dir.join(sheprd_relay_agent::authorized::FILE);
             let (dial, tunnel) = (entry.dial, entry.tunnel);
             Authorized::update(state_dir, |authorized| {
@@ -96,11 +101,23 @@ fn execute(command: Command, state_dir: &Path) -> Result<()> {
                 // one out is refused.
                 let held = fleet::Held::load(state_dir)?;
                 fleet::fits(authorized, held.access.as_ref())?;
+                // Keep the SSH key rewrite under the same state-dir lock as
+                // `authorized` and fleet writers so concurrent enrollments
+                // never clobber each other's authorized_keys lines.
+                if let Some(ssh_key) = ssh_key {
+                    let keys = keys_path(authorized_keys)?;
+                    let tag: String = dial[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+                    authorized_keys::allow_desktop(&keys, &tag, &ssh_key)?;
+                }
                 Ok(true)
             })?;
             // A person enrolled it again: a removed member's having named
             // its keys no longer cuts it off.
-            fleet::Held::release(state_dir, dial, tunnel)
+            fleet::Held::release(state_dir, dial, tunnel)?;
+            if json {
+                print_attested_enrollment(state_dir, &dial, &tunnel)?;
+            }
+            Ok(())
         }
         Command::Revoke(dial) => {
             Authorized::update(state_dir, |authorized| Ok(authorized.remove(&dial)))
@@ -130,6 +147,66 @@ fn print_json(state_dir: &Path, report: &Report) -> Result<()> {
         source,
     })?;
     println!("{text}");
+    Ok(())
+}
+
+/// Prints a route-key-attested `DesktopEnrolled` JSON line for the desktop
+/// just authorized via `authorize --json`, matching `sheprd-remote-control
+/// desktop-enroll`.
+fn print_attested_enrollment(state_dir: &Path, dial: &[u8; 33], tunnel: &[u8; 32]) -> Result<()> {
+    use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+    use sheprd_relay_agent::{attestation, keys::Keys, status::RelayState};
+
+    let report = Report::read(state_dir, SystemTime::now())?;
+    if !report.running || report.relays.is_empty() {
+        println!(r#"{{"error":"no_relay"}}"#);
+        return Ok(());
+    }
+    let mut relays: Vec<String> = report
+        .relays
+        .iter()
+        .filter(|(_, state)| matches!(state, RelayState::Listening))
+        .map(|(url, _)| url.clone())
+        .collect();
+    if relays.is_empty() {
+        relays = report.relays.keys().cloned().collect();
+    }
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("LOGNAME"))
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    if report.ssh_host_keys.is_empty() || user.is_empty() {
+        println!(r#"{{"error":"no_login"}}"#);
+        return Ok(());
+    }
+    let computer = std::env::var("HOSTNAME")
+        .ok()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_default();
+    let keys = Keys::load_or_create(state_dir)?;
+    let dial_b64 = URL_SAFE_NO_PAD.encode(dial);
+    let tunnel_b64 = URL_SAFE_NO_PAD.encode(tunnel);
+    let attestation = attestation::sign(
+        &keys.route,
+        &report.route,
+        &report.identity,
+        &user,
+        &dial_b64,
+        &tunnel_b64,
+        &relays,
+        &report.ssh_host_keys,
+    );
+    let payload = serde_json::json!({
+        "computer": computer,
+        "identity": report.identity,
+        "relays": relays,
+        "route": report.route,
+        "user": user,
+        "host_keys": report.ssh_host_keys,
+        "attestation": attestation,
+    });
+    println!("{payload}");
     Ok(())
 }
 

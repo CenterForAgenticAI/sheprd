@@ -294,3 +294,54 @@ fn hello(since: Option<Cursor>) -> ClientMessage {
         version: VERSION,
     }
 }
+
+pub(crate) struct AttachedGuard {
+    _program: Program,
+    _stream: Peer,
+}
+
+impl Chats {
+    /// Attaches a stand-in live chat pane for `target` (such as a T3 Code thread)
+    /// and returns a guard keeping the stand-in program alive.
+    pub(crate) fn attach_for_test(
+        &mut self,
+        target: Target,
+        service: Option<sheprd_chat_protocol::ChatService>,
+    ) -> AttachedGuard {
+        let program = Program::new();
+        let pane_id = target.pane_id.clone();
+        let path = program.path.clone();
+        let now = Instant::now();
+        self.reconcile(vec![target], now, &mut |_, since, resend| {
+            super::link::Link::start(path.clone(), since, resend)
+        });
+        let (mut stream, _) = program.accept();
+        send(
+            &mut stream,
+            &ServerMessage::Welcome {
+                agent: "T3 Code".into(),
+                pane: Some(pane_id.clone()),
+                version: VERSION,
+            },
+        );
+        let mut transcript = Transcript::new("T3 Code");
+        transcript.service = service;
+        transcript.status = Status::Idle;
+        send(
+            &mut stream,
+            &ServerMessage::Snapshot {
+                cursor: cursor(1, 0),
+                transcript: Box::new(transcript),
+            },
+        );
+        wait_until(|| {
+            self.poll(now, |_| true);
+            self.pane(&pane_id)
+                .is_some_and(super::chats::ChatPane::attached)
+        });
+        AttachedGuard {
+            _program: program,
+            _stream: stream,
+        }
+    }
+}

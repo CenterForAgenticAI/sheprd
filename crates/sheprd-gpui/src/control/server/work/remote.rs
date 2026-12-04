@@ -165,10 +165,14 @@ impl SheprdWindow {
                 "Project groups belong to the local desktop",
             ),
             WorkOp::KeptList {} => worktrees::list(self, source),
-            WorkOp::KeptCreate { branch, backend } => worktrees::dialog(
+            WorkOp::KeptCreate {
+                branch,
+                backend,
+                base,
+            } => worktrees::dialog(
                 self,
                 source,
-                worktrees::Dialog::Create(branch, backend),
+                worktrees::Dialog::Create(branch, backend, base),
                 window,
                 cx,
             ),

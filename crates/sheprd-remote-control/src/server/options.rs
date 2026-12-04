@@ -184,6 +184,18 @@ pub enum Invocation {
         /// From a pairing link on stdin, not over Bluetooth.
         link: bool,
     },
+    /// Prints this computer's desktop public keys as JSON (`crate::desktop::run_keys`).
+    DesktopKeys {
+        state_dir: Option<PathBuf>,
+    },
+    /// Saves an enrolled desktop relay record read from stdin (`crate::desktop::run_save`).
+    DesktopSave {
+        state_dir: Option<PathBuf>,
+    },
+    /// Admits a desktop over SSH through this computer's relays (`app::enroll::enroll_desktop`).
+    DesktopEnroll {
+        state_dir: Option<PathBuf>,
+    },
     /// Carries `ssh` to a machine added over Bluetooth, `r-ID.sheprd.invalid`,
     /// through its relays: its `ProxyCommand`.
     RelayConnect {
@@ -249,6 +261,9 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control fleet status [--state-dir DIR]
        sheprd-remote-control fleet admit [--state-dir DIR] < ADMISSION.json
        sheprd-remote-control desktop-pair --name NAME [--link] [--state-dir DIR]
+       sheprd-remote-control desktop-keys [--state-dir DIR]
+       sheprd-remote-control desktop-save [--state-dir DIR] < ENROLLED.json
+       sheprd-remote-control desktop-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-connect [--state-dir DIR] HOST
        sheprd-remote-control relay-broker [--state-dir DIR]
 
@@ -350,6 +365,24 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("push-status") => {
             return parse_host(true, args).map(|invocation| match invocation {
                 Invocation::Enroll { state_dir } => Invocation::PushStatus { state_dir },
+                other => other,
+            });
+        }
+        Some("desktop-keys") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::DesktopKeys { state_dir },
+                other => other,
+            });
+        }
+        Some("desktop-save") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::DesktopSave { state_dir },
+                other => other,
+            });
+        }
+        Some("desktop-enroll") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::DesktopEnroll { state_dir },
                 other => other,
             });
         }
