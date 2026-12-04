@@ -197,7 +197,15 @@ struct ChatScreen: View {
                 nearby.update(key, computer: computer, setting: openNearby, model: model)
             }
         }
-        // Out of sight, the chat is no longer being read: nothing opens.
+        // Out of sight, or behind the lock, the chat is not being read:
+        // nothing opens until the person is back.
+        .onChange(of: LockState.shared.hidesNames) {
+            if LockState.shared.hidesNames {
+                nearby.stop()
+            } else if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            }
+        }
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 nearby.update(key, computer: computer, setting: openNearby, model: model)

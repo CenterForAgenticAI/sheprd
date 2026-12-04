@@ -37,10 +37,13 @@ final class OpenNearbyModel {
         }
         // Tries still waiting follow the latest choice.
         if setting != .automatic { stop() }
-        guard model.openNearby.opensOnItsOwn(key, on: computer.fingerprint, visit: visit, setting: setting) else {
-            return
-        }
-        // Taken now, so another screen for this chat does not ask too.
+        // Behind the lock or in the background, it waits for the person to
+        // come back (`ChatScreen` asks again then) rather than spend its turn.
+        guard Self.reading,
+              model.openNearby.opensOnItsOwn(key, on: computer.fingerprint, visit: visit, setting: setting)
+        else { return }
+        // Taken as the first request goes, so another screen for this chat
+        // does not ask too.
         model.openNearby.didShow(key, on: computer.fingerprint, visit: visit)
         attempt?.cancel()
         let fleet = model.fleet

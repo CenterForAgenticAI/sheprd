@@ -867,7 +867,10 @@ preserved when turned off.
     brought forward. The phone decides it is near before the computer
     hears so, so a `409` is asked again every 10 s, six times at most,
     while the chat stays on screen with the app in front and unlocked;
-    leaving Automatically or tapping Open stops those tries.
+    leaving Automatically or tapping Open stops those tries. A chat opened
+    behind the lock or in the background waits for the person to come
+    back, and its one turn per stay is spent only as its first request
+    goes.
   - What each chat did is kept per stay near each computer, numbered as
     the phone comes near, not per chat screen: coming back to a chat (an
     iPad's detail is built again for each) neither offers nor opens it
