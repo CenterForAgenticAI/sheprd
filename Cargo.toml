@@ -204,6 +204,9 @@ sha1                 = "0.11.0"
 # jwt-simple and a second crypto stack; not ring, whose ECDH cannot take the
 # fixed key RFC 8291's test vector uses.
 aes-gcm              = { default-features = false, features = ["aes", "alloc"], version = "0.11" }
+# sheprd-tunnel: seals share invitations a relay holds but cannot read; the
+# same version snow already builds for Noise.
+chacha20poly1305     = { default-features = false, features = ["alloc"], version = "0.11" }
 hkdf                 = "0.13"
 hmac                 = "0.13"
 ml-kem               = { default-features = false, version = "0.3.4" }

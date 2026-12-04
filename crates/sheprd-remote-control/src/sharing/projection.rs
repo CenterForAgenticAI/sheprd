@@ -1,5 +1,6 @@
 //! An allowlist projection, rebuilt from the host's reduced snapshot. Reconnects
 //! therefore use exactly the same filter as live updates, including mutable tools.
+//! Older entries are paged on request through the same filter and budget.
 
 use sheprd_chat_protocol::{
     ATTACHED, Change, Cursor, Entry, EntryId, EntryKind, MAX_ATTACHMENTS, Status, Tool,
@@ -13,9 +14,14 @@ const MAX_ENTRIES: usize = 256;
 const MAX_TEXT: usize = 16 * 1024;
 // Leave room for response framing and a whole update's delta overhead.
 const ENTRY_BUDGET: usize = MAX_RESPONSE_BYTES / 2;
+/// The live window's public IDs count up from here and older pages count down,
+/// well inside the integers a browser's JSON numbers keep exactly.
+pub(crate) const FIRST_ID: u64 = 1 << 32;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Projection {
+    /// Source to public IDs, both ascending: the live window and every older
+    /// entry already shared, while the source still holds it.
     ids: Vec<(EntryId, EntryId)>,
     next_id: u64,
     cursor: Cursor,
@@ -27,7 +33,7 @@ impl Projection {
     pub(crate) fn new() -> Self {
         Self {
             ids: Vec::new(),
-            next_id: 1,
+            next_id: FIRST_ID,
             cursor: Cursor::new_epoch(),
             transcript: Transcript::default(),
             initialized: false,
@@ -40,9 +46,16 @@ impl Projection {
         boundary: Option<EntryId>,
         content: Content,
         resume: Option<Cursor>,
+        before: Option<EntryId>,
     ) -> Result<Update> {
         let mut next = self.clone();
-        let update = next.project(source, boundary, content, resume)?;
+        // IDs are only comparable within the view the guest already holds.
+        let update = match before {
+            Some(before) if next.initialized && resume == Some(next.cursor) => {
+                next.page(source, boundary, content, before)?
+            }
+            _ => next.project(source, boundary, content, resume)?,
+        };
         *self = next;
         Ok(update)
     }
@@ -64,7 +77,7 @@ impl Projection {
         });
         if reset {
             self.ids.clear();
-            self.next_id = 1;
+            self.next_id = FIRST_ID;
             self.cursor = Cursor::new_epoch();
             self.initialized = false;
         }
@@ -80,15 +93,8 @@ impl Projection {
                     id
                 }
             };
-            let kind = match kind {
-                EntryKind::Tool(mut tool) => {
-                    tool.call_id = format!("shared-{}", id.0);
-                    EntryKind::Tool(tool)
-                }
-                other => other,
-            };
             ids.push((source_id, id));
-            projected.push(Entry { id, kind });
+            projected.push(public(id, kind));
         }
         let transcript = Transcript {
             agent: text(&source.agent, 128),
@@ -137,11 +143,101 @@ impl Projection {
         if serde_json::to_vec(&update)?.len() > MAX_RESPONSE_BYTES {
             return Err(Error::Limit);
         }
-        self.ids = ids;
+        // Older entries keep their IDs, for pages and a guest that kept them.
+        let first = ids.first().map(|(id, _)| *id);
+        self.ids.retain(|(id, _)| {
+            first.is_none_or(|first| *id < first)
+                && source.entries.binary_search_by_key(id, |e| e.id).is_ok()
+        });
+        self.ids.extend(ids);
         self.transcript = transcript;
         self.initialized = true;
         Ok(update)
     }
+
+    /// The newest shared entries before `before` that fit one response,
+    /// oldest first. New ones get IDs below every ID shared so far.
+    fn page(
+        &mut self,
+        source: &Transcript,
+        boundary: Option<EntryId>,
+        content: Content,
+        before: EntryId,
+    ) -> Result<Update> {
+        validate(source)?;
+        let cursor = self.cursor;
+        let anchor = match self.ids.iter().find(|(_, id)| *id == before) {
+            Some((anchor, _)) => *anchor,
+            // The source no longer holds that entry, nor anything older.
+            None if self.ids.first().is_none_or(|(_, id)| before < *id) => {
+                return Ok(Update::Page {
+                    cursor,
+                    entries: Vec::new(),
+                    more: false,
+                });
+            }
+            None => return Err(Error::Source),
+        };
+        let mut entries = Vec::new();
+        let mut bytes = 0;
+        let mut more = false;
+        for entry in source.entries.iter().rev().skip_while(|e| e.id >= anchor) {
+            if boundary.is_some_and(|boundary| entry.id <= boundary) {
+                break;
+            }
+            let Some(kind) = filter(&entry.kind, content) else {
+                continue;
+            };
+            let known = self.ids.binary_search_by_key(&entry.id, |(id, _)| *id).ok();
+            // Revealed between shared entries, it has no ID that keeps order.
+            if known.is_none() && self.ids.first().is_some_and(|(id, _)| entry.id > *id) {
+                continue;
+            }
+            let size = serde_json::to_vec(&kind)?.len() + 128;
+            if entries.len() == MAX_ENTRIES || bytes + size > ENTRY_BUDGET {
+                more = true;
+                break;
+            }
+            bytes += size;
+            let id = match known {
+                Some(index) => self.ids[index].1,
+                None => {
+                    let lowest = self.ids.first().map_or(FIRST_ID, |(_, id)| id.0);
+                    let id = EntryId(
+                        lowest
+                            .checked_sub(1)
+                            .filter(|id| *id > 0)
+                            .ok_or(Error::Limit)?,
+                    );
+                    self.ids.insert(0, (entry.id, id));
+                    id
+                }
+            };
+            entries.push(public(id, kind));
+        }
+        entries.reverse();
+        let update = Update::Page {
+            cursor,
+            entries,
+            more,
+        };
+        if serde_json::to_vec(&update)?.len() > MAX_RESPONSE_BYTES {
+            return Err(Error::Limit);
+        }
+        Ok(update)
+    }
+}
+
+/// Tool call IDs are the host's; a guest sees one derived from the public ID.
+fn public(id: EntryId, kind: EntryKind) -> Entry {
+    let kind = match kind {
+        EntryKind::Tool(mut tool) => {
+            tool.call_id = format!("shared-{}", id.0);
+            EntryKind::Tool(tool)
+        }
+        other => other,
+    };
+    Entry { id, kind }
 }
 
 pub(crate) fn validate(source: &Transcript) -> Result<()> {

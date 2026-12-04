@@ -5,8 +5,8 @@ use super::{public, signing_key};
 use crate::{
     RouteId,
     wire::{
-        MAX_DIAL_KEYS, MAX_MESSAGE, MAX_PAIRING_SECS, MAX_REQUEST, Malformed, Message, Parse,
-        Request, Status,
+        MAX_DIAL_KEYS, MAX_INVITATION, MAX_INVITATION_SECS, MAX_MESSAGE, MAX_PAIRING_SECS,
+        MAX_REQUEST, Malformed, Message, Parse, Request, Status,
     },
 };
 
@@ -86,7 +86,7 @@ fn dial_keys_round_trip_up_to_their_limit() {
             .encode()
             .unwrap()
             .len(),
-        MAX_MESSAGE
+        2 + 33 * MAX_DIAL_KEYS
     );
 }
 
@@ -114,11 +114,50 @@ fn a_pairing_key_carries_its_lifetime() {
 }
 
 #[test]
+fn an_invitation_carries_its_id_lifetime_and_sealed_bytes() {
+    let message = Message::Invitation {
+        id: [9; 16],
+        seconds: 600,
+        sealed: vec![7; 300],
+    };
+    let bytes = message.encode().unwrap();
+    assert_eq!(bytes.len(), 21 + 300);
+    assert_eq!(&bytes[..17], &[[0x22].as_slice(), &[9; 16]].concat());
+    assert_eq!(Message::parse(&bytes[..10]), Ok(Parse::Need(21)));
+    assert_eq!(Message::parse(&bytes[..21]), Ok(Parse::Need(321)));
+    assert_eq!(Message::parse(&bytes), Ok(Parse::Done(message, 321)));
+    let longest = Message::Invitation {
+        id: [9; 16],
+        seconds: MAX_INVITATION_SECS,
+        sealed: vec![7; MAX_INVITATION],
+    };
+    assert_eq!(longest.encode().unwrap().len(), MAX_MESSAGE);
+    for (seconds, sealed, error) in [
+        (0, 1, Malformed::Lifetime),
+        (MAX_INVITATION_SECS + 1, 1, Malformed::Lifetime),
+        (60, 0, Malformed::Invitation),
+        (60, MAX_INVITATION + 1, Malformed::Invitation),
+    ] {
+        let message = Message::Invitation {
+            id: [9; 16],
+            seconds,
+            sealed: vec![7; sealed],
+        };
+        assert_eq!(message.encode(), Err(error));
+        let mut bytes = vec![0x22];
+        bytes.extend_from_slice(&[9; 16]);
+        bytes.extend_from_slice(&seconds.to_be_bytes());
+        bytes.extend_from_slice(&u16::try_from(sealed).unwrap().to_be_bytes());
+        assert_eq!(Message::parse(&bytes), Err(error));
+    }
+}
+
+#[test]
 fn unknown_kinds_are_refused() {
     for kind in [0x00, 0x03, 0x10, 0xff] {
         assert_eq!(Request::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
-    for kind in [0x01, 0x02, 0x22] {
+    for kind in [0x01, 0x02, 0x23] {
         assert_eq!(Message::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
 }

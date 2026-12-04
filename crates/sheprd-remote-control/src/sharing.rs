@@ -225,10 +225,13 @@ impl Store {
         }
         let (boundary, content) = (record.boundary, record.content);
         let reader = self.readers.get_mut(&guest.0).ok_or(Error::Denied)?;
-        let update =
-            reader
-                .projection
-                .read(source.transcript, boundary, content, request.cursor)?;
+        let update = reader.projection.read(
+            source.transcript,
+            boundary,
+            content,
+            request.cursor,
+            request.before,
+        )?;
         Ok(update)
     }
 
@@ -260,7 +263,13 @@ impl Store {
         self.tick(now)?;
         self.source(share, source, now)?;
         let record = self.active(share, now)?;
-        Projection::new().read(source.transcript, record.boundary, record.content, None)
+        Projection::new().read(
+            source.transcript,
+            record.boundary,
+            record.content,
+            None,
+            None,
+        )
     }
 
     pub fn revoke(&mut self, share: ShareId, grant: GrantId, now: Clock) -> Result<()> {

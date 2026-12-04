@@ -13,7 +13,7 @@ use crate::{
     relay::Relays,
     sharing::{
         Content, Error, GrantId, History, MAX_LIFETIME, Result, ShareId,
-        gateway::Route,
+        gateway::{Publish, Route},
         link,
         projection::Projection,
         remote,
@@ -23,7 +23,7 @@ use crate::{
 };
 use secrecy::ExposeSecret;
 use sheprd_chat_protocol::{EndpointId, EntryKind, ToolContent, Transcript, sharing::Update};
-use sheprd_relay::{Endpoint, client};
+use sheprd_relay::{Endpoint, client, wire::MAX_INVITATION_SECS};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -244,8 +244,9 @@ impl Service {
             close_remote(remote_chat);
             return Err(ServiceError::NotReady);
         }
-        let connection = match client::reach_share(&relay, relays.pin(&relay)).await {
-            Ok(connection) => connection,
+        let (connection, invitations) = match client::reach_share(&relay, relays.pin(&relay)).await
+        {
+            Ok(reached) => reached,
             Err(error) => {
                 feed_task.abort();
                 close_remote(remote_chat);
@@ -259,6 +260,7 @@ impl Service {
             remote_chat,
             &relay,
             connection,
+            invitations,
             token_bytes,
             request.history,
             request.include_tools,
@@ -276,6 +278,7 @@ impl Service {
         feed_task: JoinHandle<()>,
         relay: &Endpoint,
         connection: quinn::Connection,
+        invitations: bool,
         token: &[u8],
         history: ShareHistory,
         include_tools: bool,
@@ -288,6 +291,7 @@ impl Service {
             None,
             relay,
             connection,
+            invitations,
             token,
             history,
             include_tools,
@@ -305,6 +309,7 @@ impl Service {
         remote_chat: Option<Arc<Chat>>,
         relay: &Endpoint,
         connection: quinn::Connection,
+        invitations: bool,
         token: &[u8],
         history: ShareHistory,
         include_tools: bool,
@@ -351,8 +356,23 @@ impl Service {
                 return Err(ServiceError::Sharing(error));
             }
         };
-        let serving = match Arc::clone(&route)
-            .listen(connection, token, self.owner.access(share))
+        // A relay that holds invitations gets a short link; the long link
+        // stays the fallback when sealing or publishing fails.
+        let sealed = invitations
+            .then(|| link::seal(relay, &invite, &route.offer_now(invite.grant)))
+            .and_then(|sealed| {
+                sealed
+                    .inspect_err(|error| tracing::debug!(%error, "shared-session link not sealed"))
+                    .ok()
+            });
+        let publish = sealed.as_ref().map(|sealed| Publish {
+            id: sealed.id,
+            seconds: u16::try_from(lifetime.as_secs().clamp(1, u64::from(MAX_INVITATION_SECS)))
+                .unwrap_or(MAX_INVITATION_SECS),
+            sealed: sealed.sealed.clone(),
+        });
+        let (serving, published) = match Arc::clone(&route)
+            .listen(connection, token, self.owner.access(share), publish)
             .await
         {
             Ok(serving) => serving,
@@ -392,7 +412,11 @@ impl Service {
                 return Err(ServiceError::Sharing(error));
             }
         };
-        let encoded = match link::encode(relay, &invite, &offer) {
+        let encoded = match sealed.filter(|_| published) {
+            Some(sealed) => Ok(sealed.link),
+            None => link::encode(relay, &invite, &offer, invitations),
+        };
+        let encoded = match encoded {
             Ok(link) => link,
             Err(error) => {
                 let _ = stop.send(true);
@@ -515,7 +539,7 @@ pub(crate) fn project_preview(
     let content = Content {
         tools: include_tools,
     };
-    let update = Projection::new().read(transcript, boundary, content, None)?;
+    let update = Projection::new().read(transcript, boundary, content, None, None)?;
     let projected = match update {
         Update::Snapshot { transcript, .. } => *transcript,
         _ => Transcript::default(),

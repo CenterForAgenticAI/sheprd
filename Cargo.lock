@@ -12190,6 +12190,7 @@ dependencies = [
 name = "sheprd-tunnel"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
  "hkdf 0.13.0",

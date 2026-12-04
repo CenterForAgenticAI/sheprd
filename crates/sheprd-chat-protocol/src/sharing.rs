@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Change, Cursor, Transcript};
+use crate::{Change, Cursor, Entry, EntryId, Transcript};
 
 pub const VERSION: u32 = 0;
 pub const MAX_REQUEST_BYTES: usize = 1024;
@@ -17,6 +17,11 @@ pub const MAX_RESPONSE_BYTES: usize = 256 * 1024;
 pub struct Read {
     pub version: u32,
     pub cursor: Option<Cursor>,
+    /// Ask for a page of the shared entries before this one instead. Only a
+    /// host whose admission reply has `pages` accepts it, and only when
+    /// `cursor` is its current one; otherwise it answers as a plain read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<EntryId>,
 }
 
 /// Cursors and entry IDs belong to the shared projection, never the source.
@@ -33,6 +38,13 @@ pub enum Update {
     },
     Unchanged {
         cursor: Cursor,
+    },
+    /// Entries before a `Read::before`, oldest first, with IDs below it in the
+    /// same projection. `more` says whether older shared entries remain.
+    Page {
+        cursor: Cursor,
+        entries: Vec<Entry>,
+        more: bool,
     },
 }
 

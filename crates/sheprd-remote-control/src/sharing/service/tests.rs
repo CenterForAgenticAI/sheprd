@@ -134,6 +134,7 @@ async fn service_creates_lists_streams_and_revokes_over_real_loopback_relay() {
             feed_task,
             &relay,
             host_conn,
+            false,
             &[],
             ShareHistory::All,
             false,
@@ -236,6 +237,7 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
             Some(Arc::clone(&remote_chat)),
             &relay,
             host_conn,
+            false,
             &[],
             ShareHistory::All,
             false,
@@ -256,3 +258,84 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
 }
 
 mod browser;
+
+#[tokio::test]
+async fn a_short_link_opens_the_sealed_invitation_its_relay_holds_until_the_share_ends() {
+    let (endpoint, info) =
+        sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
+    let quic = endpoint.local_addr().unwrap();
+    let pin = URL_SAFE_NO_PAD
+        .decode(&info.pin)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let (_, hub) = sheprd_relay::app(&sheprd_relay::Options::default(), Some(info)).unwrap();
+    tokio::spawn(sheprd_relay::quic::run(endpoint, Arc::clone(&hub)));
+    let dir = tempfile::tempdir().unwrap();
+    let sharing_dir = dir.path().join("sharing");
+    let service = tokio::task::spawn_blocking(move || Service::open(&sharing_dir))
+        .await
+        .unwrap()
+        .unwrap();
+    let (_source, feed) = watch::channel(Some(Snapshot {
+        endpoint: EndpointId::random(),
+        cursor: Cursor::new_epoch(),
+        transcript: Arc::new(sample_transcript()),
+    }));
+    let relay = Endpoint::parse("https://relay.example.test").unwrap();
+    let created = service
+        .create_on(
+            "w1:p1",
+            feed,
+            tokio::spawn(std::future::pending::<()>()),
+            &relay,
+            client::connect(quic, pin).await.unwrap(),
+            true,
+            &[],
+            ShareHistory::All,
+            false,
+            Duration::from_secs(600),
+        )
+        .await
+        .unwrap();
+
+    // Only a 32-byte secret is in the link; the relay holds the rest sealed.
+    let (landing, fragment) = created.link.expose().split_once('#').unwrap();
+    assert_eq!(landing, "https://relay.example.test/share/");
+    let secret: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(fragment)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let id = sheprd_tunnel::sealed::id(&secret);
+    let held = hub.invitation(&id).unwrap();
+    assert!(!String::from_utf8_lossy(&held).contains("capability"));
+    let envelope = sheprd_tunnel::sealed::open(&secret, &held).unwrap();
+    let long = format!("{landing}#{}", URL_SAFE_NO_PAD.encode(&envelope));
+    let (invite, offer) = link::decode(&long, &relay, now_ms()).unwrap();
+    let mut peer = Peer::connect(
+        &client::connect(quic, pin).await.unwrap(),
+        &offer,
+        invite.share,
+        invite.grant,
+        &invite.capability,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        peer.read(None).await.unwrap(),
+        Update::Snapshot { .. }
+    ));
+
+    service
+        .revoke(ShareId(created.share.share), None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while hub.invitation(&id).is_some() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}

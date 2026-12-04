@@ -17,7 +17,7 @@ use secrecy::{ExposeSecret, SecretBox};
 use sheprd_relay::{
     RouteId,
     client::{self, Listener},
-    wire::Key,
+    wire::{InvitationId, Key},
 };
 use sheprd_tunnel::{Identity, Keys};
 use std::{
@@ -79,11 +79,17 @@ impl Route {
         })
         .await
         .map_err(|_| Error::Timeout)??;
-        Ok(Offer {
+        Ok(self.offer_now(grant))
+    }
+
+    /// The offer `grant` will have, before its bootstrap key is installed:
+    /// only to seal an invitation that [`Route::listen`] publishes.
+    pub fn offer_now(&self, grant: GrantId) -> Offer {
+        Offer {
             route: client::route(&self.route),
             identity: self.tunnel.identity(),
             bootstrap: SecretBox::new(Box::new(self.bootstrap(grant).to_bytes().into())),
-        })
+        }
     }
 
     fn bootstrap(&self, grant: GrantId) -> SigningKey {
@@ -111,12 +117,15 @@ impl Route {
 
     /// The caller chooses an already trusted relay connection. No URL from an
     /// invitation is fetched by the host. Private relay listen tokens stay here.
+    /// A sealed `invitation` is published for as long as this route listens;
+    /// whether the relay took it comes back beside the serving route.
     pub async fn listen(
         self: Arc<Self>,
         connection: quinn::Connection,
         token: &[u8],
         access: Access,
-    ) -> Result<Serving> {
+        invitation: Option<Publish>,
+    ) -> Result<(Serving, bool)> {
         tokio::time::timeout(ADMISSION, async {
             let mut listener = Listener::listen(connection, &self.route, token).await?;
             let grants = access.grants().await?;
@@ -124,17 +133,38 @@ impl Route {
             listener
                 .set_dial_keys(bootstraps.keys().copied().collect())
                 .await?;
+            // A relay that refuses it still serves the route: the owner
+            // falls back to the long link.
+            let published = match invitation {
+                Some(Publish {
+                    id,
+                    seconds,
+                    sealed,
+                }) => listener.add_invitation(id, seconds, sealed).await.is_ok(),
+                None => false,
+            };
             self.ready.send_replace(grants);
-            Ok(Serving {
-                listener,
-                route: self,
-                access,
-                bootstraps,
-            })
+            Ok((
+                Serving {
+                    listener,
+                    route: self,
+                    access,
+                    bootstraps,
+                },
+                published,
+            ))
         })
         .await
         .map_err(|_| Error::Timeout)?
     }
+}
+
+/// A sealed invitation for the relay to hold while the route listens.
+#[derive(Debug)]
+pub struct Publish {
+    pub id: InvitationId,
+    pub seconds: u16,
+    pub sealed: Vec<u8>,
 }
 
 #[derive(Debug)]

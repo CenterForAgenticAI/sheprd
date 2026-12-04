@@ -7,7 +7,7 @@ use crate::{
     bucket::{Limiter, Rate},
     metrics::{Gauge, Kind, Metrics},
     splice::Bounds,
-    wire::Key,
+    wire::{InvitationId, Key},
 };
 use std::{
     net::IpAddr,
@@ -128,6 +128,13 @@ impl Registration {
     pub fn add_pairing_key(&self, key: Key, lifetime: Duration) -> bool {
         self.hub
             .add_pairing_key(self.route, self.generation, key, lifetime)
+    }
+
+    /// Holds a sealed invitation under `id` for `lifetime`, or says a
+    /// budget is spent or the id is another listener's.
+    pub fn add_invitation(&self, id: InvitationId, sealed: Vec<u8>, lifetime: Duration) -> bool {
+        self.hub
+            .add_invitation((self.route, self.generation), id, sealed, lifetime)
     }
 }
 

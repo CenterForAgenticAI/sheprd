@@ -60,7 +60,13 @@ checks stop reads even when a relay delays key removal.
 The v0 writer uses `https://HOST[:PORT][/PREFIX]/share/#FRAGMENT`. The complete
 URL fits in 8 KiB. The credential envelope stays in the fragment, which clients
 separate before fetching the landing page ([RFC 3986 §3.5](https://www.rfc-editor.org/rfc/rfc3986#section-3.5)).
-The fragment is unpadded base64url of a UTF-8 JSON object.
+The fragment is unpadded base64url of a UTF-8 JSON object, broken by a `.` after
+every 200 characters. Link detectors, including the one Messages uses on macOS
+and iOS, end a link at a run of about 300 unbroken characters, which would cut
+the identity off. Readers remove the dots, so links written without them still
+open. Base64url has no `.`, so removal cannot change the encoded bytes. The host
+adds dots only for a relay whose `/v1/info` says `invitations`, whose viewer
+reads them; an older relay's viewer gets the fragment without dots.
 
 | Field | Encoding |
 | --- | --- |
@@ -71,6 +77,29 @@ The fragment is unpadded base64url of a UTF-8 JSON object.
 | `route` | Relay route ID, unpadded base64url |
 | `identity` | Unpadded base64url of the host tunnel identity (X25519 followed by ML-KEM-768) |
 | `bootstrap`, `capability` | Unpadded base64url of each independent 32-byte credential |
+
+### Short links
+
+A relay whose `/v1/info` says `invitations` holds the envelope for the host, so
+the link is short enough for chat apps with message limits (Discord's 2,000
+characters) and link detectors: `https://HOST/share/#SECRET`, where `SECRET` is
+32 random bytes in unpadded base64url (43 characters).
+
+- The host seals the envelope's JSON with `sheprd_tunnel::sealed`: HKDF-SHA-256
+  of the secret gives a 16-byte id and a ChaCha20-Poly1305 key; the id is the
+  associated data. A secret seals one envelope, so its zero nonce never repeats.
+- On its share route's listen stream, the host sends the relay wire message
+  `Invitation` (`0x22`): the id, a lifetime of at most an hour (the share's), and
+  the sealed bytes (at most 4 KiB). The relay holds it only while that listener
+  listens, at most 16 per listener and 16 MiB in all, and never under another
+  listener's id.
+- The browser guest derives the id from the fragment and fetches
+  `GET /v1/invitation/{id}` from its own origin. Browsers never send the
+  fragment, so the relay sees the id but never the secret; it cannot open the
+  envelope, and an envelope it changes or swaps does not open.
+- When the relay does not advertise `invitations`, or refuses or cannot hold
+  the envelope, the host makes the long link above instead. A missing invitation
+  tells the guest that the share ended or its host disconnected.
 
 `sharing::link::decode` takes a relay from the recipient's trusted configuration
 and checks the landing URL and embedded relay against it before returning
@@ -119,10 +148,24 @@ A client creates fresh tunnel keys and a new per-viewer P-256 relay key:
 5. The host verifies both possession of that relay key and the enrolled tunnel
    identity. The grant comes from the host's registration, not a recipient claim.
    The admission can be claimed once and expires after five seconds if unused.
-   A valid claim receives `{"type":"ready","version":0}`.
+   A valid claim receives `{"type":"ready","version":0,"pages":true}`. Hosts
+   from before paging leave `pages` out.
 6. Only then send `sheprd_chat_protocol::sharing::Read`, with version 0 and an
    optional public cursor. The reply is a filtered snapshot, changes, or unchanged.
    No caller-supplied session path, artifact path or owner operation is accepted.
+
+The live view holds only the newest entries that fit one response: at most 256
+entries and half of the 256 KiB response budget. A `Read` with `before`, a public
+entry ID, and the guest's current cursor asks for older entries instead. The
+reply is `{"type":"page","cursor":...,"entries":[...],"more":bool}`: up to the
+same budget of entries before that ID, oldest first, through the same filter and
+share boundary, with `more` saying whether older shared entries remain. Live
+window IDs start at 2^32 and count up; paged entries get IDs counting down below
+every ID already shared, so one ID space orders both. Entries that leave the live
+window keep their IDs, so a guest can keep showing them and page on from the
+oldest. A cursor that is not the host's current one gets the ordinary snapshot
+or changes instead, and the guest asks again. An unknown ID closes the
+connection. The browser viewer keeps at most 4,000 earlier entries.
 
 The relay's incoming-key header is a routing hint, not authorization. Replaying
 an enrollment/resume proof on another handshake fails. A different client tunnel
@@ -139,6 +182,9 @@ explicit grant capability and newly proved keys.
   per-key, per-route, per-IP and bandwidth limits. Excess attempts are closed;
   clients must not retry in an unbounded loop.
 - At most 16 bootstrap keys plus 16 viewer keys, below the relay's 64-key limit.
+- Invitations: 4 KiB sealed each, 16 per listener and 16 MiB per relay, for at
+  most an hour and only while their listener listens. Fetches count against the
+  relay's per-address dial rate.
 - Read and admission frames: 1 KiB. Encoded responses: 256 KiB. Allocate bodies
   only after checking lengths. One response in flight per viewer, no broadcasts
   queued behind slow readers; tunnel pipes additionally have their existing

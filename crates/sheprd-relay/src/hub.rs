@@ -11,6 +11,7 @@
 pub mod access;
 mod busy;
 mod guards;
+pub mod invitations;
 mod rates;
 pub(crate) mod tally;
 
@@ -90,6 +91,8 @@ struct State {
     connections: usize,
     /// Dials and sessions held by each dialing address and block.
     dialers: Tally,
+    /// Shared sessions' sealed invitations.
+    invitations: invitations::Invitations,
     /// Dials and sessions held with each dial key.
     keys: Counts<Key>,
     listeners: HashMap<RouteId, Listener>,
@@ -123,6 +126,7 @@ impl State {
     fn remove_listener(&mut self, route: &RouteId) -> Option<Listener> {
         let listener = self.listeners.remove(route)?;
         self.listening.remove(listener.address);
+        self.invitations.remove_route(route);
         Some(listener)
     }
 }
@@ -461,6 +465,8 @@ impl Hub {
             }
         }
         let replacing = replaced.is_some();
+        // A replaced listener's invitations go with it.
+        state.invitations.remove_route(&route);
         state.listeners.insert(
             route,
             Listener {
