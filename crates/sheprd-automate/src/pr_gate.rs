@@ -102,11 +102,12 @@ pub fn execute(
             PrGate::Failed(line) => (false, line),
             PrGate::Pending(line) => {
                 note(log, &format!("#{number}: {line}"));
-                if give_up.is_none_or(|give_up| Instant::now() + POLL > give_up) {
-                    (false, format!("still pending: {line}"))
-                } else {
-                    nap(POLL, until)?;
-                    continue;
+                match next_nap(give_up, Instant::now()) {
+                    Some(length) => {
+                        nap(length, until)?;
+                        continue;
+                    }
+                    None => (false, format!("still pending: {line}")),
                 }
             }
         };
@@ -118,6 +119,14 @@ pub fn execute(
             ..StepResult::default()
         });
     }
+}
+
+/// How long a pending check sleeps before asking again: a poll, or what is
+/// left of its wait when less, so the last answer comes at its end; `None`
+/// once the wait is over, or with no wait.
+fn next_nap(give_up: Option<Instant>, now: Instant) -> Option<Duration> {
+    let left = give_up?.saturating_duration_since(now);
+    (!left.is_zero()).then(|| POLL.min(left))
 }
 
 fn failed(line: String) -> StepResult {

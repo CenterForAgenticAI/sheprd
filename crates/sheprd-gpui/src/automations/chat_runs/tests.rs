@@ -379,3 +379,40 @@ fn a_run_not_listed_yet_is_starting_and_one_never_found_failed() {
     assert_eq!(lost.outcome, Outcome::Failed);
     assert!(lost.detail.is_some());
 }
+
+#[test]
+fn a_rerun_follows_only_a_newer_run_of_the_same_trigger() {
+    let mut automation = offered(&status(), None)[0].clone();
+    automation.last_run = Some(8);
+    let run = ChatRun::new(Machine::Local, &automation, None, 1_000);
+    let summary = |id: i64, trigger: usize| RunSummary {
+        id,
+        started_at: 1_000,
+        trigger,
+        input: None,
+        ..detail(RunState::Running, Vec::new()).run
+    };
+    // The previous run, still listed, is not the one the click asked for.
+    assert_eq!(run.find(&[summary(8, automation.index)]), None);
+    // Nor is a run of another trigger of the script.
+    assert_eq!(run.find(&[summary(9, automation.index + 1)]), None);
+    assert_eq!(
+        run.find(&[summary(9, automation.index)]).map(|run| run.id),
+        Some(9)
+    );
+}
+
+#[test]
+fn a_run_over_before_it_is_listed_still_has_its_steps_read() {
+    let automation = &offered(&status(), None)[0];
+    let mut run = ChatRun::new(Machine::Local, automation, None, 1_000);
+    let over = prompted();
+    run.run = Some(over.run.id);
+    run.summary = Some(over.run.clone());
+    assert!(!run.finished(), "its steps are still to read");
+    assert!(run.due(Instant::now()));
+    assert_eq!(strip(&run).outcome, Outcome::Running);
+    run.detail = Some(Arc::new(over));
+    assert!(run.finished());
+    assert_eq!(strip(&run).outcome, Outcome::Prompted);
+}

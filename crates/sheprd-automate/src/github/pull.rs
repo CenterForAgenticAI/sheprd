@@ -34,7 +34,8 @@ macro_rules! pr_fields {
           nodes {
             commit {
               statusCheckRollup {
-                contexts(first: 50) {
+                state
+                contexts(first: 100) {
                   nodes {
                     __typename
                     ... on CheckRun { name status conclusion checkSuite { app { slug } } }
@@ -58,6 +59,7 @@ macro_rules! pr_fields {
             id
             updatedAt
             state
+            commit { oid }
             body
             author { __typename login }
           }
@@ -89,6 +91,9 @@ const PR_QUERY: &str = concat!(
 pub struct GreptileReview {
     pub score: u8,
     pub fingerprint: String,
+    /// The commit it reviewed: a review's own, or the one Greptile's
+    /// summary comment links as its last reviewed commit.
+    pub commit: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +114,12 @@ pub struct PullRequest {
     pub failed_checks: Vec<String>,
     /// Checks still queued or running on the head commit.
     pub pending_checks: Vec<String>,
+    /// Checks on the head commit that were cancelled rather than finished.
+    pub cancelled_checks: Vec<String>,
+    /// GitHub's verdict over every check of the head commit, which still
+    /// counts the checks past the first 100 this query lists; `None` when
+    /// the commit has no checks.
+    pub ci_state: Option<String>,
     /// Greptile's own check is still running, so its score may be stale.
     pub greptile_pending: bool,
     pub greptile: Option<GreptileReview>,
@@ -230,6 +241,11 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
         .map(str::to_owned);
     let mut failed_checks = Vec::new();
     let mut pending_checks = Vec::new();
+    let mut cancelled_checks = Vec::new();
+    let ci_state = node
+        .pointer("/commits/nodes/0/commit/statusCheckRollup/state")
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let mut greptile_pending = false;
     let mut greptile_check_failed = false;
     if let Some(contexts) = node
@@ -258,6 +274,8 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
                     if status != "COMPLETED" {
                         pending_checks.push(name.to_owned());
                         greptile_pending |= is_trusted_greptile_check(context, name);
+                    } else if matches!(conclusion, "CANCELLED" | "STALE") {
+                        cancelled_checks.push(name.to_owned());
                     }
                     if matches!(
                         conclusion,
@@ -318,11 +336,23 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
                     .to_owned();
                 let id = entry.get("id").and_then(Value::as_str).unwrap_or_default();
                 let fingerprint = format!("{id}:{updated}:{score}");
+                let commit = entry
+                    .pointer("/commit/oid")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| reviewed_commit(body));
                 let newer = latest_greptile
                     .as_ref()
                     .is_none_or(|(prev_updated, _)| updated >= *prev_updated);
                 if newer {
-                    latest_greptile = Some((updated, GreptileReview { score, fingerprint }));
+                    latest_greptile = Some((
+                        updated,
+                        GreptileReview {
+                            score,
+                            fingerprint,
+                            commit,
+                        },
+                    ));
                 }
             }
         }
@@ -331,6 +361,7 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
         greptile_check_failed.then(|| GreptileReview {
             score: 0,
             fingerprint: format!("check:{head_sha}"),
+            commit: Some(head_sha.clone()),
         })
     });
     Some(PullRequest {
@@ -346,6 +377,8 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
         merge_state,
         failed_checks,
         pending_checks,
+        cancelled_checks,
+        ci_state,
         greptile_pending,
         greptile,
     })
@@ -457,19 +490,18 @@ pub fn gate(pr: &PullRequest, requires: PrCheck) -> PrGate {
             }
             Some(_) => PrGate::Passed("no conflicts".to_owned()),
         },
-        PrCheck::CiPassed if !pr.failed_checks.is_empty() => {
-            PrGate::Failed(format!("failed: {}", pr.failed_checks.join(", ")))
-        }
-        PrCheck::CiPassed if !pr.pending_checks.is_empty() => PrGate::Pending(format!(
-            "{} check(s) running: {}",
-            pr.pending_checks.len(),
-            pr.pending_checks.join(", ")
-        )),
-        PrCheck::CiPassed => PrGate::Passed("every check passed".to_owned()),
+        PrCheck::CiPassed => ci_gate(pr),
         PrCheck::Greptile5 if pr.greptile_pending => {
             PrGate::Pending("Greptile is reviewing".to_owned())
         }
         PrCheck::Greptile5 => match &pr.greptile {
+            // A score of an earlier commit says nothing of this one.
+            Some(review) if review.commit.as_deref() != Some(pr.head_sha.as_str()) => {
+                PrGate::Pending(format!(
+                    "Greptile has not reviewed {} yet",
+                    short(&pr.head_sha)
+                ))
+            }
             Some(review) if review.score >= 5 => PrGate::Passed("Greptile 5/5".to_owned()),
             Some(review) => PrGate::Failed(format!("Greptile {}/5", review.score)),
             None => PrGate::Pending("no Greptile review yet".to_owned()),
@@ -480,4 +512,45 @@ pub fn gate(pr: &PullRequest, requires: PrCheck) -> PrGate {
             _ => PrGate::Pending("waiting for a review".to_owned()),
         },
     }
+}
+
+/// Whether every check of the head commit passed. The listed checks name
+/// what failed or runs; GitHub's rollup state decides for the checks past
+/// those the query lists, so a long list never reads as green by omission.
+fn ci_gate(pr: &PullRequest) -> PrGate {
+    if !pr.failed_checks.is_empty() {
+        return PrGate::Failed(format!("failed: {}", pr.failed_checks.join(", ")));
+    }
+    if !pr.cancelled_checks.is_empty() {
+        return PrGate::Failed(format!("cancelled: {}", pr.cancelled_checks.join(", ")));
+    }
+    if !pr.pending_checks.is_empty() {
+        return PrGate::Pending(format!(
+            "{} check(s) running: {}",
+            pr.pending_checks.len(),
+            pr.pending_checks.join(", ")
+        ));
+    }
+    match pr.ci_state.as_deref() {
+        Some("SUCCESS") => PrGate::Passed("every check passed".to_owned()),
+        None => PrGate::Passed("the commit has no checks".to_owned()),
+        Some("PENDING" | "EXPECTED") => PrGate::Pending("checks are still running".to_owned()),
+        Some(state) => PrGate::Failed(format!("checks did not pass ({})", state.to_lowercase())),
+    }
+}
+
+/// The commit Greptile's summary comment says it last reviewed, from its
+/// `.../commit/SHA` link.
+fn reviewed_commit(body: &str) -> Option<String> {
+    let (_, after) = body.rsplit_once("Last reviewed commit")?;
+    let (_, link) = after.split_once("/commit/")?;
+    let sha = link
+        .chars()
+        .take_while(char::is_ascii_hexdigit)
+        .collect::<String>();
+    (sha.len() == 40).then_some(sha)
+}
+
+fn short(sha: &str) -> &str {
+    sha.get(..9).unwrap_or(sha)
 }

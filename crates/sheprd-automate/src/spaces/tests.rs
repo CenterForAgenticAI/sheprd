@@ -32,6 +32,7 @@ fn named_spaces_keep_their_order_and_missing_ones_are_reported() {
     assert_eq!(spaces.passes[1].name, "w2");
 }
 
+#[cfg(unix)]
 #[test]
 fn without_names_a_repository_script_takes_its_own_spaces() {
     let dir = tempfile::tempdir().unwrap();

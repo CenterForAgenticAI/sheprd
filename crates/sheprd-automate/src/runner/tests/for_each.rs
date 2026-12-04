@@ -22,16 +22,22 @@ fn node(number: u64, branch: &str, failed: Option<&str>) -> String {
         None => r#"{ "__typename": "CheckRun", "name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS" }"#
             .to_owned(),
     };
+    let sha = format!("{number:0>40}");
+    let state = if failed.is_some() {
+        "FAILURE"
+    } else {
+        "SUCCESS"
+    };
     format!(
         r#"{{
   "state": "OPEN", "number": {number}, "title": "PR {number}",
   "url": "https://github.com/org/app/pull/{number}",
-  "headRefName": "{branch}", "headRefOid": "sha{number}", "isCrossRepository": false,
+  "headRefName": "{branch}", "headRefOid": "{sha}", "isCrossRepository": false,
   "headRepositoryOwner": {{ "login": "org" }}, "baseRepository": {{ "owner": {{ "login": "org" }} }},
   "reviewDecision": "APPROVED", "mergeStateStatus": "CLEAN",
-  "commits": {{ "nodes": [{{ "commit": {{ "statusCheckRollup": {{ "contexts": {{ "nodes": [{checks}] }} }} }} }}] }},
+  "commits": {{ "nodes": [{{ "commit": {{ "statusCheckRollup": {{ "state": "{state}", "contexts": {{ "nodes": [{checks}] }} }} }} }}] }},
   "comments": {{ "nodes": [
-    {{ "id": "g{number}", "updatedAt": "2026-12-01T10:00:00Z", "body": "Confidence Score: 5/5", "author": {{ "__typename": "Bot", "login": "greptile-apps" }} }}
+    {{ "id": "g{number}", "updatedAt": "2026-12-01T10:00:00Z", "body": "Confidence Score: 5/5\\nLast reviewed commit: [x](https://github.com/org/app/commit/{sha})", "author": {{ "__typename": "Bot", "login": "greptile-apps" }} }}
   ] }},
   "reviews": {{ "nodes": [] }}
 }}"#

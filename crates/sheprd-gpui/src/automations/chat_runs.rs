@@ -16,7 +16,8 @@ use crate::{
 };
 use gpui::Task;
 use sheprd_automation::report::{
-    ForEach, RunDetail, RunInput, RunState, RunSummary, ScriptState, Status, StepState,
+    ForEach, RunDetail, RunInput, RunState, RunSummary, ScriptState, ScriptStatus, Status,
+    StepState,
 };
 use std::{
     collections::HashMap,
@@ -62,6 +63,11 @@ pub(crate) struct ChatAutomation {
     pub(crate) name: String,
     /// What `run-now --trigger` takes: the trigger's name, else its number.
     pub(crate) trigger: String,
+    /// The trigger's index, which the runs it starts report.
+    pub(crate) index: usize,
+    /// The newest run of the script the host has reported, so a click
+    /// follows only a run after it.
+    pub(crate) last_run: Option<i64>,
     /// The trigger's schedule as people read it, such as `every 30m`.
     pub(crate) schedule: String,
     /// Whether the script is running now, which `run-now` would skip.
@@ -119,12 +125,26 @@ fn offered_where(
                     .name
                     .clone()
                     .unwrap_or_else(|| (trigger.index + 1).to_string()),
+                index: trigger.index,
+                last_run: last_run(status, script),
                 schedule: trigger.schedule.clone(),
                 running: script.running.is_some(),
             });
         }
     }
     offered
+}
+
+/// The newest run of `script` that `status` names anywhere.
+fn last_run(status: &Status, script: &ScriptStatus) -> Option<i64> {
+    status
+        .runs
+        .iter()
+        .filter(|run| run.script == script.path)
+        .map(|run| run.id)
+        .chain(script.last_run.as_ref().map(|run| run.id))
+        .chain(script.running)
+        .max()
 }
 
 /// Whether a chat in `cwd` works on the repository at `repo`: inside its
@@ -176,6 +196,10 @@ pub(crate) struct ChatRun {
     /// The host's time a little before the click: the run it asked for
     /// started after it.
     since: i64,
+    /// The trigger asked for, and the newest run known before the click:
+    /// the run it asked for has a larger id.
+    trigger: usize,
+    after: Option<i64>,
     asked: Instant,
     pub(crate) run: Option<i64>,
     pub(crate) summary: Option<RunSummary>,
@@ -200,6 +224,8 @@ impl ChatRun {
             name: automation.name.clone(),
             input,
             since: now - SKEW,
+            trigger: automation.index,
+            after: automation.last_run,
             asked: Instant::now(),
             run: None,
             summary: None,
@@ -220,6 +246,8 @@ impl ChatRun {
             name: name.to_owned(),
             input: detail.run.input.clone(),
             since: detail.run.started_at,
+            trigger: detail.run.trigger,
+            after: None,
             asked: Instant::now(),
             run: Some(detail.run.id),
             summary: Some(detail.run.clone()),
@@ -231,13 +259,15 @@ impl ChatRun {
         }
     }
 
-    /// Whether the run is over, or will not be found.
+    /// Whether the run is over and its steps were read, or it will not be
+    /// found. A run already over when the list first shows it still has its
+    /// steps read once.
     pub(crate) fn finished(&self) -> bool {
         self.lost
             || self
-                .summary
+                .detail
                 .as_ref()
-                .is_some_and(|summary| summary.state != RunState::Running)
+                .is_some_and(|detail| detail.run.state != RunState::Running)
     }
 
     fn due(&self, now: Instant) -> bool {
@@ -247,7 +277,12 @@ impl ChatRun {
     /// The newest of `runs` this chat's click started.
     fn find<'a>(&self, runs: &'a [RunSummary]) -> Option<&'a RunSummary> {
         runs.iter()
-            .filter(|run| run.started_at >= self.since && run.input == self.input)
+            .filter(|run| {
+                run.started_at >= self.since
+                    && run.input == self.input
+                    && run.trigger == self.trigger
+                    && self.after.is_none_or(|after| run.id > after)
+            })
             .max_by_key(|run| run.id)
     }
 }
@@ -364,6 +399,9 @@ pub(crate) fn strip(run: &ChatRun) -> Strip {
     let outcome = match state {
         _ if run.lost => Outcome::Failed,
         None => Outcome::Starting,
+        // Over, but its steps are not read yet: whether it prompted an
+        // agent is not known, so it reads as running until they are.
+        Some(_) if !run.finished() => Outcome::Running,
         Some(RunState::Running) => Outcome::Running,
         Some(RunState::Completed) if prompted => Outcome::Prompted,
         Some(RunState::Completed) => Outcome::Passed,

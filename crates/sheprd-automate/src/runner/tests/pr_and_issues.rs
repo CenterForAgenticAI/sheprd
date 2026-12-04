@@ -30,6 +30,8 @@ fn find_agent_for_pr_refuses_other_repositories_and_unverified_cwds() {
         merge_state: None,
         failed_checks: Vec::new(),
         pending_checks: Vec::new(),
+        cancelled_checks: Vec::new(),
+        ci_state: None,
         greptile_pending: false,
         greptile: None,
     };

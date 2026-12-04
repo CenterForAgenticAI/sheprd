@@ -103,7 +103,9 @@ impl SheprdWindow {
         else {
             return;
         };
-        if offer.spaces.is_empty() {
+        // The daemon skips a script that is running, so a click on one
+        // would announce a run that never starts.
+        if offer.spaces.is_empty() || automation.running {
             return;
         }
         let count = offer.spaces.len();
@@ -179,6 +181,12 @@ impl SheprdWindow {
             .is_some_and(|host| host.busy.is_some());
         let runnable = !offer.spaces.is_empty() && !busy;
         for (index, automation) in offer.automations.iter().enumerate() {
+            let runnable = runnable && !automation.running;
+            let schedule = if automation.running {
+                fl!("chat-automations-already-running")
+            } else {
+                automation.schedule.clone()
+            };
             body = body.child(
                 div()
                     .id(("space-automation", index))
@@ -213,7 +221,7 @@ impl SheprdWindow {
                             .flex_none()
                             .text_size(small)
                             .text_color(rgb(theme.muted))
-                            .child(safe_text(&automation.schedule, 60)),
+                            .child(safe_text(&schedule, 60)),
                     ),
             );
         }

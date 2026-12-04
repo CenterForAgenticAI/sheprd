@@ -170,3 +170,29 @@ fn ranks_issues_by_importance_and_filters_labels() {
         Some(2)
     );
 }
+
+#[test]
+fn greptile_s_score_is_tied_to_the_commit_it_reviewed() {
+    let head = "0123456789abcdef0123456789abcdef01234567";
+    let payload = json!({ "data": { "repository": { "pullRequests": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": [{
+            "number": 13, "title": "Reviewed", "url": "https://github.com/org/app/pull/13",
+            "headRefName": "feat/d", "headRefOid": head,
+            "commits": { "nodes": [{ "commit": { "statusCheckRollup": { "state": "FAILURE", "contexts": { "nodes": [
+                { "__typename": "CheckRun", "name": "e2e", "status": "COMPLETED", "conclusion": "CANCELLED" }
+            ] } } } }] },
+            "comments": { "nodes": [
+                { "id": "c1", "updatedAt": "2026-12-03T10:00:00Z", "author": { "__typename": "Bot", "login": "greptile-apps" },
+                  "body": format!("Confidence Score: 5/5\nLast reviewed commit: [\"feat: x\"](https://github.com/org/app/commit/{head})") }
+            ] },
+            "reviews": { "nodes": [] }
+        }]
+    } } } });
+    let (prs, _) = parse_open_prs_page(&payload);
+    let review = prs[0].greptile.as_ref().unwrap();
+    assert_eq!(review.commit.as_deref(), Some(head));
+    assert_eq!(prs[0].ci_state.as_deref(), Some("FAILURE"));
+    assert_eq!(prs[0].cancelled_checks, vec!["e2e"]);
+    assert!(prs[0].failed_checks.is_empty());
+}

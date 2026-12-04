@@ -15,10 +15,13 @@ fn pr() -> PullRequest {
         merge_state: Some("CLEAN".to_owned()),
         failed_checks: Vec::new(),
         pending_checks: Vec::new(),
+        cancelled_checks: Vec::new(),
+        ci_state: Some("SUCCESS".to_owned()),
         greptile_pending: false,
         greptile: Some(GreptileReview {
             score: 5,
             fingerprint: "g".to_owned(),
+            commit: Some("abc".to_owned()),
         }),
     }
 }
@@ -83,11 +86,54 @@ fn a_failed_check_fails_ci_even_while_others_run() {
 }
 
 #[test]
+fn ci_follows_github_s_verdict_past_the_listed_checks() {
+    let unlisted = PullRequest {
+        ci_state: Some("FAILURE".to_owned()),
+        ..pr()
+    };
+    assert_eq!(
+        github::gate(&unlisted, PrCheck::CiPassed),
+        PrGate::Failed("checks did not pass (failure)".to_owned())
+    );
+    let running = PullRequest {
+        ci_state: Some("PENDING".to_owned()),
+        ..pr()
+    };
+    assert!(pending(github::gate(&running, PrCheck::CiPassed)));
+    let cancelled = PullRequest {
+        cancelled_checks: vec!["test".to_owned()],
+        ..pr()
+    };
+    assert_eq!(
+        github::gate(&cancelled, PrCheck::CiPassed),
+        PrGate::Failed("cancelled: test".to_owned())
+    );
+    let none = PullRequest {
+        ci_state: None,
+        ..pr()
+    };
+    assert!(passed(github::gate(&none, PrCheck::CiPassed)));
+}
+
+#[test]
+fn an_earlier_commit_s_score_does_not_pass_this_one() {
+    let stale = PullRequest {
+        head_sha: "def".to_owned(),
+        ..pr()
+    };
+    assert_eq!(
+        github::gate(&stale, PrCheck::Greptile5),
+        PrGate::Pending("Greptile has not reviewed def yet".to_owned())
+    );
+}
+
+#[test]
 fn greptile_waits_for_a_review_of_this_commit() {
     let four = PullRequest {
         greptile: Some(GreptileReview {
             score: 4,
             fingerprint: "g".to_owned(),
+            commit: Some("abc".to_owned()),
         }),
         ..pr()
     };
@@ -119,4 +165,19 @@ fn values_carry_what_the_prompts_name() {
     assert_eq!(values.agent, "w1-p3");
     assert_eq!(values.failed_checks, "lint, test");
     assert_eq!(values.greptile_score, "unknown");
+}
+
+#[test]
+fn a_short_wait_still_asks_again_at_its_end() {
+    let now = Instant::now();
+    assert_eq!(
+        next_nap(Some(now + Duration::from_secs(10)), now),
+        Some(Duration::from_secs(10))
+    );
+    assert_eq!(
+        next_nap(Some(now + Duration::from_secs(600)), now),
+        Some(POLL)
+    );
+    assert_eq!(next_nap(Some(now), now), None);
+    assert_eq!(next_nap(None, now), None);
 }
