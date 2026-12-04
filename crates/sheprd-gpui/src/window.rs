@@ -450,6 +450,9 @@ pub(crate) struct SheprdWindow {
     /// Shared by every window; see `app::shared_sound`.
     pub(crate) sound: std::rc::Rc<crate::sound::Service>,
     /// The resize cursor of the pane border under the pointer, if any.
+    /// Spaces picked in the sidebar with Cmd or Shift, which a right-click
+    /// runs an automation on.
+    pub(crate) space_selection: sidebar::SpaceSelection,
     pub(crate) split_cursor: Option<CursorStyle>,
     pub(crate) split_drag: Option<mouse::SplitDrag>,
     /// Starts as `config.status_bar.show`; Toggle Status Bar flips it for the

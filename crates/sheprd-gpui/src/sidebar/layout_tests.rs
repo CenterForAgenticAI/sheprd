@@ -129,6 +129,8 @@ mod sidebar_cache;
 #[cfg(test)]
 mod space_origin;
 #[cfg(test)]
+mod space_picks;
+#[cfg(test)]
 mod spacing_overrides;
 #[cfg(test)]
 mod split_pane;
@@ -756,6 +758,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         menu_bar_visible: true,
         zen: Default::default(),
         device_filter: Default::default(),
+        space_selection: Default::default(),
         device_tag_filter: None,
         device_tag_folds: Default::default(),
         device_tags: Default::default(),

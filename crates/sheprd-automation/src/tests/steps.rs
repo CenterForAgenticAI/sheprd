@@ -44,6 +44,7 @@ fn each_step_reads_its_arguments() {
             follow_ups: Vec::new(),
             worktree: Some("fix".to_owned()),
             base: None,
+            space: None,
             wait: true,
         },
         Step::Notify {

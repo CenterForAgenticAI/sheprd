@@ -18,7 +18,7 @@ use crate::{
 use jiff::Timestamp;
 use sheprd_automation::{
     Plan, Schedule, Source, due,
-    report::{Reason, RunState},
+    report::{ForEach, Reason, RunInput, RunState},
 };
 use std::{
     collections::HashMap,
@@ -252,9 +252,19 @@ impl Daemon<'_> {
         }
         for request in requests {
             match request.kind {
-                RequestKind::RunNow { path, trigger } => {
-                    match self.manual_trigger(&path, trigger.as_deref()) {
-                        Some(index) => self.start(&path, index, Reason::Manual, None),
+                RequestKind::RunNow {
+                    path,
+                    trigger,
+                    input,
+                } => {
+                    let index = match &input {
+                        Some(input) => self.loaded.get(&path).and_then(|script| {
+                            input_trigger(&script.plan, trigger.as_deref(), input)
+                        }),
+                        None => self.manual_trigger(&path, trigger.as_deref()),
+                    };
+                    match index {
+                        Some(index) => self.start(&path, index, Reason::Manual, None, input),
                         None => self.log.warn(format!(
                             "run-now: {path} has no such trigger or is not loaded"
                         )),
@@ -434,13 +444,20 @@ impl Daemon<'_> {
         }
         self.store.set_triggers(path, &statuses)?;
         for (index, reason, scheduled) in due_now {
-            self.start(path, index, reason, Some(scheduled));
+            self.start(path, index, reason, Some(scheduled), None);
         }
         Ok(())
     }
 
     /// Starts trigger `index` of the script at `path` on its own thread.
-    fn start(&mut self, path: &str, index: usize, reason: Reason, scheduled: Option<i64>) {
+    fn start(
+        &mut self,
+        path: &str,
+        index: usize,
+        reason: Reason,
+        scheduled: Option<i64>,
+        input: Option<RunInput>,
+    ) {
         let Some(script) = self.loaded.get(path) else {
             return;
         };
@@ -477,6 +494,7 @@ impl Daemon<'_> {
             scheduled,
             hash: fingerprint.hash.clone(),
             started_at: runner::now(),
+            input: input.clone(),
         };
         let run = match self.store.start_run(&new) {
             Ok(Some(run)) => run,
@@ -501,6 +519,7 @@ impl Daemon<'_> {
             trigger: index,
             date: local.strftime("%Y-%m-%d").to_string(),
             time: local.strftime("%H:%M").to_string(),
+            input,
             stop: stop.clone(),
         };
         self.live.insert(path.to_owned(), Live { run, stop });
@@ -583,6 +602,24 @@ pub(crate) fn manual_trigger(plan: &Plan, wanted: Option<&str>) -> Option<usize>
             .position(|trigger| matches!(trigger.schedule, Schedule::Manual))
             .or((!triggers.is_empty()).then_some(0)),
     }
+}
+
+/// The trigger a run with an input starts: one declared `for_each` of the
+/// input's kind (`pr` for a pane, `space` for spaces), by name or number
+/// when given, else the first such trigger.
+pub(crate) fn input_trigger(plan: &Plan, wanted: Option<&str>, input: &RunInput) -> Option<usize> {
+    let kind = match input {
+        RunInput::Pane(_) => ForEach::Pr,
+        RunInput::Spaces(_) => ForEach::Space,
+    };
+    let index = match wanted {
+        Some(_) => manual_trigger(plan, wanted)?,
+        None => plan
+            .triggers
+            .iter()
+            .position(|trigger| trigger.for_each == Some(kind))?,
+    };
+    (plan.triggers.get(index)?.for_each == Some(kind)).then_some(index)
 }
 
 #[cfg(all(test, unix))]

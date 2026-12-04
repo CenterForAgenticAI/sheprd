@@ -27,6 +27,18 @@ struct LocalizedSample {
 
 fn localized(sample: &Sample) -> LocalizedSample {
     match sample.id {
+        "pr-gate" => LocalizedSample {
+            name: fl!("automations-sample-pr-gate-name"),
+            category: fl!("automations-sample-pr-gate-category"),
+            schedule: fl!("automations-sample-pr-gate-schedule"),
+            description: fl!("automations-sample-pr-gate-description"),
+        },
+        "review-spaces" => LocalizedSample {
+            name: fl!("automations-sample-review-spaces-name"),
+            category: fl!("automations-sample-review-spaces-category"),
+            schedule: fl!("automations-sample-review-spaces-schedule"),
+            description: fl!("automations-sample-review-spaces-description"),
+        },
         "pr-greptile-five" => LocalizedSample {
             name: fl!("automations-sample-pr-greptile-five-name"),
             category: fl!("automations-sample-pr-greptile-five-category"),

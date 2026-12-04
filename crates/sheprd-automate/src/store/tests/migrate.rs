@@ -1,5 +1,5 @@
 use super::*;
-use sheprd_automation::report::Terminals;
+use sheprd_automation::report::{RunInput, Terminals};
 
 /// The tables an older daemon wrote that this change touches.
 const SCHEMA_1: &str = "
@@ -17,6 +17,17 @@ CREATE TABLE agents (
     cpu_ms INTEGER, peak_memory INTEGER, sampled_at INTEGER, PRIMARY KEY (run, position));
 INSERT INTO agents (run, position, path, harness, pane, cwd, started_at)
     VALUES (1, 1, '/a.luau', 'claude', 'w1p1', '/tmp', 5);
+CREATE TABLE runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, name TEXT NOT NULL,
+    trigger INTEGER NOT NULL, trigger_name TEXT, reason TEXT NOT NULL, scheduled INTEGER,
+    hash TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER,
+    state TEXT NOT NULL, detail TEXT, steps INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (path, trigger, scheduled));
+INSERT INTO runs (path, name, trigger, reason, hash, started_at, state)
+    VALUES ('/a.luau', 'a', 0, 'manual', 'h', 5, 'completed');
+CREATE TABLE requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, path TEXT, argument TEXT,
+    created_at INTEGER NOT NULL, taken_at INTEGER);
 ";
 
 #[test]
@@ -31,6 +42,27 @@ fn an_older_database_keeps_its_agents_as_herdr_1_ones() {
     let agents = store.agents(false).unwrap();
     assert_eq!(agents.len(), 1);
     assert_eq!(agents[0].terminals, Terminals::Herdr);
+    let runs = store.runs(None, 10).unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].input, None);
+    store
+        .push_request(
+            &RequestKind::RunNow {
+                path: "/a.luau".to_owned(),
+                trigger: None,
+                input: Some(RunInput::Spaces(vec!["w1".to_owned(), "w2".to_owned()])),
+            },
+            6,
+        )
+        .unwrap();
+    assert_eq!(
+        store.take_requests(7).unwrap()[0].kind,
+        RequestKind::RunNow {
+            path: "/a.luau".to_owned(),
+            trigger: None,
+            input: Some(RunInput::Spaces(vec!["w1".to_owned(), "w2".to_owned()])),
+        }
+    );
     // Opening again finds it current.
     drop(store);
     Store::open(&path).unwrap();
