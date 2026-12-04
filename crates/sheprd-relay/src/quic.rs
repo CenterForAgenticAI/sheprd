@@ -312,6 +312,7 @@ async fn listen(
     hub: Arc<Hub>,
     mut registration: Registration,
 ) {
+    registration.set_shared_streams(usize::try_from(MAX_STREAMS).unwrap_or(0));
     if !reply(&mut send, Status::Ok).await {
         return;
     }

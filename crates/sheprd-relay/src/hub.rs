@@ -172,6 +172,10 @@ struct Listener {
     pairing: Vec<(Key, Instant)>,
     /// Whether browsers may reach its web shares.
     web: bool,
+    /// Shared bidirectional stream budget when the listener carries dials
+    /// on one multiplexed connection (QUIC); `None` for WebSocket listeners,
+    /// which accept each session on its own socket.
+    shared_streams: Option<usize>,
     /// The DNS-01 value served for its host, and when it was set.
     acme: Option<(AcmeValue, Instant)>,
 }
@@ -532,6 +536,7 @@ impl Hub {
                 incoming: sender,
                 pairing: Vec::new(),
                 web: false,
+                shared_streams: None,
                 acme: None,
             },
         );
@@ -545,6 +550,20 @@ impl Hub {
             incoming,
             route,
         ))
+    }
+
+    /// Records that `route`'s listener `generation` shares one `streams`
+    /// budget across its listen stream, device dials, and web visitors.
+    #[cfg(any(feature = "quic-server", test))]
+    pub(super) fn set_shared_streams(&self, route: RouteId, generation: u64, streams: usize) {
+        let mut state = self.state();
+        if let Some(listener) = state
+            .listeners
+            .get_mut(&route)
+            .filter(|listener| listener.generation == generation)
+        {
+            listener.shared_streams = Some(streams);
+        }
     }
 
     /// Replaces the dial keys of `route`'s listener `generation`, ending

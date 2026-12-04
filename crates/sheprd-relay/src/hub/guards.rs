@@ -139,6 +139,14 @@ impl Registration {
     pub fn set_acme(&self, value: Option<crate::web_share::AcmeValue>) -> crate::wire::Status {
         self.hub.set_acme(self.route, self.generation, value)
     }
+
+    /// Records a shared multiplexed stream limit (such as QUIC's) for this
+    /// listener, so web visitors always leave room for paired devices.
+    #[cfg(any(feature = "quic-server", test))]
+    pub(crate) fn set_shared_streams(&self, streams: usize) {
+        self.hub
+            .set_shared_streams(self.route, self.generation, streams);
+    }
 }
 
 impl Drop for Registration {

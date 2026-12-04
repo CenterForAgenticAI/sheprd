@@ -189,31 +189,51 @@ fn browsers_never_crowd_the_listeners_quic_stream_budget() {
         "defaults must leave full QUIC stream room for paired devices"
     );
 
-    // Even when an operator sets a higher browser cap, web_dial clamps it
-    // to leave room for the listen stream and every device slot.
+    // Even when an operator sets a higher browser cap, a QUIC listener
+    // clamps web sessions to leave room for its listen stream and every
+    // device slot.
     let limits = Limits {
         max_web_sessions_per_route: 100,
         max_sessions_per_route: max_streams - 4,
         ..Limits::default()
     };
-    let hub = hub(limits);
-    let listener = hub.register(route(), LISTENER).unwrap();
+    let quic_hub = hub(limits);
+    let listener = quic_hub.register(route(), LISTENER).unwrap();
+    listener.set_shared_streams(max_streams);
     listener.set_web(true);
     let device = signing_key(3);
     listener.set_dial_keys(&[public(&device)]);
 
     let mut held = Vec::new();
     for index in 1..=3 {
-        held.push(hub.web_dial(route(), visitor(index)).unwrap().unwrap());
+        held.push(quic_hub.web_dial(route(), visitor(index)).unwrap().unwrap());
     }
     assert!(matches!(
-        hub.web_dial(route(), visitor(4)).unwrap(),
+        quic_hub.web_dial(route(), visitor(4)).unwrap(),
         Err(DialRefusal::Busy)
     ));
     assert!(
-        hub.dial(route(), public(&device), LISTENER)
+        quic_hub
+            .dial(route(), public(&device), LISTENER)
             .unwrap()
             .is_ok()
     );
-    drop(held);
+    drop((held, listener));
+
+    // A WebSocket listener accepts each session on its own socket and does
+    // not share QUIC streams, so raising `max_sessions_per_route` to
+    // `MAX_STREAMS` does not disable its web shares.
+    let ws_hub = hub(Limits {
+        max_web_sessions_per_route: 2,
+        max_sessions_per_route: max_streams,
+        ..Limits::default()
+    });
+    let ws_listener = ws_hub.register(route(), LISTENER).unwrap();
+    ws_listener.set_web(true);
+    let _first = ws_hub.web_dial(route(), visitor(10)).unwrap().unwrap();
+    let _second = ws_hub.web_dial(route(), visitor(11)).unwrap().unwrap();
+    assert!(matches!(
+        ws_hub.web_dial(route(), visitor(12)).unwrap(),
+        Err(DialRefusal::Busy)
+    ));
 }
