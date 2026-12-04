@@ -11,6 +11,7 @@
 // i18n: migrated
 
 mod card;
+mod expiry;
 pub(crate) mod host;
 #[cfg(feature = "integration-test")]
 pub(crate) mod native;
@@ -43,13 +44,6 @@ use std::{
     },
 };
 use uuid::Uuid;
-
-pub(super) const LIFETIMES: &[(u64, &str)] = &[
-    (15 * 60, "remote-share-expiry-15m"),
-    (30 * 60, "remote-share-expiry-30m"),
-    (60 * 60, "remote-share-expiry-1h"),
-    (12 * 60 * 60, "remote-share-expiry-12h"),
-];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum PreviewState {
@@ -113,6 +107,8 @@ pub(crate) struct ShareDialog {
     /// The card asked for when the shown link was created.
     pub(super) created_card: ShareCard,
     pub(super) lifetime_secs: u64,
+    /// Whether the owner chose to set the length with the stepper.
+    pub(super) custom_lifetime: bool,
     pub(super) relays: Vec<String>,
     pub(super) selected_relay: usize,
     pub(super) preview: PreviewState,
@@ -284,6 +280,7 @@ impl SheprdWindow {
             card_image: None,
             created_card: ShareCard::None,
             lifetime_secs: 60 * 60,
+            custom_lifetime: false,
             relays,
             selected_relay: 0,
             preview: PreviewState::Loading,
@@ -460,21 +457,6 @@ impl SheprdWindow {
         dialog.include_tools = include_tools;
         dialog.error = None;
         self.refresh_share_preview(cx);
-        cx.notify();
-    }
-
-    pub(super) fn set_share_lifetime(&mut self, lifetime_secs: u64, cx: &mut Context<Self>) {
-        let Some(dialog) = self.menu.remote_share.as_mut() else {
-            return;
-        };
-        if dialog.lifetime_secs == lifetime_secs {
-            return;
-        }
-        dialog.lifetime_secs = lifetime_secs;
-        // The card shows the expiry, so draw it again.
-        if dialog.card != ShareCard::None {
-            self.refresh_share_preview(cx);
-        }
         cx.notify();
     }
 

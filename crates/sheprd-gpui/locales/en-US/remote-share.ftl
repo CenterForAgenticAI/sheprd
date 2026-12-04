@@ -38,9 +38,17 @@ remote-share-card-relay-unsupported = This relay can't show link previews, so th
 
 remote-share-expiry-label = Link expires in
 remote-share-expiry-15m = 15 min
-remote-share-expiry-30m = 30 min
 remote-share-expiry-1h = 1 hour
+remote-share-expiry-6h = 6 hours
 remote-share-expiry-12h = 12 hours
+remote-share-expiry-custom = Custom
+remote-share-expiry-minutes = { $minutes } min
+remote-share-expiry-hours = { $hours ->
+    [one] 1 hour
+   *[other] { $hours } hours
+}
+remote-share-expiry-hours-minutes = { $hours } h { $minutes } min
+remote-share-expiry-hint = You can stop sharing earlier at any time.
 
 remote-share-relay-label = Relay
 remote-share-relay-none = No relay listening. Configure a relay in Settings > Remote control to create a link.

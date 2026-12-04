@@ -735,10 +735,86 @@ fn only_a_png_card_decodes() {
 
 #[test]
 fn every_expiry_has_its_own_words_and_the_longest_is_twelve_hours() {
-    let labels: std::collections::BTreeSet<_> = LIFETIMES
+    let labels: std::collections::BTreeSet<_> = expiry::LIFETIMES
         .iter()
-        .map(|(_, id)| render::lifetime_label(id))
+        .map(|(_, id)| expiry::lifetime_label(id))
         .collect();
-    assert_eq!(labels.len(), LIFETIMES.len());
-    assert_eq!(LIFETIMES.last().map(|(secs, _)| *secs), Some(12 * 60 * 60));
+    assert_eq!(labels.len(), expiry::LIFETIMES.len());
+    assert_eq!(
+        expiry::LIFETIMES
+            .iter()
+            .map(|(secs, _)| secs / 60)
+            .collect::<Vec<_>>(),
+        [15, 60, 6 * 60, 12 * 60]
+    );
+}
+
+#[test]
+fn a_custom_length_steps_by_quarter_hours_within_bounds_and_reads_naturally() {
+    use expiry::{MAX, length, stepped};
+    assert_eq!(stepped(60 * 60, true), 75 * 60);
+    assert_eq!(stepped(60 * 60, false), 45 * 60);
+    // Off a step, it lands on the next one either way.
+    assert_eq!(stepped(70 * 60, false), 60 * 60);
+    assert_eq!(stepped(70 * 60, true), 75 * 60);
+    assert_eq!(stepped(15 * 60, false), 15 * 60, "never below 15 min");
+    assert_eq!(stepped(MAX, true), MAX, "never past 12 hours");
+    // Fluent isolates its numbers; the words are what matter here.
+    let words = |secs| length(secs).replace(['\u{2068}', '\u{2069}'], "");
+    assert_eq!(words(45 * 60), "45 min");
+    assert_eq!(words(60 * 60), "1 hour");
+    assert_eq!(words(6 * 60 * 60), "6 hours");
+    assert_eq!(words(150 * 60), "2 h 30 min");
+}
+
+#[gpui::test]
+fn a_custom_length_is_kept_until_a_preset_is_picked(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, true);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_share_session("w1:p1".into(), "Claude".into(), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    let read = |view: &Entity<SheprdWindow>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| {
+            let dialog = view.menu.remote_share.as_ref().unwrap();
+            (dialog.lifetime_secs, dialog.custom_lifetime())
+        })
+    };
+    assert_eq!(read(&view, cx), (60 * 60, false));
+    view.update(cx, |view, cx| {
+        view.pick_share_lifetime(None, cx);
+        view.step_share_lifetime(true, cx);
+        view.step_share_lifetime(true, cx);
+    });
+    assert_eq!(read(&view, cx), (90 * 60, true));
+    // Stepping onto a preset's length stays custom while the stepper shows.
+    view.update(cx, |view, cx| {
+        view.step_share_lifetime(false, cx);
+        view.step_share_lifetime(false, cx);
+    });
+    assert_eq!(read(&view, cx), (60 * 60, true));
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    view.update(cx, |view, cx| {
+        view.pick_share_lifetime(Some(6 * 60 * 60), cx)
+    });
+    assert_eq!(read(&view, cx), (6 * 60 * 60, false));
+    // The link asks for what was chosen.
+    view.update(cx, |view, cx| view.create_share_link(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let created = view
+            .menu
+            .remote_share
+            .as_ref()
+            .unwrap()
+            .created
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            created.share.expires_ms - created.share.created_ms,
+            6 * 60 * 60 * 1000
+        );
+    });
 }

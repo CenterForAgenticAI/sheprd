@@ -88,6 +88,11 @@ async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()
             dialog.enabled = true;
             dialog.relays = vec!["https://147-182-245-29.sslip.io".into()];
             dialog.history = history;
+            // The light capture shows a custom length with its stepper.
+            if history == ShareHistory::FromNow {
+                dialog.custom_lifetime = true;
+                dialog.lifetime_secs = 150 * 60;
+            }
             dialog.card = ShareCard::Transcript;
             dialog.card_image = card::decode(&preview);
             ensure!(dialog.card_image.is_some(), "the card PNG did not decode");

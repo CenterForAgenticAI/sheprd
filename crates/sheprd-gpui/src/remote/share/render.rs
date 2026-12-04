@@ -1,7 +1,7 @@
 //! Rendering for the "Share this session" modal dialog.
 // i18n: migrated
 
-use super::{BusyState, LIFETIMES, PreviewState, ShareBackend, ShareDialog};
+use super::{BusyState, PreviewState, ShareBackend, ShareDialog};
 use crate::{
     SheprdWindow,
     config::{Theme, corners},
@@ -425,39 +425,6 @@ impl SheprdWindow {
                     .text_size(small)
                     .text_color(rgb(theme.subtext()))
                     .child(fl!("remote-share-tools-note")),
-            )
-    }
-
-    fn render_share_expiry_row(
-        &self,
-        dialog: &ShareDialog,
-        theme: &Theme,
-        small: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.))
-            .child(
-                div()
-                    .text_size(small)
-                    .text_color(rgb(theme.subtext()))
-                    .child(fl!("remote-share-expiry-label")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(4.))
-                    .children(LIFETIMES.iter().map(|&(secs, id)| {
-                        let label = lifetime_label(id);
-                        segment(theme, id, label, dialog.lifetime_secs == secs).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.set_share_lifetime(secs, cx);
-                            }),
-                        )
-                    })),
             )
     }
 
@@ -910,15 +877,5 @@ fn share_subtitle(backend: &ShareBackend) -> String {
             "remote-share-subtitle-relayed",
             host = crate::notifications::safe_text(host_name, 48)
         ),
-    }
-}
-
-/// The words for one of [`LIFETIMES`], by its id.
-pub(super) fn lifetime_label(id: &str) -> String {
-    match id {
-        "remote-share-expiry-15m" => fl!("remote-share-expiry-15m"),
-        "remote-share-expiry-30m" => fl!("remote-share-expiry-30m"),
-        "remote-share-expiry-12h" => fl!("remote-share-expiry-12h"),
-        _ => fl!("remote-share-expiry-1h"),
     }
 }
