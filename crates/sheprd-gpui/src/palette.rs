@@ -116,9 +116,10 @@ impl Filter {
         self == Self::All
             || self
                 == match action {
-                    Action::Native(_) | Action::Configured(..) | Action::Mod { .. } => {
-                        Self::Commands
-                    }
+                    Action::Native(_)
+                    | Action::Configured(..)
+                    | Action::Mod { .. }
+                    | Action::Automation { .. } => Self::Commands,
                     Action::Go { .. } | Action::Core { .. } => Self::Navigation,
                     Action::Project(_) | Action::NewProject(_) => Self::Projects,
                     Action::Note { .. } => Self::Notes,
@@ -155,6 +156,11 @@ enum Action {
     Mod {
         name: String,
         id: String,
+    },
+    /// An approved automation matching the active selection or focused item.
+    Automation {
+        machine: crate::automations::Machine,
+        matched: crate::automations::MatchedAutomation,
     },
 }
 
@@ -227,9 +233,39 @@ enum Identity {
     Note(String, String),
     Core(crate::browser::TabId, Option<sheprd_backend::TerminalId>),
     Mod(String, String),
+    Automation(String, String),
 }
 
 impl SheprdWindow {
+    /// One row per approved automation matching the window's active context.
+    fn automation_palette_entries(&self, cx: &App) -> Vec<Entry> {
+        let Some((machine, items)) = self.active_automation_context(cx) else {
+            return Vec::new();
+        };
+        let Some(status) = self.automations.host(&machine).and_then(|h| h.status()) else {
+            return Vec::new();
+        };
+        crate::automations::match_automations(status, &items)
+            .into_iter()
+            .filter(|matched| !matched.running)
+            .map(|matched| {
+                let label = fl!("automations-palette-prefix", name = matched.title.as_str());
+                let detail = matched.target_summary.clone();
+                let keywords = format!("automation {} {}", matched.script_name, matched.schedule);
+                Entry::with_keywords(
+                    label,
+                    detail,
+                    fl!("automations-title"),
+                    Action::Automation {
+                        machine: machine.clone(),
+                        matched,
+                    },
+                    None,
+                    &keywords,
+                )
+            })
+            .collect()
+    }
     /// One row per command each running mod declares, named `mod: title`.
     fn mod_palette_entries(&self) -> Vec<Entry> {
         self.mods
@@ -270,6 +306,9 @@ impl Action {
             } => Identity::Note(endpoint.clone(), workspace.clone()),
             Self::Core { tab, terminal } => Identity::Core(*tab, terminal.clone()),
             Self::Mod { name, id } => Identity::Mod(name.clone(), id.clone()),
+            Self::Automation { matched, .. } => {
+                Identity::Automation(matched.path.clone(), matched.trigger.clone())
+            }
         }
     }
 }
@@ -843,6 +882,7 @@ impl SheprdWindow {
             );
         }
         entries.extend(self.mod_palette_entries());
+        entries.extend(self.automation_palette_entries(cx));
         entries.extend(palette.projects.projects.iter().map(|project| {
             let mut entry = Entry::new(
                 project.label.clone(),

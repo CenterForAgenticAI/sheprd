@@ -138,23 +138,28 @@ impl SheprdWindow {
                 }))
                 .child(label)
         };
-        let switch = div()
-            .debug_selector(|| "chat-automations-scope".into())
-            .m(px(4.))
-            .p(px(2.))
-            .flex()
-            .rounded(px(corners::CONTROL))
-            .bg(rgb(theme.active))
-            .child(segment(
-                "chat-automations-scope-pane",
-                fl!("chat-automations-scope-pane"),
-                ChatScope::Pane,
-            ))
-            .child(segment(
-                "chat-automations-scope-all",
-                fl!("chat-automations-scope-all"),
-                ChatScope::All,
-            ));
+        let has_pr_trigger = offered
+            .iter()
+            .any(|a| a.kind == sheprd_automation::report::ForEach::Pr);
+        let switch = has_pr_trigger.then(|| {
+            div()
+                .debug_selector(|| "chat-automations-scope".into())
+                .m(px(4.))
+                .p(px(2.))
+                .flex()
+                .rounded(px(corners::CONTROL))
+                .bg(rgb(theme.active))
+                .child(segment(
+                    "chat-automations-scope-pane",
+                    fl!("chat-automations-scope-pane"),
+                    ChatScope::Pane,
+                ))
+                .child(segment(
+                    "chat-automations-scope-all",
+                    fl!("chat-automations-scope-all"),
+                    ChatScope::All,
+                ))
+        });
         let rows = offered
             .into_iter()
             .enumerate()
@@ -216,7 +221,7 @@ impl SheprdWindow {
                         .bg(rgb(theme.surface))
                         .shadow_md()
                         .child(header)
-                        .child(switch)
+                        .children(switch)
                         .child(
                             div()
                                 .id("chat-automations-rows")

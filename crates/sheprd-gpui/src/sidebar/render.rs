@@ -90,6 +90,7 @@ impl SheprdWindow {
                     .child(agents)
             })
             .children(self.render_mod_sidebar_sections(cx))
+            .children(self.render_pinned_droplets_shelf(cx))
             .map(|sidebar| {
                 if self.device_footer_shown() {
                     sidebar.child(self.render_device_footer(cx))

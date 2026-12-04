@@ -59,12 +59,14 @@ pub(crate) enum Scope {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ChatAutomation {
     pub(crate) path: String,
-    /// The script's name, with the trigger's when the script has several.
+    /// The script's name (or trigger title), with the trigger's name when the script has several.
     pub(crate) name: String,
     /// What `run-now --trigger` takes: the trigger's name, else its number.
     pub(crate) trigger: String,
     /// The trigger's index, which the runs it starts report.
     pub(crate) index: usize,
+    /// What input kind the trigger accepts (`Pane`, `Pr`, `Space`, or `Repo`).
+    pub(crate) kind: ForEach,
     /// The newest run of the script the host has reported, so a click
     /// follows only a run after it.
     pub(crate) last_run: Option<i64>,
@@ -74,49 +76,51 @@ pub(crate) struct ChatAutomation {
     pub(crate) running: bool,
 }
 
-/// The approved `for_each = "pr"` triggers `status` lists for a chat whose
-/// checkout is `cwd`: scripts of the chat's repository, or every one when
-/// the chat does not say where it runs.
+/// Priority order for input kinds offered in a chat composer.
+fn chat_kind_rank(kind: ForEach) -> Option<u8> {
+    match kind {
+        ForEach::Pane => Some(0),
+        ForEach::Pr => Some(1),
+        ForEach::Space => Some(2),
+        ForEach::Repo => Some(3),
+        ForEach::Issue | ForEach::File => None,
+    }
+}
+
+/// The approved triggers `status` lists for a chat whose checkout is `cwd`:
+/// `pane`, `pr`, `space`, and `repo` triggers from personal scripts or scripts
+/// of the chat's repository (or every one when the chat does not say where it runs).
 pub(crate) fn offered(status: &Status, cwd: Option<&str>) -> Vec<ChatAutomation> {
-    offered_where(status, ForEach::Pr, |repo| match (cwd, repo) {
-        (Some(cwd), Some(repo)) => belongs(repo, cwd),
-        (None, _) => true,
-        (Some(_), None) => false,
-    })
-}
-
-/// The approved `for_each = "space"` triggers `status` lists for spaces
-/// whose checkouts are `cwds`: personal scripts, and those of a repository
-/// one of the spaces works on.
-pub(crate) fn offered_for_spaces(status: &Status, cwds: &[&str]) -> Vec<ChatAutomation> {
-    offered_where(status, ForEach::Space, |repo| match repo {
-        None => true,
-        Some(repo) => cwds.iter().any(|cwd| belongs(repo, cwd)),
-    })
-}
-
-/// Each approved script's `for_each` triggers, for scripts whose repository
-/// (`None` for a personal script) `ours` accepts.
-fn offered_where(
-    status: &Status,
-    for_each: ForEach,
-    ours: impl Fn(Option<&str>) -> bool,
-) -> Vec<ChatAutomation> {
     let mut offered = Vec::new();
     for script in &status.scripts {
-        if script.state != ScriptState::Active || !ours(script.repo.as_deref()) {
+        if script.state != ScriptState::Active {
+            continue;
+        }
+        let repo_ok = match (cwd, script.repo.as_deref()) {
+            (_, None) => true,
+            (Some(cwd), Some(repo)) => belongs(repo, cwd),
+            (None, Some(_)) => true,
+        };
+        if !repo_ok {
             continue;
         }
         let triggers: Vec<_> = script
             .triggers
             .iter()
-            .filter(|trigger| trigger.for_each == Some(for_each))
+            .filter(|trigger| trigger.for_each.and_then(chat_kind_rank).is_some())
             .collect();
         let several = triggers.len() > 1;
         for trigger in triggers {
-            let name = match (&trigger.name, several) {
-                (Some(trigger), true) => format!("{} · {trigger}", script.name),
-                _ => script.name.clone(),
+            let Some(kind) = trigger.for_each else {
+                continue;
+            };
+            let name = if let Some(title) = &trigger.title {
+                title.clone()
+            } else {
+                match (&trigger.name, several) {
+                    (Some(trigger), true) => format!("{} · {trigger}", script.name),
+                    _ => script.name.clone(),
+                }
             };
             offered.push(ChatAutomation {
                 path: script.path.clone(),
@@ -126,12 +130,14 @@ fn offered_where(
                     .clone()
                     .unwrap_or_else(|| (trigger.index + 1).to_string()),
                 index: trigger.index,
+                kind,
                 last_run: last_run(status, script),
                 schedule: trigger.schedule.clone(),
                 running: script.running.is_some(),
             });
         }
     }
+    offered.sort_by_key(|a| chat_kind_rank(a.kind).unwrap_or(u8::MAX));
     offered
 }
 

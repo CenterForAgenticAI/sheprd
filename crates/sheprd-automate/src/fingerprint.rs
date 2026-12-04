@@ -5,7 +5,7 @@
 //! hash, and the runner runs the copy it read when the run started.
 
 use sha2::{Digest, Sha256};
-use sheprd_automation::{Failure, Plan, PlannedStep, Source, Step};
+use sheprd_automation::{Plan, Source};
 use std::path::Path;
 
 /// The `setup` and `run` scripts of a repository's `.herdr/worktree.toml`.
@@ -58,7 +58,7 @@ pub struct Fingerprint {
 
 impl Fingerprint {
     pub fn of(source: &Source, plan: &Plan, repo: Option<&Path>) -> Self {
-        let Some(repo) = repo.filter(|_| uses_run(plan)) else {
+        let Some(repo) = repo.filter(|_| plan.uses_run()) else {
             return Self {
                 hash: source.hash.clone(),
                 worktree: None,
@@ -106,17 +106,6 @@ impl Fingerprint {
         }
         Some(text)
     }
-}
-
-/// Whether any path of the plan has a `run` step.
-fn uses_run(plan: &Plan) -> bool {
-    fn any(steps: &[PlannedStep]) -> bool {
-        steps.iter().any(|step| {
-            matches!(step.call.step, Step::Run { .. })
-                || matches!(&step.on_failure, Failure::Branch(instead) if any(instead))
-        })
-    }
-    plan.triggers.iter().any(|trigger| any(&trigger.steps))
 }
 
 #[cfg(test)]

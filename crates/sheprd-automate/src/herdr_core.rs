@@ -28,6 +28,9 @@ const DIAL_RETRY: Duration = Duration::from_secs(5);
 /// The label naming the automation run that started a terminal, so the app
 /// can tell its agents apart from the user's own.
 pub const RUN_LABEL: &str = "sheprd.automation";
+/// Optional space identifier attached when an automation opens an agent inside
+/// a Herdr 2 space checkout so Sheprd can group the tab into that space.
+pub const SPACE_LABEL: &str = "sheprd.space";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -136,21 +139,41 @@ impl HerdrCore {
     /// stopped or ran out of time first. A worktree whose agent did not
     /// start stays, as Herdr 1's does: the user can see what happened there.
     pub fn start_agent(&self, start: &AgentStart<'_>, until: Until<'_>) -> Result<Started> {
-        let core = self.core()?;
         let checkout = Self::create_worktree(start.repo, start.branch, start.base, until)?;
+        self.start_agent_in_dir(&checkout, start.harness, start.label, None, until)
+    }
+
+    /// Starts `harness` in an existing `checkout` directory (for example, a
+    /// Herdr 2 space), tagging `SPACE_LABEL` when `space` is provided.
+    pub fn start_agent_in_dir(
+        &self,
+        checkout: &Path,
+        harness: &str,
+        label: &str,
+        space: Option<&str>,
+        until: Until<'_>,
+    ) -> Result<Started> {
+        let core = self.core()?;
         until.check()?;
-        let argv = argv(start.harness);
+        let argv = argv(harness);
         let cwd = checkout.to_string_lossy();
+        let mut labels = BTreeMap::from([(RUN_LABEL, label)]);
+        if let Some(space) = space.filter(|space| !space.is_empty()) {
+            labels.insert(SPACE_LABEL, space);
+        }
         let run = Run {
             argv: &argv,
             cwd: Some(&cwd),
             // A lost agent's terminal stays with its output, for the user to read.
             keep: true,
-            labels: BTreeMap::from([(RUN_LABEL, start.label)]),
+            labels,
             ..Run::default()
         };
         let terminal = core.run(&run)?.address;
-        Ok(Started { checkout, terminal })
+        Ok(Started {
+            checkout: checkout.to_path_buf(),
+            terminal,
+        })
     }
 
     /// A new worktree, and a native `sheprd-acp` chat started in it with a
@@ -162,28 +185,60 @@ impl HerdrCore {
         endpoint: &sheprd_chat_protocol::EndpointId,
         until: Until<'_>,
     ) -> Result<Started> {
-        let core = self.core()?;
         let checkout = Self::create_worktree(start.repo, start.branch, start.base, until)?;
+        self.start_chat_in_dir(
+            &checkout,
+            start.harness,
+            start.label,
+            None,
+            Some(start.branch),
+            acp_program,
+            endpoint,
+            until,
+        )
+    }
+
+    /// Starts a native `sheprd-acp` chat in an existing `checkout` directory.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_chat_in_dir(
+        &self,
+        checkout: &Path,
+        harness: &str,
+        label: &str,
+        space: Option<&str>,
+        name: Option<&str>,
+        acp_program: &Path,
+        endpoint: &sheprd_chat_protocol::EndpointId,
+        until: Until<'_>,
+    ) -> Result<Started> {
+        let core = self.core()?;
         until.check()?;
         let argv = vec![
             acp_program.to_string_lossy().into_owned(),
-            start.harness.to_owned(),
+            harness.to_owned(),
         ];
         let cwd = checkout.to_string_lossy();
+        let mut labels = BTreeMap::from([
+            (RUN_LABEL, label),
+            (sheprd_chat_protocol::TOKEN, endpoint.as_str()),
+        ]);
+        if let Some(space) = space.filter(|space| !space.is_empty()) {
+            labels.insert(SPACE_LABEL, space);
+        }
         let run = Run {
             argv: &argv,
             cwd: Some(&cwd),
             env: BTreeMap::from([(sheprd_chat_protocol::ENDPOINT_ENV, endpoint.as_str())]),
             keep: true,
-            labels: BTreeMap::from([
-                (RUN_LABEL, start.label),
-                (sheprd_chat_protocol::TOKEN, endpoint.as_str()),
-            ]),
-            name: Some(start.branch),
+            labels,
+            name,
             ..Run::default()
         };
         let terminal = core.run(&run)?.address;
-        Ok(Started { checkout, terminal })
+        Ok(Started {
+            checkout: checkout.to_path_buf(),
+            terminal,
+        })
     }
 
     /// Sends `prompt` once the agent in `terminal` is ready; with `wait`,
