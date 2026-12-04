@@ -15,6 +15,8 @@
 //!   ten minutes.
 //! - **Framing** ([`frame`]): each handshake message and record is a
 //!   big-endian `u16` length and that many bytes.
+//! - **Sealed boxes** ([`sealed`]): one message under a random 32-byte
+//!   secret, for a relay to hold bytes it cannot read or change.
 //!
 //! The core is sans-I/O, so the iOS app's Swift copy follows it step for
 //! step and is checked against the vectors `tests/vectors.rs` writes.
@@ -25,6 +27,7 @@ pub mod frame;
 pub mod handshake;
 pub mod keys;
 pub mod record;
+pub mod sealed;
 #[cfg(feature = "tokio")]
 pub mod stream;
 
