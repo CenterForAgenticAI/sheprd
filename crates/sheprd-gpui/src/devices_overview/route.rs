@@ -24,7 +24,9 @@ impl Route {
     /// through `target`.
     pub(crate) fn of(index: usize, target: &ConnectTarget) -> Self {
         match target {
-            ConnectTarget::Local if index == 0 => Self::This,
+            // The window's own device stays this computer when the user
+            // picks one of its named sessions.
+            ConnectTarget::Local | ConnectTarget::Session { .. } if index == 0 => Self::This,
             ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => {
                 Self::Local
             }
@@ -38,5 +40,31 @@ impl Route {
             ConnectTarget::Cloud { .. } => Self::Cloud,
             ConnectTarget::Wsl { .. } => Self::Wsl,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Route;
+    use sheprd_client::ConnectTarget;
+
+    #[test]
+    fn this_computer_stays_itself_in_a_named_session() {
+        let session = ConnectTarget::Session {
+            name: "work".into(),
+            development: false,
+        };
+        assert_eq!(Route::of(0, &ConnectTarget::Local), Route::This);
+        assert_eq!(Route::of(0, &session), Route::This);
+        assert_eq!(Route::of(1, &session), Route::Local);
+        assert_eq!(
+            Route::of(0, &ConnectTarget::Socket("/tmp/s".into())),
+            Route::Local
+        );
+        let relay = ConnectTarget::Ssh {
+            target: "me@r-0123456789abcdef.sheprd.invalid".into(),
+            session: "default".into(),
+        };
+        assert_eq!(Route::of(2, &relay), Route::Relay);
     }
 }

@@ -238,8 +238,7 @@ impl Device {
         })
     }
 
-    /// A device of made-up hosts, for tests and the mockup window.
-    #[cfg(any(test, feature = "mockup"))]
+    #[cfg(test)]
     pub(crate) fn for_test(label: &str, link: Link, statuses: &[AgentStatus]) -> Self {
         let mut dots = statuses.to_vec();
         dots.sort_by_key(|status| order(*status));
