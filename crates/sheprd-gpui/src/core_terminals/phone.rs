@@ -15,7 +15,7 @@ use sheprd_remote_control::control::{
 };
 use std::time::{Duration, Instant};
 
-mod show;
+pub(super) mod show;
 mod workspaces;
 
 /// How long a phone's split may take before it counts as failed: past the
@@ -170,7 +170,7 @@ impl SheprdWindow {
     ) -> Option<Option<Answer>> {
         match &ask.op {
             Op::Show | Op::ShowHerdrPane { .. } => {
-                return self.phone_show(ask, window, cx).map(Some);
+                return self.phone_show(ask, window, cx);
             }
             Op::RenameWorkspace { workspace, name } => {
                 return self

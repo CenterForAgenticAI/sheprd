@@ -2,6 +2,8 @@ import Testing
 @testable import SheprdRemoteCore
 
 @Suite struct OpenNearbyTests {
+    private typealias Visits = NearbyVisits<String, String>
+
     @Test func savedValuesAreStable() {
         #expect(OpenNearby(rawValue: "off") == .off)
         #expect(OpenNearby(rawValue: "offer") == .offer)
@@ -10,59 +12,47 @@ import Testing
     }
 
     @Test func nothingIsOfferedAwayFromTheComputer() {
-        var chat = NearbyChat()
-        let opens = chat.update(near: false, setting: .automatic)
-        #expect(!opens)
-        #expect(!chat.showsButton(.offer))
-        #expect(!chat.showsCapsule(.offer))
+        let visits = Visits()
+        #expect(!visits.showsButton(visit: nil, setting: .offer))
+        #expect(!visits.showsCapsule("c1", on: "studio", visit: nil, setting: .offer))
+        #expect(!visits.opensOnItsOwn("c1", on: "studio", visit: nil, setting: .automatic))
     }
 
     @Test func offeringShowsTheCapsuleUntilUsedOrClosed() {
-        var chat = NearbyChat()
-        let opens = chat.update(near: true, setting: .offer)
-        #expect(!opens, "an offer waits for a tap")
-        #expect(chat.showsCapsule(.offer))
-        #expect(chat.showsButton(.offer))
-        chat.didShow()
-        #expect(!chat.showsCapsule(.offer))
-        #expect(chat.showsButton(.offer), "the button stays to show it again")
-        var closed = NearbyChat()
-        _ = closed.update(near: true, setting: .offer)
-        closed.dismiss()
-        #expect(!closed.showsCapsule(.offer))
+        var visits = Visits()
+        #expect(visits.showsCapsule("c1", on: "studio", visit: 1, setting: .offer))
+        #expect(!visits.opensOnItsOwn("c1", on: "studio", visit: 1, setting: .offer), "an offer waits for a tap")
+        visits.didShow("c1", on: "studio", visit: 1)
+        #expect(!visits.showsCapsule("c1", on: "studio", visit: 1, setting: .offer))
+        #expect(visits.showsButton(visit: 1, setting: .offer), "the button stays to show it again")
+        visits.dismiss("c2", on: "studio", visit: 1)
+        #expect(!visits.showsCapsule("c2", on: "studio", visit: 1, setting: .offer))
+        #expect(visits.showsCapsule("c3", on: "studio", visit: 1, setting: .offer))
     }
 
-    @Test func automaticOpensOncePerChatWhileNear() {
-        var chat = NearbyChat()
-        let opens = chat.update(near: true, setting: .automatic)
-        #expect(opens)
-        #expect(!chat.showsCapsule(.automatic), "nothing to offer: it opens")
-        chat.didShow()
-        // Signal readings come again while near; it opened already.
-        let opensAgain = chat.update(near: true, setting: .automatic)
-        #expect(!opensAgain)
+    @Test func automaticOpensOncePerChatPerStayWhateverTheScreen() {
+        var visits = Visits()
+        #expect(visits.opensOnItsOwn("c1", on: "studio", visit: 1, setting: .automatic))
+        #expect(!visits.showsCapsule("c1", on: "studio", visit: 1, setting: .automatic), "nothing to offer: it opens")
+        visits.didShow("c1", on: "studio", visit: 1)
+        // Back on the chat in the same stay, as an iPad's detail rebuilds it.
+        #expect(!visits.opensOnItsOwn("c1", on: "studio", visit: 1, setting: .automatic))
+        #expect(visits.opensOnItsOwn("c2", on: "studio", visit: 1, setting: .automatic))
     }
 
-    @Test func walkingAwayRearmsTheNextArrival() {
-        var chat = NearbyChat()
-        _ = chat.update(near: true, setting: .offer)
-        chat.dismiss()
-        _ = chat.update(near: false, setting: .offer)
-        _ = chat.update(near: true, setting: .offer)
-        #expect(chat.showsCapsule(.offer))
-        var automatic = NearbyChat()
-        _ = automatic.update(near: true, setting: .automatic)
-        automatic.didShow()
-        _ = automatic.update(near: false, setting: .automatic)
-        let opens = automatic.update(near: true, setting: .automatic)
-        #expect(opens)
+    @Test func aNewStayRearmsAndComputersAreApart() {
+        var visits = Visits()
+        visits.didShow("c1", on: "studio", visit: 1)
+        visits.dismiss("c2", on: "studio", visit: 1)
+        #expect(visits.opensOnItsOwn("c1", on: "studio", visit: 2, setting: .automatic))
+        #expect(visits.showsCapsule("c2", on: "studio", visit: 2, setting: .offer))
+        #expect(visits.opensOnItsOwn("c1", on: "laptop", visit: 1, setting: .automatic))
     }
 
     @Test func offShowsNothing() {
-        var chat = NearbyChat()
-        let opens = chat.update(near: true, setting: .off)
-        #expect(!opens)
-        #expect(!chat.showsButton(.off))
-        #expect(!chat.showsCapsule(.off))
+        let visits = Visits()
+        #expect(!visits.showsButton(visit: 1, setting: .off))
+        #expect(!visits.showsCapsule("c1", on: "studio", visit: 1, setting: .off))
+        #expect(!visits.opensOnItsOwn("c1", on: "studio", visit: 1, setting: .off))
     }
 }

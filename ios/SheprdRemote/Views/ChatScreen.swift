@@ -43,13 +43,9 @@ struct ChatScreen: View {
         item?.computer ?? terminal?.computer
     }
 
-    /// Whether the phone is near the chat's computer (presence).
-    /// `-demoNear YES` stands in for a desk, for the simulator.
-    private var nearComputer: Bool {
-        #if DEBUG
-        if UserDefaults.standard.bool(forKey: "demoNear") { return computer != nil }
-        #endif
-        return computer.map { model.presence.isNear($0.fingerprint) } ?? false
+    /// The phone's stay near the chat's computer (presence); `nil` away.
+    private var nearbyVisit: Int? {
+        computer.flatMap { model.nearbyVisit($0) }
     }
 
     /// The chat's name as the computer last sent it, so a rename shows at
@@ -144,9 +140,9 @@ struct ChatScreen: View {
             ToolbarItem(placement: .principal) {
                 EmptyView()
             }
-            if nearby.chat.showsButton(openNearby) {
+            if let computer, model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby) {
                 ToolbarItem(placement: .topBarTrailing) {
-                    OpenNearbyButton(key: key, nearby: nearby)
+                    OpenNearbyButton(key: key, computer: computer, nearby: nearby)
                 }
             }
             if let route = terminal?.terminalRoute {
@@ -195,9 +191,8 @@ struct ChatScreen: View {
                     .presentationBackground(Color(.systemGroupedBackground))
             }
         }
-        .onChange(of: [nearComputer, openNearby != .off], initial: true) {
-            let name = computer.map { model.computers.displayName(of: $0) } ?? ""
-            nearby.update(near: nearComputer, computer: name, setting: openNearby, key: key, fleet: model.fleet)
+        .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
+            nearby.update(key, computer: computer, setting: openNearby, model: model)
         }
         .onChange(of: store?.pushedQuestionGeneration) { _, _ in
             if let id = store?.reopenedQuestion, dismissedQuestion == id {
@@ -246,6 +241,7 @@ struct ChatScreen: View {
         }
         .onDisappear {
             if let store { model.fleet.closeChat(store) }
+            nearby.stop()
         }
     }
 

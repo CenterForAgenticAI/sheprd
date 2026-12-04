@@ -143,7 +143,7 @@ impl SheprdWindow {
     /// Whether `pane` of `endpoint` is the pane on screen now. The daemon's
     /// pane-level focus is the one truth, not the row's `agent.focused`
     /// styling flag.
-    fn herdr_pane_shown(&self, endpoint: &str, pane: &str) -> bool {
+    pub(crate) fn herdr_pane_shown(&self, endpoint: &str, pane: &str) -> bool {
         self.endpoints
             .get(self.selected_endpoint)
             .is_some_and(|selected| selected.id == endpoint)

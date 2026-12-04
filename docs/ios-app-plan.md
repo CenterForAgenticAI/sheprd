@@ -864,9 +864,17 @@ preserved when turned off.
     the phone comes near with it open, once per chat while near. The
     computer obeys only while it marks the device near, which needs input
     there in the last five minutes, so an empty room never has a window
-    brought forward.
-  - Walking away re-arms both: the capsule offers again, and Automatically
-    opens again, the next time the phone is near.
+    brought forward. The phone decides it is near before the computer
+    hears so, so a `409` is asked again every 10 s, six times at most,
+    while the chat stays on screen.
+  - What each chat did is kept per stay near each computer, numbered as
+    the phone comes near, not per chat screen: coming back to a chat (an
+    iPad's detail is built again for each) neither offers nor opens it
+    twice. Walking away re-arms both: the capsule offers again, and
+    Automatically opens again, the next time the phone is near.
+  - Sheprd answers a Herdr 1 pane's show once its daemon has moved the
+    focus there, and only then raises the window; past 8 s it answers
+    that no window shows it.
   - Only the chat's own computer is offered. Showing a chat on another
     nearby computer that reaches it as an SSH host is left for later.
 - **Fallback transport (after a spike).**

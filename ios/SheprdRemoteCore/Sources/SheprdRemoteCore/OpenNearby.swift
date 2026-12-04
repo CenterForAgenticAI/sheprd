@@ -26,47 +26,57 @@ public enum OpenNearby: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// One chat open on the phone and the computer it runs on: what the chat
-/// screen offers, and when it opens the chat there on its own. Walking away
-/// re-arms both, so the next time the person sits down counts again.
-public struct NearbyChat: Equatable, Sendable {
-    public private(set) var near = false
-    /// The person closed the capsule while near.
-    public private(set) var dismissed = false
-    /// The chat was shown on the computer while near.
-    public private(set) var shown = false
+/// What each chat did during the phone's current stay near each computer:
+/// shown there, or its capsule closed. A stay is numbered (`visit`) as the
+/// phone comes near, so a new one re-arms every chat, and leaving a chat's
+/// screen and coming back within one does not. Kept per computer, for the
+/// current stay only, so it stays as small as the chats opened there.
+public struct NearbyVisits<Computer: Hashable & Sendable, Chat: Hashable & Sendable>: Sendable {
+    private struct Stay: Sendable {
+        var visit: Int
+        var shown: Set<Chat> = []
+        var dismissed: Set<Chat> = []
+    }
+
+    private var stays: [Computer: Stay] = [:]
 
     public init() {}
 
-    /// The phone's nearness to the chat's computer, as the chat opens and
-    /// whenever it changes. Answers whether to open the chat there now, on
-    /// the phone's own.
-    public mutating func update(near: Bool, setting: OpenNearby) -> Bool {
-        if !near {
-            self = NearbyChat()
-            return false
-        }
-        self.near = true
-        return setting == .automatic && !shown
-    }
-
-    /// The bar's button, while near.
-    public func showsButton(_ setting: OpenNearby) -> Bool {
-        near && setting != .off
+    /// The bar's button, while near (`visit` is the stay, `nil` away).
+    public func showsButton(visit: Int?, setting: OpenNearby) -> Bool {
+        visit != nil && setting != .off
     }
 
     /// The capsule over the composer, until it is used or closed.
-    public func showsCapsule(_ setting: OpenNearby) -> Bool {
-        near && setting == .offer && !dismissed && !shown
+    public func showsCapsule(_ chat: Chat, on computer: Computer, visit: Int?, setting: OpenNearby) -> Bool {
+        guard let visit, setting == .offer else { return false }
+        let stay = stay(computer, visit)
+        return !stay.shown.contains(chat) && !stay.dismissed.contains(chat)
     }
 
-    /// The chat is in front on the computer now.
-    public mutating func didShow() {
-        shown = true
+    /// Whether to open the chat there now, on the phone's own: once per
+    /// chat per stay.
+    public func opensOnItsOwn(_ chat: Chat, on computer: Computer, visit: Int?, setting: OpenNearby) -> Bool {
+        guard let visit, setting == .automatic else { return false }
+        return !stay(computer, visit).shown.contains(chat)
+    }
+
+    /// The chat was shown there, or an automatic attempt was made.
+    public mutating func didShow(_ chat: Chat, on computer: Computer, visit: Int) {
+        var stay = stay(computer, visit)
+        stay.shown.insert(chat)
+        stays[computer] = stay
     }
 
     /// The person closed the capsule.
-    public mutating func dismiss() {
-        dismissed = true
+    public mutating func dismiss(_ chat: Chat, on computer: Computer, visit: Int) {
+        var stay = stay(computer, visit)
+        stay.dismissed.insert(chat)
+        stays[computer] = stay
+    }
+
+    /// What `computer`'s stay `visit` holds; an older stay holds nothing.
+    private func stay(_ computer: Computer, _ visit: Int) -> Stay {
+        stays[computer].flatMap { $0.visit == visit ? $0 : nil } ?? Stay(visit: visit)
     }
 }
