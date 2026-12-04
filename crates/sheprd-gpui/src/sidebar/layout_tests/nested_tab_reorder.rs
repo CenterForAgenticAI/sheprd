@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    config::AgentsPlacement, preferences::AgentSort, reorder::Beside, sidebar::tab_reorder::TabKey,
+    browser::Pick, config::AgentsPlacement, preferences::AgentSort, reorder::Beside,
     state::ConnectionStatus,
 };
 use gpui::MouseButton;
@@ -67,7 +67,7 @@ fn dragging_nested_agent_moves_its_whole_tab_and_snapshot_order_governs_both_vie
         assert!(view.sidebar_nested_tab_reorder.lifted());
         assert_eq!(
             view.sidebar_nested_tab_reorder.target_key(),
-            Some(Beside::Before(TabKey::Herdr("t2".into())))
+            Some(Beside::Before(Pick::Herdr("t2".into())))
         );
     });
     draw(cx);
@@ -84,7 +84,7 @@ fn dragging_nested_agent_moves_its_whole_tab_and_snapshot_order_governs_both_vie
     view.read_with(cx, |view, _| {
         assert_eq!(
             view.sidebar_nested_tab_reorder.target_key(),
-            Some(Beside::Before(TabKey::Herdr("t2".into())))
+            Some(Beside::Before(Pick::Herdr("t2".into())))
         )
     });
     cx.simulate_mouse_up(below_p2, MouseButton::Left, Modifiers::default());
@@ -117,7 +117,7 @@ fn dragging_nested_agent_moves_its_whole_tab_and_snapshot_order_governs_both_vie
     view.read_with(cx, |view, _| {
         assert_eq!(
             view.sidebar_nested_tab_reorder.target_key(),
-            Some(Beside::After(TabKey::Herdr("t2".into())))
+            Some(Beside::After(Pick::Herdr("t2".into())))
         )
     });
     cx.simulate_mouse_up(after_last, MouseButton::Left, Modifiers::default());
@@ -130,7 +130,7 @@ fn dragging_nested_agent_moves_its_whole_tab_and_snapshot_order_governs_both_vie
     view.read_with(cx, |view, _| {
         assert_eq!(
             view.sidebar_nested_tab_reorder.target_key(),
-            Some(Beside::Before(TabKey::Herdr("t1".into())))
+            Some(Beside::Before(Pick::Herdr("t1".into())))
         )
     });
     draw(cx);
@@ -244,12 +244,12 @@ fn scrolling_keeps_the_carried_tab_at_the_pointer_and_uses_resting_drop_spans(
         let cards = view.sidebar_nested_tab_reorder.cards.borrow();
         let moved = cards
             .iter()
-            .find(|card| card.key == TabKey::Herdr("t0".into()))
+            .find(|card| card.key == Pick::Herdr("t0".into()))
             .unwrap()
             .resting;
         let last = cards
             .iter()
-            .find(|card| card.key == TabKey::Herdr("t2".into()))
+            .find(|card| card.key == Pick::Herdr("t2".into()))
             .unwrap()
             .resting;
         let lift = pointer.y - source.center().y - (after_scroll - before_scroll);
@@ -257,7 +257,7 @@ fn scrolling_keeps_the_carried_tab_at_the_pointer_and_uses_resting_drop_spans(
     });
     assert_eq!(
         view.read_with(cx, |view, _| view.sidebar_nested_tab_reorder.target_key()),
-        Some(Beside::After(TabKey::Herdr("t2".into())))
+        Some(Beside::After(Pick::Herdr("t2".into())))
     );
     draw(cx);
     assert_eq!(
@@ -334,7 +334,7 @@ fn moving_a_core_tab_in_the_store_reorders_its_nested_agent_group(cx: &mut gpui:
         let painted = view.sidebar_nested_tab_reorder.painted.borrow();
         let core: Vec<_> = painted
             .iter()
-            .filter(|row| row.workspace == workspace && matches!(row.key, TabKey::Core(_)))
+            .filter(|row| row.workspace == workspace && matches!(row.key, Pick::Page(_)))
             .collect();
         assert_eq!(core.len(), 2);
         assert_ne!(first, second);
@@ -342,13 +342,13 @@ fn moving_a_core_tab_in_the_store_reorders_its_nested_agent_group(cx: &mut gpui:
         let cards = view.sidebar_nested_tab_reorder.cards.borrow();
         let source = cards
             .iter()
-            .find(|row| row.key == TabKey::Core(second))
+            .find(|row| row.key == Pick::Page(second))
             .unwrap()
             .resting
             .center();
         let first = cards
             .iter()
-            .find(|row| row.key == TabKey::Core(first))
+            .find(|row| row.key == Pick::Page(first))
             .unwrap()
             .resting;
         (source, point(first.center().x, first.center().y - px(2.)))
@@ -392,7 +392,7 @@ fn moving_a_core_tab_in_the_store_reorders_its_nested_agent_group(cx: &mut gpui:
         assert!(view.sidebar_nested_tab_reorder.lifted());
         assert_eq!(
             view.sidebar_nested_tab_reorder.target_key(),
-            Some(Beside::Before(TabKey::Core(first)))
+            Some(Beside::Before(Pick::Page(first)))
         )
     });
     cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
@@ -409,4 +409,93 @@ fn moving_a_core_tab_in_the_store_reorders_its_nested_agent_group(cx: &mut gpui:
             .collect::<Vec<_>>()
     });
     assert_eq!(strip, [second, first]);
+}
+
+/// A dropped Herdr tab stays where it was dropped until the daemon's new
+/// order arrives, rather than snapping back for the round trip, and falls
+/// back to the old order if no answer comes.
+#[gpui::test]
+fn a_dropped_herdr_tab_holds_its_place_until_the_daemon_reorders(cx: &mut gpui::TestAppContext) {
+    let mut peer = crate::window::MockPeer::advertising(&["tab.move"]);
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| {
+            let mut view = tabbed(window, cx);
+            let mut live = view.live.clone();
+            crate::worktree_scripts::tests::connect(&mut view, &peer, cx);
+            // Requests go to the boot the peer welcomed.
+            let boot = view.live.snapshot.as_ref().unwrap().boot_id.clone();
+            Arc::make_mut(live.snapshot.as_mut().unwrap()).boot_id = boot;
+            view.live = live.clone();
+            view.endpoints[0].live = live.clone();
+            if let Ok(mut inbox) = view.endpoints[0].connection.inbox.lock() {
+                *inbox = live;
+                inbox.dirty = false;
+            }
+            view
+        });
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        SidebarFixture(view)
+    });
+    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    cx.simulate_resize(size(px(900.), px(800.)));
+    draw(cx);
+    let p1 = cx.debug_bounds("agent-local-p1").unwrap();
+    let p2 = cx.debug_bounds("agent-local-p2").unwrap();
+    let below_p2 = point(p2.center().x, p2.bottom() - px(2.));
+    let drop = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_mouse_down(p1.center(), MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(below_p2, MouseButton::Left, Modifiers::default());
+        draw(cx);
+        cx.simulate_mouse_up(below_p2, MouseButton::Left, Modifiers::default());
+    };
+
+    drop(cx);
+    let request = peer.request();
+    assert_eq!(request["method"], "tab.move");
+    assert_eq!(
+        request["params"],
+        serde_json::json!({"tab_id": "t0", "insert_index": 2})
+    );
+    let id = request["id"].as_str().unwrap();
+    peer.respond(
+        "boot-v1",
+        id,
+        &serde_json::json!({"id": id, "result": {"type": "ok"}}),
+    );
+    view.read_with(cx, |view, _| {
+        assert!(!view.sidebar_nested_tab_reorder.lifted());
+        assert!(view.sidebar_nested_tab_reorder.settling());
+    });
+    draw(cx);
+    let held_p0 = cx.debug_bounds("agent-local-p0").unwrap();
+    let held_p2 = cx.debug_bounds("agent-local-p2").unwrap();
+    assert!(held_p2.top() < held_p0.top());
+    assert!(cx.debug_bounds("nested-tab-insertion").is_none());
+
+    // The daemon's answer lays the rows out where the preview held them.
+    view.update(cx, |view, cx| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.tabs.swap(0, 1);
+        cx.notify();
+    });
+    draw(cx);
+    assert_eq!(cx.debug_bounds("agent-local-p0").unwrap(), held_p0);
+    assert_eq!(cx.debug_bounds("agent-local-p2").unwrap(), held_p2);
+
+    // Unanswered, the preview ends and the rows keep the daemon's order.
+    view.update(cx, |view, cx| {
+        let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+        snapshot.tabs.swap(0, 1);
+        cx.notify();
+    });
+    draw(cx);
+    drop(cx);
+    assert_eq!(peer.request()["method"], "tab.move");
+    cx.executor().advance_clock(crate::reorder::SETTLE_TIMEOUT);
+    cx.run_until_parked();
+    draw(cx);
+    view.read_with(cx, |view, _| {
+        assert!(!view.sidebar_nested_tab_reorder.settling())
+    });
+    assert_eq!(cx.debug_bounds("agent-local-p1").unwrap(), p1);
 }

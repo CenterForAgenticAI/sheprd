@@ -5,11 +5,12 @@
 
 use crate::{
     SheprdWindow,
+    browser::Pick,
     sidebar::{
         Listed,
         agents::listed::listed_agents,
         cell::RowContext,
-        tab_reorder::{CardPaint, Painted as TabPainted, TabKey},
+        tab_reorder::{CardLook, CardPaint, Painted as TabPainted, tab_of},
     },
 };
 use gpui::{prelude::*, *};
@@ -17,7 +18,7 @@ use std::{cell::RefCell, rc::Rc};
 
 /// A row's key and the bounds it was painted at.
 type Painted = Option<(SharedString, Bounds<Pixels>)>;
-type AgentGroup<'a> = (Option<TabKey>, Vec<(usize, Listed<'a>)>);
+type AgentGroup<'a> = (Option<Pick>, Vec<(usize, Listed<'a>)>);
 
 /// Scrolls the focused nested agent into view. The spaces list reveals whole
 /// items, and a nested agent sits somewhere inside its workspace's, so its
@@ -105,11 +106,7 @@ impl SheprdWindow {
             self.listed_core_agents(index),
             self.agent_sort,
         );
-        let ordinary = self.agent_sort == crate::preferences::AgentSort::Grouped
-            && live
-                .snapshot
-                .as_ref()
-                .is_none_or(|snapshot| snapshot.agent_view_label.is_none());
+        let ordinary = self.agents_in_tab_order(live.snapshot.as_deref());
         let agents: Vec<_> = agents
             .into_iter()
             .filter(|(_, agent)| agent.workspace() == workspace_id)
@@ -119,7 +116,7 @@ impl SheprdWindow {
         let agents = if ordinary {
             let mut groups: Vec<AgentGroup<'_>> = Vec::new();
             for entry @ (_, agent) in agents {
-                let key = TabKey::of(&agent);
+                let key = tab_of(&agent);
                 if let Some(group) = key.as_ref().and_then(|key| {
                     groups
                         .iter_mut()
@@ -132,20 +129,20 @@ impl SheprdWindow {
             }
             // The strip's authorities order tabs even when the daemon's agent
             // array (or the core agent list) has not been rebuilt yet.
-            let mut tab_order: Vec<TabKey> = live
+            let mut tab_order: Vec<Pick> = live
                 .snapshot
                 .as_ref()
                 .into_iter()
                 .flat_map(|snapshot| snapshot.tabs.iter())
                 .filter(|tab| tab.workspace_id == workspace_id)
-                .map(|tab| TabKey::Herdr(tab.tab_id.clone()))
+                .map(|tab| Pick::Herdr(tab.tab_id.clone()))
                 .collect();
             if let Some(store) = cx.try_global::<crate::browser::Store>() {
                 let scope = crate::browser::scope(&self.endpoints[index]);
                 tab_order.extend(
                     store
                         .in_workspace(&scope, workspace_id)
-                        .map(|tab| TabKey::Core(tab.id)),
+                        .map(|tab| Pick::Page(tab.id)),
                 );
             }
             groups.sort_by_key(|(key, _)| {
@@ -161,7 +158,7 @@ impl SheprdWindow {
             agents
         };
         let mut focused = None;
-        let mut groups: Vec<(Option<TabKey>, Vec<AnyElement>)> = Vec::new();
+        let mut groups: Vec<(Option<Pick>, Vec<AnyElement>)> = Vec::new();
         let mut row_count = 0;
         for (_, agent) in agents {
             let Some(lines) = self.configured_agent_lines(&agent, None) else {
@@ -174,7 +171,7 @@ impl SheprdWindow {
             let mut row = self.agent_cell(index, agent, &row_cx, lines, gap, true, cx);
             if ordinary
                 && selected
-                && let Some(key) = TabKey::of(&agent)
+                && let Some(key) = tab_of(&agent)
             {
                 let press = key.clone();
                 let workspace = workspace_id.to_owned();
@@ -231,7 +228,7 @@ impl SheprdWindow {
             } else {
                 row.into_any_element()
             };
-            let group_key = (ordinary && selected).then(|| TabKey::of(&agent)).flatten();
+            let group_key = (ordinary && selected).then(|| tab_of(&agent)).flatten();
             if group_key.is_some() && groups.last().is_some_and(|(key, _)| *key == group_key) {
                 if let Some((_, rows)) = groups.last_mut() {
                     rows.push(row);
@@ -243,24 +240,31 @@ impl SheprdWindow {
         let mut rows = Vec::new();
         let mut moving = false;
         let now = crate::motion::now();
+        let layout = self.sidebar_nested_tab_reorder.layout(
+            workspace_id,
+            index,
+            live.snapshot.as_deref(),
+            self.sidebar_scroll[0].offset().y,
+        );
         for (key, children) in groups {
             let Some(key) = key else {
                 rows.extend(children);
                 continue;
             };
-            let (shift, carried, side, sliding) = self.sidebar_nested_tab_reorder.visual(
-                &key,
-                workspace_id,
-                index,
-                now,
-                self.sidebar_scroll[0].offset().y,
-            );
+            let CardLook {
+                shift,
+                carried,
+                side,
+                moving: sliding,
+            } = layout
+                .as_ref()
+                .map_or_else(CardLook::default, |layout| layout.card(&key, now));
             moving |= sliding;
             let painted = self.sidebar_nested_tab_reorder.cards.clone();
             let card_key = key.clone();
             let selector = match &key {
-                TabKey::Herdr(id) => format!("nested-tab-card-herdr-{id}"),
-                TabKey::Core(id) => format!("nested-tab-card-core-{id}"),
+                Pick::Herdr(id) => format!("nested-tab-card-herdr-{id}"),
+                Pick::Page(id) => format!("nested-tab-card-core-{id}"),
             };
             let workspace = workspace_id.to_owned();
             let mut card = div()

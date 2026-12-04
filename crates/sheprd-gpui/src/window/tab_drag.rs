@@ -96,16 +96,9 @@ pub(super) struct StripDrag {
     pub(super) moving: bool,
 }
 
-fn same_kind(a: &Pick, b: &Pick) -> bool {
-    matches!(
-        (a, b),
-        (Pick::Herdr(_), Pick::Herdr(_)) | (Pick::Page(_), Pick::Page(_))
-    )
-}
-
 /// Where dropping the tab at `dragged` into `slot`, the gap before the tab
 /// at `slot`, lands it. `None` for the two gaps around it, which move nothing.
-fn landing(kin: &[Pick], dragged: usize, slot: usize) -> Option<Beside<Pick>> {
+pub(crate) fn landing(kin: &[Pick], dragged: usize, slot: usize) -> Option<Beside<Pick>> {
     if slot == dragged || slot == dragged + 1 || slot > kin.len() {
         return None;
     }
@@ -116,7 +109,7 @@ fn landing(kin: &[Pick], dragged: usize, slot: usize) -> Option<Beside<Pick>> {
 }
 
 /// The Herdr tabs of `tab`'s workspace, in the daemon's order.
-fn workspace_tabs<'a>(snapshot: &'a ClientShellSnapshot, tab: &str) -> Vec<&'a str> {
+pub(crate) fn workspace_tabs<'a>(snapshot: &'a ClientShellSnapshot, tab: &str) -> Vec<&'a str> {
     let Some(workspace) = snapshot
         .tabs
         .iter()
@@ -469,7 +462,7 @@ impl SheprdWindow {
             .iter()
             .enumerate()
             .filter_map(|(child, place)| Some((place.as_ref()?, child)))
-            .filter(|(pick, _)| same_kind(pick, &drag.pick))
+            .filter(|(pick, _)| pick.same_kind(&drag.pick))
             .collect();
         let Some(dragged) = kin.iter().position(|(pick, _)| **pick == drag.pick) else {
             // The carried tab closed under it.
