@@ -199,7 +199,7 @@ impl SheprdWindow {
             ..look
         };
         let host_mark = self.sidebar_host_marks();
-        let culling = self.sidebar_cull.begin(&self.sidebar_scroll[0]);
+        let culling = self.spaces_culling(width);
         for (endpoint_index, endpoint) in self.displayed_devices() {
             if !self.device_visible(&endpoint.id)
                 || (devices && !self.device_listed(endpoint_index, &query))

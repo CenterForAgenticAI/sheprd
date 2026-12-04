@@ -46,6 +46,28 @@ fn only_a_row_far_out_of_view_and_laid_out_alike_is_a_placeholder() {
 }
 
 #[test]
+fn rows_after_one_that_changed_are_drawn_whole() {
+    let cull = Cull::default();
+    *cull.last.borrow_mut() = ["a", "b", "c", "d"]
+        .iter()
+        .enumerate()
+        .map(|(index, workspace)| (index, RowKey::new("ssh:a", workspace), shape()))
+        .collect();
+    let frame = frame(
+        &cull,
+        &[("a", 2000.), ("b", 2100.), ("c", 2200.), ("d", 2300.)],
+    );
+    let key = |workspace| RowKey::new("ssh:a", workspace);
+    assert!(frame.placeholder(0, key("a"), shape(), false).is_some());
+    // "b" went, as when its host folds: "c" now sits where "b" was.
+    assert!(frame.placeholder(1, key("c"), shape(), false).is_none());
+    assert!(
+        frame.placeholder(2, key("d"), shape(), false).is_none(),
+        "rows after a change have moved"
+    );
+}
+
+#[test]
 fn each_frame_hands_its_rows_to_the_next() {
     let cull = Cull::default();
     {
@@ -115,6 +137,15 @@ fn placeholders_keep_every_row_where_it_was_and_fill_in_when_scrolled_to(
         );
     }
 
+    // A new font forgets every measurement: one frame draws whole.
+    view.update(cx, |view, _| view.config.sidebar.size += 1.);
+    cx.update(|window, cx| layout_tests::full_draw(window, cx).clear(cx));
+    assert_eq!(placed(cx), 0, "a new look is measured afresh");
+    view.update(cx, |view, _| view.config.sidebar.size -= 1.);
+    cx.update(|window, cx| layout_tests::full_draw(window, cx).clear(cx));
+    cx.update(|window, cx| layout_tests::full_draw(window, cx).clear(cx));
+    assert!(placed(cx) > 100);
+
     // Scrolled to the end, the rows now in view are drawn whole again.
     let end = rows.last().unwrap().bottom() - whole.bounds().size.height;
     whole.set_offset(point(px(0.), -end));
@@ -128,4 +159,26 @@ fn placeholders_keep_every_row_where_it_was_and_fill_in_when_scrolled_to(
             "row {index}"
         );
     }
+}
+
+#[gpui::test]
+fn folding_a_host_draws_the_rows_that_moved_up_whole(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(hosts(20));
+    let placed = |cx: &mut gpui::VisualTestContext| {
+        view.read_with(cx, |view, _| view.sidebar_cull.placed.get())
+    };
+    cx.update(|window, cx| layout_tests::full_draw(window, cx).clear(cx));
+    cx.update(|window, cx| layout_tests::full_draw(window, cx).clear(cx));
+    let before = placed(cx);
+    assert!(before > 100);
+    // The host listed first folds: every row after its own moves up.
+    view.update(cx, |view, _| {
+        let first = view.sidebar_cull.last.borrow()[0].1.endpoint.clone();
+        let host = view.endpoints.iter_mut().find(|e| e.id == first).unwrap();
+        host.collapsed = true;
+    });
+    cx.update(|window, cx| layout_tests::full_draw(window, cx).clear(cx));
+    assert_eq!(placed(cx), 0, "nothing after the fold is a placeholder");
+    cx.update(|window, cx| layout_tests::full_draw(window, cx).clear(cx));
+    assert!(placed(cx) > 90, "the next frame measures them again");
 }
