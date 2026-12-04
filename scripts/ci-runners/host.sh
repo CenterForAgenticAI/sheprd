@@ -115,7 +115,22 @@ status() {
     else
       systemctl is-active "$(cat ~/actions-runner/.service)" 2>/dev/null | sed "s/^inactive$/stopped/; s/^active$/running/"
     fi' 2>/dev/null || echo unreachable)"
-  echo "$vm: $size; runner $runner; $last"
+  # The runner reads its .env, and so the job hook, only when it starts.
+  hook="$(tart exec "$vm" /bin/bash -c '
+    cd ~/actions-runner 2>/dev/null && grep -q "^ACTIONS_RUNNER_HOOK_JOB_STARTED=" .env 2>/dev/null ||
+      { echo "NO job hook"; exit 0; }
+    pid="$(pgrep -f "bin/Runner\.Listener" | head -1)"
+    [[ -n "$pid" ]] || { echo "job hook set"; exit 0; }
+    if [[ "$(uname -s)" == Darwin ]]; then
+      started="$(date -j -f "%a %b %d %T %Y" "$(ps -o lstart= -p "$pid")" +%s)" changed="$(stat -f %m .env)"
+    else
+      started="$(date -d "$(ps -o lstart= -p "$pid")" +%s)" changed="$(stat -c %Y .env)"
+    fi
+    if (( started >= changed )); then state="job hook on"; else state="job hook NOT on: restart the runner"; fi
+    last="$(grep -l "job-started\.sh" _diag/Worker_*.log 2>/dev/null | tail -1)"
+    last="${last##*Worker_}"
+    echo "$state${last:+, last ran ${last%.log}}"' 2>/dev/null || echo "job hook unknown")"
+  echo "$vm: $size; runner $runner; $hook; $last"
 }
 
 # A VM skipped because it was warming stays skipped for the later actions

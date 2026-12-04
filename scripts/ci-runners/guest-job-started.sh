@@ -11,6 +11,13 @@
 # write access or runs the default branch), and a pull request from a branch
 # of the same repository opened by its owner, a member, or a collaborator,
 # not by a bot.
+#
+# The merge queue may carry an outside contributor's pull request: neither
+# its event nor its workflow files, which include the pull request's own
+# changes, can tell the hook whose code it is. Only someone with write
+# access can queue one, and doing so is merging it: its code would run here
+# on the push to main moments later anyway. Review an outsider's pull
+# request before it enters the queue, as before merging it.
 set -euo pipefail
 
 refuse() {

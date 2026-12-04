@@ -55,12 +55,50 @@ if ! grep -qxF "$hook" .env 2>/dev/null; then
   { grep -v '^ACTIONS_RUNNER_HOOK_JOB_STARTED=' .env 2>/dev/null || true; echo "$hook"; } >.env.new
   mv .env.new .env
 fi
+# A runner older than job hooks ignores the variable and would run every job:
+# its Worker names the variable (in .NET's UTF-16) only once it supports them.
+PATH="$job_path" python3 -c '
+import sys
+worker = open("bin/Runner.Worker.dll", "rb").read()
+sys.exit("ACTIONS_RUNNER_HOOK_JOB_STARTED".encode("utf-16-le") not in worker)' ||
+  { echo "runner $(./config.sh --version 2>/dev/null) predates job hooks: update it" >&2; exit 1; }
+# The installed hook must refuse a fork's pull request and let a member's run,
+# with the PATH the runner gives it.
+try_hook() {
+  local event status=0
+  event="$(mktemp)"
+  printf '{"pull_request":{"head":{"repo":{"full_name":"%s"}},"user":{"type":"User"},"author_association":"%s"}}' "$1" "$2" >"$event"
+  env PATH="$job_path" GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$event" \
+    GITHUB_REPOSITORY=sheprd-labs/sheprd ./job-started.sh >/dev/null 2>&1 || status=$?
+  rm -f "$event"
+  return "$status"
+}
+try_hook attacker/sheprd NONE && { echo "the job hook let a fork's pull request run" >&2; exit 1; }
+try_hook sheprd-labs/sheprd MEMBER || { echo "the job hook refused a member's pull request" >&2; exit 1; }
 # The runner reads .path and .env when it starts; restarting it would kill a
 # job it runs, so a busy runner keeps its old settings until the next setup.
+# host.sh shows only the last line, so the summary says which it was.
+started_after_env() {
+  local pid started
+  pid="$(pgrep -f 'bin/Runner\.Listener' | head -1)"
+  [[ -n "$pid" ]] || return 1
+  if [[ "$(uname -s)" == Darwin ]]; then
+    started="$(date -j -f '%a %b %d %T %Y' "$(ps -o lstart= -p "$pid")" +%s)"
+    (( started >= $(stat -f %m .env) ))
+  else
+    started="$(date -d "$(ps -o lstart= -p "$pid")" +%s)"
+    (( started >= $(stat -c %Y .env) ))
+  fi
+}
 if pgrep -f '[b]in/Runner\.Worker' >/dev/null; then
-  echo "runner busy with a job: not restarted, so the hook is not on yet; run setup again" >&2
+  if started_after_env; then
+    hook_state="job hook on (runner busy, not restarted)"
+  else
+    hook_state="job hook NOT on yet: runner busy, run setup again"
+  fi
 else
   service stop >/dev/null 2>&1 || true
   service start >/dev/null
+  hook_state="job hook on"
 fi
-echo "$("$HOME/.cargo/bin/rustup" --version 2>/dev/null | head -1), $(PATH="$job_path" python3 --version), $(df -h / | tail -1 | awk '{print $4}') free"
+echo "$("$HOME/.cargo/bin/rustup" --version 2>/dev/null | head -1), $(PATH="$job_path" python3 --version), $(df -h / | tail -1 | awk '{print $4}') free, $hook_state"

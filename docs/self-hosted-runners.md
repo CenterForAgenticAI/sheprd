@@ -71,7 +71,18 @@ runner therefore has a job-started hook, `~/actions-runner/job-started.sh`
 fails a job before its first step unless it comes from a push, the merge
 queue, a manual or scheduled run, or a pull request from a branch here by
 the owner, a member, or a collaborator, not a bot. A pull request cannot
-change a file on the runner. Behind it, the repository asks for approval
+change a file on the runner. `setup` refuses a runner too old for job
+hooks (one that would ignore the variable and run every job) and checks
+that the installed hook refuses a fork's pull request and lets a member's
+run; `status` shows whether each runner has loaded the hook and when it
+last ran it.
+
+The merge queue is the one way an outside contributor's code still reaches
+these runners: a merge group's event does not say whose pull requests it
+carries, and its workflow files include their changes. Only someone with
+write access can queue a pull request, and queueing it is merging it: the
+push to `main` that follows runs the same code here anyway. So review an
+outsider's pull request before it enters the queue, as before merging it. Behind it, the repository asks for approval
 before running any outside contributor's workflows (Settings > Actions >
 General > Approval for running fork pull request workflows > Require
 approval for all external contributors).
