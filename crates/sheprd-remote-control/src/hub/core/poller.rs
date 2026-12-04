@@ -36,6 +36,10 @@ pub(super) struct Poller {
     pub(super) replacements:
         std::collections::BTreeMap<sheprd_backend::TerminalId, sheprd_backend::TerminalId>,
     saved: Option<(SystemTime, Option<SavedTabs>)>,
+    /// Set after our own saved-tabs write so the next `refresh_saved` re-reads
+    /// even if the edit landed in the same filesystem timestamp tick, while
+    /// keeping the last parsed tabs available to readers until then.
+    saved_dirty: bool,
     /// The shared document's version and what it holds, `None` when it was
     /// never written (version 0) or does not read: Sheprd's saved tabs then
     /// stand in for it.
@@ -244,16 +248,18 @@ impl Poller {
             .map(|saved| saved.workspace_id.to_owned())
     }
 
-    /// Drops the cached saved tabs so the next poll re-reads the file even
-    /// when a fast edit lands within the same filesystem timestamp tick.
+    /// Marks the cached saved tabs dirty so the next poll re-reads the file
+    /// even when a fast edit lands within the same filesystem timestamp tick,
+    /// without dropping the last parsed tabs for callers running before then.
     pub(super) fn invalidate_saved(&mut self) {
-        self.saved = None;
+        self.saved_dirty = true;
     }
 
     fn refresh_saved(&mut self, path: &Path) {
+        let dirty = std::mem::take(&mut self.saved_dirty);
         let changed = std::fs::metadata(path).and_then(|file| file.modified());
         match (changed, &self.saved) {
-            (Ok(at), Some((read, _))) if at == *read => {}
+            (Ok(at), Some((read, _))) if !dirty && at == *read => {}
             (Ok(at), _) => self.saved = Some((at, projection::read(path))),
             (Err(_), _) => self.saved = None,
         }
