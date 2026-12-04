@@ -326,7 +326,11 @@ impl Endpoint {
     fn retarget(&mut self, target: ConnectTarget) {
         self.stop();
         self.outage = None;
+        let notifier = self.connection.notifier();
         self.connection = ConnectionBridge::new(target);
+        if let Some(notifier) = notifier {
+            self.connection.set_notifier(notifier);
+        }
         self.detached = false;
         self.attempts = 0;
         self.version_mismatch = None;

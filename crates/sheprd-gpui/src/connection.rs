@@ -41,6 +41,7 @@ pub(crate) struct ConnectionBridge {
     /// Scrollback answers, fenced with the connection like the main inbox.
     pub scrollback: Arc<Mutex<crate::scrollback::Inbox>>,
     sound_cancel: Arc<AtomicBool>,
+    notifier: Option<crate::wake::WakeSender>,
 }
 
 /// One integration operation, independent of the modal dialog response slot.
@@ -147,7 +148,16 @@ impl ConnectionBridge {
             links: Arc::default(),
             retired: Mutex::default(),
             scrollback: Arc::default(),
+            notifier: None,
         }
+    }
+
+    pub(crate) fn set_notifier(&mut self, notifier: crate::wake::WakeSender) {
+        self.notifier = Some(notifier);
+    }
+
+    pub(crate) fn notifier(&self) -> Option<crate::wake::WakeSender> {
+        self.notifier.clone()
     }
 
     fn reset(&mut self, status: ConnectionStatus, active: bool) {
@@ -267,6 +277,7 @@ impl ConnectionBridge {
                 let integrations = self.integrations.clone();
                 let links = self.links.clone();
                 let scrollback = self.scrollback.clone();
+                let notifier = self.notifier.clone();
                 // Drain ordered events even while GPUI is busy; retain only coherent state.
                 spawn(Box::new(move || {
                     while let Ok(event) = client.events.recv() {
@@ -287,13 +298,19 @@ impl ConnectionBridge {
                             Ok(mut links) => links.apply(event),
                             Err(_) => Some(event),
                         });
-                        if let Ok(mut state) = inbox.lock() {
+                        let woke = if let Ok(mut state) = inbox.lock() {
                             match event {
                                 Some(event) => state.apply(event),
                                 // A link answer changes nothing the live state
                                 // holds, but the window polls only when it is dirty.
                                 None => state.dirty = true,
                             }
+                            state.dirty
+                        } else {
+                            false
+                        };
+                        if woke && let Some(notifier) = &notifier {
+                            notifier.wake();
                         }
                     }
                     drained.store(true, Ordering::Release);
