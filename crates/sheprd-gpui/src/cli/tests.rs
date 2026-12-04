@@ -31,6 +31,7 @@ mod open_command;
 mod phone;
 mod pr_create;
 mod pr_merge;
+mod progress;
 mod px0;
 mod quota;
 mod remote;

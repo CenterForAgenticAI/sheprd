@@ -12,6 +12,7 @@ use super::{
     tokens::ResolvedToken,
 };
 use crate::config::{FontConfig, Theme};
+use crate::control::protocol::work::Progress;
 use crate::direction::Logical;
 use gpui::{prelude::*, *};
 use sheprd_client::protocol::AgentStatus;
@@ -483,6 +484,33 @@ pub(super) fn closed_mark(font: &FontConfig, indicators: Indicators, theme: &The
         )
 }
 
+/// What a row shows at its trailing edge, before its badge.
+#[derive(Clone, Copy)]
+pub(super) enum Trailing<'a> {
+    /// The status word the daemon's `state_text` token asks to show, when
+    /// its sidebar config names it, in the dot's color so a status reads at
+    /// a glance, not only by hue.
+    Status(&'a str),
+    /// Progress an agent reported on the space: the amount, led on a
+    /// one-line row by a meter and underlined on a two-line row by a bar.
+    Progress(&'a Progress),
+}
+
+impl<'a> Trailing<'a> {
+    fn progress(self) -> Option<&'a Progress> {
+        match self {
+            Self::Progress(progress) => Some(progress),
+            Self::Status(_) => None,
+        }
+    }
+}
+
+/// A one-line row's progress meter, before scaling, and its thickness.
+const METER: f32 = 28.;
+const METER_HEIGHT: f32 = 4.;
+/// A two-line row's progress bar's thickness.
+const BAR_HEIGHT: f32 = 2.;
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row(
     // Rows are probed by key, not by label: an agent names its workspace, which
@@ -503,10 +531,8 @@ pub(super) fn row(
     arrow: Option<Stateful<Div>>,
     badge: Option<RowBadge>,
     upstream: Option<Upstream>,
-    // The status word the daemon's `state_text` token asks to show, when its
-    // sidebar config names it. Painted at the row's trailing edge in the dot's
-    // color so a status reads at a glance, not only by hue.
-    status_text: Option<&str>,
+    // What the row's trailing edge shows before its badge.
+    trailing: Option<Trailing<'_>>,
     lines: &[Vec<ResolvedToken>],
     cx: &RowContext<'_>,
 ) -> Div {
@@ -517,7 +543,7 @@ pub(super) fn row(
     let teleported = badge.as_ref().is_some_and(|badge| badge.teleported);
     let leading_icon = leading_status(lines);
     let show_status = !configured || leading_icon.is_some() || removing || closed;
-    let status_text = status_text.filter(|_| !configured);
+    let trailing = trailing.filter(|_| !configured);
     // An agent with nothing to say below its name, such as one nested under
     // the workspace that names its place, takes one line.
     let show_detail = match kind {
@@ -596,12 +622,21 @@ pub(super) fn row(
     // The status word keeps its own trailing column, so the label yields to it
     // the same way it yields to a badge, and like the badge it is clipped to
     // the room left rather than painting past the row.
-    let status_width = status_text.map_or(0., |text| {
-        (text.width() as f32 * glyph_width(font))
-            .ceil()
-            .min((available - pr_reserve - gap).max(0.))
+    let amount_width =
+        |progress: &Progress| super::progress::amount_width(progress.state, font, font.size);
+    // A one-line row has no line under it for a bar, so a meter leads the amount.
+    let meter = (!show_detail).then(|| scaled(font, METER));
+    let status_width = trailing.map_or(0., |trailing| {
+        match trailing {
+            Trailing::Status(text) => text.width() as f32 * glyph_width(font),
+            Trailing::Progress(progress) => {
+                amount_width(progress) + meter.map_or(0., |meter| meter + gap)
+            }
+        }
+        .ceil()
+        .min((available - pr_reserve - gap).max(0.))
     });
-    let status_reserve = if status_text.is_some() {
+    let status_reserve = if trailing.is_some() {
         status_width + gap
     } else {
         0.
@@ -804,20 +839,51 @@ pub(super) fn row(
                         })
                 }),
         )
-        .when_some(status_text, |row, text| {
-            row.child(
-                div()
-                    .debug_selector(|| format!("status-{key}"))
-                    .w(px(status_width))
-                    .flex_none()
-                    .h(px(line_height(font)))
-                    .row()
-                    .items_center()
-                    .overflow_hidden()
+        .when_some(trailing, |row, trailing| {
+            let slot = div()
+                .debug_selector(|| format!("status-{key}"))
+                .w(px(status_width))
+                .flex_none()
+                .h(px(line_height(font)))
+                .row()
+                .items_center()
+                .overflow_hidden();
+            row.child(match trailing {
+                Trailing::Status(text) => slot
                     .text_color(rgb(status_color))
                     .child(div().w(px(status_width)).truncate().child(label_text(text))),
-            )
+                Trailing::Progress(progress) => slot
+                    .gap(px(gap))
+                    .when_some(meter, |slot, meter| {
+                        let bar = super::progress::bar(key, progress.state, METER_HEIGHT, theme);
+                        slot.child(div().w(px(meter)).flex_none().child(bar))
+                    })
+                    .child(super::progress::amount_text(
+                        key,
+                        progress.state,
+                        amount_width(progress),
+                        theme,
+                    )),
+            })
         })
+        // A two-line row's bar lies under its label column, in the padding
+        // below the detail line, so the row keeps its height.
+        .when_some(
+            trailing
+                .and_then(Trailing::progress)
+                .filter(|_| show_detail),
+            |row, progress| {
+                let below = look.spacing() / 2. + ((vertical_padding - BAR_HEIGHT) / 2.).max(0.);
+                row.child(
+                    div()
+                        .absolute()
+                        .bottom(px(below))
+                        .inset_s(px(content_x + indent + status_gutter))
+                        .w(px(label_width))
+                        .child(super::progress::bar(key, progress.state, BAR_HEIGHT, theme)),
+                )
+            },
+        )
         .when_some(upstream_trailing, |row, upstream| {
             row.child(
                 div()

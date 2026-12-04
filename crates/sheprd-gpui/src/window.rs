@@ -128,6 +128,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) _poll: Task<()>,
     pub(crate) _prefix_interceptor: Subscription,
     pub(crate) _sidebar_invalidation: Subscription,
+    /// Agents report progress on spaces from any window's panes.
+    pub(crate) _space_progress: Subscription,
     /// Clears `chrome_region` when the terminal takes focus back.
     pub(crate) _terminal_focus: Subscription,
     /// Lists again the tabs carried off to a window that closed.
@@ -566,6 +568,12 @@ impl SheprdWindow {
     /// marks, and re-count the Dock badge on the next tick.
     pub(crate) fn observe_notification_mutes(cx: &mut Context<Self>) -> Subscription {
         cx.observe_global::<crate::notification_mutes::Mutes>(|_, cx| cx.notify())
+    }
+
+    /// An agent reported progress on a space, or a report lapsed: redraw
+    /// the sidebar rows that show it.
+    pub(crate) fn observe_space_progress(cx: &mut Context<Self>) -> Subscription {
+        cx.observe_global::<crate::space_progress::SpaceProgress>(|_, cx| cx.notify())
     }
 
     /// Theme and appearance changes all notify this view, so each one reaches

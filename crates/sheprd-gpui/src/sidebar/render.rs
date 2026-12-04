@@ -609,6 +609,7 @@ impl SheprdWindow {
                         }),
                         status: shown_status,
                         lines,
+                        progress: super::progress::of(cx, &endpoint_id, &id),
                     })),
                     &row_cx,
                 )
