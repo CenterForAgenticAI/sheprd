@@ -546,11 +546,21 @@ impl SheprdWindow {
             return;
         }
         // An endpoint ID can be edited to point elsewhere while Git runs.
-        // Never land the old host's path or terminal on its replacement.
-        if !self.select_worktree_host(&landing.endpoint, &landing.target, cx) {
-            self.local_error = Some(crate::Error::StaleWorkspace.localize());
-            return;
-        }
+        // Never land the old host's path or terminal on its replacement. A
+        // landing in the background keeps whichever host is selected now.
+        let background = if landing.focus {
+            if !self.select_worktree_host(&landing.endpoint, &landing.target, cx) {
+                self.local_error = Some(crate::Error::StaleWorkspace.localize());
+                return;
+            }
+            None
+        } else {
+            let Some(scope) = self.worktree_host_scope(&landing.endpoint, &landing.target) else {
+                self.local_error = Some(crate::Error::StaleWorkspace.localize());
+                return;
+            };
+            Some(scope)
+        };
         if matches!(ask, Ask::Create { .. }) {
             if let Some(note) = landing.note {
                 self.write_note(Some(landing.endpoint.clone()), note, path.clone(), cx);
@@ -582,7 +592,7 @@ impl SheprdWindow {
                 chosen,
                 landing.label,
                 path.into(),
-                landing.focus,
+                background,
                 window,
                 cx,
             );

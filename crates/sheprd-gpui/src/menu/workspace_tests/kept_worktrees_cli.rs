@@ -155,3 +155,44 @@ fn its_setup_tab_starts_without_taking_the_front(cx: &mut TestAppContext) {
         })
     });
 }
+
+/// Selecting another host while Git runs is the person's choice: the made
+/// checkout lands on the host it was asked on without selecting it again.
+#[gpui::test]
+fn a_creation_lands_on_its_host_without_selecting_it_again(cx: &mut TestAppContext) {
+    let (view, cx, _) = window(cx, LINKED, Some(true));
+    let answer = KeptAnswer::default();
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints.push(crate::endpoint::Endpoint::new(
+                "ssh:box".into(),
+                "Box".into(),
+                sheprd_client::ConnectTarget::Ssh {
+                    target: "box".into(),
+                    session: "work".into(),
+                },
+                true,
+            ));
+            let elsewhere = view.endpoints.len() - 1;
+            view.selected_endpoint = elsewhere;
+            view.kept_worktree_done.push(KeptDone::Checkout {
+                request: "kept-cli-4".into(),
+                landing: Box::new(KeptLanding::in_background(
+                    view.endpoints[0].connection.target.clone(),
+                    answer.clone(),
+                    "lane",
+                )),
+                result: made("lane"),
+            });
+            view.poll_kept_worktree(window, cx);
+            assert_eq!(view.selected_endpoint, elsewhere, "the host stays selected");
+            let here = crate::browser::scope(&view.endpoints[0]);
+            let kept = view.kept_workspace_in(&here, Path::new(NEW), cx).unwrap();
+            assert_eq!(
+                answer.take().unwrap().unwrap().workspace,
+                kept,
+                "kept on the host it was asked on"
+            );
+        })
+    });
+}
