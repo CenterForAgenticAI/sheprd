@@ -26,7 +26,7 @@ settings-fleet-reason-lost = 잃어버림
 settings-fleet-reason-compromised = 보안이 뚫림
 settings-fleet-reason-retired = 더 이상 쓰지 않음
 settings-fleet-remove-only = 모든 곳에서 제거했습니다. 이 기기가 추가한 것은 남습니다.
-settings-fleet-remove-with = 구성원 { $members }명과 함께 모든 곳에서 제거했습니다
+settings-fleet-remove-with = 모든 곳에서 제거했습니다. 이 기기가 추가한 구성원 { $members }명과 호스트 { $hosts }대도 함께 제거했습니다.
 settings-fleet-host-line = { $member }이(가) 추가함 · { $allowed ->
     [0] 허용된 컴퓨터 없음
    *[other] 컴퓨터 { $allowed }대 허용
@@ -71,7 +71,10 @@ settings-fleet-join-ask = 이 휴대폰을 승인할까요? 플릿의 모든 She
 settings-fleet-admit = 승인
 settings-fleet-machine-elsewhere = 다른 플릿에 속함
 settings-fleet-join-card = { $machine }에 이미 플릿이 있습니다
-settings-fleet-join-card-description = 구성원 { $members }명
+settings-fleet-join-card-description = 구성원 { $members }명 · { $hosts ->
+    [0] 호스트 없음
+   *[other] 호스트 { $hosts }대
+}. 참여하면 그 구성원들이 이 컴퓨터에 연결하고, 이 컴퓨터도 그들에게 연결합니다. 이 Sheprd가 SSH로 { $machine }에 연결하므로 { $machine }이(가) 바로 승인합니다.
 settings-fleet-join-card-join = { $machine }의 플릿에 참여
 settings-fleet-join-card-through = { $machine } 경유
 settings-fleet-join-card-create = 내 플릿 만들기

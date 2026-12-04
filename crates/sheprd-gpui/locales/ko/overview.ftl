@@ -13,10 +13,38 @@ overview-settled = 정리됨
 overview-closed = 닫힘
 overview-alerts = 최근 알림
 overview-long-idle = 유휴 { $count }개 더
-overview-row-detail = { $workspace } · { $detail }
+# 에이전트 통합이 하는 일을 알려 주지 않을 때 행의 셋째 줄입니다. "pi · 입력 대기"처럼 이름 다음에 상태가 옵니다.
+overview-row-doing = { $agent } · { $state }
+# 행의 에이전트가 연결된 워크트리가 아니라 저장소 자체 폴더에서 일할 때의 위치입니다.
+overview-main-checkout = 기본 체크아웃
+# 요약 옆의 목록/보드 전환입니다.
+overview-mode-list = 목록
+overview-mode-board = 보드
+# 보드 열 아래 문구입니다. 누르면 유휴 에이전트가 있는 목록을 보여 줍니다.
+overview-board-idle = 유휴 에이전트 { $count }개 · 목록에서 보기
+# 호스트별 칩 앞에서 모든 호스트의 에이전트를 보여 주는 칩입니다.
+overview-all-hosts = 모든 호스트
 overview-wakes = { $time }에 깨어남
 overview-woke = 깨어남
 overview-run-failed = 실행 실패: { $title }
+# 목록 옆 세부 정보 패인입니다. 마지막으로 누른 행을 보여 줍니다.
+overview-inspector-where = 위치
+overview-inspector-host = 실행 호스트
+overview-inspector-repository = 저장소
+overview-inspector-workspace = 워크스페이스
+overview-inspector-folder = 폴더
+overview-inspector-checkout = 체크아웃
+overview-inspector-branch = 브랜치
+# 브랜치가 업스트림보다 앞선 커밋 수와 뒤처진 커밋 수입니다.
+overview-inspector-drift = ↑{ $ahead } ↓{ $behind }
+overview-inspector-pull-request = 풀 리퀘스트
+overview-checks-passed = 검사 통과
+overview-checks-failed = 검사 실패
+overview-checks-pending = 검사 실행 중
+overview-inspector-doing = 하는 일
+overview-inspector-output = 마지막 출력
+# 이 에이전트에게 보내려고 대기열에 넣은 답장입니다.
+overview-inspector-replies = 답장
 overview-reopen = 다시 열기
 overview-forget = 잊기
 overview-snooze = 미루기

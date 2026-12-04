@@ -13,6 +13,8 @@ orchestrator-comment-placeholder = 댓글 남기기…
 orchestrator-branch-placeholder = 브랜치 이름
 orchestrator-extra-placeholder = 추가 지시, 그대로 덧붙입니다(선택 사항)
 orchestrator-model-placeholder = 에이전트 기본값
+# 비어 있는 모델 칸 아래 문구: 에이전트 기본값 대신 시작할 모델입니다.
+orchestrator-model-picked = 비워 두면 채팅에서 마지막으로 고른 { $model }(으)로 시작합니다
 orchestrator-no-repositories-yet = 아직 저장소가 없습니다
 orchestrator-projects = 프로젝트 { $count }개
 orchestrator-no-github-remote = GitHub 원격 없음

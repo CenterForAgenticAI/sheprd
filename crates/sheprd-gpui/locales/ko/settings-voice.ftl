@@ -38,4 +38,5 @@ settings-voice-transcription-footer = 음성 모드에서 말한 내용은 오�
 settings-voice-transcription-save = 이 제공자 사용
 settings-voice-elevenlabs-not-id = 키의 ID로 보입니다. sk_로 시작하는 키 자체를 붙여 넣으세요. ElevenLabs는 키를 만들 때 한 번만 보여 줍니다.
 settings-voice-elevenlabs-permissions = ElevenLabs에서 키 권한을 제한했다면 Text to Speech를 허용하고, 내 음성 불러오기를 쓰려면 Voices: Read도 허용하세요. ElevenLabs로 음성 모드를 받아쓰려면 Speech to Text도 필요합니다.
+settings-voice-gemini-key = Google AI Studio(https://aistudio.google.com/apikey)에서 Gemini API 키를 만드세요. 무료 등급에서는 Google이 보낸 내용을 제품 개선에 쓸 수 있습니다.
 settings-voice-transcription-elevenlabs-permissions = ElevenLabs에서 키 권한을 제한했다면 Speech to Text를 허용하세요.

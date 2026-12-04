@@ -27,10 +27,12 @@ sidebar-status-working = 작업 중
 sidebar-status-blocked = 입력 대기
 sidebar-status-done = 완료
 sidebar-status-idle = 유휴
+sidebar-status-closed = 닫힘
 sidebar-status-unknown = 알 수 없음
 
 sidebar-spoken-separator = {", "}
 sidebar-spoken-linked-worktree = 연결된 워크트리
+sidebar-spoken-closed-folder = 닫힌 폴더
 sidebar-spoken-shared-checkout = 기본 체크아웃 공유
 sidebar-spoken-shared-checkout-contended = 작업 중인 에이전트와 기본 체크아웃 공유
 sidebar-spoken-connected = 연결됨

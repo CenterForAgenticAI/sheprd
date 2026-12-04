@@ -24,6 +24,8 @@ settings-sidebar-counts-pull-request = 풀 리퀘스트
 settings-sidebar-counts-local = 커밋 안 한 변경
 settings-sidebar-placement-panel = 별도 섹션
 settings-sidebar-placement-nested = 워크스페이스 아래
+settings-sidebar-agent-tab-names = 스페이스에 탭 이름 표시
+settings-sidebar-agent-tab-names-description = 워크스페이스 아래에 에이전트를 나열할 때 각 에이전트 옆에 탭 이름을 표시합니다.
 
 ## 호스트 색입니다.
 
