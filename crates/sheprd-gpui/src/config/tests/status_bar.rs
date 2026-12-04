@@ -23,7 +23,7 @@ fn status_bar_items_default_to_the_full_bar() -> anyhow::Result<()> {
 #[test]
 fn status_bar_items_parse_and_report_unknown_keys() -> anyhow::Result<()> {
     let config = Config::parse(
-        "[status_bar]\nusage = 'compact'\nsystem_load = 'compact'\nkeep_awake = false\ntheme = 'icon'\nshortcuts = 'hidden'\nreport_issue = 'icon'\nclock = true\n",
+        "[status_bar]\nusage = 'compact'\nsystem_load = 'compact'\nhosts = false\nkeep_awake = false\ntheme = 'icon'\nshortcuts = 'hidden'\nreport_issue = 'icon'\nclock = true\n",
     )?;
     assert_eq!(
         config.status_bar,
@@ -33,6 +33,7 @@ fn status_bar_items_parse_and_report_unknown_keys() -> anyhow::Result<()> {
             system_load: Detail::Compact,
             gpu_detail: Detail::Detailed,
             disk_detail: Detail::Detailed,
+            hosts: false,
             keep_awake: false,
             keep_awake_scope: Default::default(),
             keep_awake_on_launch: false,
@@ -64,6 +65,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
     let edits = [
         Edit::Usage(Detail::Compact),
         Edit::SystemLoad(Detail::Compact),
+        Edit::Hosts(false),
         Edit::KeepAwake(false),
         Edit::KeepAwakeOnLaunch(true),
         Edit::Theme(Button::Icon),
@@ -86,6 +88,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
             system_load: Detail::Compact,
             gpu_detail: Detail::Detailed,
             disk_detail: Detail::Detailed,
+            hosts: false,
             keep_awake: false,
             keep_awake_scope: Default::default(),
             keep_awake_on_launch: true,

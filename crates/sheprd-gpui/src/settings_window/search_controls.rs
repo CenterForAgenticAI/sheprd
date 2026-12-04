@@ -282,6 +282,12 @@ impl SettingsWindow {
                         c.show_network_quality,
                         Preference::ShowNetworkQuality(!c.show_network_quality),
                     ),
+                    "status-hosts" => (
+                        c.status_bar.hosts,
+                        Preference::StatusBar(crate::config::status_bar::Edit::Hosts(
+                            !c.status_bar.hosts,
+                        )),
+                    ),
                     "status-keep-awake" => (
                         c.status_bar.keep_awake,
                         Preference::StatusBar(crate::config::status_bar::Edit::KeepAwake(
