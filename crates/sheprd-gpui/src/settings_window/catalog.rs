@@ -291,6 +291,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Indicators,
+        "indicators-edge-light-enabled",
+        "settings-indicators-edge-light-enabled",
+        "settings-indicators-edge-light-enabled-description",
+    ),
+    entry(
+        Section::Indicators,
         "indicators-edge-light-color",
         "settings-indicators-edge-light-color",
         "settings-indicators-edge-light-color-description",

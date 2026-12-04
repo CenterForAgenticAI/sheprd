@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used)]
 
-use super::{AgentStatus, FRAC_PI_2, Paint, Ring, WINDOW_RADIUS};
+use super::{AgentStatus, EdgeLight, FRAC_PI_2, Paint, Ring, WINDOW_RADIUS, cue_layer, layer};
 use gpui::{Bounds, Pixels, Point, point, px, rgb, size};
 
 fn bounds(w: f32, h: f32) -> Bounds<Pixels> {
@@ -118,4 +118,48 @@ fn custom_color_keeps_two_attention_beats_and_a_quieter_idle_breath() {
     assert!(first > second && second > trough);
     let breath = alpha(AgentStatus::Idle, 0.5);
     assert!(breath > alpha(AgentStatus::Idle, 0.) && breath < trough);
+}
+
+/// The off switch darkens the perimeter whatever the focused agent is doing;
+/// the default configuration keeps the light on.
+#[test]
+fn the_light_draws_only_while_enabled_and_the_status_says_something() {
+    let on = EdgeLight::default();
+    for status in [
+        AgentStatus::Working,
+        AgentStatus::Blocked,
+        AgentStatus::Done,
+        AgentStatus::Idle,
+    ] {
+        assert!(layer(status, on, false).is_some(), "{status:?}");
+    }
+    assert!(layer(AgentStatus::Unknown, on, false).is_none());
+    let off = EdgeLight {
+        enabled: false,
+        ..on
+    };
+    for status in [
+        AgentStatus::Working,
+        AgentStatus::Blocked,
+        AgentStatus::Done,
+        AgentStatus::Idle,
+        AgentStatus::Unknown,
+    ] {
+        assert!(layer(status, off, false).is_none(), "{status:?}");
+    }
+}
+
+/// Every interaction cue goes dark with the light, not only the status one.
+#[test]
+fn no_cue_draws_while_the_switch_is_off() {
+    use sheprd_control_protocol::protocol::modal::CueKind;
+    let on = EdgeLight::default();
+    let off = EdgeLight {
+        enabled: false,
+        ..on
+    };
+    for &cue in CueKind::ALL {
+        assert!(cue_layer(cue, on, false).is_some(), "{cue:?}");
+        assert!(cue_layer(cue, off, false).is_none(), "{cue:?}");
+    }
 }
