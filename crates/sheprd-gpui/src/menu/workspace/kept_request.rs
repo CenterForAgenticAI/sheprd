@@ -22,18 +22,28 @@ pub(crate) struct Created {
     pub(crate) branch: String,
 }
 
+/// Why a command-line creation made no workspace, for the caller to word.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum NotMade {
+    /// Git refused, in its own words.
+    Refused(String),
+    /// Git made the checkout at `path`, but no workspace could be kept for
+    /// it, as when its host was removed meanwhile.
+    Unkept { path: String },
+}
+
 /// Where a command-line creation reports how it ended, once Git and the
-/// landing are done: what it made, or why it did not, for the caller.
+/// landing are done: what it made, or why it did not.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct Answer(Rc<RefCell<Option<Result<Created, String>>>>);
+pub(crate) struct Answer(Rc<RefCell<Option<Result<Created, NotMade>>>>);
 
 impl Answer {
     /// How the creation ended, once it has; taken, so it is told once.
-    pub(crate) fn take(&self) -> Option<Result<Created, String>> {
+    pub(crate) fn take(&self) -> Option<Result<Created, NotMade>> {
         self.0.borrow_mut().take()
     }
 
-    fn tell(&self, result: Result<Created, String>) {
+    fn tell(&self, result: Result<Created, NotMade>) {
         *self.0.borrow_mut() = Some(result);
     }
 }
@@ -144,22 +154,26 @@ impl SheprdWindow {
         made: crate::Result<String>,
         cx: &App,
     ) {
-        let told = made.map_err(|error| error.to_string()).and_then(|path| {
-            let workspace = self
-                .endpoints
-                .iter()
-                .find(|known| known.id == endpoint)
-                .and_then(|known| {
-                    self.kept_workspace_in(&crate::browser::scope(known), Path::new(&path), cx)
+        let told = made
+            .map_err(|error| NotMade::Refused(error.to_string()))
+            .and_then(|path| {
+                let Some(workspace) = self
+                    .endpoints
+                    .iter()
+                    .find(|known| known.id == endpoint)
+                    .and_then(|known| {
+                        self.kept_workspace_in(&crate::browser::scope(known), Path::new(&path), cx)
+                    })
+                else {
+                    return Err(NotMade::Unkept { path });
+                };
+                Ok(Created {
+                    host: endpoint.to_owned(),
+                    workspace,
+                    path,
+                    branch: asked.branch,
                 })
-                .ok_or_else(|| format!("Made {path}, but could not keep a workspace for it"))?;
-            Ok(Created {
-                host: endpoint.to_owned(),
-                workspace,
-                path,
-                branch: asked.branch,
-            })
-        });
+            });
         asked.answer.tell(told);
     }
 }

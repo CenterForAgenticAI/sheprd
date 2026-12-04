@@ -4,7 +4,7 @@
 
 use super::kept_worktrees::{LINKED, NEW, window};
 use crate::menu::{
-    KeptAnswer, KeptCreated, KeptDone,
+    KeptAnswer, KeptCreated, KeptDone, KeptNotMade,
     workspace::{Ask, KeptLanding},
 };
 use gpui::TestAppContext;
@@ -87,7 +87,9 @@ fn a_refused_creation_answers_with_the_reason_and_leaves_the_window_alone(cx: &m
     });
     assert_eq!(
         answer.take(),
-        Some(Err(crate::Error::InvalidBranchName.to_string()))
+        Some(Err(KeptNotMade::Refused(
+            crate::Error::InvalidBranchName.to_string()
+        )))
     );
 }
 

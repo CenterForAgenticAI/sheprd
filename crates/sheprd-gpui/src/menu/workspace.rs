@@ -20,7 +20,9 @@ mod shared_notice;
 mod source;
 mod target;
 
-pub(crate) use kept_request::{Answer as KeptAnswer, Created as KeptCreated};
+pub(crate) use kept_request::{
+    Answer as KeptAnswer, Created as KeptCreated, NotMade as KeptNotMade,
+};
 pub(super) use kept_worktrees::Ask;
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub(crate) use kept_worktrees::Landing as KeptLanding;

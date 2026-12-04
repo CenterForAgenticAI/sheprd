@@ -6,7 +6,7 @@ use crate::{
         Caller, ErrorCode, Response,
         work::{CREATE_WAIT_SECONDS, Reply, WorktreeInfo},
     },
-    menu::{KeptAnswer, KeptCreated, Page, WorkspaceAction},
+    menu::{KeptAnswer, KeptCreated, KeptNotMade, Page, WorkspaceAction},
 };
 use gpui::{App, Context, Point, Window};
 use std::time::Duration;
@@ -173,7 +173,7 @@ pub(super) fn at_once(backend: Option<sheprd_backend::WorktreeBackend>) -> Resul
 }
 
 /// How a creation without the dialog ended, for its caller.
-fn created(result: Result<KeptCreated, String>) -> Response {
+fn created(result: Result<KeptCreated, KeptNotMade>) -> Response {
     match result {
         Ok(created) => Response::Work {
             reply: Reply::Worktrees {
@@ -187,7 +187,11 @@ fn created(result: Result<KeptCreated, String>) -> Response {
                 }],
             },
         },
-        Err(message) => Response::error(ErrorCode::Failed, message),
+        Err(KeptNotMade::Refused(message)) => Response::error(ErrorCode::Failed, message),
+        Err(KeptNotMade::Unkept { path }) => Response::error(
+            ErrorCode::Failed,
+            format!("Made {path}, but could not keep a workspace for it"),
+        ),
     }
 }
 
