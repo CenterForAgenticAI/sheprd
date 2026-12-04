@@ -409,6 +409,8 @@ pub(super) struct Palette {
     answered: std::collections::HashSet<(String, sheprd_chat_protocol::PermissionId)>,
     /// Chat transcript revisions when entries were prepared.
     chat_revisions: Vec<(String, u64, u64)>,
+    /// Last Unix second a live row timer triggered a palette redraw.
+    last_time_tick_secs: u64,
     query: String,
     error: Option<String>,
     projects: projects::Collection,
@@ -696,6 +698,7 @@ impl SheprdWindow {
             project_chips: Vec::new(),
             answered: Default::default(),
             chat_revisions: Vec::new(),
+            last_time_tick_secs: crate::chat::now_ms() / 1000,
             query: String::new(),
             error: None,
             projects: projects::Collection::default(),
@@ -963,6 +966,10 @@ impl SheprdWindow {
             self.prepare_palette_entries(&mut palette, notes, cx);
             self.menu.palette = Some(palette);
             self.rank_palette(Selection::Keep, cx);
+        } else if let Some(palette) = &mut self.menu.palette
+            && palette.tick_time(crate::chat::now_ms() / 1000)
+        {
+            cx.notify();
         }
     }
 }

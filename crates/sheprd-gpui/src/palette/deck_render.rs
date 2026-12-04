@@ -199,8 +199,11 @@ impl SheprdWindow {
                         chip_shell(theme, active, primary, chip_font)
                             .id(("palette-deck-chip-project", index))
                             .debug_selector(move || format!("palette-deck-chip-project-{index}"))
+                            .max_w(px(180.))
+                            .min_w_0()
+                            .overflow_hidden()
                             .child(dot(if active { on_fill(primary) } else { color }, 6.))
-                            .child(name)
+                            .child(div().min_w_0().truncate().child(name))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.set_palette_quick_filter(filter.clone(), cx);
                                 refocus(this, window, cx);
@@ -259,8 +262,11 @@ impl SheprdWindow {
                         chip_shell(theme, active, primary, chip_font)
                             .id(("palette-nav-project", index))
                             .debug_selector(move || format!("palette-deck-chip-project-{index}"))
+                            .max_w(px(180.))
+                            .min_w_0()
+                            .overflow_hidden()
                             .child(dot(if active { on_fill(primary) } else { color }, 6.))
-                            .child(name)
+                            .child(div().min_w_0().truncate().child(name))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.set_palette_quick_filter(filter.clone(), cx);
                                 if let Some(palette) = &this.menu.palette {
@@ -517,7 +523,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         let container = div().flex_none().row().items_center().gap(px(6.));
         if is_blocked && let Some(prompt) = &entry.deck.inline_prompt {
-            return self.render_inline_buttons(container, row_index, prompt, meta_size, cx);
+            return self.render_inline_buttons(row_index, prompt, meta_size, cx);
         }
         if entry.deck.answered {
             let ready = theme.ink(theme.palette[2]);
@@ -553,19 +559,20 @@ impl SheprdWindow {
                     .child(fl!("palette-deck-needs-you")),
             );
         }
+        let now_ms = crate::chat::now_ms();
         let show_badge = !entry.badge.is_empty()
             && (entry.status.is_none() || (entry.deck.pr.is_none() && entry.deck.time.is_none()));
         container
             .when_some(entry.deck.pr.as_ref(), |row, pr| {
                 row.child(render_pr_pill(pr, theme, meta_size))
             })
-            .when_some(entry.deck.time.as_ref(), |row, time| {
+            .when_some(entry.deck.time, |row, time| {
                 row.child(
                     div()
                         .flex_none()
                         .text_size(px(meta_size))
                         .text_color(rgb(theme.muted))
-                        .child(time.clone()),
+                        .child(time.format(now_ms)),
                 )
             })
             .when(show_badge, |row| {
@@ -584,7 +591,6 @@ impl SheprdWindow {
 
     fn render_inline_buttons(
         &self,
-        container: Div,
         row_index: usize,
         prompt: &InlinePrompt,
         meta_size: f32,
@@ -594,64 +600,80 @@ impl SheprdWindow {
         let red_fill = theme.palette[1];
         let red_hover = mix(red_fill, 0x000000, 12);
         let secondary_border = mix(theme.surface, theme.muted, 42);
-        container.children(
-            prompt
-                .options
-                .iter()
-                .enumerate()
-                .map(|(opt_index, option)| {
-                    let pane_id = prompt.chat_pane_id.clone();
-                    let permission_id = prompt.permission_id;
-                    let command = option.command.clone();
-                    let primary = option.primary;
-                    div()
-                        .id((
-                            "palette-inline-action",
-                            (row_index as u64) * 8 + opt_index as u64,
-                        ))
-                        .debug_selector(move || {
-                            format!("palette-inline-action-{row_index}-{opt_index}")
-                        })
-                        .flex_none()
-                        .px(px(9.))
-                        .py(px(3.))
-                        .rounded(px(corners::CONTROL))
-                        .border_1()
-                        .text_size(px(meta_size))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_pointer()
-                        .map(|button| {
-                            if primary {
-                                button
-                                    .bg(rgb(red_fill))
-                                    .border_color(rgb(red_fill))
-                                    .text_color(rgb(on_fill(red_fill)))
-                                    .hover(move |s| s.bg(rgb(red_hover)))
-                            } else {
-                                button
-                                    .bg(rgb(theme.surface))
-                                    .border_color(rgb(secondary_border))
-                                    .text_color(rgb(theme.foreground))
-                                    .hover(|s| s.bg(rgb(theme.active)))
-                            }
-                        })
-                        .child(option.label.clone())
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            this.answer_palette_inline(
-                                pane_id.clone(),
-                                permission_id,
-                                command.clone(),
-                                cx,
-                            );
-                            if let Some(palette) = &this.menu.palette {
-                                let focus = palette.search.read(cx).focus.clone();
-                                window.focus(&focus, cx);
-                            }
-                        }))
-                }),
-        )
+        // Share a bounded width budget so two long single-choice answers
+        // truncate cleanly and never overflow narrow windows (e.g. 360px).
+        div()
+            .flex_shrink(1.)
+            .min_w_0()
+            .max_w(relative(0.46))
+            .row()
+            .items_center()
+            .gap(px(6.))
+            .children(
+                prompt
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(opt_index, option)| {
+                        let pane_id = prompt.chat_pane_id.clone();
+                        let target = prompt.target.clone();
+                        let endpoint = prompt.endpoint.clone();
+                        let permission_id = prompt.permission_id;
+                        let command = option.command.clone();
+                        let primary = option.primary;
+                        div()
+                            .id((
+                                "palette-inline-action",
+                                (row_index as u64) * 8 + opt_index as u64,
+                            ))
+                            .debug_selector(move || {
+                                format!("palette-inline-action-{row_index}-{opt_index}")
+                            })
+                            .flex_shrink(1.)
+                            .min_w_0()
+                            .max_w(px(160.))
+                            .overflow_hidden()
+                            .px(px(9.))
+                            .py(px(3.))
+                            .rounded(px(corners::CONTROL))
+                            .border_1()
+                            .text_size(px(meta_size))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .map(|button| {
+                                if primary {
+                                    button
+                                        .bg(rgb(red_fill))
+                                        .border_color(rgb(red_fill))
+                                        .text_color(rgb(on_fill(red_fill)))
+                                        .hover(move |s| s.bg(rgb(red_hover)))
+                                } else {
+                                    button
+                                        .bg(rgb(theme.surface))
+                                        .border_color(rgb(secondary_border))
+                                        .text_color(rgb(theme.foreground))
+                                        .hover(|s| s.bg(rgb(theme.active)))
+                                }
+                            })
+                            .child(div().min_w_0().truncate().child(option.label.clone()))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                cx.stop_propagation();
+                                this.answer_palette_inline(
+                                    pane_id.clone(),
+                                    target.clone(),
+                                    endpoint.clone(),
+                                    permission_id,
+                                    command.clone(),
+                                    cx,
+                                );
+                                if let Some(palette) = &this.menu.palette {
+                                    let focus = palette.search.read(cx).focus.clone();
+                                    window.focus(&focus, cx);
+                                }
+                            }))
+                    }),
+            )
     }
 
     /// Compact footer hint bar showing active Command Deck shortcuts.

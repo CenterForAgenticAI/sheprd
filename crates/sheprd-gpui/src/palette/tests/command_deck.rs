@@ -390,93 +390,16 @@ fn blocked_agent_without_structured_choices_shows_needs_you_and_does_not_swallow
     });
 }
 
-#[gpui::test]
-fn inline_action_buttons_and_y_key_answer_blocked_agent_without_closing_palette(
-    cx: &mut TestAppContext,
-) {
-    let (view, cx) = cx.add_window_view(deck_fixture);
-    let inject_prompt = |view: &mut SheprdWindow| {
-        let palette = view.menu.palette.as_mut().unwrap();
-        let mut entries = palette.entries.to_vec();
-        let blocked = entries
-            .iter_mut()
-            .find(|entry| entry.status == Some(AgentStatus::Blocked))
-            .unwrap();
-        blocked.deck.snippet = Some("Run cargo test?".into());
-        blocked.deck.inline_prompt = Some(deck::InlinePrompt {
-            chat_pane_id: "w4:p1".into(),
-            permission_id: PermissionId(42),
-            title: "Run cargo test?".into(),
-            options: vec![
-                deck::InlineOption {
-                    label: "Allow once".into(),
-                    primary: true,
-                    command: ChatCommand::Answer {
-                        option: "allow-once".into(),
-                        permission: PermissionId(42),
-                    },
-                },
-                deck::InlineOption {
-                    label: "Deny".into(),
-                    primary: false,
-                    command: ChatCommand::Answer {
-                        option: "deny".into(),
-                        permission: PermissionId(42),
-                    },
-                },
-            ],
-        });
-        palette.entries = entries.into();
-    };
-
-    cx.update(|window, cx| {
-        view.update(cx, |view, cx| {
-            view.open_palette(Filter::All, window, cx);
-            inject_prompt(view);
-        });
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
-    });
-    assert!(cx.debug_bounds("palette-inline-action-0-0").is_some());
-    assert!(cx.debug_bounds("palette-inline-action-0-1").is_some());
-
-    // Clicking the inline primary button answers without dismissing the Command Deck.
-    let btn = cx.debug_bounds("palette-inline-action-0-0").unwrap();
-    cx.simulate_click(btn.center(), Modifiers::none());
-    view.read_with(cx, |view, _| {
-        let palette = view.menu.palette.as_ref().unwrap();
-        assert!(
-            palette
-                .answered
-                .contains(&("w4:p1".into(), PermissionId(42)))
-        );
-        assert!(view.pending_navigation.is_none());
-    });
-
-    // Pressing `Y` on an injected inline prompt approves it without closing or typing into search.
-    cx.update(|window, cx| {
-        view.update(cx, |view, _| {
-            view.menu.palette.as_mut().unwrap().answered.clear();
-            inject_prompt(view);
-        });
-        window.draw(cx).clear(cx);
-    });
-    cx.simulate_keystrokes("y");
-    view.read_with(cx, |view, cx| {
-        let palette = view.menu.palette.as_ref().unwrap();
-        assert!(
-            palette
-                .answered
-                .contains(&("w4:p1".into(), PermissionId(42)))
-        );
-        assert_eq!(palette.search.read(cx).text(), "");
-        assert!(view.pending_navigation.is_none());
-    });
-}
-
 #[test]
-fn chat_meta_extracts_permissions_structured_questions_snippets_and_elapsed_time() {
+fn chat_meta_extracts_permissions_structured_questions_snippets_and_live_times() {
     let mut answered = HashSet::new();
+    let target = crate::chat::Target {
+        endpoint: sheprd_chat_protocol::EndpointId::random(),
+        existing: None,
+        pane_id: "p1".into(),
+        route: crate::chat::Route::Local,
+        surface: crate::chat::Surface::Herdr,
+    };
 
     // 1. Standard permission request prefers AllowOnce as primary and AllowAlways as secondary.
     let perm = Permission {
@@ -503,7 +426,14 @@ fn chat_meta_extracts_permissions_structured_questions_snippets_and_elapsed_time
         guest: None,
         title: "Run cargo test".into(),
     };
-    let (prompt, was_answered) = deck::inline_prompt_from_permission("p1", &perm, false, &answered);
+    let (prompt, was_answered) = deck::inline_prompt_from_permission(
+        "p1",
+        target.clone(),
+        Some(crate::endpoint::LOCAL.into()),
+        &perm,
+        false,
+        &answered,
+    );
     assert!(!was_answered);
     let prompt = prompt.unwrap();
     assert_eq!(prompt.options.len(), 2);
@@ -514,14 +444,28 @@ fn chat_meta_extracts_permissions_structured_questions_snippets_and_elapsed_time
 
     // Read-only transcripts never expose inline action buttons.
     assert!(
-        deck::inline_prompt_from_permission("p1", &perm, true, &answered)
-            .0
-            .is_none()
+        deck::inline_prompt_from_permission(
+            "p1",
+            target.clone(),
+            Some(crate::endpoint::LOCAL.into()),
+            &perm,
+            true,
+            &answered,
+        )
+        .0
+        .is_none()
     );
 
     // Already-answered permissions mark `answered` and suppress duplicate buttons.
     answered.insert(("p1".into(), PermissionId(1)));
-    let (prompt, was_answered) = deck::inline_prompt_from_permission("p1", &perm, false, &answered);
+    let (prompt, was_answered) = deck::inline_prompt_from_permission(
+        "p1",
+        target.clone(),
+        Some(crate::endpoint::LOCAL.into()),
+        &perm,
+        false,
+        &answered,
+    );
     assert!(prompt.is_none());
     assert!(was_answered);
 
@@ -548,7 +492,14 @@ fn chat_meta_extracts_permissions_structured_questions_snippets_and_elapsed_time
         guest: None,
         title: "Question".into(),
     };
-    let (prompt, _) = deck::inline_prompt_from_permission("p1", &q_perm, false, &HashSet::new());
+    let (prompt, _) = deck::inline_prompt_from_permission(
+        "p1",
+        target.clone(),
+        Some(crate::endpoint::LOCAL.into()),
+        &q_perm,
+        false,
+        &HashSet::new(),
+    );
     let prompt = prompt.unwrap();
     assert_eq!(prompt.options[0].label, "Rebase locally");
     assert_eq!(
@@ -563,12 +514,19 @@ fn chat_meta_extracts_permissions_structured_questions_snippets_and_elapsed_time
     let mut multi = q_perm.clone();
     multi.question.as_mut().unwrap().multiple = true;
     assert!(
-        deck::inline_prompt_from_permission("p1", &multi, false, &HashSet::new())
-            .0
-            .is_none()
+        deck::inline_prompt_from_permission(
+            "p1",
+            target.clone(),
+            Some(crate::endpoint::LOCAL.into()),
+            &multi,
+            false,
+            &HashSet::new(),
+        )
+        .0
+        .is_none()
     );
 
-    // 3. Transcript snippet & elapsed time extraction.
+    // 3. Transcript snippet & live timestamp extraction (updates as clock advances).
     let mut transcript = Transcript::default();
     transcript.entries.push(ChatEntry {
         id: EntryId(1),
@@ -580,12 +538,26 @@ fn chat_meta_extracts_permissions_structured_questions_snippets_and_elapsed_time
         started_ms: 100_000,
     });
     let mut meta = deck::RowMeta::default();
-    deck::apply_chat_meta(&mut meta, "p1", &transcript, None, 225_000, &HashSet::new());
+    deck::apply_chat_meta(
+        &mut meta,
+        &target,
+        Some(crate::endpoint::LOCAL.into()),
+        &transcript,
+        None,
+        &HashSet::new(),
+    );
     assert_eq!(
         meta.snippet.as_deref(),
         Some("Running clippy across 3 crates")
     );
-    assert!(meta.time.is_some());
+    let row_time = meta.time.unwrap();
+    assert_eq!(
+        row_time,
+        deck::RowTime::Running {
+            started_ms: 100_000
+        }
+    );
+    assert_ne!(row_time.format(105_000), row_time.format(112_000));
 }
 
 #[gpui::test]

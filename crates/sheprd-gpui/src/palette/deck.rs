@@ -5,7 +5,9 @@
 use super::{Action, Entry, Palette, Selection, search};
 use crate::{
     NavigationTarget, SheprdWindow,
+    chat::{Surface as ChatSurface, Target as ChatTarget},
     config::Theme,
+    i18n::{Localize, fl},
     icons::AgentIcon,
     notifications::safe_text,
     pull_request::{Input as PrInput, Tone as PrTone},
@@ -81,10 +83,37 @@ pub(super) struct InlineOption {
     pub(super) command: ChatCommand,
 }
 
+/// Timestamp driving a row's live elapsed or relative age label, formatted
+/// when painted so timers stay current while the Command Deck remains open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowTime {
+    /// Active turn running since `started_ms` (Unix ms): formatted as elapsed duration.
+    Running { started_ms: u64 },
+    /// Last completed turn or activity at `at_ms` (Unix ms): formatted as relative age.
+    Since { at_ms: u64 },
+}
+
+impl RowTime {
+    pub(super) fn format(self, now_ms: u64) -> SharedString {
+        match self {
+            Self::Running { started_ms } => {
+                crate::chat::format_duration(now_ms.saturating_sub(started_ms)).into()
+            }
+            Self::Since { at_ms } => crate::ago::text(now_ms.saturating_sub(at_ms) / 1000).into(),
+        }
+    }
+}
+
 /// Structured pending permission or question known from an attached chat pane.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct InlinePrompt {
     pub(super) chat_pane_id: String,
+    /// Exact chat target captured when the prompt was read, preventing an
+    /// approval from ever reaching a different host or replacement chat.
+    pub(super) target: ChatTarget,
+    /// Owning Herdr 1 endpoint ID for `Action::Go` rows (`None` for core rows,
+    /// whose `target.surface` and `target.pane_id` are already host-scoped).
+    pub(super) endpoint: Option<String>,
     pub(super) permission_id: PermissionId,
     pub(super) title: SharedString,
     pub(super) options: Vec<InlineOption>,
@@ -108,7 +137,7 @@ pub(super) struct RowMeta {
     /// Populated only when more than one host is configured.
     pub(super) host: Option<SharedString>,
     pub(super) pr: Option<PrPill>,
-    pub(super) time: Option<SharedString>,
+    pub(super) time: Option<RowTime>,
     pub(super) snippet: Option<SharedString>,
     pub(super) inline_prompt: Option<InlinePrompt>,
     /// True right after an inline answer was sent, before the daemon echoes it.
@@ -255,6 +284,8 @@ pub(super) fn project_chips(entries: &[Entry]) -> Vec<ProjectChip> {
 /// answered inline.
 pub(super) fn inline_prompt_from_permission(
     chat_pane_id: &str,
+    target: ChatTarget,
+    endpoint: Option<String>,
     permission: &Permission,
     read_only: bool,
     answered: &HashSet<(String, PermissionId)>,
@@ -300,6 +331,8 @@ pub(super) fn inline_prompt_from_permission(
     (
         Some(InlinePrompt {
             chat_pane_id: chat_pane_id.to_owned(),
+            target,
+            endpoint,
             permission_id: permission.id,
             title,
             options,
@@ -358,14 +391,14 @@ fn permission_options(permission: &Permission) -> Vec<InlineOption> {
     picked
 }
 
-/// Extracts pending prompt, latest snippet, and elapsed/relative time from an
-/// attached interactive or observed chat pane.
+/// Extracts pending prompt, latest snippet, and timestamp from an attached
+/// interactive or observed chat pane.
 pub(super) fn apply_chat_meta(
     meta: &mut RowMeta,
-    pane_id: &str,
+    target: &ChatTarget,
+    endpoint: Option<String>,
     transcript: &Transcript,
     last_activity_ms: Option<u64>,
-    now_ms: u64,
     answered: &HashSet<(String, PermissionId)>,
 ) {
     if let Some(permission) = transcript.permissions.first() {
@@ -379,8 +412,14 @@ pub(super) fn apply_chat_meta(
         if !title.is_empty() {
             meta.snippet = Some(title.into());
         }
-        let (prompt, was_answered) =
-            inline_prompt_from_permission(pane_id, permission, transcript.read_only, answered);
+        let (prompt, was_answered) = inline_prompt_from_permission(
+            &target.pane_id,
+            target.clone(),
+            endpoint,
+            permission,
+            transcript.read_only,
+            answered,
+        );
         meta.inline_prompt = prompt;
         meta.answered = was_answered;
     }
@@ -388,7 +427,7 @@ pub(super) fn apply_chat_meta(
         meta.snippet = latest_chat_snippet(transcript);
     }
     if meta.time.is_none() {
-        meta.time = chat_time_label(transcript, last_activity_ms, now_ms);
+        meta.time = chat_row_time(transcript, last_activity_ms);
     }
 }
 
@@ -409,14 +448,11 @@ fn latest_chat_snippet(transcript: &Transcript) -> Option<SharedString> {
     None
 }
 
-fn chat_time_label(
-    transcript: &Transcript,
-    last_activity_ms: Option<u64>,
-    now_ms: u64,
-) -> Option<SharedString> {
+fn chat_row_time(transcript: &Transcript, last_activity_ms: Option<u64>) -> Option<RowTime> {
     if let Some(turn) = &transcript.turn {
-        let elapsed = now_ms.saturating_sub(turn.started_ms);
-        return Some(crate::chat::format_duration(elapsed).into());
+        return Some(RowTime::Running {
+            started_ms: turn.started_ms,
+        });
     }
     if let Some(ended_ms) = transcript
         .entries
@@ -427,9 +463,9 @@ fn chat_time_label(
             _ => None,
         })
     {
-        return Some(crate::ago::text(now_ms.saturating_sub(ended_ms) / 1000).into());
+        return Some(RowTime::Since { at_ms: ended_ms });
     }
-    last_activity_ms.map(|at| crate::ago::text(now_ms.saturating_sub(at) / 1000).into())
+    last_activity_ms.map(|at_ms| RowTime::Since { at_ms })
 }
 
 /// Sanitizes daemon/chat text into a single bounded line.
@@ -482,7 +518,6 @@ impl SheprdWindow {
         answered: &HashSet<(String, PermissionId)>,
     ) {
         let multi_host = self.endpoints.len() > 1;
-        let now_ms = crate::chat::now_ms();
         let style = &self.config.sidebar_style;
 
         for entry in entries.iter_mut() {
@@ -545,29 +580,45 @@ impl SheprdWindow {
                                 Some(crate::sidebar::agent_icon(agent, snapshot, style));
                             entry.deck.recency = live.agent_recency.of(pane_id);
                         }
-                        if let Some(chat) = self.chats.pane(pane_id) {
+                        // Herdr 1 chats in `self.chats` are attached solely to
+                        // the selected host; never match another host's pane ID.
+                        if ep_index == self.selected_endpoint
+                            && let Some(chat) = self.chats.pane(pane_id)
+                            && chat.target.surface == ChatSurface::Herdr
+                        {
                             apply_chat_meta(
                                 &mut entry.deck,
-                                &chat.target.pane_id,
+                                &chat.target,
+                                Some(endpoint.clone()),
                                 chat.session.transcript(),
                                 chat.session.last_activity_ms(),
-                                now_ms,
                                 answered,
                             );
                         }
                     }
                 }
                 Action::Core {
+                    tab,
                     terminal: Some(terminal),
-                    ..
                 } => {
-                    if let Some(chat) = self.chats.pane(&crate::chat::core_pane::key(terminal)) {
+                    let host = self.core_terminals.host_of(*tab);
+                    let chat_key = self.core_chat_key(*tab, terminal);
+                    let expected_surface = match &host {
+                        crate::core_terminals::Host::Local => ChatSurface::Core(terminal.clone()),
+                        crate::core_terminals::Host::Remote(_) => ChatSurface::RemoteCore {
+                            host: host.clone(),
+                            terminal: terminal.clone(),
+                        },
+                    };
+                    if let Some(chat) = self.chats.pane(&chat_key)
+                        && chat.target.surface == expected_surface
+                    {
                         apply_chat_meta(
                             &mut entry.deck,
-                            &chat.target.pane_id,
+                            &chat.target,
+                            None,
                             chat.session.transcript(),
                             chat.session.last_activity_ms(),
-                            now_ms,
                             answered,
                         );
                         let agent_name = chat.session.agent().to_ascii_lowercase();
@@ -576,29 +627,39 @@ impl SheprdWindow {
                             entry.deck.agent_icon = Some(icon);
                         }
                     }
-                    if let Some(index) = self.core_host()
-                        && let Some(core) = self.sessions(index).core
-                        && let Some(agent) = core
-                            .agents
-                            .iter()
-                            .find(|agent| agent.pane == terminal.as_str())
-                    {
-                        if entry.deck.agent_icon.is_none() {
-                            entry.deck.agent_icon =
-                                Some(AgentIcon::from_identity(agent.identity.as_deref()));
+                    let endpoint_index = match &host {
+                        crate::core_terminals::Host::Local => self.core_host(),
+                        crate::core_terminals::Host::Remote(scope) => {
+                            self.endpoints.iter().position(|ep| ep.id == scope.as_str())
                         }
-                        if let Some(workspace) = core.workspace(&agent.workspace) {
-                            if !workspace.label.trim().is_empty() {
-                                entry.deck.workspace = Some(workspace.label.clone().into());
+                    };
+                    if let Some(index) = endpoint_index {
+                        if multi_host {
+                            entry.deck.host = Some(self.endpoints[index].label.clone().into());
+                        }
+                        if let Some(core) = self.sessions(index).core
+                            && let Some(agent) = core
+                                .agents
+                                .iter()
+                                .find(|agent| agent.pane == terminal.as_str())
+                        {
+                            if entry.deck.agent_icon.is_none() {
+                                entry.deck.agent_icon =
+                                    Some(AgentIcon::from_identity(agent.identity.as_deref()));
                             }
-                            let project = workspace
-                                .worktree
-                                .as_ref()
-                                .map(|tree| tree.label.trim())
-                                .filter(|label| !label.is_empty())
-                                .unwrap_or_else(|| workspace.label.trim());
-                            if !project.is_empty() {
-                                entry.deck.project = Some(project.to_owned().into());
+                            if let Some(workspace) = core.workspace(&agent.workspace) {
+                                if !workspace.label.trim().is_empty() {
+                                    entry.deck.workspace = Some(workspace.label.clone().into());
+                                }
+                                let project = workspace
+                                    .worktree
+                                    .as_ref()
+                                    .map(|tree| tree.label.trim())
+                                    .filter(|label| !label.is_empty())
+                                    .unwrap_or_else(|| workspace.label.trim());
+                                if !project.is_empty() {
+                                    entry.deck.project = Some(project.to_owned().into());
+                                }
                             }
                         }
                     }
@@ -651,22 +712,53 @@ impl SheprdWindow {
 
     /// Submits an inline answer to a blocked agent's chat without closing the
     /// Command Deck or moving focus away from the user's current pane.
+    /// Verifies the owning host and chat target still match, and only marks
+    /// the prompt answered when submission succeeds.
     pub(super) fn answer_palette_inline(
         &mut self,
         chat_pane_id: String,
+        target: ChatTarget,
+        endpoint: Option<String>,
         permission_id: PermissionId,
         command: ChatCommand,
         cx: &mut Context<Self>,
-    ) {
-        self.chat_send(&chat_pane_id, command, cx);
+    ) -> bool {
+        if !self.menu_target_current() {
+            if let Some(palette) = &mut self.menu.palette {
+                palette.error = Some(fl!("palette-go-to-connection-changed"));
+            }
+            cx.notify();
+            return false;
+        }
+        if let Some(expected_endpoint) = &endpoint
+            && self
+                .endpoints
+                .get(self.selected_endpoint)
+                .is_none_or(|ep| ep.id != *expected_endpoint)
+        {
+            if let Some(palette) = &mut self.menu.palette {
+                palette.error = Some(fl!("palette-go-to-connection-changed"));
+            }
+            cx.notify();
+            return false;
+        }
+        if let Err(error) = self.chat_send_checked(&chat_pane_id, &target, command, cx) {
+            if let Some(palette) = &mut self.menu.palette {
+                palette.error = Some(error.localize());
+            }
+            cx.notify();
+            return false;
+        }
         let Some(mut palette) = self.menu.palette.take() else {
-            return;
+            return true;
         };
+        palette.error = None;
         palette.answered.insert((chat_pane_id, permission_id));
         self.prepare_palette_entries(&mut palette, crate::worktree_notes::Notes::of(cx), cx);
         self.menu.palette = Some(palette);
         self.rank_palette(Selection::Keep, cx);
         cx.notify();
+        true
     }
 
     /// Triggers the primary inline option (`Y`) for the selected blocked row,
@@ -679,6 +771,8 @@ impl SheprdWindow {
                 let option = prompt.primary_option()?;
                 Some((
                     prompt.chat_pane_id.clone(),
+                    prompt.target.clone(),
+                    prompt.endpoint.clone(),
                     prompt.permission_id,
                     option.command.clone(),
                 ))
@@ -690,11 +784,17 @@ impl SheprdWindow {
                     .find_map(|hit| from_entry(&palette.entries[hit.index]))
             })
         });
-        let Some((chat_pane_id, permission_id, command)) = target else {
+        let Some((chat_pane_id, chat_target, endpoint, permission_id, command)) = target else {
             return false;
         };
-        self.answer_palette_inline(chat_pane_id, permission_id, command, cx);
-        true
+        self.answer_palette_inline(
+            chat_pane_id,
+            chat_target,
+            endpoint,
+            permission_id,
+            command,
+            cx,
+        )
     }
 }
 
@@ -730,5 +830,28 @@ impl Palette {
                 .filtered
                 .iter()
                 .any(|hit| has_primary(&self.entries[hit.index]))
+    }
+
+    /// Advances the palette's live-time tick when any displayed row holds an
+    /// elapsed turn timer (every second) or relative age (every minute).
+    pub(super) fn tick_time(&mut self, now_secs: u64) -> bool {
+        let mut has_running = false;
+        let mut has_since = false;
+        for hit in &self.filtered {
+            match self.entries[hit.index].deck.time {
+                Some(RowTime::Running { .. }) => {
+                    has_running = true;
+                    break;
+                }
+                Some(RowTime::Since { .. }) => has_since = true,
+                None => {}
+            }
+        }
+        let due = (has_running && now_secs != self.last_time_tick_secs)
+            || (has_since && now_secs / 60 != self.last_time_tick_secs / 60);
+        if due {
+            self.last_time_tick_secs = now_secs;
+        }
+        due
     }
 }

@@ -504,6 +504,29 @@ impl SheprdWindow {
         cx.notify();
     }
 
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the submission result so callers such as the Command
+    /// Deck do not mark failed sends as answered.
+    pub(crate) fn chat_send_checked(
+        &mut self,
+        pane_id: &str,
+        target: &super::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> super::Result<()> {
+        self.remember_chat_mode(pane_id, &command, cx);
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return Err(super::Error::NotAttached);
+        };
+        if pane.target != *target {
+            return Err(super::Error::NotAttached);
+        }
+        let result = pane.send(command);
+        pane.error = result.as_ref().err().map(|error| error.localize());
+        cx.notify();
+        result
+    }
+
     /// Enter sends the draft, Shift-Enter starts a new line of it, and
     /// Escape cancels a running turn.
     pub(super) fn chat_key_down(
