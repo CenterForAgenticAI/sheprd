@@ -129,31 +129,72 @@ pub(crate) fn candidate_target(saved_user: Option<&str>, peer_target: &str) -> S
     }
 }
 
-/// Finds and cryptographically verifies any discovered LAN or Tailscale routes
-/// for a host against its trusted `host_keys`. Blocking: call off the UI thread.
+/// Finds, cryptographically verifies, and privately pins any discovered LAN or
+/// Tailscale routes for a host against its locally trusted `host_keys`.
+/// Fails closed if `state_dir` or the saved SSH user is unavailable, if
+/// `candidate` would resolve to a different SSH user, or if pinning fails.
+/// Blocking: call off the UI thread.
 pub(crate) fn verify_discovered_routes(
     label: &str,
     saved_target: &str,
+    saved_user: Option<&str>,
     host_keys: &[String],
     existing_targets: &[String],
     snapshot: &DiscoverySnapshot,
     state_dir: Option<&Path>,
 ) -> Vec<VerifiedRoute> {
-    if host_keys.is_empty() || snapshot.peers.is_empty() {
+    let Some(state_dir) = state_dir else {
+        return Vec::new();
+    };
+    let resolved_user = saved_user.map(str::to_owned).or_else(|| {
+        sheprd_client::resolve_destination(saved_target)
+            .ok()
+            .map(|destination| destination.user)
+    });
+    let Some(saved_user) = resolved_user.as_deref() else {
+        return Vec::new();
+    };
+    verify_discovered_routes_with(
+        label,
+        saved_target,
+        saved_user,
+        host_keys,
+        existing_targets,
+        snapshot,
+        |target| {
+            sheprd_client::resolve_destination(target)
+                .ok()
+                .map(|destination| destination.user)
+        },
+        |target, key| sheprd_client::confirm_host_key(target, key).unwrap_or(false),
+        |target, key| {
+            sheprd_client::write_verified_route_known_hosts(state_dir, target, key).is_ok()
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn verify_discovered_routes_with(
+    label: &str,
+    saved_target: &str,
+    saved_user: &str,
+    host_keys: &[String],
+    existing_targets: &[String],
+    snapshot: &DiscoverySnapshot,
+    resolve_user: impl Fn(&str) -> Option<String>,
+    confirm_key: impl Fn(&str, &str) -> bool,
+    pin_key: impl Fn(&str, &str) -> bool,
+) -> Vec<VerifiedRoute> {
+    if host_keys.is_empty() || snapshot.peers.is_empty() || saved_user.is_empty() {
         return Vec::new();
     }
     let matched = matching_peers(label, saved_target, snapshot);
     if matched.is_empty() {
         return Vec::new();
     }
-    let saved_user = explicit_user(saved_target).map(str::to_owned).or_else(|| {
-        sheprd_client::resolve_destination(saved_target)
-            .ok()
-            .map(|destination| destination.user)
-    });
     let mut verified = Vec::new();
     for peer in matched {
-        let candidate = candidate_target(saved_user.as_deref(), &peer.target);
+        let candidate = candidate_target(Some(saved_user), &peer.target);
         if existing_targets
             .iter()
             .any(|existing| existing == &candidate || same_host_port(existing, &candidate))
@@ -163,28 +204,17 @@ pub(crate) fn verify_discovered_routes(
         {
             continue;
         }
-        // First check if the user's known_hosts already trusts this exact key
-        // under `candidate`.
-        if let Ok(known) = sheprd_client::known_host_keys(&candidate)
-            && crate::fleet::saved::keys_intersect(&known, host_keys)
-        {
-            verified.push(VerifiedRoute {
-                target: candidate,
-                kind: peer.kind,
-                source: peer.source,
-            });
+        // Ensure ~/.ssh/config wildcards (e.g. `Host *.local`) do not change
+        // the effective SSH account for the discovered candidate.
+        if resolve_user(&candidate).as_deref() != Some(saved_user) {
             continue;
         }
-        // Otherwise prove the peer cryptographically holds one of `host_keys`,
-        // and pin that key privately under Sheprd's state directory.
-        let Some(state_dir) = state_dir else {
-            continue;
-        };
+        // Always prove the peer cryptographically holds one of the locally
+        // trusted `host_keys`, and pin ONLY that confirmed key privately so
+        // another key in `~/.ssh/known_hosts` can never be accepted later.
         for key in host_keys {
-            if sheprd_client::confirm_host_key(&candidate, key).unwrap_or(false) {
-                if sheprd_client::write_verified_route_known_hosts(state_dir, &candidate, key)
-                    .is_ok()
-                {
+            if confirm_key(&candidate, key) {
+                if pin_key(&candidate, key) {
                     verified.push(VerifiedRoute {
                         target: candidate,
                         kind: peer.kind,
@@ -198,13 +228,63 @@ pub(crate) fn verify_discovered_routes(
     verified
 }
 
-fn explicit_user(target: &str) -> Option<&str> {
-    let authority = target
-        .trim()
-        .strip_prefix("ssh://")
-        .unwrap_or(target.trim());
-    let (user, _) = authority.rsplit_once('@')?;
-    (!user.is_empty()).then_some(user)
+/// Cryptographically verifies candidate Fleet relay targets against a saved
+/// host's locally trusted `host_keys` and pins each verified relay target to
+/// the confirmed local key before it may be attached as a route.
+pub(crate) fn verify_fleet_targets(
+    pending_targets: &[String],
+    saved_user: Option<&str>,
+    host_keys: &[String],
+    state_dir: Option<&Path>,
+) -> Vec<String> {
+    let (Some(state_dir), Some(saved_user)) = (state_dir, saved_user) else {
+        return Vec::new();
+    };
+    verify_fleet_targets_with(
+        pending_targets,
+        saved_user,
+        host_keys,
+        |target| {
+            sheprd_client::resolve_destination(target)
+                .ok()
+                .map(|destination| destination.user)
+        },
+        |target, key| sheprd_client::confirm_host_key(target, key).unwrap_or(false),
+        |target, key| {
+            sheprd_client::write_verified_route_known_hosts(state_dir, target, key).is_ok()
+        },
+    )
+}
+
+pub(super) fn verify_fleet_targets_with(
+    pending_targets: &[String],
+    saved_user: &str,
+    host_keys: &[String],
+    resolve_user: impl Fn(&str) -> Option<String>,
+    confirm_key: impl Fn(&str, &str) -> bool,
+    pin_key: impl Fn(&str, &str) -> bool,
+) -> Vec<String> {
+    if pending_targets.is_empty() || host_keys.is_empty() || saved_user.is_empty() {
+        return Vec::new();
+    }
+    let mut verified = Vec::new();
+    for target in pending_targets {
+        if verified.contains(target) {
+            continue;
+        }
+        if resolve_user(target).as_deref() != Some(saved_user) {
+            continue;
+        }
+        for key in host_keys {
+            if confirm_key(target, key) {
+                if pin_key(target, key) {
+                    verified.push(target.clone());
+                }
+                break;
+            }
+        }
+    }
+    verified
 }
 
 fn same_host_port(left: &str, right: &str) -> bool {

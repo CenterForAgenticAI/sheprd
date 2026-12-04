@@ -109,9 +109,9 @@ pub use ssh::{
 };
 pub use ssh::{
     Destination, FORWARD_READY, HostKeyFingerprint, HostKeyScan, HostKeys, HostProbe,
-    MAX_UNVERIFIED_HOSTS, NewHostKey, RouteKind, SshFailure, TailscaleCheck, classify_host,
-    classify_ssh_target, confirm_host_key, forward_command, known_host_keys, probe_host,
-    probe_host_with, probe_ssh_route_rtt, register_verified_route, relay_region,
+    MAX_UNVERIFIED_HOSTS, NewHostKey, RouteKind, RouteProbeOutcome, SshFailure, TailscaleCheck,
+    classify_host, classify_ssh_target, confirm_host_key, forward_command, known_host_keys,
+    probe_host, probe_host_with, probe_ssh_route_rtt, register_verified_route, relay_region,
     remote_config_value, remote_origin_url, resolve_destination, scan_host_key, set_host_keys,
     set_unverified_hosts, target_host_name, trust_host_key, write_verified_route_known_hosts,
 };

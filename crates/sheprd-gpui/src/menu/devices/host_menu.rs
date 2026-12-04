@@ -455,8 +455,16 @@ impl SheprdWindow {
                 Saved::Ssh { profile } => {
                     let _claim = setup::claim_saved(&target, &session)?;
                     setup::remove(&profile)?;
+                    let mut first_error = None;
                     for merged in &merged_profiles {
-                        let _ = setup::remove(&merged.id);
+                        if let Err(error) = setup::remove(&merged.id)
+                            && first_error.is_none()
+                        {
+                            first_error = Some(error);
+                        }
+                    }
+                    if let Some(error) = first_error {
+                        return Err(error);
                     }
                     Ok::<_, crate::Error>(match Account::host(&profile).filter(|_| forget) {
                         Some(account) => crate::github::forget(store, &account).map_err(Into::into),

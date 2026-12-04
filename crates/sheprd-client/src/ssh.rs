@@ -39,8 +39,8 @@ pub use host_key::{
     trust_host_key,
 };
 pub use route::{
-    RouteKind, classify_host, classify_ssh_target, probe_ssh_route_rtt, register_verified_route,
-    relay_region, target_host_name, write_verified_route_known_hosts,
+    RouteKind, RouteProbeOutcome, classify_host, classify_ssh_target, probe_ssh_route_rtt,
+    register_verified_route, relay_region, target_host_name, write_verified_route_known_hosts,
 };
 pub use unverified::{HostKeys, MAX_UNVERIFIED_HOSTS, set_host_keys, set_unverified_hosts};
 pub(crate) mod powershell;
@@ -261,15 +261,13 @@ fn noninteractive(target: &str, keys: HostKeys) -> Command {
     command
 }
 
-/// Options placed before [`POLICY`], which they override: a relay machine's
-/// proxy (`crate::relay_host`) first, so its own known hosts win, then any
-/// verified auto-discovered route's private known hosts, then the user's host
-/// key choice.
+/// Options placed before [`POLICY`], which they override: any verified route's
+/// private known hosts pin first (so a pinned Fleet relay route also enforces
+/// the saved host's trusted key), then a relay machine's proxy
+/// (`crate::relay_host`), then the user's host key choice.
 pub(crate) fn target_options(target: &str, keys: HostKeys) -> Vec<String> {
-    let mut options = crate::relay_host::options(target);
-    if options.is_empty() {
-        options = route::options(target);
-    }
+    let mut options = route::options(target);
+    options.extend(crate::relay_host::options(target));
     options.extend(keys.options().iter().map(|&option| option.to_owned()));
     options
 }

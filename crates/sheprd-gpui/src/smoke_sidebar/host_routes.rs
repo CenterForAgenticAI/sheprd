@@ -33,7 +33,11 @@ fn seed_hosts(view: &mut SheprdWindow) {
             RouteKind::Tailscale,
             RouteSource::TailscaleDiscovery,
         );
-        routes.sync_fleet_route(Some("dev@r-73d6e8be8c302847.sheprd.invalid"), &[]);
+        routes.add_discovered(
+            "dev@r-73d6e8be8c302847.sheprd.invalid".into(),
+            RouteKind::Relay,
+            RouteSource::Fleet,
+        );
         routes.apply_probe(
             vec![
                 ProbeResult {

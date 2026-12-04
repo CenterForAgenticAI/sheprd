@@ -15,27 +15,38 @@ use std::{
 const KEY_CACHE_TTL: Duration = Duration::from_secs(60);
 const MAX_CACHED_TARGETS: usize = 256;
 
+/// Locally resolved SSH identity for one catalog target: its effective SSH
+/// user (from `ssh -G`) and trusted SSH host keys (from local `known_hosts`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TargetIdentity {
+    pub(crate) user: Option<String>,
+    pub(crate) keys: Vec<String>,
+}
+
 /// One deduplicated host produced from one or more `SavedHost` catalog entries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GroupedHost {
     /// The canonical profile kept as this host's primary `Endpoint`.
     pub(crate) canonical: SavedHost,
+    /// Effective SSH login user resolved via `ssh -G`, if known.
+    pub(crate) ssh_user: Option<String>,
     /// Union of trusted SSH host keys (`TYPE BASE64`) across the group.
     pub(crate) host_keys: Vec<String>,
     /// Additional saved profiles collapsed into this single host.
     pub(crate) merged: Vec<MergedProfile>,
 }
 
-/// Loads (with a short bounded cache) trusted SSH host keys for every `hosts`
-/// entry and collapses duplicates sharing a session and any trusted host key.
+/// Loads (with a short bounded cache) trusted SSH host keys and resolved SSH
+/// users for every `hosts` entry and collapses duplicates sharing a session,
+/// SSH account, and any trusted host key.
 /// Blocking: call only from the background catalog loader thread.
 pub(crate) fn group_saved_hosts(hosts: Vec<SavedHost>) -> Vec<GroupedHost> {
-    let keys = load_cached_keys(&hosts);
-    deduplicate_hosts(hosts, &keys)
+    let identities = load_cached_identities(&hosts);
+    deduplicate_hosts(hosts, &identities)
 }
 
-fn load_cached_keys(hosts: &[SavedHost]) -> HashMap<String, Vec<String>> {
-    static CACHE: LazyLock<Mutex<HashMap<String, (Instant, Vec<String>)>>> =
+fn load_cached_identities(hosts: &[SavedHost]) -> HashMap<String, TargetIdentity> {
+    static CACHE: LazyLock<Mutex<HashMap<String, (Instant, TargetIdentity)>>> =
         LazyLock::new(|| Mutex::new(HashMap::new()));
     let now = Instant::now();
     let mut missing = Vec::new();
@@ -43,12 +54,10 @@ fn load_cached_keys(hosts: &[SavedHost]) -> HashMap<String, Vec<String>> {
     {
         let cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
         for host in hosts {
-            if let Some((at, keys)) = cache.get(&host.target)
+            if let Some((at, identity)) = cache.get(&host.target)
                 && now.duration_since(*at) < KEY_CACHE_TTL
             {
-                if !keys.is_empty() {
-                    result.insert(host.target.clone(), keys.clone());
-                }
+                result.insert(host.target.clone(), identity.clone());
             } else if !missing.contains(&host.target) {
                 missing.push(host.target.clone());
             }
@@ -60,10 +69,12 @@ fn load_cached_keys(hosts: &[SavedHost]) -> HashMap<String, Vec<String>> {
     let mut fetched = Vec::with_capacity(missing.len());
     for target in missing {
         let keys = sheprd_client::known_host_keys(&target).unwrap_or_default();
-        if !keys.is_empty() {
-            result.insert(target.clone(), keys.clone());
-        }
-        fetched.push((target, keys));
+        let user = sheprd_client::resolve_destination(&target)
+            .ok()
+            .map(|destination| destination.user);
+        let identity = TargetIdentity { user, keys };
+        result.insert(target.clone(), identity.clone());
+        fetched.push((target, identity));
     }
     let mut cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
     if cache.len() + fetched.len() > MAX_CACHED_TARGETS {
@@ -72,28 +83,30 @@ fn load_cached_keys(hosts: &[SavedHost]) -> HashMap<String, Vec<String>> {
             cache.clear();
         }
     }
-    for (target, keys) in fetched {
-        cache.insert(target, (now, keys));
+    for (target, identity) in fetched {
+        cache.insert(target, (now, identity));
     }
     result
 }
 
-/// Pure deduplication over `hosts` using pre-loaded `keys` (`target -> host keys`).
-/// Profiles with the same `session` whose targets match or whose trusted SSH
-/// host keys intersect are merged into one [`GroupedHost`].
+/// Pure deduplication over `hosts` using pre-loaded `identities` (`target ->
+/// SSH user + trusted host keys`). Profiles with the same `session` whose
+/// targets match, or whose resolved SSH users match and trusted SSH host keys
+/// intersect, are merged into one [`GroupedHost`].
 pub(crate) fn deduplicate_hosts(
     hosts: Vec<SavedHost>,
-    keys: &HashMap<String, Vec<String>>,
+    identities: &HashMap<String, TargetIdentity>,
 ) -> Vec<GroupedHost> {
     let count = hosts.len();
     if count <= 1 {
         return hosts
             .into_iter()
             .map(|canonical| {
-                let host_keys = keys.get(&canonical.target).cloned().unwrap_or_default();
+                let identity = identities.get(&canonical.target);
                 GroupedHost {
+                    ssh_user: identity.and_then(|id| id.user.clone()),
+                    host_keys: identity.map(|id| id.keys.clone()).unwrap_or_default(),
                     canonical,
-                    host_keys,
                     merged: Vec::new(),
                 }
             })
@@ -106,11 +119,15 @@ pub(crate) fn deduplicate_hosts(
                 continue;
             }
             let same_target = hosts[left].target == hosts[right].target;
-            let same_key = keys
+            let same_account_and_key = identities
                 .get(&hosts[left].target)
-                .zip(keys.get(&hosts[right].target))
-                .is_some_and(|(a, b)| crate::fleet::saved::keys_intersect(a, b));
-            if same_target || same_key {
+                .zip(identities.get(&hosts[right].target))
+                .is_some_and(|(a, b)| {
+                    a.user.is_some()
+                        && a.user == b.user
+                        && crate::fleet::saved::keys_intersect(&a.keys, &b.keys)
+                });
+            if same_target || same_account_and_key {
                 union(&mut parent, left, right);
             }
         }
@@ -132,9 +149,9 @@ pub(crate) fn deduplicate_hosts(
             let mut merged = Vec::new();
             for &index in &indices {
                 if let Some(entry) = &slots[index]
-                    && let Some(entry_keys) = keys.get(&entry.target)
+                    && let Some(identity) = identities.get(&entry.target)
                 {
-                    for key in entry_keys {
+                    for key in &identity.keys {
                         if !host_keys.contains(key) {
                             host_keys.push(key.clone());
                         }
@@ -152,8 +169,12 @@ pub(crate) fn deduplicate_hosts(
                 }
             }
             let canonical = slots[best].take()?;
+            let ssh_user = identities
+                .get(&canonical.target)
+                .and_then(|identity| identity.user.clone());
             Some(GroupedHost {
                 canonical,
+                ssh_user,
                 host_keys,
                 merged,
             })
@@ -162,15 +183,15 @@ pub(crate) fn deduplicate_hosts(
 }
 
 /// Picks the canonical profile in a duplicate group: prefers an enabled
-/// non-relay profile (so a user's existing Tailscale/SSH device keeps its ID,
-/// tags, theme, and tabs), then any non-relay profile, then enabled, then
-/// earliest catalog position.
+/// profile over a paused one (so a paused duplicate never disables an active
+/// host), then a non-relay profile (so a user's existing Tailscale/SSH device
+/// keeps its ID, tags, theme, and tabs), then earliest catalog position.
 fn pick_canonical(indices: &[usize], slots: &[Option<SavedHost>]) -> Option<usize> {
     indices.iter().copied().min_by_key(|&index| {
         let entry = slots[index].as_ref();
-        let relay = entry.is_some_and(|h| sheprd_client::relay_host::is_relay_target(&h.target));
         let disabled = entry.is_none_or(|h| !h.enabled);
-        (relay, disabled, index)
+        let relay = entry.is_some_and(|h| sheprd_client::relay_host::is_relay_target(&h.target));
+        (disabled, relay, index)
     })
 }
 

@@ -68,13 +68,22 @@ pub(super) struct Plan {
     pub(super) kept: BTreeSet<String>,
 }
 
-/// One fleet host the fleet could save as a device, together with its trusted
-/// SSH host keys so we never write a duplicate beside a saved SSH profile for
-/// the same machine.
+/// One fleet host the fleet could save as a device, together with its SSH user
+/// and trusted SSH host keys so we never write a duplicate beside a saved SSH
+/// profile for the same machine and account.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct WantedHost {
     pub(super) host: SavedHost,
+    pub(super) user: Option<String>,
     pub(super) ssh_host_keys: Vec<String>,
+}
+
+/// Locally resolved SSH identity (user + trusted host keys) for a non-fleet
+/// saved profile, used to prevent cross-account deduplication.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct SavedIdentity {
+    pub(super) user: Option<String>,
+    pub(super) keys: Vec<String>,
 }
 
 /// Whether two lists of trusted `TYPE BASE64` SSH host keys share any key.
@@ -86,16 +95,16 @@ pub(crate) fn keys_intersect(left: &[String], right: &[String]) -> bool {
 }
 
 /// The plan from `before`, the ids the fleet saved, `saved`, every saved
-/// device, `saved_keys`, the trusted SSH host keys of non-fleet saved devices,
-/// and `wanted`. A device a person saved under a wanted id is left alone and
-/// never becomes the fleet's. A wanted fleet host whose SSH host keys already
-/// match a non-fleet saved device is skipped (and any earlier fleet duplicate
-/// for it is forgotten), while its relay target remains available as an
-/// automatic route on that host.
+/// device, `saved_identities`, the resolved SSH user and trusted host keys of
+/// non-fleet saved devices, and `wanted`. A device a person saved under a
+/// wanted id is left alone and never becomes the fleet's. A wanted fleet host
+/// whose SSH user and host keys already match a non-fleet saved device is
+/// skipped (and any earlier fleet duplicate for it is forgotten), while its
+/// relay target remains available as a verified route on that host.
 pub(super) fn plan(
     before: &BTreeSet<String>,
     saved: &[SavedHost],
-    saved_keys: &HashMap<String, Vec<String>>,
+    saved_identities: &HashMap<String, SavedIdentity>,
     wanted: &[WantedHost],
 ) -> Plan {
     let mut plan = Plan::default();
@@ -108,9 +117,11 @@ pub(super) fn plan(
                 && saved.id != host.id
                 && saved.session == host.session
                 && (saved.target == host.target
-                    || saved_keys
-                        .get(&saved.id)
-                        .is_some_and(|keys| keys_intersect(keys, &entry.ssh_host_keys)))
+                    || saved_identities.get(&saved.id).is_some_and(|identity| {
+                        identity.user.is_some()
+                            && identity.user == entry.user
+                            && keys_intersect(&identity.keys, &entry.ssh_host_keys)
+                    }))
         });
         if covered_by_existing {
             if ours {
@@ -157,6 +168,7 @@ pub(super) fn wanted(view: Option<&View>) -> Vec<WantedHost> {
         .iter()
         .filter(|host| !host.held)
         .filter_map(|host| {
+            let user = (!host.user.is_empty()).then(|| host.user.clone());
             Some(WantedHost {
                 host: SavedHost {
                     id: device_id(&host.id)?,
@@ -165,6 +177,7 @@ pub(super) fn wanted(view: Option<&View>) -> Vec<WantedHost> {
                     session: SESSION.to_owned(),
                     enabled: true,
                 },
+                user,
                 ssh_host_keys: host.ssh_host_keys.clone(),
             })
         })
@@ -234,21 +247,33 @@ fn keep_blocking(wanted: &[WantedHost]) -> crate::Result<Option<Unsaved>> {
             } else {
                 entry.ssh_host_keys.clone()
             };
+            let user = entry.user.clone().or_else(|| {
+                sheprd_client::resolve_destination(&entry.host.target)
+                    .ok()
+                    .map(|destination| destination.user)
+            });
             WantedHost {
                 host: entry.host.clone(),
+                user,
                 ssh_host_keys,
             }
         })
         .collect();
-    let saved_keys: HashMap<String, Vec<String>> = saved
+    let saved_identities: HashMap<String, SavedIdentity> = saved
         .iter()
         .filter(|host| !before.contains(&host.id) && host.session == SESSION)
         .filter_map(|host| {
             let keys = sheprd_client::known_host_keys(&host.target).ok()?;
-            (!keys.is_empty()).then(|| (host.id.clone(), keys))
+            if keys.is_empty() {
+                return None;
+            }
+            let user = sheprd_client::resolve_destination(&host.target)
+                .ok()
+                .map(|destination| destination.user);
+            Some((host.id.clone(), SavedIdentity { user, keys }))
         })
         .collect();
-    let mut plan = plan(&before, &saved, &saved_keys, &wanted);
+    let mut plan = plan(&before, &saved, &saved_identities, &wanted);
     for id in &plan.forget {
         if let Err(error) = crate::menu::devices::setup::remove(id) {
             tracing::warn!(%error, "Could not forget a fleet host");

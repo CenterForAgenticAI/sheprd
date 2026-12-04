@@ -105,17 +105,74 @@ fn direct_tcp_probe_succeeds_for_ssh_banner_and_rejects_non_ssh() {
 }
 
 #[test]
-fn parse_direct_probe_skips_proxied_targets() {
+fn parse_direct_probe_marks_proxied_targets_as_proxied() {
     let plain = b"hostname 192.168.1.50\nport 22\nproxycommand none\nproxyjump none\n";
     assert_eq!(
         parse_direct_probe(plain),
-        Some(DirectProbeTarget {
+        DirectProbeResolution::Direct(DirectProbeTarget {
             host: "192.168.1.50".into(),
             port: 22,
         })
     );
     let proxied = b"hostname box\nport 22\nproxycommand nc %h %p\n";
-    assert_eq!(parse_direct_probe(proxied), None);
+    assert_eq!(parse_direct_probe(proxied), DirectProbeResolution::Proxied);
     let jumped = b"hostname box\nport 22\nproxyjump bastion\n";
-    assert_eq!(parse_direct_probe(jumped), None);
+    assert_eq!(parse_direct_probe(jumped), DirectProbeResolution::Proxied);
+    let missing = b"user alice\n";
+    assert_eq!(parse_direct_probe(missing), DirectProbeResolution::Failed);
+}
+
+#[test]
+fn quote_known_hosts_path_normalizes_windows_separators_and_rejects_unsafe_paths() {
+    assert_eq!(
+        quote_known_hosts_path_str(r"C:\Users\Alice\AppData\Local\sheprd\pin", true, true),
+        Some("\"C:/Users/Alice/AppData/Local/sheprd/pin\"".into())
+    );
+    assert_eq!(
+        quote_known_hosts_path_str("/tmp/sheprd/100%/pin", true, false),
+        Some("\"/tmp/sheprd/100%%/pin\"".into())
+    );
+    assert_eq!(
+        quote_known_hosts_path_str(r"/tmp/back\slash", true, false),
+        None
+    );
+    assert_eq!(
+        quote_known_hosts_path_str("/tmp/\"bad\"", true, false),
+        None
+    );
+    assert_eq!(
+        quote_known_hosts_path_str("relative/path", false, false),
+        None
+    );
+}
+
+#[test]
+fn write_verified_route_known_hosts_rejects_unquotable_paths() {
+    let bad_dir = Path::new("/tmp/sheprd\"bad");
+    let err = write_verified_route_known_hosts(
+        bad_dir,
+        "alice@m4-pro-1.local",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest",
+    )
+    .unwrap_err();
+    assert!(matches!(err, Error::Storage { .. }));
+}
+
+#[test]
+fn parse_known_host_name_honors_host_key_alias_and_non_standard_port() {
+    let aliased = b"hostname 192.168.1.50\nhostkeyalias prod-box\nport 22\n";
+    assert_eq!(
+        super::super::host_key::parse_known_host_name(aliased),
+        Some("prod-box".into())
+    );
+    let aliased_port = b"hostname 192.168.1.50\nhostkeyalias prod-box\nport 2222\n";
+    assert_eq!(
+        super::super::host_key::parse_known_host_name(aliased_port),
+        Some("[prod-box]:2222".into())
+    );
+    let plain_port = b"hostname M4-Pro.local\nhostkeyalias none\nport 2200\n";
+    assert_eq!(
+        super::super::host_key::parse_known_host_name(plain_port),
+        Some("[m4-pro.local]:2200".into())
+    );
 }

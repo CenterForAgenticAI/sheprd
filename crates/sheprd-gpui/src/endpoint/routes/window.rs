@@ -104,7 +104,7 @@ impl SheprdWindow {
         now: Instant,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut changed = self.sync_fleet_routes(cx);
+        let mut changed = self.sync_fleet_routes(now, cx);
         let outcomes = self.route_prober.poll();
         let discovery_updated = self.route_prober.discovery_updated;
         for outcome in outcomes {
@@ -120,6 +120,14 @@ impl SheprdWindow {
             let Some(routes) = &mut endpoint.routes else {
                 continue;
             };
+            if routes.generation != outcome.generation
+                || routes.saved_target != outcome.saved_target
+            {
+                continue;
+            }
+            for target in outcome.verified_fleet_targets {
+                routes.add_verified_fleet_route(target);
+            }
             for verified in outcome.verified_routes {
                 routes.add_discovered(verified.target, verified.kind, verified.source);
             }
@@ -243,39 +251,62 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Attaches Fleet relay routes from [`Fleet::view`] onto matching SSH
-    /// endpoints (matched by trusted SSH host keys) so every deduplicated host
-    /// automatically has its Fleet relay as a fallback route.
-    fn sync_fleet_routes(&mut self, cx: &Context<Self>) -> bool {
-        let Some(view) = Fleet::view(cx).cloned() else {
-            return false;
-        };
+    /// Reconciles Fleet relay candidates from [`Fleet::view`] across SSH
+    /// endpoints: clears `RouteSource::Fleet` candidates when leaving a fleet
+    /// or when a relay target rotates, and queues newly matching Fleet targets
+    /// (matched by SSH user and claimed host-key hint) for cryptographic
+    /// host-key verification on the background probe thread before admission.
+    fn sync_fleet_routes(&mut self, now: Instant, cx: &Context<Self>) -> bool {
+        let view = Fleet::view(cx).cloned();
         let mut changed = false;
         for endpoint in &mut self.endpoints {
-            let Some(routes) = &mut endpoint.routes else {
-                continue;
+            let fallback = {
+                let Some(routes) = &mut endpoint.routes else {
+                    continue;
+                };
+                let allowed: Vec<String> = view
+                    .as_ref()
+                    .map(|view| {
+                        view.hosts
+                            .iter()
+                            .filter(|host| !host.held)
+                            .filter_map(|host| {
+                                let target = host.target.as_deref()?;
+                                let already_known = routes.candidates.iter().any(|candidate| {
+                                    candidate.target == target
+                                        && matches!(
+                                            candidate.source,
+                                            super::RouteSource::Saved | super::RouteSource::Merged
+                                        )
+                                });
+                                let matches_account_and_key = routes.ssh_user.as_deref()
+                                    == Some(host.user.as_str())
+                                    && crate::fleet::saved::keys_intersect(
+                                        &routes.host_keys,
+                                        &host.ssh_host_keys,
+                                    );
+                                (already_known || matches_account_and_key)
+                                    .then(|| target.to_owned())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let outcome = routes.sync_fleet_candidates(&allowed);
+                if outcome.candidates_changed {
+                    changed = true;
+                }
+                if outcome.allowed_changed && !routes.pending_fleet_targets.is_empty() {
+                    routes.last_probed = None;
+                }
+                outcome.active_removed.then(|| {
+                    routes
+                        .choose_route(false, now)
+                        .unwrap_or_else(|| routes.saved_target.clone())
+                })
             };
-            let matched =
-                view.hosts.iter().find(|host| {
-                    !host.held
-                        && host.target.is_some()
-                        && (host.target.as_deref().is_some_and(|target| {
-                            routes.candidates.iter().any(|c| c.target == target)
-                        }) || crate::fleet::saved::keys_intersect(
-                            &routes.host_keys,
-                            &host.ssh_host_keys,
-                        ))
-                });
-            let before = routes.candidates.len();
-            match matched {
-                Some(host) => {
-                    routes.sync_fleet_route(host.target.as_deref(), &host.ssh_host_keys);
-                }
-                None => {
-                    routes.sync_fleet_route(None, &[]);
-                }
-            }
-            if routes.candidates.len() != before {
+            if let Some(target) = fallback
+                && endpoint.switch_route(target)
+            {
                 changed = true;
             }
         }
@@ -296,16 +327,19 @@ fn build_probe_request(
     saved_target: Option<String>,
     routes: &HostRoutes,
 ) -> HostProbeRequest {
-    let saved_target = saved_target.unwrap_or_else(|| routes.active.clone());
+    let saved_target = saved_target.unwrap_or_else(|| routes.saved_target.clone());
     HostProbeRequest {
         endpoint_id,
         label,
         saved_target,
+        ssh_user: routes.ssh_user.clone(),
+        generation: routes.generation,
         host_keys: routes.host_keys.clone(),
         targets: routes
             .candidates
             .iter()
             .map(|entry| entry.target.clone())
             .collect(),
+        pending_fleet_targets: routes.pending_fleet_targets.clone(),
     }
 }

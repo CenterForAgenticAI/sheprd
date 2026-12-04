@@ -4,10 +4,13 @@
 
 use super::{
     ProbeResult, RouteProbe,
-    discover::{DiscoverySnapshot, VerifiedRoute, discover_peers, verify_discovered_routes},
+    discover::{
+        DiscoverySnapshot, VerifiedRoute, discover_peers, verify_discovered_routes,
+        verify_fleet_targets,
+    },
     duration_to_rtt_ms,
 };
-use sheprd_client::RouteKind;
+use sheprd_client::{RouteKind, RouteProbeOutcome};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -32,20 +35,27 @@ pub(crate) struct HostProbeRequest {
     pub(crate) endpoint_id: String,
     pub(crate) label: String,
     pub(crate) saved_target: String,
+    pub(crate) ssh_user: Option<String>,
+    pub(crate) generation: u64,
     pub(crate) host_keys: Vec<String>,
     pub(crate) targets: Vec<String>,
+    pub(crate) pending_fleet_targets: Vec<String>,
 }
 
 /// Completed discovery + ping results for one SSH endpoint.
 #[derive(Clone, Debug)]
 pub(crate) struct HostProbeOutcome {
     pub(crate) endpoint_id: String,
+    pub(crate) saved_target: String,
+    pub(crate) generation: u64,
+    pub(crate) verified_fleet_targets: Vec<String>,
     pub(crate) verified_routes: Vec<VerifiedRoute>,
     pub(crate) results: Vec<ProbeResult>,
 }
 
 /// Owned by `SheprdWindow` to run route discovery and per-host ping probes off
 /// the UI thread without ever blocking rendering or input.
+#[derive(Default)]
 pub(crate) struct RouteProber {
     discovery: Option<mpsc::Receiver<DiscoverySnapshot>>,
     last_discovery: Option<Instant>,
@@ -55,18 +65,6 @@ pub(crate) struct RouteProber {
     /// Set to true whenever a fresh discovery snapshot arrives so endpoints
     /// re-check for newly visible LAN/Tailscale peers.
     pub(crate) discovery_updated: bool,
-}
-
-impl Default for RouteProber {
-    fn default() -> Self {
-        Self {
-            discovery: None,
-            last_discovery: None,
-            peers: DiscoverySnapshot::default(),
-            in_flight: HashMap::new(),
-            discovery_updated: false,
-        }
-    }
 }
 
 impl RouteProber {
@@ -159,6 +157,12 @@ impl RouteProber {
         done
     }
 
+    /// Drops any in-flight probe entry for `endpoint_id` (e.g. after the
+    /// saved profile's target was edited).
+    pub(crate) fn cancel(&mut self, endpoint_id: &str) {
+        self.in_flight.remove(endpoint_id);
+    }
+
     /// Drops any in-flight probe entries for endpoints no longer in the window.
     pub(crate) fn retain_endpoints(&mut self, keep: impl Fn(&str) -> bool) {
         self.in_flight.retain(|id, _| keep(id));
@@ -171,26 +175,41 @@ fn run_host_probe(
     state_dir: Option<PathBuf>,
 ) -> HostProbeOutcome {
     let mut host_keys = request.host_keys;
-    if host_keys.is_empty() {
-        for target in &request.targets {
-            if let Ok(keys) = sheprd_client::known_host_keys(target) {
-                for key in keys {
-                    if !host_keys.contains(&key) {
-                        host_keys.push(key);
-                    }
-                }
+    if host_keys.is_empty()
+        && let Ok(keys) = sheprd_client::known_host_keys(&request.saved_target)
+    {
+        for key in keys {
+            if !host_keys.contains(&key) {
+                host_keys.push(key);
             }
         }
     }
+    let ssh_user = request.ssh_user.or_else(|| {
+        sheprd_client::resolve_destination(&request.saved_target)
+            .ok()
+            .map(|destination| destination.user)
+    });
+    let verified_fleet_targets = verify_fleet_targets(
+        &request.pending_fleet_targets,
+        ssh_user.as_deref(),
+        &host_keys,
+        state_dir.as_deref(),
+    );
     let verified_routes = verify_discovered_routes(
         &request.label,
         &request.saved_target,
+        ssh_user.as_deref(),
         &host_keys,
         &request.targets,
         peers,
         state_dir.as_deref(),
     );
     let mut all_targets = request.targets;
+    for target in &verified_fleet_targets {
+        if !all_targets.contains(target) {
+            all_targets.push(target.clone());
+        }
+    }
     for route in &verified_routes {
         if !all_targets.contains(&route.target) {
             all_targets.push(route.target.clone());
@@ -199,6 +218,9 @@ fn run_host_probe(
     let results = probe_targets_parallel(&all_targets);
     HostProbeOutcome {
         endpoint_id: request.endpoint_id,
+        saved_target: request.saved_target,
+        generation: request.generation,
+        verified_fleet_targets,
         verified_routes,
         results,
     }
@@ -217,10 +239,11 @@ fn probe_targets_parallel(targets: &[String]) -> Vec<ProbeResult> {
                         DIRECT_PROBE_TIMEOUT
                     };
                     let probe = match sheprd_client::probe_ssh_route_rtt(target, timeout) {
-                        Some(rtt) => RouteProbe::Reachable {
+                        RouteProbeOutcome::Reachable(rtt) => RouteProbe::Reachable {
                             rtt_ms: duration_to_rtt_ms(rtt),
                         },
-                        None => RouteProbe::Unreachable,
+                        RouteProbeOutcome::Unreachable => RouteProbe::Unreachable,
+                        RouteProbeOutcome::Unsupported => RouteProbe::Unknown,
                     };
                     let detail = (kind == RouteKind::Relay)
                         .then(|| sheprd_client::relay_region(target))

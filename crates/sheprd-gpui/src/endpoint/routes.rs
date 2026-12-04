@@ -108,10 +108,31 @@ pub(crate) struct ProbeResult {
     pub(crate) detail: Option<String>,
 }
 
+/// Summary of reconciling an endpoint's Fleet route candidates against the
+/// current `Fleet::view`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FleetSyncOutcome {
+    /// Whether the visible `candidates` list changed.
+    pub(crate) candidates_changed: bool,
+    /// Whether the currently active route was a Fleet route that was removed.
+    pub(crate) active_removed: bool,
+    /// Whether the set of matching Fleet relay targets changed (e.g. a new
+    /// Fleet host appeared and needs cryptographic host-key verification).
+    pub(crate) allowed_changed: bool,
+}
+
 /// All transport routes, host keys, and selection policy for one SSH endpoint.
 #[derive(Clone, Debug)]
 pub(crate) struct HostRoutes {
-    /// Trusted SSH host keys (`TYPE BASE64`) known for this host.
+    /// Canonical saved profile target in `endpoints.json`.
+    pub(crate) saved_target: String,
+    /// Effective SSH login user resolved via `ssh -G` for `saved_target`.
+    pub(crate) ssh_user: Option<String>,
+    /// Incremented whenever the saved profile is edited so in-flight probe
+    /// outcomes from the previous host are discarded.
+    pub(crate) generation: u64,
+    /// Locally trusted SSH host keys (`TYPE BASE64`) from the user's own saved
+    /// profile(s). Never populated from untrusted Fleet peer claims.
     pub(crate) host_keys: Vec<String>,
     /// Candidate routes, deduplicated by target string.
     pub(crate) candidates: Vec<RouteEntry>,
@@ -120,6 +141,11 @@ pub(crate) struct HostRoutes {
     pub(crate) active: String,
     /// Additional catalog profiles merged into this single host row.
     pub(crate) merged_profiles: Vec<MergedProfile>,
+    /// Current Fleet relay targets matching this host's user and key hint.
+    pub(crate) allowed_fleet_targets: Vec<String>,
+    /// Subset of `allowed_fleet_targets` waiting for cryptographic host-key
+    /// confirmation before admission into `candidates`.
+    pub(crate) pending_fleet_targets: Vec<String>,
     pub(crate) last_probed: Option<Instant>,
     pub(crate) probing: bool,
 }
@@ -127,6 +153,9 @@ pub(crate) struct HostRoutes {
 impl HostRoutes {
     pub(crate) fn new(target: &str) -> Self {
         Self {
+            saved_target: target.to_owned(),
+            ssh_user: None,
+            generation: 0,
             host_keys: Vec::new(),
             candidates: vec![RouteEntry {
                 target: target.to_owned(),
@@ -139,27 +168,55 @@ impl HostRoutes {
             selection: RouteSelection::Auto,
             active: target.to_owned(),
             merged_profiles: Vec::new(),
+            allowed_fleet_targets: Vec::new(),
+            pending_fleet_targets: Vec::new(),
             last_probed: None,
             probing: false,
         }
     }
 
-    /// Reconciles the saved canonical target, merged catalog profiles, and any
-    /// matching Fleet relay target while preserving existing probe results,
-    /// failure cooldowns, auto-discovered routes, and user pin.
+    /// Resets all learned routes, keys, pins, and probe state when a saved
+    /// profile is edited to a different target or session.
+    pub(crate) fn reset(&mut self, saved_target: &str) {
+        self.generation = self.generation.wrapping_add(1);
+        self.saved_target = saved_target.to_owned();
+        self.ssh_user = None;
+        self.host_keys.clear();
+        self.candidates = vec![RouteEntry {
+            target: saved_target.to_owned(),
+            kind: sheprd_client::classify_ssh_target(saved_target),
+            detail: None,
+            source: RouteSource::Saved,
+            probe: RouteProbe::Unknown,
+            failed_until: None,
+        }];
+        self.selection = RouteSelection::Auto;
+        self.active = saved_target.to_owned();
+        self.merged_profiles.clear();
+        self.allowed_fleet_targets.clear();
+        self.pending_fleet_targets.clear();
+        self.last_probed = None;
+        self.probing = false;
+    }
+
+    /// Reconciles the saved canonical target, resolved SSH user, locally
+    /// trusted host keys, and merged catalog profiles while preserving
+    /// existing probe results, failure cooldowns, verified routes, and user
+    /// pin when the canonical target has not changed.
     pub(crate) fn sync_catalog(
         &mut self,
         saved_target: &str,
+        ssh_user: Option<String>,
         host_keys: Vec<String>,
         merged_profiles: Vec<MergedProfile>,
     ) {
-        for key in host_keys {
-            if !self.host_keys.contains(&key) {
-                self.host_keys.push(key);
-            }
+        if self.saved_target != saved_target {
+            self.reset(saved_target);
         }
+        self.ssh_user = ssh_user;
+        self.host_keys = host_keys;
         self.merged_profiles = merged_profiles;
-        // Retain discovered and fleet routes, rebuild saved + merged set.
+        // Retain verified discovered and fleet routes, rebuild saved + merged set.
         let mut kept: Vec<RouteEntry> = std::mem::take(&mut self.candidates);
         let mut take_existing = |target: &str, source: RouteSource| {
             if let Some(pos) = kept.iter().position(|entry| entry.target == target) {
@@ -208,37 +265,66 @@ impl HostRoutes {
         self.sort_candidates();
     }
 
-    /// Attaches or removes a Fleet relay route for this host.
-    pub(crate) fn sync_fleet_route(&mut self, relay_target: Option<&str>, extra_keys: &[String]) {
-        for key in extra_keys {
-            if !self.host_keys.contains(key) {
-                self.host_keys.push(key.clone());
-            }
+    /// Reconciles the set of Fleet relay targets currently matching this host.
+    /// Immediately prunes any `RouteSource::Fleet` candidates no longer in
+    /// `allowed_targets` (e.g. after leaving a fleet or when a relay route
+    /// rotates), and queues newly seen Fleet targets in `pending_fleet_targets`
+    /// so the background probe worker cryptographically verifies them against
+    /// `self.host_keys` before admission. Never adds Fleet-claimed keys to
+    /// `self.host_keys`.
+    pub(crate) fn sync_fleet_candidates(&mut self, allowed_targets: &[String]) -> FleetSyncOutcome {
+        let allowed_changed = self.allowed_fleet_targets != allowed_targets;
+        self.allowed_fleet_targets = allowed_targets.to_vec();
+
+        let before_len = self.candidates.len();
+        self.candidates.retain(|entry| {
+            entry.source != RouteSource::Fleet || allowed_targets.contains(&entry.target)
+        });
+        let candidates_changed = self.candidates.len() != before_len;
+
+        if let RouteSelection::Pinned(pinned) = &self.selection
+            && !self.candidates.iter().any(|entry| &entry.target == pinned)
+        {
+            self.selection = RouteSelection::Auto;
         }
-        match relay_target {
-            Some(target) => {
-                if !self.candidates.iter().any(|entry| entry.target == target) {
-                    self.candidates.push(RouteEntry {
-                        target: target.to_owned(),
-                        kind: RouteKind::Relay,
-                        detail: None,
-                        source: RouteSource::Fleet,
-                        probe: RouteProbe::Unknown,
-                        failed_until: None,
-                    });
-                    self.sort_candidates();
-                }
-            }
-            None => {
-                self.candidates
-                    .retain(|entry| entry.source != RouteSource::Fleet);
-                if let RouteSelection::Pinned(pinned) = &self.selection
-                    && !self.candidates.iter().any(|entry| &entry.target == pinned)
-                {
-                    self.selection = RouteSelection::Auto;
-                }
-            }
+        let active_removed = !self
+            .candidates
+            .iter()
+            .any(|entry| entry.target == self.active);
+
+        self.pending_fleet_targets = allowed_targets
+            .iter()
+            .filter(|target| !self.candidates.iter().any(|entry| &entry.target == *target))
+            .cloned()
+            .collect();
+
+        FleetSyncOutcome {
+            candidates_changed,
+            active_removed,
+            allowed_changed,
         }
+    }
+
+    /// Admits a Fleet relay target that passed cryptographic host-key
+    /// verification against `self.host_keys` and was privately pinned, if it
+    /// is still present in `self.allowed_fleet_targets`.
+    pub(crate) fn add_verified_fleet_route(&mut self, target: String) -> bool {
+        self.pending_fleet_targets.retain(|item| item != &target);
+        if !self.allowed_fleet_targets.contains(&target)
+            || self.candidates.iter().any(|entry| entry.target == target)
+        {
+            return false;
+        }
+        self.candidates.push(RouteEntry {
+            target,
+            kind: RouteKind::Relay,
+            detail: None,
+            source: RouteSource::Fleet,
+            probe: RouteProbe::Unknown,
+            failed_until: None,
+        });
+        self.sort_candidates();
+        true
     }
 
     /// Adds a verified auto-discovered route if not already present.
@@ -340,10 +426,10 @@ impl HostRoutes {
     /// Picks the target this endpoint should switch to right now, or `None` to
     /// stay on `self.active`.
     pub(crate) fn choose_route(&self, connected: bool, now: Instant) -> Option<String> {
-        if let RouteSelection::Pinned(pinned) = &self.selection {
-            if self.candidates.iter().any(|entry| &entry.target == pinned) {
-                return (pinned != &self.active).then(|| pinned.clone());
-            }
+        if let RouteSelection::Pinned(pinned) = &self.selection
+            && self.candidates.iter().any(|entry| &entry.target == pinned)
+        {
+            return (pinned != &self.active).then(|| pinned.clone());
         }
         let eligible = |entry: &RouteEntry| entry.failed_until.is_none_or(|until| now >= until);
         let best_reachable = self
@@ -386,9 +472,7 @@ impl HostRoutes {
         if !eligible(active) || active.probe == RouteProbe::Unreachable {
             return Some(best.target.clone());
         }
-        let Some(active_rtt) = active.probe.rtt_ms() else {
-            return None;
-        };
+        let active_rtt = active.probe.rtt_ms()?;
         should_upgrade(active.kind, active_rtt, best.kind, best_rtt).then(|| best.target.clone())
     }
 

@@ -431,18 +431,54 @@ fn found_keys(output: &[u8]) -> Found {
 
 fn known_hosts(target: &str) -> Result<KnownHosts> {
     let mut command = crate::environment::command("ssh");
-    let relay = crate::relay_host::options(target);
-    let extra = if relay.is_empty() {
-        super::route::options(target)
-    } else {
-        relay
-    };
-    command.args(extra).args(["-G", "--", target]);
+    command
+        .args(super::route::options(target))
+        .args(crate::relay_host::options(target))
+        .args(["-G", "--", target]);
     let (status, output) = super::run(&mut command, Duration::from_secs(5), || false)?;
     if !status.success() {
         return Err(crate::Error::RemoteCommand(status));
     }
     parse_known_hosts(&output).ok_or(Error::KnownHostsUnavailable.into())
+}
+
+/// The known_hosts lookup name `ssh -G` resolves for `target`, honoring
+/// `HostKeyAlias` and non-22 ports (`[host]:port`).
+pub(super) fn known_host_name(target: &str) -> Result<String> {
+    validate_target(target)?;
+    let mut command = crate::environment::command("ssh");
+    command
+        .args(crate::relay_host::options(target))
+        .args(["-G", "--", target]);
+    let (status, output) = super::run(&mut command, Duration::from_secs(5), || false)?;
+    if !status.success() {
+        return Err(crate::Error::RemoteCommand(status));
+    }
+    parse_known_host_name(&output).ok_or(Error::KnownHostsUnavailable.into())
+}
+
+/// Parses the host-key lookup name from `ssh -G` output (`HostKeyAlias` if set,
+/// else lowercased `HostName`, wrapped in `[host]:port` when port != 22).
+pub(super) fn parse_known_host_name(output: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(output).ok()?;
+    let value = |key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix(' '))
+            .map(str::trim)
+            .filter(|value| !value.is_empty() && *value != "none")
+    };
+    let host = match value("hostkeyalias") {
+        Some(alias) => alias.to_owned(),
+        None => value("hostname")?.to_ascii_lowercase(),
+    };
+    let name = match value("port")?.parse::<u16>().ok()? {
+        22 => host,
+        port => format!("[{host}]:{port}"),
+    };
+    if name.starts_with('-') || name.chars().any(char::is_control) {
+        return None;
+    }
+    Some(name)
 }
 
 /// `None` unless every user file is an absolute path without quotes, and any
@@ -473,17 +509,7 @@ fn parse_known_hosts(output: &[u8]) -> Option<KnownHosts> {
     let user = paths(value("userknownhostsfile")).filter(|files| !files.is_empty())?;
     // Global files are only read; an unusable list just checks fewer files.
     let global = paths(value("globalknownhostsfile")).unwrap_or_default();
-    let host = match value("hostkeyalias") {
-        Some(alias) => alias.to_owned(),
-        None => value("hostname")?.to_ascii_lowercase(),
-    };
-    let name = match value("port")?.parse::<u16>().ok()? {
-        22 => host,
-        port => format!("[{host}]:{port}"),
-    };
-    if name.starts_with('-') || name.chars().any(char::is_control) {
-        return None;
-    }
+    let name = parse_known_host_name(output)?;
     Some(KnownHosts { user, global, name })
 }
 

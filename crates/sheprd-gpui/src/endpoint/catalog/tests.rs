@@ -49,6 +49,7 @@ fn selection_writes_are_serialized_and_failure_keeps_the_ui_choice() {
 fn grouped(id: &str, enabled: bool) -> GroupedHost {
     GroupedHost {
         canonical: host(id, enabled),
+        ssh_user: None,
         host_keys: Vec::new(),
         merged: Vec::new(),
     }

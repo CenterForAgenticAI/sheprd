@@ -301,6 +301,7 @@ impl SheprdWindow {
             .into_iter()
             .map(|canonical| GroupedHost {
                 canonical,
+                ssh_user: None,
                 host_keys: Vec::new(),
                 merged: Vec::new(),
             })
@@ -329,6 +330,7 @@ impl SheprdWindow {
                 target: saved.target(),
                 label: saved.label,
                 enabled: saved.enabled,
+                ssh_user: None,
                 host_keys: Vec::new(),
                 merged: Vec::new(),
             })),
@@ -346,6 +348,7 @@ impl SheprdWindow {
                             .clone()
                             .unwrap_or_else(|| endpoint.connection.target.clone()),
                         enabled: endpoint.enabled,
+                        ssh_user: None,
                         host_keys: Vec::new(),
                         merged: Vec::new(),
                     }),
@@ -401,8 +404,8 @@ impl SheprdWindow {
                     device.enabled,
                 )
             };
-            let changed =
-                endpoint.enabled != device.enabled || entry_changed(&endpoint, &device.target);
+            let target_changed = entry_changed(&endpoint, &device.target);
+            let changed = endpoint.enabled != device.enabled || target_changed;
             if changed {
                 endpoint.stop();
                 endpoint.attempts = 0;
@@ -413,14 +416,19 @@ impl SheprdWindow {
                 if let (ConnectTarget::Ssh { target, .. }, Some(routes)) =
                     (&device.target, &mut endpoint.routes)
                 {
-                    routes.active = target.clone();
+                    if target_changed {
+                        routes.reset(target);
+                        self.route_prober.cancel(&endpoint.id);
+                    } else {
+                        routes.active = target.clone();
+                    }
                 }
             }
             if let ConnectTarget::Ssh { target, .. } = &device.target {
                 endpoint
                     .routes
                     .get_or_insert_with(|| HostRoutes::new(target))
-                    .sync_catalog(target, device.host_keys, device.merged);
+                    .sync_catalog(target, device.ssh_user, device.host_keys, device.merged);
             }
             endpoint.label = device.label;
             endpoint.saved = Some(device.target);
@@ -452,6 +460,7 @@ struct Device {
     label: String,
     target: ConnectTarget,
     enabled: bool,
+    ssh_user: Option<String>,
     host_keys: Vec<String>,
     merged: Vec<MergedProfile>,
 }
@@ -468,6 +477,7 @@ fn devices(hosts: Vec<GroupedHost>, wsl: Vec<WslHost>) -> Vec<Device> {
             session: group.canonical.session,
         },
         enabled: group.canonical.enabled,
+        ssh_user: group.ssh_user,
         host_keys: group.host_keys,
         merged: group.merged,
     });
@@ -479,6 +489,7 @@ fn devices(hosts: Vec<GroupedHost>, wsl: Vec<WslHost>) -> Vec<Device> {
             session: host.session,
         },
         enabled: true,
+        ssh_user: None,
         host_keys: Vec::new(),
         merged: Vec::new(),
     });

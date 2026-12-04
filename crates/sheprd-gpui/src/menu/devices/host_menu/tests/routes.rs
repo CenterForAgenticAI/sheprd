@@ -26,7 +26,11 @@ fn host_menu_shows_active_route_and_lets_user_pin_or_return_to_auto(cx: &mut Tes
             RouteKind::Lan,
             RouteSource::LocalDiscovery,
         );
-        routes.sync_fleet_route(Some("penso@r-73d6e8be8c302847.sheprd.invalid"), &[]);
+        routes.add_discovered(
+            "penso@r-73d6e8be8c302847.sheprd.invalid".into(),
+            RouteKind::Relay,
+            RouteSource::Fleet,
+        );
         routes.apply_probe(
             vec![
                 ProbeResult {

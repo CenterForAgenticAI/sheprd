@@ -173,8 +173,29 @@ pub(crate) fn relay_url_label(url: &str) -> Option<String> {
     Some(host.to_owned())
 }
 
-/// Resolved direct-TCP probe target from `ssh -G`, or `None` if the target
-/// routes through a custom `ProxyCommand` or `ProxyJump`.
+/// Outcome of probing an SSH route's round-trip latency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteProbeOutcome {
+    /// TCP or relay connected and an `"SSH-"` banner arrived within timeout.
+    Reachable(Duration),
+    /// Target could not be reached or did not present an `"SSH-"` banner.
+    Unreachable,
+    /// Target uses `ProxyCommand` or `ProxyJump` (or could not be resolved for
+    /// direct TCP probing), so latency cannot be measured without a full SSH
+    /// connection.
+    Unsupported,
+}
+
+/// Resolved direct-TCP probe target from `ssh -G`, or why direct TCP probing
+/// does not apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum DirectProbeResolution {
+    Direct(DirectProbeTarget),
+    Proxied,
+    Failed,
+}
+
+/// Resolved direct-TCP probe target from `ssh -G`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct DirectProbeTarget {
     host: String,
@@ -183,34 +204,53 @@ struct DirectProbeTarget {
 
 /// Measures the round-trip latency of reaching an SSH server at `target`,
 /// verifying an `"SSH-"` banner arrives so non-SSH ports and offline relay
-/// routes are not reported reachable. Blocks on network/subprocess I/O: call
-/// from a background thread.
+/// routes are not reported reachable. Returns [`RouteProbeOutcome::Unsupported`]
+/// for targets routed through `ProxyCommand` or `ProxyJump` so callers do not
+/// mistake a healthy proxied host for offline. Blocks on network/subprocess
+/// I/O: call from a background thread.
 #[must_use]
-pub fn probe_ssh_route_rtt(target: &str, timeout: Duration) -> Option<Duration> {
+pub fn probe_ssh_route_rtt(target: &str, timeout: Duration) -> RouteProbeOutcome {
     if crate::catalog::validate_target(target).is_err() {
-        return None;
+        return RouteProbeOutcome::Unreachable;
     }
     if relay_host::is_relay_target(target) {
-        return probe_relay_rtt(target, timeout);
+        return match probe_relay_rtt(target, timeout) {
+            Some(rtt) => RouteProbeOutcome::Reachable(rtt),
+            None => RouteProbeOutcome::Unreachable,
+        };
     }
-    let resolved = resolve_direct_probe(target)?;
-    probe_direct_tcp(&resolved.host, resolved.port, timeout)
+    match resolve_direct_probe(target) {
+        DirectProbeResolution::Direct(resolved) => {
+            match probe_direct_tcp(&resolved.host, resolved.port, timeout) {
+                Some(rtt) => RouteProbeOutcome::Reachable(rtt),
+                None => RouteProbeOutcome::Unreachable,
+            }
+        }
+        DirectProbeResolution::Proxied | DirectProbeResolution::Failed => {
+            RouteProbeOutcome::Unsupported
+        }
+    }
 }
 
 /// Resolves `(hostname, port)` via `ssh -G` for a non-relay target, returning
-/// `None` if a custom `ProxyCommand` or `ProxyJump` is configured.
-fn resolve_direct_probe(target: &str) -> Option<DirectProbeTarget> {
+/// [`DirectProbeResolution::Proxied`] if a custom `ProxyCommand` or
+/// `ProxyJump` is configured.
+fn resolve_direct_probe(target: &str) -> DirectProbeResolution {
     let mut command = crate::environment::command("ssh");
     command.args(["-G", "--", target]);
-    let (status, output) = super::run(&mut command, Duration::from_secs(3), || false).ok()?;
+    let Ok((status, output)) = super::run(&mut command, Duration::from_secs(3), || false) else {
+        return DirectProbeResolution::Failed;
+    };
     if !status.success() {
-        return None;
+        return DirectProbeResolution::Failed;
     }
     parse_direct_probe(&output)
 }
 
-fn parse_direct_probe(output: &[u8]) -> Option<DirectProbeTarget> {
-    let text = std::str::from_utf8(output).ok()?;
+fn parse_direct_probe(output: &[u8]) -> DirectProbeResolution {
+    let Ok(text) = std::str::from_utf8(output) else {
+        return DirectProbeResolution::Failed;
+    };
     let value = |key: &str| {
         text.lines()
             .find_map(|line| line.strip_prefix(key)?.strip_prefix(' '))
@@ -220,17 +260,20 @@ fn parse_direct_probe(output: &[u8]) -> Option<DirectProbeTarget> {
     if let Some(proxy) = value("proxycommand")
         && !proxy.eq_ignore_ascii_case("none")
     {
-        return None;
+        return DirectProbeResolution::Proxied;
     }
     if let Some(jump) = value("proxyjump")
         && !jump.eq_ignore_ascii_case("none")
     {
-        return None;
+        return DirectProbeResolution::Proxied;
     }
-    Some(DirectProbeTarget {
-        host: value("hostname")?.to_ascii_lowercase(),
-        port: value("port")?.parse().ok()?,
-    })
+    let (Some(host), Some(port)) = (
+        value("hostname").map(str::to_ascii_lowercase),
+        value("port").and_then(|port| port.parse().ok()),
+    ) else {
+        return DirectProbeResolution::Failed;
+    };
+    DirectProbeResolution::Direct(DirectProbeTarget { host, port })
 }
 
 /// Connects over TCP to `(host, port)` within `timeout`, measures the TCP
@@ -239,9 +282,7 @@ fn probe_direct_tcp(host: &str, port: u16, timeout: Duration) -> Option<Duration
     let deadline = Instant::now() + timeout;
     let addrs = resolve_socket_addrs(host, port, timeout)?;
     for addr in addrs.into_iter().take(4) {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            return None;
-        };
+        let remaining = deadline.checked_duration_since(Instant::now())?;
         if remaining.is_zero() {
             return None;
         }
@@ -332,6 +373,29 @@ pub fn register_verified_route(target: &str, known_hosts: PathBuf) {
         .insert(target.to_owned(), known_hosts);
 }
 
+/// Quotes `path` for OpenSSH's `-o UserKnownHostsFile=...`. On Windows,
+/// backslashes are normalized to forward slashes (which Windows OpenSSH
+/// accepts) so OpenSSH never treats them as escapes. Returns `None` if the
+/// path is not absolute or contains characters OpenSSH would misparse.
+fn quote_known_hosts_path(path: &Path) -> Option<String> {
+    quote_known_hosts_path_str(path.to_str()?, path.is_absolute(), cfg!(windows))
+}
+
+fn quote_known_hosts_path_str(text: &str, is_absolute: bool, windows: bool) -> Option<String> {
+    if !is_absolute {
+        return None;
+    }
+    let normalized = if windows {
+        text.replace('\\', "/")
+    } else {
+        text.to_owned()
+    };
+    if normalized.contains(['"', '\'', '\n', '\r', '\0', '$', '`', '\\']) {
+        return None;
+    }
+    Some(format!("\"{}\"", normalized.replace('%', "%%")))
+}
+
 /// SSH options pinning `target` to its verified private `known_hosts` file, if
 /// registered. Empty for ordinary targets.
 pub(crate) fn options(target: &str) -> Vec<String> {
@@ -343,14 +407,17 @@ pub(crate) fn options(target: &str) -> Vec<String> {
     let Some(path) = path else {
         return Vec::new();
     };
-    let Some(quoted) = relay_host::quoted(&path) else {
+    let Some(quoted) = quote_known_hosts_path(&path) else {
         return Vec::new();
     };
     [
         format!("UserKnownHostsFile={quoted}"),
         "GlobalKnownHostsFile=/dev/null".to_owned(),
+        "KnownHostsCommand=none".to_owned(),
         "StrictHostKeyChecking=yes".to_owned(),
         "CheckHostIP=no".to_owned(),
+        "VerifyHostKeyDNS=no".to_owned(),
+        "UpdateHostKeys=no".to_owned(),
     ]
     .into_iter()
     .flat_map(|option| ["-o".to_owned(), option])
@@ -359,7 +426,9 @@ pub(crate) fn options(target: &str) -> Vec<String> {
 
 /// Writes `<known_name> <key>` privately under `<state_dir>/routes/known_hosts.d/`
 /// and registers it so `ssh` strictly checks `target` against `key` without
-/// modifying the user's `~/.ssh/known_hosts`. Blocks on `ssh -G` and disk I/O.
+/// modifying the user's `~/.ssh/known_hosts`. Uses `ssh -G` to honor
+/// `HostKeyAlias` and non-22 ports, and refuses paths that cannot be safely
+/// passed to OpenSSH. Blocks on `ssh -G` and disk I/O.
 pub fn write_verified_route_known_hosts(
     state_dir: &Path,
     target: &str,
@@ -370,13 +439,19 @@ pub fn write_verified_route_known_hosts(
     if key.is_empty() || key.chars().any(char::is_control) {
         return Err(Error::RemoteOutput);
     }
-    let destination = super::resolve_destination(target)?;
-    let name = if destination.port == 22 {
-        destination.host
-    } else {
-        format!("[{}]:{}", destination.host, destination.port)
-    };
     let folder = state_dir.join("routes").join("known_hosts.d");
+    let path = folder.join(target_file_id(target));
+    if quote_known_hosts_path(&path).is_none() {
+        return Err(Error::storage(
+            StorageOperation::Create,
+            &path,
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "verified route known_hosts path cannot be quoted for ssh",
+            ),
+        ));
+    }
+    let name = super::host_key::known_host_name(target)?;
     let mut dir = DirBuilder::new();
     dir.recursive(true);
     #[cfg(unix)]
@@ -386,7 +461,6 @@ pub fn write_verified_route_known_hosts(
     }
     dir.create(&folder)
         .map_err(|error| Error::storage(StorageOperation::CreateDirectory, &folder, error))?;
-    let path = folder.join(target_file_id(target));
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
