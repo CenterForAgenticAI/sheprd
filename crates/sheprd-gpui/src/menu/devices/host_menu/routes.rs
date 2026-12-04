@@ -15,7 +15,7 @@ pub(crate) struct DeviceRoutePicker {
 }
 
 impl SheprdWindow {
-    pub(super) fn open_device_routes(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_device_routes(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.menu.host.as_ref().map(|host| host.id.clone()) else {
             return;
         };
