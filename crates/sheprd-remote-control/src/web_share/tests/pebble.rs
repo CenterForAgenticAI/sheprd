@@ -110,6 +110,7 @@ async fn pebble_issues_the_wildcard_through_the_relays_dns() {
         url: format!("https://localhost:{port}/dir"),
         root: Some(certs.join("pebble.minica.pem")),
     };
+    let directory_url = directory.url.clone();
     let web = Arc::new(WebShare::load(&state_dir, directory).unwrap());
     let relays = Arc::new(relays.with_web_share(Some(Arc::clone(&web))));
     let (_stop, stopped) = watch::channel(false);
@@ -129,7 +130,9 @@ async fn pebble_issues_the_wildcard_through_the_relays_dns() {
     let zone = Zone::parse(ZONE).unwrap();
     assert_eq!(url, format!("https://{}/", web.name(&zone, &host)));
     // Kept, so a restart serves it without asking again.
-    let kept = super::Store::new(&state_dir).certificate().unwrap();
+    let kept = super::Store::new(&state_dir)
+        .certificate(&directory_url)
+        .unwrap();
     assert_eq!(kept.names, vec![zone.wildcard(&host)]);
 
     // A browser that trusts only Pebble's root, as one trusts Let's

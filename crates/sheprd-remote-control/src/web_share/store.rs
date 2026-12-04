@@ -5,8 +5,9 @@
 //!   installed web app keeps its origin.
 //! - `account-HASH.json`: the ACME account's credentials, one per CA
 //!   directory, so moving from staging to production makes a new one.
-//! - `certificate.pem`: the wildcard for `*.HOST.ZONE` and its key, which
-//!   never leaves this computer, in one file, so they are replaced together.
+//! - `certificate-HASH.pem`: the wildcard for `*.HOST.ZONE` and its key, one
+//!   per CA directory so moving from staging to production gets a new one,
+//!   never leaving this computer, in one file so they are replaced together.
 
 use super::{Error, Result, TlsCertificate};
 use crate::auth::devices::write_private;
@@ -17,8 +18,6 @@ use std::{
 };
 
 const DIRECTORY: &str = "web-share";
-/// The certificate chain and its key, PEM, in one file.
-const PAIR: &str = "certificate.pem";
 /// The share label's length: 50 bits of base32, enough that it cannot be
 /// guessed and short enough to read out.
 pub(crate) const LABEL_LEN: usize = 10;
@@ -83,29 +82,37 @@ impl Store {
     }
 
     fn account_path(&self, directory: &str) -> PathBuf {
-        use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(directory.as_bytes());
-        let hash: String = digest[..6]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        self.path(&format!("account-{hash}.json"))
+        self.path(&format!("account-{}.json", directory_hash(directory)))
     }
 
-    /// The kept certificate, when there is one that parses. Blocking.
-    pub(crate) fn certificate(&self) -> Option<TlsCertificate> {
-        let pair = fs::read_to_string(self.path(PAIR)).ok()?;
+    fn certificate_path(&self, directory: &str) -> PathBuf {
+        self.path(&format!("certificate-{}.pem", directory_hash(directory)))
+    }
+
+    /// The kept certificate for `directory`, when there is one that parses.
+    /// Blocking.
+    pub(crate) fn certificate(&self, directory: &str) -> Option<TlsCertificate> {
+        let pair = fs::read_to_string(self.certificate_path(directory)).ok()?;
         TlsCertificate::from_pem(&pair, &pair).ok()
     }
 
-    /// Keeps a new certificate and its key in one file, replaced in one
-    /// rename, so a crash leaves the old pair or the new, never a mix.
-    /// Blocking.
-    pub(crate) fn keep_certificate(&self, chain: &str, key: &str) -> Result<()> {
+    /// Keeps a new certificate and its key for `directory` in one file,
+    /// replaced in one rename, so a crash leaves the old pair or the new,
+    /// never a mix. Blocking.
+    pub(crate) fn keep_certificate(&self, directory: &str, chain: &str, key: &str) -> Result<()> {
         let pair = format!("{}\n{}", key.trim_end(), chain);
-        write_private(&self.path(PAIR), pair.as_bytes())?;
+        write_private(&self.certificate_path(directory), pair.as_bytes())?;
         Ok(())
     }
+}
+
+fn directory_hash(directory: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(directory.as_bytes());
+    digest[..6]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Whether `label` is one this module makes.

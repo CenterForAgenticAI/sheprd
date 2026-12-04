@@ -341,7 +341,8 @@ impl WebShare {
         loop {
             let kept = {
                 let store = self.store.clone();
-                tokio::task::spawn_blocking(move || store.certificate())
+                let directory = self.directory.url.clone();
+                tokio::task::spawn_blocking(move || store.certificate(&directory))
                     .await
                     .ok()
                     .flatten()
@@ -408,9 +409,12 @@ impl WebShare {
         // replace a working one.
         TlsCertificate::from_pem(&issued.chain, &issued.key)?;
         let store = self.store.clone();
-        tokio::task::spawn_blocking(move || store.keep_certificate(&issued.chain, &issued.key))
-            .await
-            .map_err(|_| Error::Stopped)??;
+        let directory = self.directory.url.clone();
+        tokio::task::spawn_blocking(move || {
+            store.keep_certificate(&directory, &issued.chain, &issued.key)
+        })
+        .await
+        .map_err(|_| Error::Stopped)??;
         Ok(())
     }
 }

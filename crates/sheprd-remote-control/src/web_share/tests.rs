@@ -224,10 +224,11 @@ async fn a_browser_reaches_the_web_app_through_the_relay_with_tls_ended_here() {
         SystemTime::now() - Duration::from_secs(60),
         90,
     );
+    let ca = unreachable_ca();
     Store::new(dir.path())
-        .keep_certificate(&chain, &key)
+        .keep_certificate(&ca.url, &chain, &key)
         .unwrap();
-    let web = Arc::new(WebShare::load(dir.path(), unreachable_ca()).unwrap());
+    let web = Arc::new(WebShare::load(dir.path(), ca).unwrap());
     let relays = Arc::new(relays.with_web_share(Some(Arc::clone(&web))));
     let mut shared = state(dir.path());
     Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
@@ -318,14 +319,15 @@ async fn the_share_follows_the_first_relay_and_goes_down_with_it() {
         SystemTime::now() - Duration::from_secs(60),
         90,
     );
-    // Kept in one file, and read back whole.
+    // Kept in one file per ACME directory, and read back whole.
+    let ca = unreachable_ca();
     let store = Store::new(dir.path());
-    store.keep_certificate(&chain, &key).unwrap();
+    store.keep_certificate(&ca.url, &chain, &key).unwrap();
     assert_eq!(
-        store.certificate().unwrap().names,
+        store.certificate(&ca.url).unwrap().names,
         vec![zone.wildcard(&host)]
     );
-    let web = Arc::new(WebShare::load(dir.path(), unreachable_ca()).unwrap());
+    let web = Arc::new(WebShare::load(dir.path(), ca).unwrap());
     let relays = Arc::new(relays.with_web_share(Some(Arc::clone(&web))));
     let mut shared = state(dir.path());
     Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
@@ -443,4 +445,44 @@ fn an_expired_certificate_is_cleared_and_reports_renewal_errors() {
     assert!(web.tls().is_none());
     assert!(web.origin().is_none());
     assert_eq!(web.status(), WebShareState::Issuing { url });
+}
+
+#[test]
+fn certificates_are_kept_per_acme_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let now = SystemTime::now();
+    let staging = "https://acme-staging-v02.api.letsencrypt.org/directory";
+    let production = super::LETS_ENCRYPT;
+    let (_, staging_chain, staging_key) = issued(
+        &["*.staginghost.fra1.sheprd-relay.dev".to_owned()],
+        now - Duration::from_secs(60),
+        90,
+    );
+    let (_, prod_chain, prod_key) = issued(
+        &["*.prodhost.fra1.sheprd-relay.dev".to_owned()],
+        now - Duration::from_secs(60),
+        90,
+    );
+
+    store
+        .keep_certificate(staging, &staging_chain, &staging_key)
+        .unwrap();
+    assert!(store.certificate(staging).is_some());
+    assert!(
+        store.certificate(production).is_none(),
+        "production must not reuse a staging certificate"
+    );
+
+    store
+        .keep_certificate(production, &prod_chain, &prod_key)
+        .unwrap();
+    assert_eq!(
+        store.certificate(staging).unwrap().names,
+        vec!["*.staginghost.fra1.sheprd-relay.dev"]
+    );
+    assert_eq!(
+        store.certificate(production).unwrap().names,
+        vec!["*.prodhost.fra1.sheprd-relay.dev"]
+    );
 }
