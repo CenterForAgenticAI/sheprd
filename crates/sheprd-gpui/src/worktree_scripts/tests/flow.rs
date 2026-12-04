@@ -5,7 +5,7 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
     let dir = tempfile::tempdir().unwrap();
     write_scripts(dir.path(), "[scripts]\n");
     let mut peer = MockPeer::advertising(&["worktree.list", "tab.create"]);
-    let (view, cx) = crate::sidebar::layout_tests::status_bar_fixture(cx);
+    let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             connect(view, &peer, cx);
@@ -37,7 +37,7 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
         after_start > 0,
         "starting a worktree setup check must notify the window to redraw the status bar"
     );
-    crate::sidebar::layout_tests::assert_operation_status_visible(&view, cx);
+    assert!(cx.debug_bounds("tab-operation-status").is_some());
 
     let list = peer.request();
     assert_eq!(list["method"], "worktree.list");
