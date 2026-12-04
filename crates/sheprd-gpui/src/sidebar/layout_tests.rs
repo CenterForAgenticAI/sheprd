@@ -655,6 +655,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         chrome_region: None,
         hosted: false,
         hosted_full_header: None,
+        hosts_popover: false,
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chat_turns: Default::default(),
