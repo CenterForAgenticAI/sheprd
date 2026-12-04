@@ -6,11 +6,13 @@ use crate::{agents, drive::Drive, herdr::Workspace, pr_gate::MAX_PASSES, steps::
 use sheprd_automation::SpaceValues;
 use std::path::{Path, PathBuf};
 
-/// The spaces a run goes through, and the ids asked for that are not open.
+/// The spaces a run goes through, the ids asked for that are not open, and
+/// those past [`MAX_PASSES`], which it does not go through either.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Spaces {
     pub passes: Vec<SpaceValues>,
     pub missing: Vec<String>,
+    pub over_limit: Vec<String>,
 }
 
 /// The spaces `wanted` names, in its order, or, with none named, every
@@ -56,7 +58,14 @@ fn choose(open: Vec<Workspace>, repo: Option<&Path>, wanted: Option<&[String]>) 
                 .collect();
         }
     }
-    spaces.passes.truncate(MAX_PASSES);
+    if spaces.passes.len() > MAX_PASSES {
+        spaces.over_limit = spaces
+            .passes
+            .split_off(MAX_PASSES)
+            .into_iter()
+            .map(|space| space.id)
+            .collect();
+    }
     spaces
 }
 

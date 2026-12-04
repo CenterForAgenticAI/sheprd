@@ -55,7 +55,10 @@ fn at_most_sixteen_spaces_run() {
     let open = (0..20)
         .map(|n| workspace(&format!("w{n}"), "s", None))
         .collect();
-    assert_eq!(choose(open, None, None).passes.len(), MAX_PASSES);
+    let spaces = choose(open, None, None);
+    assert_eq!(spaces.passes.len(), MAX_PASSES);
+    // The rest are named, so the run can say which it left out.
+    assert_eq!(spaces.over_limit, ["w16", "w17", "w18", "w19"]);
 }
 
 #[test]

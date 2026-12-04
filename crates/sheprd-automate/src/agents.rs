@@ -689,16 +689,23 @@ fn launch_in_space(
     let Drive::Herdr(herdr) = context.drive else {
         return Err(Error::SpacesNeedHerdr);
     };
+    // A chat needs its program: look before opening a tab, so a missing
+    // one leaves no empty tab behind.
+    let acp = match mode {
+        AgentMode::Chat => {
+            Some(chat::find_program().ok_or(Error::Chat(chat::Error::ProgramMissing))?)
+        }
+        AgentMode::Terminal => None,
+    };
     herdr.ensure_server()?;
     let label = format!("{}-{}", context.script_name, context.run);
     let pane = herdr.create_tab(space, &label)?;
-    let chat_endpoint = match mode {
-        AgentMode::Terminal => {
+    let chat_endpoint = match acp {
+        None => {
             herdr.start_agent(&label, harness, &pane)?;
             None
         }
-        AgentMode::Chat => {
-            let acp = chat::find_program().ok_or(Error::Chat(chat::Error::ProgramMissing))?;
+        Some(acp) => {
             let endpoint = EndpointId::random();
             herdr.start_chat_in_pane(&pane, &acp, harness, &endpoint)?;
             Some(endpoint)

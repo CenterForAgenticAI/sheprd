@@ -45,6 +45,9 @@ pub(super) fn choose_passes(
         deadline,
         stop: &job.stop,
     };
+    // Bounded as a step's drive is, so a Herdr that does not answer while
+    // the items are listed still ends with a stop or the wall time.
+    let drive = &drive.bounded(job.stop.clone(), deadline);
     let (passes, notes): (Vec<Pass>, Vec<String>) = match for_each {
         None => return Ok(Some((vec![Pass::Once], Vec::new()))),
         Some(ForEach::Pr) => {
@@ -66,14 +69,20 @@ pub(super) fn choose_passes(
             };
             let chosen = spaces::passes(drive, job.repo.as_deref(), wanted)
                 .map_err(|error| format!("could not list the spaces: {error}"))?;
-            let notes = if chosen.missing.is_empty() {
-                Vec::new()
-            } else {
-                vec![format!(
+            let mut notes = Vec::new();
+            if !chosen.missing.is_empty() {
+                notes.push(format!(
                     "no longer open, skipped: {}",
                     chosen.missing.join(", ")
-                )]
-            };
+                ));
+            }
+            if !chosen.over_limit.is_empty() {
+                notes.push(format!(
+                    "a run goes through at most {} spaces; not run: {}",
+                    pr_gate::MAX_PASSES,
+                    chosen.over_limit.join(", ")
+                ));
+            }
             (chosen.passes.into_iter().map(Pass::Space).collect(), notes)
         }
     };
