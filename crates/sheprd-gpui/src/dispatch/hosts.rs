@@ -512,6 +512,7 @@ impl SheprdWindow {
                         }),
                         force: false,
                         requested: false,
+                        focus: true,
                     });
                 }
             }

@@ -629,6 +629,7 @@ impl SheprdWindow {
             checkout: checkout.map(|path| crate::worktree_scripts::Checkout { path, root: None }),
             force: false,
             requested: true,
+            focus: true,
         })
     }
 

@@ -26,6 +26,7 @@ fn created(view: &SheprdWindow, main: &Path, linked: &Path) -> Launch {
             root: Some(main.to_str().unwrap().into()),
         }),
         requested: false,
+        focus: true,
         ..launch(view, ScriptKind::Setup, None)
     }
 }

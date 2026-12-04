@@ -12,14 +12,16 @@ use sheprd_backend::{Exit, Spawn, TerminalId};
 
 impl SheprdWindow {
     /// Starts `spawn` in a new tab of the kept workspace `id` on the shown
-    /// host, which the tab is brought to once it opens.
+    /// host, which is brought to the front with the tab when `focus` says to.
     pub(crate) fn start_in_kept_workspace(
         &mut self,
         id: &str,
         spawn: Spawn,
+        focus: bool,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
-        self.try_start_in_kept_workspace(id, spawn, cx).map(drop)
+        self.try_start_in_kept_workspace(id, spawn, focus, cx)
+            .map(drop)
     }
 
     /// Starts `spawn` as [`Self::start_in_kept_workspace`] does, telling
@@ -29,13 +31,17 @@ impl SheprdWindow {
         &mut self,
         id: &str,
         spawn: Spawn,
+        focus: bool,
         cx: &mut Context<Self>,
     ) -> crate::Result<bool> {
-        if !self.focus_kept_workspace(id, cx) {
+        if !self.is_kept_workspace(id) {
             return Err(crate::Error::StaleWorkspace);
         }
+        if focus {
+            self.focus_kept_workspace(id, cx);
+        }
         let purpose = Purpose::Tab {
-            focus: true,
+            focus,
             group: None,
             scope: scope_of(self),
             workspace: id.to_owned(),

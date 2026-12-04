@@ -122,3 +122,36 @@ fn a_creation_starts_without_opening_the_dialog(cx: &mut TestAppContext) {
         })
     });
 }
+
+/// The setup script of a creation without the dialog starts in a tab of the
+/// new workspace without bringing that workspace to the front.
+#[gpui::test]
+fn its_setup_tab_starts_without_taking_the_front(cx: &mut TestAppContext) {
+    let (view, cx, id) = window(cx, LINKED, Some(true));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.focus_kept_workspace(&id, cx);
+            view.kept_worktree_done.push(KeptDone::Checkout {
+                request: "kept-cli-3".into(),
+                landing: Box::new(KeptLanding::in_background(
+                    view.endpoints[0].connection.target.clone(),
+                    KeptAnswer::default(),
+                    "lane",
+                )),
+                result: made("lane"),
+            });
+            view.poll_kept_worktree(window, cx);
+            let kept = view.kept_workspace_at(Path::new(NEW)).unwrap();
+            view.start_in_kept_workspace(&kept, sheprd_backend::Spawn::default(), false, cx)
+                .unwrap();
+            assert_eq!(view.kept_in_front(), Some(id.as_str()));
+            view.start_in_kept_workspace(&kept, sheprd_backend::Spawn::default(), true, cx)
+                .unwrap();
+            assert_eq!(
+                view.kept_in_front(),
+                Some(kept.as_str()),
+                "a script asked for comes forward"
+            );
+        })
+    });
+}

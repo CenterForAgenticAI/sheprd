@@ -209,6 +209,7 @@ fn launch<'a>(
             }),
         force: false,
         requested: true,
+        focus: true,
     })
 }
 

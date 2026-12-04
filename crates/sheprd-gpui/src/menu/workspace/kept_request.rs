@@ -114,7 +114,12 @@ impl SheprdWindow {
             target: endpoint.connection.target.clone(),
             note: None,
             notice: None,
-            setup: self.kept_setup_launch_for(&target, fence).map(Box::new),
+            setup: self.kept_setup_launch_for(&target, fence).map(|launch| {
+                Box::new(crate::worktree_scripts::Launch {
+                    focus: false,
+                    ..launch
+                })
+            }),
             focus: false,
             answer: Some(Asked { answer, branch }),
         };
