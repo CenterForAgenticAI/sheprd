@@ -131,20 +131,28 @@ impl Links {
     /// names, such as one paused meanwhile, and the ones Sheprd names that
     /// it did not tick. A host Sheprd names only later is not declined: the
     /// phone is paired with it without asking.
-    pub(crate) fn allowed(&self, ids: &[HostId], declined: &[HostId]) -> HostGrant {
+    ///
+    /// Every decline is kept, never cut to fit: a host dropped here would
+    /// be allowed without asking. `declined` is refused past [`MAX_HOSTS`]
+    /// or with an id that is not one, and Sheprd names at most that many,
+    /// so the list stays bounded.
+    pub(crate) fn allowed(&self, ids: &[HostId], declined: &[HostId]) -> Result<HostGrant> {
+        if declined.len() > MAX_HOSTS || !declined.iter().all(HostId::valid) {
+            return Err(Error::InvalidHost.into());
+        }
         let (ticked, unticked): (Vec<&Host>, Vec<&Host>) =
             self.hosts.iter().partition(|host| ids.contains(&host.id));
         let mut kept: Vec<HostId> = Vec::new();
         let named = declined
             .iter()
-            .filter(|host| host.valid() && !ids.contains(host))
+            .filter(|host| !ids.contains(host))
             .chain(unticked.into_iter().map(|host| &host.id));
         for host in named {
-            if kept.len() < MAX_HOSTS && !kept.contains(host) {
+            if !kept.contains(host) {
                 kept.push(host.clone());
             }
         }
-        HostGrant {
+        Ok(HostGrant {
             links: ticked
                 .into_iter()
                 .map(|host| Link {
@@ -154,7 +162,7 @@ impl Links {
                 })
                 .collect(),
             declined: Some(kept),
-        }
+        })
     }
 
     /// Whether `device` is allowed on `host` without a link for it: a

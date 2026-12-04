@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::auth::links::{QUEUED_TTL_MS, TAKEN_TTL_MS};
-use crate::control::hosts::{Enroll, Enrolled, Host, HostId, HostOutcome, HostRevoke, HostState};
+use crate::control::hosts::{
+    Enroll, Enrolled, Host, HostId, HostOutcome, HostRevoke, HostState, MAX_HOSTS,
+};
 
 fn host(id: &str, name: &str) -> Host {
     Host {
@@ -563,4 +565,78 @@ fn a_host_that_answers_after_its_request_timed_out_is_owed_a_revocation() {
             .is_err()
     );
     assert_eq!(auth.host_revokes().len(), 1);
+}
+
+/// A phone claimed on an auth that lists `hosts`, ready for an answer.
+fn claimed_with(dir: &Path, hosts: Vec<Host>) -> (Auth, PairingId, String) {
+    let mut auth = auth(dir);
+    auth.set_hosts(hosts).unwrap();
+    let offer = auth.mint(T0, &origins(), FINGERPRINT).unwrap();
+    let claim = auth
+        .claim(
+            IpAddr::from([192, 168, 1, 30]),
+            &token(&offer),
+            "iPhone",
+            &public_key(&signing_key(1)),
+            T0,
+        )
+        .unwrap();
+    (auth, offer.id, claim.code)
+}
+
+fn many(prefix: &str) -> Vec<Host> {
+    (0..MAX_HOSTS)
+        .map(|n| host(&format!("ssh:{prefix}{n}"), &format!("{prefix}{n}")))
+        .collect()
+}
+
+#[test]
+fn every_decline_is_kept_however_the_host_list_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut auth, id, code) = claimed_with(dir.path(), many("new"));
+    // The dialog listed a full set of other hosts, all left unticked; the
+    // daemon lists a full, different set when Allow arrives.
+    let declined: Vec<HostId> = many("old").into_iter().map(|host| host.id).collect();
+    let PairingState::Approved { device } = auth
+        .answer_with_hosts(&id, true, &code, &[], &declined, true, T0)
+        .unwrap()
+    else {
+        panic!("not approved");
+    };
+    let record = auth
+        .devices()
+        .get(&device)
+        .unwrap()
+        .declined
+        .clone()
+        .unwrap();
+    assert_eq!(record.len(), 2 * MAX_HOSTS);
+    // A host from either set still asks once it is listed.
+    auth.set_hosts(vec![host("ssh:old0", "old0"), host("ssh:new0", "new0")])
+        .unwrap();
+    for host in ["ssh:old0", "ssh:new0"] {
+        assert_eq!(
+            state_of(&mut auth, &device, &HostId(host.into()), T0),
+            HostState::Offered
+        );
+    }
+}
+
+#[test]
+fn an_approval_declining_more_hosts_than_can_be_named_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut auth, id, code) = claimed_with(dir.path(), Vec::new());
+    let mut declined: Vec<HostId> = many("old").into_iter().map(|host| host.id).collect();
+    declined.push(HostId("ssh:one-more".into()));
+    assert!(matches!(
+        auth.answer_with_hosts(&id, true, &code, &[], &declined, true, T0),
+        Err(Error::Links(crate::auth::links::Error::InvalidHost))
+    ));
+    // A malformed id is refused too.
+    assert!(matches!(
+        auth.answer_with_hosts(&id, true, &code, &[], &[HostId(String::new())], true, T0),
+        Err(Error::Links(crate::auth::links::Error::InvalidHost))
+    ));
+    // Nothing was kept: the phone is not paired.
+    assert!(auth.devices().records().is_empty());
 }

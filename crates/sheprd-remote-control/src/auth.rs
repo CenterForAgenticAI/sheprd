@@ -686,7 +686,11 @@ impl Auth {
             }
         }
         let devices = &mut self.devices;
-        let links = self.links.allowed(hosts, declined);
+        let links = if allow {
+            self.links.allowed(hosts, declined)?
+        } else {
+            links::HostGrant::default()
+        };
         let keys = self.ssh_access.as_ref().map(|access| &access.keys);
         self.pairings.answer(id, allow, now_ms, |device| {
             // The key goes in before the device is kept, and comes out
