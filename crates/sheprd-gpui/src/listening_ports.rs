@@ -26,7 +26,7 @@ mod tests;
 
 use crate::{
     Result,
-    system_load::Stop,
+    host_feed::{self, Feed, Reader},
     usage::{Host, Shell},
     windows_host::Session as WindowsSession,
 };
@@ -41,7 +41,7 @@ use sheprd_client::ConnectTarget;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, mpsc},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
@@ -54,8 +54,9 @@ const INTERVAL: Duration = Duration::from_secs(5);
 /// A host that could not be scanned is tried again after this long.
 const RETRY: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(15);
-/// Hosts are few; an unbounded endpoint list still cannot start more workers.
-const HOST_LIMIT: usize = 16;
+/// Each host takes a thread and a shell kept open. A fleet of dozens of
+/// hosts all get one; an unbounded endpoint list still cannot start more.
+const HOST_LIMIT: usize = 64;
 
 /// The daemon an endpoint shows. A port is listed under one of its
 /// workspaces only when the port's pane belongs to this daemon, so two
@@ -240,35 +241,23 @@ fn failed(error: impl Into<crate::Error>) -> crate::Error {
     Error::Scan(Box::new(error.into())).into()
 }
 
-struct Worker {
-    stop: Arc<Stop>,
-    results: mpsc::Receiver<Result<Scan>>,
-}
+/// Every scanned host's scanner, shared by the windows that list it.
+static FEEDS: std::sync::LazyLock<host_feed::Pool<Host, Scan>> =
+    std::sync::LazyLock::new(host_feed::Pool::default);
 
-impl Drop for Worker {
-    /// The thread ends after its current scan; nothing waits for it here.
-    fn drop(&mut self) {
-        self.stop.stop();
-    }
-}
-
-fn spawn(host: Host) -> Option<Worker> {
-    let stop = Arc::new(Stop::default());
-    let (sender, results) = mpsc::sync_channel(2);
-    let shared = stop.clone();
-    let spawned = thread::Builder::new()
-        .name("herdr-listening-ports".into())
-        .spawn(move || run(&host, &shared, &sender));
-    match spawned {
-        Ok(_) => Some(Worker { stop, results }),
-        Err(error) => {
+fn spawn(host: Host) -> Option<Reader<Scan>> {
+    FEEDS.read(&host.clone(), 2, move |feed| {
+        let spawned = thread::Builder::new()
+            .name("herdr-listening-ports".into())
+            .spawn(move || run(&host, &feed));
+        if let Err(error) = &spawned {
             tracing::warn!(category = "listening-ports", %error, "could not start a port scanner");
-            None
         }
-    }
+        spawned.is_ok()
+    })
 }
 
-fn run(host: &Host, stop: &Stop, results: &mpsc::SyncSender<Result<Scan>>) {
+fn run(host: &Host, feed: &Feed<Scan>) {
     let mut scanner: Option<Scanner> = None;
     // Once a host answers through PowerShell it stays a Windows host.
     let mut windows = false;
@@ -287,12 +276,7 @@ fn run(host: &Host, stop: &Stop, results: &mpsc::SyncSender<Result<Scan>>) {
             ports
         });
         let due = Instant::now() + if result.is_ok() { INTERVAL } else { RETRY };
-        match results.try_send(result) {
-            // The UI is behind; it will take the next one.
-            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
-            Err(mpsc::TrySendError::Disconnected(_)) => return,
-        }
-        if !stop.wait(due) {
+        if !feed.publish(result) || !feed.wait(due) {
             return;
         }
     }
@@ -311,19 +295,19 @@ struct Reading {
 
 impl Reading {
     /// Whether anything shown changed.
-    fn apply(&mut self, result: Result<Scan>) -> bool {
+    fn apply(&mut self, result: &Result<Scan>) -> bool {
         match result {
             Ok(scan) => {
                 self.error = None;
-                if scan == self.scan {
+                if *scan == self.scan {
                     return false;
                 }
-                self.scan = scan;
+                self.scan = scan.clone();
                 true
             }
             Err(error) => {
                 // The display boundary: the cause says what went wrong.
-                let text = crate::i18n::errors::with_causes(&error);
+                let text = crate::i18n::errors::with_causes(error);
                 // Nothing shown changes; the reason is logged once, not every retry.
                 if self.error.as_deref() != Some(text.as_str()) {
                     tracing::warn!(category = "listening-ports", error = ?error, "could not scan listening ports");
@@ -337,8 +321,8 @@ impl Reading {
 
 #[derive(Default)]
 struct Monitor {
-    /// None once its thread could not start or has ended.
-    worker: Option<Worker>,
+    /// None once its thread could not start.
+    worker: Option<Reader<Scan>>,
     reading: Reading,
 }
 
@@ -457,8 +441,8 @@ impl ListeningPorts {
         }
         for monitor in self.monitors.values_mut() {
             while let Some(worker) = &monitor.worker {
-                match worker.results.try_recv() {
-                    Ok(result) => changed |= monitor.reading.apply(result),
+                match worker.try_recv() {
+                    Ok(result) => changed |= monitor.reading.apply(&result),
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => monitor.worker = None,
                 }

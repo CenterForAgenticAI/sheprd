@@ -143,7 +143,7 @@ sheprd ports unforward 5173
 
 ## Machine load
 
-The status bar shows the selected host's CPU and memory, with cores, load averages, memory, free disk space, and uptime in its tooltip. With more than one host, each host row in the sidebar shows its own. Each connected Linux or macOS host is read every two seconds over its own SSH shell; other remote systems show it as unavailable. Turn off **Show CPU and memory** in Settings, or set `show_system_load = false`, to hide it.
+The status bar shows the selected host's CPU and memory, with cores, load averages, memory, free disk space, and uptime in its tooltip. With more than one host, each host row in the sidebar shows its own. Each connected Linux or macOS host is read every two seconds over its own SSH shell, one for the whole app however many windows show the host; other remote systems show it as unavailable. Turn off **Show CPU and memory** in Settings, or set `show_system_load = false`, to hide it.
 
 GPU and video memory are off by default. Turn on **GPU and video memory** in Settings > Status bar (`show_gpu_load = true`) or **Show GPU and video memory** in Settings > Sidebar (`show_sidebar_gpu_load = true`). `sheprd system` prints the selected host's load.
 
