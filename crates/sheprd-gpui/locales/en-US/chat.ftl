@@ -324,3 +324,15 @@ chat-viewer-next = Next
 
 chat-open-message-text = Open full message as a text file
 chat-message-file-error = Could not save the message as a text file: { $error }
+# A long message shown as a file: its line count, the toggle that unfolds
+# its excerpt in place, and the lines only opening the file shows.
+chat-message-lines = { $count ->
+    [one] { $count } line
+   *[other] { $count } lines
+}
+chat-message-show-more = Show more
+chat-message-show-less = Show less
+chat-message-more-lines = { $count ->
+    [one] { $count } more line in the file
+   *[other] { $count } more lines in the file
+}

@@ -6,6 +6,7 @@ use super::selection::{Cell, Region};
 use crate::{
     SheprdWindow,
     config::{chat::LongText, corners},
+    fonts::StyledFont,
     i18n::fl,
     notifications::safe_text,
     window::Flash,
@@ -22,11 +23,24 @@ use std::{
 };
 
 const FILENAME: &str = "Message.txt"; // i18n: data
+/// Characters of the first line shown above the card.
+const PREVIEW_CHARS: usize = 100;
+/// Lines the card unfolds in place; opening the file shows the rest.
+const SHOWN_LINES: usize = 40;
+/// Characters kept of each unfolded line.
+const LINE_CHARS: usize = 500;
+/// Rows the folded excerpt wraps to.
+const FOLDED_ROWS: usize = 2;
 
 #[derive(Debug)]
 pub(crate) struct UserTextFile {
     pub(super) attachments: String,
     pub(super) preview: String,
+    /// What follows the preview, up to [`SHOWN_LINES`] lines.
+    excerpt: Vec<SharedString>,
+    /// The lines after the excerpt, which only the file shows.
+    hidden: usize,
+    lines: usize,
     text: Arc<str>,
     focus: OnceCell<FocusHandle>,
 }
@@ -38,14 +52,47 @@ impl UserTextFile {
         if !rule.matches(text) {
             return None;
         }
-        let first = text.trim_start().lines().next().unwrap_or_default();
+        let trimmed = text.trim_start();
+        let first = trimmed.lines().next().unwrap_or_default();
+        // The excerpt picks up after the preview, unless the preview cut it.
+        let skip = usize::from(first.chars().nth(PREVIEW_CHARS).is_none());
+        let mut rest = trimmed
+            .lines()
+            .skip(skip)
+            .skip_while(|line| line.trim().is_empty());
+        let excerpt = rest.by_ref().take(SHOWN_LINES).map(excerpt_line).collect();
         Some(Self {
             attachments: shown[text.len()..].trim_start_matches('\n').into(),
-            preview: safe_text(first, 100),
+            preview: safe_text(first, PREVIEW_CHARS),
+            excerpt,
+            hidden: rest.count(),
+            lines: text.lines().count(),
             text: text.into(),
             focus: OnceCell::new(),
         })
     }
+
+    /// The first non-blank excerpt lines, enough to fill the folded rows.
+    fn folded(&self) -> String {
+        let lines: Vec<&str> = self
+            .excerpt
+            .iter()
+            .map(|line| line.as_ref())
+            .filter(|line| !line.trim().is_empty())
+            .take(FOLDED_ROWS)
+            .collect();
+        lines.join("\n")
+    }
+}
+
+/// One line of the excerpt: tabs as spaces, cut to [`LINE_CHARS`].
+fn excerpt_line(line: &str) -> SharedString {
+    let line = line.replace('\t', "    ");
+    let mut kept = safe_text(&line, LINE_CHARS);
+    if line.chars().nth(LINE_CHARS).is_some() {
+        kept.push('…');
+    }
+    kept.into()
 }
 
 // Publish a complete file, even on concurrent opens. Reuse the same working
@@ -70,11 +117,9 @@ impl SheprdWindow {
         pane: &str,
         entry: EntryId,
         file: &UserTextFile,
+        expanded: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let text = file.text.clone();
-        let button_pane = pane.to_owned();
-        let ring = rgb(self.theme.primary());
         div()
             .flex()
             .flex_col()
@@ -90,55 +135,7 @@ impl SheprdWindow {
                     cx,
                 ))
             })
-            .child(
-                div()
-                    .id(("chat-open-message", entry.0))
-                    .debug_selector(|| "chat-open-message".into())
-                    .track_focus(file.focus.get_or_init(|| cx.focus_handle()))
-                    .tab_index(0)
-                    .focus_visible(move |style| style.border_color(ring))
-                    .role(Role::Button)
-                    .aria_label(fl!("chat-open-message-text"))
-                    .self_start()
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .px(px(10.))
-                    .py(px(5.))
-                    .rounded(px(corners::CONTROL))
-                    .bg(rgb(self.theme.surface))
-                    .border_1()
-                    .border_color(rgb(self.theme.active))
-                    .hover(|el| el.bg(rgb(self.theme.active)))
-                    .cursor_pointer()
-                    .child(crate::icons::icon("icons/file.svg", 14., self.theme.muted))
-                    .child(FILENAME)
-                    .child(fl!("chat-file-open"))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                        // GPUI activates a focused click listener on Enter/Space key-up.
-                        // Keep its key-down away from the composer and terminal.
-                        cx.stop_propagation();
-                        if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified()
-                        {
-                            this.focus_chat(&button_pane, window, cx);
-                            window.prevent_default();
-                        } else if Self::message_tab(event) {
-                            this.step_message_file(
-                                &button_pane,
-                                Some(entry),
-                                event.keystroke.modifiers.shift,
-                                window,
-                                cx,
-                            );
-                            window.prevent_default();
-                        }
-                    }))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        cx.stop_propagation();
-                        this.open_user_text_file(text.clone(), cx);
-                    })),
-            )
+            .child(self.render_message_card(pane, entry, file, expanded, cx))
             .when(!file.attachments.is_empty(), |row| {
                 row.child(self.render_chat_text(
                     pane,
@@ -149,6 +146,222 @@ impl SheprdWindow {
                     cx,
                 ))
             })
+    }
+
+    /// The message as a file: its name and size, an excerpt that unfolds in
+    /// place, and a button that opens all of it.
+    fn render_message_card(
+        &self,
+        pane: &str,
+        entry: EntryId,
+        file: &UserTextFile,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = &self.theme;
+        let small = self.chat_small_text();
+        // Set like a tool's output, a step below the prose.
+        let mono = self.chat_tool_text();
+        let meta = format!(
+            "{} · {}",
+            crate::automations::bytes(file.text.len() as u64),
+            fl!("chat-message-lines", count = file.lines)
+        );
+        let excerpt = div()
+            .debug_selector(|| "chat-message-excerpt".into())
+            .px(px(10.))
+            .pt(px(7.))
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .text_font(&self.config.terminal)
+            .text_size(mono)
+            .text_color(rgb(theme.foreground))
+            .map(|excerpt| {
+                if expanded {
+                    excerpt.children(
+                        file.excerpt
+                            .iter()
+                            .map(|line| div().min_w_0().min_h(mono * 1.3).child(line.clone())),
+                    )
+                } else {
+                    excerpt.child(
+                        div()
+                            .min_w_0()
+                            .text_ellipsis()
+                            .line_clamp(FOLDED_ROWS)
+                            .child(file.folded()),
+                    )
+                }
+            });
+        div()
+            .debug_selector(|| "chat-message-card".into())
+            .w(px(520.))
+            .max_w_full()
+            .min_w_0()
+            .self_start()
+            .rounded(px(corners::CONTROL))
+            .bg(rgb(theme.surface))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .overflow_hidden()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(7.))
+                    .px(px(10.))
+                    .py(px(5.))
+                    .border_b_1()
+                    .border_color(rgb(theme.active))
+                    .text_size(small)
+                    .child(crate::icons::icon("icons/file.svg", 13., theme.muted))
+                    .child(div().flex_none().child(FILENAME))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(theme.muted))
+                            .child(meta),
+                    )
+                    .child(self.render_open_message(pane, entry, file, cx)),
+            )
+            .when(!file.excerpt.is_empty(), |card| {
+                card.child(excerpt)
+                    .when(expanded && file.hidden > 0, |card| {
+                        card.child(
+                            div()
+                                .px(px(10.))
+                                .pt(px(4.))
+                                .text_size(small)
+                                .text_color(rgb(theme.muted))
+                                .child(fl!("chat-message-more-lines", count = file.hidden)),
+                        )
+                    })
+                    .child(self.render_message_toggle(pane, entry, expanded, cx))
+            })
+    }
+
+    /// Opens the whole message in the system's text editor. It is the
+    /// card's keyboard stop, which Tab steps through in transcript order.
+    fn render_open_message(
+        &self,
+        pane: &str,
+        entry: EntryId,
+        file: &UserTextFile,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let text = file.text.clone();
+        let button_pane = pane.to_owned();
+        let theme = &self.theme;
+        let ring = rgb(theme.primary());
+        let hover = crate::config::mix(theme.active, theme.foreground, 8);
+        div()
+            .id(("chat-open-message", entry.0))
+            .debug_selector(|| "chat-open-message".into())
+            .track_focus(file.focus.get_or_init(|| cx.focus_handle()))
+            .tab_index(0)
+            .focus_visible(move |style| style.border_color(ring))
+            .role(Role::Button)
+            .aria_label(fl!("chat-open-message-text"))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(8.))
+            .py(px(2.))
+            .rounded(px(corners::CONTROL))
+            .border_1()
+            .border_color(rgb(theme.active))
+            .bg(rgb(theme.active))
+            .text_color(rgb(theme.subtext()))
+            .hover(move |el| el.bg(rgb(hover)))
+            .cursor_pointer()
+            .child(fl!("chat-file-open"))
+            .child(crate::icons::icon(
+                "icons/chevron-right.svg",
+                11.,
+                theme.subtext(),
+            ))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                // GPUI activates a focused click listener on Enter/Space key-up.
+                // Keep its key-down away from the composer and terminal.
+                cx.stop_propagation();
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    this.focus_chat(&button_pane, window, cx);
+                    window.prevent_default();
+                } else if Self::message_tab(event) {
+                    this.step_message_file(
+                        &button_pane,
+                        Some(entry),
+                        event.keystroke.modifiers.shift,
+                        window,
+                        cx,
+                    );
+                    window.prevent_default();
+                }
+            }))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                cx.stop_propagation();
+                this.open_user_text_file(text.clone(), cx);
+            }))
+    }
+
+    /// Unfolds the excerpt in place, or folds it back.
+    fn render_message_toggle(
+        &self,
+        pane: &str,
+        entry: EntryId,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = &self.theme;
+        let hover = theme.foreground;
+        let toggle_pane = pane.to_owned();
+        let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            if let Some(pane) = this.chats.pane_mut(&toggle_pane) {
+                pane.toggle_expanded(entry);
+            }
+            cx.notify();
+        };
+        let row = div()
+            .id(("chat-message-toggle", entry.0))
+            .debug_selector(|| "chat-message-toggle".into())
+            .role(Role::Button)
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .px(px(10.))
+            .pt(px(4.))
+            .pb(px(6.))
+            .text_size(self.chat_small_text())
+            .text_color(rgb(theme.subtext()))
+            .hover(move |el| el.text_color(rgb(hover)))
+            .cursor_pointer()
+            .child(crate::icons::icon(
+                if expanded {
+                    "icons/chevron-up.svg"
+                } else {
+                    "icons/chevron-down.svg"
+                },
+                11.,
+                theme.subtext(),
+            ))
+            .child(if expanded {
+                fl!("chat-message-show-less")
+            } else {
+                fl!("chat-message-show-more")
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+        let click = toggle.clone();
+        crate::accessibility::expandable(row, expanded, cx.entity().downgrade(), toggle).on_click(
+            cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                click(this, window, cx);
+            }),
+        )
     }
 
     pub(super) fn message_tab(event: &KeyDownEvent) -> bool {
@@ -228,5 +441,52 @@ impl SheprdWindow {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::{LINE_CHARS, LongText, PREVIEW_CHARS, SHOWN_LINES, UserTextFile};
+
+    const RULE: LongText = LongText {
+        chars: 2048,
+        lines: 4,
+    };
+
+    fn excerpt(file: &UserTextFile) -> Vec<&str> {
+        file.excerpt.iter().map(|line| line.as_ref()).collect()
+    }
+
+    #[test]
+    fn the_excerpt_starts_after_the_preview_line() {
+        let file =
+            UserTextFile::from_prompt("Title\n\n\tfirst\n\nsecond\nthird\n", 0, RULE).unwrap();
+        assert_eq!(file.preview, "Title");
+        assert_eq!(excerpt(&file), ["    first", "", "second", "third"]);
+        assert_eq!(file.folded(), "    first\nsecond");
+        assert_eq!((file.hidden, file.lines), (0, 6));
+    }
+
+    #[test]
+    fn a_first_line_the_preview_cut_opens_the_excerpt() {
+        let first = "a".repeat(PREVIEW_CHARS + 1);
+        let prompt = format!("{first}\nnext\nmore\nlast");
+        let file = UserTextFile::from_prompt(&prompt, 0, RULE).unwrap();
+        assert_eq!(file.preview.chars().count(), PREVIEW_CHARS);
+        assert_eq!(excerpt(&file)[0], first);
+    }
+
+    #[test]
+    fn the_excerpt_is_bounded_and_counts_what_it_leaves_out() {
+        let long = "界".repeat(LINE_CHARS + 5);
+        let prompt = format!("Title\n{long}\n{}", "line\n".repeat(SHOWN_LINES + 10));
+        let file = UserTextFile::from_prompt(&prompt, 0, RULE).unwrap();
+        assert_eq!(file.excerpt.len(), SHOWN_LINES);
+        assert_eq!(file.hidden, 11);
+        assert_eq!(file.excerpt[0].chars().count(), LINE_CHARS + 1);
+        assert!(file.excerpt[0].ends_with('…'));
+        assert!(!file.excerpt.iter().any(|line| line.contains('\u{202e}')));
     }
 }

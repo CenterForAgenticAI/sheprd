@@ -250,6 +250,29 @@ fn the_message_rule_decides_which_prompts_show_as_files(cx: &mut TestAppContext)
     assert!(set(|chat| chat.long_message_chars = 25));
 }
 
+#[gpui::test]
+fn show_more_unfolds_the_message_excerpt_in_place(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let prompt = format!("Review the release\n\n{}", "Check this step.\n".repeat(14));
+    let entry = user(1, &prompt);
+    let _stream = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), vec![entry]), cx);
+    let folded = cx.debug_bounds("chat-message-excerpt").unwrap().size.height;
+    let toggle = cx.debug_bounds("chat-message-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    let unfolded = cx.debug_bounds("chat-message-excerpt").unwrap().size.height;
+    assert!(unfolded > folded * 4., "{folded:?} -> {unfolded:?}");
+    let toggle = cx.debug_bounds("chat-message-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    assert_eq!(
+        cx.debug_bounds("chat-message-excerpt").unwrap().size.height,
+        folded
+    );
+    assert!(cx.opened_url().is_none());
+}
+
 fn open_long_prompt(key: Option<&str>, cx: &mut TestAppContext) {
     let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
     let program = Program::new();
