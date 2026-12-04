@@ -34,6 +34,8 @@ final class OpenNearbyModel {
             outcome = nil
             return
         }
+        // Tries still waiting follow the latest choice.
+        if setting != .automatic { stop() }
         guard model.openNearby.opensOnItsOwn(key, on: computer.fingerprint, visit: visit, setting: setting) else {
             return
         }
@@ -74,6 +76,8 @@ final class OpenNearbyModel {
     /// Asks the computer to show the chat in front, at the person's tap.
     func open(_ key: PaneKey, computer: Computer?, model: AppModel) {
         guard !opening, let computer else { return }
+        // The person's tap takes over from tries still waiting.
+        stop()
         opening = true
         let fleet = model.fleet
         Task {
