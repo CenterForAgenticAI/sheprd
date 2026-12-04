@@ -93,3 +93,31 @@ fn read_entries_fetches_only_requested_ids() {
     let fetched = writer.read_entries(&[EntryId(40), EntryId(10)]).unwrap();
     assert_eq!(fetched, vec![entry(10, "e10"), entry(40, "e40")]);
 }
+
+#[test]
+fn overlapping_and_repeated_trim_markers_merge_without_panicking() {
+    let dir = tempfile::tempdir().unwrap();
+    let thread = ThreadId::random();
+    let mut writer = Writer::open(dir.path(), &thread).unwrap();
+
+    // Keep entries on both sides so `Index::entries` is non-empty when merging.
+    let e1 = entry(1, "first");
+    let e10 = entry(10, "tenth");
+    let huge = entry(5, "x".repeat(MAX_LINE + 1024));
+    writer.append(&[&e1, &huge, &huge, &e10]).unwrap();
+
+    // Also append overlapping trimmed markers directly and verify Index::scan
+    // handles duplicate/overlapping ranges without panicking.
+    let mut raw = std::fs::read_to_string(writer.path()).unwrap();
+    raw.push_str("{\"line\":\"trimmed\",\"from\":4,\"to\":6}\n");
+    raw.push_str("{\"line\":\"trimmed\",\"from\":5,\"to\":7}\n");
+    std::fs::write(writer.path(), raw).unwrap();
+
+    let mut reopened = Writer::open(dir.path(), &thread).unwrap();
+    let page = reopened
+        .page_before(EntryId(10), 20, &BTreeSet::new())
+        .unwrap();
+    assert_eq!(page.entries, vec![e1]);
+    assert!(!page.has_more);
+    assert!(page.trimmed);
+}

@@ -416,6 +416,7 @@ impl<R: FnMut(Update)> Session<R> {
             Change::Replace { entry } => entry,
             Change::Truncate { before } => {
                 keep.clipped = keep.clipped.split_off(before);
+                keep.recovered = keep.recovered.split_off(before);
                 return;
             }
             _ => return,
@@ -468,17 +469,28 @@ impl<R: FnMut(Update)> Session<R> {
         limit: u32,
     ) {
         self.keep_entries();
+        let live_ids: BTreeSet<EntryId> = self
+            .transcript
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect();
         let page = match self.keep.as_mut().filter(|keep| keep.kept()) {
             Some(keep) => {
                 let before_on_disk = keep
                     .recovered
                     .range(before..)
+                    .filter(|(display_id, _)| live_ids.contains(display_id))
                     .map(|(_, saved)| saved.id)
                     .min()
                     .map_or(before, |saved_id| before.min(saved_id));
-                let mut exclude: BTreeSet<EntryId> =
-                    keep.recovered.values().map(|saved| saved.id).collect();
-                exclude.extend(self.transcript.entries.iter().map(|entry| entry.id));
+                let mut exclude: BTreeSet<EntryId> = keep
+                    .recovered
+                    .iter()
+                    .filter(|(display_id, _)| live_ids.contains(display_id))
+                    .map(|(_, saved)| saved.id)
+                    .collect();
+                exclude.extend(live_ids.iter().copied());
                 match keep
                     .writer
                     .page_before(before_on_disk, limit as usize, &exclude)

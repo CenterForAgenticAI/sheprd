@@ -305,8 +305,13 @@ impl Session {
                         got: cursor,
                     });
                 }
-                if matches!(change, Change::Truncate { .. }) && self.history_loaded {
-                    // Keep entries the user explicitly paged back into view.
+                if matches!(change, Change::Truncate { .. })
+                    && (self.history_loaded
+                        || matches!(self.history_state, HistoryState::Loading(_)))
+                {
+                    // Keep entries the user explicitly paged back into view, and
+                    // keep the anchor boundary intact while a history request is
+                    // in flight so the returning page joins without a gap.
                     self.transcript.truncated = true;
                 } else {
                     self.transcript.apply(&change).map_err(Error::Apply)?;

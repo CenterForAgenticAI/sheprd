@@ -268,6 +268,10 @@ fn merge_trimmed(mut ranges: Vec<Trimmed>, entries: &BTreeMap<EntryId, Span>) ->
     let mut merged: Vec<Trimmed> = Vec::with_capacity(ranges.len());
     for range in ranges {
         if let Some(last) = merged.last_mut() {
+            if range.from <= last.to {
+                last.to = last.to.max(range.to);
+                continue;
+            }
             let between = entries
                 .range((
                     std::ops::Bound::Excluded(last.to),

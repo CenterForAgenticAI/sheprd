@@ -318,3 +318,119 @@ fn disk_trimmed_thread_reports_trimmed_when_reaching_the_end() {
         "trimmed entry should not be returned"
     );
 }
+
+#[test]
+fn load_history_returns_reopened_entries_after_live_truncation() {
+    let dir = tempfile::tempdir().unwrap();
+    let thread = ThreadId::random();
+
+    // First run: save two turns on disk and shut down.
+    {
+        let mut harness = kept_ready(dir.path(), thread);
+        let id = prompt(&mut harness, 0, "turn one");
+        harness.agent_says("answer one");
+        harness.respond(id, json!({"stopReason": "end_turn"}));
+        let id = prompt(&mut harness, 0, "turn two");
+        harness.agent_says("answer two");
+        harness.respond(id, json!({"stopReason": "end_turn"}));
+        harness.session.handle(Input::Shutdown);
+    }
+
+    // Reopen the thread with turn two recovered into the live window.
+    let mut history = Transcript::new("Claude");
+    history.entries = vec![
+        sheprd_chat_protocol::Entry {
+            id: EntryId(1),
+            kind: EntryKind::User {
+                files: 0,
+                guest: None,
+                note: None,
+                text: "turn two".to_owned(),
+            },
+        },
+        sheprd_chat_protocol::Entry {
+            id: EntryId(2),
+            kind: EntryKind::Agent {
+                text: "answer two".to_owned(),
+            },
+        },
+    ];
+    let mut cfg = config();
+    cfg.harness = Some(Agent::Claude);
+    cfg.load = Some("s1".to_owned());
+    cfg.history = Some(history);
+    cfg.thread = Some(ThreadStart::read(dir.path().to_owned(), thread).unwrap());
+    let mut harness = harness_with(cfg);
+    harness.session.start();
+    let init = harness.sent()[0]["id"].as_i64().unwrap();
+    harness.respond(
+        init,
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+    );
+    let load = harness.sent()[0]["id"].as_i64().unwrap();
+    harness.respond(load, json!({}));
+
+    let client = harness.subscribe(1, false, None);
+    let _ = drain(&client);
+
+    // Push large diffs in turn three so Change::Truncate drops the recovered
+    // turn-two entries out of the live window.
+    let id = prompt(&mut harness, 0, "turn three");
+    for index in 0..24 {
+        let call = format!("d{index}");
+        let big = "y".repeat(128 * 1024);
+        harness.update(json!({
+            "sessionUpdate": "tool_call",
+            "toolCallId": call,
+            "title": format!("Edit {index}"),
+            "kind": "edit",
+            "status": "completed",
+            "content": [{"type": "diff", "path": format!("g{index}.rs"), "oldText": big, "newText": big}]
+        }));
+    }
+    harness.respond(id, json!({"stopReason": "end_turn"}));
+    let _ = drain(&client);
+
+    assert!(
+        !harness
+            .transcript()
+            .entries
+            .iter()
+            .any(|e| e.kind.text() == Some("turn two")),
+        "recovered turn two should have been truncated out of the live window"
+    );
+
+    // Paging backwards must recover turn two AND turn one without gaps or duplicates.
+    let mut before = harness.transcript().entries[0].id;
+    let mut collected = Vec::new();
+    loop {
+        let (page, has_more, trimmed) = load_page(&mut harness, ConnId(1), &client, before, 10);
+        assert!(!trimmed);
+        assert!(!page.is_empty());
+        assert!(page.windows(2).all(|w| w[0].id < w[1].id));
+        assert!(page.last().unwrap().id < before);
+        before = page[0].id;
+        let mut combined = page;
+        combined.append(&mut collected);
+        collected = combined;
+        if !has_more {
+            break;
+        }
+    }
+
+    let texts: Vec<_> = collected
+        .iter()
+        .filter_map(|entry| entry.kind.text())
+        .collect();
+    assert_eq!(
+        texts,
+        vec![
+            "turn one",
+            "answer one",
+            "turn two",
+            "answer two",
+            "Continued from Claude's earlier session",
+            "turn three"
+        ]
+    );
+}

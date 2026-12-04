@@ -197,6 +197,68 @@ fn older_server_rejection_falls_back_to_trimmed_without_error_toast_and_disconne
     assert_eq!(session.rejection(), None);
 }
 
+#[test]
+fn live_truncation_during_first_history_load_leaves_no_gap() {
+    let mut session = live_truncated(
+        cursor(1, 5),
+        vec![user(10, "Turn 2"), agent(15, "Middle"), agent(20, "Tail")],
+    );
+    let ClientMessage::Command {
+        command: Command::LoadHistory { before, .. },
+        id,
+    } = session.request_history(50).unwrap()
+    else {
+        panic!("expected LoadHistory");
+    };
+    assert_eq!(before, EntryId(10));
+    assert_eq!(session.history_state(), HistoryState::Loading(id));
+
+    // Live truncation arrives before the first History response lands.
+    session
+        .receive(change(
+            Change::Truncate {
+                before: EntryId(20),
+            },
+            cursor(1, 6),
+        ))
+        .unwrap();
+    // Entries 10 and 15 must stay intact so the returning page (< 10) joins seamlessly.
+    assert_eq!(
+        session
+            .transcript()
+            .entries
+            .iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>(),
+        vec![EntryId(10), EntryId(15), EntryId(20)]
+    );
+
+    session
+        .receive(ServerMessage::History {
+            id,
+            entries: vec![user(1, "Turn 1"), agent(5, "Reply 1")],
+            has_more: false,
+            trimmed: false,
+        })
+        .unwrap();
+    assert_eq!(
+        session
+            .transcript()
+            .entries
+            .iter()
+            .map(|e| e.id)
+            .collect::<Vec<_>>(),
+        vec![
+            EntryId(1),
+            EntryId(5),
+            EntryId(10),
+            EntryId(15),
+            EntryId(20)
+        ]
+    );
+    assert_eq!(session.history_state(), HistoryState::Complete);
+}
+
 #[gpui::test]
 fn clicking_load_earlier_pages_entries_and_updates_turns_and_changed_files(
     cx: &mut TestAppContext,
@@ -245,7 +307,14 @@ fn clicking_load_earlier_pages_entries_and_updates_turns_and_changed_files(
         },
     );
     send(&mut stream, &ServerMessage::Ack { id, rejected: None });
-    poll(&view, &program, cx);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane("w1:p1")
+                .is_some_and(|pane| pane.session.history_state() == HistoryState::Complete)
+        })
+    });
 
     assert!(cx.debug_bounds("chat-history-load").is_none());
     assert!(cx.debug_bounds("chat-history-loading").is_none());
@@ -320,7 +389,14 @@ fn scrolling_near_top_auto_loads_earlier_history(cx: &mut TestAppContext) {
         },
     );
     send(&mut stream, &ServerMessage::Ack { id, rejected: None });
-    poll(&view, &program, cx);
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats
+                .pane("w1:p1")
+                .is_some_and(|pane| pane.session.history_state() == HistoryState::Trimmed)
+        })
+    });
 
     let (count, top_ix, state) = view.read_with(cx, |view, _| {
         let pane = view.chats.pane("w1:p1").unwrap();
