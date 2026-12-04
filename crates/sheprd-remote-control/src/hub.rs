@@ -28,7 +28,7 @@ pub(crate) use chat::{Chat, Event, Summary, View};
 pub(crate) use convert::Error as ConvertError;
 #[cfg(test)]
 pub(crate) use core::project_spaces;
-pub(crate) use core::{Keeper, TabRef, arrangeable};
+pub(crate) use core::{Keeper, TabRef, arrangeable, core_tabs};
 pub(crate) use launcher::Launcher;
 pub(crate) use layout::{
     Chat as ChatRow, Job, Layout, Terminal, TerminalAgent, TerminalPane, Workspace,

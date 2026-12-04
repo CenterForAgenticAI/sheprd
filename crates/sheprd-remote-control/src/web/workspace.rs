@@ -1,7 +1,8 @@
 //! `POST /api/v2/workspaces/{workspace}/close` and `.../remove-worktree`: a
 //! phone closes a workspace, or deletes its linked worktree and closes it,
 //! as Sheprd's workspace menu does. Herdr 1 does both through its API; a
-//! workspace Sheprd keeps for Herdr 2 is Sheprd's to change, while it runs.
+//! workspace Sheprd keeps for Herdr 2 is Sheprd's to change, while it runs;
+//! one listed only for Herdr 2 terminals closes by ending them.
 //!
 //! A checkout with uncommitted changes stays unless the phone asks with
 //! `?discard=true`, which it sends only once the person confirmed losing
@@ -179,13 +180,14 @@ pub(super) async fn remove_worktree(
 }
 
 async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<Value>, ApiError> {
-    let (cwd, worktree, target) = {
+    let (cwd, worktree, target, core_tabs) = {
         let layout = state.hub.layout();
         let listed = layout.workspace(&workspace).ok_or(ApiError::NotFound)?;
         (
             listed.cwd.clone(),
             listed.worktree.clone(),
             state.hub.workspace_target(listed.session.as_deref()),
+            crate::hub::core_tabs(listed),
         )
     };
     if matches!(action, Action::RemoveWorktree { .. }) {
@@ -213,6 +215,19 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
             terminal: String::new(),
         };
         crate::native::changes::arrange(state, keeper, action.op(workspace)).await?;
+        return Ok(Json(json!({})));
+    }
+    // Only Herdr 2 terminals keep it listed, and Herdr 1, which may not
+    // even run, has nothing to close: closing it ends them.
+    if action == Action::Close
+        && let Some(tabs) = core_tabs
+    {
+        for tab in tabs {
+            state
+                .hub
+                .call(ApiMethod::TabClose, json!({ "tab_id": tab }))
+                .await?;
+        }
         return Ok(Json(json!({})));
     }
     let (_, raw_workspace) = crate::hub::split_workspace_id(&workspace);
