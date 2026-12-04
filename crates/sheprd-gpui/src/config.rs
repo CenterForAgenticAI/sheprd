@@ -185,6 +185,8 @@ pub struct Config {
     pub agent_skill: AgentSkillConfig,
     /// Where the sidebar lists agents while `show_agents` is on.
     pub agents_placement: AgentsPlacement,
+    /// Cross-host personal script sync and pinned sidebar droplets.
+    pub automations: AutomationsConfig,
     /// What shows behind the main window's terminals and chrome.
     pub azure: AzureConfig,
     /// Where Azure DevOps tokens pasted in the account menu are saved.
@@ -326,8 +328,6 @@ pub struct Config {
     pub sidebar_load: status_bar::Detail,
     /// Spacing overrides, host colours, and selection marking for the sidebar.
     pub sidebar_style: SidebarStyle,
-    /// Cross-host personal script sync and pinned sidebar droplets.
-    pub automations: AutomationsConfig,
     /// Wheel scrollback draws panes between rows, following the OS deltas.
     pub smooth_scroll: bool,
     /// How loud agent notification sounds play.
@@ -456,6 +456,7 @@ impl Default for Config {
             agent_checkpoints: true,
             agent_skill: AgentSkillConfig::default(),
             agents_placement: AgentsPlacement::default(),
+            automations: AutomationsConfig::default(),
             azure: AzureConfig::default(),
             azure_devops: AzureDevOpsConfig::default(),
             backdrop: Backdrop::default(),
@@ -528,7 +529,6 @@ impl Default for Config {
             sidebar_layout: SidebarLayout::default(),
             sidebar_load: status_bar::Detail::Compact,
             sidebar_style: SidebarStyle::default(),
-            automations: AutomationsConfig::default(),
             smooth_scroll: true,
             sound: SoundConfig::default(),
             sprites: SpritesConfig::default(),

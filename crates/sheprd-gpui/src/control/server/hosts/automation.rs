@@ -99,6 +99,12 @@ pub(super) fn run(
         return refused(&Error::UnknownHost(host.unwrap_or("local").to_owned()));
     };
     let host_label = host_entry.label.clone();
+    if host_entry.busy.is_some() {
+        return Response::error(
+            ErrorCode::Busy,
+            format!("{host_label} is busy running another automation command; try again"),
+        );
+    }
     let Some(status) = host_entry.status() else {
         view.automations.refresh();
         return refused(&Error::NotRead { host: host_label });

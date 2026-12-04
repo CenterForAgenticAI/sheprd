@@ -559,6 +559,7 @@ impl OrchestratorView {
                 crate::automations::ContextItem::Issue {
                     repo: item.key.source.repository.clone(),
                     number,
+                    repo_path,
                 },
                 label,
             ));

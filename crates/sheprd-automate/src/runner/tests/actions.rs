@@ -239,3 +239,81 @@ fn personal_script_cannot_call_run_and_plan_shows_personal_scope() {
         good_row.plan
     );
 }
+
+#[test]
+fn mixed_file_batch_with_non_repo_file_clears_effective_repo() {
+    let fixture = Fixture::new();
+    let repo = fixture.repo();
+    let in_repo = repo.join("a.txt");
+    fs::write(&in_repo, "in repo\n").unwrap();
+    let outside = fixture.root().join("outside.txt");
+    fs::write(&outside, "outside\n").unwrap();
+
+    let body = r#"
+sheprd.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = "5m" }
+sheprd.action({ name = "pull-mixed", accepts = "file", batch = true }, function(fire)
+  pull("main")
+end)
+"#;
+    let input = RunInput::new(
+        InputKind::File,
+        vec![
+            ItemRef::File {
+                path: in_repo.to_string_lossy().into_owned(),
+            },
+            ItemRef::File {
+                path: outside.to_string_lossy().into_owned(),
+            },
+        ],
+    );
+    let (run, ended) = run_personal(&fixture, "pull-mixed", body, Some(input));
+    assert_eq!(ended.state, RunState::Stopped);
+    let steps = fixture.store().steps(run).unwrap();
+    assert_eq!(steps[0].state, StepState::Failed);
+    assert!(
+        steps[0].log_tail.contains("has no repository"),
+        "{}",
+        steps[0].log_tail
+    );
+}
+
+#[test]
+fn large_batch_json_remains_valid_json_and_default_branch_ignores_feature_head() {
+    use crate::runner::passes::Pass;
+    use sheprd_automation::IssueValues;
+
+    // 16 issues with 8 KiB bodies each would exceed 32 KiB if truncated blindly.
+    let big_body = "x".repeat(8 * 1024);
+    let passes: Vec<Pass> = (1..=16)
+        .map(|n| {
+            Pass::Issue(IssueValues {
+                number: n,
+                title: format!("Issue #{n}"),
+                body: big_body.clone(),
+                url: format!("https://github.com/org/repo/issues/{n}"),
+                labels: "bug".to_owned(),
+                repo: "/tmp/repo".to_owned(),
+            })
+        })
+        .collect();
+    let folded = passes::fold_batch_for_test(InputKind::Issue, passes);
+    let Pass::Batch { values, .. } = folded else {
+        panic!("expected Pass::Batch");
+    };
+    assert!(values.json.len() <= 32 * 1024);
+    let parsed: Vec<serde_json::Value> = serde_json::from_str(&values.json).unwrap();
+    assert!(!parsed.is_empty());
+
+    // Default branch resolves `main` even when HEAD is checked out on `feature/x`.
+    let fixture = Fixture::new();
+    let repo = fixture.repo();
+    git(&repo, &["checkout", "-q", "-b", "feature/x"]);
+    assert_eq!(
+        crate::agents::git_branch(&repo).as_deref(),
+        Some("feature/x")
+    );
+    assert_eq!(
+        crate::agents::git_default_branch(&repo).as_deref(),
+        Some("main")
+    );
+}

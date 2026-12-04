@@ -540,7 +540,7 @@ fn parse_run_input(
                 if is_path {
                     ItemRef::Space {
                         id: None,
-                        path: Some(value),
+                        path: Some(resolve_input_path(Path::new(&value))),
                         name: None,
                     }
                 } else {
@@ -578,7 +578,7 @@ fn parse_run_input(
         let items = repos
             .into_iter()
             .map(|path| ItemRef::Repo {
-                path: path.to_string_lossy().into_owned(),
+                path: resolve_input_path(Path::new(&path)),
             })
             .collect();
         take("--repo", RunInput::new(InputKind::Repo, items))?;
@@ -587,12 +587,26 @@ fn parse_run_input(
         let items = files
             .into_iter()
             .map(|path| ItemRef::File {
-                path: path.to_string_lossy().into_owned(),
+                path: resolve_input_path(Path::new(&path)),
             })
             .collect();
         take("--file", RunInput::new(InputKind::File, items))?;
     }
     Ok(chosen.map(|(_, input)| input))
+}
+
+/// Resolves relative CLI path arguments against the caller's working directory
+/// before crossing the daemon boundary, so the daemon never interprets them
+/// relative to its own working directory.
+fn resolve_input_path(path: &Path) -> String {
+    if path.is_absolute() {
+        return path.to_string_lossy().into_owned();
+    }
+    std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
 }
 
 /// Parses `1862`, `#1862`, or `owner/repo#1862` (or `/path/to/repo#1862`).

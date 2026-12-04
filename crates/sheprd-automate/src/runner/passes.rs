@@ -192,3 +192,8 @@ pub(super) fn nothing_to_do(job: &Job, for_each: Option<InputKind>) -> String {
         (_, _) => "no open pull request has an opened agent".to_owned(),
     }
 }
+
+#[cfg(test)]
+pub(crate) fn fold_batch_for_test(kind: InputKind, passes: Vec<Pass>) -> Pass {
+    resolve::fold_batch(kind, passes)
+}

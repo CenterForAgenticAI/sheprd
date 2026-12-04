@@ -441,13 +441,14 @@ impl SheprdWindow {
                 })
                 .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                     let items = this.external_paths_context(paths, cx);
-                    this.drop_items_onto_script(&drop_machine, &drop_path, &items, cx);
+                    this.drop_items_onto_script(&drop_machine, &drop_path, None, &items, cx);
                 }))
                 .on_drop(cx.listener(
                     move |this, dragged: &super::DraggedDroplet, _, cx| {
                         this.drop_items_onto_script(
                             &dragged.machine,
                             &drop_path_int,
+                            None,
                             &dragged.items,
                             cx,
                         );

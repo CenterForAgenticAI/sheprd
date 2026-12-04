@@ -368,6 +368,12 @@ impl SheprdWindow {
                 .and_then(|t| t.title.clone())
                 .unwrap_or_else(|| script.name.clone());
             let compatible = matched.is_some();
+            let no_input_trigger = script
+                .triggers
+                .iter()
+                .find(|t| t.for_each.is_none())
+                .map(|t| t.name.clone().unwrap_or_else(|| (t.index + 1).to_string()));
+            let clickable = compatible || no_input_trigger.is_some();
             let badge = matched
                 .as_ref()
                 .map(|m| m.target_summary.clone())
@@ -376,7 +382,6 @@ impl SheprdWindow {
             let script_name = script.name.clone();
             let machine_click = machine.clone();
             let matched_click = matched.clone();
-            let machine_drop = machine.clone();
             let path_for_ext = script.path.clone();
             let path_for_int = script.path.clone();
 
@@ -399,36 +404,51 @@ impl SheprdWindow {
                     .items_center()
                     .justify_between()
                     .gap(px(6.))
-                    .when(dragging && !compatible, |el| el.opacity(0.45))
-                    .when(compatible || !dragging, |el| {
+                    .when(
+                        (dragging && !compatible) || (!dragging && !clickable),
+                        |el| el.opacity(0.45),
+                    )
+                    .when(clickable, |el| {
                         el.cursor_pointer().hover(|s| s.bg(rgb(theme.active)))
                     })
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Some(matched) = &matched_click {
                             this.run_matched_automation(&machine_click, matched, cx);
-                        } else {
+                        } else if let Some(trigger) = &no_input_trigger {
                             this.automation_action(
                                 &machine_click,
                                 Action::RunNow {
                                     path: script_path.clone(),
-                                    trigger: None,
+                                    trigger: Some(trigger.clone()),
                                     input: None,
                                 },
                                 cx,
                             );
                             this.show_flash(Flash::success(script_name.clone()), cx);
+                        } else {
+                            this.show_flash(
+                                Flash::hint(fl!("automations-droplets-none-compatible")),
+                                cx,
+                            );
                         }
                     }))
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                         let items = this.external_paths_context(paths, cx);
                         this.clear_droplet_drag(cx);
-                        this.drop_items_onto_script(&Machine::Local, &path_for_ext, &items, cx);
+                        this.drop_items_onto_script(
+                            &Machine::Local,
+                            &path_for_ext,
+                            None,
+                            &items,
+                            cx,
+                        );
                     }))
                     .on_drop(cx.listener(move |this, dragged: &DraggedDroplet, _, cx| {
                         this.clear_droplet_drag(cx);
                         this.drop_items_onto_script(
                             &dragged.machine,
                             &path_for_int,
+                            None,
                             &dragged.items,
                             cx,
                         );
@@ -464,7 +484,6 @@ impl SheprdWindow {
                         )
                     }),
             );
-            let _ = machine_drop;
         }
 
         Some(
@@ -535,7 +554,9 @@ impl SheprdWindow {
             let active_color = theme.active;
             for (idx, item) in matched.into_iter().enumerate() {
                 let path_ext = item.path.clone();
+                let trigger_ext = item.trigger.clone();
                 let path_int = item.path.clone();
+                let trigger_int = item.trigger.clone();
                 let machine_click = drag_machine.clone();
                 let item_click = item.clone();
                 list = list.child(
@@ -561,13 +582,20 @@ impl SheprdWindow {
                         .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
                             let items = this.external_paths_context(paths, cx);
                             this.clear_droplet_drag(cx);
-                            this.drop_items_onto_script(&Machine::Local, &path_ext, &items, cx);
+                            this.drop_items_onto_script(
+                                &Machine::Local,
+                                &path_ext,
+                                Some(&trigger_ext),
+                                &items,
+                                cx,
+                            );
                         }))
                         .on_drop(cx.listener(move |this, dragged: &DraggedDroplet, _, cx| {
                             this.clear_droplet_drag(cx);
                             this.drop_items_onto_script(
                                 &dragged.machine,
                                 &path_int,
+                                Some(&trigger_int),
                                 &dragged.items,
                                 cx,
                             );
@@ -680,12 +708,13 @@ impl SheprdWindow {
         )
     }
 
-    /// Resolves `items` against the specific script at `script_path` on `machine`
-    /// and executes it if compatible.
+    /// Resolves `items` against the specific script (and optional `trigger`)
+    /// at `script_path` on `machine` and executes it if compatible.
     pub(crate) fn drop_items_onto_script(
         &mut self,
         machine: &Machine,
         script_path: &str,
+        trigger: Option<&str>,
         items: &[ContextItem],
         cx: &mut Context<Self>,
     ) {
@@ -696,7 +725,7 @@ impl SheprdWindow {
             .and_then(|status| {
                 match_automations(status, items)
                     .into_iter()
-                    .find(|m| m.path == script_path)
+                    .find(|m| m.path == script_path && trigger.is_none_or(|t| m.trigger == t))
             });
         match matched {
             Some(matched) => self.run_matched_automation(machine, &matched, cx),

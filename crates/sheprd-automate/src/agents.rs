@@ -4,7 +4,7 @@
 mod discovery;
 
 pub use discovery::{discover_open_agents, expand_issue_prompt, expand_pr_prompt};
-pub(crate) use discovery::{find_agent_for_pr, git_branch, git_common_dir};
+pub(crate) use discovery::{find_agent_for_pr, git_branch, git_common_dir, git_default_branch};
 
 use crate::{
     chat,
@@ -31,6 +31,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenAgent {
     pub pane: String,
+    pub space_id: Option<String>,
     pub cwd: Option<PathBuf>,
     pub branch: Option<String>,
     pub agent: Option<String>,

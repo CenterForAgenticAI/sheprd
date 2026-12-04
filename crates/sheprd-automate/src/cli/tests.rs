@@ -549,6 +549,14 @@ fn parses_repeatable_run_now_input_flags_and_refuses_mixed_kinds() {
         "run-now", "a.luau", "--file", "a.rs", "--file", "b.rs",
     ]))
     .unwrap();
+    let expected_a = std::path::absolute("a.rs")
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let expected_b = std::path::absolute("b.rs")
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
     assert_eq!(
         files,
         Command::RunNow {
@@ -557,19 +565,19 @@ fn parses_repeatable_run_now_input_flags_and_refuses_mixed_kinds() {
             input: Some(RunInput::new(
                 InputKind::File,
                 vec![
-                    ItemRef::File {
-                        path: "a.rs".to_owned(),
-                    },
-                    ItemRef::File {
-                        path: "b.rs".to_owned(),
-                    },
+                    ItemRef::File { path: expected_a },
+                    ItemRef::File { path: expected_b },
                 ],
             )),
             json: false,
         }
     );
 
-    let repos = parse(args(&["run-now", "a.luau", "--repo", "/code/app"])).unwrap();
+    let repo_arg = std::path::absolute("my-repo")
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let repos = parse(args(&["run-now", "a.luau", "--repo", &repo_arg])).unwrap();
     assert_eq!(
         repos,
         Command::RunNow {
@@ -577,9 +585,7 @@ fn parses_repeatable_run_now_input_flags_and_refuses_mixed_kinds() {
             trigger: None,
             input: Some(RunInput::new(
                 InputKind::Repo,
-                vec![ItemRef::Repo {
-                    path: "/code/app".to_owned(),
-                }],
+                vec![ItemRef::Repo { path: repo_arg }],
             )),
             json: false,
         }
@@ -617,9 +623,9 @@ fn personal_put_and_remove_manage_synced_scripts_safely() {
         }
     );
 
-    let fixture = crate::testing::Fixture::new();
-    let paths = &fixture.paths;
-    let store = fixture.store();
+    let temp = tempfile::tempdir().unwrap();
+    let paths = &Paths::under(temp.path());
+    let store = crate::store::Store::open(&paths.database()).unwrap();
     let body = "sheprd.caps { agents_per_run = 0, tokens_per_day = 0, wall_time = \"5m\" }\n\
                 sheprd.action({ name = \"review\", accepts = \"space\" }, function() sh(\"true\") end)\n";
     let expected_hash = sheprd_automation::Source::new("review", body).hash;

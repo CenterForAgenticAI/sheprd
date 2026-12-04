@@ -222,6 +222,29 @@ pub(super) fn automation(command: AutomationCommand, context: &Context) -> crate
             } else {
                 script_path(&file)?
             };
+            let input = match input {
+                Some(mut run_input) if host.is_none() => {
+                    // Resolve relative local input paths against the caller's
+                    // working directory; remote host paths stay untouched when
+                    // `--host` is explicitly named.
+                    for item in &mut run_input.items {
+                        match item {
+                            sheprd_automation::report::ItemRef::File { path }
+                            | sheprd_automation::report::ItemRef::Repo { path } => {
+                                *path = script_path(std::path::Path::new(path))?;
+                            }
+                            sheprd_automation::report::ItemRef::Space {
+                                path: Some(path), ..
+                            } => {
+                                *path = script_path(std::path::Path::new(path))?;
+                            }
+                            _ => {}
+                        }
+                    }
+                    Some(run_input)
+                }
+                other => other,
+            };
             context.act(
                 Request::Host,
                 HostOp::AutomationRun {

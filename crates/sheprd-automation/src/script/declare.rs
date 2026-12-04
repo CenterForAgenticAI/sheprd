@@ -108,6 +108,9 @@ pub(crate) fn input_label(kind: InputKind, batch: bool) -> &'static str {
 }
 
 struct ActionDef {
+    /// Original name declared on `sheprd.action`, preserved even if the first
+    /// bound schedule overrides the trigger's own `name`.
+    name: Option<String>,
     trigger_index: usize,
     scheduled: bool,
 }
@@ -154,12 +157,9 @@ impl Declared {
                 .filter(|index| *index < self.actions.len()),
             Value::String(name) => {
                 let target = name.to_str().ok()?;
-                self.actions.iter().position(|action| {
-                    self.triggers
-                        .get(action.trigger_index)
-                        .and_then(|trigger| trigger.name.as_deref())
-                        == Some(&*target)
-                })
+                self.actions
+                    .iter()
+                    .position(|action| action.name.as_deref() == Some(&*target))
             }
             _ => None,
         }
@@ -395,6 +395,7 @@ impl Declare {
             }));
         };
         let trigger_index = declared.triggers.len();
+        let action_name = name.clone();
         declared.triggers.push(Trigger {
             name,
             title,
@@ -407,6 +408,7 @@ impl Declare {
         if matches!(self, Self::Action) {
             let action_id = declared.actions.len();
             declared.actions.push(ActionDef {
+                name: action_name,
                 trigger_index,
                 scheduled: false,
             });

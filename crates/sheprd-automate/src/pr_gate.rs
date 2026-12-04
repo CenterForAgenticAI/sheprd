@@ -52,6 +52,7 @@ pub fn passes(
 }
 
 /// What the `{pr_…}` tokens of a pass fill in with.
+#[cfg(test)]
 pub fn values(pr: &PullRequest, agent: &str) -> PrValues {
     values_in(pr, agent, "")
 }
@@ -63,7 +64,7 @@ pub fn values_in(pr: &PullRequest, agent: &str, repo: &str) -> PrValues {
         title: pr.title.clone(),
         url: pr.url.clone(),
         branch: pr.head_branch.clone(),
-        base: String::new(),
+        base: pr.base_branch.clone(),
         head_sha: pr.head_sha.clone(),
         repo: repo.to_owned(),
         agent: agent.to_owned(),

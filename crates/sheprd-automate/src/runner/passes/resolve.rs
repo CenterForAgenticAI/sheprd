@@ -8,10 +8,7 @@ use sheprd_automation::{
     report::{InputKind, ItemRef},
 };
 use sheprd_core_client::agent::Until;
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// Upper bound on formatted batch text / JSON so prompts and env vars stay bounded.
 const MAX_BATCH_BYTES: usize = 32 * 1024;
@@ -191,7 +188,7 @@ pub(super) fn resolve_panes(
             } else {
                 "terminal".to_owned()
             },
-            space_id: String::new(),
+            space_id: agent.space_id.clone().unwrap_or_default(),
             repo,
         }
     };
@@ -262,7 +259,6 @@ pub(super) fn resolve_issues(
     };
     match wanted {
         Some(items) => {
-            let mut cache: HashMap<PathBuf, Vec<github::Issue>> = HashMap::new();
             let mut passes = Vec::new();
             for item in items.iter().take(pr_gate::MAX_PASSES) {
                 let ItemRef::Issue { repo, number } = item else {
@@ -275,21 +271,10 @@ pub(super) fn resolve_issues(
                     ));
                     continue;
                 };
-                if !cache.contains_key(&repo_path) {
-                    let open = github::list_open_issues(
-                        &repo_path,
-                        settings.gh.as_deref(),
-                        IssueSort::Importance,
-                        until,
-                    )
-                    .map_err(|error| format!("could not list open issues: {error}"))?;
-                    cache.insert(repo_path.clone(), open.issues);
-                }
-                match cache
-                    .get(&repo_path)
-                    .and_then(|issues| issues.iter().find(|issue| issue.number == *number))
+                match github::fetch_issue(&repo_path, settings.gh.as_deref(), *number, until)
+                    .map_err(|error| format!("could not fetch issue #{number}: {error}"))?
                 {
-                    Some(issue) => passes.push(Pass::Issue(to_values(issue, &repo_path))),
+                    Some(issue) => passes.push(Pass::Issue(to_values(&issue, &repo_path))),
                     None => notes.push(format!("issue #{number} is not open, skipped")),
                 }
             }
@@ -351,6 +336,8 @@ pub(super) fn resolve_repos(
                 let p = Path::new(path);
                 if p.is_dir() {
                     out.push(std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+                } else if let Some(resolved) = resolve_repo_hint(store, job_repo, Some(path)) {
+                    out.push(resolved);
                 } else {
                     notes.push(format!("repository not found, skipped: {path}"));
                 }
@@ -378,7 +365,7 @@ pub(super) fn resolve_repos(
             let slug = github::repo_slug(&path)
                 .map(|(owner, name)| format!("{owner}/{name}"))
                 .unwrap_or_default();
-            let default_branch = agents::git_branch(&path).unwrap_or_default();
+            let default_branch = agents::git_default_branch(&path).unwrap_or_default();
             Pass::Repo(RepoValues {
                 path: path.to_string_lossy().into_owned(),
                 name,
@@ -444,8 +431,10 @@ pub(super) fn resolve_files(
 }
 
 /// Folds 1..=16 resolved passes into a single `Pass::Batch` with bounded tokens.
-/// `repo` is `Some(root)` only when every item with a repo shares the same root.
+/// `repo` is `Some(root)` only when EVERY item has a repository and they all
+/// share the same canonical root.
 pub(super) fn fold_batch(kind: InputKind, passes: Vec<Pass>) -> Pass {
+    const MAX_JSON_FIELD_BYTES: usize = 2 * 1024;
     let mut common_repo: Option<Option<PathBuf>> = None;
     let mut lines = Vec::with_capacity(passes.len());
     let mut ids = Vec::with_capacity(passes.len());
@@ -453,12 +442,19 @@ pub(super) fn fold_batch(kind: InputKind, passes: Vec<Pass>) -> Pass {
     let mut json_items = Vec::with_capacity(passes.len());
 
     for pass in &passes {
-        if let Some(repo) = pass.repo() {
-            let canon = std::fs::canonicalize(&repo).unwrap_or(repo);
-            match &common_repo {
-                None => common_repo = Some(Some(canon)),
-                Some(Some(prev)) if *prev == canon => {}
-                Some(_) => common_repo = Some(None),
+        match pass.repo() {
+            Some(repo) => {
+                let canon = std::fs::canonicalize(&repo).unwrap_or(repo);
+                match &common_repo {
+                    None => common_repo = Some(Some(canon)),
+                    Some(Some(prev)) if *prev == canon => {}
+                    Some(_) => common_repo = Some(None),
+                }
+            }
+            None => {
+                // Any item without a repository clears the shared repo so
+                // repo-only steps cannot run on a mixed batch.
+                common_repo = Some(None);
             }
         }
         match pass {
@@ -510,7 +506,9 @@ pub(super) fn fold_batch(kind: InputKind, passes: Vec<Pass>) -> Pass {
                 if !issue.repo.is_empty() {
                     paths.push(issue.repo.clone());
                 }
-                if let Ok(v) = serde_json::to_value(issue) {
+                let mut bounded = issue.clone();
+                bounded.body = truncate_bytes(bounded.body, MAX_JSON_FIELD_BYTES);
+                if let Ok(v) = serde_json::to_value(&bounded) {
                     json_items.push(v);
                 }
             }
@@ -540,15 +538,34 @@ pub(super) fn fold_batch(kind: InputKind, passes: Vec<Pass>) -> Pass {
         items: truncate_bytes(lines.join("\n"), MAX_BATCH_BYTES),
         ids: truncate_bytes(ids.join("\n"), MAX_BATCH_BYTES),
         paths: truncate_bytes(paths.join("\n"), MAX_BATCH_BYTES),
-        json: truncate_bytes(
-            serde_json::to_string(&json_items).unwrap_or_else(|_| "[]".to_owned()),
-            MAX_BATCH_BYTES,
-        ),
+        json: encode_bounded_json_array(&json_items, MAX_BATCH_BYTES),
     };
     Pass::Batch {
         values,
         repo: common_repo.flatten(),
     }
+}
+
+/// Serializes as many items as fit inside `max_bytes` while always producing a
+/// syntactically valid JSON array (`[...]`).
+fn encode_bounded_json_array(items: &[serde_json::Value], max_bytes: usize) -> String {
+    let mut out = String::from("[");
+    for item in items {
+        let Ok(encoded) = serde_json::to_string(item) else {
+            continue;
+        };
+        let sep = usize::from(out.len() > 1);
+        // Reserve 1 byte for the closing `]`.
+        if out.len() + sep + encoded.len() + 1 > max_bytes {
+            break;
+        }
+        if sep == 1 {
+            out.push(',');
+        }
+        out.push_str(&encoded);
+    }
+    out.push(']');
+    out
 }
 
 fn truncate_bytes(mut text: String, max: usize) -> String {

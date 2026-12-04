@@ -35,6 +35,22 @@ sheprd.at("09:00", { name = "morning-gate", action = "pr-gate" })
 }
 
 #[test]
+fn named_first_schedule_preserves_action_lookup_name_for_later_schedules() {
+    let body = r#"
+sheprd.action({ name = "review", accepts = "space" }, function(fire)
+  notify("Review " .. fire.space.name)
+end)
+sheprd.at("02:00", { name = "nightly", action = "review" })
+sheprd.at("12:00", { name = "midday", action = "review" })
+"#;
+    let built = plan(body);
+    assert_eq!(built.triggers.len(), 2);
+    assert_eq!(built.triggers[0].name.as_deref(), Some("nightly"));
+    assert_eq!(built.triggers[1].name.as_deref(), Some("midday"));
+    assert_eq!(built.triggers[0].steps, built.triggers[1].steps);
+}
+
+#[test]
 fn action_without_schedule_is_manual_and_supports_all_six_input_kinds() {
     for (name, kind, field, token) in [
         ("space", InputKind::Space, "fire.space.path", "{space_path}"),

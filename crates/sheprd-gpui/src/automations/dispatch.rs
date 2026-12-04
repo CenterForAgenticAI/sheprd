@@ -38,6 +38,7 @@ pub(crate) enum ContextItem {
     Issue {
         repo: String,
         number: u64,
+        repo_path: Option<String>,
     },
     Repo {
         path: String,
@@ -74,9 +75,18 @@ impl ContextItem {
                 .as_deref()
                 .filter(|r| !r.is_empty())
                 .or_else(|| cwd.as_deref().filter(|c| !c.is_empty())),
-            Self::Pr { repo, .. } | Self::Issue { repo, .. } => {
-                (!repo.is_empty()).then_some(repo.as_str())
-            }
+            Self::Pr {
+                space_path, repo, ..
+            } => space_path
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .or_else(|| (!repo.is_empty()).then_some(repo.as_str())),
+            Self::Issue {
+                repo_path, repo, ..
+            } => repo_path
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .or_else(|| (!repo.is_empty()).then_some(repo.as_str())),
             Self::Repo { path, .. } => (!path.is_empty()).then_some(path.as_str()),
             Self::File { repo, path, .. } => repo
                 .as_deref()
@@ -105,7 +115,9 @@ impl ContextItem {
                     name: (!name.is_empty()).then(|| name.clone()),
                 }),
                 Keeper::App => (!path.is_empty()).then(|| ItemRef::Space {
-                    id: id.clone(),
+                    // Herdr 2 spaces are app-managed; omit the app-local ID so
+                    // `Action::args` sends the checkout path to the daemon.
+                    id: None,
                     path: Some(path.clone()),
                     name: (!name.is_empty()).then(|| name.clone()),
                 }),
@@ -121,7 +133,7 @@ impl ContextItem {
                 number: Some(*number),
                 pane: pane.clone(),
             }),
-            (Self::Issue { repo, number }, InputKind::Issue) => Some(ItemRef::Issue {
+            (Self::Issue { repo, number, .. }, InputKind::Issue) => Some(ItemRef::Issue {
                 repo: (!repo.is_empty()).then(|| repo.clone()),
                 number: *number,
             }),
@@ -201,9 +213,13 @@ impl ContextItem {
             ) => Some(ItemRef::Pane { id: pane.clone() }),
 
             // 1-hop coercions from PR
-            (Self::Pr { repo, .. }, InputKind::Repo) if !repo.is_empty() => {
-                Some(ItemRef::Repo { path: repo.clone() })
-            }
+            (
+                Self::Pr {
+                    space_path: Some(path),
+                    ..
+                },
+                InputKind::Repo,
+            ) if !path.is_empty() => Some(ItemRef::Repo { path: path.clone() }),
             (
                 Self::Pr {
                     space_id,
@@ -224,9 +240,13 @@ impl ContextItem {
             ) => Some(ItemRef::Pane { id: pane.clone() }),
 
             // 1-hop coercions from Issue
-            (Self::Issue { repo, .. }, InputKind::Repo) if !repo.is_empty() => {
-                Some(ItemRef::Repo { path: repo.clone() })
-            }
+            (
+                Self::Issue {
+                    repo_path: Some(path),
+                    ..
+                },
+                InputKind::Repo,
+            ) if !path.is_empty() => Some(ItemRef::Repo { path: path.clone() }),
 
             // 1-hop coercions from File
             (
@@ -409,10 +429,12 @@ fn format_target_summary(
         (InputKind::File, 1) => "file",
         (InputKind::File, _) => "files",
     };
-    if matched == 1 && skipped == 0 && !batch {
-        if let Some(single) = single_label(&items[0]) {
-            return single;
-        }
+    if matched == 1
+        && skipped == 0
+        && !batch
+        && let Some(single) = single_label(&items[0])
+    {
+        return single;
     }
     let total = matched + skipped;
     let core = if skipped > 0 {
@@ -488,6 +510,7 @@ pub(crate) fn belongs(repo: &str, path_or_slug: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use sheprd_automation::report::{Daemon, HostCaps, Tokens, TriggerStatus};
@@ -602,5 +625,75 @@ mod tests {
         assert_eq!(matched[0].matched, 2);
         assert_eq!(matched[1].matched, 1);
         assert_eq!(matched[2].matched, 1);
+    }
+
+    #[test]
+    fn herdr_2_spaces_send_checkout_paths_and_prs_without_checkout_do_not_coerce_to_repo() {
+        use crate::automations::Action;
+
+        let st = status(vec![
+            script("review", None, InputKind::Space, false),
+            script("repo-check", None, InputKind::Repo, false),
+        ]);
+        let core_space = vec![ContextItem::Space {
+            id: Some("core-ws-9".to_owned()),
+            path: "/code/app-wt".to_owned(),
+            name: "app-wt".to_owned(),
+            branch: Some("feat".to_owned()),
+            repo: Some("/code/app-wt".to_owned()),
+            keeper: Keeper::App,
+            pr: None,
+            pane: None,
+        }];
+        let matched = match_automations(&st, &core_space);
+        let review = matched.iter().find(|m| m.script_name == "review").unwrap();
+        let action = Action::RunNow {
+            path: review.path.clone(),
+            trigger: Some(review.trigger.clone()),
+            input: review.input.clone(),
+        };
+        assert!(
+            action
+                .args()
+                .windows(2)
+                .any(|w| w == ["--space", "/code/app-wt"]),
+            "Herdr 2 space must pass its checkout path, not its app-local id: {:?}",
+            action.args()
+        );
+
+        // PR without a local checkout path must NOT coerce `owner/repo` into ItemRef::Repo.path.
+        let pr_no_checkout = vec![ContextItem::Pr {
+            repo: "org/app".to_owned(),
+            number: 42,
+            space_id: None,
+            space_path: None,
+            pane: None,
+        }];
+        let pr_matched = match_automations(&st, &pr_no_checkout);
+        assert!(
+            !pr_matched.iter().any(|m| m.script_name == "repo-check"),
+            "must not emit owner/repo slug as Repo.path"
+        );
+
+        // Issue WITH a checkout path coerces to Repo using the checkout path, not the slug.
+        let issue_with_checkout = vec![ContextItem::Issue {
+            repo: "org/app".to_owned(),
+            number: 7,
+            repo_path: Some("/code/app".to_owned()),
+        }];
+        let issue_matched = match_automations(&st, &issue_with_checkout);
+        let repo_match = issue_matched
+            .iter()
+            .find(|m| m.script_name == "repo-check")
+            .unwrap();
+        assert_eq!(
+            repo_match.input,
+            Some(RunInput::new(
+                InputKind::Repo,
+                vec![ItemRef::Repo {
+                    path: "/code/app".to_owned(),
+                }]
+            ))
+        );
     }
 }

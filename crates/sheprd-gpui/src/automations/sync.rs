@@ -152,7 +152,14 @@ impl SheprdWindow {
         if local_personal.is_empty() {
             return;
         }
-        let mut jobs: Vec<(RemoteTarget, String, String, String)> = Vec::new();
+        struct SyncJob {
+            target: RemoteTarget,
+            key: (Machine, String, String),
+            local_path: String,
+            filename: String,
+            hash: String,
+        }
+        let mut jobs: Vec<SyncJob> = Vec::new();
         for host in &self.automations.hosts {
             if host.machine.is_local() {
                 continue;
@@ -169,16 +176,17 @@ impl SheprdWindow {
                         && remote.hash == *hash
                 });
                 let key = (host.machine.clone(), filename.clone(), hash.clone());
-                if !already_present && self.automations.synced_personal.insert(key) {
-                    jobs.push((
-                        RemoteTarget {
+                if !already_present && self.automations.synced_personal.insert(key.clone()) {
+                    jobs.push(SyncJob {
+                        target: RemoteTarget {
                             label: host.label.clone(),
                             host: host.host.clone(),
                         },
-                        local_path.clone(),
-                        filename.clone(),
-                        hash.clone(),
-                    ));
+                        key,
+                        local_path: local_path.clone(),
+                        filename: filename.clone(),
+                        hash: hash.clone(),
+                    });
                 }
             }
         }
@@ -188,31 +196,39 @@ impl SheprdWindow {
         let cancelled = self.automations.cancelled();
         let work = cx.background_executor().spawn(async move {
             let mut synced_any = false;
-            for (target, local_path, filename, hash) in jobs {
-                let Ok(bytes) = fs::read(&local_path) else {
+            let mut failed_keys = Vec::new();
+            for job in jobs {
+                let Ok(bytes) = fs::read(&job.local_path) else {
+                    failed_keys.push(job.key);
                     continue;
                 };
                 if fetch::act_with_input(
-                    &target.host,
-                    &["personal", "put", &filename, "--sha256", &hash],
+                    &job.target.host,
+                    &["personal", "put", &job.filename, "--sha256", &job.hash],
                     bytes.as_slice(),
                     &cancelled,
                 )
                 .is_ok()
                 {
                     synced_any = true;
+                } else {
+                    failed_keys.push(job.key);
                 }
             }
-            synced_any
+            (synced_any, failed_keys)
         });
         cx.spawn(async move |this, cx| {
-            if work.await {
-                let _ = this.update(cx, |this, cx| {
+            let (synced_any, failed_keys) = work.await;
+            let _ = this.update(cx, |this, cx| {
+                for key in failed_keys {
+                    this.automations.synced_personal.remove(&key);
+                }
+                if synced_any {
                     this.automations.refresh();
                     this.poll_automations(cx);
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }
