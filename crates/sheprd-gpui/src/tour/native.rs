@@ -37,11 +37,13 @@ struct Shot {
     spot: bool,
 }
 
-// i18n: data
+const DARK: &str = "Catppuccin Mocha"; // i18n: data
+const LIGHT: &str = "Catppuccin Latte"; // i18n: data
+
 const SHOTS: &[Shot] = &[
     Shot {
         label: "deck-dark",
-        theme: "Catppuccin Mocha",
+        theme: DARK,
         light: false,
         size: (1280., 800.),
         chapter: Chapter::Chats,
@@ -49,7 +51,7 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         label: "deck-light",
-        theme: "Catppuccin Latte",
+        theme: LIGHT,
         light: true,
         size: (1280., 800.),
         chapter: Chapter::Chats,
@@ -57,7 +59,7 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         label: "spot-dark",
-        theme: "Catppuccin Mocha",
+        theme: DARK,
         light: false,
         size: (1280., 800.),
         chapter: Chapter::Workspaces,
@@ -65,7 +67,7 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         label: "spot-light",
-        theme: "Catppuccin Latte",
+        theme: LIGHT,
         light: true,
         size: (1280., 800.),
         chapter: Chapter::Workspaces,
@@ -73,7 +75,7 @@ const SHOTS: &[Shot] = &[
     },
     Shot {
         label: "narrow",
-        theme: "Catppuccin Mocha",
+        theme: DARK,
         light: false,
         size: (640., 740.),
         chapter: Chapter::Welcome,
