@@ -171,7 +171,7 @@ impl Service {
             .clone()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "integration-test"))]
     pub(crate) fn fixture(
         path: std::path::PathBuf,
         snapshot: Snapshot,

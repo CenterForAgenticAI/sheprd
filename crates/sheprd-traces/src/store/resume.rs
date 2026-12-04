@@ -11,28 +11,31 @@ pub const MAX_FOLDERS: usize = 64;
 impl Store {
     /// The sessions of `host_id` whose folder is one of `folders` or inside
     /// one, most recently updated first, at most `limit`. Only the first
-    /// [`MAX_FOLDERS`] folders count; a folder's trailing `/` is ignored.
+    /// [`MAX_FOLDERS`] folders count; a folder's trailing separator is
+    /// ignored. `\` and `/` match each other, as Windows takes both and
+    /// Git and the agents may each write either.
     pub fn sessions_under(
         &self,
         host_id: &str,
         folders: &[&str],
         limit: usize,
     ) -> Result<Vec<Session>> {
-        let folders: Vec<&str> = folders
+        let folders: Vec<String> = folders
             .iter()
             .take(MAX_FOLDERS)
-            .map(|folder| folder.trim_end_matches('/'))
+            .map(|folder| folder.replace('\\', "/").trim_end_matches('/').to_owned())
             .filter(|folder| !folder.is_empty())
             .collect();
         if folders.is_empty() {
             return Ok(Vec::new());
         }
         // `substr` rather than `LIKE`, so `%` and `_` in a folder are
-        // matched as themselves.
+        // matched as themselves; `char(92)` is `\`.
+        const CWD: &str = "replace(s.cwd, char(92), '/')";
         let matches: Vec<String> = (0..folders.len())
             .map(|index| {
                 let at = index + 2;
-                format!("s.cwd = ?{at} OR substr(s.cwd, 1, length(?{at}) + 1) = ?{at} || '/'")
+                format!("{CWD} = ?{at} OR substr({CWD}, 1, length(?{at}) + 1) = ?{at} || '/'")
             })
             .collect();
         let mut statement = self.connection.prepare(&format!(
@@ -42,7 +45,7 @@ impl Store {
             matches.join(" OR "),
             limit.min(MAX_LIMIT)
         ))?;
-        let params = std::iter::once(host_id).chain(folders);
+        let params = std::iter::once(host_id).chain(folders.iter().map(String::as_str));
         let rows = statement.query_map(params_from_iter(params), session)?;
         let mut sessions = Vec::new();
         for row in rows {

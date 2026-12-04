@@ -52,3 +52,41 @@ fn a_session_is_found_by_its_agents_own_id() {
             .is_empty()
     );
 }
+
+#[test]
+fn windows_folders_match_with_either_separator() {
+    let store = Store::in_memory().unwrap();
+    let db = &store.connection;
+    db.execute(
+        "INSERT INTO hosts(host_id,label,os,kind) VALUES ('pc','pc','windows','local')",
+        [],
+    )
+    .unwrap();
+    for (id, cwd) in [
+        ("root", r"C:\code\app"),
+        ("child", r"C:\code\app\src"),
+        ("forward", "C:/code/app/docs"),
+        ("sibling", r"C:\code\application"),
+    ] {
+        db.execute(
+            "INSERT INTO sessions(session_id,host_id,native_id,user,agent,cwd)
+             VALUES (?1,'pc',?1,'me','claude',?2)",
+            [id, cwd],
+        )
+        .unwrap();
+    }
+    let under = |folder: &str| -> Vec<String> {
+        let mut ids: Vec<String> = store
+            .sessions_under("pc", &[folder], 10)
+            .unwrap()
+            .into_iter()
+            .map(|session| session.native_id)
+            .collect();
+        ids.sort();
+        ids
+    };
+    // Git names the folder with `/`; the agents wrote `\` or `/`.
+    assert_eq!(under("C:/code/app"), ["child", "forward", "root"]);
+    assert_eq!(under(r"C:\code\app\"), ["child", "forward", "root"]);
+    assert_eq!(under("C:/code/app/src"), ["child"]);
+}

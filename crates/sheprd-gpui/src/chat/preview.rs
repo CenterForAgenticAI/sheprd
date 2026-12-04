@@ -241,6 +241,9 @@ async fn run(
     options: Options,
     cx: &mut AsyncApp,
 ) -> Result<()> {
+    if options.case == "resume" {
+        resume::prepare(cx).await?;
+    }
     handle.update(cx, |view, window, cx| install(view, window, cx, &options))??;
     let timer = cx.background_executor().clone();
     let deadline = Instant::now() + WAIT;
@@ -688,7 +691,6 @@ fn install(
         }
     }
     if options.case == "resume" {
-        resume::seed(view);
         view.open_chat_resume(PANE, window, cx);
     }
     window.set_window_title("Sheprd · Rich chat preview"); // i18n: data
