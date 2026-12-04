@@ -127,6 +127,10 @@ error-orchestrator-owner = Unknown run owner { $owner }
 # $provider is the text that was read, in quotes.
 error-orchestrator-provider = Unknown issue provider { $provider }
 error-orchestrator-pull-request-changed = The pull request changed since you confirmed; look at it again before merging
+error-orchestrator-chat-elsewhere = A chat can only be dispatched to this machine's Herdr
+# The private file the chat reads the dispatched task from.
+error-orchestrator-chat-brief = Writing the chat's prompt failed: { $error }
+error-orchestrator-chat-line = The chat's command cannot be typed into a shell; check the [chat.env] values for quotes
 # $url is a Git remote's address, in quotes.
 error-orchestrator-remote-url = Remote URL { $url } names no repository
 error-orchestrator-run-not-found = Run { $run } was not found

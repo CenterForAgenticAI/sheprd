@@ -432,6 +432,7 @@ impl SheprdWindow {
                     workspace.status
                 };
                 let muted = silenced.workspace(&workspace.id);
+                let picked = self.space_selection.contains(&endpoint_id, &workspace.id);
                 let lines = if spaces_custom {
                     tokens::space_rows(
                         &self.config.sidebar_layout.spaces,
@@ -606,7 +607,7 @@ impl SheprdWindow {
                     &row_cx,
                 )
                 .selected(focused)
-                .highlighted(selected && menu_target == Some(id.as_str()))
+                .highlighted(picked || (selected && menu_target == Some(id.as_str())))
                 .lift(match (carried, floating) {
                     (true, _) => RowLift::Lifted,
                     (false, true) => RowLift::Passed,
@@ -614,6 +615,11 @@ impl SheprdWindow {
                 })
                 .row()
                 .when_some(pass_row, |row, pass| row.relative().child(pass))
+                .when(picked, |row| {
+                    let mark =
+                        super::space_selection::picked_mark(&endpoint_id, &id, theme.primary());
+                    row.relative().child(mark)
+                })
                 .when_some(mark.gap(gap, &look), |row, wash| row.child(wash))
                 .when(
                     self.config.layout.mode == crate::config::LayoutMode::Minimal && gap > 0.,
@@ -623,6 +629,15 @@ impl SheprdWindow {
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        if this.open_space_automations(
+                            &context_endpoint,
+                            &context_id,
+                            event.position,
+                            window,
+                            cx,
+                        ) {
+                            return;
+                        }
                         if closed_project {
                             this.open_closed_project_menu(
                                 &context_endpoint,
@@ -667,6 +682,9 @@ impl SheprdWindow {
                     row.debug_selector(|| format!("workspace-{endpoint_id}-{id}"))
                 })
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    if this.pick_space(&navigate_endpoint, &id, &event.modifiers(), cx) {
+                        return;
+                    }
                     let selected =
                         this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
                     window.focus(&this.focus, cx);

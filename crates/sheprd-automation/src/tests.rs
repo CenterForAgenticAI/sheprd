@@ -5,6 +5,7 @@ use std::convert::Infallible;
 
 mod budgets;
 mod declare;
+mod for_each;
 mod next;
 mod plan;
 mod samples;

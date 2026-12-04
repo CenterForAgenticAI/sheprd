@@ -153,6 +153,8 @@ impl<R: FnMut(Update)> Session<R> {
         let mut transcript = Transcript::new(self.config.agent.clone());
         transcript.auto_accept = self.transcript.auto_accept;
         transcript.clients = self.transcript.clients;
+        // What the person is typing stays in their composers.
+        transcript.draft = self.transcript.draft.take();
         // The conversation stays; what the old agent alone held does not.
         transcript.entries = std::mem::take(&mut self.transcript.entries);
         transcript.truncated = self.transcript.truncated;

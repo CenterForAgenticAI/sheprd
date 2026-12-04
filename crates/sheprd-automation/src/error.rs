@@ -90,6 +90,8 @@ pub enum Refusal {
     Halted(usize),
     #[error("{0}() can be called only inside a trigger")]
     StepOutsideTrigger(&'static str),
+    #[error("{0}() can be called only in a trigger declared with for_each = \"pr\"")]
+    StepOutsidePr(&'static str),
     /// Stops a run: a step failed and the script did not ask for its result.
     #[error("step {} failed", .0 + 1)]
     StepFailed(usize),

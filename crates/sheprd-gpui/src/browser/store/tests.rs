@@ -4,6 +4,7 @@ use super::*;
 mod closed_projects;
 mod core_terminals;
 mod editors;
+mod herdr_app;
 mod kept;
 mod move_workspace;
 mod orchestrator_tabs;

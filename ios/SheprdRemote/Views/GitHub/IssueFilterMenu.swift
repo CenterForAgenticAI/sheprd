@@ -2,16 +2,24 @@ import SheprdGitHub
 import SwiftUI
 
 /// Narrows the GitHub tab's Issues segment: scope (all recent, assigned to me,
-/// created by me), open/closed state, and repository. It reads the filter and
-/// the lists itself, taking nothing from the list it sits over: a menu drawn
-/// again while open jumps back to its top, so it must not be redrawn each
-/// time the list is.
+/// created by me), open/closed state, and repository. Like
+/// `PullRequestFilterMenu`, it hands the menu only the repositories the
+/// lists hold, so the menu is not drawn again, and scrolled back to its
+/// top, each time the list is or a refresh sets the lists again.
 struct IssueFilterMenu: View {
-    @AppStorage(IssueFilter.key) private var filter = IssueFilter()
-
-    private var owners: [(owner: String, repositories: [String])] {
-        GitHubDirect.shared.issueLists.lists?.owners ?? []
+    var body: some View {
+        IssueFilterMenuContent(owners: OwnerRepositories.of(GitHubDirect.shared.issueLists.lists?.owners ?? []))
+            .equatable()
     }
+}
+
+/// The issue filter's menu, drawn again only when the filter or the
+/// repositories offered change.
+private struct IssueFilterMenuContent: View, Equatable {
+    @AppStorage(IssueFilter.key) private var filter = IssueFilter()
+    let owners: [OwnerRepositories]
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.owners == b.owners }
 
     var body: some View {
         let filtered = !filter.isStandard

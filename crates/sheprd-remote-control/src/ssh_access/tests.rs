@@ -160,3 +160,100 @@ fn a_sweep_removes_only_lines_of_devices_that_are_gone() {
     assert_eq!(text.lines().count(), 2);
     assert_eq!(keys.sweep(|id| id == "kept").unwrap(), 0);
 }
+
+#[test]
+fn concurrent_daemon_revocations_and_agent_enrollments_never_resurrect_keys() {
+    use std::sync::{Arc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = Arc::new(dir.path().join("authorized_keys"));
+    let keys = AuthorizedKeys::at((*path).clone());
+    let revoked_count = 6u8;
+    let agent_count = 6u8;
+
+    // Seed daemon-managed devices that will be revoked concurrently with
+    // `sheprd-relay-agent` enrollments on the same `authorized_keys` file.
+    for seed in 1..=revoked_count {
+        let bytes = [
+            &11u32.to_be_bytes()[..],
+            b"ssh-ed25519",
+            &32u32.to_be_bytes(),
+            &[seed; 32],
+        ]
+        .concat();
+        let ssh = SshKey::parse(&format!("ssh-ed25519 {}", STANDARD.encode(bytes))).unwrap();
+        keys.allow(&DeviceId(format!("revoked-{seed}")), &ssh)
+            .unwrap();
+    }
+
+    let barrier = Arc::new(Barrier::new(usize::from(revoked_count + agent_count)));
+    let mut handles = Vec::new();
+    for seed in 1..=revoked_count {
+        let path = Arc::clone(&path);
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let keys = AuthorizedKeys::at((*path).clone());
+            barrier.wait();
+            keys.remove(&DeviceId(format!("revoked-{seed}"))).unwrap();
+        }));
+    }
+    for seed in 1..=agent_count {
+        let path = Arc::clone(&path);
+        let barrier = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            let bytes = [
+                &11u32.to_be_bytes()[..],
+                b"ssh-ed25519",
+                &32u32.to_be_bytes(),
+                &[seed + 100; 32],
+            ]
+            .concat();
+            let ssh = format!("ssh-ed25519 {}", STANDARD.encode(bytes));
+            barrier.wait();
+            sheprd_relay_agent::authorized_keys::allow_desktop(
+                &path,
+                &format!("agent-{seed}"),
+                &ssh,
+            )
+            .unwrap();
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+
+    let text = fs::read_to_string(&*path).unwrap();
+    for seed in 1..=revoked_count {
+        assert!(
+            !text.contains(&format!("sheprd-desktop:revoked-{seed}")),
+            "revoked device {seed} was resurrected:\n{text}"
+        );
+    }
+    for seed in 1..=agent_count {
+        assert!(
+            text.contains(&format!("sheprd-agent-desktop:agent-{seed}")),
+            "agent desktop {seed} was lost:\n{text}"
+        );
+    }
+}
+
+#[test]
+fn daemon_sweep_leaves_relay_agent_desktop_lines_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("authorized_keys");
+    let keys = AuthorizedKeys::at(path.clone());
+
+    keys.allow(&DeviceId("kept".to_owned()), &key()).unwrap();
+    keys.allow(&DeviceId("stale".to_owned()), &key()).unwrap();
+    sheprd_relay_agent::authorized_keys::allow_desktop(&path, "0102030405060708", key().as_str())
+        .unwrap();
+
+    assert_eq!(keys.sweep(|id| id == "kept").unwrap(), 1);
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("sheprd-desktop:kept\n"), "{text}");
+    assert!(!text.contains("sheprd-desktop:stale\n"), "{text}");
+    assert!(
+        text.contains("sheprd-agent-desktop:0102030405060708\n"),
+        "daemon sweep deleted agent-enrolled desktop key:\n{text}"
+    );
+}

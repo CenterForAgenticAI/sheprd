@@ -141,6 +141,7 @@ async fn a_core_failure_is_reported_and_not_retried_on_herdr_one() {
             agent: Agent::Claude,
             branch: None,
             cwd: "/refused",
+            separate: false,
             session: None,
             title: None,
         })
@@ -169,6 +170,7 @@ async fn a_worktree_chat_starts_on_the_core_in_its_new_checkout() {
             agent: Agent::Claude,
             branch: Some("topic"),
             cwd: repository.to_str().unwrap(),
+            separate: false,
             session: None,
             title: None,
         })
@@ -209,6 +211,7 @@ async fn a_worktree_whose_chat_fails_leaves_the_branch_free_to_retry() {
             agent: Agent::Claude,
             branch: Some("refused"),
             cwd: repository.to_str().unwrap(),
+            separate: false,
             session: None,
             title: None,
         })
@@ -259,6 +262,7 @@ async fn a_worktree_git_refuses_starts_no_chat() {
             agent: Agent::Claude,
             branch: Some("topic"),
             cwd: dir.path().to_str().unwrap(),
+            separate: false,
             session: None,
             title: None,
         })
@@ -456,6 +460,7 @@ async fn a_named_herdr_1_session_is_refused_rather_than_ignored() {
             agent: Agent::Claude,
             branch: None,
             cwd: "/code/one",
+            separate: false,
             session: Some("dev"),
             title: None,
         })
@@ -489,6 +494,7 @@ async fn a_terminal_needs_no_chat_program() {
         agent: Agent::Claude,
         branch: Some("topic"),
         cwd: repository.to_str().unwrap(),
+        separate: false,
         session: None,
         title: None,
     })

@@ -5,10 +5,12 @@ mod connect;
 mod diagnostics;
 #[cfg(feature = "diagram")]
 mod diagrams;
+mod input;
 mod retry;
 mod room;
 
 pub(crate) use connect::connect;
+pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use room::Seen;
 
 use super::{
@@ -50,30 +52,8 @@ pub(crate) enum Menu {
     Settings,
     /// The person's text shortcuts, from the composer's button.
     Shortcuts,
-}
-
-/// What takes the user's typing in a chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChatInput {
-    /// The chat's own composer, which sends prompts.
-    Composer,
-    /// Nothing: the transcript takes no prompts, and an inert focus keeps
-    /// keys from reaching the terminal beneath the chat.
-    ReadOnly,
-    /// An observed live agent's own editor, in its terminal below the
-    /// conversation. Its mirrored transcript is read-only as well.
-    Terminal,
-}
-
-/// The composer's round button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SendButton {
-    /// Nothing to send: shown, but does nothing.
-    Off,
-    /// Sends the prompt, queued behind a running turn.
-    Send,
-    /// Cancels the running turn.
-    Stop,
+    /// The automations that can run on this chat's pull request.
+    Automations,
 }
 
 pub(crate) struct ChatPane {
@@ -95,6 +75,8 @@ pub(crate) struct ChatPane {
     /// The version of the kept draft this composer restored or last wrote,
     /// the only one it may clear (`super::drafts`).
     pub(crate) draft_seen: super::drafts::Seen,
+    /// The composer's share of the draft the chat's program keeps.
+    pub(crate) shared_draft: super::drafts::shared::SharedDraft,
     /// The message effects met and playing.
     pub(crate) effects: super::effects::Effects,
     /// The last command this window could not send.
@@ -265,6 +247,7 @@ impl ChatPane {
             composer_typed: None,
             dialed: None,
             draft_seen: None,
+            shared_draft: Default::default(),
             effects: Default::default(),
             error: None,
             expanded: HashSet::new(),
@@ -682,6 +665,8 @@ pub(crate) struct Chats {
     pub(crate) program: super::Program,
     /// Whether that program lets a new chat switch agents.
     pub(crate) program_choice: super::start::AgentChoice,
+    /// Whether that program takes a brief (`--brief-file`).
+    pub(crate) program_briefs: bool,
     /// Exact pane/process/host targets the user turned back to their terminal.
     /// Two panes may legitimately observe the same session endpoint.
     raw: HashSet<Target>,

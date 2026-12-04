@@ -27,6 +27,8 @@ settings-indicators-set-orca = Orca
 settings-indicators-set-orca-description = Orca's stepping ring, question bubble, and ringed check.
 
 settings-indicators-edge-light = Edge Lighting
+settings-indicators-edge-light-enabled = Show Edge Lighting
+settings-indicators-edge-light-enabled-description = Draw the moving light around the focused agent’s window edge. When off, the edge stays dark, interaction cues included.
 settings-indicators-edge-light-color = Edge Lighting color
 settings-indicators-edge-light-color-description = Follow the focused agent’s status, or enter a custom #RRGGBB color.
 settings-indicators-edge-light-auto = Auto (status)

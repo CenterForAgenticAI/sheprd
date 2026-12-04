@@ -348,6 +348,10 @@ orchestrator-profile-replaces = { $name } (replaces built-in)
 orchestrator-agents-failed = Could not discover agents. Select the host to retry.
 orchestrator-agents-looking = Looking for installed agents…
 orchestrator-agents-none = No supported agent is installed on this host.
+# Where the dispatched agent runs: its own terminal program, or a Sheprd chat.
+orchestrator-run-terminal = Terminal
+orchestrator-run-chat = Chat
+orchestrator-agents-no-chat = No installed agent can start in a chat here. Choose Terminal, or allow its chat in Settings > Chat.
 orchestrator-problem-agent = Pick an agent installed on this host.
 orchestrator-problem-branch = That branch name is not one Git accepts.
 orchestrator-problem-extra = Extra instructions are limited to 16 KiB.

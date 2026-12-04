@@ -34,6 +34,14 @@ pub(crate) enum Action {
     ResumeAll,
     RunNow {
         path: String,
+        /// A trigger's name or its number from 1; `None` starts the first
+        /// manual trigger, else the first.
+        trigger: Option<String>,
+        /// The pane a chat starts a `for_each = "pr"` trigger for.
+        pane: Option<String>,
+        /// The spaces (Herdr workspace ids) a `for_each = "space"` trigger
+        /// runs on, as the sidebar's selection gives them.
+        spaces: Vec<String>,
     },
     Start,
     Stop {
@@ -51,7 +59,24 @@ impl Action {
             Self::PauseAll => vec!["pause", "--all"],
             Self::Resume { path } => vec!["resume", path],
             Self::ResumeAll => vec!["resume", "--all"],
-            Self::RunNow { path } => vec!["run-now", path],
+            Self::RunNow {
+                path,
+                trigger,
+                pane,
+                spaces,
+            } => {
+                let mut words = vec!["run-now", path.as_str()];
+                if let Some(trigger) = trigger {
+                    words.extend(["--trigger", trigger.as_str()]);
+                }
+                if let Some(pane) = pane {
+                    words.extend(["--pane", pane.as_str()]);
+                }
+                for space in spaces {
+                    words.extend(["--space", space.as_str()]);
+                }
+                words
+            }
             Self::Start => vec!["start"],
             Self::Stop { run } => return vec!["stop".to_owned(), run.to_string()],
         };

@@ -50,20 +50,29 @@ struct IssueSearchQuery {
     static let limit = 50
     static let labelLimit = 6
     static let assigneeLimit = 5
-    /// Maximum `repo:owner/name` qualifiers included in the recent search so
-    /// the query stays well within GitHub's search limits.
+    /// Maximum `repo:owner/name` qualifiers in one recent search, so each
+    /// stays well within GitHub's search limits; more repositories are split
+    /// across several searches.
     static let repositoryLimit = 12
+    /// Repositories searched at most, as many as the contributed check asks.
+    static let repositoriesKept = ContributedRepositoriesQuery.limit
 
     struct Group: Hashable {
         var suffix: String
         var qualifier: String
-        var repoQualifiers: String?
+        /// Each recent search's `repo:` qualifiers; empty for the one
+        /// searching `involves:@me` instead.
+        var repoChunks: [String]
 
-        var recent: String {
-            if let repoQualifiers, !repoQualifiers.isEmpty {
-                return "is:issue \(qualifier) \(repoQualifiers) archived:false sort:updated-desc"
+        /// The recent searches' variable names and queries.
+        var recent: [(name: String, query: String)] {
+            guard !repoChunks.isEmpty else {
+                return [("recent\(suffix)", "is:issue \(qualifier) involves:@me archived:false sort:updated-desc")]
             }
-            return "is:issue \(qualifier) involves:@me archived:false sort:updated-desc"
+            return repoChunks.enumerated().map { index, repos in
+                let name = index == 0 ? "recent\(suffix)" : "recent\(suffix)\(index + 1)"
+                return (name, "is:issue \(qualifier) \(repos) archived:false sort:updated-desc")
+            }
         }
 
         var assigned: String { "is:issue \(qualifier) assignee:@me archived:false sort:updated-desc" }
@@ -79,15 +88,18 @@ struct IssueSearchQuery {
     init(states: Set<IssueFilter.State> = IssueFilter.openStates, repositories: [String] = [], searchesRecent: Bool = true) {
         self.searchesRecent = searchesRecent
         let validRepos = Self.sanitizedRepositories(repositories)
-        let repoQualifiers = validRepos.isEmpty ? nil : validRepos.map { "repo:\($0)" }.joined(separator: " ")
+        let repoChunks = stride(from: 0, to: validRepos.count, by: Self.repositoryLimit).map { start in
+            validRepos[start..<min(start + Self.repositoryLimit, validRepos.count)]
+                .map { "repo:\($0)" }.joined(separator: " ")
+        }
         var built: [Group] = []
         if states.contains(.open) {
-            built.append(Group(suffix: "", qualifier: "is:open", repoQualifiers: repoQualifiers))
+            built.append(Group(suffix: "", qualifier: "is:open", repoChunks: repoChunks))
         }
         if states.contains(.closed) {
-            built.append(Group(suffix: "Closed", qualifier: "is:closed", repoQualifiers: repoQualifiers))
+            built.append(Group(suffix: "Closed", qualifier: "is:closed", repoChunks: repoChunks))
         }
-        groups = built.isEmpty ? [Group(suffix: "", qualifier: "is:open", repoQualifiers: repoQualifiers)] : built
+        groups = built.isEmpty ? [Group(suffix: "", qualifier: "is:open", repoChunks: repoChunks)] : built
     }
 
     static func sanitizedRepositories(_ raw: [String]) -> [String] {
@@ -102,30 +114,28 @@ struct IssueSearchQuery {
             let full = "\(owner)/\(repo)".lowercased()
             if seen.insert(full).inserted {
                 kept.append(full)
-                if kept.count >= repositoryLimit { break }
+                if kept.count >= repositoriesKept { break }
             }
         }
         return kept
     }
 
-    /// The searches each group runs.
-    var lists: [String] { searchesRecent ? ["recent", "assigned", "created"] : ["assigned", "created"] }
+    /// Every search of `group`: its variable name and query.
+    func searches(_ group: Group) -> [(name: String, query: String)] {
+        (searchesRecent ? group.recent : [])
+            + [("assigned\(group.suffix)", group.assigned), ("created\(group.suffix)", group.created)]
+    }
 
     var text: String {
-        let variables = groups
-            .flatMap { group in lists.map { "$\($0)\(group.suffix): String!" } }
-            .joined(separator: ", ")
-        let searches = groups.map { group in
-            lists.map { list in
-                "  \(list)\(group.suffix): search(type: ISSUE, query: $\(list)\(group.suffix), first: \(Self.limit)) "
-                    + "{ issueCount nodes { ...SearchedIssue } }"
-            }
+        let names = groups.flatMap { searches($0).map(\.name) }
+        let variables = names.map { "$\($0): String!" }.joined(separator: ", ")
+        let searches = names
+            .map { "  \($0): search(type: ISSUE, query: $\($0), first: \(Self.limit)) { issueCount nodes { ...SearchedIssue } }" }
             .joined(separator: "\n")
-        }
         return """
         query(\(variables)) {
           viewer { login }
-        \(searches.joined(separator: "\n"))
+        \(searches)
         }
         fragment SearchedIssue on Issue {
           number title state stateReason updatedAt
@@ -142,9 +152,7 @@ struct IssueSearchQuery {
         get throws {
             var variables: [String: String] = [:]
             for group in groups {
-                if searchesRecent { variables["recent\(group.suffix)"] = group.recent }
-                variables["assigned\(group.suffix)"] = group.assigned
-                variables["created\(group.suffix)"] = group.created
+                for search in searches(group) { variables[search.name] = search.query }
             }
             return try JSONSerialization.data(withJSONObject: ["query": text, "variables": variables], options: [.sortedKeys])
         }
@@ -282,16 +290,16 @@ enum IssueSearchAnswer {
         }
 
         for group in query.groups {
-            let recent = data.searches["recent\(group.suffix)"]
-            guard recent != nil || !query.searchesRecent,
-                  let assigned = data.searches["assigned\(group.suffix)"],
-                  let created = data.searches["created\(group.suffix)"]
+            let recent = query.searchesRecent ? group.recent.map { data.searches[$0.name] } : []
+            guard let assigned = data.searches["assigned\(group.suffix)"],
+                  let created = data.searches["created\(group.suffix)"],
+                  !recent.contains(where: { $0 == nil })
             else {
                 throw PullRequestAnswer.failure(answer.errors ?? [], response: response, now: now)
             }
-            if let recent {
-                recentTotal += min(max(recent.issueCount ?? 0, 0), 1_000_000)
-                ingest(recent, markAssigned: false, markCreated: false)
+            for search in recent.compactMap({ $0 }) {
+                recentTotal += min(max(search.issueCount ?? 0, 0), 1_000_000)
+                ingest(search, markAssigned: false, markCreated: false)
             }
             ingest(assigned, markAssigned: true, markCreated: false)
             ingest(created, markAssigned: false, markCreated: true)

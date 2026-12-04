@@ -11,6 +11,12 @@ core-terminals-too-many-tabs = Too many tabs are open
 # which every computer and phone showing the host reads, refused. $reason is
 # the error, in English or from herdr-core.
 core-terminals-shared-refused = The host's other clients will not see this change: { $reason }
+# A new tab or split in one of the Herdr desktop app's spaces, which that app
+# owns and Sheprd only shows.
+core-terminals-herdr-app-read-only = This space belongs to the Herdr app. Open new tabs and splits there, or in a Sheprd workspace
+# A rename, mirror, or pane close in one of the Herdr desktop app's tabs, which
+# that app owns. Closing the whole tab hides it here.
+core-terminals-herdr-app-owned = This tab belongs to the Herdr app, so change it there. Closing it only hides it here
 # An automation's agent runs in this computer's Herdr 2, not on the host shown.
 core-terminals-this-computer = This agent runs on this computer; show it to open the agent
 core-terminals-connecting = Connecting to herdr-core...

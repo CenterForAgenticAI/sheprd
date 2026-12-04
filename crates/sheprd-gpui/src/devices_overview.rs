@@ -237,7 +237,13 @@ impl SheprdWindow {
                 } else {
                     &endpoint.live
                 };
-                Device::new(index, endpoint, live, &self.sessions(index))
+                Device::with_online(
+                    index,
+                    endpoint,
+                    live,
+                    &self.sessions(index),
+                    self.endpoint_online(index),
+                )
             })
             .collect()
     }

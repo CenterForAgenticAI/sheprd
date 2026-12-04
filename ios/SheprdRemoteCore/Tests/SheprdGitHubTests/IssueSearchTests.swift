@@ -44,6 +44,53 @@ struct IssueSearchTests {
         #expect(repoVars["recentClosed"]?.contains("is:closed") == true)
     }
 
+    /// More repositories than one search holds are split across several,
+    /// so one sorting late (`sheprd-labs/sheprd` after a dozen others) is
+    /// still searched and its issues listed.
+    @Test func manyRepositoriesSplitAcrossRecentSearches() throws {
+        let others = (1...13).map { "moonframehq/repo\($0)" }
+        let query = IssueSearchQuery(repositories: others + ["sheprd-labs/sheprd"])
+        let body = try #require(try JSONSerialization.jsonObject(with: query.body) as? [String: Any])
+        let variables = try #require(body["variables"] as? [String: String])
+        #expect(variables.count == 4)
+        #expect(variables["recent"]?.contains("repo:moonframehq/repo12") == true)
+        #expect(variables["recent"]?.contains("repo:moonframehq/repo13") == false)
+        #expect(variables["recent2"]?.contains("repo:moonframehq/repo13 repo:sheprd-labs/sheprd") == true)
+        let text = try #require(body["query"] as? String)
+        #expect(text.contains("recent2: search(type: ISSUE, query: $recent2"))
+
+        let node = { (repo: String, number: Int, updated: String) in
+            #"{"number":\#(number),"title":"T\#(number)","state":"OPEN","updatedAt":"\#(updated)","repository":{"name":"\#(repo)","owner":{"login":"o"}}}"#
+        }
+        let json = """
+        {"data":{"viewer":{"login":"ana"},
+         "recent":{"issueCount":1,"nodes":[\(node("a", 1, "2027-01-01T00:00:00Z"))]},
+         "recent2":{"issueCount":1,"nodes":[\(node("b", 2, "2027-01-02T00:00:00Z"))]},
+         "assigned":{"issueCount":0,"nodes":[]},"created":{"issueCount":0,"nodes":[]}}}
+        """
+        let response = GitHubResponse(status: 200, headers: [:], body: Data(json.utf8))
+        let lists = try IssueSearchAnswer.parse(response, host: GitHubFixtures.host, now: GitHubFixtures.start, query: query)
+        #expect(lists.items.map(\.repository) == ["o/b", "o/a"])
+        #expect(lists.total == 2)
+
+        let missing = json.replacingOccurrences(of: "\"recent2\"", with: "\"other\"")
+        let partial = GitHubResponse(status: 200, headers: [:], body: Data(missing.utf8))
+        #expect(throws: GitHubError.self) {
+            try IssueSearchAnswer.parse(partial, host: GitHubFixtures.host, now: GitHubFixtures.start, query: query)
+        }
+    }
+
+    /// The phone keeps the list it last read, and shows it at once.
+    @Test func listsSurviveTheCacheRoundTrip() throws {
+        let issue = GitHubSearchIssue(
+            host: GitHubFixtures.host, owner: "sheprd-labs", repo: "sheprd", number: 7, title: "Cached",
+            labels: [GitHubIssueLabel(name: "bug", color: "d73a4a")], updatedAt: GitHubFixtures.start
+        )
+        let lists = IssueLists(items: [issue], total: 3, states: [.open, .closed])
+        let decoded = try JSONDecoder().decode(IssueLists.self, from: JSONEncoder().encode(lists))
+        #expect(decoded == lists)
+    }
+
     @Test func answerMergesDeduplicatesSortsMostRecentFirstAndMarksOwnership() throws {
         let json = #"""
         {

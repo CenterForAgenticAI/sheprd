@@ -122,3 +122,109 @@ fn lines_in_another_encoding_are_kept_byte_for_byte() {
     set_fleet(&path, "aaaa", &[]).unwrap();
     assert_eq!(fs::read(&path).unwrap(), user);
 }
+
+#[test]
+fn desktop_lines_stay_apart_from_user_and_fleet_lines_and_update_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("authorized_keys");
+    let mine = format!("{} me@laptop", key(5));
+    fs::write(&path, format!("{mine}\n")).unwrap();
+    set_fleet(&path, "aaaa", &[member("m1", 1)]).unwrap();
+    allow_desktop(&path, "0102030405060708", &key(2)).unwrap();
+    allow_desktop(&path, "0102030405060708", &key(3)).unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0], mine);
+    assert_eq!(lines[1], fleet_line("aaaa:m1", &key(1)));
+    assert_eq!(lines[2], desktop_line("0102030405060708", &key(3)));
+}
+
+#[cfg(feature = "runtime")]
+#[test]
+fn concurrent_authorized_updates_keep_every_desktop_ssh_key() {
+    use crate::authorized::{Authorized, Entry};
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use p256::ecdsa::SigningKey;
+    use std::sync::{Arc, Barrier};
+
+    let dir = tempfile::tempdir().unwrap();
+    let state_dir = Arc::new(dir.path().to_path_buf());
+    let ak_path = Arc::new(dir.path().join("authorized_keys"));
+    let count = 8u8;
+    let barrier = Arc::new(Barrier::new(usize::from(count)));
+
+    let handles: Vec<_> = (1..=count)
+        .map(|seed| {
+            let state_dir = Arc::clone(&state_dir);
+            let ak_path = Arc::clone(&ak_path);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let signing = SigningKey::from_slice(&[seed; 32]).unwrap();
+                let dial_bytes = sheprd_relay::client::public(&signing);
+                let dial = URL_SAFE_NO_PAD.encode(dial_bytes);
+                let tunnel = URL_SAFE_NO_PAD.encode([seed + 50; 32]);
+                let entry = Entry::parse(&dial, &tunnel, &format!("desk-{seed}")).unwrap();
+                let ssh_key = key(seed);
+                let tag: String = dial_bytes[..8]
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect();
+                barrier.wait();
+                Authorized::update(&state_dir, |authorized| {
+                    authorized.insert(entry).unwrap();
+                    allow_desktop(&ak_path, &tag, &ssh_key)?;
+                    Ok(true)
+                })
+                .unwrap();
+            })
+        })
+        .collect();
+    for handle in handles {
+        handle.join().unwrap();
+    }
+
+    let authorized = Authorized::load(&state_dir).unwrap();
+    assert_eq!(authorized.entries().len(), usize::from(count));
+    let written = fs::read_to_string(&*ak_path).unwrap();
+    for seed in 1..=count {
+        assert!(
+            written.contains(&key(seed)),
+            "missing SSH key for desktop {seed}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_lock_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("elsewhere");
+    fs::write(&target, "keep\n").unwrap();
+    let path = dir.path().join("authorized_keys");
+    let lock_path = dir.path().join(".authorized_keys.sheprd.lock");
+    std::os::unix::fs::symlink(&target, &lock_path).unwrap();
+    assert!(matches!(
+        allow_desktop(&path, "0102030405060708", &key(1)),
+        Err(Error::Linked { .. })
+    ));
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "keep\n");
+}
+
+#[test]
+fn bare_filename_parent_resolves_to_current_directory() {
+    assert_eq!(
+        files::parent_dir(Path::new("authorized_keys")),
+        Path::new(".")
+    );
+    assert_eq!(
+        files::parent_dir(Path::new("./authorized_keys")),
+        Path::new(".")
+    );
+    assert_eq!(
+        files::parent_dir(Path::new("/tmp/authorized_keys")),
+        Path::new("/tmp")
+    );
+    assert!(files::parent_dir(Path::new("authorized_keys")).exists());
+}

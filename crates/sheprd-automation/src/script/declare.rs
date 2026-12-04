@@ -5,6 +5,7 @@
 use crate::{
     Caps, Problem, Refusal,
     args::{Site, Text},
+    report::ForEach,
     schedule::{ClockTime, Cron, Days, Schedule, Zone},
 };
 use mlua::{Function, Lua, MultiValue, Value};
@@ -24,6 +25,9 @@ pub struct Trigger {
     pub name: Option<String>,
     pub schedule: Schedule,
     pub zone: Zone,
+    /// What the handler runs once per; `fire.pr` holds the current one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub for_each: Option<ForEach>,
     #[serde(skip)]
     handler: Function,
 }
@@ -40,6 +44,7 @@ impl fmt::Debug for Trigger {
             .field("name", &self.name)
             .field("schedule", &self.schedule)
             .field("zone", &self.zone)
+            .field("for_each", &self.for_each)
             .finish_non_exhaustive()
     }
 }
@@ -53,6 +58,22 @@ impl fmt::Display for Trigger {
         match self.schedule {
             Schedule::At { .. } | Schedule::Cron { .. } => write!(f, " ({})", self.zone),
             Schedule::Every { .. } | Schedule::Manual => Ok(()),
+        }?;
+        if let Some(for_each) = self.for_each {
+            write!(f, ", {}", for_each_label(for_each))?;
+        }
+        Ok(())
+    }
+}
+
+/// How a plan and a trigger's summary describe `for_each`.
+pub(crate) fn for_each_label(for_each: ForEach) -> &'static str {
+    match for_each {
+        ForEach::Pr => {
+            "for each PR (a chat's own PR when started from a chat, else every open PR with an opened agent)"
+        }
+        ForEach::Space => {
+            "for each space (the spaces selected in Sheprd's sidebar, else every open space of the repository)"
         }
     }
 }
@@ -189,9 +210,9 @@ impl Declare {
             None => lua.create_table()?,
         };
         let allowed: &[&str] = match self {
-            Self::At => &["name", "days", "tz"],
-            Self::Cron => &["name", "tz"],
-            Self::Caps | Self::Every | Self::Manual => &["name"],
+            Self::At => &["name", "days", "tz", "for_each"],
+            Self::Cron => &["name", "tz", "for_each"],
+            Self::Caps | Self::Every | Self::Manual => &["name", "for_each"],
         };
         site.only(&options, allowed)?;
         let name = site.optional_text(&options, Text::name("name"))?;
@@ -206,6 +227,15 @@ impl Declare {
                 range: "unique within the script",
             }));
         }
+        let for_each = match site.optional_text(&options, Text::name("for_each"))? {
+            Some(text) => Some(ForEach::parse(&text).ok_or_else(|| {
+                site.refuse(Problem::Range {
+                    field: "for_each",
+                    range: "`pr` or `space`",
+                })
+            })?),
+            None => None,
+        };
         let zone = match site.optional_text(&options, Text::name("tz"))? {
             Some(tz) => Zone::named(&tz).ok_or_else(|| site.refuse(Problem::TimeZone(tz)))?,
             None => Zone::Local,
@@ -246,6 +276,7 @@ impl Declare {
             name,
             schedule,
             zone,
+            for_each,
             handler,
         });
         Ok(())

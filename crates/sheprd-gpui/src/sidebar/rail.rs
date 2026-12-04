@@ -195,7 +195,7 @@ impl SheprdWindow {
             if multi {
                 let select_id = endpoint_id.clone();
                 let menu_id = endpoint_id.clone();
-                let connected = endpoint.live.status.is_connected();
+                let connected = self.endpoint_online(endpoint_index);
                 let text = if endpoint.collapsed {
                     fl!("sidebar-rail-collapsed", host = endpoint.label.as_str())
                 } else {

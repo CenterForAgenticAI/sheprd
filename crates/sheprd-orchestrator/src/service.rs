@@ -564,7 +564,10 @@ impl Worker {
             );
             actions.fetch_sub(1, Ordering::SeqCst);
             let _ = commands.try_send(Command::Acted { resync, repaired });
+            // A chat reads its prompt from its brief and is no terminal
+            // agent to type it to again.
             if let (Some(run), Action::Dispatch(request)) = (started, &action)
+                && request.chat.is_none()
                 && let Some(error) =
                     super::actions::first_answer::watch(&site, &run, &request.prompt, cancelled)
             {

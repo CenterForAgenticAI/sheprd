@@ -17,6 +17,61 @@ pub struct Sample {
 /// Every built-in sample automation, in display order.
 pub const ALL: &[Sample] = &[
     Sample {
+        id: "pr-gate",
+        name: "PR gate",
+        filename: "pr-gate.luau",
+        category: "Pull requests",
+        schedule: "every 30m, or from a chat",
+        summary: "Check each PR for conflicts, CI and Greptile 5/5; prompt its agent only when one fails.",
+        description: "Goes through every open pull request that has an opened agent, or only the chat's own when started from a chat's automations button. Checks for merge conflicts, waits for CI to finish and for Greptile's review, and prompts that PR's agent with what failed. A green pull request costs no agent turn.",
+        source: r#"sheprd.caps { agents_per_run = 4, tokens_per_day = 2_000_000, wall_time = "1h" }
+
+sheprd.every("30m", { name = "pr-gate", for_each = "pr" }, function(fire)
+  local agent = fire.pr.agent
+  if not pr_check("no_conflicts", { wait = "5m", check = false }).ok then
+    prompt_agent {
+      target = agent,
+      prompt = "PR #{pr_number} conflicts with its base. Rebase on it, resolve the conflicts, run the tests, and push.",
+    }
+    return
+  end
+  if not pr_check("ci_passed", { wait = "30m", check = false }).ok then
+    prompt_agent {
+      target = agent,
+      prompt = "CI failed on PR #{pr_number}: {failed_checks}. Inspect the logs, fix the root cause, and push.",
+    }
+    return
+  end
+  if not pr_check("greptile_5", { wait = "15m", check = false }).ok then
+    prompt_agent {
+      target = agent,
+      prompt = "Greptile scored PR #{pr_number} {greptile_score}. Address its comments, resolve the conversations, and push until it is 5/5.",
+    }
+  end
+end)
+"#,
+    },
+    Sample {
+        id: "review-spaces",
+        name: "Review selected spaces",
+        filename: "review-spaces.luau",
+        category: "Review",
+        schedule: "from the sidebar",
+        summary: "Open a new tab with an agent chat in each selected space, asking it to review the code.",
+        description: "Select spaces in Sheprd's sidebar (Shift for a range, Command to add or remove one), right-click them, and run it: each space gets a new tab with a Claude chat that reviews the work on its branch. Started without a selection, it reviews every open space of the repository.",
+        source: r#"sheprd.caps { agents_per_run = 8, tokens_per_day = 4_000_000, wall_time = "2h" }
+
+sheprd.manual({ name = "review", for_each = "space" }, function(fire)
+  agent {
+    harness = "claude",
+    mode = "chat",
+    space = fire.space.id,
+    prompt = "Review the code on {space_branch} in {space_name}: correctness bugs first, then tests that are missing, then simplifications. List each finding with its file and line, most severe first. Do not change any file.",
+  }
+end)
+"#,
+    },
+    Sample {
         id: "pr-greptile-five",
         name: "PR Greptile 5/5",
         filename: "pr-greptile-five.luau",

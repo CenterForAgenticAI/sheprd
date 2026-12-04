@@ -22,6 +22,7 @@ rusqlite.workspace          = true
 secrecy.workspace           = true
 serde.workspace             = true
 serde_json.workspace        = true
+tempfile.workspace          = true
 thiserror.workspace         = true
 tracing.workspace           = true
 ureq                        = { features = ["platform-verifier"], workspace = true }
@@ -38,7 +39,6 @@ sheprd-github = { features = ["test-support"], workspace = true }
 sheprd-memory.workspace = true
 sheprd-remote = { features = ["test-support"], workspace = true }
 sheprd-session.workspace = true
-tempfile.workspace = true
 
 [features]
 # Fixtures for the app's own tests of the views.

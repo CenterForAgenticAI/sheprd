@@ -6,6 +6,8 @@ fn values<'a>(log_tails: &'a [Option<String>], run_ids: &'a [Option<String>]) ->
         time: "03:00",
         log_tails,
         run_ids,
+        pr: None,
+        space: None,
     }
 }
 
@@ -58,6 +60,7 @@ fn resolving_a_call_fills_every_field() {
             follow_ups: Vec::new(),
             worktree: Some("fix-{date}".to_owned()),
             base: None,
+            space: None,
             wait: false,
         },
         check: true,
@@ -73,6 +76,7 @@ fn resolving_a_call_fills_every_field() {
             follow_ups: Vec::new(),
             worktree: Some("fix-2026-10-22".to_owned()),
             base: None,
+            space: None,
             wait: false,
         }
     );

@@ -13,7 +13,7 @@
 use super::Error;
 use crate::teleport::Host;
 use serde::de::DeserializeOwned;
-use sheprd_automation::report::{Done, LogText, PROTOCOL, RunDetail, Status};
+use sheprd_automation::report::{Done, LogText, PROTOCOL, RunDetail, RunSummary, Status};
 use sheprd_client::{ScriptLimits, shell_quote};
 use std::{io::Read, path::PathBuf, sync::atomic::AtomicBool, time::Duration};
 
@@ -193,6 +193,15 @@ pub(crate) fn run_detail(
     cancelled: &AtomicBool,
 ) -> Result<RunDetail, Error> {
     query(host, &["runs", "show", &run.to_string()], cancelled).map(super::clean::detail)
+}
+
+/// The script's recent runs, newest first.
+pub(crate) fn runs(
+    host: &Host,
+    script: &str,
+    cancelled: &AtomicBool,
+) -> Result<Vec<RunSummary>, Error> {
+    query(host, &["runs", script], cancelled).map(super::clean::runs)
 }
 
 /// A run's whole output, or one step's.

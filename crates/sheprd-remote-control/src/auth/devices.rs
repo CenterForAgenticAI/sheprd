@@ -274,6 +274,21 @@ impl Devices {
         Ok(true)
     }
 
+    /// Updates a desktop device's SSH public key when it re-enrolls. Blocking.
+    pub(crate) fn set_ssh(&mut self, id: &DeviceId, ssh: crate::ssh_access::SshKey) -> Result<()> {
+        let record = self.record_mut(id)?;
+        if record.ssh.as_ref() == Some(&ssh) {
+            return Ok(());
+        }
+        let before = record.ssh.replace(ssh);
+        let id = id.clone();
+        self.save_or_undo(move |devices| {
+            if let Ok(record) = devices.record_mut(&id) {
+                record.ssh = before;
+            }
+        })
+    }
+
     /// Marks a device seen now, writing the store only when its stored time
     /// is a minute old. Blocking when it writes.
     pub(crate) fn touch(&mut self, id: &DeviceId, now_ms: u64) -> Result<()> {

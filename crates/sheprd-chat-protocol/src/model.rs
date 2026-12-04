@@ -61,6 +61,10 @@ pub struct Transcript {
     /// Slash commands the agent offers.
     #[serde(default)]
     pub commands: Vec<SlashCommand>,
+    /// The unsent text of the chat's composers; `None` from programs that
+    /// keep no drafts, empty at first from those that do (revision 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<crate::Draft>,
     #[serde(default)]
     pub entries: Vec<Entry>,
     /// The agents this chat may switch to while its agent is idle; `None`

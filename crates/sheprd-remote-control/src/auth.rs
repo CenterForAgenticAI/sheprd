@@ -8,6 +8,7 @@
 //! `std::sync::Mutex` and passes every time explicitly, in milliseconds
 //! since the Unix epoch, so the rules are tested without clocks or sockets.
 
+mod desktop_enroll;
 pub(crate) mod devices;
 mod handoff;
 pub(crate) mod host_relays;

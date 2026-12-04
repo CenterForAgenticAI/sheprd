@@ -21,10 +21,11 @@ enum Field {
     Search,
     Name,
     Branch,
+    Base,
 }
 
 impl Field {
-    const ALL: &[Self] = &[Self::Search, Self::Name, Self::Branch];
+    const ALL: &[Self] = &[Self::Search, Self::Name, Self::Branch, Self::Base];
 }
 
 impl SheprdWindow {
@@ -418,6 +419,7 @@ impl SheprdWindow {
     /// in has its text selected, as a native field's is.
     fn step_worktree_field(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let current = self.worktree_field(window, cx);
+        self.close_worktree_base(window, cx);
         let Some(source) = &self.menu.worktree else {
             return;
         };
@@ -435,6 +437,12 @@ impl SheprdWindow {
             Field::Search => Some(source.search.clone()),
             Field::Name => Some(source.name.clone()),
             Field::Branch => None,
+            Field::Base => {
+                let focus = source.base.focus().clone();
+                window.focus(&focus, cx);
+                cx.notify();
+                return;
+            }
         };
         match field {
             Some(field) => {
@@ -460,6 +468,8 @@ impl SheprdWindow {
             Field::Search
         } else if self.worktree_name_focused(window, cx) {
             Field::Name
+        } else if self.worktree_base_focused(window) {
+            Field::Base
         } else {
             Field::Branch
         }
@@ -514,6 +524,9 @@ impl SheprdWindow {
                 self.step_worktree_field(forward, window, cx);
                 return true;
             }
+        }
+        if self.worktree_base_focused(window) {
+            return self.worktree_base_key(event, window, cx);
         }
         let search_focused = self.worktree_search_focused(window, cx);
         let Some(source) = &mut self.menu.worktree else {

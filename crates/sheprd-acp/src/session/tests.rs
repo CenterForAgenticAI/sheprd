@@ -20,6 +20,7 @@ mod carry;
 mod checkpoint;
 mod commands;
 mod continued;
+mod drafts;
 mod flow;
 mod gemini;
 mod guests;

@@ -3,6 +3,8 @@
 What Sheprd keeps about a session that no terminal backend does, in one place
 every client shares: the app draws it and the remote control daemon reads it.
 
+- `herdr_app`: the Herdr desktop app's spaces in its core's read-only
+  `herdr-app` document, for the phone and the desktop app alike.
 - `panes`: the tree of terminals one tab splits into, and its geometry.
 - `SavedTabs`: the app's saved tabs, read by anything that is not the app.
 - `Session`: workspaces, their tabs, and the agents in them, whichever backend

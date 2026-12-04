@@ -82,6 +82,7 @@ fn run_now_reads_a_script_approved_since_the_last_scan() {
             &RequestKind::RunNow {
                 path: path.clone(),
                 trigger: None,
+                input: None,
             },
             1_002,
         )

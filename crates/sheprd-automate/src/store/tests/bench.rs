@@ -92,6 +92,7 @@ fn seed_realistic_db(path: &Path) -> (Vec<i64>, Vec<(i64, String)>) {
                     schedule: "at 03:00".to_owned(),
                     zone: "UTC".to_owned(),
                     next: Some(DAY + 3_600),
+                    for_each: None,
                 }],
                 caps: Some(ScriptCaps {
                     agents_per_run: 2,
@@ -125,6 +126,7 @@ fn seed_realistic_db(path: &Path) -> (Vec<i64>, Vec<(i64, String)>) {
                 scheduled: Some(started),
                 hash: format!("hash-{:02}-0123456789abcdef", i % SEED_SCRIPTS),
                 started_at: started,
+                input: None,
             })
             .unwrap()
             .unwrap();
@@ -216,6 +218,7 @@ fn seed_realistic_db(path: &Path) -> (Vec<i64>, Vec<(i64, String)>) {
                 scheduled: None,
                 hash: format!("hash-{:02}-0123456789abcdef", i % SEED_SCRIPTS),
                 started_at: DAY,
+                input: None,
             })
             .unwrap()
             .unwrap();

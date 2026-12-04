@@ -345,6 +345,7 @@ impl SheprdWindow {
             sidebar_visible: true,
             sidebar_width: None,
             sound: Default::default(),
+            space_selection: Default::default(),
             split_cursor: None,
             split_drag: None,
             status_bar_visible,

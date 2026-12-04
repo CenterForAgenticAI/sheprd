@@ -77,3 +77,22 @@ fn typed_hex_stays_open_until_a_busy_save_finishes(cx: &mut TestAppContext) {
         [Preference::EdgeLightColor(Some(0x29bac3))]
     );
 }
+
+/// The off switch is the light's own key, and it flips from the saved value.
+#[gpui::test]
+fn edge_light_switch_saves_its_flip(cx: &mut TestAppContext) {
+    let (_, cx, edits) = indicators_page(cx);
+    assert!(
+        cx.debug_bounds("indicators-edge-light-enabled").is_some(),
+        "the switch has no row"
+    );
+    let toggle = cx
+        .debug_bounds("indicators-edge-light-enabled-toggle")
+        .unwrap();
+    cx.simulate_click(toggle.center(), Default::default());
+    cx.run_until_parked();
+    assert_eq!(
+        std::mem::take(&mut *edits.lock().unwrap()),
+        [Preference::EdgeLightEnabled(false)]
+    );
+}
