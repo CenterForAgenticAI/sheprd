@@ -8,7 +8,7 @@
 use super::{Location, MAX_TABS, Place, Scope, Store, Tab, TabId, Zoom, clean_title, kept};
 use crate::core_terminals::panes::Panes;
 use sheprd_session::SavedWorkspace;
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 /// How the ids of Herdr's spaces and tabs start in the store, apart from
 /// every id the app gives.
@@ -22,6 +22,16 @@ pub(crate) fn is_herdr_app(id: &str) -> bool {
 /// The store's id for Herdr's space or tab `id`.
 pub(crate) fn herdr_app_id(id: &str) -> String {
     format!("{PREFIX}{id}")
+}
+
+/// What one read of Herdr's document lists for a core.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HerdrSpaces {
+    /// This computer's spaces, each with the tabs shown here.
+    pub(crate) spaces: Vec<HerdrSpace>,
+    /// The store id of every space and tab of this computer's the document
+    /// lists, shown or not: one closed here stays hidden while it is here.
+    pub(crate) listed: BTreeSet<String>,
 }
 
 /// One of Herdr's spaces as the store shows it.
@@ -60,16 +70,12 @@ impl Store {
     /// its id and the pane in use; one that goes is
     /// [dropped](Self::dropped_shared), so no window ends its terminals.
     /// Whether anything changed.
-    pub(crate) fn mirror_herdr_app(&mut self, scope: &Scope, spaces: &[HerdrSpace]) -> bool {
-        // Hidden here until Herdr drops it, so its id is never shown again.
-        let listed: HashSet<&str> = (spaces.iter())
-            .flat_map(|space| {
-                std::iter::once(space.id.as_str())
-                    .chain(space.tabs.iter().map(|tab| tab.id.as_str()))
-            })
-            .collect();
+    pub(crate) fn mirror_herdr_app(&mut self, scope: &Scope, herdr: &HerdrSpaces) -> bool {
+        let HerdrSpaces { spaces, listed } = herdr;
+        // Hidden here until Herdr's document drops it, even while a tab of
+        // the app holds its terminals.
         self.herdr_hidden
-            .retain(|(hidden, id)| hidden != scope || listed.contains(id.as_str()));
+            .retain(|(hidden, id)| hidden != scope || listed.contains(id));
         let hidden = |id: &str| self.herdr_hidden.contains(&(scope.clone(), id.to_owned()));
         let shown: Vec<&HerdrSpace> = (spaces.iter()).filter(|space| !hidden(&space.id)).collect();
         let before = (self.workspaces.clone(), self.tabs.clone());
@@ -110,18 +116,25 @@ impl Store {
                 let tab = match found {
                     Some(index) => {
                         let mut tab = held.remove(index);
-                        let active = match &tab.location {
-                            Some(Location::CoreTerminal { active, .. }) => active
-                                .clone()
-                                .filter(|terminal| herdr.panes.contains(terminal)),
-                            _ => None,
+                        // The pane in use and the zoomed one stay while
+                        // the tab holds them.
+                        let (active, zoomed) = match &tab.location {
+                            Some(Location::CoreTerminal { active, zoomed, .. }) => {
+                                let still = |terminal: &Option<sheprd_backend::TerminalId>| {
+                                    terminal
+                                        .clone()
+                                        .filter(|terminal| herdr.panes.contains(terminal))
+                                };
+                                (still(active), still(zoomed))
+                            }
+                            _ => (None, None),
                         };
-                        tab.location = Some(location(herdr, active));
+                        tab.location = Some(location(herdr, active, zoomed));
                         tab.workspace_id.clone_from(&space.id);
                         tab
                     }
                     None if self.tabs.len() < MAX_TABS => {
-                        let location = location(herdr, None);
+                        let location = location(herdr, None, None);
                         let id = TabId(self.next);
                         self.next += 1;
                         Tab {
@@ -150,20 +163,42 @@ impl Store {
         before != (self.workspaces.clone(), self.tabs.clone())
     }
 
-    /// Hides Herdr's space or tab `id` here until Herdr drops it.
-    pub(super) fn hide_herdr_app(&mut self, scope: &Scope, id: &str) {
-        if is_herdr_app(id) {
-            self.herdr_hidden.insert((scope.clone(), id.to_owned()));
+    /// Hides Herdr's space or tab `id` here until Herdr drops it, and its
+    /// tabs `gone` with it are dropped, so no window ends their terminals.
+    pub(super) fn hide_herdr_app<'a>(
+        &mut self,
+        scope: &Scope,
+        id: &str,
+        gone: impl IntoIterator<Item = &'a Tab>,
+    ) {
+        if !is_herdr_app(id) {
+            return;
         }
+        self.herdr_hidden.insert((scope.clone(), id.to_owned()));
+        for tab in gone.into_iter().filter(|tab| tab.is_herdr_app()) {
+            self.remember_dropped(tab.id);
+        }
+    }
+
+    /// Where `scope`'s next own workspace goes: before Herdr's spaces,
+    /// which follow the workspaces the app keeps.
+    pub(super) fn own_workspace_slot(&self, scope: &Scope) -> usize {
+        (self.workspaces.iter())
+            .position(|workspace| workspace.scope == scope.as_str() && is_herdr_app(&workspace.id))
+            .unwrap_or(self.workspaces.len())
     }
 }
 
-fn location(tab: &HerdrTab, active: Option<sheprd_backend::TerminalId>) -> Location {
+fn location(
+    tab: &HerdrTab,
+    active: Option<sheprd_backend::TerminalId>,
+    zoomed: Option<sheprd_backend::TerminalId>,
+) -> Location {
     Location::CoreTerminal {
         panes: tab.panes.clone(),
         observe: false,
         active,
-        zoomed: None,
+        zoomed,
         name: (tab.name.as_deref().map(clean_title)).filter(|name| !name.is_empty()),
         names: Default::default(),
     }

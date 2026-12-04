@@ -142,7 +142,8 @@ impl Store {
             return false;
         }
         self.forget_closed_project_path(scope, cwd);
-        self.workspaces.push(workspace);
+        let at = self.own_workspace_slot(scope);
+        self.workspaces.insert(at, workspace);
         self.save();
         true
     }
@@ -219,7 +220,6 @@ impl Store {
     /// terminals the caller ends. One of the Herdr desktop app's spaces is
     /// hidden here until Herdr drops it, and its terminals are that app's.
     pub(crate) fn forget_kept(&mut self, scope: &Scope, id: &str) -> Vec<Tab> {
-        self.hide_herdr_app(scope, id);
         let before = self.workspaces.len();
         self.workspaces
             .retain(|workspace| workspace.scope != scope.as_str() || workspace.id != id);
@@ -229,6 +229,7 @@ impl Store {
             .filter(|tab| &tab.scope == scope && tab.workspace_id == id)
             .cloned()
             .collect();
+        self.hide_herdr_app(scope, id, &tabs);
         let closed = [id.to_owned()];
         if !self.forget_workspaces(scope, &closed) && self.workspaces.len() != before {
             self.save();

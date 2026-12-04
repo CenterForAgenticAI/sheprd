@@ -314,7 +314,7 @@ impl Store {
         self.drop_tabs(|tab| &tab.scope == scope && gone_ids.contains(&tab.workspace_id));
         self.workspaces.retain(|workspace| !ours(workspace));
         let at = at
-            .unwrap_or(self.workspaces.len())
+            .unwrap_or_else(|| self.own_workspace_slot(scope))
             .min(self.workspaces.len());
         self.workspaces.splice(at..at, taken);
     }

@@ -15,7 +15,7 @@ mod herdr_app;
 mod kept;
 pub(crate) mod spaces;
 
-pub(crate) use herdr_app::{HerdrSpace, HerdrTab, herdr_app_id, is_herdr_app};
+pub(crate) use herdr_app::{HerdrSpace, HerdrSpaces, HerdrTab, herdr_app_id, is_herdr_app};
 pub(crate) use kept::{WorkspacePromotion, is_kept_id};
 
 const MAX_TABS: usize = 256;
@@ -710,7 +710,9 @@ impl Store {
     /// reorders that workspace's strip alone.
     pub(crate) fn move_tab(&mut self, id: TabId, beside: Beside<TabId>) -> bool {
         let (Beside::Before(anchor) | Beside::After(anchor)) = beside;
-        if anchor == id {
+        // Herdr's tabs keep the order Herdr gives them.
+        let herdr = |id: TabId| self.get(id).is_some_and(Tab::is_herdr_app);
+        if anchor == id || herdr(id) || herdr(anchor) {
             return false;
         }
         let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else {
@@ -738,8 +740,8 @@ impl Store {
     /// watching, and one of the Herdr desktop app's tabs is only hidden.
     pub(crate) fn close(&mut self, id: TabId) -> Option<Tab> {
         let tab = self.detach(id)?;
-        if let Some(space) = tab.space.as_deref().filter(|space| is_herdr_app(space)) {
-            self.hide_herdr_app(&tab.scope, space);
+        if let Some(space) = tab.space.clone().filter(|space| is_herdr_app(space)) {
+            self.hide_herdr_app(&tab.scope.clone(), &space, [&tab]);
         }
         match &tab.location {
             Some(Location::CoreTerminal { .. }) => self.ending.extend(Self::driven_terminals(&tab)),

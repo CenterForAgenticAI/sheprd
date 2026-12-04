@@ -28,7 +28,15 @@ fn live() -> HashSet<String> {
 #[test]
 fn this_computers_spaces_list_live_terminals_no_tab_of_the_app_holds() {
     let held: HashSet<TerminalId> = [TerminalId::new("t3").unwrap()].into();
-    let projected = project(&spaces(), &live(), &held);
+    let HerdrSpaces {
+        spaces: projected,
+        listed,
+    } = project(&spaces(), &live(), &held);
+    // Every tab of this computer's is listed, shown or not.
+    let expected: std::collections::BTreeSet<String> = ["web", "a", "b", "c", "notes", "d"]
+        .map(herdr_app_id)
+        .into();
+    assert_eq!(listed, expected);
     let ids: Vec<&str> = projected.iter().map(|space| space.id.as_str()).collect();
     assert_eq!(ids, [herdr_app_id("web"), herdr_app_id("notes")]);
     let web = &projected[0];

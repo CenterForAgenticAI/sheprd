@@ -50,7 +50,10 @@ impl SheprdWindow {
         let Some(shown) = self.core_terminals.tabs.get(&tab) else {
             return Vec::new();
         };
-        if shown.observe || !shown.panes.contains(terminal) || herdr_app_tab(tab, cx) {
+        if shown.observe
+            || !shown.panes.contains(terminal)
+            || super::herdr_app::is_herdr_app_tab(tab, cx)
+        {
             return Vec::new();
         }
         let mut moves = Vec::new();
@@ -101,7 +104,7 @@ impl SheprdWindow {
         let Some((_, workspace)) = self.browser_key() else {
             return Vec::new();
         };
-        if shown.observe || herdr_app_tab(tab, cx) {
+        if shown.observe || super::herdr_app::is_herdr_app_tab(tab, cx) {
             return Vec::new();
         }
         let mut moves = Vec::new();
@@ -375,11 +378,4 @@ impl SheprdWindow {
             .retain(|(shown, _), _| *shown != tab);
         self.close_browser_tab(tab, window, cx);
     }
-}
-
-/// Whether `tab` is one of the Herdr desktop app's.
-fn herdr_app_tab(tab: TabId, cx: &App) -> bool {
-    (cx.try_global::<Store>())
-        .and_then(|store| store.get(tab))
-        .is_some_and(crate::browser::Tab::is_herdr_app)
 }

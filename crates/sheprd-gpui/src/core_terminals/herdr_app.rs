@@ -12,7 +12,10 @@
 use super::{Host, Purpose};
 use crate::{
     SheprdWindow,
-    browser::{HerdrSpace, HerdrTab, Location, Scope, Store, herdr_app_id, is_herdr_app},
+    browser::{
+        HerdrSpace, HerdrSpaces, HerdrTab, Location, Scope, Store, TabId, herdr_app_id,
+        is_herdr_app,
+    },
     i18n::fl,
     window::Flash,
 };
@@ -51,7 +54,7 @@ struct HostRead {
     pending: Option<Receiver<Outcome>>,
     /// What the store last took, so an unchanged read claims nothing:
     /// claiming the store redraws every window.
-    mirrored: Option<Vec<HerdrSpace>>,
+    mirrored: Option<HerdrSpaces>,
 }
 
 /// Each core's read. The app's, not a window's: whichever window ticks
@@ -92,10 +95,16 @@ pub(crate) fn project(
     spaces: &Spaces,
     live: &HashSet<String>,
     held: &HashSet<TerminalId>,
-) -> Vec<HerdrSpace> {
+) -> HerdrSpaces {
     let mut assigned: HashSet<TerminalId> = HashSet::new();
-    (spaces.spaces().iter())
-        .filter(|space| space.is_local())
+    let local = || (spaces.spaces().iter()).filter(|space| space.is_local());
+    let listed = local()
+        .flat_map(|space| {
+            std::iter::once(herdr_app_id(space.id()))
+                .chain(space.tabs().iter().map(|tab| herdr_app_id(tab.id())))
+        })
+        .collect();
+    let spaces = local()
         .map(|space| {
             let tabs = (space.tabs().iter())
                 .filter_map(|tab| {
@@ -127,7 +136,8 @@ pub(crate) fn project(
                 tabs,
             }
         })
-        .collect()
+        .collect();
+    HerdrSpaces { spaces, listed }
 }
 
 /// A space's name from its folder until the checkout names it.
@@ -206,12 +216,20 @@ impl SheprdWindow {
     pub(super) fn refuse_herdr_app(&mut self, purpose: &Purpose, cx: &gpui::App) -> bool {
         let refused = match purpose {
             Purpose::Tab { workspace, .. } => is_herdr_app(workspace),
-            Purpose::Split { tab, .. } => (cx.try_global::<Store>())
-                .and_then(|store| store.get(*tab))
-                .is_some_and(crate::browser::Tab::is_herdr_app),
+            Purpose::Split { tab, .. } => is_herdr_app_tab(*tab, cx),
         };
         if refused {
             self.core_terminals.herdr_app_refused = true;
+        }
+        refused
+    }
+
+    /// Whether `tab` is one of Herdr's; says so when it is, as a change to
+    /// it was asked for.
+    pub(super) fn refuse_herdr_app_tab(&mut self, tab: TabId, cx: &mut Context<Self>) -> bool {
+        let refused = is_herdr_app_tab(tab, cx);
+        if refused {
+            self.show_flash(Flash::warning(fl!("core-terminals-herdr-app-owned")), cx);
         }
         refused
     }
@@ -248,7 +266,7 @@ fn mirror(state: &mut HostRead, scope: &Scope, cx: &mut gpui::App) -> bool {
         .unwrap_or_default();
     let unchanged = match &state.mirrored {
         Some(mirrored) => *mirrored == spaces,
-        None => spaces.is_empty(),
+        None => spaces.spaces.is_empty(),
     };
     if unchanged || !cx.has_global::<Store>() {
         return false;
@@ -256,6 +274,13 @@ fn mirror(state: &mut HostRead, scope: &Scope, cx: &mut gpui::App) -> bool {
     let changed = Store::update(cx, |store| store.mirror_herdr_app(scope, &spaces));
     state.mirrored = Some(spaces);
     changed
+}
+
+/// Whether `tab` is one of the Herdr desktop app's.
+pub(super) fn is_herdr_app_tab(tab: TabId, cx: &gpui::App) -> bool {
+    (cx.try_global::<Store>())
+        .and_then(|store| store.get(tab))
+        .is_some_and(crate::browser::Tab::is_herdr_app)
 }
 
 /// Reads on a worker thread of its own, as the window's other herdr-core
