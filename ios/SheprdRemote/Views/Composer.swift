@@ -139,33 +139,22 @@ struct Composer: View {
 
     // MARK: Parts
 
+    /// Drawn apart from the composer, which redraws with each word the
+    /// agent streams: a menu drawn again while open jumps back to its top.
     private var attachMenu: some View {
-        Menu {
-            Section {
-                if clipboardHasImage {
-                    Button("Paste Photo", systemImage: "doc.on.clipboard") { pastePhotos() }
-                }
-                Button("Photo Library", systemImage: "photo.on.rectangle") { choosingPhotos = true }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button("Take Photo", systemImage: "camera") { takingPhoto = true }
-                }
-            }
-            .disabled(pictures.count >= 4)
-            let shortcuts = model.shortcuts.shortcuts.filter(\.isUsable)
-            if !shortcuts.isEmpty {
-                Section("Shortcuts") {
-                    ForEach(shortcuts) { shortcut in
-                        Button(shortcut.label, systemImage: "text.bubble") { use(shortcut) }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "plus").font(.body.bold()).frame(width: 36, height: 36)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .disabled(readOnly)
-        .accessibilityLabel("Add a picture or shortcut")
+        AttachMenu(
+            key: key,
+            destination: destination,
+            clipboardHasImage: clipboardHasImage,
+            full: pictures.count >= 4,
+            shortcuts: model.shortcuts.shortcuts.filter(\.isUsable),
+            readOnly: readOnly,
+            paste: pastePhotos,
+            choose: { choosingPhotos = true },
+            take: { takingPhoto = true },
+            use: use
+        )
+        .equatable()
     }
 
     @ViewBuilder
@@ -520,5 +509,54 @@ struct CameraPicker: UIViewControllerRepresentable {
             done(nil)
             picker.dismiss(animated: true)
         }
+    }
+}
+
+/// The composer's attach menu: pictures, and the text shortcuts. It is
+/// drawn again only when what it offers changes; its actions belong to the
+/// composer of `key` and `destination`.
+private struct AttachMenu: View, Equatable {
+    let key: PaneKey
+    let destination: Composer.Destination
+    let clipboardHasImage: Bool
+    let full: Bool
+    let shortcuts: [TextShortcut]
+    let readOnly: Bool
+    let paste: () -> Void
+    let choose: () -> Void
+    let take: () -> Void
+    let use: (TextShortcut) -> Void
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.key == b.key && a.destination == b.destination && a.clipboardHasImage == b.clipboardHasImage && a.full == b.full
+            && a.shortcuts == b.shortcuts && a.readOnly == b.readOnly
+    }
+
+    var body: some View {
+        Menu {
+            Section {
+                if clipboardHasImage {
+                    Button("Paste Photo", systemImage: "doc.on.clipboard", action: paste)
+                }
+                Button("Photo Library", systemImage: "photo.on.rectangle", action: choose)
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button("Take Photo", systemImage: "camera", action: take)
+                }
+            }
+            .disabled(full)
+            if !shortcuts.isEmpty {
+                Section("Shortcuts") {
+                    ForEach(shortcuts) { shortcut in
+                        Button(shortcut.label, systemImage: "text.bubble") { use(shortcut) }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "plus").font(.body.bold()).frame(width: 36, height: 36)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .disabled(readOnly)
+        .accessibilityLabel("Add a picture or shortcut")
     }
 }

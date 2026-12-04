@@ -66,33 +66,71 @@ struct PillFlow: Layout {
 /// the list says why it is shorter without a row of its own above it. The
 /// agent lists offer the same choices in their filter menu
 /// (`AgentFilterMenu`).
+///
+/// It reads the computers here and hands the menu only their names: they
+/// change with their status, and a menu drawn again while open jumps back
+/// to its top.
 struct TagFilterMenu: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
         let computers = model.shownComputers
-        let tags = ComputerTags.all(in: computers)
-        let active = ComputerTags.active(model.tagFilter.tag, among: computers)
-        let device = ComputerTags.active(device: model.tagFilter.device, tag: active, among: computers)
-        let hosts = computers.filter { $0.matches(tag: active) }
-        let chosen = computers.first { $0.device == device }.map { model.displayName($0) }
+        let tag = ComputerTags.active(model.tagFilter.tag, among: computers)
+        let device = ComputerTags.active(device: model.tagFilter.device, tag: tag, among: computers)
+        TagFilterMenuContent(choices: TagFilterChoices(
+            tags: ComputerTags.all(in: computers),
+            tag: tag,
+            hosts: computers.filter { $0.matches(tag: tag) }.map { .init(device: $0.device, name: model.displayName($0)) },
+            device: device,
+            chosen: computers.first { $0.device == device }.map { model.displayName($0) }
+        ))
+        .equatable()
+    }
+}
+
+/// What the computer filter offers and has chosen, by name.
+private struct TagFilterChoices: Equatable {
+    struct Host: Equatable {
+        var device: String
+        var name: String
+    }
+
+    var tags: [String]
+    var tag: String?
+    var hosts: [Host]
+    var device: String?
+    /// The name of the computer chosen.
+    var chosen: String?
+}
+
+/// The computer filter's menu, drawn again only when its choices change. It
+/// reads the model only when one is picked.
+private struct TagFilterMenuContent: View, Equatable {
+    @Environment(AppModel.self) private var model
+    let choices: TagFilterChoices
+
+    nonisolated static func == (a: Self, b: Self) -> Bool { a.choices == b.choices }
+
+    var body: some View {
+        let active = choices.tag
+        let chosen = choices.chosen
         Menu {
             Picker("Show", selection: Binding(
                 get: { active },
-                set: { tag in withAnimation(.snappy) { model.tagFilter.choose(tag: tag, among: computers) } }
+                set: { tag in withAnimation(.snappy) { model.tagFilter.choose(tag: tag, among: model.shownComputers) } }
             )) {
                 Label("All Computers", systemImage: "desktopcomputer").tag(String?.none)
-                ForEach(tags, id: \.self) { tag in
+                ForEach(choices.tags, id: \.self) { tag in
                     Label(tag, systemImage: "tag").tag(Optional(tag))
                 }
             }
             .pickerStyle(.inline)
-            if hosts.count > 1 {
+            if choices.hosts.count > 1 {
                 Section("Computers") {
-                    ForEach(hosts, id: \.device) { computer in
-                        Toggle(model.displayName(computer), isOn: Binding(
-                            get: { computer.device == device },
-                            set: { on in withAnimation(.snappy) { model.tagFilter.device = on ? computer.device : nil } }
+                    ForEach(choices.hosts, id: \.device) { host in
+                        Toggle(host.name, isOn: Binding(
+                            get: { host.device == choices.device },
+                            set: { on in withAnimation(.snappy) { model.tagFilter.device = on ? host.device : nil } }
                         ))
                     }
                 }
