@@ -179,3 +179,41 @@ async fn browsers_end_when_their_listener_leaves_or_is_replaced() {
     assert!(ended.await.is_ok());
     drop(listener);
 }
+
+#[test]
+fn browsers_never_crowd_the_listeners_quic_stream_budget() {
+    let default = Limits::default();
+    let max_streams = usize::try_from(crate::wire::MAX_STREAMS).unwrap();
+    assert!(
+        default.max_web_sessions_per_route + default.max_sessions_per_route < max_streams,
+        "defaults must leave full QUIC stream room for paired devices"
+    );
+
+    // Even when an operator sets a higher browser cap, web_dial clamps it
+    // to leave room for the listen stream and every device slot.
+    let limits = Limits {
+        max_web_sessions_per_route: 100,
+        max_sessions_per_route: max_streams - 4,
+        ..Limits::default()
+    };
+    let hub = hub(limits);
+    let listener = hub.register(route(), LISTENER).unwrap();
+    listener.set_web(true);
+    let device = signing_key(3);
+    listener.set_dial_keys(&[public(&device)]);
+
+    let mut held = Vec::new();
+    for index in 1..=3 {
+        held.push(hub.web_dial(route(), visitor(index)).unwrap().unwrap());
+    }
+    assert!(matches!(
+        hub.web_dial(route(), visitor(4)).unwrap(),
+        Err(DialRefusal::Busy)
+    ));
+    assert!(
+        hub.dial(route(), public(&device), LISTENER)
+            .unwrap()
+            .is_ok()
+    );
+    drop(held);
+}

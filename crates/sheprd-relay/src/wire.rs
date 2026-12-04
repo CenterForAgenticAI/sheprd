@@ -71,6 +71,10 @@ pub const INCOMING: u8 = 0x10;
 pub const MAX_DIAL_KEYS: usize = 64;
 /// The longest a pairing key may live.
 pub const MAX_PAIRING_SECS: u16 = 600;
+/// Bidirectional streams one QUIC connection may have open at once: a
+/// phone's sessions to a few computers, or a computer's listen stream and
+/// its sessions.
+pub const MAX_STREAMS: u32 = 64;
 
 /// A SEC1 compressed P-256 public key.
 pub type Key = [u8; KEY_LEN];

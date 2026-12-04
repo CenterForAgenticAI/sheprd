@@ -153,7 +153,17 @@ impl Hub {
         };
         let incoming = listener.incoming.clone();
         let listener_address = listener.address;
-        if state.web_on_route.get(&route) >= self.limits.max_web_sessions_per_route {
+        // A QUIC listener advertises `wire::MAX_STREAMS` bidirectional
+        // streams shared between its listen stream, its devices' dials, and
+        // browsers. Always reserve room for the listen stream and all
+        // `max_sessions_per_route` device sessions so anonymous visitors
+        // cannot starve paired phones of QUIC streams.
+        let stream_room = usize::try_from(crate::wire::MAX_STREAMS)
+            .unwrap_or(0)
+            .saturating_sub(1)
+            .saturating_sub(self.limits.max_sessions_per_route);
+        let web_limit = self.limits.max_web_sessions_per_route.min(stream_room);
+        if state.web_on_route.get(&route) >= web_limit {
             drop(state);
             return Ok(Err(self.busy(BusyReason::PerRouteLimit)));
         }

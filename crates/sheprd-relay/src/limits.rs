@@ -64,7 +64,10 @@ pub struct Limits {
     pub total_bandwidth: u64,
     /// Browsers' connections open at once to one listener's web shares,
     /// counted apart from its devices' sessions so visitors cannot crowd
-    /// its owner out.
+    /// its owner out. Stays well under `wire::MAX_STREAMS` minus
+    /// `max_sessions_per_route` and within half of one listener IP's buffer
+    /// share so a saturated web share still leaves paired phones full QUIC
+    /// stream and buffer headroom.
     pub max_web_sessions_per_route: usize,
     /// Connections one address may open to web shares per minute; a
     /// quarter of it at once.
@@ -95,7 +98,7 @@ impl Default for Limits {
             max_sessions_per_route: 32,
             session_bandwidth: 4 * 1024 * 1024,
             total_bandwidth: 64 * 1024 * 1024,
-            max_web_sessions_per_route: 64,
+            max_web_sessions_per_route: 16,
             web_visits_per_minute: 240,
         }
     }

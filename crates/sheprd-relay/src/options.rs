@@ -57,7 +57,7 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  clients reach it on 53)
   --web-address IPS              The addresses names in the zone resolve to,
                                  comma-separated: this relay's public IPv4 and IPv6
-  --max-web-sessions-per-route N Browsers' connections per listener (default 64)
+  --max-web-sessions-per-route N Browsers' connections per listener (default 16)
   --web-visits-per-minute N      Browsers' connections per address (default 240)
   --behind-proxy                 Take the caller's address from the last entry
                                  of the last X-Forwarded-For line. Only when

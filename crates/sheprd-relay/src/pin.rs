@@ -27,7 +27,7 @@ pub type Pin = [u8; 32];
 pub(crate) const IDLE: Duration = Duration::from_secs(60);
 /// Streams one connection may have open at once: a phone's sessions to a
 /// few computers, or a computer's listen stream and its sessions.
-pub(crate) const MAX_STREAMS: u32 = 64;
+pub(crate) use crate::wire::MAX_STREAMS;
 /// How much one stream, and one connection, of a client may have in
 /// flight. quinn's defaults suit a single stream on a short path; a relay
 /// hop carries bulk transfers over long ones, where a small window caps

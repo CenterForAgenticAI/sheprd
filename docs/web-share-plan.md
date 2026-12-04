@@ -139,7 +139,7 @@ no `--web-zone`, nothing listens and listeners asking get `unsupported`.
 - **Options:** `--web-zone`, `--web-listen` (TCP, 443 from outside),
   `--web-fallback HOST:PORT` (where other names go, with a PROXY protocol v2
   header), `--web-dns` (UDP and TCP, 53 from outside), `--web-address` (what
-  names resolve to), `--max-web-sessions-per-route` (64), and
+  names resolve to), `--max-web-sessions-per-route` (16), and
   `--web-visits-per-minute` (240). `deploy/relay/compose.web.yml` puts the
   relay on TCP 443 and Caddy behind it (`Caddyfile.web`).
 - **DNS:** a hand-written authoritative responder for the zone only: A and
