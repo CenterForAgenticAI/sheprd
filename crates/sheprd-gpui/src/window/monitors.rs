@@ -126,18 +126,8 @@ impl SheprdWindow {
             .iter()
             .enumerate()
             .filter(|(index, endpoint)| {
-                let live = if *index == self.selected_endpoint {
-                    &self.live
-                } else {
-                    &endpoint.live
-                };
-                // A host whose core answers while its Herdr 1 does not
-                // keeps workspaces too, with ports and load of its own.
-                let core = crate::core_terminals::Host::of(&crate::browser::scope(endpoint));
                 endpoint.enabled
-                    && (live.status.is_connected()
-                        || !endpoint.connection.target.is_remote()
-                        || self.core_terminals.answers(&core))
+                    && (!endpoint.connection.target.is_remote() || self.endpoint_online(*index))
             })
             .filter_map(|(_, endpoint)| host(&endpoint.connection.target))
             .collect()

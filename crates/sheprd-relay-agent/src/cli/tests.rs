@@ -83,11 +83,59 @@ fn a_bad_port_is_refused() {
 fn authorize_takes_both_keys_and_a_label() {
     let tunnel = URL_SAFE_NO_PAD.encode([5; 32]);
     let invocation = parse_words(&["authorize", &dial(), &tunnel, "studio", "mac"]).unwrap();
-    let Command::Authorize(entry) = invocation.command else {
+    let Command::Authorize {
+        entry,
+        ssh_key,
+        authorized_keys,
+        json,
+    } = invocation.command
+    else {
         panic!("not authorize");
     };
     assert_eq!(entry.tunnel, [5; 32]);
     assert_eq!(entry.label, "studio mac");
+    assert_eq!(ssh_key, None);
+    assert_eq!(authorized_keys, None);
+    assert!(!json);
+}
+
+#[test]
+fn authorize_accepts_optional_ssh_key_and_authorized_keys_path() {
+    let tunnel = URL_SAFE_NO_PAD.encode([5; 32]);
+    let ssh = crate::authorized_keys::tests::key(7);
+    let invocation = parse_words(&[
+        "authorize",
+        &dial(),
+        &tunnel,
+        "laptop",
+        "--ssh-key",
+        &ssh,
+        "--authorized-keys",
+        "/tmp/ak",
+        "--json",
+    ])
+    .unwrap();
+    let Command::Authorize {
+        entry,
+        ssh_key,
+        authorized_keys,
+        json,
+    } = invocation.command
+    else {
+        panic!("not authorize");
+    };
+    assert_eq!(entry.label, "laptop");
+    assert_eq!(ssh_key.as_deref(), Some(ssh.as_str()));
+    assert_eq!(authorized_keys, Some(PathBuf::from("/tmp/ak")));
+    assert!(json);
+    assert!(matches!(
+        parse_words(&["authorize", &dial(), &tunnel, "--ssh-key", "ssh-rsa AAAA"]),
+        Err(Error::SshKey(_))
+    ));
+    assert_eq!(
+        parse_words(&["status", "--ssh-key", &ssh]),
+        Err(Error::Unexpected("--ssh-key".to_owned()))
+    );
 }
 
 #[test]

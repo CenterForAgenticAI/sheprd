@@ -57,9 +57,21 @@ fn the_general_page_picks_a_language(cx: &mut TestAppContext) {
     cx.simulate_click(button, Default::default());
     cx.run_until_parked();
     draw(cx);
-    let options = view.read_with(cx, |view, _| {
-        view.dropdown.as_ref().unwrap().options.clone()
+    let (measured, options) = view.read_with(cx, |view, _| {
+        let list = &view.dropdown.as_ref().unwrap().list;
+        (
+            list.measured_font().cloned(),
+            list.choices
+                .iter()
+                .map(|choice| choice.label.clone())
+                .collect::<Vec<_>>(),
+        )
     });
+    assert_eq!(
+        measured,
+        Some(view.read_with(cx, |view, _| view.config.ui.font())),
+        "Settings dropdowns rank choices in the UI font"
+    );
     assert_eq!(
         options.len(),
         pages::language_choices(&Language::System).len()

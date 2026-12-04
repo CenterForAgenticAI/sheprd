@@ -33,6 +33,7 @@
 pub mod access;
 #[cfg(feature = "runtime")]
 pub mod agent;
+pub mod attestation;
 pub mod authorized;
 pub mod authorized_keys;
 #[cfg(feature = "runtime")]
