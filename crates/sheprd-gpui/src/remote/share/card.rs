@@ -23,6 +23,15 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const CARD_WIDTH: f32 = 192.;
 const CARD_HEIGHT: f32 = 101.;
 
+impl ShareDialog {
+    /// Whether creating can go ahead: with no card asked for, or once the
+    /// chosen card's preview came back (with its image, or saying the host
+    /// cannot draw one). Creating while it loads would send no image.
+    pub(super) fn card_ready(&self) -> bool {
+        self.card == ShareCard::None || matches!(self.preview, PreviewState::Ready(_))
+    }
+}
+
 /// Decodes the preview's card, if it has a PNG one. Off the UI thread.
 pub(super) fn decode(preview: &SharePreview) -> Option<Arc<Image>> {
     let card = preview.card.as_ref()?;

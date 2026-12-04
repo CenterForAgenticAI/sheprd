@@ -201,6 +201,7 @@ impl SheprdWindow {
         let small = px((self.config.ui.size - 1.).max(10.));
         let busy = dialog.busy != BusyState::Idle;
         let can_create = !busy
+            && dialog.card_ready()
             && !dialog.relays.is_empty()
             && !matches!(
                 dialog.backend,

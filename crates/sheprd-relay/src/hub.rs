@@ -77,7 +77,9 @@ pub struct Hub {
     listens: PerAddress,
     pub metrics: Metrics,
     next: AtomicU64,
-    /// Large listener messages being read ([`invitations::Reading`]).
+    /// Large listener messages being read ([`invitations::Reading`]); only
+    /// QUIC listeners send them.
+    #[cfg(feature = "quic-server")]
     reading: Arc<invitations::Reading>,
     state: Mutex<State>,
     /// One throttle each way, as `total_bandwidth` promises.
@@ -253,6 +255,7 @@ impl Hub {
             listens: PerAddress::new(limits.listens_per_minute, origin),
             metrics: Metrics::default(),
             next: AtomicU64::new(1),
+            #[cfg(feature = "quic-server")]
             reading: Arc::default(),
             state: Mutex::default(),
             total: [

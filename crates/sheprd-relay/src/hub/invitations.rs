@@ -10,12 +10,11 @@ use crate::{
     RouteId,
     wire::{InvitationId, MAX_CARD, MAX_INVITATION, MAX_MESSAGE},
 };
+#[cfg(feature = "quic-server")]
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{
     collections::HashMap,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -166,6 +165,7 @@ impl Hub {
     }
 
     /// The budget large listener messages are read within.
+    #[cfg(feature = "quic-server")]
     pub(crate) fn large_messages(&self) -> Arc<Reading> {
         Arc::clone(&self.reading)
     }
@@ -173,9 +173,11 @@ impl Hub {
 
 /// Bytes of large listener messages being read, against
 /// [`MAX_LARGE_READING`].
+#[cfg(feature = "quic-server")]
 #[derive(Debug, Default)]
 pub struct Reading(AtomicUsize);
 
+#[cfg(feature = "quic-server")]
 impl Reading {
     /// Reserves `bytes`, or says the budget is spent.
     pub(crate) fn hold(&self, bytes: usize) -> bool {

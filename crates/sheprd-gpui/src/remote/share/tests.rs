@@ -630,10 +630,18 @@ fn share_dialog_card_choice_draws_its_preview_and_goes_with_the_link(cx: &mut Te
         assert!(dialog.card_image.is_none());
     });
 
-    view.update(cx, |view, cx| view.set_share_card(ShareCard::Activity, cx));
+    // Create waits for the chosen card's preview: sent now, the link would
+    // go out without its image.
+    view.update(cx, |view, cx| {
+        view.set_share_card(ShareCard::Activity, cx);
+        assert!(!view.menu.remote_share.as_ref().unwrap().card_ready());
+        view.create_share_link(cx);
+    });
     cx.run_until_parked();
     view.read_with(cx, |view, _| {
         let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.created.is_none(), "nothing created while drawing");
+        assert!(dialog.card_ready());
         assert!(dialog.card_image.is_some(), "the host's card is decoded");
     });
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
@@ -699,10 +707,9 @@ fn a_host_without_cards_shows_none_and_says_why(cx: &mut TestAppContext) {
         let dialog = view.menu.remote_share.as_ref().unwrap();
         let created = dialog.created.as_ref().unwrap();
         assert_eq!(created.share.card, ShareCard::None);
-        assert_eq!(
-            card::created_note(dialog, created),
-            Some(crate::i18n::fl!("remote-share-card-relay-unsupported"))
-        );
+        // The preview already said this host draws none; no card was sent,
+        // so the relay is not blamed for leaving it out.
+        assert_eq!(card::created_note(dialog, created), None);
     });
 }
 

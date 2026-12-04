@@ -673,7 +673,7 @@ impl SheprdWindow {
         let Some(dialog) = self.menu.remote_share.as_mut() else {
             return;
         };
-        if dialog.busy != BusyState::Idle {
+        if dialog.busy != BusyState::Idle || !dialog.card_ready() {
             return;
         }
         let share_key = dialog.share_key.clone();
@@ -688,6 +688,12 @@ impl SheprdWindow {
                 .map(|card| card.token.clone())
                 .filter(|token| !token.is_empty()),
             _ => None,
+        };
+        // What was asked of the host: a card only with its previewed image.
+        let sent_card = if card_token.is_some() {
+            card
+        } else {
+            ShareCard::None
         };
         let lifetime_secs = dialog.lifetime_secs;
         let relay = dialog.selected_relay().map(str::to_owned);
@@ -735,7 +741,7 @@ impl SheprdWindow {
                                     .insert(created.share.share, ShareOwner::Delegated);
                                 dialog.active.push(created.share.clone());
                                 dialog.created = Some(created);
-                                dialog.created_card = card;
+                                dialog.created_card = sent_card;
                                 Supervisor::set_pane_shared(cx, &share_key, true);
                             }
                             Ok(Some(HostResponse::Error(error))) => {
@@ -800,7 +806,7 @@ impl SheprdWindow {
                             .insert(created.share.share, ShareOwner::Local);
                         dialog.active.push(created.share.clone());
                         dialog.created = Some(created);
-                        dialog.created_card = card;
+                        dialog.created_card = sent_card;
                         Supervisor::set_pane_shared(cx, &share_key, true);
                     }
                     Ok(_) => {

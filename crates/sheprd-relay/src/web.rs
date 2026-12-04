@@ -124,14 +124,18 @@ pub fn router(shared: Shared) -> Router {
         .route("/v1/info", get(info))
         .merge(sockets);
     if shared.share_viewer {
-        router = router
-            .route(
-                "/v1/invitation/{id}",
-                get(invitation).route_layer(axum::middleware::from_fn(refuse_cross_site)),
-            )
-            // Link previewers fetch these from their own servers.
-            .route("/share/{id}", get(card_page))
-            .route("/v1/card/{id}", get(card));
+        router = router.route(
+            "/v1/invitation/{id}",
+            get(invitation).route_layer(axum::middleware::from_fn(refuse_cross_site)),
+        );
+        // Link previewers fetch these from their own servers. The landing
+        // page comes with the browser guest, which only `server` builds.
+        #[cfg(feature = "server")]
+        {
+            router = router
+                .route("/share/{id}", get(card_page))
+                .route("/v1/card/{id}", get(card));
+        }
     }
     router.with_state(shared)
 }
@@ -154,6 +158,7 @@ fn allowed(shared: &Shared, address: IpAddr) -> bool {
     }
 }
 
+#[cfg(feature = "server")]
 /// The landing page for a link with a card: the page itself, naming the
 /// card to link previewers while it is held. The fragment still carries
 /// the link's secret; nothing here depends on it.
@@ -177,6 +182,7 @@ async fn card_page(
     }
 }
 
+#[cfg(feature = "server")]
 /// A shared session's link-preview card: public by design, served to
 /// anyone with its id while its listener listens.
 async fn card(

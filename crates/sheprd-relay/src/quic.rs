@@ -330,8 +330,8 @@ impl Messages {
         }
     }
 
-    /// The bytes the buffer holds allocated, for tests.
-    #[cfg(test)]
+    /// The bytes the buffer holds allocated, for the server's tests.
+    #[cfg(all(test, feature = "server"))]
     pub(crate) fn capacity(&self) -> usize {
         self.bytes.capacity()
     }
