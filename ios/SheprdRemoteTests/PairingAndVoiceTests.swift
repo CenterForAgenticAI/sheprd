@@ -35,7 +35,7 @@ final class PairingAndVoiceTests: XCTestCase {
         model.startDemo()
         let options = Data(#"{"agents":[{"id":"claude","name":"Claude"}],"recent":["/demo/site"],"roots":[]}"#.utf8)
         model.voiceOptions[DemoData.studio.device] = try JSONDecoder().decode(NewOptions.self, from: options)
-        let denied = SpeechFailure.response(401)
+        let denied = SpeechFailure.response(401, nil)
         let session = VoiceSession(model: model, loadSpeechAccount: { throw denied })
         await session.begin(saying: "New worktree on studio in site about caching with Claude")
         XCTAssertTrue(session.plan.confirmableByVoice)

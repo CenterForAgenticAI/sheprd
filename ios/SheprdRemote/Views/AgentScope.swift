@@ -53,14 +53,61 @@ extension AppModel {
 /// menu: to the computers with a tag, to one computer, and to a repository
 /// or one of its workspaces. Filled while any of them applies.
 ///
-/// It reads the computers and workspaces here and hands the menu only
-/// their names: they change with every agent's status, and a menu drawn
-/// again while open jumps back to its top.
+/// The computers and workspaces change with every agent's status; it is a
+/// `StableMenu`, replaced only when what it offers changes, so an open menu
+/// stays where it was scrolled.
 struct AgentFilterMenu: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        AgentFilterMenuContent(choices: choices).equatable()
+        let choices = choices
+        StableMenu(
+            systemImage: choices.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle",
+            accessibilityLabel: choices.filtered ? "Filter agents, filtered" : "Filter agents",
+            isDisabled: !choices.filtered && choices.tags.isEmpty && choices.hosts.count < 2 && choices.repositories.isEmpty,
+            entries: entries(choices)
+        )
+    }
+
+    private func entries(_ choices: AgentFilterChoices) -> [MenuEntry] {
+        let model = self.model
+        let tag = choices.tag
+        let scope = choices.scope
+        func toggle(_ title: String, on: Bool, set: @escaping (Bool) -> Void) -> MenuEntry {
+            .toggle(title, isOn: on) { value in withAnimation(.snappy) { set(value) } }
+        }
+        func option(_ title: String, scope chosen: AgentScope) -> MenuEntry {
+            toggle(title, on: scope == chosen) { model.agentScopeStore.scope = $0 ? chosen : nil }
+        }
+        var entries: [MenuEntry] = [
+            .button("Show All Agents", systemImage: "xmark.circle", isDisabled: !choices.filtered) {
+                withAnimation(.snappy) {
+                    model.tagFilter.tag = nil
+                    model.tagFilter.device = nil
+                    model.agentScopeStore.scope = nil
+                }
+            },
+        ]
+        if !choices.tags.isEmpty {
+            entries.append(.section("Tags", choices.tags.map { name in
+                toggle(name, on: name == tag) { model.tagFilter.choose(tag: $0 ? name : nil, among: model.shownComputers) }
+            }))
+        }
+        if choices.hosts.count > 1 {
+            entries.append(.section("Computers", choices.hosts.map { host in
+                toggle(host.name, on: host.device == choices.device) { model.tagFilter.device = $0 ? host.device : nil }
+            }))
+        }
+        if !choices.repositories.isEmpty {
+            entries.append(.section("Repositories", choices.repositories.map { repository in
+                let chosen = scope == repository.scope || repository.places.contains { $0.scope == scope }
+                return .submenu(repository.name, systemImage: chosen ? "checkmark" : "folder", [
+                    option("All of \(repository.name)", scope: repository.scope),
+                    .section(nil, repository.places.map { option($0.title, scope: $0.scope) }),
+                ])
+            }))
+        }
+        return entries
     }
 
     private var choices: AgentFilterChoices {
@@ -116,73 +163,4 @@ private struct AgentFilterChoices: Equatable {
     var repositories: [Repository]
 
     var filtered: Bool { tag != nil || device != nil || scope != nil }
-}
-
-/// The agent filter's menu, drawn again only when its choices change. It
-/// reads the model only when one is picked.
-private struct AgentFilterMenuContent: View, Equatable {
-    @Environment(AppModel.self) private var model
-    let choices: AgentFilterChoices
-
-    nonisolated static func == (a: Self, b: Self) -> Bool { a.choices == b.choices }
-
-    var body: some View {
-        let tag = choices.tag
-        let scope = choices.scope
-        Menu {
-            Button("Show All Agents", systemImage: "xmark.circle") {
-                withAnimation(.snappy) {
-                    model.tagFilter.tag = nil
-                    model.tagFilter.device = nil
-                    model.agentScopeStore.scope = nil
-                }
-            }
-            .disabled(!choices.filtered)
-            if !choices.tags.isEmpty {
-                Section("Tags") {
-                    ForEach(choices.tags, id: \.self) { name in
-                        toggle(name, on: name == tag) { model.tagFilter.choose(tag: $0 ? name : nil, among: model.shownComputers) }
-                    }
-                }
-            }
-            if choices.hosts.count > 1 {
-                Section("Computers") {
-                    ForEach(choices.hosts, id: \.device) { host in
-                        toggle(host.name, on: host.device == choices.device) {
-                            model.tagFilter.device = $0 ? host.device : nil
-                        }
-                    }
-                }
-            }
-            if !choices.repositories.isEmpty {
-                Section("Repositories") {
-                    ForEach(choices.repositories, id: \.name) { repository in
-                        let chosen = scope == repository.scope || repository.places.contains { $0.scope == scope }
-                        Menu {
-                            option("All of \(repository.name)", scope: repository.scope, active: scope)
-                            Section {
-                                ForEach(repository.places, id: \.scope) { place in
-                                    option(place.title, scope: place.scope, active: scope)
-                                }
-                            }
-                        } label: {
-                            Label(repository.name, systemImage: chosen ? "checkmark" : "folder")
-                        }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: choices.filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-        }
-        .accessibilityLabel(choices.filtered ? "Filter agents, filtered" : "Filter agents")
-        .disabled(!choices.filtered && choices.tags.isEmpty && choices.hosts.count < 2 && choices.repositories.isEmpty)
-    }
-
-    private func toggle(_ title: String, on: Bool, set: @escaping (Bool) -> Void) -> some View {
-        Toggle(title, isOn: Binding(get: { on }, set: { value in withAnimation(.snappy) { set(value) } }))
-    }
-
-    private func option(_ title: String, scope: AgentScope, active: AgentScope?) -> some View {
-        toggle(title, on: active == scope) { model.agentScopeStore.scope = $0 ? scope : nil }
-    }
 }
