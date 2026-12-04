@@ -52,11 +52,15 @@ async fn the_form_offers_every_agent_and_the_folders_beside_workspaces() {
         .collect();
     assert_eq!(ids, expected);
     assert_eq!(options.recent, vec![app.clone()]);
-    assert_eq!(options.roots.len(), 1);
-    assert_eq!(options.roots[0].path, root);
-    assert!(options.roots[0].folders.contains(&app));
+    // The usual project folders in the real home folder may be roots too.
+    let beside = options
+        .roots
+        .iter()
+        .find(|offered| offered.path == root)
+        .expect("the workspace's parent is a root");
+    assert!(beside.folders.contains(&app));
     assert!(
-        !options.roots[0]
+        !beside
             .folders
             .iter()
             .any(|folder| folder.ends_with(".hidden"))
