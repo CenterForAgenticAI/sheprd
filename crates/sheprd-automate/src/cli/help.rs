@@ -11,7 +11,7 @@ Writing scripts:
 Running them on this host:
   approve FILE [--hash H]    Approve a script's exact text after reading its plan
   status | list              Scripts, their state and next firing, recent runs
-  run-now SCRIPT [--trigger NAME|N]
+  run-now SCRIPT [--trigger NAME|N] [--pane PANE | --space ID...]
                              Start a trigger by hand (any trigger, any time)
   pause|resume SCRIPT|--all  Stop or restart scheduling
   disable|enable SCRIPT      Turn a script off or back on

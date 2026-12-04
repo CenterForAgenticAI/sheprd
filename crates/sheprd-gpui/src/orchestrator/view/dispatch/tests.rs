@@ -41,6 +41,7 @@ fn destination_inventory_reconciles_selection_and_ignores_other_hosts(cx: &mut T
                 host: Some("remote".into()),
                 problem: None,
                 review: false,
+                chat: false,
             });
             view.select_agent_host(cx);
             assert!(view.dialog.as_ref().unwrap().kind.is_none());
@@ -91,6 +92,7 @@ fn an_empty_model_field_starts_the_agent_with_the_model_last_picked_here(cx: &mu
             host: None,
             problem: None,
             review: false,
+            chat: false,
         };
         assert_eq!(
             dialog.picked_model(true),
@@ -112,5 +114,87 @@ fn an_empty_model_field_starts_the_agent_with_the_model_last_picked_here(cx: &mu
         assert!(dialog.awaits_picks(true, ""));
         assert!(!dialog.awaits_picks(true, "opus"));
         assert!(!dialog.awaits_picks(false, ""));
+    });
+}
+
+#[gpui::test]
+fn a_chat_is_offered_only_for_this_machines_herdr_1(cx: &mut TestAppContext) {
+    use super::Chats;
+    use crate::orchestrator::Terminals;
+    use sheprd_chat_protocol::Agent;
+    let dir = tempfile::tempdir().unwrap();
+    let request = Request {
+        target: sheprd_client::ConnectTarget::Local,
+        checkout: dir.path().to_string_lossy().into_owned(),
+        workspace_id: "w1".into(),
+        token: None,
+        data_root: Some(dir.path().join("data")),
+        azure_store: Default::default(),
+        gitlab_store: Default::default(),
+        timing: Timing::default(),
+    };
+    let config = crate::config::Config::default();
+    let look = Look {
+        theme: crate::config::Theme::default(),
+        ui: config.ui,
+        mono: config.terminal,
+    };
+    let (view, cx) = cx.add_window_view(|_, cx| OrchestratorView::with_repo(request, look, cx));
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let field = cx.new(SearchInput::new);
+            view.repo_mut().snapshot.installed =
+                Some(Arc::new(vec![AgentKind::Pi, AgentKind::Claude]));
+            view.dialog = Some(Dialog {
+                item: "issue".into(),
+                profile: None,
+                kind: Some(AgentKind::Pi),
+                branch: field.clone(),
+                extra: field.clone(),
+                model: field,
+                picks: Some(Vec::new()),
+                submit_on_picks: false,
+                host: None,
+                problem: None,
+                review: false,
+                chat: true,
+            });
+            // Without a chat program, the agent starts in its terminal.
+            let dialog = view.dialog.as_ref().unwrap();
+            assert_eq!(view.dialog_chat(dialog), Ok(None));
+            view.set_chats(
+                Some(Chats {
+                    program: "/app/herdr-acp".into(),
+                    choice: Default::default(),
+                    env: Default::default(),
+                    agents: vec![Agent::Claude],
+                }),
+                cx,
+            );
+            // Pi's chat is not allowed, so the dialog picks Claude's.
+            let dialog = view.dialog.as_ref().unwrap();
+            assert_eq!(dialog.kind, Some(AgentKind::Claude));
+            assert!(!view.offers_agent(dialog, AgentKind::Pi));
+            assert_eq!(
+                view.dialog_chat(dialog).unwrap().unwrap().argv,
+                ["/app/herdr-acp", "claude"]
+            );
+            // Another host, or Herdr 2 here, starts no chat.
+            view.dialog.as_mut().unwrap().host = Some("remote".into());
+            assert_eq!(view.dialog_chat(view.dialog.as_ref().unwrap()), Ok(None));
+            view.dialog.as_mut().unwrap().host = None;
+            view.set_terminals(vec![(
+                sheprd_client::ConnectTarget::Local,
+                Terminals::Herdr2,
+            )]);
+            assert_eq!(view.dialog_chat(view.dialog.as_ref().unwrap()), Ok(None));
+            // Terminal chosen: the agent's own command line, whatever it is.
+            view.set_terminals(Vec::new());
+            let dialog = view.dialog.as_mut().unwrap();
+            dialog.chat = false;
+            dialog.kind = Some(AgentKind::Pi);
+            assert_eq!(view.dialog_chat(view.dialog.as_ref().unwrap()), Ok(None));
+            assert!(view.offers_agent(view.dialog.as_ref().unwrap(), AgentKind::Pi));
+        })
     });
 }

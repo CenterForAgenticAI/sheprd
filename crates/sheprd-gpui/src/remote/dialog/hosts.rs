@@ -31,6 +31,15 @@ pub(crate) fn ticked(choices: &[Choice]) -> Vec<HostId> {
         .collect()
 }
 
+/// The hosts listed and left unticked, which keep asking.
+pub(crate) fn unticked(choices: &[Choice]) -> Vec<HostId> {
+    choices
+        .iter()
+        .filter(|choice| !choice.ticked)
+        .map(|choice| choice.host.id.clone())
+        .collect()
+}
+
 impl SheprdWindow {
     pub(super) fn toggle_pairing_host(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(choice) = self

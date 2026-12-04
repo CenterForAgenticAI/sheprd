@@ -328,7 +328,7 @@ screenshot transfer currently requires a Linux or macOS desktop client.
 
 The remote Herdr 2 shim also supports `tab [list]`,
 `tab close-finished [ID...] [--dry-run]`, `worktree status|mute|unmute|list`,
-`worktree create [BRANCH]`, `worktree open|delete`, `notes list|get|set|clear`,
+`worktree create [BRANCH] [--base BRANCH]`, `worktree open|delete`, `notes list|get|set|clear`,
 `scripts setup|run`, `checkpoint restore [ID]`, `teleport --to HOST`, and
 `fan-out PROMPT [--agent KIND[:N]]...`. These require Python 3 and a driving
 tab in a connected window. `--window ID` must name a window holding that

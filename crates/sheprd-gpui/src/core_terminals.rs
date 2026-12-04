@@ -25,6 +25,7 @@ mod favorites;
 pub(crate) mod files;
 mod folders;
 mod heal;
+mod herdr_app;
 mod history;
 mod hosts;
 mod hub;
@@ -415,6 +416,9 @@ pub(crate) struct CoreTerminals {
     /// exists.
     focus_wanted: Option<TabId>,
     pub(crate) hub: Hub,
+    /// A tab or split for one of the Herdr desktop app's spaces was
+    /// refused since the last tick, to say once (`herdr_app.rs`).
+    herdr_app_refused: bool,
     infos: infos::Infos,
     /// How the views draw now, to tell when the window's look changed.
     look: Option<Look>,
@@ -724,6 +728,9 @@ impl SheprdWindow {
             tracing::warn!("Too many herdr-core terminals waiting to start; dropped one");
             return false;
         }
+        if self.refuse_herdr_app(&purpose, cx) {
+            return false;
+        }
         if let Purpose::Tab {
             focus: true,
             scope,
@@ -825,6 +832,8 @@ impl SheprdWindow {
         self.poll_core_panes(window, cx);
         self.poll_core_edits(cx);
         self.sync_shared_spaces(cx);
+        self.sync_herdr_app(cx);
+        self.flash_herdr_app_refused(cx);
         // While a phone may start work here, this computer's core is joined
         // (never started) to see it, with or without a tab of its own.
         if crate::remote::supervisor::Supervisor::enabled(cx) {

@@ -1,0 +1,324 @@
+//! Delegating read-only session sharing to a remote host's own
+//! `sheprd-remote-control` daemon over SSH (`sheprd-remote-control share`),
+//! with automatic fallback to hosting the share through this computer's local
+//! daemon when the remote host cannot host it.
+
+use super::PreviewState;
+use crate::{
+    chat::{self, Route, Surface},
+    teleport::Host,
+};
+use sheprd_chat_protocol::EndpointId;
+use sheprd_client::{ConnectTarget, ScriptLimits};
+use sheprd_remote_control::control::{
+    ErrorCode,
+    sharing::{HostRequest, HostResponse, ShareAttach, ShareSource, ShareSummary, ShareTransport},
+};
+use std::{sync::atomic::AtomicBool, time::Duration};
+
+/// Maximum JSON answer read from `sheprd-remote-control share` on a host.
+const OUTPUT: u64 = 256 * 1024;
+/// How long a remote host may stay silent while probing, previewing, or
+/// connecting to a relay to create a share.
+const IDLE: Duration = Duration::from_secs(25);
+
+/// Finds the host's `sheprd-remote-control` without installing it and runs
+/// `share` against its local daemon. Missing/older binaries or stopped daemons
+/// print nothing, signalling fallback to the local daemon.
+pub(crate) const SCRIPT: &str = concat!(
+    crate::remote::program::find_program!(),
+    "\
+if [ -x \"$program\" ]; then \"$program\" share 2>/dev/null || true; fi
+"
+);
+
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum Error {
+    #[error("could not decode the remote host's sharing response")]
+    Answer(#[source] serde_json::Error),
+    #[error("could not run sheprd-remote-control share on the host: {0}")]
+    Run(#[source] sheprd_client::Error),
+    #[error("remote sharing delegation is not supported for this host")]
+    Unsupported,
+}
+
+/// Runs one [`HostRequest`] against the remote host `target` reaches. Blocking.
+pub(crate) type Run =
+    fn(&ConnectTarget, &HostRequest, &AtomicBool) -> Result<Option<HostResponse>, Error>;
+
+/// Runs `request` on the remote host's `sheprd-remote-control` daemon over its
+/// authenticated transport; returns `Ok(None)` when the host has no compatible
+/// daemon answering. Blocking.
+pub(crate) fn run(
+    target: &ConnectTarget,
+    request: &HostRequest,
+    cancelled: &AtomicBool,
+) -> Result<Option<HostResponse>, Error> {
+    let host = Host::new(target).map_err(|_| Error::Unsupported)?;
+    let input = serde_json::to_vec(request).map_err(Error::Answer)?;
+    let mut output = Vec::new();
+    host.stream(
+        SCRIPT,
+        input.as_slice(),
+        &mut output,
+        ScriptLimits {
+            output: OUTPUT,
+            idle: IDLE,
+        },
+        cancelled,
+    )
+    .map_err(Error::Run)?;
+    parse(&output)
+}
+
+pub(crate) fn parse(output: &[u8]) -> Result<Option<HostResponse>, Error> {
+    if output.iter().all(u8::is_ascii_whitespace) {
+        return Ok(None);
+    }
+    serde_json::from_slice(output)
+        .map(Some)
+        .map_err(Error::Answer)
+}
+
+/// Canonical pane key for tracking active shares in `Supervisor` and for
+/// disambiguating fallback-hosted remote shares in this computer's daemon.
+/// Local panes keep their raw pane ID unchanged.
+pub(crate) fn pane_key(target: &chat::Target) -> String {
+    match &target.route {
+        Route::Local => target.pane_id.clone(),
+        Route::Ssh(host) => format!("ssh:{host}/{}", target.pane_id),
+        Route::Remote(ConnectTarget::Ssh {
+            target: host,
+            session,
+        }) if !session.is_empty() => {
+            format!("ssh:{host}:{session}/{}", target.pane_id)
+        }
+        Route::Remote(ConnectTarget::Ssh { target: host, .. }) => {
+            format!("ssh:{host}/{}", target.pane_id)
+        }
+        Route::Remote(ConnectTarget::Wsl { distro, session }) if !session.is_empty() => {
+            format!("wsl:{distro}:{session}/{}", target.pane_id)
+        }
+        Route::Remote(ConnectTarget::Wsl { distro, .. }) => {
+            format!("wsl:{distro}/{}", target.pane_id)
+        }
+        #[cfg(feature = "cloud")]
+        Route::Remote(ConnectTarget::Cloud { id, .. }) => {
+            format!("cloud:{id}/{}", target.pane_id)
+        }
+        Route::Remote(_) => format!("remote/{}", target.pane_id),
+    }
+}
+
+/// The pane identifier as the remote host's own `sheprd-remote-control` daemon
+/// knows it.
+pub(crate) fn remote_pane_id(target: &chat::Target) -> String {
+    match &target.surface {
+        Surface::Core(terminal) | Surface::RemoteCore { terminal, .. } => {
+            format!("core:{terminal}")
+        }
+        Surface::Herdr => target.pane_id.clone(),
+    }
+}
+
+/// Builds the local-daemon fallback [`ShareSource`] for a remote chat, when
+/// this computer's daemon can attach to its transport directly.
+pub(crate) fn fallback_source(target: &chat::Target) -> Option<ShareSource> {
+    let transport = match &target.route {
+        Route::Local => return None,
+        Route::Ssh(host) => ShareTransport::Ssh {
+            target: host.clone(),
+        },
+        Route::Remote(ConnectTarget::Ssh { target: host, .. }) => ShareTransport::Ssh {
+            target: host.clone(),
+        },
+        Route::Remote(ConnectTarget::Wsl { distro, .. }) => ShareTransport::Wsl {
+            distro: distro.clone(),
+        },
+        Route::Remote(_) => return None,
+    };
+    let attach = match &target.existing {
+        Some(binding) => ShareAttach::Observe {
+            agent: binding.agent.name().to_owned(),
+            session_id: binding.session_id.clone(),
+            pid: binding.pid,
+            started_ticks: binding.started_ticks,
+            pane: remote_pane_id(target),
+        },
+        None => ShareAttach::Connect {
+            endpoint: target.endpoint.clone(),
+        },
+    };
+    Some(ShareSource { transport, attach })
+}
+
+/// Resolved remote chat context for opening the Share dialog.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RemoteTarget {
+    pub(crate) host_name: String,
+    pub(crate) connect: ConnectTarget,
+    pub(crate) remote_pane: String,
+    pub(crate) endpoint: EndpointId,
+    pub(crate) share_key: String,
+    pub(crate) fallback: Option<ShareSource>,
+}
+
+impl RemoteTarget {
+    pub(crate) fn from_chat(
+        target: &chat::Target,
+        host_name: String,
+        connect: ConnectTarget,
+    ) -> Self {
+        Self {
+            host_name,
+            connect,
+            remote_pane: remote_pane_id(target),
+            endpoint: target.endpoint.clone(),
+            share_key: pane_key(target),
+            fallback: fallback_source(target),
+        }
+    }
+}
+
+/// Outcome of probing the remote host for Option 2 delegation.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) enum Delegation {
+    UseHost {
+        relays: Vec<String>,
+        active: Vec<ShareSummary>,
+        preview: PreviewState,
+    },
+    Fallback,
+}
+
+/// Decides whether to delegate sharing to the remote host (Option 2) or fall
+/// back to hosting via this computer's local daemon (Option 1).
+pub(crate) fn decide(answer: Result<Option<HostResponse>, Error>) -> Delegation {
+    let Ok(Some(HostResponse::Probe {
+        relays,
+        active,
+        preview,
+        preview_error,
+    })) = answer
+    else {
+        return Delegation::Fallback;
+    };
+    let unresolvable = preview.is_none()
+        && preview_error.as_ref().is_some_and(|error| {
+            matches!(error.code, ErrorCode::UnknownChat | ErrorCode::Unsupported)
+        });
+    if (unresolvable || relays.is_empty()) && active.is_empty() {
+        return Delegation::Fallback;
+    }
+    let preview = match (preview, preview_error) {
+        (Some(preview), _) => PreviewState::Ready(preview),
+        (None, Some(error)) => PreviewState::Failed(error.message),
+        (None, None) => PreviewState::Failed(crate::remote::Error::Unexpected.to_string()),
+    };
+    Delegation::UseHost {
+        relays,
+        active,
+        preview,
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use sheprd_backend::TerminalId;
+    use sheprd_remote_control::control::sharing::{HostError, SharePreview};
+
+    #[test]
+    fn pane_key_keeps_local_unchanged_and_scopes_remote() {
+        let local = chat::Target {
+            endpoint: EndpointId::random(),
+            existing: None,
+            pane_id: "w1:p1".into(),
+            route: Route::Local,
+            surface: Surface::Herdr,
+        };
+        assert_eq!(pane_key(&local), "w1:p1");
+
+        let ssh = chat::Target {
+            route: Route::Ssh("m4max".into()),
+            ..local.clone()
+        };
+        assert_eq!(pane_key(&ssh), "ssh:m4max/w1:p1");
+        assert_eq!(remote_pane_id(&ssh), "w1:p1");
+
+        let named_session = chat::Target {
+            route: Route::Remote(ConnectTarget::Ssh {
+                target: "m4max".into(),
+                session: "work".into(),
+            }),
+            ..local.clone()
+        };
+        assert_eq!(pane_key(&named_session), "ssh:m4max:work/w1:p1");
+
+        let remote_core = chat::Target {
+            pane_id: "core@9:ssh:m4max:t1".into(),
+            route: Route::Ssh("m4max".into()),
+            surface: Surface::RemoteCore {
+                host: crate::core_terminals::Host::Local,
+                terminal: TerminalId::new("t1").unwrap(),
+            },
+            ..local
+        };
+        assert_eq!(remote_pane_id(&remote_core), "core:t1");
+    }
+
+    #[test]
+    fn decide_delegates_when_host_has_relay_and_preview() {
+        let preview = SharePreview {
+            entries: Vec::new(),
+            truncated: false,
+            total_entries: 0,
+        };
+        let decision = decide(Ok(Some(HostResponse::Probe {
+            relays: vec!["https://relay.example.test".into()],
+            active: Vec::new(),
+            preview: Some(preview.clone()),
+            preview_error: None,
+        })));
+        assert_eq!(
+            decision,
+            Delegation::UseHost {
+                relays: vec!["https://relay.example.test".into()],
+                active: Vec::new(),
+                preview: PreviewState::Ready(preview),
+            }
+        );
+    }
+
+    #[test]
+    fn decide_falls_back_when_host_unavailable_no_relays_or_unknown_chat() {
+        assert_eq!(decide(Ok(None)), Delegation::Fallback);
+        assert_eq!(decide(Err(Error::Unsupported)), Delegation::Fallback);
+        assert_eq!(
+            decide(Ok(Some(HostResponse::Probe {
+                relays: Vec::new(),
+                active: Vec::new(),
+                preview: Some(SharePreview {
+                    entries: Vec::new(),
+                    truncated: false,
+                    total_entries: 0,
+                }),
+                preview_error: None,
+            }))),
+            Delegation::Fallback
+        );
+        assert_eq!(
+            decide(Ok(Some(HostResponse::Probe {
+                relays: vec!["https://relay.example.test".into()],
+                active: Vec::new(),
+                preview: None,
+                preview_error: Some(HostError {
+                    code: ErrorCode::UnknownChat,
+                    message: "missing".into(),
+                }),
+            }))),
+            Delegation::Fallback
+        );
+    }
+}

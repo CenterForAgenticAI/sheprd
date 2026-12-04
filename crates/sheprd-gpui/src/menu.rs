@@ -33,6 +33,7 @@ mod pr_queue;
 mod sessions;
 mod settings;
 mod shortcut_editor;
+mod space_automations;
 #[cfg(all(feature = "integration-test", target_os = "linux"))]
 pub(crate) use shortcut_editor::verify_native as verify_shortcut_editor;
 mod state;
@@ -42,6 +43,7 @@ mod whats_new;
 mod workspace;
 mod workspace_close;
 pub(crate) mod worktree_backend;
+mod worktree_base;
 mod worktree_note;
 mod worktree_open;
 mod worktree_render;

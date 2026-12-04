@@ -129,7 +129,7 @@ fn a_lone_pane_moves_to_a_new_workspace_and_its_old_tab_goes(cx: &mut gpui::Test
 fn a_tab_moves_whole_to_another_workspace(cx: &mut gpui::TestAppContext) {
     let (view, cx) = window(cx, true);
     let tab = kept_tab(&view, cx, &["t1", "t2"]);
-    let moves = cx.update(|_, cx| view.read(cx).core_tab_moves(tab));
+    let moves = cx.update(|_, cx| view.read(cx).core_tab_moves(tab, cx));
     assert!(
         moves
             .iter()
@@ -170,7 +170,7 @@ fn a_mirror_tab_stays_where_it_is(cx: &mut gpui::TestAppContext) {
             view.core_terminals.tabs.get_mut(&tab).unwrap().observe = true;
         })
     });
-    let moves = cx.update(|_, cx| view.read(cx).core_tab_moves(tab));
+    let moves = cx.update(|_, cx| view.read(cx).core_tab_moves(tab, cx));
     assert!(moves.is_empty());
 }
 

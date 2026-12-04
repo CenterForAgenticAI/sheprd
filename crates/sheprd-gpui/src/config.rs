@@ -19,6 +19,7 @@ mod boxd;
 pub(crate) mod chat;
 mod cjk_fonts;
 mod cloud;
+mod code;
 mod coder;
 mod container;
 pub(crate) mod corners;
@@ -289,6 +290,8 @@ pub struct Config {
     /// The mark before a device's name in the sidebar, in the layouts that
     /// draw one: where the device runs and how it is reached.
     pub show_device_icons: bool,
+    /// The selected host's home disk space in the status bar. Off by default.
+    pub show_disk_space: bool,
     /// The selected host's GPU and video memory in the status bar. Off by
     /// default; see [`Self::gpu_sampled`].
     pub show_gpu_load: bool,
@@ -299,6 +302,9 @@ pub struct Config {
     pub show_network_quality: bool,
     /// The repository owner's avatar, or the GitHub mark, before a space's name.
     pub show_repository_icons: bool,
+    /// Each host's home disk space on a sidebar line under its load. Off by
+    /// default.
+    pub show_sidebar_disk_space: bool,
     /// Each host's GPU and video memory on a sidebar line under its CPU and
     /// memory. Off by default; see [`Self::gpu_sampled`].
     pub show_sidebar_gpu_load: bool,
@@ -386,6 +392,12 @@ pub struct CodeConfig {
     /// The user accepted VS Code's server license in the app. Until then
     /// the app starts nothing, since it would accept it for them.
     pub(crate) license_accepted: bool,
+    /// A file holding `url`'s connection token, such as the
+    /// `~/.vscode/cli/serve-web-token` that `code serve-web` keeps, so the
+    /// token stays out of this file. Read at load.
+    pub(crate) token_file: Option<PathBuf>,
+    #[serde(skip)]
+    pub(crate) file_token: code::FileToken,
 }
 
 /// Where VS Code tabs' server comes from.
@@ -407,7 +419,6 @@ pub(crate) enum CodeEdit {
     Port(std::num::NonZeroU16),
     AcceptLicense,
 }
-
 /// Where a clicked file path opens. Alt-click (Option on macOS) opens it in
 /// the other one.
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
@@ -498,11 +509,13 @@ impl Default for Config {
             show_agents_header: true,
             show_changes_panel: false,
             show_device_icons: true,
+            show_disk_space: false,
             show_gpu_load: false,
             show_listening_ports: true,
             show_menu_bar: true,
             show_network_quality: false,
             show_repository_icons: true,
+            show_sidebar_disk_space: false,
             show_sidebar_gpu_load: false,
             show_sidebar_search: true,
             show_system_load: true,
@@ -569,6 +582,12 @@ impl Config {
         self.show_gpu_load || self.show_sidebar_gpu_load
     }
 
+    /// Whether hosts' home disk space is shown in the status bar or sidebar,
+    /// so system load stays sampled even with CPU and memory hidden.
+    pub(crate) fn disk_shown(&self) -> bool {
+        self.show_disk_space || self.show_sidebar_disk_space
+    }
+
     /// The provider tables `herdr-remote` reads, from a full load.
     pub(crate) fn load_remote()
     -> std::result::Result<sheprd_remote::config::Sections, sheprd_remote::config::LoadError> {
@@ -619,7 +638,7 @@ impl Config {
         let (text, source) = Self::overrides_text(path)?;
         Self::parse_layers([DEFAULT_CONFIG, &text], &daemon_settings(daemon))
             .map_err(|error| error.at_path(&source))
-            .map(|config| config.with_desktop_theme(&text))
+            .map(|config| config.with_desktop_theme(&text).with_code_token())
     }
 
     /// `daemon` is the herdr config whose settings this GUI also honors. It is
@@ -634,7 +653,12 @@ impl Config {
         Self::parse_over(&text, &base).map_err(|error| error.at_path(&local))?;
         Self::parse_layers([DEFAULT_CONFIG, &text], &base)
             .map_err(|error| error.at_path(&local))
-            .map(|config| config.with_desktop_theme(&text))
+            .map(|config| config.with_desktop_theme(&text).with_code_token())
+    }
+
+    fn with_code_token(mut self) -> Self {
+        self.code.read_token_file(home().ok().as_deref());
+        self
     }
 
     /// Without a home directory there is no desktop theme to find, and the
@@ -830,11 +854,13 @@ impl Config {
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);
         config.show_changes_panel = settings.show_changes_panel.unwrap_or(false);
         config.show_device_icons = settings.show_device_icons.unwrap_or(true);
+        config.show_disk_space = settings.show_disk_space.unwrap_or(false);
         config.show_gpu_load = settings.show_gpu_load.unwrap_or(false);
         config.show_listening_ports = settings.show_listening_ports.unwrap_or(true);
         config.show_menu_bar = settings.show_menu_bar.unwrap_or(true);
         config.show_network_quality = settings.show_network_quality.unwrap_or(false);
         config.show_repository_icons = settings.show_repository_icons.unwrap_or(true);
+        config.show_sidebar_disk_space = settings.show_sidebar_disk_space.unwrap_or(false);
         config.show_sidebar_gpu_load = settings.show_sidebar_gpu_load.unwrap_or(false);
         config.show_sidebar_search = settings.show_sidebar_search.unwrap_or(true);
         config.show_system_load = settings.show_system_load.unwrap_or(true);

@@ -59,7 +59,9 @@ extension Transcript {
             against a budget of 40 to 70.
             """)),
         ]
-        if let data = #"{"duration_ms":262000,"end":"done"}"#.data(using: .utf8),
+        // Ended three minutes ago, so the turn shows when it was sent and ended.
+        let endedMs = UInt64(Date.now.addingTimeInterval(-180).timeIntervalSince1970 * 1000)
+        if let data = #"{"duration_ms":262000,"ended_ms":\#(endedMs),"end":"done"}"#.data(using: .utf8),
            let summary = try? JSONDecoder().decode(TurnSummary.self, from: data) {
             transcript.entries.append(Entry(id: 30, kind: .turn(summary)))
         }

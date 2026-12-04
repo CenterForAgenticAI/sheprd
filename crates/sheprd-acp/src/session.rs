@@ -30,8 +30,8 @@ use std::{
 use acp::v1 as wire;
 use crossbeam_channel::{Sender, TrySendError};
 use sheprd_chat_protocol::{
-    Agent, ByeReason, Change, Command, CommandId, Cursor, Harnesses, Origin, PermissionId, Queued,
-    Rejection, ServerMessage, Status, Transcript, VERSION,
+    Agent, ByeReason, Change, Command, CommandId, Cursor, Draft, Harnesses, Origin, PermissionId,
+    Queued, Rejection, ServerMessage, Status, Transcript, VERSION,
 };
 use uuid::Uuid;
 
@@ -85,12 +85,33 @@ pub(crate) enum Input {
     },
     Detach(ConnId),
     Shutdown,
+    /// A hook process asking to lease pending hook-steered prompts for
+    /// `session_id` (bounded to fit one protocol frame).
+    SteerPop {
+        reply: Sender<SteerLease>,
+        session_id: Option<String>,
+    },
+    /// Confirms whether a leased `SteerPop` batch was delivered to the hook.
+    SteerConfirm {
+        delivered: bool,
+        epoch: u64,
+        ids: Vec<CommandId>,
+    },
     /// A command this version does not know, from a newer client: refused
     /// with an acknowledgement rather than by dropping the connection.
     Unsupported {
         conn: ConnId,
         id: CommandId,
     },
+}
+
+/// Pending hook-steered prompts leased to one `steer-pop` socket exchange
+/// until delivery is confirmed.
+#[derive(Debug, Default)]
+pub(crate) struct SteerLease {
+    pub epoch: u64,
+    pub ids: Vec<CommandId>,
+    pub messages: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -253,12 +274,16 @@ pub(crate) struct Session<R: FnMut(Update)> {
     handled: VecDeque<(CommandId, Option<Rejection>)>,
     /// The agent process heard now.
     harness: HarnessId,
+    /// Hook-based mid-turn steering state for ACP agents without native steering.
+    hook_steer: steer::HookSteer,
     /// The thread kept on disk, while it can be.
     keep: Option<keep::Keep>,
     /// Why the thread stopped being kept, until the chat says so.
     keep_failure: Option<String>,
     /// An agent to start once the input that chose it is handled.
     launch: Option<Agent>,
+    /// Where the history a `session/load` replays begins, until it answers.
+    loading: Option<harness::Replay>,
     /// Whether the `model` config option came from legacy `models` and uses
     /// `session/set_model` rather than `session/set_config_option`.
     legacy_model_option: bool,
@@ -296,6 +321,7 @@ pub(crate) struct Session<R: FnMut(Update)> {
 impl<R: FnMut(Update)> Session<R> {
     pub(crate) fn new(mut config: Config, outbox: rpc::Outbox, report: R) -> Self {
         let mut transcript = Transcript::new(config.agent.clone());
+        transcript.draft = Some(Draft::default());
         // The saved conversation keeps Sheprd's notes; the chat shows the
         // person's words only, and the notes say what not to tell again.
         let mut told = crate::context::Told::default();
@@ -391,9 +417,11 @@ impl<R: FnMut(Update)> Session<R> {
             guests: guests::Guests::default(),
             handled: VecDeque::new(),
             harness: HarnessId::default(),
+            hook_steer: steer::HookSteer::default(),
             keep,
             keep_failure: None,
             launch: None,
+            loading: None,
             legacy_model_option: false,
             log: VecDeque::new(),
             log_bytes: 0,
@@ -464,6 +492,12 @@ impl<R: FnMut(Update)> Session<R> {
             Input::Attach(attach) => self.attach(attach),
             Input::Command { command, conn, id } => self.command(conn, id, command),
             Input::Detach(conn) => self.detach(conn),
+            Input::SteerPop { reply, session_id } => self.steer_pop(session_id.as_deref(), reply),
+            Input::SteerConfirm {
+                delivered,
+                epoch,
+                ids,
+            } => self.steer_confirm(epoch, ids, delivered),
             Input::Unsupported { conn, id } => {
                 self.ack(conn, id, Some(Rejection::Unsupported));
             }
@@ -710,6 +744,7 @@ impl<R: FnMut(Update)> Session<R> {
         // it was prepared with.
         self.steering
             .retain(|id, _| queued.iter().any(|waiting| waiting.id == *id));
+        self.hook_steer.retain_queued(&queued);
         self.emit(Change::Queue { queued });
     }
 
@@ -839,6 +874,7 @@ impl<R: FnMut(Update)> Session<R> {
 
     fn clear_queue(&mut self) {
         self.steering.clear();
+        self.hook_steer.clear_pending();
         if !self.transcript.queued.is_empty() {
             self.queue_changed(Vec::new());
         }
@@ -934,7 +970,10 @@ fn change_size(change: &Change) -> usize {
         Change::Push { entry } | Change::Replace { entry } => {
             entry_size(entry) + entry_media(entry)
         }
-        Change::Append { text, .. } => text.len(),
+        Change::Append { text, .. }
+        | Change::Draft {
+            draft: Draft { text, .. },
+        } => text.len(),
         _ => 64,
     }
 }

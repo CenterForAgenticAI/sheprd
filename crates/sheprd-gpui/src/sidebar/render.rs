@@ -435,6 +435,7 @@ impl SheprdWindow {
                     workspace.status
                 };
                 let muted = silenced.workspace(&workspace.id);
+                let picked = self.space_selection.contains(&endpoint_id, &workspace.id);
                 let lines = if spaces_custom {
                     tokens::space_rows(
                         &self.config.sidebar_layout.spaces,
@@ -612,7 +613,7 @@ impl SheprdWindow {
                     &row_cx,
                 )
                 .selected(focused)
-                .highlighted(selected && menu_target == Some(id.as_str()))
+                .highlighted(picked || (selected && menu_target == Some(id.as_str())))
                 .lift(match (carried, floating) {
                     (true, _) => RowLift::Lifted,
                     (false, true) => RowLift::Passed,
@@ -620,6 +621,11 @@ impl SheprdWindow {
                 })
                 .row()
                 .when_some(pass_row, |row, pass| row.relative().child(pass))
+                .when(picked, |row| {
+                    let mark =
+                        super::space_selection::picked_mark(&endpoint_id, &id, theme.primary());
+                    row.relative().child(mark)
+                })
                 .when_some(mark.gap(gap, &look), |row, wash| row.child(wash))
                 .when(
                     self.config.layout.mode == crate::config::LayoutMode::Minimal && gap > 0.,
@@ -629,6 +635,15 @@ impl SheprdWindow {
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
+                        if this.open_space_automations(
+                            &context_endpoint,
+                            &context_id,
+                            event.position,
+                            window,
+                            cx,
+                        ) {
+                            return;
+                        }
                         if closed_project {
                             this.open_closed_project_menu(
                                 &context_endpoint,
@@ -673,6 +688,9 @@ impl SheprdWindow {
                     row.debug_selector(|| format!("workspace-{endpoint_id}-{id}"))
                 })
                 .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    if this.pick_space(&navigate_endpoint, &id, &event.modifiers(), cx) {
+                        return;
+                    }
                     let selected =
                         this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
                     window.focus(&this.focus, cx);
@@ -731,21 +749,42 @@ impl SheprdWindow {
                 } else {
                     Vec::new()
                 };
+                let drop_key = super::DropRowKey::Workspace {
+                    endpoint_id: endpoint_id.clone(),
+                    workspace_id: workspace.id.clone(),
+                };
+                let drop_bg = self.inline_drop_bg(&drop_key);
+                let drop_line = self
+                    .inline_drop_controls(&drop_key, cx)
+                    .map(|(_, controls)| {
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .ps(px(under_left))
+                            .pe(px(content_x))
+                            .py(px(1.))
+                            .child(controls)
+                    });
                 // The origin, note, ports and nested agents ride under their
                 // row as one list item, so the drop preview still measures
                 // one height per workspace.
-                let details = (origin_line.is_some() || note_line.is_some() || ports.is_some())
-                    .then(|| {
-                        let column = div().relative().w_full().flex_none().flex().flex_col();
-                        mark.apply(
-                            column,
-                            &format!("details-{endpoint_id}-{}", workspace.id),
-                            &look,
-                        )
-                        .children(origin_line)
-                        .children(note_line)
-                        .children(ports)
-                    });
+                let element = element.children(drop_bg);
+                let details = (origin_line.is_some()
+                    || note_line.is_some()
+                    || ports.is_some()
+                    || drop_line.is_some())
+                .then(|| {
+                    let column = div().relative().w_full().flex_none().flex().flex_col();
+                    mark.apply(
+                        column,
+                        &format!("details-{endpoint_id}-{}", workspace.id),
+                        &look,
+                    )
+                    .children(origin_line)
+                    .children(note_line)
+                    .children(ports)
+                    .children(drop_line)
+                });
                 let element = if details.is_none() && agent_rows.is_empty() {
                     element
                         .when(gap > 0., |row| row.mt(px(gap)))
@@ -856,11 +895,17 @@ impl SheprdWindow {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .map(|list| match search {
-                        Some(results) => list.child(results),
-                        None => list
-                            .child(spaces)
-                            .children(pinned_host.map(crate::mark_layer::covering)),
+                    .map(|list| {
+                        if self.showing_host_drop_zones(cx) {
+                            list.child(self.render_host_drop_zones(look, cx))
+                        } else {
+                            match search {
+                                Some(results) => list.child(results),
+                                None => list
+                                    .child(spaces)
+                                    .children(pinned_host.map(crate::mark_layer::covering)),
+                            }
+                        }
                     }),
             );
         let drag = canvas(

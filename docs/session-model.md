@@ -132,12 +132,17 @@ as little as possible:
 
 ## Decisions
 
-- Layout stays in the app's saved tabs rather than a core document. The app
-  saves the tabs of every core it reaches, on this computer or over SSH, and
-  the remote control daemon reads the same file,
-  so a document would have no reader the file does not already serve. Revisit
-  when a second client on another machine needs a core's layout.
-- Sheprd's saved tabs win on the phone. A `herdr-app` document lists what they
-  do not hold, so a terminal in both stays in Sheprd's tab and its split.
+- Herdr 2 workspaces and their tabs live in the core's `sheprd.spaces`
+  document (`docs/shared-spaces-plan.md`), so every computer and phone showing
+  a core lists the same ones. The app's saved tabs stand in for it until any
+  client writes it.
+- Sheprd's tabs win, on the phone and the desktop alike. The Herdr desktop
+  app's `herdr-app` document lists what they do not hold, so a terminal in both
+  stays in Sheprd's tab and its split. Both read it with
+  `sheprd_session::herdr_app`. The desktop shows its spaces after the
+  workspaces it keeps, for this run only: they are never saved or written to
+  `sheprd.spaces`. Closing one hides it until Herdr drops it, and its
+  terminals keep running. A new tab or split in one is refused, because Herdr
+  would never list the new terminal.
 - No daemon of our own. Add one only for something that must run while the app
   is closed and that neither `doc.*` nor `sheprd-automate` can hold.

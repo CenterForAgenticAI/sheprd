@@ -91,6 +91,13 @@ impl Infos {
         self.tmux_available
     }
 
+    /// Forgets a previous tmux reachability result once tmux is no longer
+    /// being polled for this host, so a closed remote tmux session cannot
+    /// leave an unreachable machine appearing online.
+    pub(super) fn clear_tmux_available(&mut self) -> bool {
+        std::mem::replace(&mut self.tmux_available, false)
+    }
+
     /// How many lists have been read; none means nothing is known yet.
     #[cfg(any(target_os = "macos", windows, test))]
     pub(super) fn lists(&self) -> u64 {

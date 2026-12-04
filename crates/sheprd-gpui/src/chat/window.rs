@@ -231,16 +231,19 @@ impl SheprdWindow {
                     let composer = cx.new(MultilineInput::new);
                     let pane_id = pane.target.pane_id.clone();
                     pane.draft_seen = None;
+                    pane.shared_draft = Default::default();
                     if let Some((_, (text, version))) = drafts.iter().find(|(id, _)| *id == pane_id)
                     {
                         composer.update(cx, |input, cx| input.set_text_at(text, text.len(), cx));
                         pane.draft_seen = Some(*version);
+                        pane.shared_draft.restored(text);
                     }
                     pane.composer_typed = Some(cx.subscribe_in(
                         &composer,
                         window,
                         move |this, _, _: &crate::multiline_input::Changed, window, cx| {
                             this.save_chat_draft(&pane_id, cx);
+                            this.shared_draft_typed(&pane_id, cx);
                             this.close_chat_menu_on_typing(&pane_id, window, cx);
                         },
                     ));
@@ -249,6 +252,12 @@ impl SheprdWindow {
                 }
             };
             let accepts = pane.session.transcript().status.accepts_prompts();
+            // An agent that exited starts again with the next prompt.
+            let restarts = matches!(
+                pane.session.transcript().status,
+                Status::Exited { restarts: true, .. }
+            )
+            .then(|| pane.session.transcript().agent.clone());
             // The selected command shows as ghost text after the typed name.
             let text = composer.read(cx).text().to_owned();
             let send = pane.send_button(&text);
@@ -277,7 +286,9 @@ impl SheprdWindow {
                 input.set_appearance(font.clone(), theme.clone(), cx);
                 input.set_placeholder_with(
                     move || {
-                        if accepts {
+                        if let Some(agent) = &restarts {
+                            fl!("chat-composer-restart", agent = agent.as_str())
+                        } else if accepts {
                             fl!("chat-composer-placeholder")
                         } else {
                             fl!("chat-composer-closed")
@@ -287,6 +298,7 @@ impl SheprdWindow {
                 );
             });
         }
+        self.follow_shared_drafts(cx);
         // A running turn's timer moves once a second, and so does the time
         // of a shell that outlives its turn.
         let now_ms = super::now_ms();

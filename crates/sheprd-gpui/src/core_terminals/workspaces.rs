@@ -449,8 +449,13 @@ impl SheprdWindow {
         crate::notification_mutes::Mutes::update(cx, |mutes| {
             mutes.forget_kept(scope.as_str(), id, &closed)
         });
+        // One of the Herdr desktop app's spaces is only hidden: its
+        // terminals are that app's.
         if matches!(terminals, WorkspaceTerminals::End) {
-            for location in tabs.iter().filter_map(|tab| tab.location.as_ref()) {
+            for location in (tabs.iter())
+                .filter(|tab| !tab.is_herdr_app())
+                .filter_map(|tab| tab.location.as_ref())
+            {
                 self.end_location(&host, location);
             }
         }

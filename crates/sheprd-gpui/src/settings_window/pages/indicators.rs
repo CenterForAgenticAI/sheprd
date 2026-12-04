@@ -99,6 +99,20 @@ impl SettingsWindow {
             fl!("settings-indicators-edge-light-color"),
         )
         .description(fl!("settings-indicators-edge-light-color-description"));
+        let card = ui::card(theme).child(
+            ui::row(
+                theme,
+                "indicators-edge-light-enabled",
+                fl!("settings-indicators-edge-light-enabled"),
+            )
+            .description(fl!("settings-indicators-edge-light-enabled-description"))
+            .switch(self.preference_toggle(
+                "indicators-edge-light-enabled-toggle",
+                light.enabled,
+                Preference::EdgeLightEnabled(!light.enabled),
+                cx,
+            )),
+        );
         if let Some(rgb) = light.color {
             color = color.dot(rgb);
         }
@@ -170,7 +184,7 @@ impl SettingsWindow {
                     }),
                 );
         }
-        let mut card = ui::card(theme).child(color);
+        let mut card = card.child(color);
         let sliders = [
             (
                 NumberField::EdgeLightWidth,

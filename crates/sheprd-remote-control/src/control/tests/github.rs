@@ -17,6 +17,7 @@ fn an_approval_says_so_only_when_github_is_not_shared() {
         allow: true,
         code: "428913".into(),
         hosts: Vec::new(),
+        declined: Vec::new(),
         share_github,
         fleet: None,
     };

@@ -12,6 +12,7 @@ mod core_closed;
 mod core_open;
 mod en_xa;
 mod excerpt;
+mod host_disk;
 mod hosts;
 mod idle_fold;
 mod inspector;

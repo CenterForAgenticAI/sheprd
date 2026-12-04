@@ -77,10 +77,14 @@ fn already_installed_sample_shows_added_chip(cx: &mut gpui::TestAppContext) {
     });
     section::draw(cx);
 
-    // Unapproved installed sample offers direct Review & approve; active one shows Added.
-    assert!(cx.debug_bounds("automations-sample-review-0").is_some());
-    assert!(cx.debug_bounds("automations-sample-add-0").is_none());
-    assert!(cx.debug_bounds("automations-sample-added-1").is_some());
-    assert!(cx.debug_bounds("automations-sample-add-1").is_none());
-    assert!(cx.debug_bounds("automations-sample-add-2").is_some());
+    // Unapproved installed sample offers direct Review & approve; active one
+    // shows Added. The PR gate and the space review come first and are not
+    // installed.
+    assert!(cx.debug_bounds("automations-sample-add-0").is_some());
+    assert!(cx.debug_bounds("automations-sample-add-1").is_some());
+    assert!(cx.debug_bounds("automations-sample-review-2").is_some());
+    assert!(cx.debug_bounds("automations-sample-add-2").is_none());
+    assert!(cx.debug_bounds("automations-sample-added-3").is_some());
+    assert!(cx.debug_bounds("automations-sample-add-3").is_none());
+    assert!(cx.debug_bounds("automations-sample-add-4").is_some());
 }

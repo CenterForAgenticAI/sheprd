@@ -201,7 +201,18 @@ impl Link {
     /// Starts connecting to the program `dial` reaches, resuming after
     /// `since`. `resend` goes out right after the greeting: commands an
     /// earlier connection may not have delivered, which the program runs once.
+    #[cfg(test)]
     pub(crate) fn start(
+        dial: impl Into<Dial>,
+        since: Option<Cursor>,
+        resend: impl IntoIterator<Item = ClientMessage>,
+    ) -> Result<Self> {
+        Self::start_for_pane(String::new(), dial, since, resend)
+    }
+
+    /// [`Self::start`], tagging log lines with the chat's `pane` id.
+    pub(crate) fn start_for_pane(
+        pane: String,
         dial: impl Into<Dial>,
         since: Option<Cursor>,
         resend: impl IntoIterator<Item = ClientMessage>,
@@ -218,7 +229,7 @@ impl Link {
         thread::Builder::new()
             .name("herdr-gui-chat".into())
             .spawn(move || {
-                let error = run(dial, since, queued, &sender, &thread_socket);
+                let error = run(&pane, dial, since, queued, &sender, &thread_socket);
                 if let Ok(mut slot) = thread_end.lock() {
                     *slot = Some(error);
                 }
@@ -273,6 +284,7 @@ impl Drop for Link {
 /// The reader thread: connects, greets through the writer, and reads until
 /// the connection ends, returning why.
 fn run(
+    pane: &str,
     dial: Dial,
     since: Option<Cursor>,
     queued: Receiver<ClientMessage>,
@@ -284,7 +296,7 @@ fn run(
     }
     if let Dial::Remote(target, script) = dial {
         return super::remote_route::with_command(&target, &script, &socket.closed, |command| {
-            run(Dial::Process(command), since, queued, events, socket)
+            run(pane, Dial::Process(command), since, queued, events, socket)
         })
         .unwrap_or_else(Error::Connect);
     }
@@ -312,8 +324,10 @@ fn run(
         if socket.closed.load(Ordering::Acquire) {
             return Error::Closed;
         }
+        let has_shared = matches!(shared, Ok((_, Some(_))));
         tracing::debug!(
-            shared = matches!(shared, Ok((_, Some(_)))),
+            pane,
+            shared = has_shared,
             wait_ms = super::millis_since(asked),
             "Chat asked for a channel on the host's shared SSH connection"
         );
@@ -328,27 +342,54 @@ fn run(
                     sheprd_client::rides_own_master(&host, sheprd_client::SshLane::Stream),
                 ) =>
             {
+                tracing::info!(
+                    pane,
+                    wait_ms = super::millis_since(asked),
+                    "Chat waiting for shared SSH connection on relay host"
+                );
                 Error::NoSharedLogin
             }
-            Ok((command, _channel)) => run(Dial::Process(command), since, queued, events, socket),
+            Err(sheprd_client::Error::Ssh(sheprd_client::ssh::Error::Timeout))
+                if waits_for_shared(&host, false) =>
+            {
+                tracing::info!(
+                    pane,
+                    wait_ms = super::millis_since(asked),
+                    "Chat waiting for shared SSH connection on relay host"
+                );
+                Error::NoSharedLogin
+            }
+            Ok((command, _channel)) => {
+                run(pane, Dial::Process(command), since, queued, events, socket)
+            }
             Err(error) => Error::Remote(error),
         };
     }
     if let Dial::Mux(host, endpoint) = dial {
         let asked = Instant::now();
-        let opened = mux::open(&host, &endpoint);
+        let report = mux::open(&host, &endpoint);
+        let stream_id = match &report.opened {
+            mux::Opened::Stream(stream) => Some(stream.id()),
+            _ => None,
+        };
         tracing::debug!(
-            multiplexed = matches!(opened, mux::Opened::Stream(_)),
-            wait_for_shared = matches!(opened, mux::Opened::WaitForShared),
+            pane,
+            multiplexed = matches!(report.opened, mux::Opened::Stream(_)),
+            wait_for_shared = matches!(report.opened, mux::Opened::WaitForShared),
+            stream_id,
+            lock_wait_ms = report.lock_wait_ms,
+            started_mux = report.started_mux,
+            mux_streams = report.mux_streams,
+            reason = report.reason,
             open_ms = super::millis_since(asked),
             "Chat asked for a stream on the host's multiplexer"
         );
-        let stream = match opened {
+        let stream = match report.opened {
             mux::Opened::Stream(stream) => stream,
             mux::Opened::WaitForShared => return Error::NoSharedLogin,
             mux::Opened::Direct => {
                 let script = super::remote_program_script(&format!("connect {endpoint}"));
-                return run(Dial::Ssh(host, script), since, queued, events, socket);
+                return run(pane, Dial::Ssh(host, script), since, queued, events, socket);
             }
         };
         let parts: Parts = (
@@ -357,21 +398,44 @@ fn run(
             Closer::Stream(stream),
             None,
         );
-        return serve(parts, since, queued, events, socket);
+        return serve(pane, stream_id, parts, since, queued, events, socket);
     }
     let asked = Instant::now();
     match open(dial) {
         Ok(parts) => {
-            tracing::debug!(open_ms = super::millis_since(asked), "Chat link opened");
-            serve(parts, since, queued, events, socket)
+            tracing::debug!(
+                pane,
+                open_ms = super::millis_since(asked),
+                "Chat link opened"
+            );
+            serve(pane, None, parts, since, queued, events, socket)
         }
         Err(error) => Error::Connect(error),
+    }
+}
+
+/// Counts exact bytes read from the framed stream, so logs can report wire
+/// sizes for greetings and snapshots without altering the framing decoder.
+struct CountingReader<R> {
+    inner: R,
+    bytes: u64,
+}
+
+impl<R: Read> Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.inner.read(buf)?;
+        self.bytes = self
+            .bytes
+            .saturating_add(u64::try_from(read).unwrap_or(u64::MAX));
+        Ok(read)
     }
 }
 
 /// Greets over `parts` through a writer thread, and reads until the
 /// connection ends, returning why.
 fn serve(
+    pane: &str,
+    stream_id: Option<sheprd_chat_protocol::mux::StreamId>,
     (reader, writer, closer, tail): Parts,
     since: Option<Cursor>,
     queued: Receiver<ClientMessage>,
@@ -392,6 +456,7 @@ fn serve(
         revision: REVISION,
         since,
         version: VERSION,
+        drafts: false,
     };
     if let Err(error) = thread::Builder::new()
         .name("herdr-gui-chat-writer".into())
@@ -400,22 +465,70 @@ fn serve(
         closer.close();
         return Error::Spawn(error);
     }
-    let mut reader = BufReader::new(reader);
-    let mut greeted = Some(Instant::now());
+    let mut reader = CountingReader {
+        inner: BufReader::new(reader),
+        bytes: 0,
+    };
+    let started = Instant::now();
+    let mut welcome_at: Option<Instant> = None;
+    let mut first_snapshot = true;
     let end = loop {
+        let frame_start = Instant::now();
+        let bytes_before = reader.bytes;
         match read_frame::<_, ServerMessage>(&mut reader) {
-            Ok(Some(message)) => match events.try_send(message) {
-                Ok(()) => {
-                    if let Some(at) = greeted.take() {
+            Ok(Some(message)) => {
+                let frame_bytes = reader.bytes.saturating_sub(bytes_before);
+                let frame_ms = super::millis_since(frame_start);
+                let snapshot_info = match &message {
+                    ServerMessage::Welcome { .. } if welcome_at.is_none() => {
+                        welcome_at = Some(Instant::now());
                         tracing::debug!(
-                            wait_ms = super::millis_since(at),
-                            "Chat program's first frame arrived"
+                            pane,
+                            stream_id,
+                            welcome_ms = super::millis_since(started),
+                            read_ms = frame_ms,
+                            bytes = frame_bytes,
+                            "Chat program greeted"
                         );
+                        None
                     }
+                    ServerMessage::Snapshot { transcript, .. } => Some(transcript.entries.len()),
+                    _ => None,
+                };
+                match events.try_send(message) {
+                    Ok(()) => {
+                        if let Some(entries) = snapshot_info {
+                            let snapshot_ms = super::millis_since(started);
+                            let after_welcome_ms = welcome_at.map(super::millis_since);
+                            if first_snapshot {
+                                first_snapshot = false;
+                                tracing::info!(
+                                    pane,
+                                    stream_id,
+                                    snapshot_ms,
+                                    after_welcome_ms,
+                                    read_ms = frame_ms,
+                                    bytes = frame_bytes,
+                                    entries,
+                                    "Chat snapshot received"
+                                );
+                            } else {
+                                tracing::debug!(
+                                    pane,
+                                    stream_id,
+                                    snapshot_ms,
+                                    read_ms = frame_ms,
+                                    bytes = frame_bytes,
+                                    entries,
+                                    "Chat snapshot received"
+                                );
+                            }
+                        }
+                    }
+                    Err(TrySendError::Full(_)) => break Error::Overflow,
+                    Err(TrySendError::Disconnected(_)) => break Error::NotAttached,
                 }
-                Err(TrySendError::Full(_)) => break Error::Overflow,
-                Err(TrySendError::Disconnected(_)) => break Error::NotAttached,
-            },
+            }
             Ok(None) => break Error::Closed,
             Err(error) => break Error::Read(error),
         }
@@ -424,7 +537,12 @@ fn serve(
     closer.reap();
     // `ssh` says why a remote chat's connection failed only here.
     if let Some(said) = tail.and_then(stderr::Tail::said) {
-        tracing::debug!(error = %end, said, "Chat connection's transport said");
+        tracing::debug!(
+            pane,
+            error = %end,
+            said,
+            "Chat connection's transport said"
+        );
     }
     end
 }

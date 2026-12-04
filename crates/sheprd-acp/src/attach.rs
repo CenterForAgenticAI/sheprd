@@ -117,25 +117,39 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     reader.set_timeout(Some(HELLO_TIMEOUT))?;
     let mut reader = BufReader::new(reader);
     let mut writer = BufWriter::new(writer);
+    let first = match read_frame::<_, serde_json::Value>(&mut reader) {
+        Ok(Some(frame)) => frame,
+        Ok(None) => return Ok(()),
+        Err(_) => {
+            let reason = ByeReason::Handshake;
+            return Ok(write_frame(&mut writer, &ServerMessage::Bye { reason })?);
+        }
+    };
+    if first.get("type").and_then(serde_json::Value::as_str) == Some(crate::steer_hook::POP_TYPE) {
+        let session_id = serde_json::from_value::<crate::steer_hook::PopRequest>(first)
+            .ok()
+            .and_then(|request| request.session_id);
+        return serve_steer_pop(session_id, &mut reader, &mut writer, inputs);
+    }
     let mut downgrade;
-    let since = match read_frame::<_, ClientMessage>(&mut reader) {
-        Ok(Some(ClientMessage::Hello {
+    let since = match serde_json::from_value::<ClientMessage>(first) {
+        Ok(ClientMessage::Hello {
+            drafts,
             revision,
             since,
             version,
             ..
-        })) if version == VERSION => {
-            downgrade = Downgrade::new(revision);
+        }) if version == VERSION => {
+            downgrade = Downgrade::new(revision, drafts);
             // An older client starts from a snapshot, which tells its
             // downgrade what the client holds.
             since.filter(|_| downgrade.current())
         }
-        Ok(Some(ClientMessage::Hello { .. })) => {
+        Ok(ClientMessage::Hello { .. }) => {
             let reason = ByeReason::Version { supported: VERSION };
             return Ok(write_frame(&mut writer, &ServerMessage::Bye { reason })?);
         }
-        Ok(None) => return Ok(()),
-        Ok(Some(_)) | Err(_) => {
+        Ok(_) | Err(_) => {
             let reason = ByeReason::Handshake;
             return Ok(write_frame(&mut writer, &ServerMessage::Bye { reason })?);
         }
@@ -188,6 +202,64 @@ fn serve(connection: Connection, inputs: &Sender<Input>) -> Result<()> {
     }
     let _ = inputs.send(Input::Detach(conn));
     closer.close();
+    Ok(())
+}
+
+/// Releases a leased `steer_pop` batch back to the session if `serve_steer_pop`
+/// exits before confirming delivery.
+struct SteerLeaseGuard<'a> {
+    epoch: u64,
+    ids: Vec<CommandId>,
+    inputs: &'a Sender<Input>,
+}
+
+impl Drop for SteerLeaseGuard<'_> {
+    fn drop(&mut self) {
+        if !self.ids.is_empty() {
+            let ids = std::mem::take(&mut self.ids);
+            let _ = self.inputs.send(Input::SteerConfirm {
+                delivered: false,
+                epoch: self.epoch,
+                ids,
+            });
+        }
+    }
+}
+
+fn serve_steer_pop(
+    session_id: Option<String>,
+    reader: &mut BufReader<sheprd_client::private_endpoint::Reader>,
+    writer: &mut BufWriter<sheprd_client::private_endpoint::Writer>,
+    inputs: &Sender<Input>,
+) -> Result<()> {
+    let (reply, answer) = bounded::<crate::session::SteerLease>(1);
+    let lease = if inputs.send(Input::SteerPop { reply, session_id }).is_ok() {
+        answer.recv_timeout(HELLO_TIMEOUT).unwrap_or_default()
+    } else {
+        crate::session::SteerLease::default()
+    };
+    let mut guard = SteerLeaseGuard {
+        epoch: lease.epoch,
+        ids: lease.ids,
+        inputs,
+    };
+    let payload = crate::steer_hook::PopReply::new(lease.messages);
+    if write_frame(writer, &payload).is_err() {
+        return Ok(());
+    }
+    if guard.ids.is_empty() {
+        return Ok(());
+    }
+    let delivered = matches!(
+        read_frame::<_, crate::steer_hook::PopAck>(reader),
+        Ok(Some(ack)) if ack.kind == crate::steer_hook::ACK_TYPE
+    );
+    let ids = std::mem::take(&mut guard.ids);
+    let _ = inputs.send(Input::SteerConfirm {
+        delivered,
+        epoch: guard.epoch,
+        ids,
+    });
     Ok(())
 }
 

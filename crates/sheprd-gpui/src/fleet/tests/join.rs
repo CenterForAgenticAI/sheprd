@@ -188,26 +188,43 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
             &our_fleet,
             std::slice::from_ref(&host),
             &[],
+            &[],
             prove,
         )
         .unwrap(),
         Asked::MissingLog(host.clone())
     );
-    // Removed host answering with no fleet -> NotInFleet (never handed log).
-    assert!(matches!(
+    // Removed host answering with no fleet -> Removed (never handed log or auto-invited).
+    assert_eq!(
         classify_answer_with(
             empty.clone(),
             "n1",
             &our_fleet,
             &[],
             std::slice::from_ref(&host),
+            &[],
             prove,
-        ),
-        Err(Error::NotInFleet)
-    ));
+        )
+        .unwrap(),
+        Asked::Removed(host.clone())
+    );
+    // Removed member answering with no fleet -> Removed (never handed log or auto-invited).
+    assert_eq!(
+        classify_answer_with(
+            empty.clone(),
+            "n1",
+            &our_fleet,
+            &[],
+            &[],
+            std::slice::from_ref(&host),
+            prove,
+        )
+        .unwrap(),
+        Asked::Removed(host.clone())
+    );
     // Stranger answering with no fleet -> NotInFleet.
     assert!(matches!(
-        classify_answer_with(empty, "n1", &our_fleet, &["other".into()], &[], prove),
+        classify_answer_with(empty, "n1", &our_fleet, &["other".into()], &[], &[], prove),
         Err(Error::NotInFleet)
     ));
     // Live host answering for our fleet -> Fleet.
@@ -218,6 +235,7 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
             "n2",
             &our_fleet,
             std::slice::from_ref(&host),
+            &[],
             &[],
             prove,
         )
@@ -233,6 +251,7 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
             &our_fleet,
             std::slice::from_ref(&host),
             &[],
+            &[],
             prove,
         )
         .unwrap(),
@@ -241,7 +260,7 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
     // Another fleet -> OtherFleet.
     let elsewhere = applied(&"e".repeat(64), vec!["h2".into()], Some(&host));
     assert!(matches!(
-        classify_answer_with(elsewhere, "n3", &our_fleet, &[host], &[], prove),
+        classify_answer_with(elsewhere, "n3", &our_fleet, &[host], &[], &[], prove),
         Err(Error::OtherFleet)
     ));
 }

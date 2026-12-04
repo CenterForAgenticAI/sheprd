@@ -3,8 +3,8 @@
 
 mod discovery;
 
-pub(crate) use discovery::find_agent_for_pr;
 pub use discovery::{discover_open_agents, expand_issue_prompt, expand_pr_prompt};
+pub(crate) use discovery::{find_agent_for_pr, git_branch, git_common_dir};
 
 use crate::{
     chat,
@@ -17,9 +17,7 @@ use crate::{
     store::AgentRow,
     usage,
 };
-use discovery::{
-    active_issue_branches, git_common_dir, is_herdr_idle, prompt_open_agent, unique_issue_branch,
-};
+use discovery::{active_issue_branches, is_herdr_idle, prompt_open_agent, unique_issue_branch};
 use sha2::{Digest, Sha256};
 use sheprd_automation::{AgentMode, Dedupe, IssueSort, PrCondition, report::Tokens};
 use sheprd_chat_protocol::EndpointId;
@@ -51,6 +49,8 @@ pub struct LaunchAgent<'a> {
     pub follow_ups: &'a [String],
     pub worktree: Option<&'a str>,
     pub base: Option<&'a str>,
+    /// A space to open a new tab in instead of a new worktree.
+    pub space: Option<&'a str>,
     pub wait: Option<Duration>,
 }
 
@@ -90,23 +90,28 @@ pub fn execute_agent(
     step: &LaunchAgent<'_>,
     until: Until<'_>,
 ) -> Outcome {
-    let repo = context.repo.ok_or(Error::NoRepository)?;
-    let branch = step.worktree.map(str::to_owned).unwrap_or_else(|| {
-        format!(
-            "automate/{}-{}-{}",
-            context.script_name, context.run, step.position
-        )
-    });
-    let launched = launch_one(
-        context,
-        repo,
-        &branch,
-        step.base,
-        step.harness,
-        step.mode,
-        step.position,
-        until,
-    )?;
+    let launched = match step.space {
+        Some(space) => launch_in_space(context, space, step.harness, step.mode, step.position)?,
+        None => {
+            let repo = context.repo.ok_or(Error::NoRepository)?;
+            let branch = step.worktree.map(str::to_owned).unwrap_or_else(|| {
+                format!(
+                    "automate/{}-{}-{}",
+                    context.script_name, context.run, step.position
+                )
+            });
+            launch_one(
+                context,
+                repo,
+                &branch,
+                step.base,
+                step.harness,
+                step.mode,
+                step.position,
+                until,
+            )?
+        }
+    };
     if let Err(error) = deliver_turns(
         context.drive,
         &launched.pane,
@@ -670,6 +675,54 @@ fn record_existing_agent(
         .track_existing_agent(&row, baseline, start_of_day())?;
     drop(context.reserved.take());
     Ok(())
+}
+
+/// Opens a tab in an existing space (Herdr workspace) and starts the
+/// agent or native chat there, in the space's own checkout.
+fn launch_in_space(
+    context: &StepContext<'_>,
+    space: &str,
+    harness: &str,
+    mode: AgentMode,
+    agent_position: u32,
+) -> Result<Launched, Error> {
+    let Drive::Herdr(herdr) = context.drive else {
+        return Err(Error::SpacesNeedHerdr);
+    };
+    // A chat needs its program: look before opening a tab, so a missing
+    // one leaves no empty tab behind.
+    let acp = match mode {
+        AgentMode::Chat => {
+            Some(chat::find_program().ok_or(Error::Chat(chat::Error::ProgramMissing))?)
+        }
+        AgentMode::Terminal => None,
+    };
+    herdr.ensure_server()?;
+    let label = format!("{}-{}", context.script_name, context.run);
+    let pane = herdr.create_tab(space, &label)?;
+    let chat_endpoint = match acp {
+        None => {
+            herdr.start_agent(&label, harness, &pane)?;
+            None
+        }
+        Some(acp) => {
+            let endpoint = EndpointId::random();
+            herdr.start_chat_in_pane(&pane, &acp, harness, &endpoint)?;
+            Some(endpoint)
+        }
+    };
+    let cwd = herdr
+        .list_workspaces()
+        .ok()
+        .and_then(|open| open.into_iter().find(|workspace| workspace.id == space))
+        .and_then(|workspace| workspace.path)
+        .unwrap_or_default();
+    record_tracked_agent(context, agent_position, harness, &pane, &cwd)?;
+    Ok(Launched {
+        pane,
+        cwd,
+        chat_endpoint,
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

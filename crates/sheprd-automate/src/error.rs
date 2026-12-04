@@ -26,6 +26,11 @@ pub enum Error {
     NotAutomation(PathBuf),
     #[error("{0} is not approved on this host in its current form; run `sheprd-automate approve`")]
     NotApproved(String),
+    #[error("{script} has no such trigger declared with for_each = \"{for_each}\"")]
+    NotForEach {
+        script: String,
+        for_each: &'static str,
+    },
     #[error("{} is not a git repository", .0.display())]
     NotRepository(PathBuf),
     #[error("run {0} is not running")]

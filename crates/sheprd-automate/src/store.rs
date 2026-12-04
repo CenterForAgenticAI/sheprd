@@ -18,7 +18,7 @@ pub use rows::{
 };
 pub use wal::WalCheckpoint;
 
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+pub(crate) const SCHEMA_VERSION: i64 = 4;
 /// What each older schema needs to become the next one.
 const MIGRATIONS: &[(i64, &str)] = &[
     (
@@ -37,6 +37,11 @@ const MIGRATIONS: &[(i64, &str)] = &[
              script TEXT NOT NULL, kind TEXT NOT NULL, item_key TEXT NOT NULL,
              fingerprint TEXT NOT NULL, pane TEXT, dispatched_at INTEGER NOT NULL,
              PRIMARY KEY (script, kind, item_key, fingerprint));",
+    ),
+    (
+        3,
+        "ALTER TABLE runs ADD COLUMN input TEXT;
+         ALTER TABLE requests ADD COLUMN input TEXT;",
     ),
 ];
 const SCHEMA: &str = "
@@ -57,7 +62,7 @@ CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT, path TEXT NOT NULL, name TEXT NOT NULL,
     trigger INTEGER NOT NULL, trigger_name TEXT, reason TEXT NOT NULL, scheduled INTEGER,
     hash TEXT NOT NULL, started_at INTEGER NOT NULL, finished_at INTEGER,
-    state TEXT NOT NULL, detail TEXT, steps INTEGER NOT NULL DEFAULT 0,
+    state TEXT NOT NULL, detail TEXT, steps INTEGER NOT NULL DEFAULT 0, input TEXT,
     UNIQUE (path, trigger, scheduled));
 CREATE INDEX IF NOT EXISTS runs_by_path ON runs (path, id);
 CREATE TABLE IF NOT EXISTS steps (
@@ -82,7 +87,7 @@ CREATE TABLE IF NOT EXISTS agent_days (
     cache_write INTEGER NOT NULL, PRIMARY KEY (run, position, day));
 CREATE TABLE IF NOT EXISTS requests (
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, path TEXT, argument TEXT,
-    created_at INTEGER NOT NULL, taken_at INTEGER);
+    created_at INTEGER NOT NULL, taken_at INTEGER, input TEXT);
 CREATE TABLE IF NOT EXISTS daemon (
     id INTEGER PRIMARY KEY CHECK (id = 1), pid INTEGER, version TEXT, started_at INTEGER,
     beat_at INTEGER, paused_all INTEGER NOT NULL DEFAULT 0);
@@ -484,8 +489,8 @@ impl Store {
     pub fn start_run(&self, run: &NewRun) -> Result<Option<i64>> {
         let mut statement = self.connection.prepare_cached(
             "INSERT OR IGNORE INTO runs
-                 (path, name, trigger, trigger_name, reason, scheduled, hash, started_at, state)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running')",
+                 (path, name, trigger, trigger_name, reason, scheduled, hash, started_at, state, input)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'running', ?9)",
         )?;
         let inserted = statement.execute(params![
             run.path,
@@ -495,7 +500,8 @@ impl Store {
             rows::reason_name(run.reason),
             run.scheduled,
             run.hash,
-            run.started_at
+            run.started_at,
+            rows::input_column(run.input.as_ref())
         ])?;
         Ok((inserted > 0).then(|| self.connection.last_insert_rowid()))
     }
@@ -807,11 +813,12 @@ impl Store {
     // Requests from commands to the daemon
 
     pub fn push_request(&self, kind: &RequestKind, now: i64) -> Result<i64> {
-        let (name, path, argument) = kind.columns();
+        let (name, path, argument, input) = kind.columns();
         let mut statement = self.connection.prepare_cached(
-            "INSERT INTO requests (kind, path, argument, created_at) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO requests (kind, path, argument, created_at, input)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
-        statement.execute(params![name, path, argument, now])?;
+        statement.execute(params![name, path, argument, now, input])?;
         Ok(self.connection.last_insert_rowid())
     }
 
@@ -823,7 +830,7 @@ impl Store {
         let mut requests = {
             let mut statement = transaction.prepare_cached(
                 "UPDATE requests SET taken_at = ?1 WHERE taken_at IS NULL
-                 RETURNING id, kind, path, argument, created_at",
+                 RETURNING id, kind, path, argument, created_at, input",
             )?;
             statement
                 .query_map(params![now], Request::read)?

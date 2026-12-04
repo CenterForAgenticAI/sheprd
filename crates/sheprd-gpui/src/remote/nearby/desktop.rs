@@ -9,7 +9,9 @@
 //! `ssh` to a machine added this way goes through its relays.
 
 use super::Error;
-use sheprd_remote_control::control::desktop::{MAX_LINE, PairInput, PairOutput};
+use sheprd_remote_control::control::desktop::{
+    DesktopEnrolled, DesktopKeys, DesktopSaved, MAX_LINE, PairInput, PairOutput,
+};
 use std::{
     io::{self, BufRead as _, Read as _, Write as _},
     path::PathBuf,
@@ -197,4 +199,68 @@ impl Pairing {
 fn reap(mut child: Child) {
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Runs `sheprd-remote-control desktop-keys` to load or create this computer's
+/// desktop public keys and read its own relay host id if present. Blocking.
+pub(crate) fn keys() -> Result<DesktopKeys, String> {
+    use crate::i18n::errors::Localize as _;
+    let program = crate::bundled::locate(crate::remote::service::PROGRAM)
+        .ok_or_else(|| Error::Missing(crate::remote::service::PROGRAM).localize())?;
+    let state_dir: PathBuf =
+        crate::remote::state_dir().map_err(|_| Error::NoStateDir.localize())?;
+    let output = sheprd_client::new_command(program)
+        .arg("desktop-keys")
+        .arg("--state-dir")
+        .arg(state_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| Error::Spawn(error).localize())?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if message.is_empty() {
+            crate::i18n::fl!("devices-nearby-desktop-keys-failed")
+        } else {
+            message
+        });
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| Error::Malformed(error).localize())
+}
+
+/// Runs `sheprd-remote-control desktop-save` to write a target's relay record
+/// and pinned SSH host keys locally. Blocking.
+pub(crate) fn save_enrolled(enrolled: &DesktopEnrolled) -> Result<DesktopSaved, String> {
+    use crate::i18n::errors::Localize as _;
+    let program = crate::bundled::locate(crate::remote::service::PROGRAM)
+        .ok_or_else(|| Error::Missing(crate::remote::service::PROGRAM).localize())?;
+    let state_dir: PathBuf =
+        crate::remote::state_dir().map_err(|_| Error::NoStateDir.localize())?;
+    let payload =
+        serde_json::to_vec(enrolled).map_err(|error| Error::Malformed(error).localize())?;
+    let mut child = sheprd_client::new_command(program)
+        .arg("desktop-save")
+        .arg("--state-dir")
+        .arg(state_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| Error::Spawn(error).localize())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(&payload);
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| Error::Spawn(error).localize())?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(if message.is_empty() {
+            crate::i18n::fl!("devices-nearby-desktop-save-failed")
+        } else {
+            message
+        });
+    }
+    serde_json::from_slice(&output.stdout).map_err(|error| Error::Malformed(error).localize())
 }

@@ -44,6 +44,16 @@ struct Composer: View {
     /// The last message on its way to a terminal: the next waits for it, so
     /// two messages never interleave their pictures, words, and Enter.
     @State private var terminalSend: Task<Void, Never>?
+    /// This composer's side of the draft every client of the chat shares.
+    @State private var shared = DraftSync()
+    /// Whether the keyboard is composing marked text, which a draft from
+    /// elsewhere waits for.
+    @State private var composing = false
+    /// The pause after typing before the draft is shared.
+    @State private var sharing: Task<Void, Never>?
+    /// The last draft on its way to the computer: the next waits for it, so
+    /// an older one never lands last.
+    @State private var draftSend: Task<Void, Never>?
 
     /// Whether nothing can be sent: a read-only transcript, unless what is
     /// typed goes to the agent's terminal.
@@ -60,7 +70,7 @@ struct Composer: View {
             }
             HStack(alignment: .bottom, spacing: 10) {
                 attachMenu
-                ComposerField(placeholder: "Message \(transcript.agent)", text: $draft, focused: $focused) { images in
+                ComposerField(placeholder: "Message \(transcript.agent)", text: $draft, focused: $focused, composing: $composing) { images in
                     for image in images.prefix(4 - pictures.count) { add(image) }
                 }
                 .disabled(readOnly)
@@ -121,51 +131,52 @@ struct Composer: View {
             // Said here too: the camera hides this composer without ending
             // it, and coming back with the same words changes nothing.
             model.fleet.composer(id, in: key, drafted: !draft.isEmpty || !pictures.isEmpty)
+            // What it opened with may give way to a draft begun elsewhere;
+            // words typed from now on may not.
+            shared.restored(draft)
+            observeSharedDraft()
         }
         .onDisappear {
+            shareDraft()
             if !draft.isEmpty || !pictures.isEmpty {
                 model.drafts[key] = ComposerDraft(text: draft, pictures: pictures)
             }
             saveDraft()
             model.fleet.composerClosed(id, in: key)
         }
+        .onChange(of: transcript.draft) { observeSharedDraft() }
+        .onChange(of: composing) { _, now in if !now { observeSharedDraft() } }
+        .onChange(of: draft) { shareDraftSoon() }
         .onChange(of: draft.isEmpty && pictures.isEmpty) { _, empty in
             model.fleet.composer(id, in: key, drafted: !empty)
         }
         // The app may be ended while in the background, with no
         // disappearing first.
-        .onChange(of: scenePhase) { _, phase in if phase == .background { saveDraft() } }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .background else { return }
+            shareDraft()
+            saveDraft()
+        }
     }
 
     // MARK: Parts
 
+    /// Drawn apart from the composer, which redraws with each word the
+    /// agent streams: a menu drawn again while open jumps back to its top.
     private var attachMenu: some View {
-        Menu {
-            Section {
-                if clipboardHasImage {
-                    Button("Paste Photo", systemImage: "doc.on.clipboard") { pastePhotos() }
-                }
-                Button("Photo Library", systemImage: "photo.on.rectangle") { choosingPhotos = true }
-                if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                    Button("Take Photo", systemImage: "camera") { takingPhoto = true }
-                }
-            }
-            .disabled(pictures.count >= 4)
-            let shortcuts = model.shortcuts.shortcuts.filter(\.isUsable)
-            if !shortcuts.isEmpty {
-                Section("Shortcuts") {
-                    ForEach(shortcuts) { shortcut in
-                        Button(shortcut.label, systemImage: "text.bubble") { use(shortcut) }
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "plus").font(.body.bold()).frame(width: 36, height: 36)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .disabled(readOnly)
-        .accessibilityLabel("Add a picture or shortcut")
+        AttachMenu(
+            key: key,
+            destination: destination,
+            clipboardHasImage: clipboardHasImage,
+            full: pictures.count >= 4,
+            shortcuts: model.shortcuts.shortcuts.filter(\.isUsable),
+            readOnly: readOnly,
+            paste: pastePhotos,
+            choose: { choosingPhotos = true },
+            take: { takingPhoto = true },
+            use: use
+        )
+        .equatable()
     }
 
     @ViewBuilder
@@ -351,6 +362,56 @@ struct Composer: View {
         model.fleet.save(draft: saved, for: key, by: id)
     }
 
+    // MARK: Shared draft
+
+    /// Takes the chat's shared draft into the composer when another client
+    /// changed it and nothing typed here waits to be shared. Only the words
+    /// are shared, never the pictures.
+    private func observeSharedDraft() {
+        guard destination == .chat, !composing else { return }
+        // From the store, which is current even in a task that outlived the
+        // view it began in; `transcript` is the value it was drawn with.
+        if let text = shared.observe(store.transcript?.draft ?? transcript.draft, typed: draft) {
+            draft = text
+        } else {
+            // A draft restored here goes out once the program's is known.
+            shareDraftSoon()
+        }
+    }
+
+    /// Shares what is typed once typing pauses.
+    private func shareDraftSoon() {
+        guard destination == .chat else { return }
+        sharing?.cancel()
+        sharing = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, !composing else { return }
+            shareDraft()
+        }
+    }
+
+    /// Tells the chat what the composer holds now, when it does not know
+    /// yet. A draft that fails to go out is not shown as a problem: the
+    /// next edit or draft seen tries again.
+    private func shareDraft() {
+        sharing?.cancel()
+        sharing = nil
+        guard destination == .chat, !readOnly, let command = shared.edited(draft) else { return }
+        let text = draft
+        let fleet = model.fleet
+        let key = key
+        let before = draftSend
+        draftSend = Task {
+            await before?.value
+            let failure = await fleet.send(command, to: key)
+            // Until it arrives, a draft from elsewhere waits; once it has,
+            // that draft is weighed. One that failed goes again with the
+            // next edit or draft seen, never in a loop while offline.
+            shared.delivered(text, reached: failure == nil)
+            if failure == nil { observeSharedDraft() }
+        }
+    }
+
     /// The clipboard's pictures, read from the attach menu. Unlike a paste
     /// in the field, iOS may ask before letting the app read them.
     private func pastePhotos() {
@@ -382,6 +443,8 @@ struct Composer: View {
         draft = ""
         pictures = []
         dictation.reset()
+        // At once, so the other composers empty with this one.
+        shareDraft()
         saveDraft()
         let outgoing = store.sending(text, uploads: sentPictures.map(\.progress))
         Task {
@@ -520,5 +583,54 @@ struct CameraPicker: UIViewControllerRepresentable {
             done(nil)
             picker.dismiss(animated: true)
         }
+    }
+}
+
+/// The composer's attach menu: pictures, and the text shortcuts. It is
+/// drawn again only when what it offers changes; its actions belong to the
+/// composer of `key` and `destination`.
+private struct AttachMenu: View, Equatable {
+    let key: PaneKey
+    let destination: Composer.Destination
+    let clipboardHasImage: Bool
+    let full: Bool
+    let shortcuts: [TextShortcut]
+    let readOnly: Bool
+    let paste: () -> Void
+    let choose: () -> Void
+    let take: () -> Void
+    let use: (TextShortcut) -> Void
+
+    nonisolated static func == (a: Self, b: Self) -> Bool {
+        a.key == b.key && a.destination == b.destination && a.clipboardHasImage == b.clipboardHasImage && a.full == b.full
+            && a.shortcuts == b.shortcuts && a.readOnly == b.readOnly
+    }
+
+    var body: some View {
+        Menu {
+            Section {
+                if clipboardHasImage {
+                    Button("Paste Photo", systemImage: "doc.on.clipboard", action: paste)
+                }
+                Button("Photo Library", systemImage: "photo.on.rectangle", action: choose)
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    Button("Take Photo", systemImage: "camera", action: take)
+                }
+            }
+            .disabled(full)
+            if !shortcuts.isEmpty {
+                Section("Shortcuts") {
+                    ForEach(shortcuts) { shortcut in
+                        Button(shortcut.label, systemImage: "text.bubble") { use(shortcut) }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "plus").font(.body.bold()).frame(width: 36, height: 36)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .disabled(readOnly)
+        .accessibilityLabel("Add a picture or shortcut")
     }
 }

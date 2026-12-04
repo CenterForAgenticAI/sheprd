@@ -124,12 +124,16 @@ impl SheprdWindow {
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .when_some(status, |row, status| {
+                        let tooltip = crate::truncate::one_line(&status, 300);
                         row.child(
                             div()
                                 .id("connection-message")
                                 .debug_selector(|| "connection-message".into())
                                 .role(Role::Label)
                                 .aria_value(status.clone())
+                                .min_w_0()
+                                .truncate()
+                                .tooltip(self.hint(tooltip))
                                 .child(status),
                         )
                     })
@@ -160,6 +164,7 @@ impl SheprdWindow {
             .children(self.render_listening_ports(cx))
             .children(self.render_system_load())
             .children(self.render_gpu_load())
+            .children(self.render_disk_space())
             .children(self.render_network_quality(cx))
             .children(self.machines_status(cx))
             .children(self.caffeine_button(items.keep_awake, cx))

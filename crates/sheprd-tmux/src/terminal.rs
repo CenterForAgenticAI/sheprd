@@ -1,5 +1,5 @@
 use super::{
-    Error, Result, Tmux,
+    Error, HostCommand, Result, Tmux,
     control::{self, Message},
 };
 use sheprd_backend::{
@@ -7,6 +7,7 @@ use sheprd_backend::{
 };
 use sheprd_terminal::{Emulator, Surface};
 use std::{
+    any::Any,
     fmt::Write as _,
     io::{BufReader, Write},
     process::{Child, Stdio},
@@ -14,14 +15,19 @@ use std::{
     time::Duration,
 };
 
-struct Client(Child);
+struct Client {
+    child: Child,
+    /// Shared transport lease (such as an SSH mux channel), dropped only after
+    /// `child` has been killed and reaped in [`Drop::drop`].
+    _lease: Option<Box<dyn Any + Send>>,
+}
 
 impl Drop for Client {
     fn drop(&mut self) {
         // The child is only the attaching client. Dropping a view must leave
         // the server and its program running.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -98,22 +104,25 @@ impl TmuxTerminal {
         })
     }
 
-    fn control(
-        mut cmd: std::process::Command,
+    pub(super) fn control(
+        host_cmd: HostCommand,
         pane: String,
         emulator: Emulator,
         history_limit: usize,
         size: Size,
         role: Role,
     ) -> Result<Self> {
-        let mut client = Client(
-            cmd.stdin(Stdio::piped())
+        let (mut cmd, lease) = host_cmd.into_parts();
+        let mut client = Client {
+            child: cmd
+                .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()?,
-        );
-        let mut stdin = client.0.stdin.take().ok_or(Error::Invalid)?;
-        let stdout = client.0.stdout.take().ok_or(Error::Invalid)?;
+            _lease: lease,
+        };
+        let mut stdin = client.child.stdin.take().ok_or(Error::Invalid)?;
+        let stdout = client.child.stdout.take().ok_or(Error::Invalid)?;
         // The reader first seeds the emulator at the pane's actual size;
         // a driving view then asks for its own size.
         const DIMENSIONS: &str = "#{history_size} #{pane_height} #{pane_width} #{alternate_on} #{alternate_saved_x} #{alternate_saved_y}";

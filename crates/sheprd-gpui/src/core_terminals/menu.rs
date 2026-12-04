@@ -125,15 +125,20 @@ pub(crate) fn clean_name(name: &str) -> Option<String> {
 
 impl SheprdWindow {
     /// The rows the menu offers, in Herdr's order. A mirror only watches,
-    /// so it neither splits nor mirrors again.
+    /// so it neither splits nor mirrors again; one of the Herdr desktop
+    /// app's tabs is arranged there, so it offers what changes nothing of
+    /// Herdr's.
     pub(crate) fn core_menu_actions(&self, target: &Target, cx: &App) -> Vec<Action> {
         let Some(shown) = self.core_terminals.tabs.get(&target.tab()) else {
             return Vec::new();
         };
+        if super::herdr_app::is_herdr_app_tab(target.tab(), cx) {
+            return self.herdr_app_menu_actions(target, cx);
+        }
         match target {
             Target::Tab(tab) => {
                 let mut actions = vec![Action::NewTab, Action::Rename];
-                if !self.core_tab_moves(*tab).is_empty() {
+                if !self.core_tab_moves(*tab, cx).is_empty() {
                     actions.push(Action::MoveToWorkspace);
                 }
                 if let Some(terminal) = self.core_convertible_pane(*tab) {
@@ -204,6 +209,37 @@ impl SheprdWindow {
         });
     }
 
+    /// [`Self::core_menu_actions`] of one of the Herdr desktop app's tabs:
+    /// muting and closing the tab, which only hides it, and favoriting,
+    /// zooming, and looking into a pane.
+    fn herdr_app_menu_actions(&self, target: &Target, cx: &App) -> Vec<Action> {
+        let tab = target.tab();
+        let mut actions = Vec::new();
+        match target {
+            Target::Tab(_) => {
+                actions.push(Action::Mute(self.core_mute_row(tab, cx)));
+                actions.push(Action::Close);
+            }
+            Target::Pane { terminal, .. } => {
+                if let Some(star) = self.core_pane_favorite(tab, terminal) {
+                    actions.push(Action::Favorite {
+                        favorite: star.favorite,
+                    });
+                }
+                if let Some(shown) = self.core_terminals.tabs.get(&tab)
+                    && shown.panes.count() > 1
+                {
+                    let zoomed = shown.zoom.is_open() && shown.zoomed.as_ref() == Some(terminal);
+                    actions.push(if zoomed { Action::Unzoom } else { Action::Zoom });
+                }
+                if self.core_processes_source(tab, terminal).is_some() {
+                    actions.push(Action::Processes);
+                }
+            }
+        }
+        actions
+    }
+
     /// Opens the rename dialog of the focused herdr-core tab or pane, as its
     /// menu's Rename row would, just below the tab strip.
     pub(super) fn rename_core(
@@ -241,6 +277,10 @@ impl SheprdWindow {
             return;
         }
         if action == Action::Rename {
+            if self.refuse_herdr_app_tab(tab, cx) {
+                self.dismiss_menu(window, cx);
+                return;
+            }
             let current = self.core_name(&target).unwrap_or_default();
             let input = cx.new(SearchInput::new);
             input.update(cx, |input, cx| {
@@ -417,6 +457,10 @@ impl SheprdWindow {
         }
         // A mirror's pane stops watching; the terminal runs on.
         let (mirror, host) = (shown.observe, shown.host.clone());
+        // Herdr's pane is closed there; closing its tab hides it here.
+        if self.refuse_herdr_app_tab(tab, cx) {
+            return;
+        }
         if self.remove_core_pane(tab, &terminal, window, cx) && !mirror {
             self.end_core_terminal(&host, terminal);
         }
@@ -442,7 +486,7 @@ impl SheprdWindow {
                 .map(|row| Row::Move(row.destination, row.place))
                 .collect(),
             (Target::Tab(tab), Some(Page::CoreMove)) => self
-                .core_tab_moves(*tab)
+                .core_tab_moves(*tab, cx)
                 .into_iter()
                 .map(|row| Row::Move(row.destination, row.place))
                 .collect(),

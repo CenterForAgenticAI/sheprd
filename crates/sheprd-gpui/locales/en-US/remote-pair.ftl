@@ -22,6 +22,16 @@ remote-pair-try-again = Try again
 # A phone that gave no name.
 remote-pair-unnamed = A device
 
+# Asked before the first device is paired, while no relay is set. Sheprd's
+# relays are servers Sheprd runs; the answer is saved and not asked again.
+remote-pair-relays-title = Enable relays?
+remote-pair-relays-detail = This allows devices not on the same network to reach this computer, through Sheprd's relays.
+remote-pair-relays-note = Relays see only encrypted traffic, and this computer connects to them only while a paired device uses them. Change this any time in Settings > Remote control.
+remote-pair-relays-on = Enable relays
+remote-pair-relays-off = Only this network
+remote-pair-relays-enabling = Turning on relays…
+remote-pair-relays-enabling-detail = Remote control restarts with them, then shows the code to scan.
+
 # A phone or computer nearby agreed on a code over Bluetooth and shows it;
 # its request to be allowed follows.
 remote-pair-nearby-code = A device nearby shows this code:

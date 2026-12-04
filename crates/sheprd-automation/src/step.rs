@@ -9,7 +9,7 @@ use std::{fmt, time::Duration};
 
 mod types;
 
-pub use types::{AgentMode, Dedupe, IssueSort, PrCondition};
+pub use types::{AgentMode, Dedupe, IssueSort, PrCheck, PrCondition};
 
 /// The `.herdr/worktree.toml` scripts `run` may start; `archive` removes
 /// the worktree, so it stays behind the app's own dialog.
@@ -65,6 +65,7 @@ kinds! {
     IssueAgents => "issue_agents", "issue_agents { harness = \"claude\", mode = \"chat\", sort = \"importance\", limit = 3, prompts = { \"...\" } }", "Pull open issues, sort them, and start agent chats in new worktrees";
     Notify => "notify", "notify(\"text\")", "Post a notification on the host, and in Sheprd when it is open";
     PrAgents => "pr_agents", "pr_agents { when = \"ci_failed\", prompt = \"...\", limit = 4 }", "Check open PRs that have an opened agent and prompt matching agents";
+    PrCheck => "pr_check", "pr_check(\"ci_passed\", { wait = \"30m\", check = false })", "Check the current PR of a for_each = \"pr\" trigger: no_conflicts, ci_passed, greptile_5 or approved; waits while it is pending";
     PromptAgent => "prompt_agent", "prompt_agent { target = \"pane\", prompt = \"...\" }", "Send a prompt to an already-opened agent or native chat";
     Pull => "pull", "pull(\"main\")", "Fast-forward a branch in the repository's main checkout; fails if it is dirty or has diverged";
     Run => "run", "run(\"setup\") or run(\"run\")", "Run the setup or run script from .herdr/worktree.toml and keep its output";
@@ -86,6 +87,10 @@ pub enum Step {
         follow_ups: Vec<String>,
         worktree: Option<String>,
         base: Option<String>,
+        /// A space (Herdr workspace) to open a new tab in, instead of a new
+        /// worktree; usually `fire.space.id`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        space: Option<String>,
         /// Whether the step waits for the agent to finish.
         wait: bool,
     },
@@ -116,6 +121,12 @@ pub enum Step {
         once_per: Dedupe,
         wait: bool,
     },
+    PrCheck {
+        requires: PrCheck,
+        /// How long to wait while GitHub has not decided yet (checks
+        /// running, no Greptile review); `None` decides at once.
+        wait_seconds: Option<u64>,
+    },
     PromptAgent {
         target: String,
         prompt: String,
@@ -144,6 +155,7 @@ impl Step {
             Self::IssueAgents { .. } => Kind::IssueAgents,
             Self::Notify { .. } => Kind::Notify,
             Self::PrAgents { .. } => Kind::PrAgents,
+            Self::PrCheck { .. } => Kind::PrCheck,
             Self::PromptAgent { .. } => Kind::PromptAgent,
             Self::Pull { .. } => Kind::Pull,
             Self::Run { .. } => Kind::Run,
@@ -223,7 +235,10 @@ impl Call {
                     timeout,
                 })
             }
-            Kind::Notify | Kind::Pull | Kind::Run | Kind::Sh => {
+            Kind::Notify | Kind::PrCheck | Kind::Pull | Kind::Run | Kind::Sh => {
+                if kind == Kind::PrCheck {
+                    return read_pr_check(site, first, second);
+                }
                 let step = match kind {
                     Kind::Notify => Step::Notify {
                         text: site.text(first, Text::body("text", 1_024))?,
@@ -275,6 +290,45 @@ impl Call {
             }
         }
     }
+}
+
+fn read_pr_check(site: Site, first: Value, second: Value) -> mlua::Result<Call> {
+    let text = site.text(first, Text::name("requirement"))?;
+    let requires = PrCheck::parse(&text).ok_or_else(|| {
+        site.refuse(crate::Problem::Range {
+            field: "requirement",
+            range: "`no_conflicts`, `ci_passed`, `greptile_5`, or `approved`",
+        })
+    })?;
+    let (check, timeout, wait) = match second {
+        Value::Nil => (true, None, None),
+        Value::Table(table) => {
+            site.only(&table, &["wait", "check", "timeout"])?;
+            let (check, timeout) = options(site, &table)?;
+            let wait = site.optional_duration(
+                &table,
+                "wait",
+                Duration::from_secs(1),
+                MAX_STEP_TIMEOUT,
+                "between 1s and 1d",
+            )?;
+            (check, timeout, wait)
+        }
+        _ => {
+            return Err(site.refuse(crate::Problem::Type {
+                field: "options",
+                expected: "a table such as { wait = \"30m\", check = false }",
+            }));
+        }
+    };
+    Ok(Call {
+        step: Step::PrCheck {
+            requires,
+            wait_seconds: wait.map(|wait| wait.as_secs()),
+        },
+        check,
+        timeout,
+    })
 }
 
 fn read_prompts(site: Site, table: &Table) -> mlua::Result<(String, Vec<String>)> {
@@ -332,19 +386,30 @@ fn read_agent(site: Site, table: &Table) -> mlua::Result<Step> {
             "follow_ups",
             "worktree",
             "base",
+            "space",
             "wait",
             "check",
             "timeout",
         ],
     )?;
     let (prompt, follow_ups) = read_prompts(site, table)?;
+    let space = site.optional_text(table, Text::name("space"))?;
+    let worktree = site.optional_text(table, Text::reference("worktree"))?;
+    let base = site.optional_text(table, Text::reference("base"))?;
+    if space.is_some() && (worktree.is_some() || base.is_some()) {
+        return Err(site.refuse(crate::Problem::Shape {
+            field: "space",
+            rule: "given without `worktree` and `base`: the agent opens in a new tab of the space",
+        }));
+    }
     Ok(Step::Agent {
         harness: site.required_text(table, Text::identifier("harness"))?,
         mode: read_mode(site, table, AgentMode::Terminal)?,
         prompt,
         follow_ups,
-        worktree: site.optional_text(table, Text::reference("worktree"))?,
-        base: site.optional_text(table, Text::reference("base"))?,
+        worktree,
+        base,
+        space,
         wait: site.optional_bool(table, "wait")?.unwrap_or(false),
     })
 }
@@ -499,6 +564,7 @@ impl fmt::Display for Call {
                 follow_ups,
                 worktree,
                 base,
+                space,
                 wait,
             } => {
                 if *mode == AgentMode::Chat {
@@ -506,9 +572,10 @@ impl fmt::Display for Call {
                 } else {
                     write!(f, "agent {harness}")?;
                 }
-                match worktree {
-                    Some(worktree) => write!(f, " in worktree {worktree}")?,
-                    None => f.write_str(" in a new worktree")?,
+                match (space, worktree) {
+                    (Some(space), _) => write!(f, " in a new tab of space {space}")?,
+                    (None, Some(worktree)) => write!(f, " in worktree {worktree}")?,
+                    (None, None) => f.write_str(" in a new worktree")?,
                 }
                 if let Some(base) = base {
                     write!(f, " off {base}")?;
@@ -572,6 +639,19 @@ impl fmt::Display for Call {
                 )?;
                 if *wait {
                     f.write_str(", waits to finish")?;
+                }
+            }
+            Step::PrCheck {
+                requires,
+                wait_seconds,
+            } => {
+                write!(f, "pr_check {}: {requires}", requires.name())?;
+                if let Some(wait) = wait_seconds {
+                    write!(
+                        f,
+                        ", waits up to {} while pending",
+                        crate::schedule::format_duration(Duration::from_secs(*wait))
+                    )?;
                 }
             }
             Step::PromptAgent {

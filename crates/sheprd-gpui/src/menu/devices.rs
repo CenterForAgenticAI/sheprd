@@ -11,6 +11,7 @@ pub(super) mod coder;
 pub(crate) use add_device::enter;
 mod discover;
 mod error;
+mod fleet_choice;
 mod host_key;
 mod host_key_choice;
 mod host_menu;
@@ -315,8 +316,8 @@ impl SheprdWindow {
 
     /// Whether a listed device is connected, which the footer's dot shows.
     fn device_footer_connected(&self) -> bool {
-        self.endpoints.iter().any(|endpoint| {
-            self.device_visible(&endpoint.id) && endpoint.live.status.is_connected()
+        self.endpoints.iter().enumerate().any(|(index, endpoint)| {
+            self.device_visible(&endpoint.id) && self.endpoint_online(index)
         })
     }
 

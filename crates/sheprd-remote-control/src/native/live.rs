@@ -213,7 +213,7 @@ fn handle(
     message: ClientMessage,
     outbound: &Outbound,
 ) -> Option<Refusal> {
-    let (view, since, size, background) = match message {
+    let (view, since, size, background, drafts) = match message {
         ClientMessage::Unsubscribe { view } => {
             tracing::debug!(?view, "a phone stopped following a view");
             views.stop(&view);
@@ -224,10 +224,11 @@ fn handle(
             since,
             size,
             background,
+            drafts,
         } => {
             // Only a chat is followed in the background.
             let background = background && matches!(view, View::Chat { .. });
-            (view, since, size, background)
+            (view, since, size, background, drafts)
         }
         // `run` takes them before they get here.
         ClientMessage::AgentControl { .. } | ClientMessage::Driven { .. } => return None,
@@ -296,7 +297,7 @@ fn handle(
                         }
                     },
                 };
-                follow_chat(state, link, since, out).await;
+                follow_chat(state, link, since, drafts, out).await;
             });
         }
         View::Term { pane } => {
@@ -350,7 +351,7 @@ async fn access_lost(state: &Shared, token: &str, device: &DeviceId) -> ByeReaso
 
 /// Sends home now and after every burst of changes in any chat, the
 /// layout, or the pull requests; never twice the same, and never for
-/// streamed text alone.
+/// streamed text or drafts alone.
 async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
     let mut all = state.hub.subscribe_all();
     let mut layout = state.hub.watch_layout();
@@ -380,7 +381,7 @@ async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
         loop {
             tokio::select! {
                 event = all.recv() => match event {
-                    Ok((_, Event::Change { change, .. })) if matches!(*change, Change::Append { .. }) => continue,
+                    Ok((_, Event::Change { change, .. })) if matches!(*change, Change::Append { .. } | Change::Draft { .. }) => continue,
                     Ok(_) | Err(RecvError::Lagged(_)) => break,
                     Err(RecvError::Closed) => return,
                 },
@@ -401,6 +402,22 @@ async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
         }
         tokio::time::sleep(HOME_COALESCE).await;
         while all.try_recv().is_ok() {}
+    }
+}
+
+/// `event` as a phone reads it: one that does not read drafts gets the
+/// attached-client count in place of each, so its cursor moves on as the
+/// chat's does.
+fn for_phone(event: Event, drafts: bool, link: &Chat) -> Event {
+    match event {
+        Event::Change { change, cursor } if !drafts && matches!(*change, Change::Draft { .. }) => {
+            let count = link.read(|transcript| transcript.clients);
+            Event::Change {
+                change: Arc::new(Change::Clients { count }),
+                cursor,
+            }
+        }
+        event => event,
     }
 }
 
@@ -522,7 +539,13 @@ async fn send_all(out: &Outbound, messages: Vec<ServerMessage>) -> bool {
 /// Sends the chat's opening, then its changes in bursts of
 /// [`CHAT_COALESCE`], until the phone or the chat goes away. A phone that
 /// fell behind the chat's queue is told to reload.
-async fn follow_chat(state: Shared, link: Arc<Chat>, since: Option<Cursor>, out: Outbound) {
+async fn follow_chat(
+    state: Shared,
+    link: Arc<Chat>,
+    since: Option<Cursor>,
+    drafts: bool,
+    out: Outbound,
+) {
     let pane = link.pane.clone();
     let reload = ServerMessage::Reload {
         view: View::Chat { pane: pane.clone() },
@@ -544,7 +567,7 @@ async fn follow_chat(state: Shared, link: Arc<Chat>, since: Option<Cursor>, out:
         let mut batch = Batch::default();
         tokio::select! {
             event = events.recv() => match event {
-                Ok(event) => batch.take(event, &mut held),
+                Ok(event) => batch.take(for_phone(event, drafts, &link), &mut held),
                 Err(_) => {
                     let _ = out.send(reload).await;
                     return;
@@ -570,7 +593,7 @@ async fn follow_chat(state: Shared, link: Arc<Chat>, since: Option<Cursor>, out:
             tokio::select! {
                 () = &mut gather => break,
                 event = events.recv() => match event {
-                    Ok(event) => batch.take(event, &mut held),
+                    Ok(event) => batch.take(for_phone(event, drafts, &link), &mut held),
                     Err(_) => {
                         let _ = out.send(reload).await;
                         return;

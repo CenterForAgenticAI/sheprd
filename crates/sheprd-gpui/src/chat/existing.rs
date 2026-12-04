@@ -271,8 +271,25 @@ fn inspect(
     candidates: &[String],
     cancelled: &AtomicBool,
 ) -> Result<Vec<Binding>, Error> {
+    let started = Instant::now();
     let host = teleport::host_for(&scope.target)?;
-    inspect_host(&host, scope, candidates, cancelled)
+    let result = inspect_host(&host, scope, candidates, cancelled);
+    let elapsed_ms = super::millis_since(started);
+    match &result {
+        Ok(bindings) => tracing::debug!(
+            candidates = candidates.len(),
+            bindings = bindings.len(),
+            elapsed_ms,
+            "Existing agent discovery finished"
+        ),
+        Err(error) => tracing::debug!(
+            candidates = candidates.len(),
+            %error,
+            elapsed_ms,
+            "Existing agent discovery failed"
+        ),
+    }
+    result
 }
 
 fn inspect_host(

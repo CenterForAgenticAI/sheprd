@@ -15,6 +15,7 @@
 // i18n: migrated
 
 mod actions;
+mod chat_runs;
 mod clean;
 mod dialog;
 mod error;
@@ -35,6 +36,11 @@ mod timeline;
 mod tests;
 
 pub(crate) use actions::Action;
+pub(crate) use chat_runs::{
+    ChatAutomation, Mark, Outcome, Scope as ChatScope, offered_for_spaces, strip as chat_strip,
+};
+#[cfg(test)]
+pub(crate) use chat_runs::{ChatRun, tests as chat_fixtures};
 pub(crate) use dialog::Dialog;
 pub use error::Error;
 pub(crate) use format::bytes;
@@ -255,6 +261,8 @@ pub(crate) struct Automations {
     pub(crate) local_version: Option<String>,
     local_version_task: Option<Task<()>>,
     pub(crate) dialog: Option<Dialog>,
+    /// What each chat's automations button chose and started.
+    pub(crate) chats: chat_runs::ChatRuns,
     /// Whether the section was on screen at the last tick, to read again
     /// what is not read on the timer when it comes back.
     shown: bool,
@@ -501,6 +509,7 @@ impl SheprdWindow {
         for machine in due {
             self.read_automation_host(&machine, cx);
         }
+        self.poll_chat_automation_runs(cx);
     }
 
     fn read_automation_host(&mut self, machine: &Machine, cx: &mut Context<Self>) {

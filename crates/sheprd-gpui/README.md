@@ -1357,6 +1357,16 @@ is shared; Intel GPUs report no usage without root and are left out. A remote
 host is probed in the same SSH step as its CPU and memory. While the settings
 are both off no GPU tool runs on any host.
 
+Home volume disk space (usage percentage and free space, turning yellow at 80%
+and red at 90% full) is always shown on the Overview host cards, in the Devices
+overview, and in each host's load tooltip. For the status bar and sidebar, it
+is off by default with a setting each: top-level `show_disk_space = true`, or
+**Disk space** in Settings > Status bar, shows the selected host's in the
+status bar (`[status_bar] disk_detail = "compact"` drops the meter);
+`show_sidebar_disk_space = true`, or **Show disk space** in Settings > Sidebar,
+shows each host's on a sidebar line under its load (layouts with detail lines;
+compact ones add a disk gauge after the host's name).
+
 The coffee cup in the status bar keeps this machine's display on and stops it
 from sleeping when idle, for as long as the cup is full; click it again to let
 go. It is app-wide, so every window shows the same cup. macOS holds power
@@ -2205,6 +2215,20 @@ you remove them or the remote OS cleans its temporary directory: unlike image
 bridge files, they are not owned or deleted by Herdr on disconnect. Network loss
 can prevent cleanup, and kernel-blocked local filesystem operations cannot be
 forcibly interrupted. A copy stalls out after 30 seconds without progress.
+
+To deliver local files or folders directly to any connected SSH or cloud host
+(Linux and macOS clients) without switching panes, drag them over the **Spaces**
+sidebar (or the collapsed sidebar rail). `Local` is hidden while dragging and
+each remote host expands into a drop card with up to three of its open worktrees
+nested inside. Dropping onto a host card delivers to `~/sheprd-inbox/`; dropping
+onto a worktree pill delivers into that checkout's directory (and expands the
+rail when dropped from collapsed mode so inline controls remain visible). Files
+stream atomically via sibling `.sheprd-part.*` staging (dotfiles such as `.env`
+use mode `0600`), folders stream as compressed `tar` archives, and existing names
+are never overwritten (`name (2).ext` is picked instead). Progress sweeps inline
+across the target host or worktree row and survives switching hosts; click **Copy
+path** once finished, **Cancel** while running, or **Retry** if the transfer
+fails (retrying only the remaining undelivered items).
 
 ## Worktree Scripts
 
@@ -4018,6 +4042,26 @@ A config with a `url` but no `mode`, as written before there was a choice,
 keeps using its address. Keep the port fixed: VS Code keeps its settings in
 the page's storage, which belongs to one address.
 
+To keep the token out of the file, as when the file is kept in version
+control, give the address without it and name a file holding it:
+
+```toml
+[code]
+url = "http://127.0.0.1:8000/"
+token_file = "~/.vscode/cli/serve-web-token"
+```
+
+`code serve-web` keeps its token in that file unless given one. The app reads
+it at load, trimmed, and adds it to the address as `?tkn=`; **Settings >
+Code** names the token file, and **Test connection** uses it for
+that address only: an address on another host, port, or scheme, or one typed
+with its own `?tkn=`, is tested without it.
+A `?tkn=` already in `url` that differs is replaced, with a warning. A file
+that is missing, unreadable, or holds no token (characters other than
+`A-Z a-z 0-9 - _`, or over 4 KiB) leaves the address as written and warns,
+naming the file. `mode = "start"` ignores `token_file`, with a warning, since
+the app makes that server's token.
+
 - **Test connection** on that page asks the server whether it answers. A
   server that does shows its build's commit; one that does not says why: the
   connection was refused, the token was refused, or the address is not a
@@ -4708,7 +4752,9 @@ Ctrl+Shift+U is left unbound for
   stays in Herdr. Unpushed commits are not checked by this API. See
   [WORKTREE-DELETION.md](WORKTREE-DELETION.md) for safety limits and sources.
 - Worktree creation sends the clicked `workspace_id`, optional `branch`,
-  `base: "HEAD"`, `focus: true`, and `trust_repository: false`. Blank branches use
+  `base`, `focus: true`, and `trust_repository: false`. The base is the full
+  commit hash the branch form's **Base** dropdown shows; without a listing it
+  is `HEAD`, or `refs/heads/BRANCH` for a linked worktree. Blank branches use
   daemon policy. The daemon's deferred endpoint navigation focuses the result;
   no follow-up focus request or local Git subprocess is used.
 - Title-only tabs, without an added tab number. Externally created workspaces
@@ -4743,7 +4789,7 @@ Ctrl+Shift+U is left unbound for
   (for a linked worktree, through its repository's main checkout, starting from
   the linked worktree's branch). The dialog opens on
   its Branch field with the proposal selected, so typing replaces it. Tab and
-  Shift-Tab move between the search, Name, and Branch fields, selecting the
+  Shift-Tab move between the search, Name, Branch, and Base fields, selecting the
   field's text, and Ctrl-Tab and Ctrl-Shift-Tab step through the dialog's
   tabs; in a listing, Tab moves through its rows. The Branch field formats
   what is typed, pasted, or committed by an input method: whitespace and
@@ -4754,6 +4800,19 @@ Ctrl+Shift+U is left unbound for
   typed is sent as the new workspace's label. The proposed branch follows the
   name, so "Fix login" proposes `worktree/fix-login`, until the Branch field
   is edited; a name with no ASCII letters or digits keeps the random proposal.
+  **Base** chooses the commit a new branch starts from: `HEAD` first, named
+  with its branch and chosen by default, then every local branch by name, each
+  with its commit's first 7 hexadecimal digits in the terminal's monospace face.
+  Click it, or press Space or an arrow key while it has focus, to open the list;
+  Enter picks a row and Escape closes the list. Opening it reads the branches
+  again. The worktree is created from the full hash shown, so a branch that
+  moves or is deleted after it was shown does not change where the checkout
+  starts. Nothing is fetched: the hashes are the local refs'. The dropdown is
+  disabled, with the reason below it, when the typed branch already exists,
+  since no base is used then, and for a Herdr 1 workspace on another host,
+  whose branches the window cannot read; creation then starts from `HEAD`,
+  or from a linked worktree's branch.
+  Pull request, issue, and branch rows of the listing tabs keep their own base.
   As with a typed branch, one that already exists is checked out as it is, at
   its own commit, such as a branch left behind by a removed worktree of the
   same name, and one still checked out elsewhere is refused with Git's

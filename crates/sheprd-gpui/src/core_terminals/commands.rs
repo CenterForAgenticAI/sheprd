@@ -188,6 +188,10 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A mirror would be a tab of Herdr's space that Herdr never lists.
+        if self.refuse_herdr_app_tab(tab, cx) {
+            return;
+        }
         let Some((scope, workspace)) = cx
             .try_global::<Store>()
             .and_then(|store| store.get(tab))

@@ -77,6 +77,7 @@ fn reads_survive_short_reads() {
         revision: REVISION,
         since: None,
         version: VERSION,
+        drafts: false,
     };
     let bytes = encode_frame(&message).unwrap();
     assert_eq!(

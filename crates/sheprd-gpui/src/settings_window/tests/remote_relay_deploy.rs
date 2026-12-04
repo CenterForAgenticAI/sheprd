@@ -10,7 +10,7 @@ const HOME: &str = "https://relay.example.org";
 
 fn with_relay(view: &Entity<SettingsWindow>, cx: &mut VisualTestContext) {
     view.update(cx, |view, cx| {
-        view.config.remote.relays = vec![HOME.into()];
+        view.config.remote.relays = Some(vec![HOME.into()]);
         cx.notify();
     });
     draw(cx);

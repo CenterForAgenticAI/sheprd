@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod error;
+pub mod herdr_app;
 pub mod panes;
 pub mod saved;
 pub mod session;

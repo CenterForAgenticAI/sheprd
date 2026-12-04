@@ -27,13 +27,26 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     /// Hands the chat to another agent its `Harnesses` offers, by name,
     /// keeping the conversation; refused while a turn runs.
     case setAgent(String)
+    /// What this phone's composer now holds unsent (`DraftSync`), shared
+    /// with the chat's other composers; empty text clears it.
+    case setDraft(text: String, editor: UUID)
+
+    /// Whether the sync bar follows it until the chat shows it: not a
+    /// prompt, which shows as sending itself, nor a draft, which is no
+    /// action of the person's.
+    public var isTracked: Bool {
+        switch self {
+        case .prompt, .setDraft: false
+        default: true
+        }
+    }
 
     public enum OptionValue: Hashable, Sendable {
         case choice(String)
         case toggle(Bool)
     }
 
-    enum CodingKeys: String, CodingKey { case command, text, attachments, option, permission, id, value, on, answers, agent, origin
+    enum CodingKeys: String, CodingKey { case command, text, attachments, option, permission, id, value, on, answers, agent, origin, editor
         case callId = "call_id"
     }
     enum ValueKeys: String, CodingKey { case type, id, value }
@@ -98,6 +111,10 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
         case let .setAgent(agent):
             try c.encode("set_agent", forKey: .command)
             try c.encode(agent, forKey: .agent)
+        case let .setDraft(text, editor):
+            try c.encode("set_draft", forKey: .command)
+            try c.encode(text, forKey: .text)
+            try c.encode(editor, forKey: .editor)
         }
     }
 }

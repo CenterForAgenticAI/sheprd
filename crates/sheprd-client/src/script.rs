@@ -93,7 +93,12 @@ pub fn run_script(
                 lane,
                 std::time::Instant::now() + limits.idle,
                 || cancelled.load(std::sync::atomic::Ordering::Acquire),
-            ),
+            )
+            .map_err(|error| match error {
+                Error::Ssh(crate::ssh::Error::Cancelled) => Error::ScriptCancelled,
+                Error::Ssh(crate::ssh::Error::Timeout) => Error::ScriptTimeout,
+                other => other,
+            })?,
             ScriptHost::Wsl(_) => return Err(wsl::Error::Unsupported.into()),
         };
         run_script_command(command, input, output, limits, cancelled)
@@ -183,7 +188,10 @@ mod runner {
     use std::{
         io::{self, ErrorKind},
         process::{Command, Stdio},
-        sync::atomic::{AtomicU64, Ordering},
+        sync::{
+            Condvar, Mutex, PoisonError,
+            atomic::{AtomicU64, Ordering},
+        },
         thread,
         time::Instant,
     };
@@ -379,16 +387,28 @@ mod runner {
             last: AtomicU64::new(0),
         };
         let failed = AtomicBool::new(false);
+        let wakeup = (Mutex::new(0u8), Condvar::new());
+        let signal = || {
+            let (lock, cvar) = &wakeup;
+            let mut done = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            *done = done.saturating_add(1);
+            cvar.notify_all();
+        };
         let watch = |result: Result<u64>| {
             if result.is_err() {
                 failed.store(true, Ordering::Release);
             }
+            signal();
             result
         };
         thread::scope(|scope| {
             let feeder = scope.spawn(|| watch(feed(input, stdin, &progress).map(|()| 0)));
             let drainer = scope.spawn(|| watch(drain(stdout, output, limits.output, &progress)));
-            let stderr = scope.spawn(|| tail(stderr, &progress));
+            let stderr = scope.spawn(|| {
+                let result = tail(stderr, &progress);
+                signal();
+                result
+            });
             let stopped = loop {
                 if cancelled.load(Ordering::Acquire) {
                     break Some(Error::ScriptCancelled);
@@ -415,7 +435,14 @@ mod runner {
                     Err(error) => break Some(Error::ScriptIo(error)),
                     _ => {}
                 }
-                thread::sleep(POLL);
+                let (lock, cvar) = &wakeup;
+                let done = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                if *done >= 3 {
+                    drop(done);
+                    thread::sleep(Duration::from_millis(1));
+                } else {
+                    let _ = cvar.wait_timeout(done, POLL);
+                }
             };
             #[cfg(unix)]
             if stopped.is_some() || failed.load(Ordering::Acquire) {

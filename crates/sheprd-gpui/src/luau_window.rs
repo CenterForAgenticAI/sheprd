@@ -22,6 +22,7 @@ use {
     },
 };
 
+mod budget;
 mod details;
 mod native_region;
 mod theme;
@@ -76,7 +77,8 @@ impl Feed {
 
     /// Publishes `state` unless it is what `last` holds. Whether mods have it:
     /// a provider not started yet gets it when it does.
-    fn offer(&self, last: &mut Option<Value>, state: Value) -> bool {
+    fn offer(&self, last: &mut Option<Value>, mut state: Value) -> bool {
+        budget::fit(&mut state);
         if last.as_ref() == Some(&state) {
             return true;
         }

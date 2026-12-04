@@ -114,6 +114,7 @@ overview-meter-cpu = CPU
 overview-meter-memory = MEM
 overview-meter-gpu = GPU
 overview-meter-vram = VRAM
+overview-meter-disk = Disk
 
 # Reopening a closed agent.
 overview-session-gone = The agent's original session is no longer connected

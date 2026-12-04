@@ -273,7 +273,7 @@ The phone sends:
 
 ```json
 {"type": "subscribe", "view": "home"}
-{"type": "subscribe", "view": "chat", "pane": "p1", "since": {"epoch": "uuid", "seq": 41}}
+{"type": "subscribe", "view": "chat", "pane": "p1", "since": {"epoch": "uuid", "seq": 41}, "drafts": true}
 {"type": "subscribe", "view": "term", "pane": "p2", "size": {"cols": 46, "rows": 30}}
 {"type": "unsubscribe", "view": "chat", "pane": "p1"}
 {"type": "term_scroll", "pane": "p2", "lines": 3}
@@ -288,6 +288,12 @@ at most eight views; when it is full, a view a screen shows takes a
 background chat's place, which ends with `error` "this chat gave way to
 a view on screen", and a background chat never takes another view's
 place. The phone follows at most three in the background per computer.
+
+`drafts` (multi-device drafts) is optional and only read for `chat`:
+`true` says the phone reads the chat's `draft` changes, the unsent text of its composers, which
+it shows and edits with `set_draft` commands. Without it each is sent as a
+`clients` change with the current count, so apps before drafts keep
+their cursor.
 
 `size` is optional and only read for `term`: the columns and rows the
 phone draws. While the view runs, the daemon holds a direct terminal

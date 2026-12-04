@@ -1,5 +1,7 @@
 use super::*;
 
+#[cfg(unix)]
+mod for_each;
 mod pr_and_issues;
 mod prompt;
 use crate::{
@@ -39,6 +41,7 @@ fn run_with(
             scheduled: None,
             hash: source.hash.clone(),
             started_at: now(),
+            input: None,
         })
         .unwrap()
         .unwrap();
@@ -51,6 +54,7 @@ fn run_with(
         trigger: 0,
         date: "2026-10-22".to_owned(),
         time: "03:00".to_owned(),
+        input: None,
         stop: Arc::new(AtomicBool::new(stop)),
     };
     let slots = Arc::default();

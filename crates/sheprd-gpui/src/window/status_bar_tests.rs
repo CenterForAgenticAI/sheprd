@@ -153,3 +153,39 @@ fn the_tailscale_item_is_absent_when_nothing_waits(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("status-tailscale").is_none());
     assert!(view.read_with(cx, |view, _| view.endpoints[0].tailscale_check().is_none()));
 }
+
+/// Multi-line SSH or host-script stderr in `local_error` must stay on a single
+/// row inside the status bar rather than wrapping onto two clipped lines.
+#[gpui::test]
+fn multiline_connection_errors_fit_inside_the_status_bar_height(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.live.status = crate::state::ConnectionStatus::Connected;
+        view.local_error = Some(
+            "Could not start Pi in the new worktree: host script failed (exit status: 255):\n\
+             relay-connect: the relay answered Limited\n\
+             Connection closed by UNKNOWN port 65535"
+                .into(),
+        );
+        view
+    });
+    cx.simulate_resize(size(px(720.), px(600.)));
+    let bar = status_bar(cx).expect("status bar drawn");
+    let message = cx
+        .debug_bounds("connection-message")
+        .expect("connection message drawn");
+    assert!(
+        message.top() >= bar.top() && message.bottom() <= bar.bottom(),
+        "connection message {message:?} must stay vertically inside status bar {bar:?}"
+    );
+    assert!(
+        message.right() <= bar.right(),
+        "connection message {message:?} must stay horizontally inside status bar {bar:?}"
+    );
+    assert!(
+        !view
+            .read_with(cx, |view, _| view.connection_message().unwrap_or_default())
+            .contains('\n'),
+        "connection message must not contain line breaks"
+    );
+}

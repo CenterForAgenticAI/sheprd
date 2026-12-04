@@ -12,9 +12,19 @@ use wire::View;
 
 const BURST: u64 = 5;
 
+/// [`BURST`] appends to the one agent entry.
+fn appends() -> Vec<Change> {
+    (0..BURST)
+        .map(|_| Change::Append {
+            id: EntryId(1),
+            text: "b".into(),
+        })
+        .collect()
+}
+
 /// A chat program whose snapshot is at `cursor` with one agent entry; each
-/// `()` on `burst` sends [`BURST`] appends to it back to back.
-fn serve_chat(listener: UnixListener, cursor: Cursor, burst: std_mpsc::Receiver<()>) {
+/// list on `burst` is sent back to back.
+fn serve_chat(listener: UnixListener, cursor: Cursor, burst: std_mpsc::Receiver<Vec<Change>>) {
     std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
@@ -37,14 +47,11 @@ fn serve_chat(listener: UnixListener, cursor: Cursor, burst: std_mpsc::Receiver<
         };
         write_frame(&mut writer, &snapshot).unwrap();
         let mut seq = cursor.seq;
-        while burst.recv().is_ok() {
-            for _ in 0..BURST {
+        while let Ok(changes) = burst.recv() {
+            for change in changes {
                 seq += 1;
                 let change = ChatServer::Change {
-                    change: Change::Append {
-                        id: EntryId(1),
-                        text: "b".into(),
-                    },
+                    change,
                     cursor: Cursor {
                         epoch: cursor.epoch,
                         seq,
@@ -60,7 +67,7 @@ fn serve_chat(listener: UnixListener, cursor: Cursor, burst: std_mpsc::Receiver<
 
 /// A session on a hub linked to the chat program, once the hub holds its
 /// snapshot.
-async fn linked(dir: &std::path::Path, cursor: Cursor) -> (Session, std_mpsc::Sender<()>) {
+async fn linked(dir: &std::path::Path, cursor: Cursor) -> (Session, std_mpsc::Sender<Vec<Change>>) {
     let endpoint = EndpointId::random();
     let (burst, bursts) = std_mpsc::channel();
     let socket = sheprd_chat_protocol::endpoint_path(dir, &endpoint);
@@ -80,6 +87,7 @@ async fn linked(dir: &std::path::Path, cursor: Cursor) -> (Session, std_mpsc::Se
 fn chat(since: Option<Cursor>) -> ClientMessage {
     ClientMessage::Subscribe {
         background: false,
+        drafts: false,
         view: View::Chat { pane: "p1".into() },
         since,
         size: None,
@@ -95,6 +103,7 @@ async fn a_chat_followed_in_the_background_is_not_opened_until_a_screen_shows_it
     };
     let background = ClientMessage::Subscribe {
         background: true,
+        drafts: false,
         view,
         since: None,
         size,
@@ -159,7 +168,7 @@ async fn a_burst_of_changes_arrives_gathered_and_in_order() {
         ServerMessage::ChatResumed { .. }
     ));
 
-    burst.send(()).unwrap();
+    burst.send(appends()).unwrap();
     let mut seqs = Vec::new();
     let mut messages = 0;
     while seqs.len() < BURST as usize {
@@ -172,4 +181,48 @@ async fn a_burst_of_changes_arrives_gathered_and_in_order() {
     }
     assert_eq!(seqs, (1..=BURST).collect::<Vec<_>>());
     assert!(messages < BURST, "{messages} messages for {BURST} changes");
+}
+
+#[tokio::test]
+async fn only_a_phone_that_reads_drafts_is_sent_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let cursor = Cursor::new_epoch();
+    let (mut session, burst) = linked(dir.path(), cursor).await;
+    let reads = ClientMessage::Subscribe {
+        background: false,
+        drafts: true,
+        view: View::Chat { pane: "p1".into() },
+        since: Some(cursor),
+        size: None,
+    };
+    let draft = Change::Draft {
+        draft: sheprd_chat_protocol::Draft {
+            text: "half a thought".into(),
+            editor: sheprd_chat_protocol::EditorId::random(),
+        },
+    };
+    session.send(reads).await;
+    assert!(matches!(
+        session.next().await,
+        ServerMessage::ChatResumed { .. }
+    ));
+    burst.send(vec![draft.clone()]).unwrap();
+    let ServerMessage::ChatChanges { changes, .. } = session.next().await else {
+        panic!("not changes");
+    };
+    assert_eq!(changes[0].change, draft);
+
+    // An app before drafts gets the client count at the same cursor.
+    let current = changes[0].cursor;
+    session.send(chat(Some(current))).await;
+    assert!(matches!(
+        session.next().await,
+        ServerMessage::ChatResumed { .. }
+    ));
+    burst.send(vec![draft]).unwrap();
+    let ServerMessage::ChatChanges { changes, .. } = session.next().await else {
+        panic!("not changes");
+    };
+    assert_eq!(changes[0].cursor.seq, current.seq + 1);
+    assert!(matches!(changes[0].change, Change::Clients { .. }));
 }

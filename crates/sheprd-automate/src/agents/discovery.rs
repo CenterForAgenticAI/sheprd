@@ -165,7 +165,7 @@ pub(crate) fn find_agent_for_pr<'a>(
     })
 }
 
-fn git_branch(dir: &Path) -> Option<String> {
+pub(crate) fn git_branch(dir: &Path) -> Option<String> {
     let output = sheprd_client::new_command("git")
         .arg("-C")
         .arg(dir)
@@ -179,7 +179,7 @@ fn git_branch(dir: &Path) -> Option<String> {
     (!branch.is_empty()).then_some(branch)
 }
 
-pub(super) fn git_common_dir(dir: &Path) -> Option<PathBuf> {
+pub(crate) fn git_common_dir(dir: &Path) -> Option<PathBuf> {
     let output = sheprd_client::new_command("git")
         .arg("-C")
         .arg(dir)

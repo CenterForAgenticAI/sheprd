@@ -70,6 +70,7 @@ mod devices_overview;
 mod dialog_input;
 mod direction;
 mod dispatch;
+mod dropdown;
 mod editor;
 pub mod embed;
 mod endpoint;

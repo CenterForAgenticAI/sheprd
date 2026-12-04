@@ -6,7 +6,7 @@
 use super::{Route, start::Program};
 use crate::SheprdWindow;
 use gpui::prelude::*;
-use sheprd_chat_protocol::Agent;
+use sheprd_chat_protocol::{Agent, HostAgents, MAX_INVENTORY_BYTES};
 use sheprd_client::ScriptLimits;
 use std::{
     collections::HashMap,
@@ -18,9 +18,10 @@ use std::{
 /// How often the answer is asked again on this machine, and over SSH.
 const LOCAL_REFRESH: Duration = Duration::from_secs(60);
 const REMOTE_REFRESH: Duration = Duration::from_secs(300);
-/// The answer is a handful of short lines.
+/// Room for `sheprd-acp agents --json` with each installed agent's models,
+/// thinking levels, modes, and last picks.
 const LIMITS: ScriptLimits = ScriptLimits {
-    output: 4096,
+    output: MAX_INVENTORY_BYTES as u64,
     idle: Duration::from_secs(20),
 };
 
@@ -41,27 +42,85 @@ pub(crate) fn parse(output: &[u8]) -> Vec<Agent> {
 
 #[derive(Debug)]
 struct Probe {
-    /// The last answer; `None` until one came, or when the last ask failed.
+    /// The last structured answer; `None` until one came, or when the last ask failed.
+    inventory: Option<HostAgents>,
+    /// Cached `inventory.agent_list()` so [`Harnesses::agents_for`] borrows without allocating.
     agents: Option<Vec<Agent>>,
     asked: Instant,
     running: bool,
 }
 
-/// The installed agents of each Herdr connection, by its id.
+/// The installed agents and cached capabilities of each Herdr connection, by its id.
 #[derive(Debug, Default)]
 pub(crate) struct Harnesses {
     probes: HashMap<String, Probe>,
     routes: HashMap<String, sheprd_client::ConnectTarget>,
+    /// A local probe requested while the local `sheprd-acp` binary was still
+    /// being located, retried once discovery finishes.
+    pending_local: Option<(String, bool)>,
+    revision: u64,
 }
 
 impl Harnesses {
+    /// Monotonic counter bumped whenever any host probe finishes, so observers
+    /// (such as Settings > Chat) redraw only when agent inventory changes.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// Whether a probe is currently in flight (or waiting for local program
+    /// discovery) for `endpoint`.
+    pub(crate) fn is_probing(&self, endpoint: &str) -> bool {
+        self.probes.get(endpoint).is_some_and(|probe| probe.running)
+            || self
+                .pending_local
+                .as_ref()
+                .is_some_and(|(id, _)| id == endpoint)
+    }
+
+    fn defer_local(&mut self, endpoint: String, force: bool) {
+        let force = force
+            || self
+                .pending_local
+                .as_ref()
+                .is_some_and(|(id, pending_force)| *id == endpoint && *pending_force);
+        self.pending_local = Some((endpoint, force));
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    fn take_deferred_local(&mut self) -> Option<(String, bool)> {
+        self.pending_local.take()
+    }
+
+    pub(super) fn clear_deferred_local(&mut self) {
+        if self.pending_local.take().is_some() {
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
     fn bind(&mut self, endpoint: &str, target: &sheprd_client::ConnectTarget) {
         if self.routes.get(endpoint) != Some(target) {
             if self.routes.contains_key(endpoint) {
                 self.probes.remove(endpoint);
+                self.revision = self.revision.wrapping_add(1);
             }
             self.routes.insert(endpoint.to_owned(), target.clone());
         }
+    }
+
+    pub(crate) fn inventory_for(
+        &self,
+        endpoint: &str,
+        target: &sheprd_client::ConnectTarget,
+    ) -> Option<&HostAgents> {
+        if self
+            .routes
+            .get(endpoint)
+            .is_some_and(|known| known != target)
+        {
+            return None;
+        }
+        self.probes.get(endpoint)?.inventory.as_ref()
     }
 
     fn agents_for(
@@ -95,6 +154,7 @@ impl Harnesses {
                 self.probes.insert(
                     endpoint.to_owned(),
                     Probe {
+                        inventory: None,
                         agents: None,
                         asked: now,
                         running: true,
@@ -108,17 +168,25 @@ impl Harnesses {
     /// Sets `endpoint`'s answer, as a probe would.
     #[cfg(test)]
     pub(crate) fn record(&mut self, endpoint: &str, agents: Vec<Agent>) {
+        self.record_inventory(endpoint, HostAgents::from_agents(agents));
+    }
+
+    /// Sets `endpoint`'s structured inventory, as `sheprd-acp agents --json` would.
+    #[cfg(test)]
+    pub(crate) fn record_inventory(&mut self, endpoint: &str, inventory: HostAgents) {
         self.begin(endpoint, Duration::ZERO, Instant::now());
-        self.finish(endpoint, Some(agents));
+        self.finish(endpoint, Some(inventory));
     }
 
     /// Records an answer; a failed ask keeps the last one known.
-    fn finish(&mut self, endpoint: &str, agents: Option<Vec<Agent>>) {
+    fn finish(&mut self, endpoint: &str, inventory: Option<HostAgents>) {
         if let Some(probe) = self.probes.get_mut(endpoint) {
             probe.running = false;
-            if agents.is_some() {
-                probe.agents = agents;
+            if let Some(inventory) = inventory {
+                probe.agents = Some(inventory.agent_list());
+                probe.inventory = Some(inventory);
             }
+            self.revision = self.revision.wrapping_add(1);
         }
     }
 }
@@ -131,15 +199,15 @@ enum Probing {
 }
 
 impl Probing {
-    /// Runs `herdr-acp agents`; blocking, for the background executor.
-    fn run(self) -> Option<Vec<Agent>> {
+    /// Runs `herdr-acp <args>` on this probing route and captures stdout.
+    fn run_args(&self, args: &str) -> Option<Vec<u8>> {
         // Held until the lookup's child is reaped below.
         let (command, _channel) = match self {
             Self::Remote(target) => {
                 let cancelled = AtomicBool::new(false);
                 return super::remote_route::with_command(
-                    &target,
-                    &super::remote_program_script("agents"),
+                    target,
+                    &super::remote_program_script(args),
                     &cancelled,
                     |command| {
                         let mut output = Vec::new();
@@ -151,7 +219,7 @@ impl Probing {
                             &cancelled,
                         )
                         .ok()?;
-                        Some(parse(&output))
+                        Some(output)
                     },
                 )
                 .ok()
@@ -159,15 +227,15 @@ impl Probing {
             }
             Self::Local(program) => {
                 let mut command = sheprd_client::new_command(program);
-                command.arg("agents");
+                command.args(args.split_whitespace());
                 if let Some(path) = crate::login_env::path() {
                     command.env("PATH", path);
                 }
                 (command, None)
             }
             Self::Ssh(host) => {
-                let script = super::remote_program_script("agents");
-                sheprd_client::shared_script_command(&host, &script, sheprd_client::SshLane::Quick)
+                let script = super::remote_program_script(args);
+                sheprd_client::shared_script_command(host, &script, sheprd_client::SshLane::Quick)
                     .ok()?
             }
         };
@@ -181,7 +249,19 @@ impl Probing {
             &cancelled,
         )
         .ok()?;
-        Some(parse(&output))
+        Some(output)
+    }
+
+    /// Runs `sheprd-acp agents --json`, falling back to plain `agents` for
+    /// older binaries on remote hosts. Blocking: for the background executor.
+    fn run(self) -> Option<HostAgents> {
+        if let Some(output) = self.run_args("agents --json")
+            && let Ok(inventory) = HostAgents::parse(&output)
+        {
+            return Some(inventory);
+        }
+        let output = self.run_args("agents")?;
+        Some(HostAgents::from_agents(parse(&output)))
     }
 }
 
@@ -210,24 +290,99 @@ impl SheprdWindow {
         let Some(endpoint) = self.endpoints.get(self.selected_endpoint) else {
             return;
         };
-        let (probing, refresh) = match self.chat_route() {
-            Some(Route::Local) => match &self.chats.program {
-                Program::Found(program) => (Probing::Local(program.clone()), LOCAL_REFRESH),
-                _ => return,
-            },
-            Some(Route::Ssh(host)) => (Probing::Ssh(host), REMOTE_REFRESH),
-            Some(Route::Remote(target)) => (Probing::Remote(target), REMOTE_REFRESH),
-            None => return,
+        let Some(route) = self.chat_route() else {
+            return;
         };
         let id = endpoint.id.clone();
         let target = endpoint.connection.target.clone();
+        self.start_chat_agent_probe(id, target, route, false, cx);
+    }
+
+    /// Probes any configured endpoint on demand (for Settings > Chat's host
+    /// switcher or Refresh button), even when another endpoint is focused.
+    pub(crate) fn probe_chat_agents_for(
+        &mut self,
+        endpoint_id: &str,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self
+            .endpoints
+            .iter()
+            .position(|endpoint| endpoint.id == endpoint_id)
+        else {
+            return;
+        };
+        let target = self.endpoints[index].connection.target.clone();
+        let route = if index == self.selected_endpoint {
+            self.chat_route().or_else(|| {
+                if target.is_remote() {
+                    super::discovery::remote_route(&target)
+                } else {
+                    Some(Route::Local)
+                }
+            })
+        } else if target.is_remote() {
+            super::discovery::remote_route(&target)
+        } else {
+            Some(Route::Local)
+        };
+        let Some(route) = route else {
+            return;
+        };
+        self.start_chat_agent_probe(endpoint_id.to_owned(), target, route, force, cx);
+    }
+
+    /// Retries a local probe that was requested while `locate_chat_program`
+    /// was still running.
+    pub(super) fn retry_deferred_local_chat_agents(&mut self, cx: &mut Context<Self>) {
+        if let Some((endpoint_id, force)) = self.chats.agents.take_deferred_local() {
+            self.probe_chat_agents_for(&endpoint_id, force, cx);
+        }
+    }
+
+    fn start_chat_agent_probe(
+        &mut self,
+        id: String,
+        target: sheprd_client::ConnectTarget,
+        route: Route,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (probing, default_refresh) = match route {
+            Route::Local => match &self.chats.program {
+                Program::Found(program) => {
+                    self.chats.agents.take_deferred_local();
+                    (Probing::Local(program.clone()), LOCAL_REFRESH)
+                }
+                Program::Unknown | Program::Looking => {
+                    self.chats.agents.defer_local(id, force);
+                    if self.chats.program == Program::Unknown {
+                        self.locate_chat_program(cx);
+                    }
+                    cx.notify();
+                    return;
+                }
+                Program::Missing => {
+                    self.chats.agents.clear_deferred_local();
+                    return;
+                }
+            },
+            Route::Ssh(host) => (Probing::Ssh(host), REMOTE_REFRESH),
+            Route::Remote(target) => (Probing::Remote(target), REMOTE_REFRESH),
+        };
+        let refresh = if force {
+            Duration::ZERO
+        } else {
+            default_refresh
+        };
         self.chats.agents.bind(&id, &target);
         if !self.chats.agents.begin(&id, refresh, Instant::now()) {
             return;
         }
         let answer = cx.background_spawn(async move { probing.run() });
         cx.spawn(async move |this, cx| {
-            let agents = answer.await;
+            let inventory = answer.await;
             let _ = this.update(cx, |this, cx| {
                 if !this
                     .endpoints
@@ -236,7 +391,7 @@ impl SheprdWindow {
                 {
                     return;
                 }
-                this.chats.agents.finish(&id, agents);
+                this.chats.agents.finish(&id, inventory);
                 this.refresh_landing_chats();
                 cx.notify();
             });
@@ -245,21 +400,29 @@ impl SheprdWindow {
     }
 
     /// The installed chat agents reported by `herdr-acp agents` for the
-    /// selected host that `[chat] agents` offers, or `None` until that
-    /// probe answers.
+    /// selected host, narrowed by `[chat] agents` locally or
+    /// `[chat.host_agents]` for that remote host, or `None` until that probe
+    /// answers.
     pub(crate) fn probed_chat_agents(&self) -> Option<Vec<Agent>> {
         self.endpoints
             .get(self.selected_endpoint)
             .and_then(|endpoint| {
-                self.chats
+                let agents = self
+                    .chats
                     .agents
-                    .agents_for(&endpoint.id, &endpoint.connection.target)
+                    .agents_for(&endpoint.id, &endpoint.connection.target)?;
+                let host = crate::config::chat::host_key(&endpoint.connection.target);
+                Some(
+                    self.config
+                        .chat
+                        .agents_for_host(host.as_deref())
+                        .filter(agents),
+                )
             })
-            .map(|agents| self.config.chat.agents.filter(agents))
     }
 
-    /// The agents a new chat may run on the selected host: the installed
-    /// ones `[chat] agents` offers once known, none before.
+    /// The agents a new chat may run on the selected host: the installed ones
+    /// offered by that host's allowlist once known, none before.
     pub(crate) fn chat_agents(&self) -> Vec<Agent> {
         if !self.can_start_chat() {
             return Vec::new();
