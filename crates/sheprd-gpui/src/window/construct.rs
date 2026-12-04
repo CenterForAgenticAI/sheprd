@@ -329,6 +329,7 @@ impl SheprdWindow {
             sessions_anchor: Default::default(),
             settings: Default::default(),
             shift_taps: Default::default(),
+            sidebar_cull: Default::default(),
             sidebar_drag: None,
             sidebar_folded: Default::default(),
             sidebar_modified: false,

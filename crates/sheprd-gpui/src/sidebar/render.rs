@@ -8,7 +8,7 @@ use super::{
     agents::groups::agents_group,
     agents_sort,
     cell::{Cell, Fold, RowContext, RowData, WorkspaceRow, layout_for},
-    label_text, layout, line_height,
+    cull, label_text, layout, line_height,
     reorder::{self, KeeperPlan},
     repository,
     row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
@@ -33,6 +33,7 @@ mod device_tree;
 mod edges;
 mod fold_hosts;
 mod header;
+mod lines_under;
 mod menu_overlay;
 mod nested_agents;
 mod nesting;
@@ -198,6 +199,7 @@ impl SheprdWindow {
             ..look
         };
         let host_mark = self.sidebar_host_marks();
+        let culling = self.sidebar_cull.begin(&self.sidebar_scroll[0]);
         for (endpoint_index, endpoint) in self.displayed_devices() {
             if !self.device_visible(&endpoint.id)
                 || (devices && !self.device_listed(endpoint_index, &query))
@@ -478,27 +480,13 @@ impl SheprdWindow {
                     }
                     + indicators.width(font)
                     + layout.gap();
-                let origin_line =
-                    self.workspace_origin(endpoint_index, workspace, cx)
-                        .map(|origin| {
-                            let target = origin.clone();
-                            self.chrome_stop(
-                                crate::window::chrome_focus::Region::Sidebar,
-                                super::origin_line::element(
-                                    &format!("{endpoint_id}-{id}"),
-                                    &origin,
-                                    (under_left, content_x),
-                                    font,
-                                    theme,
-                                ),
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_space_origin(&target, window, cx);
-                                },
-                            ))
-                        });
+                let origin_line = self.origin_line(
+                    endpoint_index,
+                    workspace,
+                    &format!("{endpoint_id}-{id}"),
+                    (under_left, content_x),
+                    cx,
+                );
                 let note = workspace_note(
                     workspace,
                     crate::worktree_notes::Notes::of(cx),
@@ -531,28 +519,39 @@ impl SheprdWindow {
                 // A child's trunk runs on past its note and ports to the next
                 // sibling, as it runs through the row itself.
                 let trunk = rows.trunk_below(&format!("{endpoint_id}-{id}"), tree, &row_cx);
-                let ports = (self.config.show_listening_ports && !removing_row)
-                    .then(|| self.listed_ports(endpoint_index, &workspace.id))
-                    .flatten()
-                    .map(|listed| {
-                        div()
-                            .debug_selector(|| format!("ports-{endpoint_id}-{id}"))
-                            .h(px(line_height(font)))
-                            .flex_none()
-                            .w_full()
-                            .min_w_0()
-                            .ps(px(under_left))
-                            .pe(px(content_x))
-                            .text_size(px((font.size * 0.85).round()))
-                            .child(crate::listening_ports::chips(
-                                listed,
-                                (&endpoint_id, &workspace.id),
-                                &self.tunnels,
-                                theme,
-                                (font.size * 0.85).round(),
-                                cx,
-                            ))
-                    });
+                let ports = (!removing_row)
+                    .then(|| {
+                        self.ports_line(
+                            endpoint_index,
+                            (&endpoint_id, &id),
+                            (under_left, content_x),
+                            cx,
+                        )
+                    })
+                    .flatten();
+                let drop_key = super::DropRowKey::Workspace {
+                    endpoint_id: endpoint_id.clone(),
+                    workspace_id: workspace.id.clone(),
+                };
+                let shape = cull::Shape::of(
+                    gap,
+                    [
+                        origin_line.is_some(),
+                        note_line.is_some(),
+                        ports.is_some(),
+                        self.host_drops.job(&drop_key).is_some(),
+                        closed_project,
+                        removing_row,
+                    ],
+                    lines.len(),
+                );
+                let held = focused || picked || drag.is_some() || nested_agents;
+                let held = held || menu_target == Some(id.as_str());
+                let key = cull::RowKey::new(&endpoint_id, &id);
+                if let Some(placeholder) = culling.placeholder(space_rows - 1, key, shape, held) {
+                    spaces = spaces.child(placeholder);
+                    continue;
+                }
                 let element = Cell::new(
                     rows,
                     RowData::Workspace(Box::new(WorkspaceRow {
@@ -748,10 +747,6 @@ impl SheprdWindow {
                     rows
                 } else {
                     Vec::new()
-                };
-                let drop_key = super::DropRowKey::Workspace {
-                    endpoint_id: endpoint_id.clone(),
-                    workspace_id: workspace.id.clone(),
                 };
                 let drop_bg = self.inline_drop_bg(&drop_key);
                 let drop_line = self
