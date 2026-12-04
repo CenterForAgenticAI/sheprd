@@ -15,7 +15,12 @@ final class IssueFilterMenuScrollTests: XCTestCase {
         ]
         app.launch()
         let filter = app.buttons["Filter issues"]
-        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        // A run before may have left it filtered.
+        if !filter.waitForExistence(timeout: 10) {
+            app.buttons["Filter issues, filtered"].tap()
+            app.buttons["Show Open Issues"].tap()
+        }
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
         filter.tap()
         let closed = app.buttons["Closed"]
         XCTAssertTrue(closed.waitForExistence(timeout: 5))
