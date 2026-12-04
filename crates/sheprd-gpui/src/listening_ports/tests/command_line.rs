@@ -1,6 +1,6 @@
 //! Windows command lines split by Windows' rules, as `CommandLineToArgvW`
 //! documents them.
-use crate::listening_ports::command_line::windows_args;
+use crate::listening_ports::command_line::{windows_args, windows_line};
 
 #[test]
 fn a_quoted_program_keeps_its_spaces() {
@@ -51,4 +51,39 @@ fn blank_lines_name_an_empty_program() {
     assert_eq!(windows_args(""), [""]);
     assert_eq!(windows_args(" \t "), [""]);
     assert_eq!(windows_args("node\t\t"), ["node"]);
+}
+
+/// This machine's arguments, joined as a Windows command line, split back
+/// into the same arguments.
+#[test]
+fn joined_arguments_split_back() {
+    let cases: &[&[&str]] = &[
+        &[
+            r"C:\Program Files\nodejs\node.exe",
+            r"C:\Users\Ada Lovelace\cli.js",
+            "--port",
+            "3000",
+        ],
+        &[
+            r"C:\tools\node.exe",
+            "",
+            "a b",
+            r#"say "hi""#,
+            r"c\",
+            r"a\\b c\",
+            r#"a\"b"#,
+        ],
+        &["node", "\t", r"trailing\\"],
+        &[""],
+    ];
+    for args in cases {
+        let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+        assert_eq!(
+            windows_args(&windows_line(&args)),
+            args,
+            "{}",
+            windows_line(&args)
+        );
+    }
+    assert_eq!(windows_line(&[]), "");
 }

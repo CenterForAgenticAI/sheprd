@@ -4,16 +4,19 @@
 //! Every host has its own worker thread scanning it every few seconds through
 //! one long-lived `sh`: a local one for this machine, the host's own over SSH
 //! for a remote one, and a distribution's own through `wsl.exe` for WSL. A
-//! Windows host, and this machine when it runs Windows, is scanned through
-//! PowerShell instead (`windows`). The UI thread only starts and stops
-//! workers and takes their answers on later ticks, so a slow `lsof` or an
-//! unreachable host never blocks rendering or delays another host.
+//! Windows SSH host is scanned through PowerShell instead (`windows`), and
+//! this machine, when it runs Windows, in this process with no PowerShell
+//! (`native`). The UI thread only starts and stops workers and takes their
+//! answers on later ticks, so a slow `lsof` or an unreachable host never
+//! blocks rendering or delays another host.
 // i18n: migrated
 
 mod command_line;
 mod core;
 pub(crate) use core::Place;
 mod error;
+#[cfg(any(windows, test))]
+mod native;
 mod render;
 mod scan;
 pub(crate) mod tunnel;
@@ -151,6 +154,9 @@ enum Scanner {
     Shell(Shell),
     /// A Windows host's PowerShell, printing the same lines on its own.
     Windows(WindowsSession),
+    /// This Windows machine, read in this process (`native`).
+    #[cfg(windows)]
+    Native,
 }
 
 /// The scanner for `host`. `windows` is whether it answered as a Windows
@@ -217,13 +223,12 @@ fn local_shell() -> Result<Shell> {
     Ok(Shell::start(command)?)
 }
 
-/// Windows has neither `ss` nor `lsof`; this machine is scanned as a Windows
-/// host is.
+/// Windows has neither `ss` nor `lsof`. This machine is read in this
+/// process rather than through a Windows host's PowerShell script, which
+/// endpoint protection blocks when an app starts it every few seconds.
 #[cfg(windows)]
 fn local() -> Result<Scanner> {
-    WindowsSession::local(&windows::script())
-        .map(Scanner::Windows)
-        .map_err(failed)
+    Ok(Scanner::Native)
 }
 
 fn scan(scanner: &mut Scanner) -> Result<Scan> {
@@ -233,6 +238,8 @@ fn scan(scanner: &mut Scanner) -> Result<Scan> {
             parse(&output.stdout)
         }
         Scanner::Windows(session) => parse(&session.sample(STEP_TIMEOUT).map_err(failed)?),
+        #[cfg(windows)]
+        Scanner::Native => parse(&native::sample().map_err(failed)?),
     }
 }
 

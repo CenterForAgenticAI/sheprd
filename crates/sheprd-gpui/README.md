@@ -1387,11 +1387,13 @@ Every five seconds each host runs `ss -ltnp` (Linux) or `lsof -iTCP
 -sTCP:LISTEN` (macOS) in its own shell, this machine's locally, a connected
 remote host's over SSH, and a WSL distribution's through `wsl.exe` (see
 [WSL distributions](#wsl-distributions)), listing only your own processes.
-Windows has neither tool: a Windows SSH host, and this machine on a Windows
-client, run `Get-NetTCPConnection` in a PowerShell kept open (over SSH for a
-host), and read each listening process's environment for its workspace
-through the process's memory, which Windows allows for your own processes
-only. A remote server
+Windows has neither tool: a Windows SSH host runs `Get-NetTCPConnection` in
+a PowerShell kept open over SSH, and this machine on a Windows client reads
+its TCP listener table and its processes inside Sheprd, starting no
+PowerShell, which endpoint protection such as Symantec SONAR blocks when an
+app starts it every few seconds. Either reads each listening process's
+environment for its workspace through the process's memory, which Windows
+allows for your own processes only. A remote server
 always opens at `http://127.0.0.1:<port>` through an SSH tunnel started on the
 first click, never at the address SSH reaches the host by (a Tailscale
 `HostName`, say): `ssh -N -L` from this machine's loopback, with the same
