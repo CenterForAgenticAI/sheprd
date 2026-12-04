@@ -148,7 +148,7 @@ fn sheprds_relays_once_agreed_to_are_listed_and_stand_by_until_a_phone_uses_them
         .iter()
         .map(|relay| (relay.endpoint.clone(), RelayState::Standby.into()))
         .collect();
-    let health = Health::Running(standing_by);
+    let health = Health::Running(Box::new(standing_by));
     cx.update(|_, cx| Supervisor::set_health(cx, health.clone(), None));
     view.update(cx, |view, cx| {
         view.config.remote.relays = Some(crate::config::remote::sheprd_relays());
