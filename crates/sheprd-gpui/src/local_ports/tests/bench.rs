@@ -75,11 +75,19 @@ fn bench_one_scan_before_and_after() {
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        tool = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .next()
-            .unwrap_or_default()
-            .to_owned();
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut lines = text.lines();
+        tool = lines.next().unwrap_or_default().to_owned();
+        // Without either tool the script only looks one up, which is no scan
+        // to compare against.
+        assert!(
+            matches!(tool.as_str(), "ss" | "lsof"),
+            "neither ss nor lsof is installed: {tool:?}"
+        );
+        assert!(
+            lines.count() >= HELD,
+            "the old scan missed the held sockets"
+        );
     });
     let after = time(|| {
         assert!(read().unwrap().len() >= HELD);
