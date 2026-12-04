@@ -133,7 +133,7 @@ impl SheprdWindow {
         match target {
             Target::Tab(tab) => {
                 let mut actions = vec![Action::NewTab, Action::Rename];
-                if !self.core_tab_moves(*tab).is_empty() {
+                if !self.core_tab_moves(*tab, cx).is_empty() {
                     actions.push(Action::MoveToWorkspace);
                 }
                 if let Some(terminal) = self.core_convertible_pane(*tab) {
@@ -442,7 +442,7 @@ impl SheprdWindow {
                 .map(|row| Row::Move(row.destination, row.place))
                 .collect(),
             (Target::Tab(tab), Some(Page::CoreMove)) => self
-                .core_tab_moves(*tab)
+                .core_tab_moves(*tab, cx)
                 .into_iter()
                 .map(|row| Row::Move(row.destination, row.place))
                 .collect(),
