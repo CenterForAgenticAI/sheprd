@@ -10,7 +10,9 @@ use super::{Dialog, OrchestratorView};
 use crate::{chat::modes::Remembered, config::corners, i18n::fl};
 use gpui::{prelude::*, *};
 use serde::Deserialize;
-use sheprd_chat_protocol::{Agent, ConfigOption, Modes, OptionKind, OptionValue, Settings, picks};
+use sheprd_chat_protocol::{
+    Agent, ConfigOption, Modes, OptionCategory, OptionKind, OptionValue, Setting, Settings, picks,
+};
 use std::path::Path;
 
 /// What an agent offered when it last opened a session on this computer,
@@ -20,6 +22,48 @@ pub(in crate::orchestrator::view) struct Offer {
     modes: Option<Modes>,
     options: Vec<ConfigOption>,
     picked: Option<Settings>,
+}
+
+/// The modes an agent offers, as a setting or as its older list of modes:
+/// the setting first, as a chat switches modes.
+struct ModeChoices<'a> {
+    /// The setting that holds the mode, by id; `None` for the older list.
+    option: Option<&'a str>,
+    current: &'a str,
+    /// Each mode's id and name.
+    choices: Vec<(&'a str, &'a str)>,
+}
+
+impl Offer {
+    fn mode_choices(&self) -> Option<ModeChoices<'_>> {
+        if let Some(option) = self
+            .options
+            .iter()
+            .find(|option| option.category == OptionCategory::Mode)
+        {
+            let OptionKind::Select { choices, current } = &option.kind else {
+                return None;
+            };
+            return Some(ModeChoices {
+                option: Some(&option.id),
+                current,
+                choices: choices
+                    .iter()
+                    .map(|choice| (choice.id.as_str(), choice.name.as_str()))
+                    .collect(),
+            });
+        }
+        let modes = self.modes.as_ref()?;
+        Some(ModeChoices {
+            option: None,
+            current: &modes.current,
+            choices: modes
+                .available
+                .iter()
+                .map(|mode| (mode.id.as_str(), mode.name.as_str()))
+                .collect(),
+        })
+    }
 }
 
 /// Each chat agent's offer, by agent.
@@ -67,10 +111,10 @@ impl Dialog {
     }
 
     /// The modes `agent` offered, when known and more than one.
-    fn modes(&self, agent: Agent) -> Option<&Modes> {
+    fn modes(&self, agent: Agent) -> Option<ModeChoices<'_>> {
         self.offer(agent)
-            .and_then(|offer| offer.modes.as_ref())
-            .filter(|modes| modes.available.len() > 1)
+            .and_then(Offer::mode_choices)
+            .filter(|modes| modes.choices.len() > 1)
     }
 
     /// The mode a chat with `agent` starts in: the one chosen here, else
@@ -83,27 +127,43 @@ impl Dialog {
             .filter(|(chosen, _)| *chosen == agent)
             .map(|(_, mode)| mode.as_str())
             .or(remembered)?;
-        let offered = self.offer(agent).and_then(|offer| offer.modes.as_ref());
+        let offered = self.offer(agent).and_then(Offer::mode_choices);
         offered
-            .is_none_or(|modes| modes.available.iter().any(|known| known.id == mode))
+            .is_none_or(|modes| modes.choices.iter().any(|(known, _)| *known == mode))
             .then(|| mode.to_owned())
     }
 
     /// The settings a chat with `agent` carries: its mode with the model
     /// and thinking last picked, which the chat would otherwise apply
     /// itself; `None` without a mode, so the chat applies its picks alone.
+    /// A mode the agent offers as a setting is carried as that setting,
+    /// after the picks, as the chat applies a copied chat's mode.
     pub(super) fn chat_settings(&self, agent: Agent, remembered: Option<&str>) -> Option<Settings> {
         let mode = self.chat_mode(agent, remembered)?;
-        let options = self
-            .offer(agent)
+        let offer = self.offer(agent);
+        let mut options = offer
             .and_then(|offer| offer.picked.as_ref())
             .filter(|picked| picked.is_for(agent))
             .map(|picked| picked.options.clone())
             .unwrap_or_default();
+        let setting = offer
+            .and_then(Offer::mode_choices)
+            .and_then(|modes| modes.option.map(str::to_owned));
+        let mode = match setting {
+            Some(id) => {
+                options.retain(|setting| setting.id != id);
+                options.push(Setting {
+                    id,
+                    value: OptionValue::Choice { id: mode },
+                });
+                None
+            }
+            None => Some(mode),
+        };
         Some(Settings {
             agent: agent.name().to_owned(),
             auto_accept: false,
-            mode: Some(mode),
+            mode,
             options,
         })
     }
@@ -157,7 +217,7 @@ impl OrchestratorView {
         let remembered = Remembered::of(agent.display_name(), cx);
         let current = dialog
             .chat_mode(agent, remembered.as_deref())
-            .unwrap_or_else(|| modes.current.clone());
+            .unwrap_or_else(|| modes.current.to_owned());
         let choices = div()
             .flex()
             .flex_wrap()
@@ -166,11 +226,12 @@ impl OrchestratorView {
             .gap(px(2.))
             .rounded(px(corners::CONTROL))
             .bg(rgb(theme.surface))
-            .children(modes.available.iter().map(|mode| {
-                let on = mode.id == current;
-                let id = mode.id.clone();
+            .children(modes.choices.iter().map(|&(id, name)| {
+                let on = id == current;
+                let element_id = SharedString::from(format!("orchestrator-mode-{id}"));
+                let id = id.to_owned();
                 div()
-                    .id(SharedString::from(format!("orchestrator-mode-{}", mode.id)))
+                    .id(element_id)
                     .px_3()
                     .py(px(3.))
                     .rounded(px(corners::SMALL))
@@ -178,7 +239,7 @@ impl OrchestratorView {
                     .when(on, |el| el.bg(rgb(theme.background)))
                     .text_size(self.look.small())
                     .text_color(rgb(if on { theme.foreground } else { theme.muted }))
-                    .child(mode.name.clone())
+                    .child(name.to_owned())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(dialog) = &mut this.dialog {
                             dialog.mode = Some((agent, id.clone()));
@@ -208,16 +269,18 @@ impl OrchestratorView {
 #[allow(clippy::unwrap_used)]
 mod tests {
     // Not a glob: `gpui::test` would shadow the standard `#[test]`.
-    use super::{Agent, Dialog, OptionValue, Path, Settings, read};
+    use super::{Agent, Dialog, OptionValue, Path, Setting, Settings, read};
     use crate::search_input::SearchInput;
     use gpui::{AppContext, TestAppContext};
-    use sheprd_chat_protocol::Setting;
 
     fn write(dir: &Path) {
         let offered = r#"{"modes":{"current":"default","available":[{"id":"default","name":"Ask First"},{"id":"bypassPermissions","name":"Bypass"}]},"options":[{"category":"model","id":"model","name":"Model","kind":{"type":"select","current":"default","choices":[{"id":"default","name":"Default"},{"id":"opus","name":"Opus 5.5"}]}}]}"#; // i18n: data
         std::fs::write(dir.join("claude.json"), offered).unwrap();
         let picked = r#"{"agent":"claude","options":[{"id":"model","value":{"type":"choice","id":"opus"}}]}"#; // i18n: data
         std::fs::write(dir.join("claude.picked.json"), picked).unwrap();
+        // An agent whose modes are one of its settings, not a list of modes.
+        let offered = r#"{"options":[{"category":"mode","id":"approval","name":"Mode","kind":{"type":"select","current":"default","choices":[{"id":"default","name":"Default"},{"id":"yolo","name":"YOLO"}]}}]}"#; // i18n: data
+        std::fs::write(dir.join("gemini.json"), offered).unwrap();
     }
 
     #[gpui::test]
@@ -225,7 +288,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path());
         let offers = read(dir.path());
-        assert_eq!(offers.len(), 1);
+        assert_eq!(offers.len(), 2);
         cx.update(|cx| {
             let field = cx.new(SearchInput::new);
             let mut dialog = Dialog {
@@ -272,6 +335,27 @@ mod tests {
                 Some("full-access".into())
             );
             assert_eq!(dialog.picked_names(Agent::Claude), Some("Opus 5.5".into()));
+            // A mode offered as a setting is shown, and carried as that
+            // setting rather than as a mode the agent has no list for.
+            let modes = dialog.modes(Agent::Gemini).unwrap();
+            assert_eq!(modes.option, Some("approval"));
+            assert_eq!(modes.choices, [("default", "Default"), ("yolo", "YOLO")]);
+            assert_eq!(
+                dialog.chat_settings(Agent::Gemini, Some("yolo")),
+                Some(Settings {
+                    agent: "gemini".into(),
+                    auto_accept: false,
+                    mode: None,
+                    options: vec![Setting {
+                        id: "approval".into(),
+                        value: OptionValue::Choice { id: "yolo".into() },
+                    }],
+                })
+            );
+            assert_eq!(
+                dialog.chat_mode(Agent::Gemini, Some("bypassPermissions")),
+                None
+            );
         });
     }
 }
