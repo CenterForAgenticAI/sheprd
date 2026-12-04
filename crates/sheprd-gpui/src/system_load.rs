@@ -46,7 +46,7 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Condvar, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -311,10 +311,20 @@ impl Stop {
 static FEEDS: std::sync::LazyLock<host_feed::Pool<Host, Sample>> =
     std::sync::LazyLock::new(host_feed::Pool::default);
 
-/// Whether samplers probe GPUs, read before each sample, so turning
-/// `show_gpu_load` on or off needs no new worker. A setting, so the same for
-/// every window.
-static GPU: AtomicBool = AtomicBool::new(false);
+/// Whether each window's samplers should probe GPUs, by window, read before
+/// each sample so turning `show_gpu_load` on or off needs no new worker. A
+/// worker probes while any window asks: a window whose settings have not
+/// caught up yet (a reload waits while it shows Themes) cannot turn the GPU
+/// off for the others.
+static GPU: std::sync::LazyLock<Mutex<HashMap<u64, bool>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn gpu_wanted() -> bool {
+    GPU.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|wanted| *wanted)
+}
 
 fn spawn(host: Host) -> Option<Reader<Sample>> {
     FEEDS.read(&host.clone(), 4, move |feed| {
@@ -333,7 +343,7 @@ fn run(host: &Host, feed: &Feed<Sample>) {
     // Once a host answers through PowerShell it stays a Windows host.
     let mut windows = false;
     loop {
-        let gpu = GPU.load(Ordering::Relaxed);
+        let gpu = gpu_wanted();
         let opened = match source.take() {
             Some(source) => Ok(source),
             None => Source::open(host, windows, gpu),
@@ -430,13 +440,34 @@ struct Monitor {
 }
 
 /// Every sampled host's reading, keyed by host.
-#[derive(Default)]
 pub(crate) struct SystemLoad {
+    /// Which window's wish [`GPU`] holds.
+    id: u64,
     monitors: HashMap<Host, Monitor>,
     /// Newer samples taken since [`Self::poll`] last reported a change.
     pending: bool,
     /// When [`Self::poll`] last reported newer samples.
     reported: Option<Instant>,
+}
+
+impl Default for SystemLoad {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            monitors: HashMap::new(),
+            pending: false,
+            reported: None,
+        }
+    }
+}
+
+impl Drop for SystemLoad {
+    fn drop(&mut self) {
+        GPU.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+    }
 }
 
 impl SystemLoad {
@@ -470,7 +501,9 @@ impl SystemLoad {
     }
 
     fn poll_at(&mut self, hosts: impl IntoIterator<Item = Host>, gpu: bool, now: Instant) -> bool {
-        GPU.store(gpu, Ordering::Relaxed);
+        GPU.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(self.id, gpu);
         let wanted: Vec<Host> = hosts.into_iter().take(HOST_LIMIT).collect();
         let before = self.monitors.len();
         self.monitors.retain(|host, _| wanted.contains(host));

@@ -1,6 +1,6 @@
 //! Many hosts, each sampling on its own clock, draw the window together.
 
-use super::super::{Error, INTERVAL, Monitor, Reading, SystemLoad};
+use super::super::{Error, GPU, INTERVAL, Monitor, Reading, SystemLoad, gpu_wanted};
 use super::Sample;
 use crate::{
     host_feed::{Feed, Pool},
@@ -98,5 +98,20 @@ fn a_failure_or_a_dropped_host_draws_at_once() {
     assert!(
         load.poll_at(hosts[1..].to_vec(), false, start + FRAME * 2),
         "so does a host no longer listed"
+    );
+}
+
+#[test]
+fn a_window_asking_for_the_gpu_is_not_overruled_by_one_that_does_not() {
+    let (mut asking, mut stale) = (SystemLoad::default(), SystemLoad::default());
+    asking.poll(std::iter::empty(), true);
+    stale.poll(std::iter::empty(), false);
+    stale.poll(std::iter::empty(), false);
+    assert!(gpu_wanted(), "one window asking is enough");
+    let id = asking.id;
+    drop(asking);
+    assert!(
+        !GPU.lock().unwrap().contains_key(&id),
+        "a closed window asks for nothing"
     );
 }
