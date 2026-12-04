@@ -5,8 +5,10 @@
 //!
 //! It is asked before the daemon is asked for a QR: turning relays on
 //! restarts the daemon, which must not happen under a pairing. Enabling
-//! waits for the daemon to report the relays (standing by, as none is
-//! needed until a device sends its keys) before the QR is asked for.
+//! waits until the service was changed to run with the saved relays, and
+//! the daemon reports them (standing by, as none is needed until a device
+//! sends its keys), before the QR is asked for. The report alone is not
+//! enough: another computer may have shared the same relays already.
 //! Declining changes nothing the daemon runs with, so pairing goes on at
 //! once.
 
@@ -175,8 +177,8 @@ impl SheprdWindow {
         }
     }
 
-    /// Waits for the daemon to report `relays`, or [`ENABLE_WAIT`], then
-    /// pairs.
+    /// Waits for the service to run with `relays` and the daemon to report
+    /// them, or [`ENABLE_WAIT`], then pairs.
     fn wait_for_relays(relays: Vec<Relay>, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             let deadline = cx.background_executor().now() + ENABLE_WAIT;
@@ -184,7 +186,8 @@ impl SheprdWindow {
                 cx.background_executor().timer(STEP).await;
                 let ready = this.update(cx, |_, cx| {
                     cx.background_executor().now() >= deadline
-                        || reported(&Supervisor::health(cx), &relays)
+                        || (Supervisor::applied_relays(cx, &relays)
+                            && reported(&Supervisor::health(cx), &relays))
                 });
                 match ready {
                     Ok(true) => break,

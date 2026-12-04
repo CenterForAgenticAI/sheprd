@@ -17,7 +17,7 @@ Sheprd runs its own relays, listed at [sheprd.org/relays.json](https://sheprd.or
 
 Even with relays enabled, your computer connects to them only while a paired phone, or another Sheprd, can reach it through them. Until then each one shows **Standing by** in Settings, and nothing leaves your computer for it. Sheprd also shares them with the SSH and cloud machines it connects to, so a phone paired with those reaches them from anywhere too, even while your computer sleeps.
 
-To use your own relays instead, run one: one small instance serves all your computers and phones, and you can run as many as you like, in different regions. Once you name relays yourself, your computers use those, and only those: Sheprd's are no longer contacted. To use no relay at all, remove every relay in Settings, or set `relays = []` under `[remote]`.
+To use your own relays instead, run one: one small instance serves all your computers and phones, and you can run as many as you like, in different regions. Adding yours keeps any relay already in the list, Sheprd's included: to use only your own, also choose **Remove** on Sheprd's relays in **Settings > Remote control > Relays**, and they are no longer contacted. To use no relay at all, remove every relay in Settings, or set `relays = []` under `[remote]`.
 
 ## Use your relay
 

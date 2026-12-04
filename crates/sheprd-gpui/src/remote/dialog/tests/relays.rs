@@ -7,6 +7,11 @@ use crate::config::remote::{Relay, sheprd_relays};
 use crate::remote::Health;
 use sheprd_remote_control::control::{RelayState, Status};
 
+/// Whether the daemon reports Sheprd's relays, as one does when another
+/// computer shared them. Only the enabling test turns it on; no other test
+/// here reaches the point where it matters.
+static SHARED: AtomicBool = AtomicBool::new(false);
+
 /// The daemon's status, reporting Sheprd's relays standing by once it
 /// runs with them.
 fn status(restarted: bool) -> Status {
@@ -38,7 +43,7 @@ fn status(restarted: bool) -> Status {
 
 fn daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
     Ok(match request {
-        Request::Status => Response::Status(status(false)),
+        Request::Status => Response::Status(status(SHARED.load(Ordering::SeqCst))),
         Request::Pair => Response::Offer(offer()),
         Request::Pairing { .. } => Response::Pairing(PairingState::Waiting {
             expires_in_ms: 60_000,
@@ -112,15 +117,23 @@ fn enabling_saves_sheprds_relays_and_waits_for_the_daemon_to_run_with_them(
             Supervisor::set_health(cx, Health::Running(status(restarted)), None);
         });
     };
-    report(cx, false);
+    // Another computer already shared the same relays with this one, so
+    // the daemon reports them before its own settings name them.
+    SHARED.store(true, Ordering::SeqCst);
+    report(cx, true);
     click(cx, "remote-pair-relays-on");
     assert_eq!(saved(&view, cx), [sheprd_relays()]);
     assert!(cx.debug_bounds("remote-pair-relays-enabling").is_some());
-    // The daemon still runs without them: no QR it would lose on restart.
+    // The service still runs without them: no QR its restart would void.
     wait(cx);
     assert!(!asked_for_a_qr(&view, cx));
-    // Restarted with them, standing by: the pairing starts.
-    report(cx, true);
+    // The saved settings applied, the service restarted: the pairing starts.
+    let applied = view.read_with(cx, |view, _| RemoteConfig {
+        relays: Some(sheprd_relays()),
+        ..view.config.remote.clone()
+    });
+    cx.update(|_, cx| Supervisor::apply_config_for_tests(cx, applied));
+    wait(cx);
     wait(cx);
     assert!(asked_for_a_qr(&view, cx));
     assert!(matches!(phase(&view, cx), Phase::Showing { .. }));
