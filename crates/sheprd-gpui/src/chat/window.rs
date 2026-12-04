@@ -186,6 +186,7 @@ impl SheprdWindow {
         let font = self.chat_font();
         let theme = self.theme.clone();
         let shortcuts = crate::text_shortcuts::Store::current(cx);
+        let resume = self.can_resume_chat();
         // What a composer about to be made starts with: the draft its chat
         // kept, read before the panes are borrowed.
         let drafts: Vec<(String, (String, u64))> = self
@@ -269,6 +270,7 @@ impl SheprdWindow {
                 &shortcuts.shortcuts,
                 pane.session.transcript(),
                 &text,
+                resume,
             );
             if pane.completion >= found.len() {
                 pane.completion = 0;
@@ -458,6 +460,10 @@ impl SheprdWindow {
                 let query = search.read(cx).text().to_owned();
                 self.pick_first_chat_shortcut(pane_id, &query, window, cx);
             }
+            "enter" if menu == chats::Menu::Resume => {
+                let query = search.read(cx).text().to_owned();
+                self.pick_first_chat_resume(pane_id, &query, window, cx);
+            }
             "enter" => {
                 let query = search.read(cx).text().to_owned();
                 let picked = match &menu {
@@ -533,6 +539,7 @@ impl SheprdWindow {
         if self.chat_reader_key(pane_id, event, window, cx) {
             return;
         }
+        let resume = self.can_resume_chat();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
@@ -571,6 +578,13 @@ impl SheprdWindow {
                 input.update(cx, |input, cx| {
                     input.replace_text_in_range(None, "\n", window, cx)
                 });
+            }
+            "enter"
+                if !modifiers.modified()
+                    && resume
+                    && super::resume::asked(input.read(cx).text()) =>
+            {
+                self.open_chat_resume(pane_id, window, cx);
             }
             "enter" if !modifiers.modified() => self.submit_chat_prompt(pane_id, &input, cx),
             "escape"
@@ -640,6 +654,7 @@ impl SheprdWindow {
         if event.keystroke.modifiers.modified() {
             return;
         }
+        let resume = self.can_resume_chat();
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
@@ -662,8 +677,12 @@ impl SheprdWindow {
         }
         let text = input.read(cx).text().to_owned();
         let shortcuts = crate::text_shortcuts::Store::current(cx);
-        let completions =
-            super::shortcuts::completions(&shortcuts.shortcuts, pane.session.transcript(), &text);
+        let completions = super::shortcuts::completions(
+            &shortcuts.shortcuts,
+            pane.session.transcript(),
+            &text,
+            resume,
+        );
         let found = completions.len();
         let chosen = completions
             .get(pane.completion)
@@ -678,8 +697,14 @@ impl SheprdWindow {
                 Some(super::shortcuts::Chosen::Command(name)) => {
                     self.complete_chat_command(pane_id, &name, window, cx);
                 }
+                Some(super::shortcuts::Chosen::Resume) => {
+                    self.open_chat_resume(pane_id, window, cx);
+                }
                 None => return,
             },
+            "enter" if chosen == Some(super::shortcuts::Chosen::Resume) => {
+                self.open_chat_resume(pane_id, window, cx);
+            }
             "up" | "down" if found > 0 => {
                 pane.completion = if key == "up" {
                     pane.completion.saturating_sub(1)

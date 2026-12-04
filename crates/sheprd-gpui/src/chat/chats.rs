@@ -54,6 +54,8 @@ pub(crate) enum Menu {
     Shortcuts,
     /// The automations that can run on this chat's pull request.
     Automations,
+    /// Earlier sessions of the chat's project, from `/resume`.
+    Resume,
 }
 
 pub(crate) struct ChatPane {
@@ -111,6 +113,8 @@ pub(crate) struct ChatPane {
     pub(crate) rail: bool,
     /// Which of the rail's sections show.
     pub(crate) rail_folds: super::rail_folds::RailFolds,
+    /// The `/resume` picker's project folders, found when it opens.
+    pub(crate) resume: super::resume::Picker,
     /// A read-only overlay owns the keyboard without installing an input handler.
     pub(crate) read_only_focus: Option<FocusHandle>,
     retry_at: Option<Instant>,
@@ -268,6 +272,7 @@ impl ChatPane {
             #[cfg(feature = "integration-test")]
             preview: false,
             rail: true,
+            resume: Default::default(),
             rail_folds: Default::default(),
             read_only_focus: None,
             retry_at: None,
@@ -624,6 +629,9 @@ pub(crate) struct Chats {
     pub(crate) brief: Option<super::brief::Brief>,
     /// The terminal agent moving into a chat, one at a time.
     pub(crate) converting: Option<super::convert::Job>,
+    /// The session the chat being started by the call in progress
+    /// continues; set only around one start, as `brief` is.
+    pub(crate) resume: Option<super::resume::Resume>,
     /// The herdr-core agent moving into a chat, one at a time with the above.
     pub(crate) converting_core: Option<super::convert::CoreJob>,
     /// Last attachment decision logged for the daemon's focused pane.

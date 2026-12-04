@@ -377,11 +377,13 @@ impl SheprdWindow {
                             menu,
                             super::super::chats::Menu::Shortcuts
                                 | super::super::chats::Menu::Automations
+                                | super::super::chats::Menu::Resume
                         )
                     })
                     .map(|menu| self.render_chat_menu(chat, &menu, cx)),
             )
             .children(self.render_chat_shortcuts(chat, cx))
+            .children(self.render_chat_resume(chat, cx))
             .children(self.render_chat_automations(chat, cx))
     }
 }

@@ -270,10 +270,12 @@ impl SheprdWindow {
             }
             let backend = crate::config::TerminalBackend::owner(id);
             let mut spawn = self.prepare_core_chat(agent, &local, carry)?;
-            spawn.cwd = self
-                .core_terminals
-                .reported(&local, id)
-                .and_then(|info| info.cwd.clone());
+            if self.chats.resume.is_none() {
+                spawn.cwd = self
+                    .core_terminals
+                    .reported(&local, id)
+                    .and_then(|info| info.cwd.clone());
+            }
             if !self.start_on_provider(purpose, spawn, None, Some(backend), cx) {
                 return Err(super::StartError::SlotBusy);
             }
@@ -365,7 +367,10 @@ impl SheprdWindow {
     ) -> Result<(), super::StartError> {
         let host = self.purpose_host(&purpose);
         let mut spawn = self.prepare_core_chat(agent, &host, carry)?;
-        spawn.cwd = cwd;
+        // A resumed session keeps the folder `prepare_core_chat` gave it.
+        if self.chats.resume.is_none() {
+            spawn.cwd = cwd;
+        }
         self.chats.last_started = Some(agent);
         self.start_core_program(purpose, spawn, cx);
         Ok(())
@@ -398,6 +403,8 @@ impl SheprdWindow {
             Some(self.chats.program.found()?.to_owned())
         } else if self.chats.brief.is_some() {
             return Err(super::StartError::BriefRemote);
+        } else if self.chats.resume.is_some() {
+            return Err(super::StartError::ResumeRemote);
         } else {
             None
         };
@@ -413,6 +420,10 @@ impl SheprdWindow {
         };
         if let Some(brief) = &self.chats.brief {
             brief.insert_into(&mut spawn.argv);
+        }
+        if let Some(resume) = &self.chats.resume {
+            resume.insert_into(&mut spawn.argv);
+            spawn.cwd = Some(resume.cwd.clone());
         }
         Ok(spawn)
     }

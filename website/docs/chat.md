@@ -90,6 +90,10 @@ The rows and buttons show once the app has found `sheprd-acp`, first beside its 
 
 In a Herdr 2 tab, starting a chat splits the pane in use and runs the chat beside it, so a tab can hold several chats along with plain terminals. The chat view comes back after a restart and shows in every window that shows the pane. A chat in a terminal on another machine keeps its terminal view, as does a `sheprd-acp` started by hand in a Herdr 2 pane.
 
+## Resuming an earlier session
+
+Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…** from the palette with a chat focused, to list the earlier Claude, Codex, Copilot, and OpenCode sessions of the chat's project (its Git repository and every worktree of it) on this computer, newest first. Type to filter; Enter or a click continues the session in a new chat tab beside this one. A session a chat already runs is marked **Open**, and picking it shows that chat instead. `sheprd chat resume` lists them from a shell, and `sheprd chat resume SESSION` continues one.
+
 ## Moving a terminal agent into a chat
 
 An agent running in its own CLI can move into a chat without leaving its pane or its conversation. Right-click its tab and choose **Move Agent into Chat**, run the same command from the palette with the agent's pane focused, or:
