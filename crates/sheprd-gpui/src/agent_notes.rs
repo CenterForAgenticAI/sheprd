@@ -1,11 +1,13 @@
 //! Delivering notes the user wrote to the agent they are about, whether they
 //! annotate a page the agent showed or review the changes it made. A batch
 //! goes one way only: to the agent when it waits in `browser feedback
-//! --wait`, otherwise pasted into its pane once it is idle, and kept for
-//! `browser feedback` when its pane is gone or must not be typed into.
-//! Until a pane or `browser feedback` takes a tab's batch, the tab can
-//! withdraw it. Nothing joins a running turn: the daemon offers this client
-//! no method to prompt an agent mid-run, only the pane input it types into.
+//! --wait`, to a Sheprd chat as its next prompt, otherwise pasted into its
+//! pane once it is idle and in view, and kept for `browser feedback` when
+//! its pane is gone or must not be typed into. Until a pane or `browser
+//! feedback` takes a tab's batch, the tab can withdraw it. Nothing joins a
+//! running turn: a chat queues the prompt behind it, and the daemon offers
+//! this client no method to prompt a terminal agent mid-run, only the pane
+//! input it types into.
 // i18n: migrated
 use crate::i18n::fl;
 use crate::{
@@ -216,6 +218,8 @@ struct Delivery {
     until: Instant,
     pending: Option<Arc<()>>,
     copies: Option<Copies>,
+    /// When the pane was asked into view, for a paste that waits for it.
+    revealed: Option<Instant>,
 }
 
 /// The window's notes still waiting for their agents, and the agent that
@@ -242,6 +246,24 @@ pub(crate) fn agent<'a>(
         .agents
         .iter()
         .find(|agent| agent.pane_id == pane_id)
+}
+
+/// Whether Herdr 1 takes this client's input for `pane_id`: the pane is in
+/// the tab the client shows, which is not zoomed on another pane (Herdr's
+/// `shell_client_views_pane`). A snapshot that names no tab, as an older
+/// daemon's may, is trusted to show it.
+fn views(snapshot: &ClientShellSnapshot, pane_id: &str) -> bool {
+    let Some(pane) = snapshot.panes.iter().find(|pane| pane.pane_id == pane_id) else {
+        return false;
+    };
+    let Some(focused) = snapshot.focused_tab_id.as_deref() else {
+        return true;
+    };
+    let zoomed = snapshot
+        .tabs
+        .iter()
+        .any(|tab| tab.tab_id == pane.tab_id && tab.zoomed);
+    focused == pane.tab_id && (!zoomed || snapshot.focused_pane_id.as_deref() == Some(pane_id))
 }
 
 /// Which of a list's notes Send delivers, given whether each was sent: the
@@ -368,6 +390,9 @@ impl SheprdWindow {
                 Flash::success(fl!("agent-notes-sent-waiting")),
                 Delivered::Agent,
             )
+        } else if self.prompt_chat(&target, &text) {
+            drop(pending);
+            (Flash::success(fl!("agent-notes-sent")), Delivered::Agent)
         } else if let Some((snapshot, found)) =
             shown.and_then(|snapshot| Some((snapshot, agent(snapshot, &target.pane_id)?)))
         {
@@ -385,6 +410,7 @@ impl SheprdWindow {
                 until: Instant::now() + HOLD,
                 pending,
                 copies,
+                revealed: None,
             });
             let flash = if busy {
                 Flash::success(fl!("agent-notes-will-send"))
@@ -412,6 +438,43 @@ impl SheprdWindow {
         };
         self.show_flash(flash, cx);
         delivered
+    }
+
+    /// Sends notes to the Sheprd chat in the target pane as its next prompt,
+    /// as its composer would: a running turn queues them, and no paste
+    /// depends on what Herdr sees in the chat's terminal. `false` when this
+    /// window has no such chat there, including one that only observes an
+    /// agent's own terminal, which is typed into as before.
+    fn prompt_chat(&mut self, target: &FeedbackKey, text: &str) -> bool {
+        use crate::chat::Surface;
+        use sheprd_chat_protocol::{Command, MAX_PROMPT_SIZE};
+        if text.len() > MAX_PROMPT_SIZE {
+            return false;
+        }
+        let herdr = crate::browser::scope(&self.endpoints[self.selected_endpoint]) == target.scope;
+        let core = self.core_pane_scope(&target.pane_id).as_ref() == Some(&target.scope);
+        let Some(chat) = self.chats.pane_mut(&target.pane_id) else {
+            return false;
+        };
+        let ours = match chat.target.surface {
+            Surface::Herdr => herdr,
+            Surface::Core(_) | Surface::RemoteCore { .. } => core,
+        };
+        if !ours || chat.target.existing.is_some() {
+            return false;
+        }
+        let origin = Some(chat.target.origin());
+        match chat.send(Command::Prompt {
+            attachments: Vec::new(),
+            origin,
+            text: text.to_owned(),
+        }) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "Could not send notes to the chat");
+                false
+            }
+        }
     }
 
     /// Delivers notes written in `origin`'s session to the agent in `pane`
@@ -572,6 +635,35 @@ impl SheprdWindow {
                 collect_copy(&mut copied, delivery.copies, delivered.copy());
                 if !waiting {
                     self.show_flash(flash, cx);
+                }
+                continue;
+            }
+            // Herdr 1 drops, without an error, input for a pane this client
+            // does not view, so a paste there would be lost and only the
+            // reveal after it would show the pane: the next Send would work.
+            // The pane comes into view first, and the paste waits for it.
+            if present.is_some_and(|snapshot| !views(snapshot, &delivery.target.pane_id)) {
+                match delivery.revealed {
+                    None => {
+                        self.request_reveal(delivery.origin.clone(), &delivery.target.pane_id);
+                        let mut delivery = delivery;
+                        delivery.revealed = Some(now);
+                        self.deliveries.queue.push(delivery);
+                    }
+                    Some(at) if now < at + reveal::WAIT => self.deliveries.queue.push(delivery),
+                    Some(_) => {
+                        let (flash, delivered) = keep_for_feedback(
+                            crate::browser::Batch {
+                                target: delivery.target,
+                                text: delivery.text,
+                            },
+                            delivery.pending,
+                            Kept::Unreachable,
+                            cx,
+                        );
+                        collect_copy(&mut copied, delivery.copies, delivered.copy());
+                        self.show_flash(flash, cx);
+                    }
                 }
                 continue;
             }

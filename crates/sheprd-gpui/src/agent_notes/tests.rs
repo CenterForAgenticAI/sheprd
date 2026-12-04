@@ -1,10 +1,12 @@
 use super::*;
 
+mod chat_prompt;
 mod copies;
 mod core_origin;
 mod en_xa;
 mod pending_send;
 mod remote_origin;
+mod unviewed_pane;
 mod withdraw;
 
 fn key(pane: &str) -> FeedbackKey {
