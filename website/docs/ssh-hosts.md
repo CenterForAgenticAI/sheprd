@@ -111,6 +111,8 @@ The device picker lists **All Devices**, **Local**, and your saved devices. `Cmd
 - totals of working, blocked, and idle agents, and how many devices are online;
 - one row per device with CPU, memory, free disk space in the home volume, and uptime.
 
+**Table | Map** above the devices switches the rows for a host map: this computer on the left, then each way it reaches other devices (local sessions, SSH, relays, WSL, cloud), then the devices themselves, each with its agents or why it is not connected. A line through relays is dashed, one to a cloud machine dotted; an offline device and its line are red, one connecting amber, a disabled one grey.
+
 The history starts empty each time the window opens; nothing is saved. `sheprd devices` opens the same tab.
 
 ## Settings that stay local

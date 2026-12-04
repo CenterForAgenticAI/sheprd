@@ -130,6 +130,8 @@ pub(crate) struct Device {
     names: Vec<String>,
     /// Where load samples come from; None for a cloud machine.
     pub host: Option<Host>,
+    /// How the app reaches it.
+    pub route: super::Route,
 }
 
 impl Device {
@@ -219,6 +221,7 @@ impl Device {
             agents: lines,
             names,
             host: Host::load_of(&endpoint.connection.target),
+            route: super::Route::of(index, &endpoint.connection.target),
         }
     }
 
@@ -235,7 +238,8 @@ impl Device {
         })
     }
 
-    #[cfg(test)]
+    /// A device of made-up hosts, for tests and the mockup window.
+    #[cfg(any(test, feature = "mockup"))]
     pub(crate) fn for_test(label: &str, link: Link, statuses: &[AgentStatus]) -> Self {
         let mut dots = statuses.to_vec();
         dots.sort_by_key(|status| order(*status));
@@ -251,6 +255,7 @@ impl Device {
             agents: Vec::new(),
             names: vec!["claude".into(), "herdr-gpui".into()],
             host: None,
+            route: super::Route::Ssh,
         }
     }
 }

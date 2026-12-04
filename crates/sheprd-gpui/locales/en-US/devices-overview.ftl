@@ -74,3 +74,19 @@ devices-overview-this-machine = this machine
 devices-overview-session = session { $name }
 devices-overview-ssh = ssh { $target }
 devices-overview-wsl = WSL · { $distro }
+
+# Choosing how the devices show, and the host map: this computer, each way
+# it reaches other devices, and those devices.
+devices-overview-view-table = Table
+devices-overview-view-map = Map
+devices-overview-map-this = This computer
+devices-overview-map-route-local = Local sessions
+devices-overview-map-route-ssh = SSH
+devices-overview-map-route-relay = Relays
+devices-overview-map-route-wsl = WSL
+devices-overview-map-route-cloud = Cloud
+devices-overview-map-route-count = { $count ->
+    [one] 1 device
+   *[other] { $count } devices
+}
+devices-overview-map-too-big = Too many devices to draw as a map.
