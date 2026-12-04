@@ -317,3 +317,72 @@ fn large_batch_json_remains_valid_json_and_default_branch_ignores_feature_head()
         Some("main")
     );
 }
+
+#[test]
+fn repository_script_keeps_its_own_repo_even_with_another_repo_input() {
+    let fixture = Fixture::new();
+    let repo_a = fixture.repo();
+    let repo_b = fixture.root().join("repo-b");
+    fs::create_dir_all(&repo_b).unwrap();
+    git(&repo_b, &["init", "-q", "-b", "main"]);
+    let out_file = fixture.root().join("pwd.txt");
+
+    let dir = repo_a.join(".herdr/automations");
+    fs::create_dir_all(&dir).unwrap();
+    let script = dir.join("pinned.luau");
+    let body = format!(
+        "sheprd.caps {{ agents_per_run = 0, tokens_per_day = 0, wall_time = \"5m\" }}\n\
+         sheprd.action({{ name = \"check\", accepts = \"repo\" }}, function(fire)\n\
+           sh(\"pwd > {}\")\n\
+         end)\n",
+        out_file.display()
+    );
+    fs::write(&script, &body).unwrap();
+    let source = Source::read(&script).unwrap();
+    let path = script.to_string_lossy().into_owned();
+    let input = RunInput::new(
+        InputKind::Repo,
+        vec![ItemRef::Repo {
+            path: repo_b.to_string_lossy().into_owned(),
+        }],
+    );
+    let run = fixture
+        .store()
+        .start_run(&NewRun {
+            path: path.clone(),
+            name: source.name.clone(),
+            trigger: 0,
+            trigger_name: Some("check".to_owned()),
+            reason: Reason::Manual,
+            scheduled: None,
+            hash: source.hash.clone(),
+            started_at: now(),
+            input: Some(input.clone()),
+        })
+        .unwrap()
+        .unwrap();
+    let job = Job {
+        run,
+        path,
+        repo: Some(repo_a.clone()),
+        source,
+        worktree: None,
+        trigger: 0,
+        date: "2026-04-16".to_owned(),
+        time: "09:00".to_owned(),
+        input: Some(input),
+        stop: Arc::new(AtomicBool::new(false)),
+    };
+    let ended = execute(
+        &fixture.paths,
+        &fixture.settings(),
+        &Drive::Herdr(Herdr::new(None, None)),
+        &Arc::default(),
+        &job,
+    )
+    .unwrap();
+    assert_eq!(ended.state, RunState::Completed);
+    let recorded = fs::read_to_string(&out_file).unwrap();
+    let canon_a = fs::canonicalize(&repo_a).unwrap();
+    assert_eq!(recorded.trim(), canon_a.to_string_lossy());
+}

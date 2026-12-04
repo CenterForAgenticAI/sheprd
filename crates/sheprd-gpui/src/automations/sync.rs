@@ -175,6 +175,11 @@ impl SheprdWindow {
                             .is_some_and(|f| f.to_string_lossy() == *filename)
                         && remote.hash == *hash
                 });
+                // Forget older hashes for this `(machine, filename)` so reverting
+                // a script (A -> B -> A) still re-syncs A when the remote holds B.
+                self.automations
+                    .synced_personal
+                    .retain(|(m, f, h)| !(*m == host.machine && *f == *filename && *h != *hash));
                 let key = (host.machine.clone(), filename.clone(), hash.clone());
                 if !already_present && self.automations.synced_personal.insert(key.clone()) {
                     jobs.push(SyncJob {

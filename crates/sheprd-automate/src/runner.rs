@@ -159,7 +159,10 @@ pub fn execute(
         // script, its own walker, and its own `{log_tail:N}` numbering.
         let label = pass.label();
         let pass_repo = pass.repo();
-        let effective_repo = pass_repo.as_deref().or(job.repo.as_deref());
+        // Repository-scoped scripts always run inside their own approved
+        // repository (`job.repo`); only personal scripts (`job.repo == None`)
+        // inherit the input item's repository.
+        let effective_repo = job.repo.as_deref().or(pass_repo.as_deref());
         let (for_pr, for_space, for_pane, for_issue, for_repo, for_file, for_batch) = match pass {
             Pass::Once => (false, false, false, false, false, false, false),
             Pass::Pr(values) => {

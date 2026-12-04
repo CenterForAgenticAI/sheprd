@@ -144,10 +144,18 @@ pub(super) fn run(
 
     let (resolved_trigger, resolved_input) = if let Some(explicit) = input {
         (trigger.map(str::to_owned), Some(explicit))
-    } else if let Some((_, items)) = active_ctx {
-        let matched = match_automations(status, &items)
-            .into_iter()
-            .find(|m| m.path == script.path && trigger.is_none_or(|wanted| m.trigger == wanted));
+    } else if let Some((sel_machine, items)) = active_ctx {
+        if sel_machine != machine {
+            return Response::error(
+                ErrorCode::InvalidRequest,
+                "The active selection belongs to a different host than --host",
+            );
+        }
+        let matched = match_automations(status, &items).into_iter().find(|m| {
+            m.path == script.path
+                && trigger
+                    .is_none_or(|wanted| m.trigger == wanted || (m.index + 1).to_string() == wanted)
+        });
         let Some(matched) = matched else {
             return Response::error(
                 ErrorCode::Failed,
@@ -157,13 +165,17 @@ pub(super) fn run(
         (Some(matched.trigger), matched.input)
     } else {
         let caller_pane = caller.terminal_id.as_deref().or(caller.pane_id.as_deref());
-        let trigger_entry = trigger
-            .and_then(|wanted| {
-                script.triggers.iter().find(|t| {
-                    t.name.as_deref() == Some(wanted) || (t.index + 1).to_string() == wanted
-                })
-            })
-            .or_else(|| script.triggers.first());
+        let trigger_entry = match trigger {
+            Some(wanted) => script
+                .triggers
+                .iter()
+                .find(|t| t.name.as_deref() == Some(wanted) || (t.index + 1).to_string() == wanted),
+            None => script
+                .triggers
+                .iter()
+                .find(|t| t.schedule == "manual")
+                .or_else(|| script.triggers.first()),
+        };
         let inferred = match (trigger_entry.and_then(|t| t.for_each), caller_pane) {
             (Some(InputKind::Pr), Some(pane)) => Some(RunInput::pr_pane(pane)),
             (Some(InputKind::Pane), Some(pane)) => Some(RunInput::new(
@@ -174,7 +186,10 @@ pub(super) fn run(
             )),
             _ => None,
         };
-        (trigger.map(str::to_owned), inferred)
+        let chosen_trigger = trigger.map(str::to_owned).or_else(|| {
+            trigger_entry.map(|t| t.name.clone().unwrap_or_else(|| (t.index + 1).to_string()))
+        });
+        (chosen_trigger, inferred)
     };
 
     view.automation_action(
