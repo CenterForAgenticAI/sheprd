@@ -71,6 +71,7 @@ pub(super) async fn other() -> Other {
     });
     let (stop, stopped) = watch::channel(false);
     relays.start(served(dir.path(), &state).0, stopped);
+    relays.listen_without_devices();
     listening(&relays).await;
     let pairing = state
         .auth()

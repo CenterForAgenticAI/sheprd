@@ -149,6 +149,7 @@ impl RelaySharing {
                 config
                     .remote
                     .relays
+                    .unwrap_or_default()
                     .into_iter()
                     .map(|relay| relay.endpoint)
                     .collect()

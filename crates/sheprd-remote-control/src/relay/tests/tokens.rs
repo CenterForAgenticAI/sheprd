@@ -44,6 +44,7 @@ async fn a_private_relay_refuses_this_computer_until_its_token_is_set() {
     Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
     let (_stop, stopped) = watch::channel(false);
     relays.start(served(dir.path(), &shared).0, stopped);
+    relays.listen_without_devices();
     assert!(matches!(state_of(&relays).await, Status::Failed { .. }));
     assert!(!relays.status()[&endpoint].token);
 
@@ -71,6 +72,7 @@ async fn a_shared_private_relay_is_listened_on_with_the_token_shared_beside_it()
     Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
     let (_stop, stopped) = watch::channel(false);
     relays.start(served(dir.path(), &shared).0, stopped);
+    relays.listen_without_devices();
     let share = Arc::clone(&relays);
     let relay = endpoint.clone();
     tokio::task::spawn_blocking(move || {

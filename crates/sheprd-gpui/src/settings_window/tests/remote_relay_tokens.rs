@@ -97,7 +97,7 @@ fn an_open_relay_asks_for_nothing(cx: &mut TestAppContext) {
 fn a_listed_relays_token_button_asks_and_removing_it_forgets_its_token(cx: &mut TestAppContext) {
     let (view, cx, _) = private_page(cx);
     view.update(cx, |view, cx| {
-        view.config.remote.relays = vec!["https://relay.example.org".into()];
+        view.config.remote.relays = Some(vec!["https://relay.example.org".into()]);
         cx.notify();
     });
     draw(cx);
@@ -161,7 +161,7 @@ fn failing_writes(view: &Entity<SettingsWindow>, cx: &mut VisualTestContext) {
 fn a_relay_whose_removal_failed_keeps_its_token(cx: &mut TestAppContext) {
     let (view, cx, _) = private_page(cx);
     view.update(cx, |view, cx| {
-        view.config.remote.relays = vec!["https://relay.example.org".into()];
+        view.config.remote.relays = Some(vec!["https://relay.example.org".into()]);
         cx.notify();
     });
     draw(cx);
@@ -186,7 +186,7 @@ fn a_late_answer_never_takes_over_the_prompt_being_typed_in(cx: &mut TestAppCont
 
     // Nor does an answer about a relay removed meanwhile.
     view.update(cx, |view, cx| {
-        view.config.remote.relays = vec!["https://gone.example.org".into()];
+        view.config.remote.relays = Some(vec!["https://gone.example.org".into()]);
         view.remote.token.relay = None;
         view.check_relay_token("https://gone.example.org".into(), cx);
         view.remove_remote_relay(0, cx);

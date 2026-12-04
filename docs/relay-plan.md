@@ -854,6 +854,15 @@ last uses its own domain.
 - `sheprd remote status --json` reports each relay: listening with its
   round trip (`rtt_ms`), or the last error; Settings shows the round trip
   beside each relay, so a user can see which is nearest.
+- **Asked when pairing, idle until needed:** while `[remote] relays` is
+  unset, the pairing dialog asks whether to enable Sheprd's public relays
+  and saves the answer (`docs/public-relays-plan.md`). The daemon keeps
+  every configured or shared relay standing by (`standby`) and connects
+  only while a paired
+  device or fleet computer gave its relay keys or a pairing dial is open,
+  checking again when keys, revocations, or the pairing dial change.
+  Desktop claims retry an `offline` pairing dial for 5 seconds, which
+  covers the listener connecting once the dial opens.
 - **Built (first cut):** `[remote] relays` lists private relays; the daemon
   listens on each over QUIC (no WebSocket fallback yet), reading the pin
   from `/v1/info`. Paired phones learn the route, relays, and tunnel

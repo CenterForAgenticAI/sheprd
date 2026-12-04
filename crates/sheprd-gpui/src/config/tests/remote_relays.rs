@@ -12,7 +12,7 @@ fn a_relay_is_an_address_or_a_labelled_table() -> anyhow::Result<()> {
     )?;
     assert!(config.unknown_keys.is_empty(), "{:?}", config.unknown_keys);
     assert_eq!(
-        config.remote.relays,
+        config.remote.relays(),
         [
             Relay::from("https://sfo3.example.org"),
             Relay {
@@ -90,7 +90,10 @@ fn saving_the_list_from_settings_keeps_each_label() -> anyhow::Result<()> {
         ])),
         &path,
     )?;
-    let saved = Config::parse(&fs::read_to_string(&path)?)?.remote.relays;
+    let saved = Config::parse(&fs::read_to_string(&path)?)?
+        .remote
+        .relays()
+        .to_vec();
     assert_eq!(
         saved,
         [
@@ -143,7 +146,10 @@ fn a_relay_named_twice_keeps_its_place_and_the_label_the_daemon_uses() -> anyhow
         ])),
         &path,
     )?;
-    let saved = Config::parse(&fs::read_to_string(&path)?)?.remote.relays;
+    let saved = Config::parse(&fs::read_to_string(&path)?)?
+        .remote
+        .relays()
+        .to_vec();
     assert_eq!(
         saved,
         [named("fra3"), Relay::from("https://sfo3.example.org")]
@@ -153,7 +159,10 @@ fn a_relay_named_twice_keeps_its_place_and_the_label_the_daemon_uses() -> anyhow
         Preference::Remote(Edit::Relays(vec![named("old"), named("new")])),
         &path,
     )?;
-    let saved = Config::parse(&fs::read_to_string(&path)?)?.remote.relays;
+    let saved = Config::parse(&fs::read_to_string(&path)?)?
+        .remote
+        .relays()
+        .to_vec();
     assert_eq!(saved, [named("new")]);
     Ok(())
 }
@@ -170,7 +179,7 @@ fn a_relays_pin_is_read_checked_and_saved() -> anyhow::Result<()> {
         pin: Some([7; 32]),
         ..Relay::default()
     };
-    assert_eq!(config.remote.relays, std::slice::from_ref(&pinned));
+    assert_eq!(config.remote.relays(), std::slice::from_ref(&pinned));
     // A pin that is not one is refused, not dropped.
     for bad in ["not-a-pin", "", "AAAA"] {
         let text = format!(
@@ -187,6 +196,6 @@ fn a_relays_pin_is_read_checked_and_saved() -> anyhow::Result<()> {
     )?;
     let text = fs::read_to_string(&path)?;
     assert!(text.contains(&format!("pin = \"{pin}\"")), "{text}");
-    assert_eq!(Config::parse(&text)?.remote.relays, [pinned]);
+    assert_eq!(Config::parse(&text)?.remote.relays(), [pinned]);
     Ok(())
 }

@@ -629,6 +629,9 @@ impl From<RelayState> for RelayStatus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum RelayState {
+    /// Configured, not connected: no paired device can dial in yet, so the
+    /// daemon connects once one gives its relay keys or a pairing opens.
+    Standby,
     Connecting,
     Listening {
         /// The round trip to the relay, in milliseconds, which tells how

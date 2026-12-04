@@ -20,6 +20,11 @@
 //! trip and `GET /api/relay` lists them nearest first, with those times,
 //! and the phone adds its own leg to each before choosing (`nearest`).
 //!
+//! A relay is connected only while someone can dial in: a paired device
+//! or fleet computer that gave its relay keys, or a pairing open on the
+//! relays. Until then each one stands by, so an enabled relay
+//! costs nothing on a computer no phone reaches through it.
+//!
 //! A private relay admits only computers holding its operator's listen
 //! token: this computer's own (`app::relay_tokens`), or one the computer
 //! that shared the relay sent with it. A listener whose token changes
@@ -115,6 +120,9 @@ pub(crate) struct Relays {
     shared_file: PathBuf,
     /// Each relay's state, for `sheprd remote status`.
     status: Mutex<BTreeMap<String, Status>>,
+    /// Tests about something else than standing by listen at once.
+    #[cfg(test)]
+    eager: std::sync::atomic::AtomicBool,
     /// This computer's own listen tokens, and the file that keeps them.
     tokens: Mutex<Tokens>,
     tokens_file: PathBuf,
@@ -166,6 +174,8 @@ impl Relays {
             shared: Mutex::new(shared::load(&shared_file)),
             shared_file,
             status: Mutex::default(),
+            #[cfg(test)]
+            eager: std::sync::atomic::AtomicBool::new(false),
             tokens: Mutex::new(relay_tokens::load(&tokens_file)),
             tokens_file,
         })
@@ -418,8 +428,29 @@ impl Relays {
             .insert(key, status);
     }
 
+    /// Whether anyone can dial in: a device or fleet computer that gave its
+    /// relay keys, or an open pairing.
+    fn needed(&self, served: &Served) -> bool {
+        #[cfg(test)]
+        if self.eager.load(std::sync::atomic::Ordering::Relaxed) {
+            return true;
+        }
+        self.pairing_key().is_some() || listen::any_dial_key(&served.state)
+    }
+
+    /// Listens whether or not anyone can dial in, for tests about
+    /// something else than standing by.
+    #[cfg(test)]
+    pub(crate) fn listen_without_devices(self: &Arc<Self>) {
+        self.eager.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.follow();
+    }
+
     /// Starts a listener for each relay, serving `router` over each
     /// session, until `stopped`; relays shared later start as they come.
+    /// Each relay stands by while no one can dial in ([`Self::needed`]),
+    /// checked again whenever devices' keys, revocations, or the pairing
+    /// dial change, and when a pairing dial lapses.
     ///
     /// The control socket answers by now, so this reads the shared relays
     /// again: an offer written to the file while it did not, after
@@ -430,6 +461,9 @@ impl Relays {
         self.reload();
         let runtime = Handle::current();
         let mut until = stopped.clone();
+        let mut changed = self.changed.subscribe();
+        let mut pairing = self.pairing_changed.subscribe();
+        let mut revoked = served.state.auth().watch_revocations();
         self.running
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -443,12 +477,30 @@ impl Relays {
         runtime.spawn(async move {
             let mut recheck = tokio::time::interval(SHARED_RECHECK);
             recheck.tick().await;
+            // When the open pairing dial lapses, so a relay listened on for
+            // it alone stands by again.
+            let mut lapse: Option<tokio::time::Instant> = None;
             loop {
                 tokio::select! {
                     changed = until.changed() => {
                         if changed.is_err() || *until.borrow() {
                             break;
                         }
+                    }
+                    Ok(()) = changed.changed() => this.follow(),
+                    Ok(()) = revoked.changed() => this.follow(),
+                    Ok(()) = pairing.changed() => {
+                        lapse = Some(tokio::time::Instant::now() + PAIRING + Duration::from_secs(1));
+                        this.follow();
+                    }
+                    () = async {
+                        match lapse {
+                            Some(at) => tokio::time::sleep_until(at).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        lapse = None;
+                        this.follow();
                     }
                     _ = recheck.tick() => {
                         let this = Arc::clone(&this);
@@ -491,20 +543,29 @@ impl Relays {
 
     /// Brings the running listeners in line with [`Self::endpoints`]:
     /// starts the new ones and stops the ones left out, or every one once
-    /// the daemon stops. Also tells nearby offers whether to name relays.
+    /// the daemon stops or while no one can dial in, when the configured
+    /// ones show as standing by. Also tells nearby offers whether to name
+    /// relays.
     ///
     /// The relays wanted are read under the lock that orders these updates,
     /// so an update that read an older list can never finish after a newer
     /// one and start a relay since withdrawn.
     fn follow(self: &Arc<Self>) {
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
-        let wanted = self.endpoints();
+        let mut wanted = self.endpoints();
         let Some(started) = &running.started else {
             return;
         };
         let stopping = *started.stopped.borrow();
-        let wanted: Vec<Endpoint> = if stopping { Vec::new() } else { wanted };
         let (runtime, served) = (started.runtime.clone(), started.served.clone());
+        let standby: Vec<Endpoint> = match (stopping, self.needed(&served)) {
+            (true, _) => {
+                wanted.clear();
+                Vec::new()
+            }
+            (false, true) => Vec::new(),
+            (false, false) => std::mem::take(&mut wanted),
+        };
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
         running.listeners.retain(|key, stop| {
             let keep = wanted.iter().any(|endpoint| endpoint.to_string() == *key);
@@ -514,6 +575,14 @@ impl Relays {
             }
             keep
         });
+        // A relay withdrawn while it stood by had no listener to stop.
+        status.retain(|key, _| {
+            running.listeners.contains_key(key)
+                || standby.iter().any(|endpoint| endpoint.to_string() == *key)
+        });
+        for endpoint in &standby {
+            status.insert(endpoint.to_string(), Status::Standby);
+        }
         for endpoint in wanted {
             let key = endpoint.to_string();
             if running.listeners.contains_key(&key) {
