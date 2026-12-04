@@ -31,7 +31,8 @@ async def exercise(page, ctx, dir, proc, origin, shots):
         # Avoid Playwright call logs containing the synthetic bearer on failure.
         await page.goto(url)
         await state("join")
-        assert page.url == origin + "/share/"
+        # The fragment is gone; a link with a card keeps its id in the path.
+        assert page.url == url.split("#")[0], page.url
 
     async def join():
         await page.get_by_role("button", name="Join session").click()
@@ -87,6 +88,19 @@ async def exercise(page, ctx, dir, proc, origin, shots):
     await state("ended")
     (dir / "finish-ended").touch()
     history = await wait_file(dir / "history", proc)
+    # This share publishes a card: its link names it, and link previewers
+    # (no fragment, another site) get its tags and the image.
+    landing = history.split("#")[0]
+    card = landing.rsplit("/", 1)[1]
+    if card:
+        preview = await ctx.request.get(landing, headers={"user-agent": "Twitterbot/1.0"})
+        html = await preview.text()
+        image = f"{origin}/v1/card/{card}"
+        assert 'content="summary_large_image"' in html and f'content="{image}"' in html, html[:400]
+        png = await ctx.request.get(image)
+        assert png.ok and png.headers["content-type"] == "image/png"
+        if shots:
+            (shots / "card.png").write_bytes(await png.body())
     await visit(history)
     await join()
     await state("live")

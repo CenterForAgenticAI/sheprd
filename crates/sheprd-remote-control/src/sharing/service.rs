@@ -6,16 +6,16 @@
 
 use crate::{
     control::sharing::{
-        PreviewEntry, PreviewRole, ShareCreated, ShareHistory, ShareLink, SharePreview,
+        PreviewEntry, PreviewRole, ShareCard, ShareCreated, ShareHistory, ShareLink, SharePreview,
         ShareSource, ShareSummary,
     },
     hub::{Chat, Event, Hub},
     relay::Relays,
     sharing::{
-        Content, Error, GrantId, History, MAX_LIFETIME, Result, ShareId,
+        Content, Error, GrantId, History, MAX_LIFETIME, Result, ShareId, card,
         gateway::{Publish, Route},
         link,
-        projection::Projection,
+        projection::{self, Projection},
         remote,
         worker::{Feed, Owner, Snapshot},
     },
@@ -78,6 +78,7 @@ struct LiveShare {
     expires_ms: u64,
     grants: Vec<GrantId>,
     relay: String,
+    card: ShareCard,
     stop: watch::Sender<bool>,
     feed_task: JoinHandle<()>,
     route_task: JoinHandle<()>,
@@ -94,7 +95,7 @@ impl LiveShare {
         }
     }
 
-    fn summary(&self, share: ShareId) -> ShareSummary {
+    fn summary(&self, share: ShareId, viewers: usize) -> ShareSummary {
         ShareSummary {
             share: share.0,
             pane: self.pane.clone(),
@@ -104,6 +105,8 @@ impl LiveShare {
             expires_ms: self.expires_ms,
             grants: self.grants.len(),
             relay: self.relay.clone(),
+            card: self.card,
+            viewers,
         }
     }
 }
@@ -113,9 +116,27 @@ pub(crate) struct CreateRequest<'a> {
     pub(crate) endpoint: Option<&'a EndpointId>,
     pub(crate) history: ShareHistory,
     pub(crate) include_tools: bool,
+    pub(crate) card: ShareCard,
     pub(crate) lifetime: Duration,
     pub(crate) relay: Option<&'a str>,
     pub(crate) source: Option<&'a ShareSource>,
+}
+
+/// What the share's relay said it holds, from its `/v1/info`.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Support {
+    /// Sealed invitations, for short links.
+    pub(crate) invitations: bool,
+    /// Link-preview cards.
+    pub(crate) cards: bool,
+}
+
+/// What a guest of a share would see, and the card its link would show.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Policy {
+    pub(crate) history: ShareHistory,
+    pub(crate) include_tools: bool,
+    pub(crate) card: ShareCard,
 }
 
 pub(crate) struct Service {
@@ -147,7 +168,20 @@ impl Service {
                 entry.shutdown();
             }
         }
-        live.iter().map(|(id, entry)| entry.summary(*id)).collect()
+        let watching = self.owner.watching();
+        live.iter()
+            .map(|(id, entry)| entry.summary(*id, watching.get(id).copied().unwrap_or(0)))
+            .collect()
+    }
+
+    /// Each pane shared now, with how many guests read it, for the daemon's
+    /// status.
+    pub(crate) fn watching(&self) -> BTreeMap<String, usize> {
+        let mut panes = BTreeMap::new();
+        for share in self.list() {
+            *panes.entry(share.pane).or_insert(0) += share.viewers;
+        }
+        panes
     }
 
     /// Exact host-side allowlist projection of `pane`'s current transcript,
@@ -157,8 +191,8 @@ impl Service {
         hub: &Hub,
         pane: &str,
         expected_endpoint: Option<&EndpointId>,
-        history: ShareHistory,
-        include_tools: bool,
+        policy: Policy,
+        expires_ms: Option<u64>,
     ) -> std::result::Result<SharePreview, ServiceError> {
         let (endpoint_id, chat) = hub
             .chat_with_endpoint(pane)
@@ -171,7 +205,7 @@ impl Service {
         if cursor.is_none() {
             return Err(ServiceError::NotReady);
         }
-        project_preview(&transcript, history, include_tools).map_err(ServiceError::Sharing)
+        project_preview(&transcript, policy, expires_ms).map_err(ServiceError::Sharing)
     }
 
     /// Exact host-side allowlist projection for a remote chat reached via
@@ -180,8 +214,8 @@ impl Service {
         &self,
         source: &ShareSource,
         pane: &str,
-        history: ShareHistory,
-        include_tools: bool,
+        policy: Policy,
+        expires_ms: Option<u64>,
     ) -> std::result::Result<SharePreview, ServiceError> {
         let (_, chat) = remote::attach(pane, source)
             .await
@@ -191,7 +225,7 @@ impl Service {
         if cursor.is_none() {
             return Err(ServiceError::NotReady);
         }
-        project_preview(&transcript, history, include_tools).map_err(ServiceError::Sharing)
+        project_preview(&transcript, policy, expires_ms).map_err(ServiceError::Sharing)
     }
 
     /// Owner-confirmed creation of a share for `pane`, its first revocable
@@ -244,8 +278,7 @@ impl Service {
             close_remote(remote_chat);
             return Err(ServiceError::NotReady);
         }
-        let (connection, invitations) = match client::reach_share(&relay, relays.pin(&relay)).await
-        {
+        let (connection, info) = match client::reach_share(&relay, relays.pin(&relay)).await {
             Ok(reached) => reached,
             Err(error) => {
                 feed_task.abort();
@@ -260,10 +293,16 @@ impl Service {
             remote_chat,
             &relay,
             connection,
-            invitations,
+            Support {
+                invitations: info.invitations,
+                cards: info.cards,
+            },
             token_bytes,
-            request.history,
-            request.include_tools,
+            Policy {
+                history: request.history,
+                include_tools: request.include_tools,
+                card: request.card,
+            },
             request.lifetime,
         )
         .await
@@ -278,24 +317,13 @@ impl Service {
         feed_task: JoinHandle<()>,
         relay: &Endpoint,
         connection: quinn::Connection,
-        invitations: bool,
+        support: Support,
         token: &[u8],
-        history: ShareHistory,
-        include_tools: bool,
+        policy: Policy,
         lifetime: Duration,
     ) -> std::result::Result<ShareCreated, ServiceError> {
         self.create_with_chat(
-            pane,
-            feed,
-            feed_task,
-            None,
-            relay,
-            connection,
-            invitations,
-            token,
-            history,
-            include_tools,
-            lifetime,
+            pane, feed, feed_task, None, relay, connection, support, token, policy, lifetime,
         )
         .await
     }
@@ -309,12 +337,16 @@ impl Service {
         remote_chat: Option<Arc<Chat>>,
         relay: &Endpoint,
         connection: quinn::Connection,
-        invitations: bool,
+        support: Support,
         token: &[u8],
-        history: ShareHistory,
-        include_tools: bool,
+        policy: Policy,
         lifetime: Duration,
     ) -> std::result::Result<ShareCreated, ServiceError> {
+        let Policy {
+            history,
+            include_tools,
+            card,
+        } = policy;
         let close_remote = |remote_chat: Option<Arc<Chat>>| {
             if let Some(chat) = remote_chat {
                 chat.close();
@@ -326,6 +358,8 @@ impl Service {
             tools: include_tools,
         };
         let created_ms = now_ms();
+        // The share takes the feed; a card is drawn from the same source.
+        let source = feed.clone();
         let share = match self
             .owner
             .create(feed, share_history, content, lifetime)
@@ -358,19 +392,31 @@ impl Service {
         };
         // A relay that holds invitations gets a short link; the long link
         // stays the fallback when sealing or publishing fails.
-        let sealed = invitations
+        let sealed = support
+            .invitations
             .then(|| link::seal(relay, &invite, &route.offer_now(invite.grant)))
             .and_then(|sealed| {
                 sealed
                     .inspect_err(|error| tracing::debug!(%error, "shared-session link not sealed"))
                     .ok()
             });
-        let publish = sealed.as_ref().map(|sealed| Publish {
-            id: sealed.id,
+        // A card goes only beside a short link, drawn from what a guest of
+        // this share sees as it starts.
+        let drawn = match (&sealed, support.cards, card) {
+            (Some(_), true, ShareCard::Activity | ShareCard::Transcript) => {
+                draw_card(&source, history, include_tools, card, invite.expires_ms).await
+            }
+            _ => None,
+        };
+        let publish = Publish {
             seconds: u16::try_from(lifetime.as_secs().clamp(1, u64::from(MAX_INVITATION_SECS)))
                 .unwrap_or(MAX_INVITATION_SECS),
-            sealed: sealed.sealed.clone(),
-        });
+            invitation: sealed
+                .as_ref()
+                .map(|sealed| (sealed.id, sealed.sealed.clone())),
+            card: drawn,
+        };
+        let card_id = publish.card.as_ref().map(|(id, _)| *id);
         let (serving, published) = match Arc::clone(&route)
             .listen(connection, token, self.owner.access(share), publish)
             .await
@@ -412,9 +458,10 @@ impl Service {
                 return Err(ServiceError::Sharing(error));
             }
         };
-        let encoded = match sealed.filter(|_| published) {
-            Some(sealed) => Ok(sealed.link),
-            None => link::encode(relay, &invite, &offer, invitations),
+        let card_id = card_id.filter(|_| published.card);
+        let encoded = match sealed.filter(|_| published.invitation) {
+            Some(sealed) => Ok(sealed.link(relay, card_id.as_ref())),
+            None => link::encode(relay, &invite, &offer, support.invitations),
         };
         let encoded = match encoded {
             Ok(link) => link,
@@ -435,12 +482,17 @@ impl Service {
             expires_ms: invite.expires_ms,
             grants: vec![invite.grant],
             relay: relay.to_string(),
+            card: if card_id.is_some() {
+                card
+            } else {
+                ShareCard::None
+            },
             stop,
             feed_task,
             route_task,
             remote_chat,
         };
-        let summary = entry.summary(share);
+        let summary = entry.summary(share, 0);
         self.live
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -519,6 +571,41 @@ impl Drop for Service {
     }
 }
 
+/// The card for a share starting now from `feed`, with a fresh public id;
+/// nothing when it cannot be drawn. Drawn off the async runtime.
+async fn draw_card(
+    feed: &Feed,
+    history: ShareHistory,
+    include_tools: bool,
+    style: ShareCard,
+    expires_ms: u64,
+) -> Option<(sheprd_relay::wire::InvitationId, Vec<u8>)> {
+    let transcript = feed
+        .borrow()
+        .as_ref()
+        .map(|snapshot| Arc::clone(&snapshot.transcript))?;
+    let drawn = tokio::task::spawn_blocking(move || {
+        card::png(
+            &card_view(&transcript, history, include_tools),
+            style,
+            Some(expires_ms),
+        )
+        .map_err(|error| error.to_string())
+    })
+    .await;
+    let png = match drawn {
+        Ok(Ok(png)) => png?,
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "shared-session card not drawn");
+            return None;
+        }
+        Err(_) => return None,
+    };
+    let mut id = [0; sheprd_relay::wire::INVITATION_ID_LEN];
+    getrandom::fill(&mut id).ok()?;
+    Some((id, png))
+}
+
 fn to_history(history: ShareHistory) -> History {
     match history {
         ShareHistory::All => History::All,
@@ -526,12 +613,14 @@ fn to_history(history: ShareHistory) -> History {
     }
 }
 
-/// Runs the exact guest projection filter for the owner's preview dialog.
-pub(crate) fn project_preview(
+/// What a guest would see of `transcript` if it were shared now: the same
+/// projection a share runs, with its boundary at the newest entry for
+/// [`ShareHistory::FromNow`].
+pub(crate) fn project(
     transcript: &Transcript,
     history: ShareHistory,
     include_tools: bool,
-) -> Result<SharePreview> {
+) -> Result<Transcript> {
     let boundary = match history {
         ShareHistory::All => None,
         ShareHistory::FromNow => transcript.last_entry_id(),
@@ -540,10 +629,41 @@ pub(crate) fn project_preview(
         tools: include_tools,
     };
     let update = Projection::new().read(transcript, boundary, content, None, None)?;
-    let projected = match update {
+    Ok(match update {
         Update::Snapshot { transcript, .. } => *transcript,
         _ => Transcript::default(),
+    })
+}
+
+/// Everything a guest of a share starting now could see or page back to,
+/// for its card.
+fn card_view(transcript: &Transcript, history: ShareHistory, include_tools: bool) -> Transcript {
+    let boundary = match history {
+        ShareHistory::All => None,
+        ShareHistory::FromNow => transcript.last_entry_id(),
     };
+    projection::shared(
+        transcript,
+        boundary,
+        Content {
+            tools: include_tools,
+        },
+    )
+}
+
+/// Runs the exact guest projection filter for the owner's preview dialog,
+/// and draws the card the link would show through the same filter.
+pub(crate) fn project_preview(
+    transcript: &Transcript,
+    policy: Policy,
+    expires_ms: Option<u64>,
+) -> Result<SharePreview> {
+    let projected = project(transcript, policy.history, policy.include_tools)?;
+    let card = card::image(
+        &card_view(transcript, policy.history, policy.include_tools),
+        policy.card,
+        expires_ms,
+    );
     let total_entries = projected.entries.len();
     let truncated = projected.truncated || total_entries > MAX_PREVIEW_ENTRIES;
     let start = total_entries.saturating_sub(MAX_PREVIEW_ENTRIES);
@@ -580,6 +700,7 @@ pub(crate) fn project_preview(
         entries,
         truncated,
         total_entries,
+        card,
     })
 }
 

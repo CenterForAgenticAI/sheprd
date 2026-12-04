@@ -96,7 +96,7 @@ impl Session {
                 host,
                 token.unwrap_or("").as_bytes(),
                 owner.access(share),
-                None,
+                crate::sharing::gateway::Publish::default(),
             )
             .await
             .unwrap()
@@ -187,6 +187,8 @@ async fn native_peer_reads_a_live_filtered_session_through_a_real_relay() {
     let bytes = serde_json::to_string(&update).unwrap();
     assert!(bytes.contains("public new reply"));
     assert!(!bytes.contains("private"));
+    // The owner sees one guest reading, never who.
+    assert_eq!(s.owner.watching().get(&s.invite.share), Some(&1));
     // Nothing before the share's first entry is shared.
     assert!(peer.pages());
     let Update::Changes { cursor, changes } = update else {
@@ -212,6 +214,13 @@ async fn native_peer_reads_a_live_filtered_session_through_a_real_relay() {
         .await
         .unwrap();
     closed(&mut peer.tunnel).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while s.owner.watching().contains_key(&s.invite.share) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
     s.finish().await;
 }
 
@@ -397,7 +406,7 @@ async fn private_relay_listener_token_is_required_but_never_needed_by_the_guest(
                 s.connection.clone(),
                 b"wrong",
                 s.owner.access(s.invite.share),
-                None,
+                crate::sharing::gateway::Publish::default(),
             )
             .await
             .is_err()

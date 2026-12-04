@@ -77,6 +77,8 @@ pub struct Hub {
     listens: PerAddress,
     pub metrics: Metrics,
     next: AtomicU64,
+    /// Large listener messages being read ([`invitations::Reading`]).
+    reading: Arc<invitations::Reading>,
     state: Mutex<State>,
     /// One throttle each way, as `total_bandwidth` promises.
     total: [Option<Throttle>; 2],
@@ -91,8 +93,9 @@ struct State {
     connections: usize,
     /// Dials and sessions held by each dialing address and block.
     dialers: Tally,
-    /// Shared sessions' sealed invitations.
+    /// Shared sessions' sealed invitations, and their link-preview cards.
     invitations: invitations::Invitations,
+    cards: invitations::Invitations,
     /// Dials and sessions held with each dial key.
     keys: Counts<Key>,
     listeners: HashMap<RouteId, Listener>,
@@ -127,6 +130,7 @@ impl State {
         let listener = self.listeners.remove(route)?;
         self.listening.remove(listener.address);
         self.invitations.remove_route(route);
+        self.cards.remove_route(route);
         Some(listener)
     }
 }
@@ -249,6 +253,7 @@ impl Hub {
             listens: PerAddress::new(limits.listens_per_minute, origin),
             metrics: Metrics::default(),
             next: AtomicU64::new(1),
+            reading: Arc::default(),
             state: Mutex::default(),
             total: [
                 Throttle::new(limits.total_bandwidth),
@@ -465,8 +470,9 @@ impl Hub {
             }
         }
         let replacing = replaced.is_some();
-        // A replaced listener's invitations go with it.
+        // A replaced listener's invitations and cards go with it.
         state.invitations.remove_route(&route);
+        state.cards.remove_route(&route);
         state.listeners.insert(
             route,
             Listener {

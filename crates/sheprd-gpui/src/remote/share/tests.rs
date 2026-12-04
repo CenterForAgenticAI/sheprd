@@ -5,8 +5,8 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use sheprd_remote_control::control::{
     self, RelayState, RelayStatus, Request, Response, Status,
     sharing::{
-        PreviewEntry, PreviewRole, ShareCreated, ShareHistory, ShareLink, SharePreview,
-        ShareSummary,
+        CardImage, PreviewEntry, PreviewRole, ShareCard, ShareCreated, ShareHistory, ShareLink,
+        SharePreview, ShareSummary,
     },
 };
 use std::path::Path;
@@ -32,7 +32,18 @@ fn fixture_status() -> Status {
         connected: 0,
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
         relays,
+    }
+}
+
+/// A card as a host sends it: a PNG in standard base64.
+fn fixture_card() -> CardImage {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    CardImage {
+        png: STANDARD.encode(b"\x89PNG\r\n\x1a\nfixture"),
+        width: 1200,
+        height: 630,
     }
 }
 
@@ -42,6 +53,8 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
         Request::SharePreview {
             history,
             include_tools,
+            card,
+            lifetime_secs,
             ..
         } => {
             let mut entries = Vec::new();
@@ -66,12 +79,15 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
                 entries,
                 truncated: false,
                 total_entries,
+                // A card says when the link expires, so it needs the lifetime.
+                card: (*card != ShareCard::None && lifetime_secs.is_some()).then(fixture_card),
             }))
         }
         Request::ShareCreate {
             pane,
             history,
             include_tools,
+            card,
             lifetime_secs,
             relay,
             ..
@@ -89,6 +105,8 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
                     relay: relay
                         .clone()
                         .unwrap_or_else(|| "https://relay.example.test".into()),
+                    card: *card,
+                    viewers: 0,
                 },
                 grant: Uuid::new_v4(),
                 link: ShareLink::new("https://relay.example.test/share/#encoded-fragment".into()),
@@ -112,7 +130,11 @@ fn window(
     cx.update(|_, cx| {
         Supervisor::fixture(cx, config.clone(), mock_daemon);
         if enabled {
-            Supervisor::set_health(cx, Health::Running(fixture_status()), Some(Vec::new()));
+            Supervisor::set_health(
+                cx,
+                Health::Running(Box::new(fixture_status())),
+                Some(Vec::new()),
+            );
         }
     });
     view.update(cx, |view, _| view.config.remote = config);
@@ -260,10 +282,12 @@ fn mock_host_delegated(
                     entries: Vec::new(),
                     truncated: false,
                     total_entries: 0,
+                    card: None,
                 }),
                 preview_error: None,
             }))
         }
+        // Like a host from before link-preview cards: it draws none.
         HostRequest::Preview {
             endpoint,
             history,
@@ -289,6 +313,7 @@ fn mock_host_delegated(
                 entries,
                 truncated: false,
                 total_entries,
+                card: None,
             })))
         }
         HostRequest::Create {
@@ -298,6 +323,7 @@ fn mock_host_delegated(
             include_tools,
             lifetime_secs,
             relay,
+            ..
         } => {
             assert!(endpoint.is_some());
             Ok(Some(HostResponse::Created(ShareCreated {
@@ -312,6 +338,8 @@ fn mock_host_delegated(
                     relay: relay
                         .clone()
                         .unwrap_or_else(|| "https://m4max-relay.example.test".into()),
+                    card: ShareCard::None,
+                    viewers: 0,
                 },
                 grant: Uuid::new_v4(),
                 link: ShareLink::new("https://m4max-relay.example.test/share/#remote".into()),
@@ -455,6 +483,8 @@ fn mock_local_with_fallback_share(_: &Path, request: &Request) -> Result<Respons
                 expires_ms: 4_600_000,
                 grants: 1,
                 relay: "https://relay.example.test".into(),
+                card: ShareCard::None,
+                viewers: 0,
             }],
         }),
         Request::ShareRevoke { share, .. } => {
@@ -485,11 +515,14 @@ fn mock_host_delegated_strict(
                 expires_ms: 4_602_000,
                 grants: 1,
                 relay: "https://m4max-relay.example.test".into(),
+                card: ShareCard::None,
+                viewers: 0,
             }],
             preview: Some(SharePreview {
                 entries: Vec::new(),
                 truncated: false,
                 total_entries: 0,
+                card: None,
             }),
             preview_error: None,
         })),
@@ -517,7 +550,11 @@ fn delegated_dialog_keeps_existing_local_fallback_shares_and_routes_each_stop(
             },
             mock_local_with_fallback_share,
         );
-        Supervisor::set_health(cx, Health::Running(fixture_status()), Some(Vec::new()));
+        Supervisor::set_health(
+            cx,
+            Health::Running(Box::new(fixture_status())),
+            Some(Vec::new()),
+        );
     });
     let (view, cx) = cx.add_window_view(fixture_window);
     view.update(cx, |view, _| {
@@ -569,4 +606,124 @@ fn delegated_dialog_keeps_existing_local_fallback_shares_and_routes_each_stop(
         assert!(dialog.active.is_empty());
         assert!(!Supervisor::is_pane_shared(&share_key, cx));
     });
+}
+
+#[gpui::test]
+fn share_dialog_card_choice_draws_its_preview_and_goes_with_the_link(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, true);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_share_session("w1:p1".into(), "Claude".into(), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert_eq!(dialog.card, ShareCard::None);
+        assert!(dialog.card_image.is_none());
+    });
+
+    view.update(cx, |view, cx| view.set_share_card(ShareCard::Activity, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.card_image.is_some(), "the host's card is decoded");
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+
+    view.update(cx, |view, cx| view.create_share_link(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        let created = dialog.created.as_ref().unwrap();
+        assert_eq!(created.share.card, ShareCard::Activity);
+        assert_eq!(
+            card::created_note(dialog, created),
+            Some(crate::i18n::fl!(
+                "remote-share-card-created",
+                card = crate::i18n::fl!("remote-share-card-activity")
+            ))
+        );
+    });
+
+    // Back to no image: the next preview carries none.
+    view.update(cx, |view, cx| view.set_share_card(ShareCard::None, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.card_image.is_none());
+        match &dialog.preview {
+            PreviewState::Ready(preview) => assert!(preview.card.is_none()),
+            other => panic!("expected Ready preview, got {other:?}"),
+        }
+    });
+}
+
+#[gpui::test]
+fn a_host_without_cards_shows_none_and_says_why(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_share_session_with(
+                "w1:p1".into(),
+                "Claude".into(),
+                Some(remote_ssh_target()),
+                mock_host_delegated,
+                window,
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        view.set_share_card(ShareCard::Transcript, cx)
+    });
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(matches!(dialog.preview, PreviewState::Ready(_)));
+        assert!(dialog.card_image.is_none());
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+
+    view.update(cx, |view, cx| view.create_share_link(cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        let created = dialog.created.as_ref().unwrap();
+        assert_eq!(created.share.card, ShareCard::None);
+        assert_eq!(
+            card::created_note(dialog, created),
+            Some(crate::i18n::fl!("remote-share-card-relay-unsupported"))
+        );
+    });
+}
+
+#[test]
+fn only_a_png_card_decodes() {
+    let mut preview = SharePreview {
+        entries: Vec::new(),
+        truncated: false,
+        total_entries: 0,
+        card: Some(fixture_card()),
+    };
+    assert!(card::decode(&preview).is_some());
+    preview.card = Some(CardImage {
+        png: "bm90IGEgcG5n".into(),
+        width: 1200,
+        height: 630,
+    });
+    assert!(card::decode(&preview).is_none());
+    preview.card = None;
+    assert!(card::decode(&preview).is_none());
+}
+
+#[test]
+fn every_expiry_has_its_own_words_and_the_longest_is_twelve_hours() {
+    let labels: std::collections::BTreeSet<_> = LIFETIMES
+        .iter()
+        .map(|(_, id)| render::lifetime_label(id))
+        .collect();
+    assert_eq!(labels.len(), LIFETIMES.len());
+    assert_eq!(LIFETIMES.last().map(|(secs, _)| *secs), Some(12 * 60 * 60));
 }

@@ -19,11 +19,22 @@ use sheprd_relay::{
 };
 use sheprd_tunnel::{Identity, sealed};
 
-/// A short link and what the relay must hold for it.
+/// What the relay must hold for a short link, and the secret that opens it.
 pub struct Sealed {
     pub id: InvitationId,
     pub sealed: Vec<u8>,
-    pub link: SecretString,
+    secret: SecretBox<[u8; sealed::SECRET_LEN]>,
+}
+
+impl Sealed {
+    /// The short link, naming `card` when the relay holds one for it.
+    pub fn link(&self, relay: &Endpoint, card: Option<&InvitationId>) -> SecretString {
+        let fragment = URL_SAFE_NO_PAD.encode(self.secret.expose_secret());
+        let card = card
+            .map(|id| URL_SAFE_NO_PAD.encode(id))
+            .unwrap_or_default();
+        format!("{relay}{VIEWER_PATH}{card}#{fragment}").into()
+    }
 }
 
 /// Make a copyable link after the relay acknowledges the grant's offer.
@@ -49,18 +60,17 @@ pub fn encode(
 }
 
 /// Seal the envelope under a fresh secret, for a relay that holds
-/// invitations, and make the short link that opens it.
+/// invitations; [`Sealed::link`] makes the short link that opens it.
 pub fn seal(relay: &Endpoint, invite: &Invitation, offer: &Offer) -> Result<Sealed> {
     let secret = SecretBox::new(Box::new(sealed::secret()?));
     let boxed = sealed::seal(secret.expose_secret(), &envelope(relay, invite, offer)?)?;
     if boxed.len() > MAX_INVITATION {
         return Err(Error::Limit);
     }
-    let fragment = URL_SAFE_NO_PAD.encode(secret.expose_secret());
     Ok(Sealed {
         id: sealed::id(secret.expose_secret()),
         sealed: boxed,
-        link: format!("{relay}{VIEWER_PATH}#{fragment}").into(),
+        secret,
     })
 }
 

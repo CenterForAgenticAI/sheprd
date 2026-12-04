@@ -38,11 +38,11 @@ pub async fn reach_pinned(endpoint: &Endpoint, expected: Option<Pin>) -> Result<
 }
 
 /// Connect an owner only when the selected HTTPS relay also hosts the browser
-/// guest. The flag says whether it also holds sealed invitations
-/// ([`Info::invitations`]), so the owner's link can be short.
-pub async fn reach_share(endpoint: &Endpoint, expected: Option<Pin>) -> Result<(Connection, bool)> {
-    let (connection, info) = connect_endpoint(endpoint, expected, true).await?;
-    Ok((connection, info.invitations))
+/// guest, with what the relay said of itself: whether it holds sealed
+/// invitations ([`Info::invitations`]), so the owner's link can be short,
+/// and link-preview cards ([`Info::cards`]).
+pub async fn reach_share(endpoint: &Endpoint, expected: Option<Pin>) -> Result<(Connection, Info)> {
+    connect_endpoint(endpoint, expected, true).await
 }
 
 async fn connect_endpoint(

@@ -35,16 +35,29 @@ pub(crate) fn answer(state: &Shared, runtime: &Handle, request: Request) -> Resp
             pane,
             history,
             include_tools,
+            card,
+            lifetime_secs,
             endpoint,
             source,
         } => {
+            let policy = crate::sharing::service::Policy {
+                history,
+                include_tools,
+                card,
+            };
+            // The card shows when the link would expire if shared now.
+            let expires_ms = lifetime_secs.map(|secs| {
+                crate::web::now_ms().saturating_add(
+                    Duration::from_secs(secs)
+                        .min(crate::sharing::MAX_LIFETIME)
+                        .as_millis() as u64,
+                )
+            });
             let result = match source.as_ref() {
                 Some(source) => {
-                    runtime.block_on(sharing.preview_remote(source, &pane, history, include_tools))
+                    runtime.block_on(sharing.preview_remote(source, &pane, policy, expires_ms))
                 }
-                None => {
-                    sharing.preview(&state.hub, &pane, endpoint.as_ref(), history, include_tools)
-                }
+                None => sharing.preview(&state.hub, &pane, endpoint.as_ref(), policy, expires_ms),
             };
             match result {
                 Ok(preview) => Response::SharePreview(preview),
@@ -55,6 +68,7 @@ pub(crate) fn answer(state: &Shared, runtime: &Handle, request: Request) -> Resp
             pane,
             history,
             include_tools,
+            card,
             lifetime_secs,
             relay,
             endpoint,
@@ -65,6 +79,7 @@ pub(crate) fn answer(state: &Shared, runtime: &Handle, request: Request) -> Resp
                 endpoint: endpoint.as_ref(),
                 history,
                 include_tools,
+                card,
                 lifetime: Duration::from_secs(lifetime_secs),
                 relay: relay.as_deref(),
                 source: source.as_ref(),

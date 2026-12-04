@@ -6,7 +6,7 @@ use crate::{
     RouteId,
     wire::{
         MAX_DIAL_KEYS, MAX_INVITATION, MAX_INVITATION_SECS, MAX_MESSAGE, MAX_PAIRING_SECS,
-        MAX_REQUEST, Malformed, Message, Parse, Request, Status,
+        MAX_REQUEST, MAX_SMALL_MESSAGE, Malformed, Message, Parse, Request, Status,
     },
 };
 
@@ -131,7 +131,7 @@ fn an_invitation_carries_its_id_lifetime_and_sealed_bytes() {
         seconds: MAX_INVITATION_SECS,
         sealed: vec![7; MAX_INVITATION],
     };
-    assert_eq!(longest.encode().unwrap().len(), MAX_MESSAGE);
+    assert_eq!(longest.encode().unwrap().len(), MAX_SMALL_MESSAGE);
     for (seconds, sealed, error) in [
         (0, 1, Malformed::Lifetime),
         (MAX_INVITATION_SECS + 1, 1, Malformed::Lifetime),
@@ -157,7 +157,7 @@ fn unknown_kinds_are_refused() {
     for kind in [0x00, 0x03, 0x10, 0xff] {
         assert_eq!(Request::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
-    for kind in [0x01, 0x02, 0x23] {
+    for kind in [0x01, 0x02, 0x24] {
         assert_eq!(Message::parse(&[kind]), Err(Malformed::Kind(kind)));
     }
 }
@@ -171,4 +171,37 @@ fn statuses_round_trip_and_unknown_bytes_are_none() {
         );
     }
     assert_eq!(Status::from_byte(10), None);
+}
+
+#[test]
+fn a_card_carries_its_png_with_a_four_byte_length() {
+    use crate::wire::MAX_CARD;
+    let message = Message::Card {
+        id: [3; 16],
+        seconds: 60,
+        png: vec![8; 70_000],
+    };
+    let bytes = message.encode().unwrap();
+    assert_eq!(bytes.len(), 23 + 70_000);
+    assert_eq!(bytes[0], 0x23);
+    assert_eq!(&bytes[19..23], &70_000u32.to_be_bytes());
+    assert_eq!(Message::parse(&bytes[..23]), Ok(Parse::Need(70_023)));
+    assert_eq!(Message::parse(&bytes), Ok(Parse::Done(message, 70_023)));
+    let longest = Message::Card {
+        id: [3; 16],
+        seconds: 60,
+        png: vec![8; MAX_CARD],
+    };
+    assert_eq!(longest.encode().unwrap().len(), MAX_MESSAGE);
+    for (seconds, length, error) in [
+        (0, 1, Malformed::Lifetime),
+        (60, 0, Malformed::Card),
+        (60, MAX_CARD + 1, Malformed::Card),
+    ] {
+        let mut bytes = vec![0x23];
+        bytes.extend_from_slice(&[3; 16]);
+        bytes.extend_from_slice(&u16::try_from(seconds).unwrap().to_be_bytes());
+        bytes.extend_from_slice(&u32::try_from(length).unwrap().to_be_bytes());
+        assert_eq!(Message::parse(&bytes), Err(error));
+    }
 }

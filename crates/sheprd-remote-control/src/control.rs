@@ -388,13 +388,19 @@ pub enum Request {
     /// Active read-only session shares on this host, without any secrets.
     ShareList,
     /// Runs the exact host-side allowlist projection for `pane` under the
-    /// chosen history/tool policy, without creating a share or grant.
+    /// chosen history/tool policy, without creating a share or grant, and
+    /// draws the card its link would show.
     SharePreview {
         pane: String,
         #[serde(default)]
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default)]
+        card: sharing::ShareCard,
+        /// How long the link would last, for the card's expiry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lifetime_secs: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         endpoint: Option<sheprd_chat_protocol::EndpointId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,6 +414,8 @@ pub enum Request {
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default)]
+        card: sharing::ShareCard,
         lifetime_secs: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,
@@ -604,6 +612,10 @@ pub struct Status {
     /// listens on none, or the daemon is older.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub relays: std::collections::BTreeMap<String, RelayStatus>,
+    /// Each pane this computer shares now, with how many guests read it;
+    /// absent when it shares none, or the daemon is older.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shares: std::collections::BTreeMap<String, usize>,
 }
 
 /// One relay as `sheprd remote status` shows it: where it stands, and the

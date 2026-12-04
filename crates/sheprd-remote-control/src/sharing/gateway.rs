@@ -117,15 +117,15 @@ impl Route {
 
     /// The caller chooses an already trusted relay connection. No URL from an
     /// invitation is fetched by the host. Private relay listen tokens stay here.
-    /// A sealed `invitation` is published for as long as this route listens;
-    /// whether the relay took it comes back beside the serving route.
+    /// What `publish` names is held for as long as this route listens; what
+    /// the relay took comes back beside the serving route.
     pub async fn listen(
         self: Arc<Self>,
         connection: quinn::Connection,
         token: &[u8],
         access: Access,
-        invitation: Option<Publish>,
-    ) -> Result<(Serving, bool)> {
+        publish: Publish,
+    ) -> Result<(Serving, Published)> {
         tokio::time::timeout(ADMISSION, async {
             let mut listener = Listener::listen(connection, &self.route, token).await?;
             let grants = access.grants().await?;
@@ -133,16 +133,18 @@ impl Route {
             listener
                 .set_dial_keys(bootstraps.keys().copied().collect())
                 .await?;
-            // A relay that refuses it still serves the route: the owner
-            // falls back to the long link.
-            let published = match invitation {
-                Some(Publish {
-                    id,
-                    seconds,
-                    sealed,
-                }) => listener.add_invitation(id, seconds, sealed).await.is_ok(),
-                None => false,
-            };
+            // A relay that refuses either still serves the route: the owner
+            // falls back to the long link, or a link without a card.
+            let mut published = Published::default();
+            if let Some((id, sealed)) = publish.invitation {
+                published.invitation = listener
+                    .add_invitation(id, publish.seconds, sealed)
+                    .await
+                    .is_ok();
+            }
+            if let Some((id, png)) = publish.card.filter(|_| published.invitation) {
+                published.card = listener.add_card(id, publish.seconds, png).await.is_ok();
+            }
             self.ready.send_replace(grants);
             Ok((
                 Serving {
@@ -159,12 +161,21 @@ impl Route {
     }
 }
 
-/// A sealed invitation for the relay to hold while the route listens.
-#[derive(Debug)]
+/// What the relay holds for a share's link while the route listens: its
+/// sealed invitation, and the link-preview card it shows, by their ids.
+#[derive(Debug, Default)]
 pub struct Publish {
-    pub id: InvitationId,
     pub seconds: u16,
-    pub sealed: Vec<u8>,
+    pub invitation: Option<(InvitationId, Vec<u8>)>,
+    pub card: Option<(InvitationId, Vec<u8>)>,
+}
+
+/// What the relay took of a [`Publish`]. A card is only published beside
+/// an invitation.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Published {
+    pub invitation: bool,
+    pub card: bool,
 }
 
 #[derive(Debug)]

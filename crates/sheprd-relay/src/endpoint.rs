@@ -290,6 +290,10 @@ pub struct Info {
     /// ([`crate::wire::Message::Invitation`]), so their links can be short.
     #[serde(default)]
     pub invitations: bool,
+    /// This relay holds shared sessions' link-preview cards
+    /// ([`crate::wire::Message::Card`]) and names them to link previewers.
+    #[serde(default)]
+    pub cards: bool,
     /// This relay serves the same-origin v0 browser guest.
     #[serde(default)]
     pub share_viewer: bool,

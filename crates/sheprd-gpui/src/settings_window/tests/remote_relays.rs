@@ -40,7 +40,7 @@ fn listening() -> Health {
         ),
     ]
     .into();
-    Health::Running(status)
+    Health::Running(Box::new(status))
 }
 
 fn plain(line: String) -> String {
@@ -150,7 +150,10 @@ fn a_relay_row_says_how_the_daemon_stands_on_it() {
         RelayState::Listening { rtt_ms: None }.into(),
     )]
     .into();
-    assert_eq!(line(HOME, &Health::Running(unmeasured)), "Listening");
+    assert_eq!(
+        line(HOME, &Health::Running(Box::new(unmeasured))),
+        "Listening"
+    );
     assert_eq!(
         Standing::of(AWAY, &running),
         Standing::Failed("the relay could not be reached".into())
@@ -171,7 +174,7 @@ fn a_relay_row_says_how_the_daemon_stands_on_it() {
     let mut connecting = status();
     connecting.relays = [(HOME.to_owned(), RelayState::Connecting.into())].into();
     assert_eq!(
-        line(HOME, &Health::Running(connecting)),
+        line(HOME, &Health::Running(Box::new(connecting))),
         "Connecting\u{2026}"
     );
     assert_eq!(Standing::of(HOME, &Health::Off), Standing::Off);

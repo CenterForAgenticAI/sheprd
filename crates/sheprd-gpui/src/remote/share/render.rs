@@ -217,6 +217,7 @@ impl SheprdWindow {
             .child(self.render_share_access_card(theme, small))
             .child(self.render_share_history_row(dialog, theme, small, cx))
             .child(self.render_share_tools_row(dialog, theme, small, cx))
+            .child(self.render_share_card_row(dialog, theme, small, cx))
             .child(self.render_share_expiry_row(dialog, theme, small, cx))
             .child(self.render_share_relay_row(dialog, theme, small, cx))
             .child(self.render_share_preview(dialog, theme, small, cx))
@@ -447,17 +448,8 @@ impl SheprdWindow {
                 div()
                     .flex()
                     .gap(px(4.))
-                    .children(LIFETIMES.iter().map(|&(secs, _)| {
-                        let label = match secs {
-                            900 => fl!("remote-share-expiry-15m"),
-                            1800 => fl!("remote-share-expiry-30m"),
-                            _ => fl!("remote-share-expiry-1h"),
-                        };
-                        let id = match secs {
-                            900 => "remote-share-expiry-15m",
-                            1800 => "remote-share-expiry-30m",
-                            _ => "remote-share-expiry-1h",
-                        };
+                    .children(LIFETIMES.iter().map(|&(secs, id)| {
+                        let label = lifetime_label(id);
                         segment(theme, id, label, dialog.lifetime_secs == secs).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
@@ -755,6 +747,12 @@ impl SheprdWindow {
                     .text_color(rgb(theme.subtext()))
                     .child(fl!("remote-share-created-note")),
             )
+            .children(super::card::created_note(dialog, created).map(|note| {
+                div()
+                    .text_size(small)
+                    .text_color(rgb(theme.subtext()))
+                    .child(note)
+            }))
     }
 
     fn render_share_active(
@@ -824,11 +822,11 @@ fn render_active_row(
                 .min_w_0()
                 .truncate()
                 .text_size(small)
-                .child(fl!(
-                    "remote-share-active-row",
-                    history = history,
-                    tools = tools,
-                    relay = crate::notifications::safe_text(&relay, 48)
+                .child(super::card::active_row(
+                    entry,
+                    history,
+                    tools,
+                    crate::notifications::safe_text(&relay, 48),
                 )),
         )
         .child(
@@ -858,7 +856,12 @@ fn render_active_row(
         )
 }
 
-fn segment(theme: &Theme, id: &'static str, label: String, selected: bool) -> Stateful<Div> {
+pub(super) fn segment(
+    theme: &Theme,
+    id: &'static str,
+    label: String,
+    selected: bool,
+) -> Stateful<Div> {
     div()
         .id(id)
         .debug_selector(move || id.into())
@@ -906,5 +909,15 @@ fn share_subtitle(backend: &ShareBackend) -> String {
             "remote-share-subtitle-relayed",
             host = crate::notifications::safe_text(host_name, 48)
         ),
+    }
+}
+
+/// The words for one of [`LIFETIMES`], by its id.
+pub(super) fn lifetime_label(id: &str) -> String {
+    match id {
+        "remote-share-expiry-15m" => fl!("remote-share-expiry-15m"),
+        "remote-share-expiry-30m" => fl!("remote-share-expiry-30m"),
+        "remote-share-expiry-12h" => fl!("remote-share-expiry-12h"),
+        _ => fl!("remote-share-expiry-1h"),
     }
 }

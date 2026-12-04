@@ -5,6 +5,7 @@
 //! read rechecks the grant and source before projecting. Relay admission and
 //! fleet pairing are deliberately outside this module.
 
+mod card;
 mod error;
 pub mod gateway;
 pub mod link;

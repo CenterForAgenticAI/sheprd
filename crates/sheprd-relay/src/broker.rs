@@ -103,6 +103,14 @@ pub fn apply(hub: &Arc<Hub>, registration: &Registration, message: Message) -> S
                 Status::TooMany
             }
         }
+        Message::Card { id, seconds, png } => {
+            let lifetime = Duration::from_secs(u64::from(seconds));
+            if registration.add_card(id, png, lifetime) {
+                Status::Ok
+            } else {
+                Status::TooMany
+            }
+        }
     }
 }
 

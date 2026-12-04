@@ -291,6 +291,14 @@ impl Listener {
         .await
     }
 
+    /// Asks the relay to hold a link-preview `png` under `id` for `seconds`,
+    /// while this listener listens, and name it to link previewers. Public:
+    /// anyone with the id can fetch it. Only a relay whose `/v1/info` says
+    /// `cards` understands it.
+    pub async fn add_card(&mut self, id: InvitationId, seconds: u16, png: Vec<u8>) -> Result<()> {
+        self.message(Message::Card { id, seconds, png }).await
+    }
+
     /// The next dial: a stream the relay opened on this connection, its
     /// header read. Not cancel-safe: dropped while the header is arriving,
     /// it drops that dial. A listener that waits on other events beside it

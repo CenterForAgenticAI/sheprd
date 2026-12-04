@@ -12058,6 +12058,7 @@ dependencies = [
  "qrcode",
  "quinn",
  "rcgen",
+ "resvg 0.46.0",
  "roxmltree 0.21.2",
  "rustix",
  "rustls",

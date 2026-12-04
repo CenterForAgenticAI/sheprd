@@ -71,10 +71,23 @@ impl Projection {
         let (selected, truncated) = entries(source, boundary, content)?;
         // An entry that was hidden can become displayable after replacement.
         // Reset rather than inserting a new public ID before an existing one.
-        let reset = selected.iter().any(|(id, _)| {
+        let hidden_revealed = selected.iter().any(|(id, _)| {
             self.ids.last().is_some_and(|(last, _)| id <= last)
                 && !self.ids.iter().any(|(old, _)| old == id)
         });
+        // The window can also jump past entries never shared, when more
+        // arrive between reads than it holds. A guest keeps what it had and
+        // pages back from its oldest, so it could never reach them: start a
+        // new view, which it pages back through from the new window.
+        let skipped = match (self.ids.last(), selected.first()) {
+            (Some((last, _)), Some((first, _))) if first > last => source
+                .entries
+                .iter()
+                .filter(|entry| entry.id > *last && entry.id < *first)
+                .any(|entry| filter(&entry.kind, content).is_some()),
+            _ => false,
+        };
+        let reset = hidden_revealed || skipped;
         if reset {
             self.ids.clear();
             self.next_id = FIRST_ID;
@@ -225,6 +238,29 @@ impl Projection {
             return Err(Error::Limit);
         }
         Ok(update)
+    }
+}
+
+/// Every entry a guest could see or page back to, filtered as they are, but
+/// without the live view's budget or public IDs: for link-preview cards,
+/// which summarize the whole share and never carry IDs.
+pub(crate) fn shared(
+    source: &Transcript,
+    boundary: Option<EntryId>,
+    content: Content,
+) -> Transcript {
+    let entries = source
+        .entries
+        .iter()
+        .filter(|entry| boundary.is_none_or(|boundary| entry.id > boundary))
+        .filter_map(|entry| filter(&entry.kind, content).map(|kind| Entry { id: entry.id, kind }))
+        .collect();
+    Transcript {
+        agent: text(&source.agent, 128),
+        entries,
+        read_only: true,
+        status: source.status.clone(),
+        ..Transcript::default()
     }
 }
 

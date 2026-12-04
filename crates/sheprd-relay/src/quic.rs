@@ -14,12 +14,12 @@ pub use window::{Widened, Window};
 use crate::{
     broker,
     bucket::Outcome,
-    hub::{Accepted, Hub, Registration},
+    hub::{Accepted, Hub, Registration, invitations::Reading},
     metrics::{Kind, Listen, Offense, Refused},
     splice::{Peer, splice},
     wire::{
-        self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, MAX_MESSAGE, MAX_REQUEST, Message, Parse,
-        Request, Status,
+        self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, MAX_MESSAGE, MAX_REQUEST, MAX_SMALL_MESSAGE,
+        Message, Parse, Request, Status,
     },
 };
 use quinn::{Connection, Endpoint, RecvStream, SendStream, ServerConfig, TransportConfig, VarInt};
@@ -267,27 +267,73 @@ async fn read_request(recv: &mut RecvStream) -> Result<Request, Unread> {
 /// What a listener's stream has sent so far, kept across the listen loop's
 /// turns: a message cut off when a dial arrives is finished on the next
 /// turn, never dropped, so the stream cannot fall out of step.
+///
+/// A message past [`MAX_SMALL_MESSAGE`] (a card) is read only within the
+/// budget all listeners share, held from its header to its last byte.
 #[derive(Debug, Default)]
 pub(crate) struct Messages {
     bytes: Vec<u8>,
+    budget: Option<Arc<Reading>>,
+    held: usize,
 }
 
 impl Messages {
+    /// Messages read within `budget`. Without one, as in tests, a large
+    /// message is refused.
+    pub(crate) fn within(budget: Arc<Reading>) -> Self {
+        Self {
+            bytes: Vec::new(),
+            budget: Some(budget),
+            held: 0,
+        }
+    }
+
     /// Adds `chunk`, then takes every whole message now buffered. `None`
-    /// when the bytes are not messages, or more than one could hold.
+    /// when the bytes are not messages, more than one could hold, or a
+    /// large one finds the shared budget spent.
     pub(crate) fn take(&mut self, chunk: &[u8]) -> Option<Vec<Message>> {
-        self.bytes.extend_from_slice(chunk);
         let mut messages = Vec::new();
+        let mut chunk = chunk;
         loop {
-            match Message::parse(&self.bytes).ok()? {
+            // Never buffer past what the message being read needs, so a
+            // large message's reservation bounds what is held.
+            let wanted = match Message::parse(&self.bytes).ok()? {
                 Parse::Done(message, used) => {
                     self.bytes.drain(..used);
+                    self.release();
                     messages.push(message);
+                    continue;
                 }
-                Parse::Need(total) if total <= MAX_MESSAGE => return Some(messages),
+                Parse::Need(total) if total <= MAX_MESSAGE => total,
                 Parse::Need(_) => return None,
+            };
+            if wanted > MAX_SMALL_MESSAGE && self.held < wanted {
+                let more = wanted - self.held;
+                if !self.budget.as_ref().is_some_and(|budget| budget.hold(more)) {
+                    return None;
+                }
+                self.held = wanted;
             }
+            if chunk.is_empty() {
+                return Some(messages);
+            }
+            let take = (wanted - self.bytes.len()).min(chunk.len());
+            self.bytes.extend_from_slice(&chunk[..take]);
+            chunk = &chunk[take..];
         }
+    }
+
+    fn release(&mut self) {
+        if let Some(budget) = &self.budget {
+            budget.release(self.held);
+        }
+        self.held = 0;
+    }
+}
+
+impl Drop for Messages {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -314,7 +360,7 @@ async fn listen(
     if !reply(&mut send, Status::Ok).await {
         return;
     }
-    let mut messages = Messages::default();
+    let mut messages = Messages::within(hub.large_messages());
     loop {
         tokio::select! {
             incoming = registration.incoming.recv() => {

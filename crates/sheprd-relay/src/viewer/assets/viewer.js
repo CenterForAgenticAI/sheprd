@@ -1,12 +1,13 @@
 (() => {
   let fragment = location.hash.slice(1);
-  const landing = location.origin + location.pathname;
+  // A link with a card names it after /share/; the viewer lives beside it.
+  const landing = location.origin + location.pathname.replace(/[^/]*$/, "");
   history.replaceState(null, "", location.pathname);
 
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   const STATES = {
-    join: ["Invitation", "Join this session?", "Follow the conversation live as it happens. The agent and files stay on the owner's machine."],
+    join: ["Invitation", "Join this session?", "Follow the conversation live as it happens. The agent and files stay on the owner's machine, and the owner sees how many people are watching, never who."],
     connecting: ["Connecting", "Connecting to the host", "Opening an end-to-end encrypted WebSocket tunnel."],
     reconnecting: ["Reconnecting", "Reconnecting to the host", "Waiting for the shared session to resume."],
     live: ["Live", "", ""],
@@ -565,6 +566,16 @@
     let historyFailed = false;
     const entryJson = new WeakMap();
 
+    // The host only updates the live window: a tool outside it that has not
+    // finished would show "Running" forever, so it says it is not followed.
+    function unfollowed(entry) {
+      const kind = entry.kind;
+      if (kind.type !== "tool" || kind.status === "completed" || kind.status === "failed") {
+        return entry;
+      }
+      return { ...entry, kind: { ...kind, status: "unfollowed" } };
+    }
+
     function resetHistory() {
       older = [];
       olderFull = false;
@@ -865,6 +876,10 @@
       } else if (kind.status === "in_progress") {
         status.classList.add("text-yellow");
         status.textContent = "Running";
+      } else if (kind.status === "unfollowed") {
+        status.classList.add("text-muted");
+        status.textContent = "No longer followed";
+        status.title = "Left the live view before it finished; follow the latest messages for its result";
       } else {
         status.classList.add("text-muted");
         status.textContent = "Pending";
@@ -1038,9 +1053,11 @@
         historyFailed = false;
         historyMore = page.more === true;
         const first = older[0] || liveShown[0];
-        const added = (page.entries || []).filter(
-          entry => entry && entry.kind && SHOWN.includes(entry.kind.type) && (!first || entry.id < first.id)
-        );
+        const added = (page.entries || [])
+          .filter(
+            entry => entry && entry.kind && SHOWN.includes(entry.kind.type) && (!first || entry.id < first.id)
+          )
+          .map(unfollowed);
         if (added.length) {
           older = added.concat(older);
           if (older.length >= MAX_OLDER) olderFull = true;
@@ -1077,7 +1094,7 @@
       // Entries that slide out of the live window stay shown above it.
       const firstLive = live.length ? live[0].id : Infinity;
       older = older
-        .concat(liveShown.filter(entry => entry.id < firstLive))
+        .concat(liveShown.filter(entry => entry.id < firstLive).map(unfollowed))
         .filter(entry => entry.id < firstLive);
       if (older.length > MAX_OLDER) {
         older = older.slice(older.length - MAX_OLDER);

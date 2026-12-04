@@ -86,10 +86,20 @@ async fn browser_share_fixture() {
                 &relay,
                 client::connect(quic, pin).await.unwrap(),
                 // One long link keeps the fallback and its format covered.
-                scenario != "ended",
+                Support {
+                    invitations: scenario != "ended",
+                    cards: scenario != "ended",
+                },
                 &[],
-                ShareHistory::All,
-                true,
+                Policy {
+                    history: ShareHistory::All,
+                    include_tools: true,
+                    card: if scenario == "history" {
+                        ShareCard::Transcript
+                    } else {
+                        ShareCard::None
+                    },
+                },
                 Duration::from_secs(if scenario == "expiry" { 6 } else { 120 }),
             )
             .await

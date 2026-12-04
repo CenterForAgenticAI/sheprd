@@ -143,3 +143,79 @@ async fn invitations_are_served_while_their_listener_listens_and_within_budget()
     tokio::time::sleep(Duration::from_millis(5)).await;
     assert_eq!(get(app, path(&[7; 16]), "same-origin").await.0, 404);
 }
+
+#[tokio::test]
+async fn a_card_link_names_its_card_to_link_previewers_while_it_is_held() {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use std::time::Duration;
+    let quic = crate::endpoint::QuicInfo {
+        pin: crate::endpoint::encode_pin(&[0; 32]),
+        port: 8443,
+    };
+    let options = Options {
+        share_viewer: true,
+        public_host: Some("relay.example/prefix".into()),
+        ..Options::default()
+    };
+    let (viewer, hub) = app(&options, Some(quic)).unwrap();
+    let app = viewer.layer(MockConnectInfo(SocketAddr::from(([127, 0, 0, 1], 443))));
+    let get = |path: String| {
+        let app = app.clone();
+        async move {
+            // Link previewers fetch from their own servers, cross-site.
+            let request = Request::get(path)
+                .header("sec-fetch-site", "cross-site")
+                .header("user-agent", "Twitterbot/1.0")
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let headers = response.headers().clone();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            (status, headers, body)
+        }
+    };
+    let (_, _, body) = get("/v1/info".into()).await;
+    let info: crate::endpoint::Info = serde_json::from_slice(&body).unwrap();
+    assert!(info.cards);
+
+    let id = [4; 16];
+    let encoded = URL_SAFE_NO_PAD.encode(id);
+    let listener = hub
+        .register(RouteId::from_bytes([1; 32]), "127.0.0.2".parse().unwrap())
+        .unwrap();
+    assert!(listener.add_card(id, b"\x89PNG card".to_vec(), Duration::from_secs(60)));
+
+    let (status, headers, body) = get(format!("/share/{encoded}")).await;
+    assert_eq!(status, 200);
+    assert!(
+        headers["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'none'")
+    );
+    let page = String::from_utf8(body.to_vec()).unwrap();
+    let image = format!("https://relay.example/prefix/v1/card/{encoded}");
+    assert!(page.contains(r#"content="summary_large_image""#));
+    assert!(page.contains(&format!(r#"<meta property="og:image" content="{image}">"#)));
+    assert!(page.contains(r#"<script src="viewer.js"></script>"#));
+
+    let (status, headers, body) = get(format!("/v1/card/{encoded}")).await;
+    assert_eq!(status, 200);
+    assert_eq!(headers["content-type"], "image/png");
+    assert_eq!(&body[..], b"\x89PNG card");
+
+    // Unknown, malformed, or gone: the plain page, and no card.
+    for path in [
+        format!("/share/{}", URL_SAFE_NO_PAD.encode([5; 16])),
+        "/share/x".into(),
+    ] {
+        let (status, _, body) = get(path).await;
+        assert_eq!(status, 200);
+        assert_eq!(&body[..], include_bytes!("../../viewer/assets/index.html"));
+    }
+    drop(listener);
+    assert_eq!(get(format!("/v1/card/{encoded}")).await.0, 404);
+    let (_, _, body) = get(format!("/share/{encoded}")).await;
+    assert!(!String::from_utf8_lossy(&body).contains("og:image"));
+}

@@ -89,7 +89,7 @@ characters) and link detectors: `https://HOST/share/#SECRET`, where `SECRET` is
   of the secret gives a 16-byte id and a ChaCha20-Poly1305 key; the id is the
   associated data. A secret seals one envelope, so its zero nonce never repeats.
 - On its share route's listen stream, the host sends the relay wire message
-  `Invitation` (`0x22`): the id, a lifetime of at most an hour (the share's), and
+  `Invitation` (`0x22`): the id, a lifetime of at most 12 hours (the share's), and
   the sealed bytes (at most 4 KiB). The relay holds it only while that listener
   listens, at most 16 per listener and 16 MiB in all, and never under another
   listener's id.
@@ -100,6 +100,34 @@ characters) and link detectors: `https://HOST/share/#SECRET`, where `SECRET` is
 - When the relay does not advertise `invitations`, or refuses or cannot hold
   the envelope, the host makes the long link above instead. A missing invitation
   tells the guest that the share ended or its host disconnected.
+
+### Link-preview cards
+
+An owner may pick a card in the share dialog: **Activity** (the first shared
+prompt, a strip of the session's activity, and its totals) or **Transcript**
+(the newest shared messages). None is the default. A card is public by design:
+anyone with the link, and every site that previews it (X, Discord, Messages),
+can see it, and those sites keep their copy after the share ends.
+
+- The host draws the card (`sharing::card`, SVG rasterized by resvg with the
+  system's fonts) from everything a guest of the share could see or page back
+  to (`projection::shared`): the same filter and boundary, so tool text stays
+  out unless shared, and a "From this point" share shows no earlier messages.
+  The dialog shows the exact PNG before anything is shared. A host without
+  fonts, or an older host, draws none.
+- With a short link on a relay whose `/v1/info` says `cards`, the host sends the
+  PNG (at most 384 KiB) as wire message `Card` (`0x23`) under a fresh random
+  16-byte id, and the link becomes `https://HOST/share/{id}#SECRET`. The id says
+  nothing about the secret.
+- `GET /share/{id}` serves the viewer page with `summary_large_image` tags naming
+  `https://HOST/v1/card/{id}` while the card is held; the viewer works from
+  either path. `GET /v1/card/{id}` serves the PNG. Both follow the
+  invitation's terms: only while the route listens, for at most 12 hours, 16 per
+  listener and 64 MiB per relay. A relay reads a listener message larger than
+  4 KiB only within 16 MiB shared by all listeners, so many listeners cannot
+  make it buffer more.
+- If the relay cannot hold the card, the link has none; `ShareSummary.card` says
+  what the link shows, and the dialog tells the owner.
 
 `sharing::link::decode` takes a relay from the recipient's trusted configuration
 and checks the landing URL and embedded relay against it before returning
@@ -183,7 +211,7 @@ explicit grant capability and newly proved keys.
   clients must not retry in an unbounded loop.
 - At most 16 bootstrap keys plus 16 viewer keys, below the relay's 64-key limit.
 - Invitations: 4 KiB sealed each, 16 per listener and 16 MiB per relay, for at
-  most an hour and only while their listener listens. Fetches count against the
+  most 12 hours and only while their listener listens. Fetches count against the
   relay's per-address dial rate.
 - Read and admission frames: 1 KiB. Encoded responses: 256 KiB. Allocate bodies
   only after checking lengths. One response in flight per viewer, no broadcasts

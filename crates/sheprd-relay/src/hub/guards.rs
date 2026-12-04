@@ -133,8 +133,25 @@ impl Registration {
     /// Holds a sealed invitation under `id` for `lifetime`, or says a
     /// budget is spent or the id is another listener's.
     pub fn add_invitation(&self, id: InvitationId, sealed: Vec<u8>, lifetime: Duration) -> bool {
-        self.hub
-            .add_invitation((self.route, self.generation), id, sealed, lifetime)
+        self.hub.publish(
+            super::invitations::Kind::Invitation,
+            (self.route, self.generation),
+            id,
+            sealed,
+            lifetime,
+        )
+    }
+
+    /// Holds a link-preview card under `id` for `lifetime`, on the same
+    /// terms as an invitation.
+    pub fn add_card(&self, id: InvitationId, png: Vec<u8>, lifetime: Duration) -> bool {
+        self.hub.publish(
+            super::invitations::Kind::Card,
+            (self.route, self.generation),
+            id,
+            png,
+            lifetime,
+        )
     }
 }
 

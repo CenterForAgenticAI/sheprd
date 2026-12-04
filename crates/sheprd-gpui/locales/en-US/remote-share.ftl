@@ -25,10 +25,22 @@ remote-share-tools-off = Excluded
 remote-share-tools-on = Include tool text
 remote-share-tools-note = File paths, diffs, images, and terminal handles always stay excluded.
 
+remote-share-card-label = Link preview
+remote-share-card-none = No image
+remote-share-card-activity = Activity
+remote-share-card-transcript = Transcript
+remote-share-card-loading = Drawing the link preview…
+remote-share-card-unsupported = This host can't draw link previews yet.
+remote-share-card-note = Shown wherever the link is posted. Anyone with the link can see this image, and sites like X keep a copy.
+remote-share-card-from-now = Shared from this point, so the image shows no earlier messages.
+remote-share-card-created = Link preview: { $card }
+remote-share-card-relay-unsupported = This relay can't show link previews, so the link has no image.
+
 remote-share-expiry-label = Link expires in
 remote-share-expiry-15m = 15 min
 remote-share-expiry-30m = 30 min
 remote-share-expiry-1h = 1 hour
+remote-share-expiry-12h = 12 hours
 
 remote-share-relay-label = Relay
 remote-share-relay-none = No relay listening. Configure a relay in Settings > Remote control to create a link.
@@ -55,6 +67,7 @@ remote-share-copied = Copied
 
 remote-share-active-title = Active shares for this chat
 remote-share-active-row = { $history } · { $tools } · { $relay }
+remote-share-active-row-card = { $history } · { $tools } · { $card } · { $relay }
 remote-share-stop = Stop sharing
 remote-share-stopping = Stopping…
 remote-share-close = Close

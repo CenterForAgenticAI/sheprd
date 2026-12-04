@@ -187,3 +187,57 @@ fn an_empty_share_has_no_history() {
         (cursor, Vec::new(), false)
     );
 }
+
+#[test]
+fn a_card_sees_every_shared_entry_through_the_same_filter_and_boundary() {
+    let mut f = Fixture::new();
+    long(&mut f, 5);
+    f.push(
+        50,
+        EntryKind::Thought {
+            text: "private thought".into(),
+        },
+    );
+    for n in 0..700 {
+        f.push(100 + n, agent(&format!("after {n}")));
+    }
+    let view = crate::sharing::projection::shared(
+        &f.transcript,
+        Some(EntryId(14)),
+        Content { tools: false },
+    );
+    assert_eq!(view.entries.len(), 700);
+    assert!(view.session.is_none());
+    assert!(!format!("{view:?}").contains("private"));
+}
+
+#[test]
+fn a_window_that_jumps_past_unshared_entries_starts_a_view_that_reaches_them() {
+    let mut f = Fixture::new();
+    long(&mut f, 50);
+    let (_, guest) = f.share(History::All, Content { tools: false });
+    let (cursor, window) = snapshot(f.read(&guest, None, 0).unwrap());
+    assert_eq!(window.entries.len(), 50);
+    // More arrive than the window holds before the next read.
+    for n in 0..600 {
+        f.push(1000 + n, agent(&format!("later {n}")));
+    }
+    let (fresh, view) = snapshot(f.read(&guest, Some(cursor), 0).unwrap());
+    assert_ne!(fresh.epoch, cursor.epoch, "a new view, not changes");
+    let all = walk(&mut f, &guest, fresh, &view.entries);
+    assert_eq!(all.len(), 650, "every shared entry is reachable again");
+    assert!(all.windows(2).all(|pair| pair[0].id < pair[1].id));
+}
+
+#[test]
+fn a_window_that_only_slides_keeps_its_view() {
+    let mut f = Fixture::new();
+    long(&mut f, 300);
+    let (_, guest) = f.share(History::All, Content { tools: false });
+    let (cursor, _) = snapshot(f.read(&guest, None, 0).unwrap());
+    f.push(5000, agent("one more"));
+    assert!(matches!(
+        f.read(&guest, Some(cursor), 0).unwrap(),
+        Update::Changes { .. }
+    ));
+}
