@@ -100,10 +100,13 @@ This is a new module beside `web/`. It reads the same hub and uses the same
   - The client sends `subscribe {home}`, `{chat, pane, after_revision}`, or
     `{term, pane, size?}`, and their `unsubscribe`s, and `term_scroll
     {pane, lines}`.
-  - The server sends `home` (whole value, coalesced at 400 ms),
+  - The server sends `home` (whole value, coalesced at 400 ms; then
+    `home_changes`, the workspaces that changed, when asked),
     `chat_changes {pane, revision, changes: [Change]}` (coalesced at 120 ms),
     `term_screen {pane, rows: [[Run]]}` (only when it changed, 300 ms), and
     `reload {view}` when the client lagged past the bounded queue.
+  - `?compress=deflate` sends those as binary frames of one DEFLATE
+    stream, several times smaller than their JSON.
   - Commands keep the existing `POST` routes. The socket carries
     subscriptions and data, not writes, so one rate-limit and `Origin`
     policy still covers every write.
@@ -269,10 +272,25 @@ phone searches its own index of the chats it has cached instead.
 `GET /api/v2/live` upgrades to a WebSocket. Text frames only, one JSON
 object each, at most 4 KiB from the phone; binary frames close the socket.
 
+`GET /api/v2/live?compress=deflate` asks for the daemon's messages
+compressed. Each then goes out as one binary frame instead of a text
+frame: raw DEFLATE (RFC 1951, no zlib or gzip header), all of one socket's
+frames continuing a single stream, each ending in a sync flush (an empty
+stored block, `00 00 ff ff`). The phone keeps one inflater per socket and
+inflates every frame in order, each to exactly one JSON message. The JSON
+compresses about sixfold, and a message that repeats much of one within
+the stream's last 32 KiB, such as a small `home` or a terminal screen
+after one line changed, costs little more than what changed. A frame that does not inflate breaks the
+stream: the phone closes the socket and connects again. Another value, or
+none, gets text frames, as does a daemon that predates compression, so
+the phone reads both. The phone's own frames stay text.
+`Fixtures/v2/live_deflate.json` holds such frames, base64, and the
+messages they inflate to.
+
 The phone sends:
 
 ```json
-{"type": "subscribe", "view": "home"}
+{"type": "subscribe", "view": "home", "changes": true}
 {"type": "subscribe", "view": "chat", "pane": "p1", "since": {"epoch": "uuid", "seq": 41}, "drafts": true}
 {"type": "subscribe", "view": "term", "pane": "p2", "size": {"cols": 46, "rows": 30}}
 {"type": "unsubscribe", "view": "chat", "pane": "p1"}
@@ -288,6 +306,11 @@ at most eight views; when it is full, a view a screen shows takes a
 background chat's place, which ends with `error` "this chat gave way to
 a view on screen", and a background chat never takes another view's
 place. The phone follows at most three in the background per computer.
+
+`changes` is optional and only read for `home`: `true` says the phone
+reads `home_changes`, so after the first `home` the daemon sends only
+what changed. Without it every `home` goes out whole, as apps before
+`home_changes` expect.
 
 `drafts` (multi-device drafts) is optional and only read for `chat`:
 `true` says the phone reads the chat's `draft` changes, the unsent text of its composers, which
@@ -331,6 +354,7 @@ The daemon sends:
 
 ```json
 {"type": "home", "home": {}}
+{"type": "home_changes", "home": {"workspaces": []}, "order": ["w1", "w2"]}
 {"type": "chat_snapshot", "pane": "p1", "cursor": {"epoch": "uuid", "seq": 41}, "connected": true, "transcript": {}}
 {"type": "chat_resumed", "pane": "p1", "cursor": {"epoch": "uuid", "seq": 41}, "connected": true}
 {"type": "chat_changes", "pane": "p1", "changes": [{"cursor": {"epoch": "uuid", "seq": 42}, "change": {"change": "append", "id": 7, "text": "…"}}]}
@@ -353,7 +377,15 @@ The daemon sends:
   chat, `chat_resumed` when `since` equals the chat's cursor, otherwise
   `chat_snapshot`; for a terminal, `term_screen`.
 - `home` is sent whole after each burst of changes, gathered 400 ms, and
-  never for streamed text alone. `chat_changes` gathers 120 ms. Each
+  never for streamed text alone. To a phone that subscribed with
+  `changes`, each after the first is a `home_changes` instead: `home`
+  holds every field of the home, but only the workspaces that differ
+  from the last one sent, and `order` every workspace's id in order. The
+  phone builds the whole home from it, taking each workspace `home`
+  lacks from its own copy; one that names a workspace in neither (or
+  arrives before any `home`) means the phone lost track, and it closes
+  the socket and connects again, which starts with a whole `home`. The
+  daemon sends a whole `home` instead whenever a workspace id repeats. `chat_changes` gathers 120 ms. Each
   change carries the cursor it leads to. A phone that sees a gap (another
   epoch, or a `seq` that is not one more) subscribes again with its
   cursor.

@@ -18,6 +18,7 @@ tmux = ["dep:sheprd-tmux"]
 server = [
     "dep:aes-gcm",
     "dep:axum",
+    "dep:flate2",
     "dep:futures-lite",
     "dep:getrandom",
     "dep:gix",
@@ -99,6 +100,8 @@ uuid.workspace                = true
 
 aes-gcm        = { optional = true, workspace = true }
 axum           = { optional = true, workspace = true }
+# Live socket messages to a phone that asks for them compressed.
+flate2         = { optional = true, workspace = true }
 futures-lite   = { optional = true, workspace = true }
 getrandom      = { optional = true, workspace = true }
 gix            = { optional = true, workspace = true }

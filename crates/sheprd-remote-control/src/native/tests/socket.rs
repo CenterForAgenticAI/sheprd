@@ -1,6 +1,6 @@
 //! The live socket over a real connection: only a signed-in device
-//! upgrades, it reads text frames of bounded size, and a binary or
-//! oversized frame closes it.
+//! upgrades, it reads text frames of bounded size, a binary or oversized
+//! frame closes it, and it writes compressed frames when asked.
 
 use super::*;
 use futures_lite::FutureExt;
@@ -29,7 +29,15 @@ async fn connect(
     address: std::net::SocketAddr,
     token: Option<&str>,
 ) -> Result<Socket, tungstenite::Error> {
-    let mut request = format!("ws://{address}/api/v2/live")
+    connect_at(address, "/api/v2/live", token).await
+}
+
+async fn connect_at(
+    address: std::net::SocketAddr,
+    path: &str,
+    token: Option<&str>,
+) -> Result<Socket, tungstenite::Error> {
+    let mut request = format!("ws://{address}{path}")
         .into_client_request()
         .unwrap();
     if let Some(token) = token {
@@ -116,6 +124,43 @@ async fn a_subscription_answers_and_a_bad_message_is_answered_with_an_error() {
     assert!(matches!(
         next(&mut socket).await,
         Some(ServerMessage::Error { .. })
+    ));
+}
+
+/// A phone that asks for `deflate` gets binary frames, one stream across
+/// them, and still reads every message.
+#[tokio::test]
+async fn a_phone_that_asks_for_deflate_reads_binary_frames() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = offline(dir.path(), layout(EndpointId::random()));
+    let (_, token) = crate::web::tests::signed_in(&state, 9);
+    let address = serve(state).await;
+    let mut socket = connect_at(address, "/api/v2/live?compress=deflate", Some(&token))
+        .await
+        .unwrap();
+    let mut phone = flate2::Decompress::new(false);
+    let mut next_inflated = async |socket: &mut Socket| loop {
+        let frame = tokio::time::timeout(Duration::from_secs(5), socket.next())
+            .await
+            .expect("no frame in time");
+        match frame.unwrap().unwrap() {
+            Frame::Binary(bytes) => {
+                let text = frames::tests::inflate(&mut phone, &bytes);
+                return serde_json::from_str::<ServerMessage>(&text).unwrap();
+            }
+            Frame::Ping(_) | Frame::Pong(_) => {}
+            other => panic!("not binary: {other:?}"),
+        }
+    };
+    send(&mut socket, r#"{"type":"subscribe","view":"home"}"#).await;
+    assert!(matches!(
+        next_inflated(&mut socket).await,
+        ServerMessage::Home { .. }
+    ));
+    send(&mut socket, "not json").await;
+    assert!(matches!(
+        next_inflated(&mut socket).await,
+        ServerMessage::Error { .. }
     ));
 }
 

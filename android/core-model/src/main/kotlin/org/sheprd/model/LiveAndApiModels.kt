@@ -61,6 +61,9 @@ sealed class LiveRequest {
                     })
                 }
                 if (background) put("background", true)
+                // After the first `home`, only what changed; [LiveHome]
+                // reads each back as a whole home.
+                if (view is LiveView.Home) put("changes", true)
             }
 
             is Unsubscribe -> {
