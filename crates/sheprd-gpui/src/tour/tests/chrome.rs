@@ -61,6 +61,7 @@ fn the_bubble_stays_beside_its_light_and_inside_the_window() {
     let chrome = layout();
     let viewport = size(px(1000.), px(700.));
     let height = px(150.);
+    let bubble = size(px(300.), height);
     let inside = |origin: Point<Pixels>| {
         origin.x >= px(0.)
             && origin.y >= px(0.)
@@ -69,21 +70,21 @@ fn the_bubble_stays_beside_its_light_and_inside_the_window() {
     };
     // Past the sidebar's end, clear of it.
     let sidebar = chrome.area(Spot::Sidebar).unwrap();
-    let origin = render::bubble_origin(sidebar, viewport, height);
+    let origin = render::bubble_origin(sidebar, viewport, bubble);
     assert!(origin.x >= sidebar.right() && inside(origin), "{origin:?}");
     // Under the tabs, and over the status bar.
     let tabs = chrome.area(Spot::Tabs).unwrap();
-    let origin = render::bubble_origin(tabs, viewport, height);
+    let origin = render::bubble_origin(tabs, viewport, bubble);
     assert!(origin.y >= tabs.bottom() && inside(origin), "{origin:?}");
     let status = chrome.area(Spot::StatusBar).unwrap();
-    let origin = render::bubble_origin(status, viewport, height);
+    let origin = render::bubble_origin(status, viewport, bubble);
     assert!(
         origin.y + height <= status.top() && inside(origin),
         "{origin:?}"
     );
     // In a window too small for it, the bubble still starts inside.
     let tiny = size(px(200.), px(120.));
-    let origin = render::bubble_origin(sidebar, tiny, height);
+    let origin = render::bubble_origin(sidebar, tiny, bubble);
     assert!(origin.x >= px(0.) && origin.y >= px(0.), "{origin:?}");
 }
 
@@ -94,6 +95,6 @@ fn tabs_below_the_groups_are_lit_where_they_are_drawn() {
     let tabs = chrome.area(Spot::Tabs).unwrap();
     assert_eq!(tabs, rect(300., 646., 700., 30.));
     // Its bubble goes above, where there is room.
-    let origin = render::bubble_origin(tabs, size(px(1000.), px(700.)), px(150.));
+    let origin = render::bubble_origin(tabs, size(px(1000.), px(700.)), size(px(300.), px(150.)));
     assert!(origin.y + px(150.) <= tabs.top(), "{origin:?}");
 }

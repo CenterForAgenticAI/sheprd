@@ -247,3 +247,49 @@ fn large_interface_text_scrolls_the_page_and_keeps_every_button(cx: &mut gpui::T
         draw(cx);
     }
 }
+
+#[gpui::test]
+fn the_spotlight_bubble_fits_the_window_at_large_text(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        view.config.ui.size = 48.;
+        view
+    });
+    for (width, height) in [(1400., 900.), (900., 420.)] {
+        cx.simulate_resize(size(px(width), px(height)));
+        draw(cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.open_tour(Chapter::Workspaces, window, cx);
+                view.tour.show_me();
+            })
+        });
+        // The first frame places it from an estimate, the next from its size.
+        draw(cx);
+        draw(cx);
+        assert_eq!(
+            stage(&view, cx),
+            Some(Stage::Spot(Chapter::Workspaces, Spot::Sidebar))
+        );
+        let bubble = cx.debug_bounds("tour-bubble").unwrap();
+        assert!(
+            bubble.left() >= px(0.)
+                && bubble.top() >= px(0.)
+                && bubble.right() <= px(width)
+                && bubble.bottom() <= px(height),
+            "{bubble:?} in {width}x{height}"
+        );
+        let text = cx.debug_bounds("tour-bubble-text").unwrap();
+        let footer = cx.debug_bounds("tour-bubble-footer").unwrap();
+        assert!(text.bottom() <= footer.top() && footer.bottom() <= bubble.bottom());
+        for control in ["tour-end", "tour-continue"] {
+            let bounds = cx.debug_bounds(control).unwrap();
+            assert!(
+                bounds.right() <= bubble.right() && bounds.bottom() <= bubble.bottom(),
+                "{control}: {bounds:?} in {bubble:?}"
+            );
+        }
+        cx.simulate_keystrokes("escape escape");
+        draw(cx);
+    }
+}

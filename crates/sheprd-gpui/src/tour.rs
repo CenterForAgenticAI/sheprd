@@ -75,6 +75,8 @@ pub(crate) struct Anchors {
     /// Every tab strip this frame draws, joined: above or below the groups
     /// as Herdr places them, or none when the strips step aside.
     pub(crate) tabs: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the spotlight's bubble was last drawn, for placing it.
+    pub(crate) bubble: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The strips the last whole frame drew, which this one reads.
     tabs_drawn: Option<Bounds<Pixels>>,
 }
@@ -243,6 +245,8 @@ impl Tour {
             && let Some(spot) = Spot::of(chapter)
         {
             self.stage = Some(Stage::Spot(chapter, spot));
+            // Each spot's words differ: its bubble is measured afresh.
+            self.anchors.bubble.set(None);
         }
     }
 

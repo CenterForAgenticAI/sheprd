@@ -119,9 +119,9 @@ pub(crate) fn probe_union(cell: &Rc<Cell<Option<Bounds<Pixels>>>>) -> impl IntoE
 pub(crate) fn bubble_origin(
     lit: Bounds<Pixels>,
     viewport: Size<Pixels>,
-    height: Pixels,
+    bubble: Size<Pixels>,
 ) -> Point<Pixels> {
-    let (gap, width) = (px(GAP), px(BUBBLE_WIDTH));
+    let (gap, width, height) = (px(GAP), bubble.width, bubble.height);
     let clamp_x = |x: Pixels| x.min(viewport.width - width - gap).max(gap);
     let clamp_y = |y: Pixels| y.min(viewport.height - height - gap).max(gap);
     if lit.size.width < viewport.width / 2. {
@@ -256,7 +256,11 @@ impl SheprdWindow {
         }
         let shown = self.tour.shown();
         let stage = self.tour.stage()?;
-        if self.tour.moving() {
+        // A bubble not measured yet is placed from an estimate, and again
+        // once the next frame knows its size.
+        let unmeasured =
+            matches!(stage, Stage::Spot(..)) && self.tour.anchors.bubble.get().is_none();
+        if self.tour.moving() || unmeasured {
             window.request_animation_frame();
         }
         let viewport = window.viewport_size();
@@ -532,9 +536,22 @@ impl SheprdWindow {
         let theme = &self.theme;
         let veil = alpha(theme.background, 0.78);
         let text = Text::spot(spot);
-        // A rough height for placing the bubble; it grows with its text.
-        let height = px(150.);
-        let origin = bubble_origin(lit, viewport, height);
+        // The bubble grows with the interface text, within the window; its
+        // height is what the last frame measured, else an estimate.
+        let scale = (self.config.ui.size / BASE_TEXT).max(1.);
+        let room = size(
+            (viewport.width - px(2. * GAP)).max(px(0.)),
+            (viewport.height - px(2. * GAP)).max(px(0.)),
+        );
+        let width = px(BUBBLE_WIDTH * scale).min(room.width);
+        let height = self
+            .tour
+            .anchors
+            .bubble
+            .get()
+            .map_or(px(150. * scale), |drawn| drawn.size.height)
+            .min(room.height);
+        let origin = bubble_origin(lit, viewport, size(width, height));
         let pane = |left: Pixels, top: Pixels, width: Pixels, height: Pixels| {
             div()
                 .absolute()
@@ -553,27 +570,44 @@ impl SheprdWindow {
             .absolute()
             .left(origin.x)
             .top(origin.y)
-            .w(px(BUBBLE_WIDTH))
+            .w(width)
+            .max_h(room.height)
             .p(px(12.))
             .flex()
             .flex_col()
             .gap(px(8.))
+            .child(probe(&self.tour.anchors.bubble))
             .rounded(px(corners::PANEL))
             .bg(rgb(theme.surface))
             .border_1()
             .border_color(rgb(theme.primary()))
             .shadow_lg()
             .child(
+                // Text taller than the window scrolls; the buttons stay.
                 div()
-                    .debug_selector(|| "tour-bubble-title".into())
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text.title),
+                    .id("tour-bubble-text")
+                    .debug_selector(|| "tour-bubble-text".into())
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .debug_selector(|| "tour-bubble-title".into())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(text.title),
+                    )
+                    .child(div().text_color(rgb(theme.subtext())).child(text.body)),
             )
-            .child(div().text_color(rgb(theme.subtext())).child(text.body))
             .child(
                 div()
+                    .debug_selector(|| "tour-bubble-footer".into())
+                    .flex_none()
                     .pt(px(4.))
                     .row()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
                     .child(
