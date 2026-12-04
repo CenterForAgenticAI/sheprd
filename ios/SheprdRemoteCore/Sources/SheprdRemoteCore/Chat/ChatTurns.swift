@@ -37,6 +37,25 @@ public enum ChatTurns {
         return summary.end == .done ? "Done in \(time)" : "Ended (\(summary.end.rawValue)) after \(time)"
     }
 
+    /// When a turn's prompt was sent and its reply ended, as
+    /// `Dec 3 at 8:09 AM → 1:13 PM`; the end repeats the date when it fell on
+    /// another day. `nil` when the chat program did not record the end.
+    public static func timesLine(
+        _ summary: TurnSummary,
+        locale: Locale = .autoupdatingCurrent,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String? {
+        guard let interval = summary.interval else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        calendar.timeZone = timeZone
+        let time = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute()
+        let dated = time.month(.abbreviated).day()
+        let sameDay = calendar.isDate(interval.start, inSameDayAs: interval.end)
+        let end = interval.end.formatted(sameDay ? time : dated)
+        return "\(interval.start.formatted(dated)) → \(end)"
+    }
+
     /// Concise metadata shown under a prompt while its turn is collapsed in
     /// prompts-only mode, or `nil` when nothing has answered yet.
     public static func collapsedSummary(for entries: ArraySlice<Entry>) -> String? {

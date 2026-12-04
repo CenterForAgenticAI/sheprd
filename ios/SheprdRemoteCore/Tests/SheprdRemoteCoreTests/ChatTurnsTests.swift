@@ -64,6 +64,32 @@ struct ChatTurnsTests {
         #expect(ChatTurns.collapsedSummary(for: unanswered) == nil)
     }
 
+    private func endedTurn(durationMs: UInt64, endedMs: UInt64) throws -> TurnSummary {
+        let json = """
+        {"duration_ms":\(durationMs),"ended_ms":\(endedMs),"end":"cancelled"}
+        """
+        return try JSONDecoder().decode(TurnSummary.self, from: Data(json.utf8))
+    }
+
+    @Test func timesLineShowsWhenThePromptWasSentAndTheReplyEnded() throws {
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let locale = Locale(identifier: "en_GB")
+        // Sent 2026-12-03 08:09:05 UTC, ended 303m 55s later at 13:13:00.
+        let sameDay = try endedTurn(durationMs: 18_235_000, endedMs: 1_796_303_580_000)
+        #expect(sameDay.interval?.start == Date(timeIntervalSince1970: 1_796_285_345))
+        #expect(ChatTurns.timesLine(sameDay, locale: locale, timeZone: utc) == "3 Dec at 08:09 → 13:13")
+
+        // A reply ending past midnight names its own day.
+        let overnight = try endedTurn(durationMs: 3_600_000, endedMs: 1_796_342_400_000 + 1_800_000)
+        #expect(ChatTurns.timesLine(overnight, locale: locale, timeZone: utc) == "3 Dec at 23:30 → 4 Dec at 00:30")
+    }
+
+    @Test func timesLineIsAbsentWithoutAnEndTime() throws {
+        #expect(ChatTurns.timesLine(try makeTurnSummary(durationMs: 1000)) == nil)
+        let bogus = try endedTurn(durationMs: 5000, endedMs: 1000)
+        #expect(bogus.interval == nil)
+    }
+
     @Test func filterShowsAllPromptTurnsAndSupportsInlinePeek() {
         let entries: [Entry] = [
             Entry(id: 1, kind: .agent(text: "Banner")),
