@@ -1,5 +1,6 @@
 import SheprdRemoteCore
 import SwiftUI
+import UIKit
 
 /// Opening the chat on screen in Sheprd on the computer it runs on, once
 /// the phone is near that computer (`OpenNearby`): a capsule over the
@@ -45,6 +46,9 @@ final class OpenNearbyModel {
         let fleet = model.fleet
         attempt = Task { [weak self] in
             for _ in 0..<Self.tries {
+                // Only for a person still reading the chat: not with the app
+                // in the background or behind its lock.
+                guard Self.reading else { return }
                 do {
                     try await fleet.showOnComputer(key, automatic: true)
                     self?.say(.shown)
@@ -62,7 +66,14 @@ final class OpenNearbyModel {
         }
     }
 
-    /// The screen went away, or the phone did: no more automatic tries.
+    /// The app is in front, and not behind its lock (`hidesNames` holds
+    /// only while the lock is on and shut).
+    private static var reading: Bool {
+        UIApplication.shared.applicationState == .active && !LockState.shared.hidesNames
+    }
+
+    /// The screen went away or out of sight, or the phone did: no more
+    /// automatic tries.
     func stop() {
         attempt?.cancel()
         attempt = nil

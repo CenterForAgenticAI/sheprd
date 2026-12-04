@@ -20,6 +20,7 @@ struct ChatScreen: View {
     @State private var nearby = OpenNearbyModel()
     @AppStorage(OpenNearby.key) private var openNearby = OpenNearby.fallback
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
 
@@ -192,7 +193,17 @@ struct ChatScreen: View {
             }
         }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
-            nearby.update(key, computer: computer, setting: openNearby, model: model)
+            if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            }
+        }
+        // Out of sight, the chat is no longer being read: nothing opens.
+        .onChange(of: scenePhase) {
+            if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            } else {
+                nearby.stop()
+            }
         }
         .onChange(of: store?.pushedQuestionGeneration) { _, _ in
             if let id = store?.reopenedQuestion, dismissedQuestion == id {
