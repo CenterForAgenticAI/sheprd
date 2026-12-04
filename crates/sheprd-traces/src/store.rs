@@ -1,6 +1,7 @@
 //! The index, open: the schema, writes from a scan, and the reads the CLI
 //! and the app need (sessions, events, activity).
 mod overlap;
+mod resume;
 pub use overlap::{Overlap, OverlapCache, OverlapPoint};
 
 use crate::{

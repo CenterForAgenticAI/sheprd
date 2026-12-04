@@ -73,7 +73,7 @@ impl SheprdWindow {
             Listed::Failed(why) => Some(fl!("chat-resume-failed", error = why)),
             Listed::Rows(found) => {
                 let mut any = false;
-                for (index, row) in matching(&found, &query).enumerate() {
+                for (index, row) in matching(found, &query).enumerate() {
                     any = true;
                     let open = self.chat_running(&row.session).is_some();
                     let title = row.title.as_deref().map_or_else(

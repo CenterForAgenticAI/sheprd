@@ -36,6 +36,12 @@ fn a_resumed_chat_opens_in_its_folder_and_types_resume(cx: &mut gpui::TestAppCon
                 .unwrap();
             // Only that one start continues the session.
             assert!(view.chats.resume.is_none());
+            // The session is held until its chat shows: a second start for
+            // it, from any window, is refused rather than writing it twice.
+            assert!(matches!(
+                view.start_resumed_chat(Agent::Claude, None, resume(), true, cx),
+                Err(start::Error::ResumeStarting)
+            ));
         })
     });
     let tab = peer.request();

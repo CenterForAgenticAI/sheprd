@@ -74,6 +74,8 @@ pub enum Error {
     Response,
     #[error("a session can only be resumed on this machine")]
     ResumeRemote,
+    #[error("a chat for this session is still starting")]
+    ResumeStarting,
     #[error(
         "Another tab operation is in progress. This chat has not started; wait for it to finish, then try again."
     )]

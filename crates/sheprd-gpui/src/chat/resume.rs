@@ -1,8 +1,11 @@
 //! Resuming an earlier agent session of a chat's project as a chat, as
 //! `/resume` does in an agent's own terminal interface. The sessions come
-//! from this computer's traces index (`crate::traces`), which every window
-//! already keeps current, so listing them reads nothing new; only the
-//! project's worktrees are asked of Git, once, off the UI thread.
+//! from this computer's traces index (`crate::traces`), queried for the
+//! project's folders or the session's id, so an older project's sessions
+//! are found however many newer ones other projects have; the project's
+//! worktrees are asked of Git, and the index read, off the UI thread.
+//! Only agents whose histories the index reads are listed: Claude and
+//! Codex today.
 //!
 //! A session opens in a new chat tab beside the chat it was picked from,
 //! running `sheprd-acp --resume` in the session's own folder. A session
@@ -11,13 +14,13 @@
 
 mod window;
 
-pub(crate) use window::{Listed, Picker};
+pub(crate) use window::{Listed, Picker, Running, traces_pool};
 
 use std::path::{Path, PathBuf};
 
 use sheprd_chat_protocol::{Agent, Transcript, restore};
 use sheprd_client::herdr::convert::convertible;
-use sheprd_traces::Session;
+use sheprd_traces::{MAX_LIMIT, Session, StoreReadPool};
 
 /// The built-in slash command that opens the picker.
 pub(crate) const COMMAND: &str = "resume";
@@ -139,6 +142,51 @@ pub(crate) fn matching<'a>(
                 .any(|field| field.to_lowercase().contains(&query))
         })
         .take(ROWS)
+}
+
+/// Which sessions [`lookup`] reads from the index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// Those of the project the folder is in: its repository's worktrees.
+    Project(PathBuf),
+    /// Every project's, newest first.
+    All,
+    /// The one its agent calls this.
+    Named(String),
+}
+
+/// The sessions of `scope` on this computer that a chat can continue,
+/// newest first, read from the index `pool` holds; none before it exists.
+/// Blocking: run it off the UI thread.
+pub(crate) fn lookup(pool: &StoreReadPool, scope: &Scope) -> Result<Vec<Resumable>, String> {
+    let folders = match scope {
+        Scope::Project(dir) => Some(project_folders(dir)),
+        Scope::All | Scope::Named(_) => None,
+    };
+    let read = pool
+        .with_read_only(|store| {
+            let host = store.local_host_id()?;
+            let Some(id) = host.as_deref() else {
+                return Ok((host, Vec::new()));
+            };
+            let sessions = match (scope, &folders) {
+                (Scope::Named(name), _) => store.sessions_named(id, name)?,
+                (_, Some(folders)) => {
+                    let folders: Vec<&str> = folders
+                        .iter()
+                        .filter_map(|folder| folder.to_str())
+                        .collect();
+                    store.sessions_under(id, &folders, MAX_LIMIT)?
+                }
+                (_, None) => store.sessions(None, MAX_LIMIT)?,
+            };
+            Ok((host, sessions))
+        })
+        .map_err(|error| error.to_string())?;
+    let Some((host, sessions)) = read else {
+        return Ok(Vec::new());
+    };
+    Ok(resumable(&sessions, host.as_deref(), folders.as_deref()))
 }
 
 /// Whether `transcript` is a chat running `session`.

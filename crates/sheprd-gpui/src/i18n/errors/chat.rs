@@ -146,6 +146,7 @@ impl Localize for StartError {
             Self::Request(error) => error.localize(),
             Self::Response => fl!("error-chat-start-response"),
             Self::ResumeRemote => fl!("error-chat-start-resume-remote"),
+            Self::ResumeStarting => fl!("error-chat-start-resume-starting"),
             Self::SlotBusy => fl!("error-chat-start-slot-busy"),
             Self::Timeout => fl!("error-chat-start-timeout"),
             // keep-sorted end

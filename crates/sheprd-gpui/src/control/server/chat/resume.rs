@@ -1,16 +1,15 @@
 //! `chat resume`: the earlier sessions of a project a chat can continue,
-//! and continuing one, as a chat's `/resume` does. Listing one project's
-//! sessions waits for Git to name its worktrees, off the UI thread.
+//! and continuing one, as a chat's `/resume` does. Git lists the project's
+//! worktrees and the traces index is read off the UI thread, so every
+//! answer is parked until that read is done.
 
 use super::{Watches, callers_pane, in_window, socket, start_code};
 use crate::{
-    SheprdWindow,
-    chat::resume::{Resumable, Resume, project_folders, resumable},
+    chat::resume::{Resumable, Resume, Running, Scope, lookup, traces_pool},
     control::protocol::{
         Caller, ErrorCode, Response,
         chat::{MAX_RESUMABLE, MAX_RESUMABLE_TITLE, Reply, ResumableInfo},
     },
-    traces::service::Status,
 };
 use gpui::App;
 use std::{
@@ -20,8 +19,8 @@ use std::{
     time::Duration,
 };
 
-/// How long Git may take to list the project's worktrees.
-const GIT_WAIT: Duration = Duration::from_secs(10);
+/// How long Git and the index may take to answer.
+const READ_WAIT: Duration = Duration::from_secs(10);
 
 /// What `chat resume` asked.
 pub(super) struct Asked {
@@ -31,7 +30,7 @@ pub(super) struct Asked {
     pub(super) all: bool,
 }
 
-/// Answers `asked`, parking a project's list until Git answers.
+/// Answers `asked` once the index has been read.
 pub(super) fn serve(
     caller: Caller,
     asked: Asked,
@@ -40,44 +39,59 @@ pub(super) fn serve(
     cx: &mut App,
 ) {
     let pane = asked.pane.or_else(|| callers_pane(&caller));
-    if let Some(session) = asked.session {
-        incoming.respond(continue_session(&caller, &session, pane, cx));
-        return;
-    }
-    if asked.all {
-        incoming.respond(list(&caller, None, cx));
-        return;
-    }
-    let folder = match asked.cwd {
-        Some(cwd) if Path::new(&cwd).is_absolute() => Ok(PathBuf::from(cwd)),
-        Some(_) => Err(Response::error(
-            ErrorCode::InvalidRequest,
-            "--cwd takes an absolute path",
-        )),
-        None => project_of(&caller, pane, cx),
+    let scope = match (asked.session, asked.all, asked.cwd) {
+        (Some(session), _, _) => Scope::Named(session),
+        (None, true, _) => Scope::All,
+        (None, false, Some(cwd)) if Path::new(&cwd).is_absolute() => {
+            Scope::Project(PathBuf::from(cwd))
+        }
+        (None, false, Some(_)) => {
+            return incoming.respond(Response::error(
+                ErrorCode::InvalidRequest,
+                "--cwd takes an absolute path",
+            ));
+        }
+        (None, false, None) => match project_of(&caller, pane.clone(), cx) {
+            Ok(folder) => Scope::Project(folder),
+            Err(response) => return incoming.respond(response),
+        },
     };
-    let folder = match folder {
-        Ok(folder) => folder,
-        Err(response) => return incoming.respond(response),
+    let Some(pool) = traces_pool(cx) else {
+        return incoming.respond(Response::error(
+            ErrorCode::Unsupported,
+            "This computer keeps no session index",
+        ));
     };
     let found = Rc::new(RefCell::new(None));
     let slot = found.clone();
+    let read_scope = scope.clone();
     let task = cx
         .background_executor()
-        .spawn(async move { project_folders(&folder) });
+        .spawn(async move { lookup(&pool, &read_scope) });
     cx.spawn(async move |cx| {
-        let folders = task.await;
-        cx.update(|_| *slot.borrow_mut() = Some(folders));
+        let rows = task.await;
+        cx.update(|_| *slot.borrow_mut() = Some(rows));
     })
     .detach();
     watches.add(
         incoming,
-        GIT_WAIT,
+        READ_WAIT,
         move |cx| {
-            let folders = found.borrow_mut().take()?;
-            Some(list(&caller, Some(&folders), cx))
+            let rows = match found.borrow_mut().take()? {
+                Ok(rows) => rows,
+                Err(why) => {
+                    return Some(Response::error(
+                        ErrorCode::Failed,
+                        format!("The session index could not be read: {why}"),
+                    ));
+                }
+            };
+            Some(match &scope {
+                Scope::Named(session) => continue_session(&caller, session, rows, pane.clone(), cx),
+                Scope::Project(_) | Scope::All => list(&caller, rows, cx),
+            })
         },
-        Response::error(ErrorCode::Timeout, "Git did not list the project in time"),
+        Response::error(ErrorCode::Timeout, "The session index was not read in time"),
         cx,
     );
 }
@@ -94,36 +108,15 @@ fn project_of(caller: &Caller, pane: Option<String>, cx: &mut App) -> Result<Pat
         .ok_or_else(|| Response::error(ErrorCode::NotFound, "The pane has no folder; pass --cwd"))
 }
 
-/// This computer's sessions that ran in one of `folders`, or anywhere.
-fn rows(view: &SheprdWindow, folders: Option<&[PathBuf]>) -> Result<Vec<Resumable>, Response> {
-    match &view.traces.status {
-        Status::Starting => Err(Response::error(
-            ErrorCode::Busy,
-            "Sheprd is still reading the session index",
-        )),
-        Status::Failed(why) => Err(Response::error(
-            ErrorCode::Failed,
-            format!("The session index could not be read: {why}"),
-        )),
-        Status::Ready(snapshot) => Ok(resumable(
-            &snapshot.sessions,
-            snapshot.local_host.as_deref(),
-            folders,
-        )),
-    }
-}
-
-fn list(caller: &Caller, folders: Option<&[PathBuf]>, cx: &mut App) -> Response {
-    in_window(caller, cx, |view, _, _| {
-        let rows = match rows(view, folders) {
-            Ok(rows) => rows,
-            Err(response) => return response,
-        };
+fn list(caller: &Caller, rows: Vec<Resumable>, cx: &mut App) -> Response {
+    in_window(caller, cx, |view, window, cx| {
         let sessions = rows
             .into_iter()
             .take(MAX_RESUMABLE)
             .map(|row| ResumableInfo {
-                open_in: view.chat_running(&row.session),
+                open_in: view
+                    .chat_running_anywhere(&row.session, window, cx)
+                    .map(|running| running.pane_id),
                 session_id: row.session,
                 agent: row.agent.name().to_owned(),
                 cwd: row.cwd,
@@ -141,33 +134,31 @@ fn list(caller: &Caller, folders: Option<&[PathBuf]>, cx: &mut App) -> Response 
     })
 }
 
-/// Shows nothing and starts nothing for a session a chat already runs;
-/// else continues it in a new background tab beside `pane`.
+/// Starts nothing for a session a chat in any window already runs; else
+/// continues it in a new background tab beside `pane`.
 fn continue_session(
     caller: &Caller,
     session: &str,
+    rows: Vec<Resumable>,
     pane: Option<String>,
     cx: &mut App,
 ) -> Response {
-    in_window(caller, cx, |view, _, cx| {
+    in_window(caller, cx, |view, window, cx| {
         if !view.can_resume_chat() {
             return Response::error(
                 ErrorCode::Unsupported,
                 "This window cannot start a chat on this computer",
             );
         }
-        let row = match rows(view, None) {
-            Ok(rows) => rows.into_iter().find(|row| row.session == session),
-            Err(response) => return response,
-        };
-        let Some(row) = row else {
+        let Some(row) = rows.into_iter().next() else {
             return Response::error(
                 ErrorCode::NotFound,
                 format!("No session {session} on this computer that a chat can continue"),
             );
         };
         let agent = row.agent.name().to_owned();
-        if let Some(pane_id) = view.chat_running(&row.session) {
+        if let Some(Running { pane_id, .. }) = view.chat_running_anywhere(&row.session, window, cx)
+        {
             return Response::Chat {
                 reply: Reply::AlreadyOpen { agent, pane_id },
             };
