@@ -425,7 +425,40 @@ fn a_device_list_from_before_hosts_still_loads() {
     let record = devices.get(&DeviceId("d1".into())).unwrap();
     assert_eq!(record.via, None);
     assert!(record.links.is_empty());
-    assert!(record.declined.is_empty());
+    assert_eq!(record.declined, None);
+}
+
+#[test]
+fn a_phone_paired_before_unticked_hosts_were_kept_still_asks_for_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("devices.json"),
+        format!(
+            r#"{{"version":1,"devices":[{{"id":"d1","name":"iPhone","public_key":"{}","created_ms":1,"links":[{{"host":"ssh:devbox","name":"devbox"}}]}}]}}"#,
+            public_key(&signing_key(1))
+        ),
+    )
+    .unwrap();
+    let mut auth = auth(dir.path());
+    auth.set_hosts(vec![
+        host("ssh:devbox", "devbox"),
+        host("ssh:gpu", "gpu box"),
+    ])
+    .unwrap();
+    let device = DeviceId("d1".into());
+    // What its Allow ticked stays allowed; whether it unticked the rest is
+    // unknown, so those ask the desktop first, as before.
+    assert_eq!(
+        state_of(&mut auth, &device, &devbox(), T0),
+        HostState::Allowed
+    );
+    assert_eq!(state_of(&mut auth, &device, &gpu(), T0), HostState::Offered);
+    let key = public_key(&signing_key(2));
+    assert_eq!(
+        auth.ask_host(&device, &gpu(), &key, T0).unwrap(),
+        HostState::Asking
+    );
+    assert!(auth.take_host_pairings(T0)[0].confirm);
 }
 
 #[test]

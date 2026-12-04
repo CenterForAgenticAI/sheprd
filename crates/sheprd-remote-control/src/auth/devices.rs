@@ -54,8 +54,10 @@ pub(crate) struct DeviceRecord {
     /// The hosts the desktop left unticked when it allowed this device:
     /// pairing one asks first. Every other host, added later included, is
     /// allowed for a device paired here directly (`links::Links::state`).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) declined: Vec<HostId>,
+    /// `None` for a record from before the list was kept, whose unticked
+    /// hosts are unknown: every host it was not allowed on still asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) declined: Option<Vec<HostId>>,
     /// The device's keys for reaching this computer through relays, once
     /// it sent them (`POST /api/relay`).
     #[serde(default, skip_serializing_if = "Option::is_none")]

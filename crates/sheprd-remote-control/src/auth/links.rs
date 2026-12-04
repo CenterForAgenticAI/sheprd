@@ -61,11 +61,13 @@ pub(crate) struct Link {
 }
 
 /// What the desktop's Allow gave a device: the hosts it ticked, and the
-/// ones it left unticked, which stay offered.
+/// ones it left unticked, which stay offered. `declined` is `None` where no
+/// Allow listed hosts (a device another computer vouched for), so none is
+/// allowed without asking.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct HostGrant {
     pub(crate) links: Vec<Link>,
-    pub(crate) declined: Vec<HostId>,
+    pub(crate) declined: Option<Vec<HostId>>,
 }
 
 #[derive(Debug)]
@@ -139,7 +141,7 @@ impl Links {
                     paired: None,
                 })
                 .collect(),
-            declined: declined.into_iter().map(|host| host.id.clone()).collect(),
+            declined: Some(declined.into_iter().map(|host| host.id.clone()).collect()),
         }
     }
 
@@ -147,9 +149,14 @@ impl Links {
     /// device paired here directly is allowed on every host the desktop did
     /// not leave unticked, since it already runs terminals on this
     /// computer, which reaches them. A device another computer vouched for
-    /// never is, so pairings do not chain.
+    /// never is, so pairings do not chain; nor is one paired before the
+    /// unticked hosts were kept, whose earlier choice is unknown.
     fn follows(device: &DeviceRecord, host: &HostId) -> bool {
-        device.via.is_none() && !device.declined.contains(host)
+        device.via.is_none()
+            && device
+                .declined
+                .as_ref()
+                .is_some_and(|declined| !declined.contains(host))
     }
 
     /// Every host as `device` sees it: the ones Sheprd names, then the

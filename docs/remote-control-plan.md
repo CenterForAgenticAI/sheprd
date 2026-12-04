@@ -517,11 +517,16 @@ phone never disturbs the desktop's layout.
     those with a Pair button, Sheprd asks on the desktop before pairing
     one, and closing the question declines. A phone another computer
     enrolled here is never allowed on this computer's machines, so
-    pairings do not chain.
+    pairings do not chain. Nor is one paired before `declined` was kept:
+    which machines it left unticked is unknown, so every machine its Allow
+    did not tick still asks.
   - **Relays.** Once a machine holds the phone, Sheprd offers it this
     computer's relays in the same job (`relay_sharing`), before the phone
     hears it is paired, so a phone that cannot reach the machine directly
-    finds it on a relay at once instead of after the next offer.
+    finds it on a relay at once instead of after the next offer. That
+    offer carries the relays as the job found them, so relay sharing
+    offers the machine the current ones again right after, and a relay
+    removed meanwhile is withdrawn there too.
   - **Revoking.** Revoking the phone here also revokes it on every machine
     it was paired with from here. Sheprd does that once each machine can
     be reached (`host-revokes.json`). An idle expiry here does not cascade:

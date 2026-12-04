@@ -184,3 +184,33 @@ fn a_host_just_paired_is_offered_the_relays_this_computer_lists(cx: &mut gpui::T
         );
     });
 }
+
+#[gpui::test]
+fn a_host_a_pairing_job_offered_relays_hears_the_current_ones_again(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let now = Instant::now();
+        let mut sharing = RelaySharing::default();
+        sharing
+            .windows
+            .insert(EntityId::from(1_u64), reached(&["ssh:a", "ssh:b"], now));
+        // Both took the list as it stands: nothing is due.
+        for id in ["ssh:a", "ssh:b"] {
+            sharing.links.insert(
+                id.into(),
+                Link {
+                    sent: Some(Vec::new()),
+                    last: Some(now),
+                    ..Link::default()
+                },
+            );
+        }
+        cx.set_global(sharing);
+        // The job for `ssh:a` offered what it read before the user removed
+        // the last relay: only that host hears the list again.
+        RelaySharing::reoffer(cx, &target("ssh:a"));
+        let sharing = cx.global::<RelaySharing>();
+        assert!(sharing.links["ssh:a"].resend);
+        assert!(sharing.links["ssh:a"].due(&[], now));
+        assert!(!sharing.links["ssh:b"].resend);
+    });
+}

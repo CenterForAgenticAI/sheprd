@@ -187,6 +187,28 @@ impl RelaySharing {
         Self::tick(cx);
     }
 
+    /// A pairing job offered `target` the relays as they were when it
+    /// started, outside the offers tracked here: offer it the current ones
+    /// again, so a relay removed meanwhile is withdrawn there too.
+    pub(crate) fn reoffer(cx: &mut App, target: &ConnectTarget) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        let now = Instant::now();
+        cx.update_global::<Self, _>(|this, _| {
+            let ids: Vec<String> = this
+                .machines(now)
+                .into_iter()
+                .filter(|(_, reached)| reached == target)
+                .map(|(id, _)| id)
+                .collect();
+            for id in ids {
+                this.links.entry(id).or_default().resend = true;
+            }
+        });
+        Self::tick(cx);
+    }
+
     /// Tells which devices `window` can reach; this computer's own daemon
     /// follows the settings itself, so only other machines count.
     pub(crate) fn reach(cx: &mut App, window: EntityId, reachable: &BTreeMap<String, Daemon>) {

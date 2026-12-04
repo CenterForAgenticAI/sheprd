@@ -305,6 +305,7 @@ impl Supervisor {
         };
         cx.global_mut::<Self>().links.running.insert(key.clone());
         let public_key = job.pairing.public_key.clone();
+        let target = job.target.clone();
         let relays = crate::relay_sharing::Shared::current(cx);
         let task = cx
             .background_executor()
@@ -312,6 +313,11 @@ impl Supervisor {
         let executor = cx.background_executor().clone();
         cx.spawn(async move |cx| {
             let outcome = task.await;
+            // The job offered the relays it read when it started; settings
+            // changed since then reach the host now.
+            if let (HostOutcome::Paired(_), Some(target)) = (&outcome, &target) {
+                cx.update(|cx| crate::relay_sharing::RelaySharing::reoffer(cx, target));
+            }
             let (device, host) = key.clone();
             let request = Request::HostPaired {
                 device,
