@@ -35,6 +35,7 @@ final class MenuScrollTests: XCTestCase {
         // Ten times the fleet reports and the lists are set again.
         sleep(3)
         attachScreenshot(app, "Issue filter scrolled")
+        XCTAssertTrue(closed.isHittable, "The menu closed")
         XCTAssertEqual(closed.frame.minY, scrolled, accuracy: 2, "The menu jumped back")
     }
 
@@ -58,11 +59,19 @@ final class MenuScrollTests: XCTestCase {
         XCTAssertTrue(first.waitForExistence(timeout: 5))
         XCTAssertTrue(first.isHittable)
 
-        // Scrolled up through the shortcuts, the first leaves the menu.
+        // Scrolled up through the shortcuts, the first leaves the menu and
+        // later ones come into it.
         drag(app.windows.firstMatch, from: 0.45, to: 0.85, velocity: .fast)
         XCTAssertFalse(first.exists && first.isHittable, "The menu did not stay scrolled")
+        let shown = try XCTUnwrap(
+            (1..<shortcuts.count).lazy.map { app.buttons["Shortcut \($0)"] }.first { $0.exists && $0.isHittable },
+            "The menu closed instead of scrolling"
+        )
+        let scrolled = shown.frame.minY
         sleep(3)
         attachScreenshot(app, "Attach menu scrolled")
+        XCTAssertTrue(shown.isHittable, "The menu closed")
+        XCTAssertEqual(shown.frame.minY, scrolled, accuracy: 2, "The menu moved")
         XCTAssertFalse(first.exists && first.isHittable, "The menu jumped back")
     }
 
