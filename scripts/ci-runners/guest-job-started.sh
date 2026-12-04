@@ -12,6 +12,13 @@
 # of the same repository opened by its owner, a member, or a collaborator,
 # not by a bot.
 #
+# It decides from the event payload the runner writes into its own work
+# folder before the job starts, not from the job's environment: the event is
+# whatever the payload's shape says it is, a payload with a pull request in
+# it gets the pull request rules whatever GITHUB_EVENT_NAME claims, and
+# GITHUB_EVENT_NAME, GITHUB_EVENT_PATH and GITHUB_REPOSITORY must agree with
+# it.
+#
 # The merge queue may carry an outside contributor's pull request: neither
 # its event nor its workflow files, which include the pull request's own
 # changes, can tell the hook whose code it is. Only someone with write
@@ -25,24 +32,42 @@ refuse() {
   exit 1
 }
 
-event="${GITHUB_EVENT_NAME:-}"
-payload="${GITHUB_EVENT_PATH:-}"
-[[ -n "$event" && -r "$payload" ]] || refuse "a job with no event to check"
+runner="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# .runner is JSON with a byte order mark, which jq rejects; the work folder
+# is `_work` unless the runner was configured otherwise.
+work="$( (LC_ALL=C sed -n 's/.*"workFolder": *"\([^"]*\)".*/\1/p' "$runner/.runner" 2>/dev/null || true) | head -1)"
+work="${work:-_work}"
+[[ "$work" == /* ]] || work="$runner/$work"
+payload="$work/_temp/_github_workflow/event.json"
+
+[[ -r "$payload" ]] || refuse "a job with no event to check"
+[[ "${GITHUB_EVENT_PATH:-$payload}" -ef "$payload" ]] ||
+  refuse "a job whose GITHUB_EVENT_PATH is not the runner's event"
 command -v jq >/dev/null || refuse "the job: jq is missing on the runner"
 
-case "$event" in
-  push | merge_group | workflow_dispatch | schedule) exit 0 ;;
-  pull_request) ;;
-  *) refuse "the $event event" ;;
-esac
+# One line: the event kind and the payload's repository, or `refuse REASON`.
+verdict="$(jq -r '
+  .repository.full_name as $repo
+  | .pull_request as $pr
+  | if ($repo // "") == "" then "refuse an event with no repository"
+    elif $pr != null then
+      if ($pr.head.repo.full_name // "") != $repo then
+        "refuse a pull request from \($pr.head.repo.full_name // "a deleted repository")"
+      elif $pr.user.type != "User" then "refuse a pull request a \($pr.user.type) opened"
+      elif ($pr.author_association | IN("OWNER", "MEMBER", "COLLABORATOR") | not) then
+        "refuse a pull request by a \($pr.author_association)"
+      else "pull_request \($repo)" end
+    elif .merge_group != null then "merge_group \($repo)"
+    elif .schedule != null then "schedule \($repo)"
+    elif .pusher != null and .ref != null then "push \($repo)"
+    elif .workflow != null and .ref != null then "workflow_dispatch \($repo)"
+    else "refuse an event of no allowed kind" end' "$payload")" ||
+  refuse "an event it could not read"
 
-verdict="$(jq -r --arg repo "${GITHUB_REPOSITORY:-}" '
-  .pull_request as $pr
-  | if $pr == null then "a pull_request event with no pull request"
-    elif ($pr.head.repo.full_name // "") != $repo or $repo == "" then
-      "a pull request from \($pr.head.repo.full_name // "a deleted repository")"
-    elif $pr.user.type != "User" then "a pull request a \($pr.user.type) opened"
-    elif ($pr.author_association | IN("OWNER", "MEMBER", "COLLABORATOR") | not) then
-      "a pull request by a \($pr.author_association)"
-    else "ok" end' "$payload")" || refuse "an event it could not read"
-[[ "$verdict" == ok ]] || refuse "$verdict"
+kind="${verdict%% *}"
+detail="${verdict#* }"
+[[ "$kind" != refuse ]] || refuse "$detail"
+[[ "${GITHUB_EVENT_NAME:-}" == "$kind" ]] ||
+  refuse "a ${GITHUB_EVENT_NAME:-nameless} event whose payload is a $kind"
+[[ "${GITHUB_REPOSITORY:-}" == "$detail" ]] ||
+  refuse "a job whose GITHUB_REPOSITORY is not the event's repository"

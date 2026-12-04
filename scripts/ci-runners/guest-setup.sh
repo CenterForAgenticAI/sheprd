@@ -63,14 +63,19 @@ worker = open("bin/Runner.Worker.dll", "rb").read()
 sys.exit("ACTIONS_RUNNER_HOOK_JOB_STARTED".encode("utf-16-le") not in worker)' ||
   { echo "runner $(./config.sh --version 2>/dev/null) predates job hooks: update it" >&2; exit 1; }
 # The installed hook must refuse a fork's pull request and let a member's run,
-# with the PATH the runner gives it.
+# with the PATH the runner gives it. It reads the event from its runner's
+# work folder, so it runs from a scratch copy: the real one may hold the
+# event of a job running now.
 try_hook() {
-  local event status=0
-  event="$(mktemp)"
-  printf '{"pull_request":{"head":{"repo":{"full_name":"%s"}},"user":{"type":"User"},"author_association":"%s"}}' "$1" "$2" >"$event"
-  env PATH="$job_path" GITHUB_EVENT_NAME=pull_request GITHUB_EVENT_PATH="$event" \
-    GITHUB_REPOSITORY=sheprd-labs/sheprd ./job-started.sh >/dev/null 2>&1 || status=$?
-  rm -f "$event"
+  local dir status=0
+  dir="$(mktemp -d)"
+  mkdir -p "$dir/_work/_temp/_github_workflow"
+  install -m 0755 job-started.sh "$dir/job-started.sh"
+  printf '{"repository":{"full_name":"sheprd-labs/sheprd"},"pull_request":{"head":{"repo":{"full_name":"%s"}},"user":{"type":"User"},"author_association":"%s"}}' \
+    "$1" "$2" >"$dir/_work/_temp/_github_workflow/event.json"
+  env PATH="$job_path" GITHUB_EVENT_NAME=pull_request GITHUB_REPOSITORY=sheprd-labs/sheprd \
+    GITHUB_EVENT_PATH="$dir/_work/_temp/_github_workflow/event.json" "$dir/job-started.sh" >/dev/null 2>&1 || status=$?
+  rm -rf "$dir"
   return "$status"
 }
 try_hook attacker/sheprd NONE && { echo "the job hook let a fork's pull request run" >&2; exit 1; }
