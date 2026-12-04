@@ -27,6 +27,7 @@ pub(super) use projection::read as read_tabs;
 mod saved;
 mod screen;
 mod spaces;
+pub(crate) use spaces::herdr_app_space;
 mod wake;
 
 use super::Error as HubError;

@@ -2,7 +2,8 @@
 //! phone closes a workspace, or deletes its linked worktree and closes it,
 //! as Sheprd's workspace menu does. Herdr 1 does both through its API; a
 //! workspace Sheprd keeps for Herdr 2 is Sheprd's to change, while it runs;
-//! one listed only for Herdr 2 terminals closes by ending them.
+//! one listed only for Herdr 2 terminals closes by ending them. A space of
+//! the Herdr app is that app's: Sheprd never changes one.
 //!
 //! A checkout with uncommitted changes stays unless the phone asks with
 //! `?discard=true`, which it sends only once the person confirmed losing
@@ -190,6 +191,11 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
             crate::hub::core_tabs(listed),
         )
     };
+    if crate::hub::herdr_app_space(&workspace) {
+        return Err(ApiError::Invalid(
+            "this space belongs to the Herdr app, so close it there",
+        ));
+    }
     if matches!(action, Action::RemoveWorktree { .. }) {
         if worktree.is_some_and(|tree| !tree.is_linked_worktree) {
             return Err(ApiError::Invalid("only a linked worktree can be deleted"));

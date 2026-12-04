@@ -411,3 +411,25 @@ async fn closing_a_herdr_2_only_workspace_never_asks_herdr_1() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn a_herdr_app_space_is_left_to_the_herdr_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut space = workspace("core:space:6131", "/code/app", None);
+    space.terminals = vec![crate::hub::layout_terminal("core:app-tab:31", "editor")];
+    let layout = Layout {
+        connected: true,
+        boot: "b".into(),
+        working: 0,
+        workspaces: vec![space],
+    };
+    let state = state_with(dir.path(), Hub::offline(layout));
+    let (_, token) = signed_in(&state, 7);
+    for path in ["close", "remove-worktree"] {
+        let uri = format!("/api/v2/workspaces/core:space:6131/{path}");
+        let request = terminal::authorized(post(&uri, json!({})), &token);
+        let (status, _, body) = send(&state, request).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+        assert!(body.contains("belongs to the Herdr app"), "{path}: {body}");
+    }
+}
