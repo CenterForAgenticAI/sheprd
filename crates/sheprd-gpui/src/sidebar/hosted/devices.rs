@@ -299,7 +299,9 @@ impl SheprdWindow {
                 && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index))
                 && !retained)
                 .then_some(&workspace.cwd)
-                .and_then(|folder| crate::project_activity::touched(Path::new(folder)));
+                .and_then(|folder| {
+                    crate::project_activity::touched(Path::new(folder), place.focused || busy)
+                });
             crate::project_activity::is_dormant(
                 touched,
                 crate::project_activity::now(),

@@ -22,6 +22,7 @@ struct Entry {
     touched: Option<u64>,
     checked: Option<Instant>,
     scanning: bool,
+    generation: u64,
 }
 
 static TOUCHED: OnceLock<Mutex<HashMap<PathBuf, Entry>>> = OnceLock::new();
@@ -32,21 +33,31 @@ fn cache_map() -> &'static Mutex<HashMap<PathBuf, Entry>> {
 
 /// Seconds since the epoch when `path` was last touched. Starts a background
 /// read when no answer is fresh; never blocks the caller.
-pub(crate) fn touched(path: &Path) -> Option<u64> {
+pub(crate) fn touched(path: &Path, active: bool) -> Option<u64> {
     let now = Instant::now();
     let mut cache = cache_map().lock().ok()?;
     let entry = cache.entry(path.to_owned()).or_default();
+    if active {
+        // A commit can happen while this session is in use. Recheck when it
+        // becomes idle instead of dimming it using a six-hour-old answer.
+        entry.checked = None;
+        entry.generation = entry.generation.wrapping_add(1);
+        return None;
+    }
     if entry
         .checked
         .is_some_and(|checked| now.duration_since(checked) < FRESH)
     {
         return entry.touched;
     }
-    let touched = entry.touched;
+    // An expired answer is unknown until it has been checked again; do not
+    // briefly present an active checkout as dormant using stale data.
+    let touched = None;
     if entry.scanning {
         return touched;
     }
     entry.scanning = true;
+    let generation = entry.generation;
     let scanned = path.to_owned();
     let spawned = std::thread::Builder::new()
         .name("sheprd-project-touched".into())
@@ -55,8 +66,10 @@ pub(crate) fn touched(path: &Path) -> Option<u64> {
             if let Ok(mut cache) = cache_map().lock()
                 && let Some(entry) = cache.get_mut(&scanned)
             {
-                entry.touched = touched;
-                entry.checked = Some(Instant::now());
+                if entry.generation == generation {
+                    entry.touched = touched;
+                    entry.checked = Some(Instant::now());
+                }
                 entry.scanning = false;
             }
         })
@@ -118,6 +131,35 @@ fn newest_top_level(path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn activity_invalidates_an_old_cached_answer() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        {
+            let mut entries = cache_map()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            entries.insert(
+                root.path().to_owned(),
+                Entry {
+                    touched: Some(1),
+                    checked: Some(Instant::now()),
+                    scanning: false,
+                    generation: 0,
+                },
+            );
+        }
+        assert_eq!(touched(root.path(), true), None);
+        let entries = cache_map()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        assert!(
+            entries
+                .get(root.path())
+                .is_some_and(|entry| entry.checked.is_none())
+        );
+        Ok(())
+    }
 
     #[test]
     fn a_week_without_activity_makes_a_checkout_dormant() {
