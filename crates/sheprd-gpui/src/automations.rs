@@ -512,7 +512,7 @@ impl SheprdWindow {
             .automations
             .hosts
             .iter()
-            .filter(|host| host.due(now, every))
+            .filter(|host| host.due(now, crate::stagger::period(&host.machine, every)))
             .map(|host| host.machine.clone())
             .collect();
         for machine in due {

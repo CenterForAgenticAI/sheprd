@@ -23,6 +23,8 @@ For hosts that need MFA or a password, set `ControlMaster auto` with a `ControlP
 
 On macOS and Linux, Sheprd's own short commands on a host (Git reads, avatars, usage, scripts) share one SSH login per host, so hosts that rate-limit new SSH connections are not flooded. Large transfers such as [Teleport](teleport.md) get a second login of their own, and terminals keep their own connection. These shared logins never touch a master of yours, and they end with the app.
 
+With many hosts, at most four of these logins sign in at once. A security key that asks for a touch on each login is then asked one host after another rather than by every host together, and each login's 30-second limit starts on its turn.
+
 Set `ForwardAgent yes` only for hosts you trust. Herdr servers that support it then keep remote panes' `SSH_AUTH_SOCK` working across reconnects.
 
 ## Adding a machine
@@ -143,13 +145,13 @@ sheprd ports unforward 5173
 
 ## Machine load
 
-The status bar shows the selected host's CPU and memory, with cores, load averages, memory, free disk space, and uptime in its tooltip. With more than one host, each host row in the sidebar shows its own. Each connected Linux or macOS host is read every two seconds over its own SSH shell; other remote systems show it as unavailable. Turn off **Show CPU and memory** in Settings, or set `show_system_load = false`, to hide it.
+The status bar shows the selected host's CPU and memory, with cores, load averages, memory, free disk space, and uptime in its tooltip. With more than one host, each host row in the sidebar shows its own. Each connected Linux or macOS host is read every two seconds over its own SSH shell, one for the whole app however many windows show the host; other remote systems show it as unavailable. Turn off **Show CPU and memory** in Settings, or set `show_system_load = false`, to hide it.
 
 GPU and video memory are off by default. Turn on **GPU and video memory** in Settings > Status bar (`show_gpu_load = true`) or **Show GPU and video memory** in Settings > Sidebar (`show_sidebar_gpu_load = true`). `sheprd system` prints the selected host's load.
 
 ## Dropped connections
 
-Each host reconnects on its own, with backoff capped at 30 seconds. A selected host that drops stays selected: its last picture stays up, dimmed, under a card with the reason and a **Reconnect now** button, until the new connection draws its own frame. Keys typed meanwhile are not sent, and a flash says so.
+Each host reconnects on its own, with backoff capped at 30 seconds. Hosts that dropped together, such as when the network goes away, retry at slightly different times rather than all at once. A selected host that drops stays selected: its last picture stays up, dimmed, under a card with the reason and a **Reconnect now** button, until the new connection draws its own frame. Keys typed meanwhile are not sent, and a flash says so.
 
 The card names why SSH refused a host: an untrusted host key, failed authentication, an unreachable host, or no Herdr installed. Those need you, so such hosts wait the full 30 seconds between retries. After your computer sleeps, every live SSH link must answer within three seconds or reconnect, and dropped hosts are dialled at once.
 

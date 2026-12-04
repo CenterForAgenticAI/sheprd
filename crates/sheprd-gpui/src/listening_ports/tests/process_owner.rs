@@ -39,6 +39,6 @@ fn only_listening_processes_are_kept() {
 #[test]
 fn a_process_taking_over_a_port_is_a_change() {
     let mut reading = Reading::default();
-    assert!(reading.apply(parse("L 1 *:3000 node\nE 1 w1\n")));
-    assert!(reading.apply(parse("L 2 *:3000 node\nE 2 w1\n")));
+    assert!(reading.apply(&parse("L 1 *:3000 node\nE 1 w1\n")));
+    assert!(reading.apply(&parse("L 2 *:3000 node\nE 2 w1\n")));
 }
