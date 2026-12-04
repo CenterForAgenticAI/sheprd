@@ -3,7 +3,7 @@
 //! caches only.
 
 use super::{
-    DEVICE_FOOTER_HEIGHT, HOST_ARROW_WIDTH, STATUS_WIDTH, SidebarDrag,
+    HOST_ARROW_WIDTH, STATUS_WIDTH,
     agents::Indicators,
     agents::groups::agents_group,
     agents_sort,
@@ -951,34 +951,7 @@ impl SheprdWindow {
                             ) {
                                 cx.stop_propagation();
                             } else if let Some(drag) = this.sidebar_drag {
-                                match drag {
-                                    SidebarDrag::Width { start, width } => {
-                                        this.sidebar_width = Some(sidebar_width(
-                                            // The edge is on the sidebar's end.
-                                            Some(
-                                                width
-                                                    + crate::direction::toward_end(
-                                                        f32::from(event.position.x) - start,
-                                                    ),
-                                            ),
-                                            f32::from(window.viewport_size().width),
-                                        ));
-                                    }
-                                    SidebarDrag::Split => {
-                                        let footer = if this.device_footer_shown() {
-                                            DEVICE_FOOTER_HEIGHT
-                                        } else {
-                                            0.
-                                        };
-                                        let height =
-                                            (f32::from(bounds.size.height) - 6. - footer).max(1.);
-                                        this.sidebar_split = Some(
-                                            ((f32::from(event.position.y - bounds.origin.y) - 3.)
-                                                / height)
-                                                .clamp(0.1, 0.9),
-                                        );
-                                    }
-                                }
+                                this.follow_sidebar_edge(drag, event.position, bounds, window);
                                 cx.stop_propagation();
                                 cx.notify();
                             }
