@@ -207,6 +207,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Sidebar,
+        "sidebar-agent-tab-names",
+        "settings-sidebar-agent-tab-names",
+        "settings-sidebar-agent-tab-names-description",
+    ),
+    entry(
+        Section::Sidebar,
         "sidebar-show-agents-header",
         "settings-sidebar-show-agents-header",
         "settings-sidebar-show-agents-header-description",
@@ -234,6 +240,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "sidebar-gpu-load",
         "settings-sidebar-gpu-load",
         "settings-sidebar-gpu-load-description",
+    ),
+    entry(
+        Section::Sidebar,
+        "sidebar-disk-space",
+        "settings-sidebar-disk-space",
+        "settings-sidebar-disk-space-description",
     ),
     entry(
         Section::Sidebar,
@@ -276,6 +288,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "indicators-edge-rail",
         "settings-indicators-edge-rail",
         "settings-indicators-edge-rail-description",
+    ),
+    entry(
+        Section::Indicators,
+        "indicators-edge-light-enabled",
+        "settings-indicators-edge-light-enabled",
+        "settings-indicators-edge-light-enabled-description",
     ),
     entry(
         Section::Indicators,
@@ -341,6 +359,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-disk",
+        "settings-status-disk",
+        "settings-status-disk-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-network-quality",
         "settings-status-network-quality",
         "settings-status-network-quality-description",
@@ -350,6 +374,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",
+    ),
+    entry(
+        Section::StatusBar,
+        "status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch",
+        "settings-status-keep-awake-on-launch-description",
     ),
     entry(
         Section::StatusBar,
@@ -473,6 +503,12 @@ pub(super) const CATALOG: &[Entry] = &[
     .only(Availability::Windows),
     entry(
         Section::General,
+        "general-auto-update",
+        "settings-general-auto-update",
+        "settings-general-auto-update-description",
+    ),
+    entry(
+        Section::General,
         "general-update-beta",
         "settings-general-update-beta",
         "settings-general-update-beta-description",
@@ -557,6 +593,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "chat-width",
         "settings-chat-width",
         "settings-chat-width-description",
+    ),
+    entry(
+        Section::Chat,
+        "chat-agents",
+        "settings-chat-agents",
+        "settings-chat-agents-description",
     ),
     entry(
         Section::Chat,
@@ -721,6 +763,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "voice-provider",
         "settings-voice-provider",
         "settings-voice-lead",
+    ),
+    entry(
+        Section::Voice,
+        "voice-transcription",
+        "settings-voice-transcription-provider",
+        "settings-voice-transcription-lead",
     ),
     entry(
         Section::TextShortcuts,

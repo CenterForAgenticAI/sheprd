@@ -57,6 +57,9 @@ public struct Transcript: Codable, Hashable, Sendable {
     public var briefs: [Brief] = []
     public var clients: UInt32 = 0
     public var commands: [SlashCommand] = []
+    /// The unsent text the chat's composers share; `nil` from a program
+    /// that keeps no drafts, which is then never sent one.
+    public var draft: Draft?
     public var entries: [Entry] = []
     /// The agents the chat may still switch to.
     public var harnesses: Harnesses?
@@ -78,7 +81,7 @@ public struct Transcript: Codable, Hashable, Sendable {
     public init(agent: String) { self.agent = agent }
 
     enum CodingKeys: String, CodingKey {
-        case activities, agent, clients, commands, entries, harnesses, modes, options, permissions, plan, queued, session, status
+        case activities, agent, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, session, status
         case truncated, turn, usage, briefs
         case autoAccept = "auto_accept"
         case pullRequests = "pull_requests"
@@ -93,6 +96,7 @@ public struct Transcript: Codable, Hashable, Sendable {
         briefs = try c.decodeIfPresent([Brief].self, forKey: .briefs) ?? []
         clients = try c.decodeIfPresent(UInt32.self, forKey: .clients) ?? 0
         commands = try c.decodeIfPresent([SlashCommand].self, forKey: .commands) ?? []
+        draft = try c.decodeIfPresent(Draft.self, forKey: .draft)
         entries = try c.decodeIfPresent([Entry].self, forKey: .entries) ?? []
         harnesses = try c.decodeIfPresent(Harnesses.self, forKey: .harnesses)
         modes = try c.decodeIfPresent(Modes.self, forKey: .modes)
@@ -221,6 +225,20 @@ public struct Queued: Codable, Hashable, Sendable {
     public var text: String
 
     enum CodingKeys: String, CodingKey { case attachments, held, id, steered, text }
+
+    public init(
+        id: UUID = UUID(),
+        text: String,
+        attachments: [Attachment] = [],
+        held: Bool = false,
+        steered: Bool = false
+    ) {
+        self.id = id
+        self.text = text
+        self.attachments = attachments
+        self.held = held
+        self.steered = steered
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)

@@ -6,6 +6,8 @@ use std::ops::RangeInclusive;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(default)]
 pub struct EdgeLight {
+    /// Whether the perimeter light draws at all, interaction cues included.
+    pub enabled: bool,
     #[serde(deserialize_with = "color")]
     pub color: Option<u32>,
     #[serde(deserialize_with = "width")]
@@ -22,6 +24,7 @@ impl EdgeLight {
 impl Default for EdgeLight {
     fn default() -> Self {
         Self {
+            enabled: true,
             color: None,
             width: 5,
             trail: 16,

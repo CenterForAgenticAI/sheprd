@@ -25,8 +25,8 @@ const ADAPTER_VARIABLE: &str = "HERDR_ACP_ADAPTER";
 /// What a chat runs and shows of its agent.
 struct Agent {
     display: String,
-    /// How the agent gets the server that reads its thread.
-    given: crate::thread_mcp::Given,
+    /// How the agent gets the chat's MCP servers.
+    given: crate::mcp::Given,
     /// What the agent's own log says of a session it will not replay.
     history: Option<crate::history::Result<sheprd_chat_protocol::Transcript>>,
     login_hint: Option<String>,
@@ -48,11 +48,7 @@ struct Started {
     process: process::AgentProcess,
 }
 
-fn agent(
-    options: &Options,
-    cwd: &std::path::Path,
-    server: Option<&crate::thread_mcp::Server>,
-) -> Agent {
+fn agent(options: &Options, cwd: &std::path::Path, servers: &[crate::mcp::Server]) -> Agent {
     match &options.agent {
         AgentChoice::Builtin { agent, args: extra } => {
             let mut built = builtin(
@@ -60,7 +56,7 @@ fn agent(
                 options.load.as_deref(),
                 adapter(options),
                 cwd,
-                server,
+                servers,
             );
             built.start.args.extend(extra.iter().cloned());
             if let Some(name) = &options.name {
@@ -74,7 +70,8 @@ fn agent(
                     .file_name()
                     .map_or_else(|| "Agent".to_owned(), |n| n.to_string_lossy().into_owned())
             }),
-            given: crate::thread_mcp::Given::Not,
+            // A custom command speaks ACP; the chat keeps no thread for it.
+            given: in_session(servers),
             history: None,
             login_hint: None,
             start: Start {
@@ -87,16 +84,26 @@ fn agent(
     }
 }
 
+/// How an ACP agent gets `servers`.
+fn in_session(servers: &[crate::mcp::Server]) -> crate::mcp::Given {
+    if servers.is_empty() {
+        crate::mcp::Given::Not
+    } else {
+        crate::mcp::Given::InSession(servers.to_vec())
+    }
+}
+
 /// A built-in agent, continuing its session `load` when set, given
-/// `server` to read its thread with when its harness takes one.
+/// `servers`, the one reading its thread among them, when its harness
+/// takes MCP servers.
 fn builtin(
     agent: crate::agents::Agent,
     load: Option<&str>,
     adapter: bool,
     cwd: &std::path::Path,
-    server: Option<&crate::thread_mcp::Server>,
+    servers: &[crate::mcp::Server],
 ) -> Agent {
-    use crate::thread_mcp::Given;
+    use crate::mcp::Given;
     let path = search_path();
     let mut env = Vec::new();
     let mut history = None;
@@ -104,9 +111,13 @@ fn builtin(
     let (program, args, reach): (_, _, Box<dyn Reach>) =
         match crate::agents::launch(agent, Some(&path), adapter) {
             Launch::Native(program) => {
-                let (args, reach, launched) = native(agent, load, server);
+                let (args, reach, launched) = native(agent, load, servers);
                 if launched {
-                    given = Given::Launched;
+                    given = Given::Launched {
+                        reads: servers
+                            .iter()
+                            .any(|server| server.name == crate::thread_mcp::NAME),
+                    };
                 }
                 history = native_history(agent, load, cwd);
                 if matches!(agent, crate::agents::Agent::Claude) {
@@ -117,9 +128,7 @@ fn builtin(
             }
             // An ACP agent replays its own history on `session/load`.
             Launch::Acp(program, args) => {
-                if let Some(server) = server {
-                    given = Given::InSession(server.clone());
-                }
+                given = in_session(servers);
                 (program, args, Box::new(Acp))
             }
         };
@@ -245,10 +254,15 @@ fn start(
     inputs: &Sender<Input>,
     harness: HarnessId,
     chat: Option<&EndpointId>,
+    sheprd: Option<&std::path::Path>,
 ) -> crate::Result<Started> {
+    let lock_env = crate::locks::child_env(sheprd);
     let mut env = start.env.clone();
     if let Some(chat) = chat {
         env.push((sheprd_chat_protocol::AGENT_CHAT_ENV, chat.as_str()));
+    }
+    for (key, value) in &lock_env {
+        env.push((key, value.as_str()));
     }
     let spawned = process::spawn(&start.program, &start.args, &env, cwd)?;
     let process = spawned.process.clone();
@@ -329,30 +343,33 @@ fn adapter(options: &Options) -> bool {
 
 /// The arguments that start `agent`'s own program, and the translator that
 /// reaches it, continuing session `load` when set; `true` when they give it
-/// `server`, which Pi takes no way to.
+/// `servers`, which Pi takes no way to.
 fn native(
     agent: crate::agents::Agent,
     load: Option<&str>,
-    server: Option<&crate::thread_mcp::Server>,
+    servers: &[crate::mcp::Server],
 ) -> (Vec<std::ffi::OsString>, Box<dyn Reach>, bool) {
     use crate::agents::Agent;
+    let given = !servers.is_empty();
     match agent {
         Agent::Codex => {
-            let mut args: Vec<std::ffi::OsString> = server
-                .map(|server| server.codex_overrides().map(Into::into).to_vec())
-                .unwrap_or_default();
+            let mut args: Vec<std::ffi::OsString> = crate::mcp::codex_overrides(servers)
+                .into_iter()
+                .map(Into::into)
+                .collect();
             args.extend(crate::codex::args());
-            (args, crate::codex::reach(), server.is_some())
+            (args, crate::codex::reach(), given)
         }
         Agent::Pi => (crate::pi::args(load), crate::pi::reach(), false),
         // `launch` reaches no other agent natively; Claude is the default.
         _ => {
             let session = load.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);
             let mut args = crate::claude::args(&session, load.is_some());
-            if let Some(server) = server {
-                args.extend(["--mcp-config".into(), server.claude_config().into()]);
+            if given {
+                let config = crate::mcp::claude_config(servers);
+                args.extend(["--mcp-config".into(), config.into()]);
             }
-            (args, crate::claude::reach(session), server.is_some())
+            (args, crate::claude::reach(session), given)
         }
     }
 }
@@ -398,8 +415,13 @@ pub(crate) fn run_owned(
         ),
         AgentChoice::Command { .. } => None,
     };
-    let server = thread_id.and_then(crate::thread_mcp::Server::of);
-    let agent = agent(&options, &cwd, server.as_ref());
+    // The server reading the thread, then those the chat was started with.
+    let servers: Vec<crate::mcp::Server> = thread_id
+        .and_then(crate::mcp::Server::thread)
+        .into_iter()
+        .chain(options.mcp_servers.iter().cloned())
+        .collect();
+    let agent = agent(&options, &cwd, &servers);
     let (inputs, receiver) = bounded::<Input>(INPUTS);
     // Where the chat listens is chosen before its agent starts, so the agent
     // can be told.
@@ -408,12 +430,14 @@ pub(crate) fn run_owned(
         .as_ref()
         .and_then(|address| address.as_ref().ok())
         .map(|(_, id)| id.clone());
+    let sheprd_bin = crate::context::sheprd_executable();
     let first = start(
         agent.start,
         &cwd,
         &inputs,
         HarnessId::default(),
         chat.as_ref(),
+        sheprd_bin.as_deref(),
     )?;
     let agent_process = first.process.clone();
     // Stops the first agent on every early return; a switch stops it sooner.
@@ -488,6 +512,10 @@ pub(crate) fn run_owned(
         None => None,
     };
     let report = reporter.as_ref().map(Reporter::handle);
+    let lock_releaser = crate::locks::TurnLockReleaser::start(sheprd_bin.clone());
+    let lock_release = lock_releaser
+        .as_ref()
+        .map(crate::locks::TurnLockReleaser::handle);
     let mut session_keeper = keeper.as_ref().map(|k| k.copy());
     let keep_history = keeper.is_some();
     let switch_keeper = keeper.as_ref().map(|k| k.copy());
@@ -553,13 +581,16 @@ pub(crate) fn run_owned(
         prompts,
         require_load: options.require_load,
         settings,
-        sheprd: crate::context::sheprd_executable(),
+        sheprd: sheprd_bin.clone(),
         thread,
     };
     let launcher = inputs.clone();
+    let mut relaunch = Relaunch::new(&options.agent);
+    let switch_sheprd = sheprd_bin.clone();
     let session_thread = thread::Builder::new()
         .name("acp-session".to_owned())
         .spawn(move || {
+            let mut had_working_turn = false;
             let mut session = Session::new(config, first.outbox, move |update| match update {
                 Update::Harness(agent) => {
                     if let Some(keeper) = &mut session_keeper {
@@ -584,6 +615,14 @@ pub(crate) fn run_owned(
                     crate::resume::with(session_resumer.as_ref(), |resumer| resumer.opened(&id));
                 }
                 Update::Activity(activity) => {
+                    if activity == crate::session::Activity::Working {
+                        had_working_turn = true;
+                    } else if had_working_turn && activity == crate::session::Activity::Idle {
+                        had_working_turn = false;
+                        if let Some(release) = &lock_release {
+                            release.release_turn();
+                        }
+                    }
                     if let Some(report) = &report {
                         report.report(activity);
                     }
@@ -660,8 +699,16 @@ pub(crate) fn run_owned(
                             session.launch_failed(&error);
                             continue;
                         }
-                        let next = builtin(agent, load.as_deref(), adapter, &cwd, server.as_ref());
-                        match start(next.start, &cwd, &launcher, harness, chat.as_ref()) {
+                        let mut next = builtin(agent, load.as_deref(), adapter, &cwd, &servers);
+                        next.start.args.extend(relaunch.args(agent));
+                        match start(
+                            next.start,
+                            &cwd,
+                            &launcher,
+                            harness,
+                            chat.as_ref(),
+                            switch_sheprd.as_deref(),
+                        ) {
                             Ok(started) => {
                                 let pid = started.process.id();
                                 current = Some(started.process);
@@ -703,10 +750,47 @@ pub(crate) fn run_owned(
     if let Some(reporter) = reporter {
         reporter.close();
     }
+    if let Some(lock_releaser) = lock_releaser {
+        lock_releaser.close();
+    }
     if options.headless {
         return headless_result(ended);
     }
     result
+}
+
+/// The arguments given after a built-in agent's name, which it keeps when
+/// it starts again after exiting. An agent the chat switches to never gets
+/// them: they were written for the first.
+struct Relaunch {
+    /// The agent running now, and the arguments it was started with.
+    running: Option<crate::agents::Agent>,
+    args: Vec<std::ffi::OsString>,
+}
+
+impl Relaunch {
+    fn new(choice: &AgentChoice) -> Self {
+        match choice {
+            AgentChoice::Builtin { agent, args } => Self {
+                running: Some(*agent),
+                args: args.clone(),
+            },
+            AgentChoice::Command { .. } => Self {
+                running: None,
+                args: Vec::new(),
+            },
+        }
+    }
+
+    /// The extra arguments for `agent`, starting next: those it ran with
+    /// when it starts again, none after a switch.
+    fn args(&mut self, agent: crate::agents::Agent) -> Vec<std::ffi::OsString> {
+        if self.running != Some(agent) {
+            self.running = Some(agent);
+            self.args.clear();
+        }
+        self.args.clone()
+    }
 }
 
 /// Headless, the chat program's exit status is the agent's. A failed or

@@ -18,6 +18,9 @@
 use super::fleet::bluetooth::{ApprovedFleet, ClaimFleet, Hint};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
+pub use sheprd_relay_agent::attestation::{
+    DESKTOP_ENROLL_PREFIX as DESKTOP_ENROLL_ATTESTATION_PREFIX, DesktopAttestation,
+};
 
 /// The largest frame either side carries: what the Bluetooth helper takes.
 pub const MAX_FRAME: usize = 4096;
@@ -113,3 +116,115 @@ pub fn frame_bytes(data: &str) -> Option<Vec<u8>> {
     let bytes = STANDARD.decode(data).ok()?;
     (bytes.len() <= MAX_FRAME).then_some(bytes)
 }
+
+/// This computer's public keys for reaching another machine through relays,
+/// printed by `sheprd-remote-control desktop-keys`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DesktopKeys {
+    /// P-256 dial key, SEC1 compressed, base64url.
+    pub dial: String,
+    /// X25519 tunnel static public key, base64url.
+    pub tunnel: String,
+    /// `ssh-ed25519 BASE64` public key this computer logs in with.
+    pub ssh_key: String,
+    /// This computer's own relay host id (first 8 bytes of its route, hex),
+    /// when a relay route key already exists here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub self_route_id: Option<String>,
+}
+
+/// Asks another machine's daemon (over SSH, directly or through another
+/// connected host) to admit this desktop over its relays (`desktop-enroll`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DesktopEnroll {
+    /// This computer's name, shown beside the device on the target host.
+    pub name: String,
+    /// The computer that vouched for it, shown beside the device.
+    pub via: String,
+    /// P-256 dial key, SEC1 compressed, base64url.
+    pub dial: String,
+    /// X25519 tunnel static public key, base64url.
+    pub tunnel: String,
+    /// `ssh-ed25519 BASE64` public key to write with loopback restriction.
+    pub ssh_key: String,
+    /// Optional relays to share if the target listens on none yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay_offer: Option<super::relays::Offer>,
+}
+
+/// What a target machine answers to `desktop-enroll` (or `sheprd-relay-agent
+/// authorize --json`): everything this computer needs to reach it through its
+/// relays (`desktop-save`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DesktopEnrolled {
+    /// What the target calls itself.
+    pub computer: String,
+    /// Its tunnel identity to pin: X25519 then ML-KEM-768, base64url.
+    pub identity: String,
+    /// The relays it listens on, nearest first.
+    pub relays: Vec<String>,
+    /// Its route, base64url.
+    pub route: String,
+    /// The SSH account to log in as.
+    pub user: String,
+    /// Its SSH host public keys (`TYPE BASE64`), pinned strictly.
+    pub host_keys: Vec<String>,
+    /// P-256 route-key signature binding `route`, `identity`, `user`,
+    /// `relays`, and `host_keys` to the enrolling desktop's keys. Attached by
+    /// both `sheprd-remote-control desktop-enroll` and `sheprd-relay-agent
+    /// authorize --json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attestation: Option<DesktopAttestation>,
+}
+
+impl DesktopEnrolled {
+    /// Canonical byte transcript signed by the target's route key to bind its
+    /// enrollment response to `dial` and `tunnel` (the enrolling desktop's
+    /// public keys).
+    #[must_use]
+    pub fn attestation_message(&self, dial: &str, tunnel: &str) -> Option<Vec<u8>> {
+        sheprd_relay_agent::attestation::message(
+            &self.route,
+            &self.identity,
+            &self.user,
+            dial,
+            tunnel,
+            &self.relays,
+            &self.host_keys,
+        )
+    }
+
+    /// Whether [`Self::attestation`] carries a valid P-256 route key whose
+    /// [`sheprd_relay::RouteId`] matches [`Self::route`] and a valid ECDSA
+    /// signature over [`Self::attestation_message`] for `dial` and `tunnel`.
+    #[must_use]
+    pub fn verify_attestation(&self, dial: &str, tunnel: &str) -> bool {
+        let Some(att) = &self.attestation else {
+            return false;
+        };
+        sheprd_relay_agent::attestation::verify(
+            att,
+            &self.route,
+            &self.identity,
+            &self.user,
+            dial,
+            tunnel,
+            &self.relays,
+            &self.host_keys,
+        )
+    }
+}
+
+/// What `sheprd-remote-control desktop-save` prints once the relay record
+/// and known hosts file are written locally.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DesktopSaved {
+    /// `USER@r-ID.sheprd.invalid`
+    pub target: String,
+    /// Display label from the target machine.
+    pub label: String,
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

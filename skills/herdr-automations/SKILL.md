@@ -87,14 +87,33 @@ at the top level: 0 to 16 agents, up to 1,000,000,000 tokens a day, `1m` to
 Every trigger can also be run by hand. Each takes `{ name = "..." }`
 (unique). Times use the host's zone unless `tz` names one.
 
+For work per pull request (keep a PR green, nudge its agent), declare the
+trigger with `for_each = "pr"` instead of looping: the handler runs once
+per open PR that has an opened agent, or only for a chat's own PR when the
+user starts it from the chat's automations button (`run-now --pane PANE`).
+`fire.pr` holds tokens (`number`, `title`, `url`, `branch`, `agent`,
+`failed_checks`, `greptile_score`; `{pr_number}` and so on in text), and
+`prompt_agent { target = fire.pr.agent, ... }` prompts that PR's agent. Prefer
+`pr_check` gates over prompting an agent to check: a green PR then costs no
+agent turn.
+
+For work per space (review each selected workspace, start an agent in
+each), declare `for_each = "space"`: the user selects spaces in Sheprd's
+sidebar and runs it from the right-click menu (`run-now --space ID ...`);
+started otherwise it covers every open space of the repository.
+`agent { harness = "claude", mode = "chat", space = fire.space.id, prompt = ... }`
+opens a new tab in that space instead of a worktree. `fire.space` holds
+`id`, `name`, `path`, `branch` (`{space_name}` and so on in text).
+
 | Step | Does |
 | --- | --- |
 | `pull("main")` | Fast-forward a branch in the main checkout; fails if dirty or on another branch |
 | `run("setup")`, `run("run")` | The `.herdr/worktree.toml` setup or run script |
 | `sh("command")` | A shell command in the repository |
 | `worktree { name, base }` | Create a worktree |
-| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree and send its prompt(s) |
+| `agent { harness, mode?, prompt\|prompts, follow_ups?, worktree?, base?, space?, wait? }` | Start an agent or native chat (`mode = "chat"`) in a new worktree, or in a new tab of a space with `space`, and send its prompt(s) |
 | `prompt_agent { target, prompt, idle_only?, wait? }` | Send a prompt to an already-opened agent or native chat |
+| `pr_check("ci_passed", { wait = "30m", check = false })` | In a `for_each = "pr"` trigger only: `no_conflicts`, `ci_passed`, `greptile_5` or `approved`; `wait` re-asks GitHub every 30s while pending |
 | `pr_agents { when, prompt, limit?, idle_only?, once_per?, wait? }` | Check open PRs with an opened agent (`greptile_below_5`, `ci_failed`, `changes_requested`, `conflicts`, `any`) and prompt matching idle agents |
 | `issue_agents { harness, mode?, prompt\|prompts, sort?, labels?, exclude_labels?, limit?, once_per?, wait? }` | Pull open issues, rank by `importance`/`newest`/`oldest`/`most_commented`, and start agent chats in new worktrees |
 | `notify("text")` | A notification |

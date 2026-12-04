@@ -20,6 +20,7 @@ use unicode_width::UnicodeWidthStr;
 
 mod badge;
 mod configured;
+pub(super) mod shared_mark;
 
 pub(crate) use badge::compact;
 pub(super) use badge::{Counts, PrBadge, RowBadge, Upstream, visible_chars};
@@ -173,7 +174,7 @@ pub(super) enum RowLift {
 
 /// Where a row sits in its worktree group, which decides whether the gutter
 /// carries a trunk through the row or ends in an elbow.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowTree {
     None,
     Child,
@@ -439,6 +440,29 @@ pub(super) fn removing_dot(selector: &'static str, font: &FontConfig, theme: &Th
         )
 }
 
+/// The dashed hollow ring a retained closed folder shows in place of a live
+/// status mark, sized to the active indicator slot so rows stay aligned.
+pub(super) fn closed_mark(font: &FontConfig, indicators: Indicators, theme: &Theme) -> Div {
+    let size = indicators.width(font);
+    div()
+        .w(px(size))
+        .h(px(size))
+        .mt(px((line_height(font) - size) / 2.))
+        .flex_none()
+        .row()
+        .items_center()
+        .justify_center()
+        .child(
+            svg()
+                .debug_selector(|| "workspace-closed".into())
+                .path("icons/status-closed.svg")
+                .size(px(size))
+                .flex_none()
+                .text_color(rgb(theme.muted))
+                .opacity(0.8),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn row(
     // Rows are probed by key, not by label: an agent names its workspace, which
@@ -450,6 +474,7 @@ pub(super) fn row(
     status: AgentStatus,
     indicators: Indicators,
     removing: bool,
+    closed: bool,
     state: RowState,
     tree: RowTree,
     reserve_arrow: bool,
@@ -470,10 +495,19 @@ pub(super) fn row(
     let configured = !lines.is_empty();
     let teleported = badge.as_ref().is_some_and(|badge| badge.teleported);
     let leading_icon = leading_status(lines);
-    let show_status = !configured || leading_icon.is_some() || removing;
+    let show_status = !configured || leading_icon.is_some() || removing || closed;
     let status_text = status_text.filter(|_| !configured);
+    // An agent with nothing to say below its name, such as one nested under
+    // the workspace that names its place, takes one line.
+    let show_detail = match kind {
+        RowKind::Agent(_) => !detail.is_empty(),
+        RowKind::Workspace if tree == RowTree::None => layout.workspace_details(),
+        RowKind::Workspace => layout.child_details(),
+    };
     let text_lines = if configured {
-        let badge_lines = badge.as_ref().map_or(0, |badge| badge.lines(&layout));
+        let badge_lines = badge
+            .as_ref()
+            .map_or(0, |badge| badge.lines(&layout, show_detail));
         lines.len().max(badge_lines)
     } else {
         0
@@ -484,16 +518,11 @@ pub(super) fn row(
     // Content starts below the highlight's edge, which sits half the row
     // spacing in from the row's own.
     let content_top = vertical_padding + look.spacing() / 2.;
-    // An agent with nothing to say below its name, such as one nested under
-    // the workspace that names its place, takes one line.
-    let show_detail = match kind {
-        RowKind::Agent(_) => !detail.is_empty(),
-        RowKind::Workspace if tree == RowTree::None => layout.workspace_details(),
-        RowKind::Workspace => layout.child_details(),
-    };
     let (name_color, weight, detail_color) = row_text(kind, focused, theme);
     let name_color = if teleported {
         left_behind(name_color, theme)
+    } else if closed {
+        theme.muted
     } else {
         name_color
     };
@@ -521,17 +550,26 @@ pub(super) fn row(
     // Narrow sidebars and large fonts can leave less room than a badge needs.
     // Clip its column within the row rather than painting over the terminal.
     let badge_width = badge.as_ref().map_or(0., |badge| {
-        badge.width(font, &layout).min((available - gap).max(0.))
+        badge
+            .width(font, &layout, show_detail)
+            .min((available - gap).max(0.))
     });
     // The label's first line yields only the badge's first line; the counts
     // under it take their room from the second line. A fold chevron is a
     // click target as tall as the row, so beside one the label still yields
     // the whole column.
-    let hanging = badge.as_ref().filter(|_| arrow.is_none());
+    let inline_counts = !show_detail
+        && badge
+            .as_ref()
+            .and_then(|badge| badge.shown_counts(&layout))
+            .is_some();
+    let hanging = badge.as_ref().filter(|_| arrow.is_none() && !inline_counts);
     let badge_first = hanging.map_or(badge_width, |badge| {
         badge.first_width(font, &layout).min(badge_width)
     });
-    let counts_reserve = hanging
+    let counts_reserve = (!inline_counts)
+        .then_some(hanging)
+        .flatten()
         .map(|badge| badge.counts_width(font, &layout).min(badge_width))
         .filter(|width| *width > 0.)
         .map_or(0., |width| width + gap);
@@ -628,6 +666,8 @@ pub(super) fn row(
                         .row()
                         .justify_center()
                         .child(removing_dot("worktree-removing", font, theme))
+                } else if closed {
+                    closed_mark(font, indicators, theme)
                 } else if let Some(token) = leading_icon {
                     configured_status(token, status, cx)
                 } else {
@@ -658,6 +698,7 @@ pub(super) fn row(
                                 status,
                                 focused,
                                 teleported,
+                                closed,
                             },
                             (label_width, detail_limit),
                             workspace_icon,
@@ -674,7 +715,11 @@ pub(super) fn row(
                                     line.child(agent_mark(key, icon, agent_size, name_color, font))
                                 })
                                 .when(workspace_icon.draws(), |title| {
-                                    title.child(workspace_icon.slot(key, font))
+                                    title.child(
+                                        workspace_icon
+                                            .slot(key, font)
+                                            .when(closed, |slot| slot.opacity(0.55)),
+                                    )
                                 })
                                 .child(
                                     name_line(
@@ -772,7 +817,14 @@ pub(super) fn row(
         // The collapse column comes first so the badge can hug the row's edge.
         .when_some(arrow, |row, arrow| row.child(arrow))
         .when_some(badge, |row, badge| {
-            let element = badge.element(key, badge_width, font, theme, &layout);
+            let element = badge.element(
+                key,
+                badge_width,
+                font,
+                theme,
+                &layout,
+                (show_detail, closed),
+            );
             if badge_first >= badge_width {
                 return row.child(element);
             }

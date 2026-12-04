@@ -5,6 +5,7 @@
 //! is untrusted and only ever drawn as text.
 
 mod activity;
+mod automations;
 mod composer;
 mod copy;
 pub(crate) mod diagram;
@@ -21,6 +22,7 @@ mod loading;
 mod pane_menu;
 mod panels;
 mod pinned;
+mod poll;
 mod rail;
 mod rich;
 pub(crate) mod running;
@@ -28,8 +30,10 @@ pub(crate) mod selection;
 mod sent;
 mod settings;
 mod shortcuts;
+mod spoken;
 mod summary;
 mod text;
+mod tool_pane;
 mod uploads;
 pub(super) mod viewer;
 mod widgets;
@@ -90,17 +94,24 @@ fn text_ink(color: u32, background: u32) -> u32 {
 }
 
 impl SheprdWindow {
-    /// The configured reading width, or the entire available conversation area.
+    /// The configured reading width, or the entire available conversation
+    /// area, less a host's ruler on either side.
     pub(super) fn chat_column(&self, content: impl IntoElement) -> Div {
         let width = self.config.chat.max_width;
-        div().w_full().flex().justify_center().child(
-            div()
-                .debug_selector(|| "chat-reading-column".into())
-                .w_full()
-                .min_w_0()
-                .when(width != 0, |column| column.max_w(px(f32::from(width))))
-                .child(content),
-        )
+        let ruler = self.chat_ruler().then_some(px(super::turns::MIN_GUTTER));
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .when_some(ruler, Styled::px)
+            .child(
+                div()
+                    .debug_selector(|| "chat-reading-column".into())
+                    .w_full()
+                    .min_w_0()
+                    .when(width != 0, |column| column.max_w(px(f32::from(width))))
+                    .child(content),
+            )
     }
 
     /// Messages use the terminal's configured size and follow its zoom controls.
@@ -468,6 +479,9 @@ impl SheprdWindow {
                                 &chat.list,
                                 !chat.selection.is_empty() || chat.selection.is_selecting(),
                             ))
+                            .children(chat.tool_pane.live.map(|key| {
+                                self.chat_column(self.render_tool_pane(chat, key, true, cx))
+                            }))
                             .children(
                                 self.render_chat_working(chat, rail_shows, cx)
                                     .map(|content| self.chat_column(content)),
@@ -495,13 +509,15 @@ impl SheprdWindow {
                                     .map(|content| self.chat_column(content)),
                             )
                             .when(chat.input() != ChatInput::Terminal, |view| {
-                                view.child(self.chat_column(self.render_chat_composer(chat, cx)))
+                                view.pb(self.backend_label_height())
+                                    .child(self.chat_column(self.render_chat_composer(chat, cx)))
                             }),
                     )
                     .children(self.render_chat_rail(chat, bounds, cx)),
             )
             .children(self.render_chat_screen(chat, cx))
             .children(self.render_chat_viewer(chat, bounds, cx))
+            .children(self.render_chat_voice(chat, cx))
             .into_any_element()
     }
 
@@ -756,10 +772,11 @@ impl SheprdWindow {
                 .text_color(rgb(hues.yellow))
                 .child(fl!("chat-reconnecting"))
         });
-        let share = (self.selected_endpoint == 0 && chat.attached()).then(|| {
-            let pane_id = pane_id.clone();
+        let share = chat.attached().then(|| {
+            let target = chat.target.clone();
+            let share_key = crate::remote::share_pane_key(&target);
             let agent = chat.session.agent().to_owned();
-            let sharing = crate::remote::Supervisor::is_pane_shared(&pane_id, cx);
+            let sharing = crate::remote::Supervisor::is_pane_shared(&share_key, cx);
             let ink = if sharing {
                 crate::menu::accent(theme)
             } else {
@@ -781,7 +798,7 @@ impl SheprdWindow {
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
-                    this.open_share_session(pane_id.clone(), agent.clone(), window, cx);
+                    this.open_share_session_for(&target, agent.clone(), window, cx);
                 }))
         });
         let layout = {
@@ -815,7 +832,7 @@ impl SheprdWindow {
                 }))
         };
         let message = match status {
-            Status::Failed { message } | Status::Exited { message } if !message.is_empty() => {
+            Status::Failed { message } | Status::Exited { message, .. } if !message.is_empty() => {
                 Some(crate::notifications::safe_text(message, 400))
             }
             _ => None,

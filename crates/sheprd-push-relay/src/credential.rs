@@ -2,7 +2,12 @@
 //! passed App Attest. It travels inside handles, so the relay stores none.
 //!
 //! `credential = base64url(device (16) || environment (1) || expires_s (8, big
-//! endian) || HMAC-SHA256(secret, the rest))`
+//! endian) || app (8) || HMAC-SHA256(secret, the rest))`
+//!
+//! `app` is the [`AppId`] of the app the device attested for, which picks
+//! the topic and key its pushes go with. Credentials from before relays served
+//! several apps have no `app`, and belong to the relay's first app; Android
+//! credentials have none either, since a relay serves one Android app.
 //!
 //! The same secret keys the challenges a phone attests over and the device
 //! ids attested keys get, each through its own derived key, so the relay
@@ -13,6 +18,7 @@
 //! - `device = HMAC-SHA256(device key, key id)`, first 16 bytes: the same
 //!   key always gets the same device, which tells nothing of the phone.
 
+use crate::{apps::AppId, handle::Platform};
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
@@ -27,10 +33,11 @@ pub const CHALLENGE_LIFETIME_S: u64 = 5 * 60;
 const CHALLENGE_RANDOM: usize = 16;
 const CHALLENGE_FACTS: usize = CHALLENGE_RANDOM + 8;
 /// Labels the derived keys. Each differs in length from a credential's
-/// facts, so no derivation can be passed off as a credential.
+/// facts, in either form, so no derivation can be passed off as a credential.
 const CHALLENGE_LABEL: &[u8] = b"sheprd-push-relay challenge";
 const DEVICE_LABEL: &[u8] = b"sheprd-push-relay device";
 const DEVICE_LEN: usize = 16;
+/// The facts every credential has, and all a credential naming no app has.
 const FACTS_LEN: usize = DEVICE_LEN + 1 + 8;
 const MAC_LEN: usize = 32;
 
@@ -40,11 +47,16 @@ pub type DeviceId = [u8; DEVICE_LEN];
 /// What a credential vouches for.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Credential {
+    /// The app it was issued for, or `None` for one issued before relays
+    /// served several apps (the first app) or for Android.
+    pub app: Option<AppId>,
     pub device: DeviceId,
-    /// Which APNs environment the app's tokens belong to.
+    /// Which push environment (production or sandbox) the app's tokens belong to.
     pub environment: Host,
     /// When it stops working, in seconds since the Unix epoch.
     pub expires_s: u64,
+    /// Which push service (APNs or FCM) this credential was attested for.
+    pub platform: Platform,
 }
 
 /// The most challenges [`Spent`] remembers, which bounds its memory: more
@@ -132,26 +144,73 @@ impl Issuer {
             .is_some_and(|expires| u64::from_be_bytes(expires) > now_s)
     }
 
-    /// The device an attested key belongs to.
+    /// The device an attested APNs key belongs to.
     #[must_use]
     pub fn device(&self, key_id: &[u8]) -> DeviceId {
+        self.device_for(Platform::Apns, key_id)
+    }
+
+    /// The device an attested key for `platform` belongs to, domain-separated
+    /// so Android and iOS key ids cannot collide.
+    #[must_use]
+    pub fn device_for(&self, platform: Platform, key_id: &[u8]) -> DeviceId {
         let mut mac = self.devices.clone();
+        if platform == Platform::Fcm {
+            mac.update(b"android:");
+        }
         mac.update(key_id);
         let mut device = [0; DEVICE_LEN];
         device.copy_from_slice(&mac.finalize().into_bytes()[..DEVICE_LEN]);
         device
     }
 
-    /// The credential's text for `device` from `now_s`.
+    /// The text of a credential naming no app, for an APNs `device` from
+    /// `now_s`: what relays issued before they served several apps, which
+    /// belongs to the first.
     #[must_use]
     pub fn issue(&self, device: DeviceId, environment: Host, now_s: u64) -> String {
-        let mut bytes = Vec::with_capacity(FACTS_LEN + MAC_LEN);
+        self.issue_for(device, Platform::Apns, environment, now_s)
+    }
+
+    /// The text of a credential naming no app, for `device` on `platform`
+    /// and `environment` from `now_s`.
+    #[must_use]
+    pub fn issue_for(
+        &self,
+        device: DeviceId,
+        platform: Platform,
+        environment: Host,
+        now_s: u64,
+    ) -> String {
+        self.issue_facts(device, platform, environment, None, now_s)
+    }
+
+    /// The credential's text for an APNs `device` of `app` from `now_s`.
+    #[must_use]
+    pub fn issue_app(&self, device: DeviceId, app: AppId, environment: Host, now_s: u64) -> String {
+        self.issue_facts(device, Platform::Apns, environment, Some(app), now_s)
+    }
+
+    fn issue_facts(
+        &self,
+        device: DeviceId,
+        platform: Platform,
+        environment: Host,
+        app: Option<AppId>,
+        now_s: u64,
+    ) -> String {
+        let mut bytes = Vec::with_capacity(FACTS_LEN + AppId::LEN + MAC_LEN);
         bytes.extend_from_slice(&device);
-        bytes.push(match environment {
-            Host::Production => 0,
-            Host::Sandbox => 1,
+        bytes.push(match (platform, environment) {
+            (Platform::Apns, Host::Production) => 0,
+            (Platform::Apns, Host::Sandbox) => 1,
+            (Platform::Fcm, Host::Production) => 2,
+            (Platform::Fcm, Host::Sandbox) => 3,
         });
         bytes.extend_from_slice(&(now_s + LIFETIME_S).to_be_bytes());
+        if let Some(app) = app {
+            bytes.extend_from_slice(app.bytes());
+        }
         let mac = self.mac(&bytes).finalize().into_bytes();
         bytes.extend_from_slice(&mac);
         URL_SAFE_NO_PAD.encode(bytes)
@@ -162,21 +221,32 @@ impl Issuer {
     #[must_use]
     pub fn check(&self, text: &str) -> Option<Credential> {
         let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
-        if bytes.len() != FACTS_LEN + MAC_LEN {
+        let facts_len = bytes.len().checked_sub(MAC_LEN)?;
+        if facts_len != FACTS_LEN && facts_len != FACTS_LEN + AppId::LEN {
             return None;
         }
-        let (facts, mac) = bytes.split_at(FACTS_LEN);
+        let (facts, mac) = bytes.split_at(facts_len);
         self.mac(facts).verify_slice(mac).ok()?;
+        let (facts, app) = facts.split_at(FACTS_LEN);
+        let app = match app {
+            [] => None,
+            app => Some(AppId::from(<[u8; AppId::LEN]>::try_from(app).ok()?)),
+        };
         let (device, rest) = facts.split_at(DEVICE_LEN);
-        let (environment, expires) = rest.split_at(1);
+        let (scope, expires) = rest.split_at(1);
+        let (platform, environment) = match scope {
+            [0] => (Platform::Apns, Host::Production),
+            [1] => (Platform::Apns, Host::Sandbox),
+            [2] => (Platform::Fcm, Host::Production),
+            [3] => (Platform::Fcm, Host::Sandbox),
+            _ => return None,
+        };
         Some(Credential {
+            app,
             device: device.try_into().ok()?,
-            environment: match environment {
-                [0] => Host::Production,
-                [1] => Host::Sandbox,
-                _ => return None,
-            },
+            environment,
             expires_s: u64::from_be_bytes(expires.try_into().ok()?),
+            platform,
         })
     }
 

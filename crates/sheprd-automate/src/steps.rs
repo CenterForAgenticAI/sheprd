@@ -8,14 +8,15 @@ use crate::{
     fingerprint::WorktreeScripts,
     herdr_core::HerdrCore,
     paths::{Paths, private_dir, private_file},
+    pr_gate,
     process::{self, Job},
     runner::Reservation,
     store::Store,
 };
-use sheprd_automation::{Resolved, Step};
+use sheprd_automation::{PrValues, Resolved, Step};
 use sheprd_core_client::agent::Until;
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::OsStr,
     io::Write,
     path::{Path, PathBuf},
@@ -53,6 +54,12 @@ pub enum Error {
     NoWorktreeScript { path: PathBuf, name: String },
     #[error("a personal script has no repository; move it to a repository's .herdr/automations")]
     NoRepository,
+    #[error("pr_check runs only in a pass of a for_each = \"pr\" trigger")]
+    NoPullRequest,
+    #[error(
+        "spaces are Herdr 1 workspaces, and this host drives Herdr 2, whose spaces Sheprd keeps"
+    )]
+    SpacesNeedHerdr,
     #[error(transparent)]
     Notify(#[from] crate::notify::Error),
     #[error(transparent)]
@@ -86,6 +93,9 @@ pub struct StepContext<'a> {
     /// Reserves an additional agent slot (checking script & host caps) for
     /// multi-agent steps such as `issue_agents`.
     pub reserve_agent: &'a dyn Fn() -> Result<Reservation, String>,
+    /// The pull request of a `for_each = "pr"` pass, which `pr_check`
+    /// reads and refreshes for the tokens of the steps after it.
+    pub pr: Option<&'a RefCell<PrValues>>,
     pub now: fn() -> i64,
 }
 
@@ -126,6 +136,7 @@ pub fn execute(
         stop: context.stop,
         reserved: context.reserved,
         reserve_agent: context.reserve_agent,
+        pr: context.pr,
         now: context.now,
     };
     let until = Until {
@@ -144,6 +155,7 @@ pub fn execute(
             follow_ups,
             worktree,
             base,
+            space,
             wait,
         } => agents::execute_agent(
             context,
@@ -156,6 +168,7 @@ pub fn execute(
                 follow_ups,
                 worktree: worktree.as_deref(),
                 base: base.as_deref(),
+                space: space.as_deref(),
                 wait: wait.then_some(timeout),
             },
             until,
@@ -228,6 +241,16 @@ pub fn execute(
             until,
         ),
         Step::Notify { text } => notify(context, text, until),
+        Step::PrCheck {
+            requires,
+            wait_seconds,
+        } => pr_gate::execute(
+            context,
+            &log,
+            *requires,
+            wait_seconds.map(Duration::from_secs),
+            until,
+        ),
     };
     match result {
         Ok(mut result) => {

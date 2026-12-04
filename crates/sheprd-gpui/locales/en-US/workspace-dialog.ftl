@@ -43,6 +43,8 @@ workspace-dialog-close-note = { $count ->
 # New worktree. $base is the branch or commit it starts from, such as HEAD.
 workspace-dialog-name = Name
 workspace-dialog-branch = Branch
+# Caption of the dropdown choosing the commit the new branch starts from.
+workspace-dialog-base = Base
 # Caption of the row choosing what the new worktree's first pane shows.
 workspace-dialog-lands-in = Opens in
 workspace-dialog-creates-on = Creates a worktree from { $base } on { $host }, without granting repository trust:
@@ -78,3 +80,6 @@ workspace-dialog-removing = Removing the checkout…
 # $seconds is how long the removal has waited, in whole seconds.
 workspace-dialog-removing-elapsed = { $seconds }s
 workspace-dialog-removing-note = Other workspace actions wait until Git finishes. Dismissing does not cancel it.
+workspace-dialog-backend = Backend
+workspace-dialog-backend-t3 = T3 Code
+workspace-dialog-t3-pair = T3 Code opens a thread in this checkout. Pair on the selected host with sheprd-t3 pair --token-file ~/.sheprd-t3-token.

@@ -17,18 +17,23 @@ const THREADS: u32 = 5;
 /// The revision that added guests: `Permission::guest`,
 /// `EntryKind::User::guest`, and `Queued::guest`.
 const GUESTS: u32 = 6;
+/// The revision that added drafts: `Change::Draft` and `Transcript::draft`.
+const DRAFTS: u32 = 7;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
     /// The attached-client count the client holds, known from its snapshot.
     clients: Option<u32>,
+    /// The client asked for drafts whatever its revision.
+    drafts: bool,
     revision: u32,
 }
 
 impl Downgrade {
-    pub(crate) fn new(revision: u32) -> Self {
+    pub(crate) fn new(revision: u32, drafts: bool) -> Self {
         Self {
             clients: None,
+            drafts: drafts || revision >= DRAFTS,
             revision,
         }
     }
@@ -57,6 +62,9 @@ impl Downgrade {
                 if self.revision < GUESTS {
                     before_guests(&mut transcript);
                 }
+                if !self.drafts {
+                    transcript.draft = None;
+                }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
             ServerMessage::Change { change, cursor } => {
@@ -65,6 +73,7 @@ impl Downgrade {
                         self.clients = Some(count);
                         Change::Clients { count }
                     }
+                    change @ Change::Draft { .. } if self.drafts => change,
                     change if self.revision < since(&change) => Change::Clients {
                         count: self.clients?,
                     },
@@ -96,6 +105,7 @@ fn since(change: &Change) -> u32 {
         Change::PullRequest { .. } => 3,
         Change::Brief { .. } => 4,
         Change::Thread { .. } => THREADS,
+        Change::Draft { .. } => DRAFTS,
         _ => 0,
     }
 }

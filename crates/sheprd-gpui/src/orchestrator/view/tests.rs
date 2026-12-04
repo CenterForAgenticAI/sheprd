@@ -32,6 +32,7 @@ mod pills;
 mod pr_empty;
 mod pr_standing;
 mod pr_status;
+mod problem_identity;
 mod project_filter;
 mod rail_reveal;
 mod refresh;

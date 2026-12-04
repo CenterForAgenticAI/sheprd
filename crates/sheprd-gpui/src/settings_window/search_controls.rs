@@ -50,11 +50,13 @@ impl SettingsWindow {
             }
             "sidebar-show-agents" => c.show_agents != d.show_agents,
             "sidebar-agents-placement" => c.agents_placement != d.agents_placement,
+            "sidebar-agent-tab-names" => c.sidebar_style.show_agent_tab_names,
             "sidebar-show-agents-header" => c.show_agents_header != d.show_agents_header,
             "sidebar-show-search" => c.show_sidebar_search != d.show_sidebar_search,
             "sidebar-repository-icons" => c.show_repository_icons != d.show_repository_icons,
             "sidebar-device-icons" => c.show_device_icons != d.show_device_icons,
             "sidebar-gpu-load" => c.show_sidebar_gpu_load != d.show_sidebar_gpu_load,
+            "sidebar-disk-space" => c.show_sidebar_disk_space != d.show_sidebar_disk_space,
             "sidebar-load" => c.sidebar_load != d.sidebar_load,
             "sidebar-indent" => c.sidebar_style.overrides.indent.is_some(),
             "sidebar-row-padding" => c.sidebar_style.overrides.row_padding.is_some(),
@@ -62,6 +64,7 @@ impl SettingsWindow {
             "sidebar-host-gap" => c.sidebar_style.overrides.host_gap.is_some(),
             "sidebar-host-colours" => !c.sidebar_style.hosts.is_empty(),
             "indicators-edge-rail" => c.edge_rail != d.edge_rail,
+            "indicators-edge-light-enabled" => c.edge_light.enabled != d.edge_light.enabled,
             "indicators-edge-light-color" => c.edge_light.color != d.edge_light.color,
             "indicators-edge-light-width" => c.edge_light.width != d.edge_light.width,
             "indicators-edge-light-trail" => c.edge_light.trail != d.edge_light.trail,
@@ -81,10 +84,17 @@ impl SettingsWindow {
                 c.show_gpu_load != d.show_gpu_load
                     || c.status_bar.gpu_detail != d.status_bar.gpu_detail
             }
+            "status-disk" => {
+                c.show_disk_space != d.show_disk_space
+                    || c.status_bar.disk_detail != d.status_bar.disk_detail
+            }
             "status-network-quality" => c.show_network_quality != d.show_network_quality,
             "status-keep-awake" => {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
+            }
+            "status-keep-awake-on-launch" => {
+                c.status_bar.keep_awake_on_launch != d.status_bar.keep_awake_on_launch
             }
             "status-theme" => c.status_bar.theme != d.status_bar.theme,
             "status-shortcuts" => c.status_bar.shortcuts != d.status_bar.shortcuts,
@@ -97,6 +107,7 @@ impl SettingsWindow {
             "general-copied-toast" => c.clipboard_overrides.enabled().is_some(),
             "general-clipboard-position" => c.clipboard_overrides.position().is_some(),
             "general-merged-worktrees" => c.remove_merged_worktrees != d.remove_merged_worktrees,
+            "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-update-beta" => c.updates.channel != d.updates.channel,
             "tabs-layout" => c.tab_layout != d.tab_layout,
             "tabs-position" => {
@@ -113,6 +124,7 @@ impl SettingsWindow {
             "tabs-pane-history" => shared.is_some_and(|s| s.pane_history),
             "chat-layout" => c.chat.layout != d.chat.layout,
             "chat-full-width" | "chat-width" => c.chat.max_width != d.chat.max_width,
+            "chat-agents" => c.chat.agents != d.chat.agents || !c.chat.host_agents.is_empty(),
             "chat-launcher" => c.chat.launcher != d.chat.launcher,
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
             "chat-glide" => c.chat.glide != d.chat.glide,
@@ -213,6 +225,10 @@ impl SettingsWindow {
                         c.remove_merged_worktrees,
                         Preference::RemoveMergedWorktrees(!c.remove_merged_worktrees),
                     ),
+                    "general-auto-update" => (
+                        c.updates.auto_update,
+                        Preference::AutoUpdate(!c.updates.auto_update),
+                    ),
                     "general-update-beta" => {
                         let beta = c.updates.channel == crate::config::UpdateChannel::Beta;
                         (
@@ -244,12 +260,24 @@ impl SettingsWindow {
                         c.show_sidebar_gpu_load,
                         Preference::ShowSidebarGpuLoad(!c.show_sidebar_gpu_load),
                     ),
+                    "sidebar-disk-space" => (
+                        c.show_sidebar_disk_space,
+                        Preference::ShowSidebarDiskSpace(!c.show_sidebar_disk_space),
+                    ),
                     "indicators-edge-rail" => (c.edge_rail, Preference::EdgeRail(!c.edge_rail)),
+                    "indicators-edge-light-enabled" => (
+                        c.edge_light.enabled,
+                        Preference::EdgeLightEnabled(!c.edge_light.enabled),
+                    ),
                     "status-system-load" => (
                         c.show_system_load,
                         Preference::ShowSystemLoad(!c.show_system_load),
                     ),
                     "status-gpu" => (c.show_gpu_load, Preference::ShowGpuLoad(!c.show_gpu_load)),
+                    "status-disk" => (
+                        c.show_disk_space,
+                        Preference::ShowDiskSpace(!c.show_disk_space),
+                    ),
                     "status-network-quality" => (
                         c.show_network_quality,
                         Preference::ShowNetworkQuality(!c.show_network_quality),
@@ -258,6 +286,12 @@ impl SettingsWindow {
                         c.status_bar.keep_awake,
                         Preference::StatusBar(crate::config::status_bar::Edit::KeepAwake(
                             !c.status_bar.keep_awake,
+                        )),
+                    ),
+                    "status-keep-awake-on-launch" => (
+                        c.status_bar.keep_awake_on_launch,
+                        Preference::StatusBar(crate::config::status_bar::Edit::KeepAwakeOnLaunch(
+                            !c.status_bar.keep_awake_on_launch,
                         )),
                     ),
                     "tabs-agent-title" => (

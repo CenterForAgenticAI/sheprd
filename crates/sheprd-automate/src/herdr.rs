@@ -79,6 +79,17 @@ pub struct Worktree {
     pub pane: String,
 }
 
+/// A Herdr workspace, which Sheprd's sidebar shows as a space.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Workspace {
+    pub id: String,
+    pub label: String,
+    /// Its checkout, when it has one.
+    pub path: Option<String>,
+    /// The Git directory its repository's worktrees share.
+    pub repo_key: Option<String>,
+}
+
 /// What `pane process-info` says about a pane.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct ProcessInfo {
@@ -285,6 +296,30 @@ impl Herdr {
             }),
             _ => Err(unexpected("worktree create", "no worktree path or pane")),
         }
+    }
+
+    /// Every workspace, in Herdr's order.
+    pub fn list_workspaces(&self) -> Result<Vec<Workspace>> {
+        let result = self.call(&["workspace", "list"])?;
+        Ok(parse_workspaces(&result))
+    }
+
+    /// Opens a tab in `workspace` without focusing it; returns its pane.
+    pub fn create_tab(&self, workspace: &str, label: &str) -> Result<String> {
+        let result = self.call(&[
+            "tab",
+            "create",
+            "--workspace",
+            workspace,
+            "--label",
+            label,
+            "--no-focus",
+        ])?;
+        result
+            .pointer("/root_pane/pane_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| unexpected("tab create", "no root pane"))
     }
 
     /// Starts `harness` in `pane`, retrying while the new shell is busy.
@@ -565,6 +600,33 @@ fn last_line(text: &str) -> String {
         .find(|line| !line.trim().is_empty())
         .unwrap_or("no output");
     line.chars().take(500).collect()
+}
+
+/// The workspaces of a `workspace list` result.
+pub(crate) fn parse_workspaces(result: &Value) -> Vec<Workspace> {
+    let text = |workspace: &Value, pointer: &str| {
+        workspace
+            .pointer(pointer)
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    };
+    result
+        .get("workspaces")
+        .and_then(Value::as_array)
+        .map(|workspaces| {
+            workspaces
+                .iter()
+                .filter_map(|workspace| {
+                    Some(Workspace {
+                        id: text(workspace, "/workspace_id")?,
+                        label: text(workspace, "/label").unwrap_or_default(),
+                        path: text(workspace, "/worktree/checkout_path"),
+                        repo_key: text(workspace, "/worktree/repo_key"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn unexpected(command: &str, what: &str) -> Error {

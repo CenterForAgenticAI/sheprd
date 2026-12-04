@@ -9,6 +9,7 @@ import Testing
         #expect(options.agents.first == AgentChoice(id: "antigravity", name: "Antigravity"))
         #expect(options.agents.contains(AgentChoice(id: "muse", name: "Muse Code")))
         #expect(options.roots.first?.path == "/Users/me/code")
+        #expect(options.home == "/Users/me")
         // Recent first, and a folder both lists hold appears once.
         #expect(options.folders == ["/Users/me/code/herdr-gpui", "/Users/me/code/moltis"])
     }
@@ -26,6 +27,18 @@ import Testing
         #expect(chat.started == nil)
     }
 
+    @Test func aChatInNoProjectIsNamedForItsTitleOrPrompt() {
+        #expect(NewWorkspaceRequest.looseTitle("  Taxes ", prompt: "ignored") == "Taxes")
+        #expect(NewWorkspaceRequest.looseTitle("", prompt: "\n  Plan the trip  \nmore") == "Plan the trip")
+        #expect(NewWorkspaceRequest.looseTitle(" ", prompt: " \n ") == nil)
+        // The computer refuses control characters in a name.
+        #expect(NewWorkspaceRequest.looseTitle("", prompt: "Compare\tthese  files") == "Compare these files")
+        #expect(NewWorkspaceRequest.looseTitle("Tax\u{7}es\t2026", prompt: "") == "Tax es 2026")
+        let long = NewWorkspaceRequest.looseTitle("", prompt: String(repeating: "word ", count: 20))
+        #expect(long?.count == NewWorkspaceRequest.looseTitleLength)
+        #expect(long?.hasSuffix("…") == true)
+    }
+
     @Test func requestsEncodeTheFieldsTheDaemonReads() throws {
         let body = try JSONEncoder().encode(NewWorkspaceRequest(cwd: "/a", branch: "fix", agent: "codex", prompt: "go"))
         let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: String])
@@ -36,6 +49,9 @@ import Testing
         let titled = try JSONEncoder().encode(NewWorkspaceRequest(cwd: "/a", branch: "fix", agent: "codex", title: "Review"))
         let withTitle = try #require(JSONSerialization.jsonObject(with: titled) as? [String: String])
         #expect(withTitle["title"] == "Review")
+        let apart = try JSONEncoder().encode(NewWorkspaceRequest(cwd: "/Users/me", agent: "claude", separate: true))
+        let separate = try #require(JSONSerialization.jsonObject(with: apart) as? [String: Any])
+        #expect(separate["separate"] as? Bool == true)
     }
 
     @Test func sourcesListBranchesCheckoutsAndTheRepository() throws {

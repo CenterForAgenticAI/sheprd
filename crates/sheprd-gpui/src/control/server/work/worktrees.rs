@@ -11,7 +11,12 @@ use crate::{
 use gpui::{Context, Point, Window};
 
 pub(super) enum Dialog {
-    Create(Option<String>),
+    /// The branch, the backend, and the base to start from.
+    Create(
+        Option<String>,
+        Option<sheprd_backend::WorktreeBackend>,
+        Option<String>,
+    ),
     Open,
     Delete,
 }
@@ -22,8 +27,9 @@ pub(super) fn list<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>) -> Re
         Err(error) => return error,
     };
     let endpoint = &view.endpoints[found.index];
-    let worktrees = view
-        .sessions(found.index)
+    let sessions = view.sessions(found.index);
+    let sharing = crate::shared_checkout::HostSharing::of(&sessions);
+    let worktrees = sessions
         .core
         .as_ref()
         .map(|core| {
@@ -36,6 +42,9 @@ pub(super) fn list<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>) -> Re
                         path: workspace.cwd.clone(),
                         branch: workspace.branch.clone(),
                         linked: workspace.worktree.as_ref()?.linked,
+                        shared_checkout: sharing
+                            .mark_of(&sessions, sheprd_session::Keeper::App, &workspace.id)
+                            .map(|mark| mark.sharing.name().to_owned()),
                     })
                 })
                 .take(512)
@@ -64,10 +73,22 @@ pub(super) fn dialog<'a>(
             "Use Herdr's worktree command for a Herdr 1 workspace",
         );
     }
-    if let Dialog::Create(Some(branch)) = &dialog
+    if let Dialog::Create(Some(branch), _, _) = &dialog
         && let Err(error) = crate::worktree::validate_branch(branch)
     {
         return Response::error(ErrorCode::InvalidRequest, error.to_string());
+    }
+    if let Dialog::Create(_, _, Some(base)) = &dialog
+        && base != "HEAD"
+        && let Err(error) = crate::worktree::validate_branch(base)
+    {
+        return Response::error(ErrorCode::InvalidRequest, error.to_string());
+    }
+    if let Dialog::Create(_, Some(backend), _) = &dialog
+        && ((*backend == sheprd_backend::WorktreeBackend::TMUX && !cfg!(feature = "tmux"))
+            || (*backend == sheprd_backend::WorktreeBackend::T3 && !view.config.features.acp_chats))
+    {
+        return Response::error(ErrorCode::Unsupported, "This worktree backend is disabled");
     }
     let sessions = view.sessions(view.selected_endpoint);
     let tree = sessions
@@ -93,8 +114,15 @@ pub(super) fn dialog<'a>(
         return Response::error(ErrorCode::Failed, "The worktree dialog did not open");
     }
     match dialog {
-        Dialog::Create(Some(branch)) => {
-            if let Some(input) = &mut view.menu.input {
+        Dialog::Create(branch, backend, base) => {
+            if let Some(form) = &mut view.menu.worktree {
+                form.backend = backend;
+                if let Some(missing) = base.and_then(|base| form.base.want(base)) {
+                    view.menu.error =
+                        Some(crate::i18n::fl!("worktree-base-missing", branch = missing));
+                }
+            }
+            if let (Some(input), Some(branch)) = (&mut view.menu.input, branch) {
                 *input = crate::dialog_input::DialogInput::branch(branch);
             }
         }

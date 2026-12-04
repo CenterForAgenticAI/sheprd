@@ -85,7 +85,11 @@ impl<'a> ThemeName<'a> {
 
 fn theme_directories() -> Result<Vec<PathBuf>> {
     let root = config_root()?;
-    let mut directories = vec![root.join("herdr/themes"), root.join("ghostty/themes")];
+    let mut directories = vec![
+        root.join("sheprd/themes"),
+        root.join("herdr/themes"),
+        root.join("ghostty/themes"),
+    ];
     if let Some(resources) = env::var_os("GHOSTTY_RESOURCES_DIR").filter(|value| !value.is_empty())
     {
         directories.push(PathBuf::from(resources).join("themes"));
@@ -419,6 +423,7 @@ bundled_themes![
     "Nightfox",              // i18n: data
     "One Half Dark",         // i18n: data
     "One Half Light",        // i18n: data
+    "PK",                    // i18n: data
     "Rose Pine",             // i18n: data
     "Rose Pine Dawn",        // i18n: data
     "Rose Pine Moon",        // i18n: data

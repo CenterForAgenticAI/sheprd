@@ -215,15 +215,16 @@ pub(crate) fn decide(
             if before.auto_accept {
                 return None;
             }
+            let summary = body(excerpt(&permission.title), None);
+            let mut permission = permission.clone();
+            if !shown {
+                permission.title.clear();
+                permission.question = None;
+            }
             let title = format!("{} needs an answer", chat.agent);
             Some(Notification {
-                permission: Some(permission.clone()),
-                ..Notification::new(
-                    chat,
-                    Kind::Question,
-                    title,
-                    body(excerpt(&permission.title), None),
-                )
+                permission: Some(permission),
+                ..Notification::new(chat, Kind::Question, title, summary)
             })
         }
         Change::PermissionResolved { id } => {
@@ -252,7 +253,7 @@ pub(crate) fn decide(
                 Status::Failed { message } => (format!("{} failed", chat.agent), message),
                 // An agent that quits while it waits on a question leaves it
                 // unanswerable; any other exit is the user's doing.
-                Status::Exited { message } if before.is_blocked() => {
+                Status::Exited { message, .. } if before.is_blocked() => {
                     (format!("{} stopped while asking", chat.agent), message)
                 }
                 _ => return None,

@@ -96,6 +96,32 @@ impl SheprdWindow {
                 .child(line),
         )
     }
+
+    /// The selected host's home disk space, when `show_disk_space` is on and
+    /// the host reports its volume.
+    pub(crate) fn render_disk_space(&self) -> Option<impl IntoElement> {
+        if !self.config.show_disk_space {
+            return None;
+        }
+        let host = self.selected_host()?;
+        let reading = self.system_load.get(&host)?;
+        let theme = &self.theme;
+        let line = disk_line(reading, theme, None, self.config.status_bar.disk_detail)?;
+        Some(
+            div()
+                .id("disk-space")
+                .debug_selector(|| "disk-space".into())
+                .role(Role::Label)
+                .aria_value(details(reading, &host))
+                .flex()
+                .flex_none()
+                .items_center()
+                .px(px(6.))
+                .h_full()
+                .tooltip(tooltip(reading, &host, theme))
+                .child(line),
+        )
+    }
 }
 
 /// A tooltip naming the host, its cores, load, memory in gigabytes, and GPU.
@@ -230,9 +256,57 @@ pub(crate) fn gpu_line(
     )
 }
 
+/// `DISK ━━─ 82%  42 GB free`, or `DISK 82%  42 GB free` when compact; None
+/// before a host reports its home volume.
+pub(crate) fn disk_line(
+    reading: &Reading,
+    theme: &Theme,
+    glyph: Option<f32>,
+    detail: Detail,
+) -> Option<Div> {
+    let disk = reading.latest()?.disk?;
+    let used = disk.used_percent();
+    let graphs = detail == Detail::Detailed;
+    let stale = reading.error().is_some();
+    let label = |name: String| div().flex_none().text_color(rgb(theme.muted)).child(name);
+    let free = fl!("system-load-disk-free", free = storage(disk.available));
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .overflow_hidden()
+            .child(
+                div()
+                    .debug_selector(|| "system-load-disk".into())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(ITEM_GAP))
+                    .child(label(fl!("system-load-disk")))
+                    .when(graphs, |row| {
+                        row.child(percent_meter(used, DISK_WARN, theme))
+                    })
+                    .child(share(used, DISK_WARN, stale, theme, glyph)),
+            )
+            .child(
+                div()
+                    .debug_selector(|| "system-load-disk-free".into())
+                    .flex_none()
+                    .text_color(rgb(if stale {
+                        theme.muted
+                    } else {
+                        severity(used, DISK_WARN, theme, theme.muted)
+                    }))
+                    .child(free),
+            ),
+    )
+}
+
 /// Vertical gauges with their shares, for a host row with no room for a
-/// second line, and the width they take: CPU and memory when `load`, and the
-/// GPU's busy share when `gpu` and the host reports one.
+/// second line, and the width they take: CPU and memory when `load`, the
+/// GPU's busy share when `gpu` and the host reports one, and disk usage when
+/// `disk` and the host reports its home volume.
 pub(crate) fn gauges(
     reading: &Reading,
     theme: &Theme,
@@ -240,6 +314,7 @@ pub(crate) fn gauges(
     height: f32,
     load: bool,
     gpu: bool,
+    disk: bool,
 ) -> (f32, Div) {
     let item_width = GAUGE_WIDTH + 2. + glyph * SHARE_GLYPHS;
     let sample = reading.latest();
@@ -247,7 +322,13 @@ pub(crate) fn gauges(
         .and_then(|sample| sample.gpu)
         .and_then(|card| card.busy)
         .filter(|_| gpu);
-    let items = if load { 2. } else { 0. } + if busy.is_some() { 1. } else { 0. };
+    let disk_used = sample
+        .and_then(|sample| sample.disk)
+        .filter(|_| disk)
+        .map(|disk| disk.used_percent());
+    let items = if load { 2. } else { 0. }
+        + if busy.is_some() { 1. } else { 0. }
+        + if disk_used.is_some() { 1. } else { 0. };
     let width = (items * item_width + (items - 1.).max(0.) * ITEM_GAP).max(0.);
     let Some(sample) = sample else {
         return (width, div().w(px(width)).flex_none());
@@ -278,6 +359,9 @@ pub(crate) fn gauges(
     }
     if let Some(busy) = busy {
         row = row.child(item(busy, GPU_WARN).debug_selector(|| "system-load-gpu-gauge".into()));
+    }
+    if let Some(used) = disk_used {
+        row = row.child(item(used, DISK_WARN).debug_selector(|| "system-load-disk-gauge".into()));
     }
     (width, row)
 }
@@ -332,7 +416,10 @@ fn sparkline(history: impl ExactSizeIterator<Item = f32>, warn: f32, theme: &The
 }
 
 fn meter(memory: Memory, warn: f32, theme: &Theme) -> Div {
-    let used = memory.percent();
+    percent_meter(memory.percent(), warn, theme)
+}
+
+fn percent_meter(used: f32, warn: f32, theme: &Theme) -> Div {
     div()
         .w(px(METER_WIDTH))
         .h(px(5.))
@@ -343,7 +430,7 @@ fn meter(memory: Memory, warn: f32, theme: &Theme) -> Div {
         .child(
             div()
                 .h_full()
-                .w(px(METER_WIDTH * used / 100.))
+                .w(px(METER_WIDTH * used.clamp(0., 100.) / 100.))
                 .rounded_full()
                 .bg(rgb(severity(used, warn, theme, theme.muted))),
         )

@@ -8,9 +8,11 @@ use std::sync::{
 
 mod activity_bar_windows;
 mod appearance_messages;
+mod chat_agents;
 #[cfg(feature = "cloud")]
 mod cloud_switches;
 mod config_watch;
+mod disk_settings;
 mod en_xa;
 mod fleet;
 mod fleet_cards;
@@ -18,6 +20,7 @@ mod fleet_needs_remote;
 mod fleet_plain;
 mod fleet_removal;
 mod fleet_unsaved;
+mod fleet_updates;
 mod gpu_settings;
 mod guidance;
 mod language_picker;

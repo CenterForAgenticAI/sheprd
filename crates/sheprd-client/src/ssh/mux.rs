@@ -1,14 +1,9 @@
-//! Shared SSH connections for one-shot commands. Each saved host gets at most
-//! one master per [`Lane`] (two for streams), started on first use and
-//! private to this process, so a burst of reads opens channels on one login
-//! instead of a login each.
-//! Hosts that rate-limit new SSH connections (a firewall's `limit` rule,
-//! sshd's `MaxStartups`) then see one or two logins rather than a dozen.
-//!
-//! The terminal bridge and port forwards keep their own connections: typing
-//! never queues behind side traffic, and a master's trouble never ends a
-//! terminal. Every failure here falls back to a direct connection, as before
-//! this existed, so sharing can only remove logins, never add a failure.
+//! Shared SSH connections for remote commands, probes, bridges, and port
+//! forwards. Each canonical SSH identity (resolved host, port, user, keys,
+//! proxy, and host-key verification policy) gets at most one foreground master
+//! started on first use and private to this process, so concurrent and repeated
+//! commands open channels over one authenticated login instead of triggering
+//! repeated FIDO/YubiKey prompts or logins.
 //!
 //! Ownership. A master never outlives this process and never touches the
 //! user's own masters:
@@ -20,90 +15,116 @@
 //!
 //! Windows OpenSSH cannot share connections, so there every command connects
 //! directly.
-#[cfg(unix)]
-use std::time::Duration;
-use std::time::Instant;
+use super::HostKeys;
+use std::time::{Duration, Instant};
 
-/// Which of a host's masters a command shares. Large transfers get their own
-/// connection so their data never queues ahead of a small read in one TCP
-/// stream, and a stalled transfer cannot hold up the reads.
+/// Priority class of a channel on a host's shared SSH master. All lanes for
+/// one canonical identity share a single authenticated master so a host never
+/// prompts for multiple logins; long-lived `Stream` channels are capped below
+/// `MAX_CHANNELS` so `Quick` and `Bulk` commands always retain headroom.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lane {
     /// Small, latency-sensitive commands: Git reads, probes, short scripts.
     Quick,
     /// Commands that move real data, such as uploads and installs.
     Bulk,
-    /// Long-lived interactive streams, such as a chat's connection. They
-    /// hold a channel for as long as they stay open, so they get a master
-    /// of their own rather than taking the quick lane's for hours.
+    /// Long-lived interactive streams, such as bridges and chats.
     Stream,
 }
 
+/// Channels open at once on one master. sshd's default `MaxSessions` is 10;
+/// staying at 8 leaves room for control requests and server overhead, and a
+/// burst beyond 8 waits for a freed channel instead of opening a fresh login.
 #[cfg(unix)]
-impl Lane {
-    /// Channels open at once on one master. sshd's `MaxSessions` (default
-    /// 10) refuses more per connection; a command beyond this connects
-    /// directly instead of waiting.
-    fn channels(self) -> usize {
-        match self {
-            Self::Quick | Self::Stream => 8,
-            Self::Bulk => 2,
-        }
-    }
+const MAX_CHANNELS: usize = 8;
 
-    /// Masters one host may have open at once on this lane. A window keeps
-    /// up to 16 chats attached, two masters' worth; reads and transfers
-    /// need only one. Through a relay each master is a session its dial key
-    /// is held to a few of, beside the terminal bridge's.
-    fn masters(self) -> usize {
-        match self {
-            Self::Quick | Self::Bulk => 1,
-            Self::Stream => 2,
-        }
-    }
-}
-
-/// How long the first command waits for a host's master before connecting
-/// directly. SSH gives up connecting after `ConnectTimeout` (10 s).
+/// Maximum concurrent `Lane::Stream` channels on one shared master. Leaving 2
+/// channels reserved ensures `Quick` and `Bulk` commands are never starved by
+/// long-lived bridges or chat streams.
 #[cfg(unix)]
-const READY_TIMEOUT: Duration = Duration::from_secs(20);
-/// After a master fails to start, the host's commands connect directly for
-/// this long before another master is tried. Each further failure in a row
-/// doubles it up to `MAX_BACKOFF`, so a host that always refuses one (say,
-/// it needs a password the master cannot type) sees a failed login only
-/// rarely, while a brief refusal recovers within a minute.
+const MAX_STREAM_CHANNELS: usize = 6;
+
+/// How long a master has to connect and authenticate (including a human FIDO
+/// touch). OpenSSH's `ConnectTimeout=10` still fails unreachable hosts in 10 s.
+#[cfg(unix)]
+const READY_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long [`crate::ssh::shared_script_command`] waits for a shared master:
+/// matches [`READY_TIMEOUT`] so callers wait out authentication instead of
+/// falling back while a handshake or FIDO touch is still in progress.
+pub(crate) const SHARED_WAIT: Duration = Duration::from_secs(30);
+/// Alias kept for relay hosts, matching [`READY_TIMEOUT`].
+pub(crate) const RELAY_SHARED_WAIT: Duration = SHARED_WAIT;
+/// After a master fails to start, background commands report the refusal
+/// without re-dialing for this long. Each further failure in a row doubles it
+/// up to `MAX_BACKOFF`.
 #[cfg(unix)]
 const BACKOFF: Duration = Duration::from_secs(60);
 #[cfg(unix)]
 const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
-/// A master with no channels open for this long is stopped.
+/// Shorter master-start backoff for relay hosts: they always authenticate with
+/// Sheprd's own key (never an interactive prompt), and chats on a relay host
+/// cannot fall back to direct logins.
 #[cfg(unix)]
-const IDLE: Duration = Duration::from_secs(300);
+const RELAY_BACKOFF: Duration = Duration::from_secs(10);
+#[cfg(unix)]
+const MAX_RELAY_BACKOFF: Duration = Duration::from_secs(60);
+/// A master with no channels or forwards open for this long is stopped.
+#[cfg(unix)]
+const IDLE: Duration = Duration::from_secs(600);
 
-/// `remote_command` on `target` over the host's `lane` master, with the
-/// channel that must stay alive until the child is reaped; or a direct
-/// connection, with no channel, when sharing is unavailable. Waits for a
-/// master being started until `deadline`, or until `cancelled`.
+/// `remote_command` on `target` over the host's shared master (using `target`'s
+/// saved [`HostKeys`] choice), with the channel that must stay alive until the
+/// child is reaped; or a direct connection only when riding the user's own
+/// live master, on Windows, or when local OpenSSH lacks master support.
 pub(crate) fn command(
     target: &str,
     remote_command: &str,
     lane: Lane,
     deadline: Instant,
     cancelled: impl Fn() -> bool,
-) -> (std::process::Command, Option<Channel>) {
-    #[cfg(unix)]
-    if let Some(channel) = shared::registry().open(target, lane, deadline, cancelled) {
-        let command = shared::channel_command(target, remote_command, &channel.socket);
-        return (command, Some(channel));
-    }
-    #[cfg(not(unix))]
-    let _ = (lane, deadline, cancelled);
-    (super::command(target, remote_command), None)
+) -> crate::Result<(std::process::Command, Option<Channel>)> {
+    command_with_keys(
+        target,
+        HostKeys::of(target),
+        remote_command,
+        lane,
+        deadline,
+        cancelled,
+    )
 }
 
-/// Whether `target`'s `lane` commands ride a master of the user's own
-/// rather than one of this process's: connecting directly then opens no
-/// new login.
+/// [`command`] under an explicit [`HostKeys`] verification policy.
+pub(crate) fn command_with_keys(
+    target: &str,
+    host_keys: HostKeys,
+    remote_command: &str,
+    lane: Lane,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
+) -> crate::Result<(std::process::Command, Option<Channel>)> {
+    #[cfg(unix)]
+    match shared::registry().open_with_keys(target, host_keys, lane, deadline, cancelled) {
+        Open::Shared(channel) => {
+            let command =
+                shared::channel_command(target, host_keys, remote_command, &channel.socket);
+            Ok((command, Some(channel)))
+        }
+        Open::UserMaster | Open::Direct => {
+            Ok((super::command_with(target, remote_command, host_keys), None))
+        }
+        Open::Refused(failure) => Err(super::Error::Refused(failure).into()),
+        Open::Cancelled => Err(super::Error::Cancelled.into()),
+        Open::Timeout => Err(super::Error::Timeout.into()),
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (lane, deadline, cancelled);
+        Ok((super::command_with(target, remote_command, host_keys), None))
+    }
+}
+
+/// Whether `target`'s commands ride a master of the user's own rather than one
+/// of this process's: connecting directly then opens no new login.
 pub(crate) fn rides_user_master(target: &str, lane: Lane) -> bool {
     #[cfg(unix)]
     return shared::registry().rides_user_master(target, lane);
@@ -119,7 +140,8 @@ pub(crate) fn rides_user_master(target: &str, lane: Lane) -> bool {
 /// changed (the user's config can pick a LAN or a VPN address), so the host's
 /// current masters are retired: commands already on them finish, and the
 /// next one starts a new master. A first connect keeps them, so the master a
-/// startup read just opened is not replaced at once.
+/// probe or startup read just opened is reused. Any earlier failure backoff is
+/// cleared so the explicit connect tries at once.
 pub(crate) fn bridge_connecting(target: &str, session: &str) {
     // Without masters, every connect may have taken a new path.
     #[cfg(not(unix))]
@@ -162,24 +184,58 @@ fn generations() -> &'static std::sync::Mutex<std::collections::HashMap<String, 
     GENERATIONS.get_or_init(Default::default)
 }
 
+/// A bridge to `target` connected, proving SSH works now. Clears any start
+/// backoff so commands and chats do not wait out an earlier outage once the
+/// host is reachable again.
+pub(crate) fn bridge_connected(target: &str) {
+    #[cfg(unix)]
+    shared::registry().bridge_connected(target);
+    #[cfg(not(unix))]
+    let _ = target;
+}
+
+/// Clears any failure backoff for `(target, host_keys)` ahead of an explicit
+/// user-initiated probe while keeping any live master intact.
+pub(crate) fn clear_failure(target: &str, host_keys: HostKeys) {
+    #[cfg(unix)]
+    shared::registry().clear_failure(target, host_keys);
+    #[cfg(not(unix))]
+    let _ = (target, host_keys);
+}
+
 /// Whether `target`'s host key is checked has changed, so its masters, opened
 /// under the old choice, take no new channels; the next command starts a
 /// master that follows the new one.
 pub(crate) fn host_keys_changed(target: &str) {
     next_generation(target);
     #[cfg(unix)]
-    shared::registry().retire(target);
+    {
+        shared::registry().retire(target);
+        shared::registry().bridge_connected(target);
+    }
     #[cfg(not(unix))]
     let _ = target;
 }
 
+/// A forward lease on `target`'s shared master, starting one if none is up.
 #[cfg(unix)]
-pub(crate) use shared::Channel;
+pub(crate) fn open_forward(
+    target: &str,
+    deadline: Instant,
+    cancelled: impl Fn() -> bool,
+) -> OpenForward {
+    shared::registry().open_forward(target, deadline, cancelled)
+}
+
+#[cfg(unix)]
+pub(crate) use shared::{Channel, ForwardLease, Open, OpenForward};
 
 /// No master exists on this platform, so no channel is ever handed out.
 #[cfg(not(unix))]
 #[derive(Debug)]
 pub(crate) enum Channel {}
 
+#[cfg(unix)]
+mod identity;
 #[cfg(unix)]
 mod shared;

@@ -27,16 +27,20 @@ use crate::{
     windows_host::Session as WindowsSession,
 };
 pub(crate) use render::{
-    CPU_WARN, DISK_WARN, GPU_WARN, MEMORY_WARN, VRAM_WARN, gauges, gpu_line, line, severity,
-    storage, tooltip, uptime,
+    CPU_WARN, DISK_WARN, GPU_WARN, MEMORY_WARN, VRAM_WARN, disk_line, gauges, gpu_line, line,
+    severity, storage, tooltip, uptime,
 };
 // The control socket reads samples too.
 pub(crate) use sample::Sample;
-// Tests elsewhere build samples with a GPU.
+// Tests elsewhere build samples with a GPU or disk.
 #[cfg(test)]
 pub(crate) use gpu::Gpu;
+#[cfg(test)]
+pub(crate) use sample::Disk;
+#[cfg(not(test))]
+use sample::Disk;
 pub(crate) use sample::Memory;
-use sample::{Disk, Os, Ticks};
+use sample::{Os, Ticks};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{

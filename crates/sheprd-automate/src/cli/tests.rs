@@ -46,7 +46,24 @@ fn parses_every_command() {
             Command::RunNow {
                 file: "a.luau".into(),
                 trigger: Some("deploy".to_owned()),
+                input: None,
                 json: true,
+            },
+        ),
+        (
+            &[
+                "run-now",
+                "a.luau",
+                "--trigger",
+                "pr-gate",
+                "--pane",
+                "w1-p3",
+            ],
+            Command::RunNow {
+                file: "a.luau".into(),
+                trigger: Some("pr-gate".to_owned()),
+                input: Some(RunInput::Pane("w1-p3".to_owned())),
+                json: false,
             },
         ),
         (
@@ -233,6 +250,10 @@ fn status_works_with_no_daemon_and_no_scripts() {
     assert!(!status.daemon.running);
     assert!(status.scripts.is_empty());
     assert_eq!(status.protocol, sheprd_automation::report::PROTOCOL);
+    assert!(
+        !paths.database().exists(),
+        "read-only status should not create a database file on disk"
+    );
 }
 
 #[test]
@@ -313,6 +334,7 @@ fn a_script_is_approved_by_hash_then_can_be_run_by_hand() {
     let run_now = Command::RunNow {
         file: script.clone(),
         trigger: None,
+        input: None,
         json: true,
     };
     let (code, text) = output(&run_now, paths);
@@ -364,6 +386,7 @@ fn commands_that_leave_scripts_to_run_start_the_daemon() {
         Command::RunNow {
             file: "a.luau".into(),
             trigger: None,
+            input: None,
             json: false,
         },
     ] {

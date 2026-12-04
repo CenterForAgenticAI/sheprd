@@ -47,7 +47,11 @@ mod device_sessions_unfold;
 #[cfg(test)]
 mod device_tag_groups;
 #[cfg(test)]
+mod device_tag_pause;
+#[cfg(test)]
 mod devices_layout;
+#[cfg(test)]
+mod disk_line;
 #[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
@@ -67,6 +71,8 @@ mod host_origin;
 #[cfg(test)]
 mod host_wash;
 #[cfg(test)]
+mod hub_worktree_depth;
+#[cfg(test)]
 mod layouts;
 #[cfg(test)]
 mod listening_ports;
@@ -80,6 +86,8 @@ mod minimal_pull_requests;
 mod mod_places;
 #[cfg(test)]
 mod mutes;
+#[cfg(test)]
+mod nested_agent_tab_names;
 #[cfg(test)]
 mod nested_agents;
 #[cfg(test)]
@@ -113,11 +121,15 @@ mod search;
 #[cfg(test)]
 mod selection_scroll;
 #[cfg(test)]
+mod shared_checkout_popover;
+#[cfg(test)]
 mod short_list_scroll;
 #[cfg(test)]
 mod sidebar_cache;
 #[cfg(test)]
 mod space_origin;
+#[cfg(test)]
+mod space_picks;
 #[cfg(test)]
 mod spacing_overrides;
 #[cfg(test)]
@@ -509,7 +521,7 @@ pub(crate) fn snapshot(workspace_count: usize) -> ClientShellSnapshot {
 
 /// A second enabled device for multi-host sidebar fixtures.
 #[cfg(test)]
-pub(super) fn fixture_remote() -> crate::endpoint::Endpoint {
+pub(crate) fn fixture_remote() -> crate::endpoint::Endpoint {
     crate::endpoint::Endpoint::new(
         "ssh:test".into(),
         "Remote".into(),
@@ -653,6 +665,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         app_update_notes: Default::default(),
         app_update_notes_scroll: gpui::ScrollHandle::new(),
         removal: None,
+        memory: Default::default(),
         merged_cleanup: Default::default(),
         mod_panel_width: crate::panel_resize::MOD_PANEL,
         mods: Default::default(),
@@ -708,7 +721,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         git: Default::default(),
         git_anchor: Default::default(),
         deliveries: Default::default(),
-        details_visible: false,
+        details_position: Default::default(),
         terminal_notes: Default::default(),
         notes_width: crate::panel_resize::NOTES,
         notice_overflow: Default::default(),
@@ -745,6 +758,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         menu_bar_visible: true,
         zen: Default::default(),
         device_filter: Default::default(),
+        space_selection: Default::default(),
         device_tag_filter: None,
         device_tag_folds: Default::default(),
         device_tags: Default::default(),
@@ -811,6 +825,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         landing_launch: None,
         key_layout: |_| None,
         file_transfer: None,
+        host_drops: crate::sidebar::HostDrops::default(),
         presentation: Default::default(),
         wake: crate::endpoint::WakeClock::new(
             std::time::Instant::now(),
@@ -829,6 +844,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         hover_menu: None,
         local_error: None,
         local_ports: Default::default(),
+        local_ports_search: crate::local_ports::LocalPortsSearch::new(cx),
         menu: crate::menu::MenuState::new(cx),
         settings: Default::default(),
         integrations: Default::default(),

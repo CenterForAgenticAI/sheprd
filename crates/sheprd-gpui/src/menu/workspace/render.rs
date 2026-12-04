@@ -29,6 +29,22 @@ impl SheprdWindow {
             .input
             .as_ref()
             .map_or("", |input| input.text.trim());
+        if self.worktree_backend() != sheprd_backend::WorktreeBackend::HERDR
+            && !branch.is_empty()
+            && let Some(tree) = self
+                .menu
+                .target
+                .as_ref()
+                .and_then(|target| target.worktree.as_ref())
+            && let Ok(folder) =
+                sheprd_client::herdr::worktree::folder(std::path::Path::new(&tree.key), branch)
+        {
+            return format!(
+                "~/{}/{}",
+                sheprd_client::herdr::worktree::ROOT,
+                folder.display()
+            );
+        }
         match (repo, root) {
             _ if branch.is_empty() => fl!("workspace-dialog-daemon-names"),
             (Some(repo), Some(root)) => crate::worktree::checkout_preview(root, repo, branch),
@@ -78,6 +94,10 @@ impl SheprdWindow {
             }
             _ => None,
         };
+        // The form's chosen base, else what the daemon starts from.
+        let base_label = self
+            .form_base_label()
+            .unwrap_or_else(|| target.base_label().to_owned());
         // Until the daemon names the checkout there is nothing to confirm, and a
         // request already in flight leaves nothing to press either.
         let armed = (action != WorkspaceAction::DeleteWorktree
@@ -99,6 +119,7 @@ impl SheprdWindow {
                     )
                 }))
             && !creating
+            && !(action == WorkspaceAction::NewWorktree && self.worktree_base_pending())
             && !removing;
         let destructive = matches!(
             action,
@@ -241,18 +262,35 @@ impl SheprdWindow {
                     fl!("workspace-dialog-branch").into(),
                     self.render_dialog_input(cx).into_any_element(),
                 ))
+                .child(row(
+                    fl!("workspace-dialog-base").into(),
+                    self.render_worktree_base(creating, cx),
+                ))
                 .children(self.menu.dispatch.as_ref().map(|picker| {
                     // The picker's own captions, in English until dispatch's
                     // text is messages.
                     self.render_host_picker(picker, |caption, field| row(caption.into(), field), cx)
                 }))
+                .child(row(
+                    fl!("workspace-dialog-backend").into(),
+                    self.render_worktree_backend(creating, cx)
+                        .into_any_element(),
+                ))
+                .when(
+                    self.worktree_backend() == crate::menu::worktree_backend::Backend::T3,
+                    |body| body.child(fl!("workspace-dialog-t3-pair")),
+                )
                 // Agents start through this host's CLI, so only a checkout
                 // made here can land in one.
                 .children(
                     self.menu
                         .landing
                         .as_ref()
-                        .filter(|_| destination == crate::dispatch::Destination::Here)
+                        .filter(|_| {
+                            destination == crate::dispatch::Destination::Here
+                                && self.worktree_backend()
+                                    != crate::menu::worktree_backend::Backend::T3
+                        })
                         .map(|picker| {
                             row(
                                 fl!("workspace-dialog-lands-in").into(),
@@ -263,21 +301,21 @@ impl SheprdWindow {
                 .child(match (dispatched, &sandbox) {
                     (Some(host), _) if clones(host) => fl!(
                         "workspace-dialog-creates-on-clone",
-                        base = target.base_label(),
+                        base = base_label.as_str(),
                         host = host.label.as_str(),
                     ),
                     (Some(host), _) => fl!(
                         "workspace-dialog-creates-on",
-                        base = target.base_label(),
+                        base = base_label.as_str(),
                         host = host.label.as_str(),
                     ),
                     (None, Some(machine)) => fl!(
                         "workspace-dialog-creates-in",
                         machine = machine.as_str(),
-                        base = target.base_label(),
+                        base = base_label.as_str(),
                     ),
                     (None, None) => {
-                        fl!("workspace-dialog-creates-here", base = target.base_label())
+                        fl!("workspace-dialog-creates-here", base = base_label.as_str())
                     }
                 })
                 .child(
@@ -470,7 +508,30 @@ impl SheprdWindow {
                     }),
             )
             .when(action == WorkspaceAction::NewWorktree, |dialog| {
-                dialog.child(self.render_worktree_tabs(cx))
+                dialog.child(self.render_worktree_tabs(cx)).when(
+                    listing
+                        && self
+                            .menu
+                            .worktree
+                            .as_ref()
+                            .is_some_and(|s| s.tab != crate::menu::worktree_source::Tab::Existing),
+                    |dialog| {
+                        dialog.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .px(px(16.))
+                                .pt(px(8.))
+                                .child(fl!("workspace-dialog-backend"))
+                                .child(self.render_worktree_backend(
+                                    creating
+                                        || self.menu.worktree.as_ref().is_some_and(|s| s.busy()),
+                                    cx,
+                                )),
+                        )
+                    },
+                )
             })
             .child(if action == WorkspaceAction::OpenWorktree {
                 self.render_existing_worktrees(cx)

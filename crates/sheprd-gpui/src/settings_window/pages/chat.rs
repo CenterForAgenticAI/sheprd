@@ -9,6 +9,11 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+mod agents;
+pub(in crate::settings_window) use agents::ChatAgentsState;
+#[cfg(test)]
+pub(crate) use agents::agent_summary;
+
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
@@ -59,6 +64,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "chat-layout", fl!("settings-chat-layout"))
                     .description(fl!("settings-chat-layout-description"))
+                    .stacked()
                     .control(ui::segmented(
                         theme,
                         "chat-layout-control",
@@ -74,6 +80,7 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "chat-launcher", fl!("settings-chat-launcher"))
                     .description(fl!("settings-chat-launcher-description"))
+                    .stacked()
                     .control(ui::segmented(
                         theme,
                         "chat-launcher-control",
@@ -224,6 +231,7 @@ impl SettingsWindow {
 
         page.child(ui::section(theme, &fl!("settings-chat-section-view"), None))
             .child(view_card)
+            .child(self.chat_agent_controls(enabled, cx))
             .child(ui::section(theme, &fl!("settings-chat-section-code"), None))
             .child(code_card)
             .child(self.long_text_controls(cx))

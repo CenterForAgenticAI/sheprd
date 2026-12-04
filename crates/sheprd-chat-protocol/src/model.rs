@@ -28,6 +28,15 @@ pub struct EntryId(pub u64);
 #[serde(transparent)]
 pub struct PermissionId(pub u64);
 
+/// The service that owns a conversation when it runs independently of the pane.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatService {
+    T3Code,
+    #[serde(other)]
+    Unknown,
+}
+
 /// Everything a client needs to draw the conversation.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Transcript {
@@ -52,6 +61,10 @@ pub struct Transcript {
     /// Slash commands the agent offers.
     #[serde(default)]
     pub commands: Vec<SlashCommand>,
+    /// The unsent text of the chat's composers; `None` from programs that
+    /// keep no drafts, empty at first from those that do (revision 7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<crate::Draft>,
     #[serde(default)]
     pub entries: Vec<Entry>,
     /// The agents this chat may switch to while its agent is idle; `None`
@@ -62,6 +75,9 @@ pub struct Transcript {
     pub harnesses: Option<crate::Harnesses>,
     #[serde(default)]
     pub modes: Option<Modes>,
+    /// Older chat programs omit the conversation service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<ChatService>,
     /// The session's settings the agent lets a client change, such as the
     /// model and the thinking level.
     #[serde(default)]
@@ -178,12 +194,21 @@ pub enum Status {
     /// The session could not start or the agent stopped answering.
     Failed { message: String },
     /// The agent process ended.
-    Exited { message: String },
+    Exited {
+        message: String,
+        /// Whether a prompt starts the agent again, continuing its session.
+        /// An earlier program never does, and leaves it out.
+        #[serde(default, skip_serializing_if = "is_false")]
+        restarts: bool,
+    },
 }
 
 impl Status {
     pub fn accepts_prompts(&self) -> bool {
-        matches!(self, Self::Idle | Self::Working | Self::Starting)
+        matches!(
+            self,
+            Self::Idle | Self::Working | Self::Starting | Self::Exited { restarts: true, .. }
+        )
     }
 }
 

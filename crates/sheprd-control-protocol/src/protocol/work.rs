@@ -11,8 +11,17 @@ pub mod remote;
 pub enum WorkOp {
     /// List the app-kept worktrees on the caller's host.
     KeptList {},
+    ProjectGroups {},
     /// Open the new-worktree dialog; the user confirms creation.
-    KeptCreate { branch: Option<String> },
+    KeptCreate {
+        branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        backend: Option<sheprd_backend::WorktreeBackend>,
+        /// The local branch, or `HEAD`, to start from; the dialog shows its
+        /// commit and creates from that.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+    },
     /// Open the existing-checkout picker for the caller's repository.
     KeptOpen {},
     /// Open the caller's checkout deletion dialog.
@@ -22,11 +31,15 @@ pub enum WorkOp {
     /// The note on the caller's checkout.
     Note,
     /// Replace the caller's checkout's note; empty text clears it.
-    SetNote { text: String },
+    SetNote {
+        text: String,
+    },
     /// Whether the caller's workspace is muted.
     MuteStatus,
     /// Mute or unmute the caller's workspace.
-    Mute { muted: bool },
+    Mute {
+        muted: bool,
+    },
     /// Open the checkpoints of the caller's checkout, with `id` chosen to
     /// restore once the user confirms.
     Restore {
@@ -35,9 +48,13 @@ pub enum WorkOp {
     },
     /// Run one of the caller's repository's worktree scripts in a new tab.
     /// An untrusted script still asks the user first.
-    Script { kind: Script },
+    Script {
+        kind: Script,
+    },
     /// Open the teleport dialog for the caller's worktree, reviewing `host`.
-    Teleport { host: String },
+    Teleport {
+        host: String,
+    },
     /// Open the fan-out dialog with this prompt and these agents.
     FanOut(FanOutRequest),
     /// Read-only listing of tabs strictly in the caller's workspace and host.
@@ -76,9 +93,18 @@ pub struct NoteInfo {
     pub text: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectGroupInfo {
+    pub id: String,
+    pub name: String,
+    pub folded: bool,
+}
+
 /// The caller's workspace's mute.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MuteInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
     pub host: String,
     pub workspace: String,
     /// The workspace itself is muted.
@@ -90,6 +116,9 @@ pub struct MuteInfo {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reply {
+    ProjectGroups {
+        groups: Vec<ProjectGroupInfo>,
+    },
     Worktrees {
         worktrees: Vec<WorktreeInfo>,
     },
@@ -114,6 +143,11 @@ pub struct WorktreeInfo {
     pub path: String,
     pub branch: Option<String>,
     pub linked: bool,
+    /// On a main checkout another workspace already works in: `checkout`,
+    /// or `contended` while agents work in both at once. Absent otherwise,
+    /// and from older apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_checkout: Option<String>,
 }
 
 #[cfg(test)]

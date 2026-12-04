@@ -18,7 +18,7 @@ use crate::{
 use jiff::Timestamp;
 use sheprd_automation::{
     Plan, Schedule, Source, due,
-    report::{Reason, RunState},
+    report::{ForEach, Reason, RunInput, RunState},
 };
 use std::{
     collections::HashMap,
@@ -36,6 +36,11 @@ use std::{
 
 const TICK: Duration = Duration::from_secs(2);
 const SCAN_EVERY: i64 = 30;
+/// Try a non-blocking WAL truncate once the physical WAL file reaches 2 MiB.
+const WAL_CHECKPOINT_BYTES: u64 = 2 * 1024 * 1024;
+/// Minimum seconds between size-triggered WAL checkpoints so an active reader
+/// cannot cause a checkpoint flush on every two-second tick.
+const WAL_CHECKPOINT_COOLDOWN: i64 = 10;
 /// Failed runs in a row after which a script is paused.
 const FAILURES_TO_PAUSE: u32 = 3;
 /// How long shutdown waits for runs to stop.
@@ -161,6 +166,11 @@ pub fn serve(paths: &Paths) -> Result<()> {
     stop_sampler.store(true, Ordering::Relaxed);
     let _ = sampler.join();
     daemon.store.clear_beat()?;
+    if let Err(error) = daemon.store.wal_checkpoint_truncate_nowait() {
+        daemon
+            .log
+            .warn(format!("WAL checkpoint on exit failed: {error}"));
+    }
     served
 }
 
@@ -171,10 +181,12 @@ impl Daemon<'_> {
         finished: &mpsc::Receiver<(String, i64, Result<Ended>)>,
     ) -> Result<()> {
         let mut next_scan = 0;
+        let mut last_checkpoint_at = 0;
         loop {
             let now = runner::now();
             self.store
                 .beat(std::process::id(), version(), started, now)?;
+            let mut checkpoint_due = false;
             if now >= next_scan {
                 match Settings::read(&self.paths.settings()) {
                     Ok(read) => self.settings = read,
@@ -184,6 +196,7 @@ impl Daemon<'_> {
                 }
                 self.refresh(now)?;
                 next_scan = now + SCAN_EVERY;
+                checkpoint_due = true;
             }
             if self.handle_requests(now)? {
                 return Ok(());
@@ -197,7 +210,30 @@ impl Daemon<'_> {
                 self.live.remove(&path);
                 self.finish(&path, run, ended)?;
             }
+            let wal_over_limit = self.store.wal_size() >= WAL_CHECKPOINT_BYTES;
+            let size_checkpoint_due =
+                wal_over_limit && now.saturating_sub(last_checkpoint_at) >= WAL_CHECKPOINT_COOLDOWN;
+            if checkpoint_due || size_checkpoint_due {
+                self.checkpoint_wal(wal_over_limit);
+                last_checkpoint_at = now;
+            }
             thread::sleep(TICK);
+        }
+    }
+
+    /// Checkpoints the WAL without blocking interactive CLI readers or writers.
+    /// Uses zero-wait `TRUNCATE` (falling back immediately to `PASSIVE`) when
+    /// the physical WAL file exceeds [`WAL_CHECKPOINT_BYTES`] so the file
+    /// shrinks back to zero once readers finish instead of staying above the
+    /// threshold.
+    fn checkpoint_wal(&self, truncate: bool) {
+        let result = if truncate {
+            self.store.wal_checkpoint_truncate_nowait()
+        } else {
+            self.store.wal_checkpoint_passive()
+        };
+        if let Err(error) = result {
+            self.log.warn(format!("WAL checkpoint failed: {error}"));
         }
     }
 
@@ -216,9 +252,19 @@ impl Daemon<'_> {
         }
         for request in requests {
             match request.kind {
-                RequestKind::RunNow { path, trigger } => {
-                    match self.manual_trigger(&path, trigger.as_deref()) {
-                        Some(index) => self.start(&path, index, Reason::Manual, None),
+                RequestKind::RunNow {
+                    path,
+                    trigger,
+                    input,
+                } => {
+                    let index = match &input {
+                        Some(input) => self.loaded.get(&path).and_then(|script| {
+                            input_trigger(&script.plan, trigger.as_deref(), input)
+                        }),
+                        None => self.manual_trigger(&path, trigger.as_deref()),
+                    };
+                    match index {
+                        Some(index) => self.start(&path, index, Reason::Manual, None, input),
                         None => self.log.warn(format!(
                             "run-now: {path} has no such trigger or is not loaded"
                         )),
@@ -398,13 +444,20 @@ impl Daemon<'_> {
         }
         self.store.set_triggers(path, &statuses)?;
         for (index, reason, scheduled) in due_now {
-            self.start(path, index, reason, Some(scheduled));
+            self.start(path, index, reason, Some(scheduled), None);
         }
         Ok(())
     }
 
     /// Starts trigger `index` of the script at `path` on its own thread.
-    fn start(&mut self, path: &str, index: usize, reason: Reason, scheduled: Option<i64>) {
+    fn start(
+        &mut self,
+        path: &str,
+        index: usize,
+        reason: Reason,
+        scheduled: Option<i64>,
+        input: Option<RunInput>,
+    ) {
         let Some(script) = self.loaded.get(path) else {
             return;
         };
@@ -441,6 +494,7 @@ impl Daemon<'_> {
             scheduled,
             hash: fingerprint.hash.clone(),
             started_at: runner::now(),
+            input: input.clone(),
         };
         let run = match self.store.start_run(&new) {
             Ok(Some(run)) => run,
@@ -465,6 +519,7 @@ impl Daemon<'_> {
             trigger: index,
             date: local.strftime("%Y-%m-%d").to_string(),
             time: local.strftime("%H:%M").to_string(),
+            input,
             stop: stop.clone(),
         };
         self.live.insert(path.to_owned(), Live { run, stop });
@@ -547,6 +602,24 @@ pub(crate) fn manual_trigger(plan: &Plan, wanted: Option<&str>) -> Option<usize>
             .position(|trigger| matches!(trigger.schedule, Schedule::Manual))
             .or((!triggers.is_empty()).then_some(0)),
     }
+}
+
+/// The trigger a run with an input starts: one declared `for_each` of the
+/// input's kind (`pr` for a pane, `space` for spaces), by name or number
+/// when given, else the first such trigger.
+pub(crate) fn input_trigger(plan: &Plan, wanted: Option<&str>, input: &RunInput) -> Option<usize> {
+    let kind = match input {
+        RunInput::Pane(_) => ForEach::Pr,
+        RunInput::Spaces(_) => ForEach::Space,
+    };
+    let index = match wanted {
+        Some(_) => manual_trigger(plan, wanted)?,
+        None => plan
+            .triggers
+            .iter()
+            .position(|trigger| trigger.for_each == Some(kind))?,
+    };
+    (plan.triggers.get(index)?.for_each == Some(kind)).then_some(index)
 }
 
 #[cfg(all(test, unix))]

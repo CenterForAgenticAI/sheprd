@@ -20,7 +20,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sheprd_automation::{
     Kind, Limits, Plan, Source,
-    report::{Done, LogText, MAX_LOG_BYTES, RunSummary},
+    report::{Done, ForEach, LogText, MAX_LOG_BYTES, RunInput, RunSummary, TriggerStatus},
 };
 use std::{
     fmt::Write as _,
@@ -266,8 +266,49 @@ fn check(file: &Path) -> Result<Answer> {
     Answer::of(text, &json!({ "ok": true, "plan": plan }))
 }
 
+fn needs_write_store(command: &Command) -> bool {
+    match command {
+        Command::Status { .. }
+        | Command::Runs { .. }
+        | Command::RunShow { .. }
+        | Command::Log { .. }
+        | Command::Usage { .. }
+        | Command::Repo {
+            action: RepoAction::List,
+            ..
+        }
+        | Command::Start { .. }
+        | Command::InstallService { .. }
+        | Command::UninstallService { .. }
+        | Command::Help
+        | Command::Version
+        | Command::Samples { .. }
+        | Command::Steps { .. }
+        | Command::Check { .. }
+        | Command::Serve
+        | Command::Watch => false,
+        Command::Approve { .. }
+        | Command::RunNow { .. }
+        | Command::Pause { .. }
+        | Command::Resume { .. }
+        | Command::Disable { .. }
+        | Command::Enable { .. }
+        | Command::Stop { .. }
+        | Command::Repo {
+            action: RepoAction::Add(_) | RepoAction::Remove(_),
+            ..
+        }
+        | Command::Shutdown { .. }
+        | Command::InstallSample { .. } => true,
+    }
+}
+
 fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
-    let store = Store::open(&paths.database())?;
+    let store = if needs_write_store(command) {
+        Store::open(&paths.database())?
+    } else {
+        Store::open_for_read(&paths.database())?
+    };
     let settings = Settings::read(&paths.settings())?;
     match command {
         Command::Approve { file, hash, .. } => {
@@ -296,15 +337,17 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
             Answer::of(watch::render(&status), &status)
         }
         Command::Runs { script, .. } => {
-            let path = script
-                .as_deref()
-                .map(|script| known(&store, script))
-                .transpose()?;
-            let runs = store
-                .runs(path.as_deref(), sheprd_automation::report::RECENT_RUNS)?
-                .iter()
-                .map(|run| report::summary(&store, run))
-                .collect::<Result<Vec<_>>>()?;
+            let runs = store.read_snapshot(|| {
+                let path = script
+                    .as_deref()
+                    .map(|script| known(&store, script))
+                    .transpose()?;
+                store
+                    .runs(path.as_deref(), sheprd_automation::report::RECENT_RUNS)?
+                    .iter()
+                    .map(|run| report::summary(&store, run))
+                    .collect::<Result<Vec<_>>>()
+            })?;
             Answer::of(
                 runs.iter().map(run_line).collect::<Vec<_>>().join("\n"),
                 &runs,
@@ -337,7 +380,12 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
             let log = log(paths, &store, target)?;
             Answer::of(log.text.clone(), &log)
         }
-        Command::RunNow { file, trigger, .. } => {
+        Command::RunNow {
+            file,
+            trigger,
+            input,
+            ..
+        } => {
             let path = known(&store, file)?;
             let script = store
                 .script(&path)?
@@ -345,10 +393,19 @@ fn with_store(command: &Command, paths: &Paths) -> Result<Answer> {
             if store.approved_hash(&path)?.as_deref() != Some(script.hash.as_str()) {
                 return Err(Error::NotApproved(script.name));
             }
+            if let Some(input) = input
+                && !runs_for(&script.triggers, trigger.as_deref(), for_each_of(input))
+            {
+                return Err(Error::NotForEach {
+                    script: script.name,
+                    for_each: for_each_of(input).name(),
+                });
+            }
             store.push_request(
                 &RequestKind::RunNow {
                     path,
                     trigger: trigger.clone(),
+                    input: input.clone(),
                 },
                 now(),
             )?;
@@ -632,5 +689,31 @@ fn repo(store: &Store, action: &RepoAction) -> Result<Answer> {
             };
             Answer::done(message, None)
         }
+    }
+}
+
+/// The kind of trigger an input is for.
+fn for_each_of(input: &RunInput) -> ForEach {
+    match input {
+        RunInput::Pane(_) => ForEach::Pr,
+        RunInput::Spaces(_) => ForEach::Space,
+    }
+}
+
+/// Whether `run-now` with an input can start the trigger `wanted` (by name
+/// or number from 1) or, with none named, any trigger: only one declared
+/// `for_each` of the input's kind takes it.
+fn runs_for(triggers: &[TriggerStatus], wanted: Option<&str>, kind: ForEach) -> bool {
+    let takes = |trigger: &TriggerStatus| trigger.for_each == Some(kind);
+    match wanted {
+        None => triggers.iter().any(takes),
+        Some(wanted) => triggers
+            .iter()
+            .find(|trigger| trigger.name.as_deref() == Some(wanted))
+            .or_else(|| {
+                let number = wanted.parse::<usize>().ok()?.checked_sub(1)?;
+                triggers.get(number)
+            })
+            .is_some_and(takes),
     }
 }

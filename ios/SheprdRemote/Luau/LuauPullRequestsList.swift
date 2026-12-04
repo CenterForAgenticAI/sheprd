@@ -1,5 +1,6 @@
 import MoonKit
 import MoonUI
+import SheprdGitHub
 import SwiftUI
 
 /// The Pull Requests tab drawn by its Luau, `ios/Luau/pull-requests`, from
@@ -12,11 +13,15 @@ import SwiftUI
 struct LuauPullRequestsList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    var section: Binding<GitHubTabSection>? = nil
     /// Made on the first draw, not in a task, so the first frame has the list.
     @State private var store = LuauScreenStore()
     /// A workspace opened from a row's menu.
     @State private var opened: WorkspaceKey?
     @State private var showingGitHub = false
+    @AppStorage(PullRequestFilter.key) private var filter = PullRequestFilter()
+
+    private var direct: GitHubDirect { GitHubDirect.shared }
 
     var body: some View {
         let screen = store.screen(model: model)
@@ -31,7 +36,18 @@ struct LuauPullRequestsList: View {
                 screen.provider.openPage = { openURL($0) }
                 screen.provider.openGitHubSettings = { showingGitHub.wrappedValue = true }
             }
+            .onChange(of: filter) { _, _ in
+                screen.provider.republish()
+            }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let section {
+                    ToolbarItem(placement: .principal) { GitHubSectionPicker(selection: section) }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        PullRequestFilterMenu()
+                    }
+                }
+            }
             .gitHubRefresh(showsLists: true)
             .navigationDestination(for: LuauValue.self) { route in
                 destination(route)

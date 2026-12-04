@@ -151,6 +151,8 @@ struct IPadRoot: View {
         case let .workspace(key)?:
             // Unfolding a phone that was showing one.
             NavigationStack { WorkspaceScreen(key: key).withRoutes() }.id(key)
+        case let .worktrees(key)?:
+            NavigationStack { WorktreesScreen(key: key).withRoutes() }.id(key)
         case let .changes(key)?:
             NavigationStack { ChangesScreen(key: key).withRoutes() }.id(key)
         case let .browser(key, title)?:
@@ -172,7 +174,7 @@ struct IPadRoot: View {
                 NavigationStack(path: $workspacesPath) { WorkspacesTab(query: $query).toolbar { hideSidebar }.makesRoomForConnectionToast() }
                     .connectionToast(pairing: $pairing)
             }
-            Tab("PRs", systemImage: "arrow.triangle.pull", value: SidebarTab.pullRequests) {
+            Tab("GitHub", image: "GitHubMark", value: SidebarTab.pullRequests) {
                 NavigationStack { PullRequestsTab().toolbar { hideSidebar }.makesRoomForConnectionToast() }
                     .connectionToast(pairing: $pairing)
             }

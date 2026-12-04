@@ -55,7 +55,7 @@ turn and approvals can be implemented against the T3 server. The existing
 | --- | --- | --- | --- |
 | Terminals (`sheprd-backend`) | Not implemented; `sheprd-client` talks to the daemon | `CoreBackend` | `sheprd_tmux::Tmux` implements the same lifecycle and attached-view traits as `CoreBackend` |
 | Tab and pane layout | The daemon's snapshot | `sheprd_session::panes`, saved with the tab | The same saved pane tree, scoped to the desktop |
-| Workspaces | The daemon's snapshot | Kept by the app beside its tabs (`browser-tabs.json`'s `workspaces`, read by `SavedTabs::workspaces`), under the scope of the host whose core runs them (this computer, or a saved SSH, cloud, or WSL host), listed after Herdr 1's; with no Herdr 1 installed, the first is `core_terminals::WORKSPACE`. A terminal started outside the app for a workspace, as by a phone, carries `sheprd_session::WORKSPACE_LABEL` and gets a tab there (`core_terminals::adopt`) | Kept by the desktop, including a local Home workspace when Herdr is absent |
+| Workspaces | The daemon's snapshot | Kept by the app beside its tabs (`browser-tabs.json`'s `workspaces`, read by `SavedTabs::workspaces`), under the scope of the host whose core runs them (this computer, or a saved SSH, cloud, or WSL host), listed after Herdr 1's, except that the sidebar lays out both as one list, so a kept worktree nests under its repository's Herdr 1 checkout and the reverse (`Sessions::merged`); with no Herdr 1 installed, the first is `core_terminals::WORKSPACE`. A terminal started outside the app for a workspace, as by a phone, carries `sheprd_session::WORKSPACE_LABEL` and gets a tab there (`core_terminals::adopt`) | Kept by the desktop, including a local Home workspace when Herdr is absent |
 | Agents | The daemon's snapshot | `TerminalInfo::agent`, per terminal; which agent by `sheprd_core_client::agent_kind` | Sheprd chats publish agent status, title and endpoint in their tmux session. Other programs expose their foreground command |
 | Commands | 43 `sheprd_client::Method` variants | Handled per feature in `core_terminals` | The terminal worker handles input, history and resizing. The adapter handles listing, spawning and closing |
 | `Session` | `session_model::of_snapshot`, cached per snapshot in `LiveState::session` | `Session::core`, rebuilt on the window tick from the app's tabs and the core's terminals | The app builds the same kept-workspace session from saved tabs and its tmux inventory |
@@ -132,12 +132,17 @@ as little as possible:
 
 ## Decisions
 
-- Layout stays in the app's saved tabs rather than a core document. The app
-  saves the tabs of every core it reaches, on this computer or over SSH, and
-  the remote control daemon reads the same file,
-  so a document would have no reader the file does not already serve. Revisit
-  when a second client on another machine needs a core's layout.
-- Sheprd's saved tabs win on the phone. A `herdr-app` document lists what they
-  do not hold, so a terminal in both stays in Sheprd's tab and its split.
+- Herdr 2 workspaces and their tabs live in the core's `sheprd.spaces`
+  document (`docs/shared-spaces-plan.md`), so every computer and phone showing
+  a core lists the same ones. The app's saved tabs stand in for it until any
+  client writes it.
+- Sheprd's tabs win, on the phone and the desktop alike. The Herdr desktop
+  app's `herdr-app` document lists what they do not hold, so a terminal in both
+  stays in Sheprd's tab and its split. Both read it with
+  `sheprd_session::herdr_app`. The desktop shows its spaces after the
+  workspaces it keeps, for this run only: they are never saved or written to
+  `sheprd.spaces`. Closing one hides it until Herdr drops it, and its
+  terminals keep running. A new tab or split in one is refused, because Herdr
+  would never list the new terminal.
 - No daemon of our own. Add one only for something that must run while the app
   is closed and that neither `doc.*` nor `sheprd-automate` can hold.

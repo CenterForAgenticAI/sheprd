@@ -64,3 +64,67 @@ fn a_headless_chat_fails_unless_its_agent_ended_as_expected() {
         Some(crate::Error::AgentEnded)
     ));
 }
+
+fn extra() -> crate::mcp::Server {
+    crate::mcp::Server::parse(
+        r#"{"name": "diagrams", "command": "/bin/moonframe", "args": [], "env": []}"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn claude_and_codex_get_the_chat_s_mcp_servers_on_their_command_lines() {
+    use crate::agents::Agent;
+    let servers = [extra()];
+    let text = |args: Vec<std::ffi::OsString>| {
+        args.iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+    };
+    let (args, _, given) = native(Agent::Claude, None, &servers);
+    let args = text(args);
+    let at = args.iter().position(|arg| arg == "--mcp-config").unwrap();
+    assert!(args[at + 1].contains(r#""diagrams""#), "{args:?}");
+    assert!(given);
+    let (args, _, given) = native(Agent::Codex, None, &servers);
+    assert!(text(args).contains(&r#"mcp_servers.diagrams.command="/bin/moonframe""#.to_owned()));
+    assert!(given);
+    let (args, _, given) = native(Agent::Claude, None, &[]);
+    assert!(!text(args).contains(&"--mcp-config".to_owned()) && !given);
+    let (_, _, given) = native(Agent::Pi, None, &servers);
+    assert!(!given);
+}
+
+#[test]
+fn a_custom_command_gets_the_chat_s_mcp_servers_in_its_session() {
+    let mut options = Options::command("goose".into(), vec!["acp".into()]);
+    let cwd = std::path::Path::new("/");
+    assert_eq!(agent(&options, cwd, &[]).given, crate::mcp::Given::Not);
+    options.mcp_servers = vec![extra()];
+    let given = agent(&options, cwd, &options.mcp_servers).given;
+    assert_eq!(given, crate::mcp::Given::InSession(vec![extra()]));
+    assert!(!given.reads());
+}
+
+#[test]
+fn an_agent_started_again_keeps_its_arguments_and_a_switch_drops_them() {
+    use crate::agents::Agent;
+    let args = vec![
+        std::ffi::OsString::from("--model"),
+        std::ffi::OsString::from("m"),
+    ];
+    let mut relaunch = Relaunch::new(&AgentChoice::Builtin {
+        agent: Agent::Pi,
+        args: args.clone(),
+    });
+    assert_eq!(relaunch.args(Agent::Pi), args);
+    assert_eq!(relaunch.args(Agent::Pi), args);
+    assert!(relaunch.args(Agent::Claude).is_empty());
+    // Switching back does not bring them back.
+    assert!(relaunch.args(Agent::Pi).is_empty());
+    let mut command = Relaunch::new(&AgentChoice::Command {
+        program: "agent".into(),
+        args: vec!["x".into()],
+    });
+    assert!(command.args(Agent::Pi).is_empty());
+}

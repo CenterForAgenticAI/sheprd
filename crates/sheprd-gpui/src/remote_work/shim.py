@@ -46,8 +46,21 @@ def parse(arguments):
         raise Unsupported("This command needs the full Sheprd CLI binary on the host")
     if family == "worktree":
         verb = args.pop(0) if args else "status"
+        base = None
+        if verb == "create":
+            rest, iterator = [], iter(args)
+            for arg in iterator:
+                if arg == "--base" or arg.startswith("--base="):
+                    base = next(iterator, "") if arg == "--base" else arg.split("=", 1)[1]
+                    if not base:
+                        raise ValueError("--base needs a branch or HEAD")
+                else:
+                    rest.append(arg)
+            args = rest
         if verb == "create" and len(args) <= 1:
             operation = {"op": "kept_create", "branch": args[0] if args else None}
+            if base is not None:
+                operation["base"] = base
             args = []
         elif verb in ("list", "open", "delete"):
             operation = {"op": "kept_" + verb}
@@ -265,7 +278,7 @@ def run(arguments):
         print("""Remote Herdr 2 work and tab commands [--json] [--window ID]:
   tab [list]                                   (scoped to this workspace and host)
   tab close-finished [ID...] [--dry-run]       (closes only definitively finished tabs)
-  worktree [status|mute|unmute|list|create [BRANCH]|open|delete]
+  worktree [status|mute|unmute|list|create [BRANCH] [--base BRANCH|HEAD]|open|delete]
   notes [list|get|set TEXT|clear]              (list is restricted to this host)
   scripts setup|run                            (unseen scripts ask in Sheprd)
   checkpoint restore [ID]

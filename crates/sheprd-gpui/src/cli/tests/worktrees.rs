@@ -4,6 +4,7 @@ use super::*;
 fn worktree_dialog_commands_keep_global_targeting_and_reject_extra_arguments() {
     for (verb, expected) in [
         ("list", control::WorktreeCommand::List),
+        ("groups", control::WorktreeCommand::Groups),
         ("open", control::WorktreeCommand::Open),
         ("delete", control::WorktreeCommand::Delete),
     ] {
@@ -26,7 +27,54 @@ fn worktree_dialog_commands_keep_global_targeting_and_reject_extra_arguments() {
     assert_eq!(
         invocation.command,
         control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            backend: None,
+            base: None,
             branch: Some("feature/remote".into())
         })
     );
+}
+
+#[test]
+fn create_accepts_the_four_worktree_backends() {
+    use sheprd_backend::WorktreeBackend as Backend;
+    for (name, backend) in [
+        ("herdr", Backend::HERDR),
+        ("herdr-core", Backend::CORE),
+        ("tmux", Backend::TMUX),
+        ("t3code", Backend::T3),
+    ] {
+        let options =
+            LaunchOptions::parse(["worktree", "create", "--backend", name, "feature/test"])
+                .unwrap();
+        let LaunchMode::Control(invocation) = options.mode else {
+            panic!("control command")
+        };
+        assert_eq!(
+            invocation.command,
+            control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+                branch: Some("feature/test".into()),
+                backend: Some(backend),
+                base: None,
+            })
+        );
+    }
+    assert!(LaunchOptions::parse(["worktree", "create", "--backend", "unknown"]).is_err());
+}
+
+#[test]
+fn create_takes_the_base_to_preselect() {
+    let options =
+        LaunchOptions::parse(["worktree", "create", "--base", "main", "feature/test"]).unwrap();
+    let LaunchMode::Control(invocation) = options.mode else {
+        panic!("control command")
+    };
+    assert_eq!(
+        invocation.command,
+        control::ControlCommand::Worktree(control::WorktreeCommand::Create {
+            backend: None,
+            base: Some("main".into()),
+            branch: Some("feature/test".into()),
+        })
+    );
+    assert!(LaunchOptions::parse(["worktree", "create", "--base"]).is_err());
 }

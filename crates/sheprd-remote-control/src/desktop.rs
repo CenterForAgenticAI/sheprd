@@ -15,8 +15,10 @@
 //! - [`files`]: the private files they and the records live in.
 //! - [`joining`]: what an approved claim says about the fleet, checked.
 
+pub(crate) mod broker;
 mod claim;
 pub(crate) mod connect;
+mod enroll;
 mod error;
 mod exchange;
 pub(crate) mod files;
@@ -25,6 +27,7 @@ pub(crate) mod keys;
 mod pair;
 pub(crate) mod record;
 
+pub use enroll::{run_keys, run_save};
 pub use error::{Error, Result};
 
 /// The steps `desktop-pair` takes, for other modules' tests to run them
@@ -70,12 +73,15 @@ pub fn run_pair(state_dir: Option<&Path>, name: String, link: bool) -> ExitCode 
 }
 
 /// Runs `relay-connect` until either side closes; SSH shows what goes to
-/// standard error.
+/// standard error. Reuses the local warm QUIC broker when running.
 pub fn run_connect(state_dir: Option<&Path>, host: &str) -> ExitCode {
     let Some(state_dir) = pair::state_dir(state_dir) else {
         eprintln!("relay-connect: this computer has no state directory");
         return ExitCode::from(2);
     };
+    if let Some(code) = broker::try_connect(&state_dir, host) {
+        return code;
+    }
     let result = runtime().and_then(|runtime| runtime.block_on(connect::connect(&state_dir, host)));
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -86,6 +92,23 @@ pub fn run_connect(state_dir: Option<&Path>, host: &str) -> ExitCode {
                 eprintln!("{} {}", sheprd_relay::ban::LINE_PREFIX, ban.encode());
             }
             eprintln!("relay-connect: {}", chain(&error));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Runs `relay-broker`, keeping warm QUIC connections to relays for local
+/// `relay-connect` invocations until standard input closes.
+pub fn run_broker(state_dir: Option<&Path>) -> ExitCode {
+    let Some(state_dir) = pair::state_dir(state_dir) else {
+        eprintln!("relay-broker: this computer has no state directory");
+        return ExitCode::from(2);
+    };
+    let result = runtime().and_then(|runtime| runtime.block_on(broker::serve(&state_dir)));
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("relay-broker: {}", chain(&error));
             ExitCode::FAILURE
         }
     }

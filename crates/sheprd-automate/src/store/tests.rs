@@ -1,5 +1,7 @@
 use super::*;
 
+mod bench;
+mod concurrency;
 mod migrate;
 use sheprd_automation::report::Reason;
 
@@ -19,6 +21,7 @@ fn new_run(path: &str, scheduled: Option<i64>) -> NewRun {
         scheduled,
         hash: "abc".to_owned(),
         started_at: 100,
+        input: None,
     }
 }
 
@@ -74,6 +77,7 @@ fn requests_are_taken_once() {
             &RequestKind::RunNow {
                 path: "/a.luau".to_owned(),
                 trigger: Some("deploy".to_owned()),
+                input: None,
             },
             10,
         )
@@ -93,6 +97,7 @@ fn requests_are_taken_once() {
             RequestKind::RunNow {
                 path: "/a.luau".to_owned(),
                 trigger: Some("deploy".to_owned()),
+                input: None,
             },
             RequestKind::Stop { run: 7 },
             RequestKind::Shutdown,

@@ -47,6 +47,20 @@ pub enum Error {
     T3Mode(#[from] sheprd_t3::launch::UnknownMode),
     #[error("`--branch` needs `--base`")]
     BranchWithoutBase,
+    #[error("`--mcp-server` takes an ACP McpServerStdio as JSON: {0}")]
+    InvalidMcpServer(String),
+    #[error("`--mcp-server` names `{0}` twice")]
+    DuplicateMcpServer(String),
+    #[error(
+        "unknown steer-pop format `{0}`; expected {names}",
+        names = crate::steer_hook::Format::NAMES
+    )]
+    InvalidSteerFormat(String),
+    #[error(
+        "unknown steer-install agent `{0}`; expected {names}",
+        names = crate::steer_hook::Target::NAMES
+    )]
+    InvalidSteerTarget(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -72,13 +86,20 @@ pub(crate) enum Parsed {
     Observe(ObserveOptions),
     /// Follow and steer a T3 Code thread, without starting any agent.
     T3(T3Options),
-    /// List the agents installed here, one name per line.
-    Agents,
+    /// List the agents installed here, one name per line or as JSON with
+    /// cached models, modes, and picks.
+    Agents {
+        json: bool,
+    },
     Session(crate::session_helpers::Command),
     /// This host's index of agent sessions.
     Traces(crate::traces::Command),
     /// Serve a thread's transcript file to its agent over MCP on stdio.
     ThreadMcp(sheprd_chat_protocol::thread::ThreadId),
+    /// Pop any pending hook-steered prompts from the active chat endpoint.
+    SteerPop(crate::steer_hook::PopOptions),
+    /// Install or remove this host's hook-based steering integration.
+    SteerInstall(crate::steer_hook::InstallOptions),
     Help,
     Version,
 }
@@ -104,6 +125,8 @@ pub(crate) struct Options {
     pub headless: bool,
     /// The agent's session to continue instead of starting a new one.
     pub load: Option<String>,
+    /// Stdio MCP servers given to the agent besides the chat's own.
+    pub mcp_servers: Vec<crate::mcp::Server>,
     /// The display name for a custom command.
     pub name: Option<String>,
     /// Stop rather than start a new session when the agent cannot continue
@@ -126,6 +149,7 @@ impl Options {
             cwd: None,
             headless: false,
             load: None,
+            mcp_servers: Vec::new(),
             name: None,
             require_load: false,
             thread: None,
@@ -193,12 +217,14 @@ Usage:
                          (Sheprd runs this over SSH for remote chats)
   sheprd-acp multiplex    Carry many chats' connections over stdin and stdout
                          at once (Sheprd runs this over one SSH channel)
-  sheprd-acp agents       List the agents installed here, one per line
+  sheprd-acp agents [--json]
+                         List the agents installed here (one per line, or JSON
+                         with cached models, thinking levels, modes, and picks)
   sheprd-acp restore ID   Resume this kept Herdr 2 terminal's exact chat
                          (run at its shell prompt after unexpected loss)
   sheprd-acp session-report AGENT
                         Report bounded session JSON from stdin for HC_TERMINAL_ID.
-  sheprd-acp session-install claude|codex|copilot|opencode|pi|omp|letta
+  sheprd-acp session-install claude|codex|copilot|opencode|pi|omp|letta [--locks]
                         Explicitly install this host's session reporter (Linux/macOS).
   sheprd-acp session-discover TERMINAL AGENT
                         Print the local terminal's verified session binding as JSON.
@@ -227,6 +253,12 @@ Usage:
   sheprd-acp thread-mcp --thread ID
                         Serve thread ID's conversation to its agent over MCP
                         on stdin/stdout, read-only (chats start it themselves).
+  sheprd-acp steer-pop [--format antigravity|claude|copilot|gemini|plain] [--endpoint ID] [--session-id ID]
+                        Pop pending steered prompts from SHEPRD_CHAT_ENDPOINT
+                        for the active agent session and print hook output.
+  sheprd-acp steer-install [--uninstall] antigravity|claude|copilot|gemini
+                        Explicitly install (or remove) this host's hook for
+                        mid-turn steering without cancelling the running turn.
   sheprd-acp mirror codex|claude FILE [--pane ID] [--endpoint ID]
                         Watch an existing JSONL transcript, read-only; starts
                         no agent and changes no Herdr pane metadata. Prints
@@ -267,6 +299,12 @@ Options:
   --thread ID    Keep the continued session in thread ID, its transcript
                  and agents, rather than a new thread
   --name NAME    The name to show for a custom command
+  --mcp-server JSON
+                 Also give the agent this stdio MCP server, as ACP's
+                 McpServerStdio: {\"name\": NAME, \"command\": PATH,
+                 \"args\": [..], \"env\": [{\"name\": VAR, \"value\": TEXT}]}.
+                 Repeatable; ACP agents get it in their sessions, Claude
+                 and Codex on their command lines, Pi not at all
   --brief-file FILE
                  Send FILE's text as the first prompt, marked as another
                  agent's brief, then remove FILE (sheprd chat new --prompt)
@@ -319,10 +357,15 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
         }
         Some("agents") => {
             args.next();
-            return match args.next() {
-                Some(extra) => Err(Error::UnknownOption(extra)),
-                None => Ok(Parsed::Agents),
-            };
+            let mut json = false;
+            for arg in args {
+                match arg.to_str() {
+                    Some("--json") => json = true,
+                    Some("-h" | "--help") => return Ok(Parsed::Help),
+                    _ => return Err(Error::UnknownOption(arg)),
+                }
+            }
+            return Ok(Parsed::Agents { json });
         }
         Some("multiplex") => {
             args.next();
@@ -364,6 +407,14 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
             args.next();
             return crate::thread_mcp::parse(args).map(Parsed::ThreadMcp);
         }
+        Some(crate::steer_hook::POP_COMMAND) => {
+            args.next();
+            return crate::steer_hook::parse_pop(args);
+        }
+        Some(crate::steer_hook::INSTALL_COMMAND) => {
+            args.next();
+            return crate::steer_hook::parse_install(args);
+        }
         Some("observe") => {
             args.next();
             return observe(args);
@@ -389,6 +440,17 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Parsed, 
                 options.require_load = true;
             }
             Some("--name") => options.name = Some(utf8(args.next(), "--name")?),
+            Some("--mcp-server") => {
+                let server = crate::mcp::Server::parse(&utf8(args.next(), "--mcp-server")?)?;
+                if options
+                    .mcp_servers
+                    .iter()
+                    .any(|given| given.name == server.name)
+                {
+                    return Err(Error::DuplicateMcpServer(server.name));
+                }
+                options.mcp_servers.push(server);
+            }
             Some("--thread") => {
                 let id = utf8(args.next(), "--thread")?;
                 options.thread = Some(id.parse().map_err(|_| Error::InvalidThread(id))?);

@@ -184,6 +184,14 @@ async fn a_removed_members_own_host_is_no_removed_host() {
     let (a, b) = (Node::new(http, 1).await, Node::new(http, 2).await);
     assert_eq!(a.ask(Ask::Found), Answer::Done);
     join(&a, &b);
+    let b_host = a
+        .view()
+        .hosts
+        .iter()
+        .find(|host| host.added_by == b.me())
+        .unwrap()
+        .id
+        .clone();
     a.ask(Ask::Remove {
         member: b.me(),
         also_members: Vec::new(),
@@ -194,4 +202,11 @@ async fn a_removed_members_own_host_is_no_removed_host() {
         a.ask(Ask::RemovedHosts),
         Answer::Hosts { hosts: Vec::new() }
     );
+    // `RemovedMemberHosts` DOES include the removed member's own CA host id
+    // (and any plain SSH host key ids), so automatic merging never re-invites
+    // or auto-shares a removed member.
+    let Answer::Hosts { hosts } = a.ask(Ask::RemovedMemberHosts) else {
+        panic!("expected host list");
+    };
+    assert!(hosts.contains(&b_host), "{hosts:?} should contain {b_host}");
 }

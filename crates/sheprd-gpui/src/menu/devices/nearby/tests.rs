@@ -9,14 +9,22 @@ const STUDIO: &str = "1A2B3C4D-5E6F-7081-92A3-B4C5D6E7F809";
 /// The page as it opens, scanning with no helper behind it.
 pub(super) fn open(view: &mut SheprdWindow, cx: &mut Context<SheprdWindow>) {
     let link = super::link::input(view, cx);
+    let fingerprint = super::fingerprint_input(view, cx);
     view.menu.nearby_setup = Some(NearbySetup {
+        discovery_id: super::next_attempt(),
         attempt: super::next_attempt(),
         found: Vec::new(),
+        remote_hosts: Vec::new(),
+        remote_searching: 0,
+        discovery_cancel: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        enroll_cancel: None,
+        _remote_tasks: Vec::new(),
         error: None,
         pairing: None,
         radio: None,
         scanner: None,
         link,
+        fingerprint,
         step: Step::Looking,
         _poll: None,
     });
@@ -209,4 +217,176 @@ fn a_reopened_page_never_reuses_an_attempt() {
     let closed = super::next_attempt();
     let reopened = super::next_attempt();
     assert_ne!(closed, reopened);
+}
+
+#[gpui::test]
+fn remote_hosts_count_for_the_rail_and_render_and_cancel_enrolling(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    view.update_in(cx, |view, _, cx| {
+        let setup = view.menu.nearby_setup.as_mut().unwrap();
+        setup.remote_hosts.push(super::hosts::DiscoveredHost {
+            via_id: "ssh:m4max".into(),
+            via_label: "m4max".into(),
+            via_target: sheprd_client::ConnectTarget::Ssh {
+                target: "penso@m4max".into(),
+                session: "default".into(),
+            },
+            profile_id: "0123456789abcdef0123456789abcdef".into(),
+            label: "studio".into(),
+            target: "penso@studio".into(),
+            session: "default".into(),
+        });
+        assert_eq!(setup.found(), 1);
+        view.nearby_event(found(STUDIO, "Studio BT"), cx);
+        assert_eq!(super::tests::setup(view).found(), 2);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("nearby-setup-remote-hosts").is_some());
+    assert!(cx.debug_bounds("nearby-remote-host-0").is_some());
+
+    // Pressing Escape during Step::Enrolling cancels and returns to Step::Looking.
+    view.update_in(cx, |view, window, cx| {
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let setup = view.menu.nearby_setup.as_mut().unwrap();
+        setup.enroll_cancel = Some(std::sync::Arc::clone(&cancel));
+        setup.step = Step::Enrolling {
+            computer: "studio".into(),
+            via: "m4max".into(),
+        };
+        let escape = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: gpui::Modifiers::default(),
+                key: "escape".into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        view.add_nearby_key(&escape, window, cx);
+        assert!(cancel.load(std::sync::atomic::Ordering::Acquire));
+        assert_eq!(super::tests::setup(view).step, Step::Looking);
+        assert_eq!(view.menu.page, Some(Page::AddNearby));
+    });
+}
+
+#[gpui::test]
+fn stale_discovery_callbacks_do_not_modify_reopened_dialog(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let known = super::hosts::KnownLocal::from_endpoints("macbook", []);
+    let discovered = |label: &str, target: &str| super::hosts::DiscoveredHost {
+        via_id: "ssh:m4max".into(),
+        via_label: "m4max".into(),
+        via_target: sheprd_client::ConnectTarget::Ssh {
+            target: "penso@m4max".into(),
+            session: "default".into(),
+        },
+        profile_id: "0123456789abcdef0123456789abcdef".into(),
+        label: label.into(),
+        target: target.into(),
+        session: "default".into(),
+    };
+    view.update_in(cx, |view, _, cx| {
+        let old_discovery = setup(view).discovery_id;
+        // Reopen the dialog with a fresh discovery_id and 2 peers searching.
+        open(view, cx);
+        let new_discovery = setup(view).discovery_id;
+        assert_ne!(old_discovery, new_discovery);
+        view.menu.nearby_setup.as_mut().unwrap().remote_searching = 2;
+
+        // Stale callback from the closed dialog must be ignored.
+        view.apply_remote_hosts(
+            old_discovery,
+            &known,
+            vec![discovered("Stale", "penso@stale.example.com")],
+            cx,
+        );
+        assert_eq!(setup(view).remote_searching, 2);
+        assert!(setup(view).remote_hosts.is_empty());
+
+        // Advancing `attempt` (e.g. picking/cancelling a Bluetooth pair) keeps
+        // the current opening's discovery active.
+        view.stop_nearby_pairing(cx);
+        view.apply_remote_hosts(
+            new_discovery,
+            &known,
+            vec![discovered("Studio", "penso@studio.local")],
+            cx,
+        );
+        assert_eq!(setup(view).remote_searching, 1);
+        assert_eq!(setup(view).remote_hosts.len(), 1);
+        assert_eq!(setup(view).remote_hosts[0].label, "Studio");
+    });
+}
+
+#[gpui::test]
+fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    let pending = super::hosts::PendingInspection {
+        host: super::hosts::DiscoveredHost {
+            via_id: "ssh:m4max".into(),
+            via_label: "m4max".into(),
+            via_target: sheprd_client::ConnectTarget::Ssh {
+                target: "penso@m4max".into(),
+                session: "default".into(),
+            },
+            profile_id: "0123456789abcdef0123456789abcdef".into(),
+            label: "Studio".into(),
+            target: "penso@studio.local".into(),
+            session: "default".into(),
+        },
+        computer: "Studio".into(),
+        user: "penso".into(),
+        host_keys: vec!["ssh-ed25519 AAAA".into()],
+        fingerprints: vec![super::hosts::HostKeyFingerprint {
+            kind: "ED25519".into(),
+            fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+            host_file: "/etc/ssh/ssh_host_ed25519_key.pub".into(),
+        }],
+        service: super::hosts::EnrollService::Daemon,
+    };
+    view.update_in(cx, |view, window, cx| {
+        view.menu.nearby_setup.as_mut().unwrap().step = Step::ConfirmHostKey(Box::new(pending));
+        // Clicking Trust and add without a matching pasted fingerprint must be
+        // refused and stay on ConfirmHostKey without starting enrollment.
+        view.confirm_remote_host(window, cx);
+        assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
+        assert!(setup(view).error.is_some());
+
+        // A wrong pasted fingerprint is also refused.
+        let fp = setup(view).fingerprint.clone();
+        fp.update(cx, |input, cx| {
+            input.set_text_at("SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", 0, cx);
+        });
+        view.confirm_remote_host(window, cx);
+        assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
+        assert!(setup(view).error.is_some());
+
+        // Pressing Enter must never trust a peer-reported host key.
+        let enter = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: gpui::Modifiers::default(),
+                key: "enter".into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        view.add_nearby_key(&enter, window, cx);
+        assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
+
+        // Pressing Escape cancels cleanly back to Looking without saving.
+        let escape = gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: gpui::Modifiers::default(),
+                key: "escape".into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        view.add_nearby_key(&escape, window, cx);
+        assert_eq!(setup(view).step, Step::Looking);
+        assert_eq!(view.menu.page, Some(Page::AddNearby));
+    });
 }

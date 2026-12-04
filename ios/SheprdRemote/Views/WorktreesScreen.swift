@@ -64,9 +64,7 @@ struct WorktreesScreen: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isSelected)
         } else {
-            NavigationLink {
-                WorkspaceScreen(key: target).makesRoomForConnectionToast()
-            } label: {
+            StackLink(.workspace(target)) {
                 WorkspaceRow(workspace: workspace, repositoryLabel: repositoryLabel)
             }
         }
@@ -100,7 +98,7 @@ private struct RepositoryCard: View {
 }
 
 /// A computer above its checkouts, and whether the phone reaches it.
-private struct ComputerHeader: View {
+struct ComputerHeader: View {
     @Environment(AppModel.self) private var model
     var device: String
 

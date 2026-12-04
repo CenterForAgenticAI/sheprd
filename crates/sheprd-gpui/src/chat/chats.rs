@@ -5,10 +5,12 @@ mod connect;
 mod diagnostics;
 #[cfg(feature = "diagram")]
 mod diagrams;
+mod input;
 mod retry;
 mod room;
 
 pub(crate) use connect::connect;
+pub(crate) use input::{ChatInput, SendButton};
 pub(crate) use room::Seen;
 
 use super::{
@@ -50,30 +52,8 @@ pub(crate) enum Menu {
     Settings,
     /// The person's text shortcuts, from the composer's button.
     Shortcuts,
-}
-
-/// What takes the user's typing in a chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ChatInput {
-    /// The chat's own composer, which sends prompts.
-    Composer,
-    /// Nothing: the transcript takes no prompts, and an inert focus keeps
-    /// keys from reaching the terminal beneath the chat.
-    ReadOnly,
-    /// An observed live agent's own editor, in its terminal below the
-    /// conversation. Its mirrored transcript is read-only as well.
-    Terminal,
-}
-
-/// The composer's round button.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SendButton {
-    /// Nothing to send: shown, but does nothing.
-    Off,
-    /// Sends the prompt, queued behind a running turn.
-    Send,
-    /// Cancels the running turn.
-    Stop,
+    /// The automations that can run on this chat's pull request.
+    Automations,
 }
 
 pub(crate) struct ChatPane {
@@ -95,6 +75,8 @@ pub(crate) struct ChatPane {
     /// The version of the kept draft this composer restored or last wrote,
     /// the only one it may clear (`super::drafts`).
     pub(crate) draft_seen: super::drafts::Seen,
+    /// The composer's share of the draft the chat's program keeps.
+    pub(crate) shared_draft: super::drafts::shared::SharedDraft,
     /// The message effects met and playing.
     pub(crate) effects: super::effects::Effects,
     /// The last command this window could not send.
@@ -147,6 +129,7 @@ pub(crate) struct ChatPane {
     pub(crate) shortcuts: crate::motion::Toggle,
     /// Whether the steps running now show in full under the working row.
     pub(crate) steps: crate::motion::Toggle,
+    pub(super) tool_pane: super::tool_pane::ToolPane,
     pub(crate) target: Target,
     /// Expose more of an existing agent's original editor and dialogs inline.
     pub(crate) terminal_size: super::terminal::InputSize,
@@ -159,6 +142,8 @@ pub(crate) struct ChatPane {
     pub(crate) uploads: Vec<crate::upload_chips::Upload>,
     /// The picture shown large over the chat, while one is.
     pub(crate) viewer: Option<super::view::viewer::Viewer>,
+    /// Voice mode over the chat, while it is open (`super::talk`).
+    pub(crate) voice: Option<Box<super::talk::Talk>>,
     /// Interactive message state, scoped to this pane and transcript revision.
     pub(crate) widgets: super::widgets::State,
 }
@@ -190,9 +175,12 @@ impl ChatPane {
             && self.session.since().map(|cursor| cursor.epoch) == cursor.map(|cursor| cursor.epoch)
     }
 
-    /// The handle that takes the chat's typing; its original terminal takes
-    /// it instead for an observed agent.
+    /// The handle that takes the chat's typing, voice mode's while it is
+    /// open; its original terminal takes it instead for an observed agent.
     pub(crate) fn input_focus(&self, cx: &App) -> Option<FocusHandle> {
+        if let Some(focus) = self.voice.as_ref().and_then(|talk| talk.open_focus()) {
+            return Some(focus.clone());
+        }
         match self.input() {
             ChatInput::Composer => self
                 .composer
@@ -215,6 +203,7 @@ impl ChatPane {
             .chain(self.read_only_focus.iter().cloned())
             .chain(self.text_focus.iter().cloned())
             .chain(self.viewer.iter().map(|viewer| viewer.focus().clone()))
+            .chain(self.voice.iter().map(|talk| talk.focus().clone()))
     }
 
     /// The reader or a keyboard control in one of its rows.
@@ -258,6 +247,7 @@ impl ChatPane {
             composer_typed: None,
             dialed: None,
             draft_seen: None,
+            shared_draft: Default::default(),
             effects: Default::default(),
             error: None,
             expanded: HashSet::new(),
@@ -288,6 +278,7 @@ impl ChatPane {
             view_stale: false,
             shortcuts: Default::default(),
             steps: Default::default(),
+            tool_pane: Default::default(),
             target,
             terminal_size: Default::default(),
             text_drag: Default::default(),
@@ -296,6 +287,7 @@ impl ChatPane {
             uploading: 0,
             uploads: Vec::new(),
             viewer: None,
+            voice: None,
             widgets: Default::default(),
         }
     }
@@ -351,21 +343,14 @@ impl ChatPane {
         }
     }
 
-    fn start(&mut self, now: Instant, connect: &mut Connect<'_>) {
+    fn start(&mut self, now: Instant, order: usize, total: usize, connect: &mut Connect<'_>) {
         self.retry_at = None;
         self.generation += 1;
         self.session.begin();
         let resend = self.session.resend();
         let since = self.session.since();
         self.dialed = Some((Instant::now(), self.session.snapshots()));
-        tracing::debug!(
-            pane = %self.target.pane_id,
-            transport = self.target.route.transport_label(),
-            attempt = self.generation,
-            resumes = since.is_some(),
-            shown = self.available(),
-            "Chat connecting"
-        );
+        diagnostics::connecting(self, since.is_some(), order, total);
         match connect(&self.target, since, resend) {
             Ok(link) => self.link = Some((self.generation, link)),
             // The lookup has not returned yet: try again next poll. This is
@@ -376,15 +361,8 @@ impl ChatPane {
     }
 
     fn fail(&mut self, error: &Error, now: Instant) {
-        tracing::debug!(
-            %error,
-            pane = %self.target.pane_id,
-            transport = self.target.route.transport_label(),
-            welcomed = self.session.welcomed(),
-            had_transcript = self.session.synced(),
-            before_live_ms = self.dialed.take().map(|(at, _)| super::millis_since(at)),
-            "Chat connection ended"
-        );
+        let before_live_ms = self.dialed.take().map(|(at, _)| super::millis_since(at));
+        diagnostics::ended(self, error, before_live_ms);
         self.link = None;
         self.session.lost(error);
         self.menu = None;
@@ -440,14 +418,11 @@ impl ChatPane {
         if self.session.live() {
             self.failures = 0;
             if let Some((at, snapshots)) = self.dialed.take() {
-                tracing::info!(
-                    pane = %self.target.pane_id,
-                    transport = self.target.route.transport_label(),
-                    attempt = self.generation,
-                    connect_ms = super::millis_since(at),
-                    snapshot = self.session.snapshots() > snapshots,
-                    entries = self.session.transcript().entries.len(),
-                    "Chat connection live"
+                diagnostics::live(
+                    self,
+                    super::millis_since(at),
+                    self.session.snapshots() > snapshots,
+                    shown,
                 );
             }
         }
@@ -469,6 +444,7 @@ impl ChatPane {
 
     /// Brings the list and the prepared bodies up to the transcript.
     fn sync_view(&mut self) {
+        let started = Instant::now();
         let keys = self.session.keys();
         let history = self.list_snapshots != self.session.snapshots();
         if history {
@@ -496,12 +472,15 @@ impl ChatPane {
             }
         }
         self.list_keys = keys;
+        self.sync_tool_pane(history);
         // Entries the program dropped to keep its transcript bounded do not
         // come back, so neither does what was remembered of them.
         let entries = &self.session.transcript().entries;
         self.expanded
             .retain(|id| entries.binary_search_by_key(id, |entry| entry.id).is_ok());
+        let text_started = Instant::now();
         self.refresh_text();
+        let text_ms = super::millis_since(text_started);
         self.widgets.retain(&self.prepared);
         let prepared = &self.prepared;
         self.effects.sync(
@@ -510,6 +489,7 @@ impl ChatPane {
             history,
             crate::motion::now(),
         );
+        diagnostics::view_synced(self, history, super::millis_since(started), text_ms);
     }
 
     /// Starts the list over for `keys`: at its end, unless the user left it
@@ -596,6 +576,7 @@ impl ChatPane {
     /// folding a card changes what can be selected without changing it. Only
     /// entries whose visible content changed are reprojected.
     pub(crate) fn refresh_text(&mut self) {
+        self.prepared.set_inspected_tool(self.tool_pane.inspected);
         self.prepared.set_expanded(&self.expanded);
         self.prepared
             .set_diagram_sources(self.code.diagram_sources());
@@ -663,7 +644,7 @@ pub(crate) struct Chats {
     measured_code: (bool, bool, crate::config::HtmlRender),
     /// The locale the panes' prepared text was last drawn in.
     measured_locale: Option<sheprd_i18n::Locale>,
-    measured_width: u16,
+    measured_width: (u16, bool),
     /// Chat pages opened so far, which numbers the next one.
     #[cfg(any(target_os = "macos", windows))]
     pub(crate) opened_pages: u64,
@@ -684,6 +665,8 @@ pub(crate) struct Chats {
     pub(crate) program: super::Program,
     /// Whether that program lets a new chat switch agents.
     pub(crate) program_choice: super::start::AgentChoice,
+    /// Whether that program takes a brief (`--brief-file`).
+    pub(crate) program_briefs: bool,
     /// Exact pane/process/host targets the user turned back to their terminal.
     /// Two panes may legitimately observe the same session endpoint.
     raw: HashSet<Target>,
@@ -797,7 +780,7 @@ impl Chats {
         true
     }
 
-    pub(crate) fn rewidth(&mut self, width: u16) -> bool {
+    pub(crate) fn rewidth(&mut self, width: (u16, bool)) -> bool {
         if self.measured_width == width {
             return false;
         }
@@ -846,24 +829,7 @@ impl Chats {
         now: Instant,
         connect: &mut Connect<'_>,
     ) -> bool {
-        let before = self.panes.len();
-        let mut kept = Vec::with_capacity(before);
-        for mut pane in std::mem::take(&mut self.panes) {
-            if targets.contains(&pane.target) {
-                kept.push(pane);
-                continue;
-            }
-            pane.prepared.visuals.clear();
-            self.released.extend(pane.prepared.visuals.take_released());
-            #[cfg(any(target_os = "macos", windows))]
-            self.closed_pages
-                .extend(pane.pages.drain(..).map(|page| page.id));
-            if known.contains(&pane.target) {
-                self.set_aside(pane, now);
-            }
-        }
-        self.panes = kept;
-        let mut changed = self.panes.len() != before;
+        let mut changed = self.detach_unmatched(&targets, known, now);
         let mut panes = Vec::with_capacity(targets.len());
         for target in targets {
             let index = self.panes.iter().position(|pane| pane.target == target);
@@ -879,7 +845,8 @@ impl Chats {
         self.resting.retain(known);
         self.raw.retain(|target| known.contains(target));
         self.parked.retain(|target, _| known.contains(target));
-        for pane in &mut self.panes {
+        let total = self.panes.len();
+        for (order, pane) in self.panes.iter_mut().enumerate() {
             if pane.target.existing.is_some() && self.existing.take_dismissed(&pane.target.pane_id)
             {
                 self.raw.insert(pane.target.clone());
@@ -888,7 +855,7 @@ impl Chats {
                 pane.link.is_none() && !pane.permanent && pane.retry_at.is_none_or(|at| at <= now);
             if due {
                 let loading = pane.loading();
-                pane.start(now, connect);
+                pane.start(now, order, total, connect);
                 changed |= loading != pane.loading();
             }
         }

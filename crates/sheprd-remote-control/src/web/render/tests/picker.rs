@@ -2,6 +2,7 @@ use super::*;
 
 fn folders() -> Folders {
     Folders {
+        home: None,
         recent: vec!["/srv/code/agent-launcher".into()],
         roots: vec![
             (

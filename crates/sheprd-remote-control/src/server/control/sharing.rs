@@ -35,23 +35,39 @@ pub(crate) fn answer(state: &Shared, runtime: &Handle, request: Request) -> Resp
             pane,
             history,
             include_tools,
-        } => match sharing.preview(&state.hub, &pane, history, include_tools) {
-            Ok(preview) => Response::SharePreview(preview),
-            Err(error) => map_error(error),
-        },
+            endpoint,
+            source,
+        } => {
+            let result = match source.as_ref() {
+                Some(source) => {
+                    runtime.block_on(sharing.preview_remote(source, &pane, history, include_tools))
+                }
+                None => {
+                    sharing.preview(&state.hub, &pane, endpoint.as_ref(), history, include_tools)
+                }
+            };
+            match result {
+                Ok(preview) => Response::SharePreview(preview),
+                Err(error) => map_error(error),
+            }
+        }
         Request::ShareCreate {
             pane,
             history,
             include_tools,
             lifetime_secs,
             relay,
+            endpoint,
+            source,
         } => {
             let request = crate::sharing::service::CreateRequest {
                 pane: &pane,
+                endpoint: endpoint.as_ref(),
                 history,
                 include_tools,
                 lifetime: Duration::from_secs(lifetime_secs),
                 relay: relay.as_deref(),
+                source: source.as_ref(),
             };
             match runtime.block_on(sharing.create(&state.hub, state.relay.as_deref(), request)) {
                 Ok(created) => Response::ShareCreated(created),
@@ -80,9 +96,10 @@ fn map_error(error: ServiceError) -> Response {
         ServiceError::UnknownChat(_) => ErrorCode::UnknownChat,
         ServiceError::NoRelays => ErrorCode::NoRelays,
         ServiceError::UnknownShare => ErrorCode::UnknownShare,
-        ServiceError::NotReady | ServiceError::Sharing(_) | ServiceError::Relay(_) => {
-            ErrorCode::Other
-        }
+        ServiceError::NotReady
+        | ServiceError::RemoteAttach(_)
+        | ServiceError::Sharing(_)
+        | ServiceError::Relay(_) => ErrorCode::Other,
     };
     Response::Error {
         code,

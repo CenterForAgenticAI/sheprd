@@ -3,7 +3,8 @@
 use crate::control::protocol::{
     app::HostInfo,
     hosts::{
-        CheckInfo, CommentInfo, LoadInfo, LocalPorts, Ports, PrInfo, Reply, RoomState, UsagePick,
+        CheckInfo, CommentInfo, LoadInfo, LocalPorts, Ports, PrInfo, Reply, RoomState,
+        UpdateSkipped, UpdateTarget, UsagePick,
     },
 };
 use std::fmt::Write as _;
@@ -138,6 +139,55 @@ pub(super) fn no_update(host: &str, note: Option<&str>) -> String {
         Some(note) => format!("Nothing to update on {host}: {note}"),
         None => format!("Sheprd on {host} offers no newer release"),
     }
+}
+
+pub(in crate::control::client) fn update_batch(
+    targets: &[UpdateTarget],
+    skipped: &[UpdateSkipped],
+    fleet: bool,
+) -> String {
+    let mut lines = Vec::new();
+    if targets.is_empty() {
+        lines.push(if fleet {
+            "No Sheprd in the fleet can update right now".to_owned()
+        } else {
+            "No Sheprd can update right now".to_owned()
+        });
+    } else {
+        let count = targets.len();
+        let noun = if count == 1 { "machine" } else { "machines" };
+        let scope = if fleet { "across the fleet " } else { "" };
+        lines.push(format!(
+            "Asked to update Sheprd {scope}on {count} {noun}; they update only once the user confirms:"
+        ));
+        for target in targets {
+            let mut line = format!("  {}", target.host);
+            match (target.offered, &target.current, &target.latest) {
+                (true, Some(current), Some(latest)) => {
+                    let _ = write!(line, " ({current} -> {latest})");
+                }
+                (true, None, Some(latest)) => {
+                    let _ = write!(line, " (-> {latest})");
+                }
+                (true, _, None) => line.push_str(" (update available)"),
+                (false, Some(current), _) => {
+                    let _ = write!(line, " ({current}, check and update if newer)");
+                }
+                (false, None, _) => line.push_str(" (check and update if newer)"),
+            }
+            if target.local {
+                line.push_str(" [this computer, updates last]");
+            }
+            lines.push(line);
+        }
+    }
+    if !skipped.is_empty() {
+        lines.push("Skipped:".to_owned());
+        for item in skipped {
+            lines.push(format!("  {}: {}", item.host, item.reason));
+        }
+    }
+    lines.join("\n")
 }
 
 pub(super) fn hosts(hosts: &[HostInfo]) -> String {

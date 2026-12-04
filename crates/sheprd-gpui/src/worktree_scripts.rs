@@ -20,6 +20,7 @@
 //! herdr-core terminals; see [`kept`].
 // i18n: migrated
 
+mod background_line;
 mod config;
 mod error;
 mod include;
@@ -27,12 +28,12 @@ mod kept;
 mod launch;
 mod trust;
 
-pub(crate) use config::{Config, PATH as CONFIG_PATH, read as read_config};
+pub(crate) use config::{Config, PATH as CONFIG_PATH, checkout_removed, read as read_config};
 pub(crate) use error::Error;
 pub(crate) use kept::Kept;
 #[cfg(feature = "cloud")]
 pub(crate) use launch::SCRIPT_ENV;
-pub(crate) use launch::{Checkout, command_line, created_tab, main_checkout};
+pub(crate) use launch::{Checkout, command_line, created_tab, created_tab_terminal, main_checkout};
 pub(crate) use trust::{Grant, Trust};
 
 use crate::{
@@ -184,6 +185,7 @@ impl SheprdWindow {
         if located {
             self.read_worktree_scripts(cx);
         }
+        cx.notify();
         Ok(())
     }
 
@@ -254,6 +256,7 @@ impl SheprdWindow {
                     config
                 });
                 this.worktree_scripts_read(result, cx);
+                cx.notify();
             })
             .ok();
         })
@@ -351,6 +354,7 @@ impl SheprdWindow {
                 launch::tab_params(&job.launch.workspace, checkout, kind, script),
             )?;
         job.step = Step::Opening(request);
+        cx.notify();
         Ok(())
     }
 
@@ -415,6 +419,7 @@ impl SheprdWindow {
                 if dismissed {
                     // Nothing runs, and an archive removes nothing.
                     self.worktree_script = None;
+                    cx.notify();
                 }
                 return;
             }
@@ -449,15 +454,36 @@ impl SheprdWindow {
             Err(error) => return self.fail_worktree_script(error, cx),
         };
         let line = command_line(job.launch.kind, job.launch.force);
-        let (boot, endpoint) = (job.launch.boot.clone(), job.launch.endpoint_id.clone());
+        let (boot, endpoint, workspace, kind, checkout) = (
+            job.launch.boot.clone(),
+            job.launch.endpoint_id.clone(),
+            job.launch.workspace.clone(),
+            job.launch.kind,
+            job.launch
+                .checkout
+                .as_ref()
+                .map(|checkout| checkout.path.clone())
+                .unwrap_or_default(),
+        );
         if let Err(error) = self.type_script_line(&boot, &pane, line) {
             return self.fail_worktree_script(error, cx);
         }
+        if kind == ScriptKind::Archive {
+            let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+            crate::browser::Store::update(cx, |store| {
+                store.mark_archiving_herdr_workspace(&scope, &boot, &workspace, &tab, &checkout)
+            });
+        }
         self.worktree_script = None;
         self.navigate_endpoint(&endpoint, NavigationTarget::Tab(&tab), cx);
+        cx.notify();
     }
 
     /// Type the fixed line that runs a script into the pane its tab made.
+    ///
+    /// Uses `ClientShellPaneInput`, which Herdr only accepts while this client
+    /// is viewing `pane` with no popup open; for background panes, use
+    /// [`Self::send_background_script_line`].
     pub(crate) fn type_script_line(&self, boot: &str, pane: &str, line: &str) -> crate::Result<()> {
         let handle = self.endpoints[self.selected_endpoint]
             .connection
@@ -479,6 +505,34 @@ impl SheprdWindow {
     /// one script reply slot, so one starts at a time.
     pub(crate) fn script_slot_busy(&self) -> bool {
         self.overview_reopening() || self.script_job_busy()
+    }
+
+    /// What is holding the shared tab-start slot, shown in the status bar
+    /// while the operation is pending.
+    pub(crate) fn script_slot_status(&self) -> Option<String> {
+        if let Some(job) = &self.worktree_script {
+            return Some(match (&job.step, job.launch.kind) {
+                (Step::Locating(_) | Step::Reading, ScriptKind::Setup) => {
+                    fl!("status-bar-checking-worktree-setup")
+                }
+                (Step::Locating(_) | Step::Reading, _) => {
+                    fl!("status-bar-preparing-worktree-script")
+                }
+                (Step::Asking { .. }, _) => fl!("status-bar-worktree-script-approval"),
+                (Step::Opening(_), _) => fl!("status-bar-opening-worktree-script"),
+            });
+        }
+        if self.chat_starting() {
+            return Some(fl!("status-bar-opening-chat-tab"));
+        }
+        if self.overview_reopening() {
+            return Some(fl!("status-bar-reopening-agent-tab"));
+        }
+        #[cfg(feature = "cloud")]
+        if self.cloud_setup.is_some() {
+            return Some(fl!("status-bar-preparing-cloud-setup"));
+        }
+        None
     }
 
     /// Whether a worktree or cloud device script, or a new chat, holds the
@@ -577,7 +631,12 @@ impl SheprdWindow {
                 None => Err(Error::Checkout.into()),
             }
         } else if current {
-            self.queue_worktree_removal(&job.launch.boot, &job.launch.workspace, job.launch.force)
+            self.queue_worktree_removal(
+                &job.launch.boot,
+                &job.launch.workspace,
+                job.launch.force,
+                cx,
+            )
         } else {
             Err(crate::Error::StaleConnection)
         };

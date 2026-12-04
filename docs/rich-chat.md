@@ -102,6 +102,18 @@ found on this machine's `PATH`: Sheprd asks for the choice only when the
 program's `--help` offers `--choose`. The other launcher placements put a
 button per agent in the strip instead, and those chats can switch too.
 
+To see only the agents you use on a host, turn the others off in **Settings >
+Chat > Agents**, or name them in `[chat] agents` (`sheprd config set chat.agents
+'["pi"]'`) for this computer and `[chat.host_agents]` for remote hosts. Left
+out, every agent that host's `sheprd-acp` reports installed is offered, and
+Settings > Chat shows the models, thinking levels, and modes each host's
+`sheprd-acp agents --json` cached for it. The list narrows the tab strip's
+launcher, the group menu, the composer's agent menu (the running agent still
+shows there), and the new worktree dialog's chat row for that host; at least
+one agent stays on. A chat started by name, as `sheprd chat new codex` does,
+still starts. The phone's agent menu comes from the chat's own program and is
+not narrowed.
+
 ## Chats in Herdr 2 panes
 
 In a Herdr 2 (herdr-core) tab, starting a chat from the tab strip's launcher
@@ -443,6 +455,22 @@ composer shows that meter in its header, when the pane is wide enough.
 
 ## Tool calls
 
+During a turn, the tool activity pane above the composer shows up to five rows.
+Its header counts the turn's calls and how many are running, waiting, failed,
+and done. By default, **Timeline** shows calls in the order they started; scroll
+up to read earlier calls and click **Latest** to follow new calls again.
+**By tool** groups calls by kind, and commands by the program they
+run (`git`, `cargo`, `bun`), so an agent that runs everything through one shell
+tool still shows what it did. Each group shows its count and latest call, and
+a command that starts with `cd DIR &&` shows the folder as a tag before what
+ran there. A group keeps pending, running, failed and stopped states visible even
+when a newer call succeeds. Expand the group to inspect individual calls.
+A running call shows how long it has run.
+Screen readers can expand and collapse both groups and completed-turn summaries.
+At the end of the turn, click the tool-call count beneath the
+reply to reopen the pane. Selecting a call opens its original card at its place
+in the conversation. Permission requests stay beside the composer.
+
 A folded tool call says what it did: the command, file, search, or sub-agent
 task. Click anywhere on its header to open or fold it. Screen readers hear the
 same expanded state and can use the Expand and Collapse actions.
@@ -643,6 +671,21 @@ computer's and every connected SSH host's that has the program, keeps the
 latest edit, and offers it to the others, so an edit made anywhere reaches all
 of them. A host without the program is skipped.
 
+Automations can run on a chat too. When the chat's host has an approved
+automation whose trigger runs `for_each = "pr"` (see
+[Automations](automations.md)), an automations button shows beside the
+shortcuts button. Its popover names the chat's pull request, switches between
+**This chat's PR** and **All open PRs**, and lists those automations, each
+with **Run**. **This chat's PR** runs the trigger once, for the pull request of
+the agent in this pane (`sheprd-automate run-now SCRIPT --trigger NAME --pane
+PANE`); **All open PRs** runs it as its schedule does. The run then shows in a
+strip over the composer: the automation and where it is, the PR, and a row
+per `pr_check` with a pass, fail or pending mark. **Stop** ends it while it
+goes; once it ends, the strip says whether every check passed or the agent was
+prompted, and × dismisses it. Clicking its title opens the run in the
+Automations section. The automations listed are those of the chat's
+repository: its checkout, or one of the worktrees Herdr makes for it.
+
 During a turn, Enter or Send queues the message for the next turn. Queued
 messages appear above the composer in send order. Click × to withdraw one.
 
@@ -653,7 +696,11 @@ agent takes it, then the message appears in the conversation. If the turn
 ends first, the message goes as a follow-up.
 
 On other agents, **Send now** stops the running turn and sends the selected
-message first. With the agent idle, **Send now** starts a turn.
+message first. For ACP agents that support lifecycle hooks (Antigravity, Gemini
+CLI, Copilot CLI, or Claude via `--acp`), run
+`sheprd-acp steer-install <agent>` once on that host to steer on the next tool
+or invocation step without stopping the running turn. With the agent idle,
+**Send now** starts a turn.
 **Stop** keeps what you typed: queued prompts, and those still marked
 **Steering**, wait marked **Held**, and no later turn sends them on its own.
 Send one now, or withdraw it with ×; a new prompt goes at once meanwhile.
@@ -779,6 +826,37 @@ host. Embedded HTML pages use the platform webview; see the
 [Linux browser plan](linux-browser-plan.md). Rich chat does not provide hosted
 ChatGPT services such as account history, voice/video chat or hosted tools.
 
+## Voice mode
+
+The waveform button beside the composer's send button opens voice mode over
+that chat pane, or `sheprd chat voice [on|off|toggle] [--pane ID]`
+([CLI](cli.md)). It covers the pane, not the window: the agent's name, how
+long voice mode has been open, big layered waves coloured for the moment
+(blue listening, orange working, terracotta speaking, grey muted, red after a
+failure), what is going on, and round controls for the microphone,
+the step at hand (send now, interrupt, stop the agent, try again), and a red
+button that ends it. Escape ends it too, and so does the pane leaving the
+screen or turning back to its terminal.
+
+The microphone listens until you pause for about 1.3 seconds
+(`voice/listen.rs`). The recording goes to the transcription provider chosen in
+Settings > Voice (`voice/transcribe.rs`), off the UI thread, and the words go to
+the chat as a normal prompt whose origin says `spoken`. The answer is followed
+in the transcript after that prompt (`chat/talk/turn.rs`, the phone's
+`SpokenTurn`), even once a long turn trims the prompt from the kept entries, and
+it ends at the turn's summary, at an idle chat after it worked, or when the
+chat fails or exits. The speaking voice reads each sentence as it arrives
+(`voice/reply.rs`), the system voice when none is connected or it fails, and
+then the microphone opens again. The microphone is closed while the agent
+works and speaks, so it never hears the answer. A transcription that fails
+shows a notice and listens again: the desktop has no speech recognition of its
+own to fall back on. Without a transcription provider, voice mode asks for one
+and offers **Open Voice settings**, and starts once one is chosen.
+
+The conversation's steps are pure state (`chat/talk/conversation.rs`) that the
+window carries out, tested without a microphone or provider. The waves ask for
+frames only while they show, and hold still when the system reduces motion.
+
 ## What the agent is told
 
 `Command::Prompt` carries an optional `Origin`: the device (`desktop`,
@@ -814,6 +892,15 @@ iPhone and iPad app's `phone-app.md` follows `phone.md`, so says it once
 through it). An older program ignores the origin field, and an older client sends none.
 Antigravity receives direct prompts without these annotations or Sheprd's
 prompt templates and memory notes.
+A message the person said aloud carries `spoken` in its origin, which the
+remote control daemon keeps from the phone's claimed origin (the one part
+only the phone knows). Its note ends with `spoken.md`, which asks for an
+answer written for the ear, the way Moltis's voice reply mode does, and its
+tag says `spoken="yes"`, so a client reading the conversation back, restored
+logs included, marks the message as spoken and its answer as read aloud. The
+iPhone and iPad app's voice mode and the desktop's ([Voice mode](#voice-mode))
+set it and read the answer aloud as it streams in; both mark such a prompt
+**Spoken** in the conversation.
 The transcript shows only the person's words, and keeps what went ahead of
 them in the user entry's optional `note`: the note and, on a live prompt, a
 handed-over conversation; on a replay or a restored log, the note alone. The

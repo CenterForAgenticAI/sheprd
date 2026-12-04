@@ -1,6 +1,6 @@
 //! The trailing badges a row reserves room for: its pull request, change
-//! counts, dirty, note, teleported, and muted marks, and the upstream drift
-//! counts.
+//! counts, dirty, note, teleported, muted, and shared checkout marks, and the
+//! upstream drift counts.
 
 use super::label_text;
 use crate::{
@@ -25,17 +25,48 @@ pub(in crate::sidebar) struct RowBadge {
     pub(in crate::sidebar) noted: bool,
     /// The user muted the workspace's notifications.
     pub(in crate::sidebar) muted: bool,
+    /// The workspace shares its main checkout with another one.
+    pub(in crate::sidebar) shared: Option<super::shared_mark::SharedMark>,
 }
 
 impl RowBadge {
     /// Whether it says anything about the checkout, beyond the workspace's
     /// mute, which card layouts put on the name's line instead.
     pub(in crate::sidebar) fn checkout_marks(&self) -> bool {
-        self.pr.is_some() || self.counts.is_some() || self.dirty || self.teleported || self.noted
+        self.pr.is_some()
+            || self.counts.is_some()
+            || self.dirty
+            || self.teleported
+            || self.noted
+            || self.shared.is_some()
     }
 
-    pub(in crate::sidebar) fn lines(&self, layout: &SidebarMetrics) -> usize {
-        1 + usize::from(self.counts.is_some() && layout.pr_counts())
+    /// `badge` with the shared checkout mark, made for it when the row had
+    /// nothing else to show.
+    pub(in crate::sidebar) fn with_shared(
+        badge: Option<Self>,
+        shared: Option<super::shared_mark::SharedMark>,
+    ) -> Option<Self> {
+        let Some(shared) = shared else {
+            return badge;
+        };
+        let mut badge = badge.unwrap_or(Self {
+            pr: None,
+            counts: None,
+            dirty: false,
+            teleported: false,
+            noted: false,
+            muted: false,
+            shared: None,
+        });
+        badge.shared = Some(shared);
+        Some(badge)
+    }
+
+    /// How many lines the badge needs in a row that draws `details`, its
+    /// branch or agent line under the name.
+    pub(in crate::sidebar) fn lines(&self, layout: &SidebarMetrics, details: bool) -> usize {
+        1 + usize::from(self.shown_counts(layout).is_some() && details)
     }
 
     /// Nothing to draw is nothing to reserve, so a row with none keeps its
@@ -56,15 +87,27 @@ impl RowBadge {
                 teleported,
                 noted,
                 muted,
+                shared: None,
             },
         )
     }
 
     /// The whole column's width: its first line or the counts line under
     /// it, whichever is wider.
-    pub(in crate::sidebar) fn width(&self, font: &FontConfig, layout: &SidebarMetrics) -> f32 {
-        self.first_width(font, layout)
-            .max(self.counts_width(font, layout))
+    pub(in crate::sidebar) fn width(
+        &self,
+        font: &FontConfig,
+        layout: &SidebarMetrics,
+        details: bool,
+    ) -> f32 {
+        let first = self.first_width(font, layout);
+        let counts = self.counts_width(font, layout);
+        // A one-line row keeps the counts beside the marks, in the same line.
+        if !details && counts > 0. {
+            first + glyph_width(font) + counts
+        } else {
+            first.max(counts)
+        }
     }
 
     /// The counts line's width, or nothing when it is not drawn.
@@ -74,11 +117,11 @@ impl RowBadge {
         layout: &SidebarMetrics,
     ) -> f32 {
         let glyph = glyph_width(font);
-        let counts = self.counts.as_ref().filter(|_| layout.pr_counts());
-        counts.map_or(0., |counts| match counts.local {
-            true => counts.chip_width(glyph, chip_icon(font)),
-            false => (glyph * counts.glyphs() as f32).ceil(),
-        })
+        self.shown_counts(layout)
+            .map_or(0., |counts| match counts.local {
+                true => counts.chip_width(glyph, chip_icon(font)),
+                false => (glyph * counts.glyphs() as f32).ceil(),
+            })
     }
 
     /// The first line's width: the marks and the pull request number. The
@@ -98,6 +141,7 @@ impl RowBadge {
             self.teleported,
             self.noted,
             self.muted,
+            self.shared.is_some(),
         ]
         .into_iter()
         .filter(|mark| *mark)
@@ -108,7 +152,19 @@ impl RowBadge {
     /// Local counts take the dirty mark's place, in a chip of its hue under
     /// the number, wherever the counts line shows.
     fn chipped(&self, layout: &SidebarMetrics) -> bool {
-        layout.pr_counts() && self.counts.as_ref().is_some_and(|counts| counts.local)
+        self.shown_counts(layout).is_some_and(|counts| counts.local)
+    }
+
+    /// Local counts always replace the dirty mark, even in a preset whose
+    /// regular change-count column is hidden. Pull-request counts remain a
+    /// detail column where the preset asks for one.
+    pub(in crate::sidebar) fn shown_counts<'a>(
+        &'a self,
+        layout: &SidebarMetrics,
+    ) -> Option<&'a Counts> {
+        self.counts
+            .as_ref()
+            .filter(|counts| counts.local || layout.pr_counts())
     }
 
     /// The badge column at a row's trailing edge, `width` wide: the marks and
@@ -120,8 +176,12 @@ impl RowBadge {
         font: &FontConfig,
         theme: &Theme,
         layout: &SidebarMetrics,
+        (details, closed): (bool, bool),
     ) -> Div {
         let chipped = self.chipped(layout);
+        let shown_counts = self.shown_counts(layout).is_some();
+        let inline_counts = !details && shown_counts;
+        let mark = (line_height(font) * 0.75).round();
         let Self {
             pr,
             counts,
@@ -129,6 +189,7 @@ impl RowBadge {
             teleported,
             noted,
             muted,
+            shared,
         } = self;
         div()
             .debug_selector(|| format!("pr-{key}"))
@@ -147,6 +208,9 @@ impl RowBadge {
                     .items_center()
                     .gap(px(glyph_width(font)))
                     .overflow_hidden()
+                    .when_some(shared.as_ref(), |line, shared| {
+                        line.child(shared.element(key, mark, theme))
+                    })
                     .when(muted, |line| {
                         line.child(
                             crate::icons::muted(theme, (line_height(font) * 0.75).round())
@@ -176,43 +240,58 @@ impl RowBadge {
                         )
                     })
                     .when_some(pr.as_ref(), |line, badge| {
-                        line.child(
-                            div()
-                                .flex_none()
-                                .truncate()
-                                .text_color(rgb(badge.color))
-                                .child(label_text(&badge.label)),
-                        )
+                        let label = div()
+                            .flex_none()
+                            .truncate()
+                            .text_color(rgb(badge.color))
+                            .child(label_text(&badge.label));
+                        if closed && let Some(url) = badge.url.clone() {
+                            let id = format!("pr-link-{key}-{url}");
+                            line.child(
+                                label
+                                    .id(SharedString::from(id))
+                                    .debug_selector(|| format!("pr-link-{key}"))
+                                    .cursor_pointer()
+                                    .hover(|style| style.underline())
+                                    .on_click(move |_, _, cx| {
+                                        cx.stop_propagation();
+                                        cx.open_url(&url);
+                                    }),
+                            )
+                        } else {
+                            line.child(label)
+                        }
+                    })
+                    .when_some(counts.as_ref().filter(|_| inline_counts), |line, badge| {
+                        line.child(counts_element(
+                            key,
+                            badge,
+                            glyph_width(font),
+                            chip_icon(font),
+                            theme,
+                        ))
                     }),
             )
-            .when_some(counts.filter(|_| layout.pr_counts()), |column, badge| {
-                if badge.local {
-                    let colors = (theme.ink(theme.palette[2]), theme.ink(theme.palette[1]));
-                    let chip = badge.chip(key, glyph_width(font), chip_icon(font), colors, theme);
-                    return column.child(chip.h(px(line_height(font))));
-                }
+            .when(shown_counts && !inline_counts, |column| {
                 column.child(
                     div()
-                        .flex()
+                        .h(px(line_height(font)))
                         .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(glyph_width(font)))
                         .overflow_hidden()
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(theme.ink(theme.palette[2])))
-                                .child(label_text(&badge.additions)),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(theme.muted))
-                                .child(label_text("/")),
-                        )
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_color(rgb(theme.ink(theme.palette[1])))
-                                .child(label_text(&badge.deletions)),
+                        .when_some(
+                            counts.filter(|_| shown_counts && !inline_counts),
+                            |line, badge| {
+                                line.child(counts_element(
+                                    key,
+                                    &badge,
+                                    glyph_width(font),
+                                    chip_icon(font),
+                                    theme,
+                                ))
+                            },
                         ),
                 )
             })
@@ -227,6 +306,35 @@ pub(in crate::sidebar) fn visible_chars(text: &str) -> usize {
         .count()
 }
 
+fn counts_element(key: &str, badge: &Counts, glyph: f32, icon: f32, theme: &Theme) -> Div {
+    if badge.local {
+        let colors = (theme.ink(theme.palette[2]), theme.ink(theme.palette[1]));
+        return badge.chip(key, glyph, icon, colors, theme);
+    }
+    div()
+        .flex()
+        .flex_none()
+        .overflow_hidden()
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(theme.ink(theme.palette[2])))
+                .child(label_text(&badge.additions)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(theme.muted))
+                .child(label_text("/")),
+        )
+        .child(
+            div()
+                .flex_none()
+                .text_color(rgb(theme.ink(theme.palette[1])))
+                .child(label_text(&badge.deletions)),
+        )
+}
+
 /// Cached pull request state for a worktree row: the number carries the
 /// lifecycle/readiness color.
 pub(in crate::sidebar) struct PrBadge {
@@ -235,6 +343,9 @@ pub(in crate::sidebar) struct PrBadge {
     /// What the row shows: the number, and its layer of a GitHub stack.
     pub(in crate::sidebar) label: String,
     pub(in crate::sidebar) color: u32,
+    /// Verified pull request URL, used by closed-folder rows so clicking the
+    /// badge opens the merged PR directly without reopening the folder.
+    pub(in crate::sidebar) url: Option<String>,
 }
 
 impl PrBadge {
@@ -253,6 +364,7 @@ impl PrBadge {
             number,
             label,
             color: crate::pull_request::color(pr, theme),
+            url: (!pr.url.is_empty()).then(|| pr.url.clone()),
         }
     }
 
@@ -264,6 +376,7 @@ impl PrBadge {
             label: number.clone(),
             number,
             color: crate::pull_request::unopened_color(theme),
+            url: None,
         }
     }
 }

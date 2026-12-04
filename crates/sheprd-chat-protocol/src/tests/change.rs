@@ -182,3 +182,22 @@ fn current_mode_changes_within_known_modes() {
         "Plan"
     );
 }
+
+#[test]
+fn only_an_exit_that_restarts_takes_prompts() {
+    // An earlier program leaves the flag out: its exited agent stays closed.
+    let earlier: Status = serde_json::from_str(r#"{"state":"exited","message":"gone"}"#).unwrap();
+    assert!(!earlier.accepts_prompts());
+    let restarts = Status::Exited {
+        message: "gone".to_owned(),
+        restarts: true,
+    };
+    assert!(restarts.accepts_prompts());
+    let json = serde_json::to_string(&restarts).unwrap();
+    assert_eq!(serde_json::from_str::<Status>(&json).unwrap(), restarts);
+    let closed = Status::Exited {
+        message: "gone".to_owned(),
+        restarts: false,
+    };
+    assert!(!serde_json::to_string(&closed).unwrap().contains("restarts"));
+}

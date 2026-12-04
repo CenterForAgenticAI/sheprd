@@ -44,7 +44,7 @@ impl CommandHost for ShellHost {
         let mut command = sheprd_client::new_command("/bin/sh");
         command.env("PATH", format!("{}:/usr/bin:/bin", self.0.path().display()));
         command.args(["-c", script]);
-        run(command)
+        run(command.into())
     }
 }
 

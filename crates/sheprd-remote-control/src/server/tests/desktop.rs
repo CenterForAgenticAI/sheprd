@@ -71,3 +71,50 @@ fn relay_connect_takes_one_host() {
         Err(ParseError::Unknown(_))
     ));
 }
+#[test]
+fn desktop_keys_save_and_enroll_take_optional_state_dir() {
+    assert_eq!(
+        parse(args(&["desktop-keys"])).unwrap(),
+        Invocation::DesktopKeys { state_dir: None }
+    );
+    assert_eq!(
+        parse(args(&["desktop-keys", "--state-dir", "/s"])).unwrap(),
+        Invocation::DesktopKeys {
+            state_dir: Some(PathBuf::from("/s")),
+        }
+    );
+    assert_eq!(
+        parse(args(&["desktop-save", "--state-dir", "/s"])).unwrap(),
+        Invocation::DesktopSave {
+            state_dir: Some(PathBuf::from("/s")),
+        }
+    );
+    assert_eq!(
+        parse(args(&["desktop-enroll", "--state-dir", "/s"])).unwrap(),
+        Invocation::DesktopEnroll {
+            state_dir: Some(PathBuf::from("/s")),
+        }
+    );
+    assert!(matches!(
+        parse(args(&["desktop-enroll", "--name", "x"])),
+        Err(ParseError::Unknown(_))
+    ));
+}
+
+#[test]
+fn relay_broker_accepts_optional_state_dir() {
+    assert_eq!(
+        parse(args(&["relay-broker"])).unwrap(),
+        Invocation::RelayBroker { state_dir: None }
+    );
+    assert_eq!(
+        parse(args(&["relay-broker", "--state-dir", "/s"])).unwrap(),
+        Invocation::RelayBroker {
+            state_dir: Some(PathBuf::from("/s")),
+        }
+    );
+    assert!(matches!(
+        parse(args(&["relay-broker", "extra"])),
+        Err(ParseError::Unknown(_))
+    ));
+}

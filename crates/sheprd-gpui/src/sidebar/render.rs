@@ -9,13 +9,15 @@ use super::{
     agents_sort,
     cell::{Cell, Fold, RowContext, RowData, WorkspaceRow, layout_for},
     label_text, layout, line_height,
-    reorder::{self, Plan},
+    reorder::{self, KeeperPlan},
     repository,
-    row::{RowIcon, RowLift, RowTree},
+    row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
     scaled, sidebar_width, sticky,
     tokens::{self, SpaceContext},
-    visible_workspace_entries,
-    workspaces::{displayed_workspace_status, workspace_badge, workspace_label, workspace_note},
+    workspaces::{
+        displayed_workspace_status, visible_workspace_rows, workspace_badge_with_saved_pr,
+        workspace_label, workspace_note,
+    },
 };
 use crate::direction::Logical;
 use crate::i18n::fl;
@@ -33,6 +35,7 @@ mod fold_hosts;
 mod header;
 mod menu_overlay;
 mod nested_agents;
+mod nesting;
 mod sections;
 
 pub(super) use header::header;
@@ -254,7 +257,7 @@ impl SheprdWindow {
             }
             let live = if selected { &self.live } else { &endpoint.live };
             // Herdr 1's workspaces, then those the app keeps for Herdr 2.
-            let sessions = self.sessions(endpoint_index);
+            let sessions = self.sidebar_sessions(endpoint_index, cx);
             if sessions.is_empty() {
                 continue;
             }
@@ -271,266 +274,321 @@ impl SheprdWindow {
                 &endpoint.collapsed_repos
             };
             let kept_front = self.kept_in_front();
-            for (keeper, session) in sessions.keyed() {
-                let front = selected
-                    .then(|| crate::session_model::Sessions::front_of(keeper, session, kept_front))
-                    .flatten();
-                let workspaces = &session.workspaces;
-                let entries = visible_workspace_entries(workspaces, collapsed_repos);
-                let drag = self.workspace_drag.as_ref().filter(|drag| {
-                    selected && drag.keeper == keeper && drag.previewing(workspaces)
-                });
-                let floating = drag.is_some_and(|drag| drag.floating());
-                let plan = drag.and_then(|drag| Plan::new(workspaces, &drag.workspace));
-                // Each unit's shift for the drop in preview, from the heights the
-                // last frame laid out: shifting moves rows, never resizes them.
-                let base = space_rows;
-                let shifts = plan.as_ref().map_or_else(Vec::new, |plan| {
-                    drop_requests = (0..=plan.len())
-                        .map(|slot| plan.request(workspaces, slot))
-                        .collect();
-                    drop_dragged = plan.dragged();
-                    let mut heights = vec![0.; plan.len()];
-                    for (position, entry) in entries.iter().enumerate() {
-                        if let (Some(unit), Some(bounds)) = (
-                            plan.unit_of(entry.0),
-                            self.sidebar_scroll[0].bounds_for_item(base + position),
-                        ) {
-                            heights[unit] += f32::from(bounds.size.height);
-                            if !entry.1 {
-                                heights[unit] += repository_gap;
-                            }
+            // One list over both keepers, so a checkout's worktrees nest
+            // under it whichever backend keeps each.
+            let merged = sessions.merged();
+            let sharing = crate::shared_checkout::HostSharing::of_sessions([&*merged]);
+            let workspaces = &merged.workspaces;
+            let folder_statuses = crate::sidebar::workspaces::FolderStatuses::of(
+                workspaces,
+                collapsed_repos,
+                &self.config.sidebar_style.workspace_groups,
+            );
+            let entries = visible_workspace_rows(
+                workspaces,
+                collapsed_repos,
+                &self.config.sidebar_style.workspace_groups,
+            );
+            // A drag reorders its keeper's rows. Retained rows follow all
+            // live rows and have no daemon reorder target.
+            let drag = self.workspace_drag.as_ref().filter(|drag| {
+                let own = workspaces.iter().filter(|row| row.keeper == drag.keeper);
+                selected
+                    && drag.previewing(
+                        own.take_while(|row| {
+                            !self.is_closed_project_row(&endpoint_id, &row.id, cx)
+                        })
+                        .map(|row| row.id.as_str()),
+                    )
+            });
+            let floating = drag.is_some_and(|drag| drag.floating());
+            let plan = drag.and_then(|drag| {
+                KeeperPlan::new(
+                    workspaces,
+                    drag.keeper,
+                    |rows| self.live_workspace_count(rows, cx),
+                    &self.config.sidebar_style.workspace_groups,
+                    &drag.workspace,
+                )
+            });
+            let units = plan
+                .as_ref()
+                .map_or_else(Vec::new, |plan| plan.units(&entries));
+            // Each unit's shift for the drop in preview, from the heights the
+            // last frame laid out: shifting moves rows, never resizes them.
+            let base = space_rows;
+            let shifts = plan.as_ref().map_or_else(Vec::new, |plan| {
+                drop_requests = plan.requests();
+                drop_dragged = plan.dragged();
+                let mut heights = vec![0.; plan.len()];
+                for (position, (entry, unit)) in entries.iter().zip(&units).enumerate() {
+                    if let (Some(unit), Some(bounds)) = (
+                        *unit,
+                        self.sidebar_scroll[0].bounds_for_item(base + position),
+                    ) {
+                        heights[unit] += f32::from(bounds.size.height);
+                        if entry.1 == 0 {
+                            heights[unit] += repository_gap;
                         }
                     }
-                    let slot = drag
-                        .and_then(|drag| drag.target.as_ref())
-                        .map_or(plan.dragged(), |target| target.slot);
-                    crate::reorder::preview(&heights, plan.dragged(), slot)
-                });
-                // A child closes the group when no child follows it.
-                let closes: Vec<bool> = (0..entries.len())
-                    .map(|position| {
-                        entries[position].1 && !entries.get(position + 1).is_some_and(|next| next.1)
-                    })
-                    .collect();
-                // Gap separates one repository from the next, not a parent from
-                // the linked worktrees under it. Reset per host.
-                let mut previous_indented = None;
-                for (position, (index, indented, group)) in entries.into_iter().enumerate() {
-                    if multi && endpoint.collapsed {
-                        break;
-                    }
-                    let workspace = &workspaces[index];
-                    let linked = crate::worktree_identity::is_linked(workspace);
-                    let focused = front == Some(workspace.id.as_str());
-                    if focused {
-                        highlighted = Some(space_rows);
-                    }
-                    let unit = plan.as_ref().and_then(|plan| plan.unit_of(index));
-                    // The lifted row and the rows it carries, such as its group's
-                    // children, follow the pointer together while it floats.
-                    let carried = unit.is_some_and(|unit| unit == drop_dragged) && floating;
-                    let shift = match (drag, unit) {
-                        (Some(drag), Some(_)) if carried => {
-                            drag.pin(&workspace.id, f32::from(drag.offset()), now);
-                            drag.offset()
-                        }
-                        (Some(drag), Some(unit)) => {
-                            let (at, moving) = drag.slide(&workspace.id, shifts[unit], now);
-                            sliding |= moving;
-                            px(at)
-                        }
-                        _ => px(0.),
-                    };
-                    if let Some(unit) = unit {
-                        drop_rows.push((unit, space_rows, shift));
-                    }
-                    space_rows += 1;
-                    let id = workspace.id.clone();
-                    let press_id = id.clone();
-                    let context_id = id.clone();
-                    let hover_id = id.clone();
-                    let context_endpoint = endpoint_id.clone();
-                    let navigate_endpoint = endpoint_id.clone();
-                    let collapse_endpoint = endpoint_id.clone();
-                    let grouped = group.is_some() || indented;
-                    let tree = match (indented, closes[position]) {
-                        (false, _) => RowTree::None,
-                        (true, false) => RowTree::Child,
-                        (true, true) => RowTree::LastChild,
-                    };
-                    let fold_toggle = group.clone().map(|key| (endpoint_id.clone(), key));
-                    let fold = group.map(|key| Fold {
-                        id: SharedString::from(format!("collapse-{endpoint_id}-{id}")).into(),
-                        index,
-                        collapsed: collapsed_repos.contains(&key),
-                        toggle: Box::new(cx.listener(move |this, _, _, cx| {
-                            this.toggle_repository(&collapse_endpoint, &key, cx);
-                        })),
-                    });
-                    let folds = fold.as_ref().map(|fold| fold.collapsed).zip(fold_toggle);
-                    let label = workspace_label(workspace, indented);
-                    let shown_status = if self.config.usage.inline {
-                        displayed_workspace_status(workspaces, workspace, collapsed_repos)
-                    } else {
-                        workspace.status
-                    };
-                    let muted = silenced.workspace(&workspace.id);
-                    let lines = if spaces_custom {
-                        tokens::space_rows(
-                            &self.config.sidebar_layout.spaces,
-                            SpaceContext {
-                                label,
-                                branch: workspace.branch.as_deref(),
-                                status: shown_status,
-                                ahead_behind: workspace.ahead_behind,
-                                tokens: &workspace.tokens,
-                                indented,
-                            },
-                        )
-                    } else {
-                        Vec::new()
-                    };
-                    let gap = match previous_indented.replace(indented) {
-                        Some(_) if !indented => repository_gap,
-                        _ => 0.,
-                    };
-                    let removing_row = selected
-                        && self.live.status.is_connected()
-                        && snapshot.is_some_and(|snapshot| {
-                            self.removal.as_ref().is_some_and(|removal| {
-                                removal.pending_for(
-                                    (self.selection_epoch, endpoint.generation),
-                                    &snapshot.boot_id,
-                                    &workspace.id,
-                                )
-                            })
-                        });
-                    // Lines under the row start under its label column, clear of
-                    // the status dot.
-                    let under_left = content_x
-                        + row_cx.nest
-                        + if indented {
-                            layout.child_indent() + indicators.width(font) - STATUS_WIDTH
+                }
+                let slot = drag
+                    .and_then(|drag| drag.target.as_ref())
+                    .map_or(plan.dragged(), |target| target.slot);
+                crate::reorder::preview(&heights, plan.dragged(), slot)
+            });
+            let places = nesting::places(&entries.iter().map(|e| e.1).collect::<Vec<_>>());
+            // Gap separates one repository from the next, not a parent from
+            // the linked worktrees under it. Reset per host.
+            let mut previous_indented = None;
+            for (position, (index, depth, group)) in entries.into_iter().enumerate() {
+                if multi && endpoint.collapsed {
+                    break;
+                }
+                let indented = depth > 0;
+                let nesting::Place { tree, passing } = places[position];
+                // A hub child's worktree steps in one more indent, under
+                // its own checkout; the hub's trunk passes it to the next.
+                let parent_cx = &row_cx;
+                let row_cx = RowContext {
+                    nest: parent_cx.nest
+                        + if depth > 1 {
+                            rows.child_step(parent_cx)
                         } else {
                             0.
-                        }
-                        + indicators.width(font)
-                        + layout.gap();
-                    let origin_line =
-                        self.workspace_origin(endpoint_index, workspace, cx)
-                            .map(|origin| {
-                                let target = origin.clone();
-                                self.chrome_stop(
-                                    crate::window::chrome_focus::Region::Sidebar,
-                                    super::origin_line::element(
-                                        &format!("{endpoint_id}-{id}"),
-                                        &origin,
-                                        (under_left, content_x),
-                                        font,
-                                        theme,
-                                    ),
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.open_space_origin(&target, window, cx);
-                                    },
-                                ))
-                            });
-                    let note = workspace_note(
-                        workspace,
-                        crate::worktree_notes::Notes::of(cx),
-                        &endpoint.id,
-                    )
-                    .map(SharedString::from);
-                    let note_line = note.clone().map(|note| {
-                        let endpoint = endpoint_id.clone();
-                        let workspace = id.clone();
-                        super::note_line::element(
-                            &format!("{endpoint_id}-{id}"),
-                            note,
-                            (under_left, content_x),
-                            font,
-                            theme,
-                        )
-                        .on_click(cx.listener(
-                            move |this, event: &ClickEvent, window, cx| {
-                                cx.stop_propagation();
-                                this.edit_worktree_note(
-                                    &endpoint,
-                                    &workspace,
-                                    event.position(),
-                                    window,
-                                    cx,
-                                );
-                            },
-                        ))
-                    });
-                    // A child's trunk runs on past its note and ports to the next
-                    // sibling, as it runs through the row itself.
-                    let trunk = rows.trunk_below(&format!("{endpoint_id}-{id}"), tree, &row_cx);
-                    let ports = (self.config.show_listening_ports && !removing_row)
-                        .then(|| self.listed_ports(endpoint_index, &workspace.id))
+                        },
+                    ..*parent_cx
+                };
+                let pass = |suffix: &str| {
+                    let key = format!("pass-{endpoint_id}-{}{suffix}", workspaces[index].id);
+                    passing
+                        .then(|| rows.trunk_below(&key, RowTree::Child, parent_cx))
                         .flatten()
-                        .map(|listed| {
-                            div()
-                                .debug_selector(|| format!("ports-{endpoint_id}-{id}"))
-                                .h(px(line_height(font)))
-                                .flex_none()
-                                .w_full()
-                                .min_w_0()
-                                .ps(px(under_left))
-                                .pe(px(content_x))
-                                .text_size(px((font.size * 0.85).round()))
-                                .child(crate::listening_ports::chips(
-                                    listed,
-                                    (&endpoint_id, &workspace.id),
-                                    &self.tunnels,
-                                    theme,
-                                    (font.size * 0.85).round(),
-                                    cx,
-                                ))
-                        });
-                    let element = Cell::new(
-                        rows,
-                        RowData::Workspace(WorkspaceRow {
-                            workspace,
+                };
+                let (pass_row, pass_below) = (pass(""), pass("-below"));
+                let workspace = &workspaces[index];
+                let linked = crate::worktree_identity::is_linked(workspace);
+                let focused = selected
+                    && crate::session_model::Sessions::front_of(
+                        workspace.keeper,
+                        &merged,
+                        kept_front,
+                    ) == Some(workspace.id.as_str());
+                if focused {
+                    highlighted = Some(space_rows);
+                }
+                let unit = units.get(position).copied().flatten();
+                // The lifted row and the rows it carries, such as its group's
+                // children, follow the pointer together while it floats.
+                let carried = unit.is_some_and(|unit| unit == drop_dragged) && floating;
+                let shift = match (drag, unit) {
+                    (Some(drag), Some(_)) if carried => {
+                        drag.pin(&workspace.id, f32::from(drag.offset()), now);
+                        drag.offset()
+                    }
+                    (Some(drag), Some(unit)) => {
+                        let (at, moving) = drag.slide(&workspace.id, shifts[unit], now);
+                        sliding |= moving;
+                        px(at)
+                    }
+                    _ => px(0.),
+                };
+                if let Some(unit) = unit {
+                    drop_rows.push((unit, space_rows, shift));
+                }
+                space_rows += 1;
+                let id = workspace.id.clone();
+                let closed_record = self.closed_project(&endpoint_id, &id, cx);
+                let closed_project = closed_record.is_some();
+                let saved_pr = closed_record
+                    .as_ref()
+                    .and_then(|project| project.pr.as_ref());
+                let press_id = id.clone();
+                let context_id = id.clone();
+                let hover_id = id.clone();
+                let context_endpoint = endpoint_id.clone();
+                let navigate_endpoint = endpoint_id.clone();
+                let collapse_endpoint = endpoint_id.clone();
+                let grouped = group.is_some() || indented;
+                let fold_toggle = group.clone().map(|key| (endpoint_id.clone(), key));
+                let fold = group.map(|key| Fold {
+                    id: SharedString::from(format!("collapse-{endpoint_id}-{id}")).into(),
+                    index,
+                    collapsed: collapsed_repos.contains(&key),
+                    toggle: Box::new(cx.listener(move |this, _, _, cx| {
+                        this.toggle_repository(&collapse_endpoint, &key, cx);
+                    })),
+                });
+                let folds = fold.as_ref().map(|fold| fold.collapsed).zip(fold_toggle);
+                let label = workspace_label(workspace, indented);
+                let shown_status = if self.config.usage.inline {
+                    displayed_workspace_status(
+                        workspaces,
+                        workspace,
+                        collapsed_repos,
+                        &folder_statuses,
+                    )
+                } else {
+                    workspace.status
+                };
+                let muted = silenced.workspace(&workspace.id);
+                let picked = self.space_selection.contains(&endpoint_id, &workspace.id);
+                let lines = if spaces_custom {
+                    tokens::space_rows(
+                        &self.config.sidebar_layout.spaces,
+                        SpaceContext {
                             label,
-                            tree,
-                            repository: self
-                                .config
-                                .show_repository_icons
-                                .then(|| repository::name(workspace))
-                                .flatten(),
-                            // A child hangs from the main checkout on the guide
-                            // lines; one standing alone has no line to hang from,
-                            // so it takes the branch glyph where the owner's
-                            // avatar sat.
-                            icon: if let Some(glyph) =
-                                worktree_glyph.filter(|_| linked && !indented)
-                            {
-                                RowIcon::Worktree(glyph)
-                            } else if indented || !self.config.show_repository_icons {
-                                RowIcon::None
-                            } else if workspace.branch.is_none() {
-                                // Not a Git checkout, so no mark that reads as one.
-                                RowIcon::Blank
-                            } else {
-                                let target = &endpoint.connection.target;
-                                let image = self
-                                    .avatars
-                                    .as_ref()
-                                    .zip(Checkout::of(endpoint_index == 0, target, workspace))
-                                    .and_then(|(avatars, checkout)| avatars.image(checkout));
-                                let name = repository::name(workspace).unwrap_or(label);
-                                RowIcon::repository(name, image, theme)
-                            },
-                            fold,
-                            grouped,
-                            badge: workspace_badge(
+                            branch: workspace.branch.as_deref(),
+                            status: shown_status,
+                            closed: closed_project,
+                            ahead_behind: workspace.ahead_behind,
+                            tokens: &workspace.tokens,
+                            indented,
+                        },
+                    )
+                } else {
+                    Vec::new()
+                };
+                let gap = match previous_indented.replace(indented) {
+                    Some(_) if !indented => repository_gap,
+                    _ => 0.,
+                };
+                let removing_row = selected
+                    && self.live.status.is_connected()
+                    && snapshot.is_some_and(|snapshot| {
+                        self.removal.as_ref().is_some_and(|removal| {
+                            removal.pending_for(
+                                (self.selection_epoch, endpoint.generation),
+                                &snapshot.boot_id,
+                                &workspace.id,
+                            )
+                        })
+                    });
+                // Lines under the row start under its label column, clear of
+                // the status dot.
+                let under_left = content_x
+                    + row_cx.nest
+                    + if indented {
+                        layout.child_indent() + indicators.width(font) - STATUS_WIDTH
+                    } else {
+                        0.
+                    }
+                    + indicators.width(font)
+                    + layout.gap();
+                let origin_line =
+                    self.workspace_origin(endpoint_index, workspace, cx)
+                        .map(|origin| {
+                            let target = origin.clone();
+                            self.chrome_stop(
+                                crate::window::chrome_focus::Region::Sidebar,
+                                super::origin_line::element(
+                                    &format!("{endpoint_id}-{id}"),
+                                    &origin,
+                                    (under_left, content_x),
+                                    font,
+                                    theme,
+                                ),
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.open_space_origin(&target, window, cx);
+                                },
+                            ))
+                        });
+                let note = workspace_note(
+                    workspace,
+                    crate::worktree_notes::Notes::of(cx),
+                    &endpoint.id,
+                )
+                .map(SharedString::from);
+                let note_line = note.clone().map(|note| {
+                    let endpoint = endpoint_id.clone();
+                    let workspace = id.clone();
+                    super::note_line::element(
+                        &format!("{endpoint_id}-{id}"),
+                        note,
+                        (under_left, content_x),
+                        font,
+                        theme,
+                    )
+                    .on_click(cx.listener(
+                        move |this, event: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.edit_worktree_note(
+                                &endpoint,
+                                &workspace,
+                                event.position(),
+                                window,
+                                cx,
+                            );
+                        },
+                    ))
+                });
+                // A child's trunk runs on past its note and ports to the next
+                // sibling, as it runs through the row itself.
+                let trunk = rows.trunk_below(&format!("{endpoint_id}-{id}"), tree, &row_cx);
+                let ports = (self.config.show_listening_ports && !removing_row)
+                    .then(|| self.listed_ports(endpoint_index, &workspace.id))
+                    .flatten()
+                    .map(|listed| {
+                        div()
+                            .debug_selector(|| format!("ports-{endpoint_id}-{id}"))
+                            .h(px(line_height(font)))
+                            .flex_none()
+                            .w_full()
+                            .min_w_0()
+                            .ps(px(under_left))
+                            .pe(px(content_x))
+                            .text_size(px((font.size * 0.85).round()))
+                            .child(crate::listening_ports::chips(
+                                listed,
+                                (&endpoint_id, &workspace.id),
+                                &self.tunnels,
+                                theme,
+                                (font.size * 0.85).round(),
+                                cx,
+                            ))
+                    });
+                let element = Cell::new(
+                    rows,
+                    RowData::Workspace(Box::new(WorkspaceRow {
+                        workspace,
+                        label,
+                        tree,
+                        repository: self
+                            .config
+                            .show_repository_icons
+                            .then(|| repository::name(workspace))
+                            .flatten(),
+                        // A child hangs from the main checkout on the guide
+                        // lines; one standing alone has no line to hang from,
+                        // so it takes the branch glyph where the owner's
+                        // avatar sat.
+                        icon: if let Some(glyph) = worktree_glyph.filter(|_| linked && !indented) {
+                            RowIcon::Worktree(glyph)
+                        } else if indented || !self.config.show_repository_icons {
+                            RowIcon::None
+                        } else if workspace.branch.is_none() {
+                            // Not a Git checkout, so no mark that reads as one.
+                            RowIcon::Blank
+                        } else {
+                            let target = &endpoint.connection.target;
+                            let image = self
+                                .avatars
+                                .as_ref()
+                                .zip(Checkout::of(endpoint_index == 0, target, workspace))
+                                .and_then(|(avatars, checkout)| avatars.image(checkout));
+                            let name = repository::name(workspace).unwrap_or(label);
+                            RowIcon::repository(name, image, theme)
+                        },
+                        fold,
+                        grouped,
+                        badge: RowBadge::with_shared(
+                            workspace_badge_with_saved_pr(
                                 workspace,
                                 pr_view.as_ref().map(|view| (&self.menu.pr_cache, view)),
+                                saved_pr,
                                 (
                                     (endpoint_index == 0).then_some(&self.git),
                                     self.config.sidebar_style.change_counts,
@@ -539,176 +597,226 @@ impl SheprdWindow {
                                 (note.as_deref(), muted),
                                 theme,
                             ),
-                            removing: removing_row,
-                            status: shown_status,
-                            lines,
-                        }),
-                        &row_cx,
-                    )
-                    .selected(focused)
-                    .highlighted(selected && menu_target == Some(id.as_str()))
-                    .lift(match (carried, floating) {
-                        (true, _) => RowLift::Lifted,
-                        (false, true) => RowLift::Passed,
-                        (false, false) => RowLift::Resting,
-                    })
-                    .row()
-                    .when_some(mark.gap(gap, &look), |row, wash| row.child(wash))
-                    .when(
-                        self.config.layout.mode == crate::config::LayoutMode::Minimal && gap > 0.,
-                        |row| row.child(repository::separator(label, gap, content_x, theme)),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            cx.stop_propagation();
-                            if this.navigate_endpoint(
-                                &context_endpoint,
-                                NavigationTarget::Workspace(&context_id),
-                                cx,
-                            ) {
-                                this.open_workspace_menu(&context_id, event.position, window, cx);
-                                this.menu.opening_right_click =
-                                    this.menu.page == Some(crate::menu::Page::Workspace);
-                            }
-                        }),
-                    )
-                    .when(
-                        self.menu.page == Some(crate::menu::Page::Workspace),
-                        |row| {
-                            row.child(self.workspace_menu_overlay(
-                                endpoint_id.clone(),
-                                id.clone(),
-                                cx,
-                            ))
-                        },
-                    )
-                    .id(SharedString::from(format!("workspace-{endpoint_id}-{id}")))
-                    .map(|row| {
-                        let name = super::accessibility::workspace_name(
-                            label,
-                            linked,
-                            shown_status,
-                            muted,
-                            row_cx.host,
-                        );
-                        self.workspace_item(row, name, focused, folds, cx)
-                    })
-                    .when(multi, |row| {
-                        row.debug_selector(|| format!("workspace-{endpoint_id}-{id}"))
-                    })
-                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                        let selected = this.navigate_endpoint(
-                            &navigate_endpoint,
-                            NavigationTarget::Workspace(&id),
+                            SharedMark::of(&sharing, 0, index),
+                        ),
+                        removing: removing_row,
+                        closed: closed_project,
+                        status: shown_status,
+                        lines,
+                    })),
+                    &row_cx,
+                )
+                .selected(focused)
+                .highlighted(picked || (selected && menu_target == Some(id.as_str())))
+                .lift(match (carried, floating) {
+                    (true, _) => RowLift::Lifted,
+                    (false, true) => RowLift::Passed,
+                    (false, false) => RowLift::Resting,
+                })
+                .row()
+                .when_some(pass_row, |row, pass| row.relative().child(pass))
+                .when(picked, |row| {
+                    let mark =
+                        super::space_selection::picked_mark(&endpoint_id, &id, theme.primary());
+                    row.relative().child(mark)
+                })
+                .when_some(mark.gap(gap, &look), |row, wash| row.child(wash))
+                .when(
+                    self.config.layout.mode == crate::config::LayoutMode::Minimal && gap > 0.,
+                    |row| row.child(repository::separator(label, gap, content_x, theme)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        if this.open_space_automations(
+                            &context_endpoint,
+                            &context_id,
+                            event.position,
+                            window,
                             cx,
-                        );
-                        window.focus(&this.focus, cx);
-                        // The first click of a double-click has already selected
-                        // the row, so the second only opens the rename dialog its
-                        // menu's Rename opens, which takes focus. The fold chevron
-                        // stops its clicks, so folding fast never renames.
-                        if selected && event.click_count() == 2 {
-                            this.open_workspace_dialog_for(
-                                &id,
-                                crate::menu::WorkspaceAction::Rename,
-                                event.position(),
+                        ) {
+                            return;
+                        }
+                        if closed_project {
+                            this.open_closed_project_menu(
+                                &context_endpoint,
+                                &context_id,
+                                event.position,
                                 window,
                                 cx,
                             );
+                            return;
                         }
-                    }))
-                    // Only the selected endpoint's rows arm the hover menu:
-                    // another endpoint's menu would have to select it first, and
-                    // resting the pointer must not switch which daemon is shown.
-                    // The feature is opt-in, so rows stay unarmed without it.
-                    .when(selected && self.config.features.sidebar_hover_menu, |row| {
+                        if this.navigate_endpoint(
+                            &context_endpoint,
+                            NavigationTarget::Workspace(&context_id),
+                            cx,
+                        ) {
+                            this.open_workspace_menu(&context_id, event.position, window, cx);
+                            this.menu.opening_right_click =
+                                this.menu.page == Some(crate::menu::Page::Workspace);
+                        }
+                    }),
+                )
+                .when(
+                    self.menu.page == Some(crate::menu::Page::Workspace),
+                    |row| {
+                        row.child(self.workspace_menu_overlay(endpoint_id.clone(), id.clone(), cx))
+                    },
+                )
+                .id(SharedString::from(format!("workspace-{endpoint_id}-{id}")))
+                .map(|row| {
+                    let name = super::accessibility::workspace_name(
+                        label,
+                        linked,
+                        closed_project,
+                        sharing.mark(0, index).map(|mark| mark.sharing),
+                        shown_status,
+                        muted,
+                        row_cx.host,
+                    );
+                    self.workspace_item(row, name, focused, folds, cx)
+                })
+                .when(multi, |row| {
+                    row.debug_selector(|| format!("workspace-{endpoint_id}-{id}"))
+                })
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    if this.pick_space(&navigate_endpoint, &id, &event.modifiers(), cx) {
+                        return;
+                    }
+                    let selected =
+                        this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
+                    window.focus(&this.focus, cx);
+                    // The first click of a double-click has already selected
+                    // the row, so the second only opens the rename dialog its
+                    // menu's Rename opens, which takes focus. The fold chevron
+                    // stops its clicks, so folding fast never renames.
+                    if selected && !closed_project && event.click_count() == 2 {
+                        this.open_workspace_dialog_for(
+                            &id,
+                            crate::menu::WorkspaceAction::Rename,
+                            event.position(),
+                            window,
+                            cx,
+                        );
+                    }
+                }))
+                // Only the selected endpoint's rows arm the hover menu:
+                // another endpoint's menu would have to select it first, and
+                // resting the pointer must not switch which daemon is shown.
+                // The feature is opt-in, so rows stay unarmed without it.
+                .when(
+                    selected && !closed_project && self.config.features.sidebar_hover_menu,
+                    |row| {
                         row.on_hover(cx.listener(move |this, hovered: &bool, window, _| {
                             this.hover_workspace(&hover_id, *hovered, window);
                         }))
-                    })
-                    // Holding a press lifts the row for reordering. Another
-                    // endpoint's rows would have to select it first.
-                    .when(selected, |row| {
-                        row.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                if this.config.features.sidebar_hover_menu {
-                                    this.press_hovered_workspace(&press_id, event.position);
-                                }
-                                if event.click_count == 1 {
-                                    this.press_workspace(&press_id, event.position, cx);
-                                }
-                            }),
-                        )
-                    })
-                    .when(carried, |row| row.cursor_grabbing());
-                    let indent = layout.child_indent() * if indented { 2. } else { 1. };
-                    let agent_rows = if nested_agents {
-                        let (rows, focused) = self.nested_agent_rows(
-                            endpoint_index,
-                            &workspace.id,
-                            (&row_cx, indent),
-                            cx,
-                        );
-                        nested_focus = nested_focus.or(focused);
-                        rows
-                    } else {
-                        Vec::new()
-                    };
-                    // The origin, note, ports and nested agents ride under their
-                    // row as one list item, so the drop preview still measures
-                    // one height per workspace.
-                    let details = (origin_line.is_some() || note_line.is_some() || ports.is_some())
-                        .then(|| {
-                            let column = div().relative().w_full().flex_none().flex().flex_col();
-                            mark.apply(
-                                column,
-                                &format!("details-{endpoint_id}-{}", workspace.id),
-                                &look,
-                            )
-                            .children(origin_line)
-                            .children(note_line)
-                            .children(ports)
-                        });
-                    let element = if details.is_none() && agent_rows.is_empty() {
-                        element
-                            .when(gap > 0., |row| row.mt(px(gap)))
-                            .when(shift != px(0.), |row| row.top(shift))
-                            .into_any_element()
-                    } else {
+                    },
+                )
+                // Holding a press lifts the row for reordering. Another
+                // endpoint's rows would have to select it first.
+                .when(selected && !closed_project, |row| {
+                    row.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                            if this.config.features.sidebar_hover_menu {
+                                this.press_hovered_workspace(&press_id, event.position);
+                            }
+                            if event.click_count == 1 {
+                                this.press_workspace(&press_id, event.position, cx);
+                            }
+                        }),
+                    )
+                })
+                .when(carried, |row| row.cursor_grabbing());
+                let indent = layout.child_indent() * if indented { 2. } else { 1. };
+                let agent_rows = if nested_agents {
+                    let (rows, focused) = self.nested_agent_rows(
+                        endpoint_index,
+                        &workspace.id,
+                        (&row_cx, indent),
+                        cx,
+                    );
+                    nested_focus = nested_focus.or(focused);
+                    rows
+                } else {
+                    Vec::new()
+                };
+                let drop_key = super::DropRowKey::Workspace {
+                    endpoint_id: endpoint_id.clone(),
+                    workspace_id: workspace.id.clone(),
+                };
+                let drop_bg = self.inline_drop_bg(&drop_key);
+                let drop_line = self
+                    .inline_drop_controls(&drop_key, cx)
+                    .map(|(_, controls)| {
                         div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
                             .w_full()
-                            .relative()
-                            .when(gap > 0., |unit| unit.mt(px(gap)))
-                            .when(shift != px(0.), |unit| unit.top(shift))
-                            .child(element)
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .w_full()
-                                    .relative()
-                                    .children(details)
-                                    .children(agent_rows)
-                                    // Last, so a selected nested agent's fill does
-                                    // not hide it, as a row draws its guide over
-                                    // its own fill.
-                                    .children(trunk),
-                            )
-                            .into_any_element()
-                    };
-                    spaces = if carried {
-                        // Painted last so it floats over the rows it passes, while
-                        // its layout slot keeps the others' positions stable.
-                        spaces.child(deferred(element).with_priority(1))
-                    } else {
-                        spaces.child(element)
-                    };
-                }
+                            .min_w_0()
+                            .ps(px(under_left))
+                            .pe(px(content_x))
+                            .py(px(1.))
+                            .child(controls)
+                    });
+                // The origin, note, ports and nested agents ride under their
+                // row as one list item, so the drop preview still measures
+                // one height per workspace.
+                let element = element.children(drop_bg);
+                let details = (origin_line.is_some()
+                    || note_line.is_some()
+                    || ports.is_some()
+                    || drop_line.is_some())
+                .then(|| {
+                    let column = div().relative().w_full().flex_none().flex().flex_col();
+                    mark.apply(
+                        column,
+                        &format!("details-{endpoint_id}-{}", workspace.id),
+                        &look,
+                    )
+                    .children(origin_line)
+                    .children(note_line)
+                    .children(ports)
+                    .children(drop_line)
+                });
+                let element = if details.is_none() && agent_rows.is_empty() {
+                    element
+                        .when(gap > 0., |row| row.mt(px(gap)))
+                        .when(shift != px(0.), |row| row.top(shift))
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w_full()
+                        .relative()
+                        .when(gap > 0., |unit| unit.mt(px(gap)))
+                        .when(shift != px(0.), |unit| unit.top(shift))
+                        .child(element)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .w_full()
+                                .relative()
+                                .children(details)
+                                .children(agent_rows)
+                                // Last, so a selected nested agent's fill does
+                                // not hide it, as a row draws its guide over
+                                // its own fill.
+                                .children(trunk)
+                                .children(pass_below),
+                        )
+                        .into_any_element()
+                };
+                spaces = if carried {
+                    // Painted last so it floats over the rows it passes, while
+                    // its layout slot keeps the others' positions stable.
+                    spaces.child(deferred(element).with_priority(1))
+                } else {
+                    spaces.child(element)
+                };
             }
         }
         if sliding {
@@ -781,11 +889,17 @@ impl SheprdWindow {
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .map(|list| match search {
-                        Some(results) => list.child(results),
-                        None => list
-                            .child(spaces)
-                            .children(pinned_host.map(crate::mark_layer::covering)),
+                    .map(|list| {
+                        if self.showing_host_drop_zones(cx) {
+                            list.child(self.render_host_drop_zones(look, cx))
+                        } else {
+                            match search {
+                                Some(results) => list.child(results),
+                                None => list
+                                    .child(spaces)
+                                    .children(pinned_host.map(crate::mark_layer::covering)),
+                            }
+                        }
                     }),
             );
         let drag = canvas(

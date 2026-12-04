@@ -10,7 +10,7 @@ pub(crate) mod brief;
 mod client;
 pub(crate) mod link_input;
 pub(crate) mod listen_token;
-mod server;
+pub(crate) mod server;
 
 use crate::browser::Location;
 pub(crate) use crate::cli::control::Placement;

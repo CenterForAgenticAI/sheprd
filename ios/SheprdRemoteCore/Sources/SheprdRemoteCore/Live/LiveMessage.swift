@@ -25,7 +25,10 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
     /// answers `chat_resumed` instead of a snapshot; `size` asks for a
     /// terminal at the phone's size. A `background` chat is followed while
     /// no screen shows it: the computer neither marks its answers seen nor
-    /// lets it keep a view on screen from starting.
+    /// lets it keep a view on screen from starting. A chat is always
+    /// followed with its shared draft (`"drafts": true`): without it the
+    /// computer turns each draft change into a `clients` one, which older
+    /// builds of this app, unable to read a draft, decode.
     case subscribe(LiveView, since: Cursor? = nil, size: TermSize? = nil, background: Bool = false)
     case unsubscribe(LiveView)
     /// Scrolls a terminal held at the phone's size, as a mouse wheel
@@ -37,7 +40,7 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
     /// What the app did with the `drive` numbered `id`.
     case driven(id: UInt64, outcome: AgentOutcome)
 
-    enum CodingKeys: String, CodingKey { case type, view, pane, since, size, lines, background, allowed, id, outcome, state, reason, report, upload }
+    enum CodingKeys: String, CodingKey { case type, view, pane, since, size, lines, background, drafts, allowed, id, outcome, state, reason, report, upload }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -49,6 +52,7 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
             try c.encodeIfPresent(since, forKey: .since)
             try c.encodeIfPresent(size, forKey: .size)
             if background { try c.encode(true, forKey: .background) }
+            if case .chat = subscribed { try c.encode(true, forKey: .drafts) }
         case let .unsubscribe(unsubscribed):
             try c.encode("unsubscribe", forKey: .type)
             view = unsubscribed

@@ -50,6 +50,8 @@ pub enum EventKind {
     Host,
     /// A batch of cloud machines moved on: asked, running, done, cancelled.
     CloudBatch,
+    /// A path-scoped file lock was acquired, released, force-unlocked, or hit a deadlock.
+    Lock,
 }
 
 impl EventKind {
@@ -63,6 +65,7 @@ impl EventKind {
         Self::Note,
         Self::Host,
         Self::CloudBatch,
+        Self::Lock,
     ];
 
     pub fn name(self) -> &'static str {
@@ -76,6 +79,7 @@ impl EventKind {
             Self::Note => "note",
             Self::Host => "host",
             Self::CloudBatch => "cloud_batch",
+            Self::Lock => "lock",
         }
     }
 }

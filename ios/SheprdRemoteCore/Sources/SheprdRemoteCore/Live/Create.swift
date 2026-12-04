@@ -4,6 +4,9 @@ import Foundation
 /// agents Sheprd can run, and the only folders a workspace may open in.
 public struct NewOptions: Codable, Hashable, Sendable {
     public var agents: [AgentChoice]
+    /// The home folder, where a workspace in no project starts; nil from
+    /// a computer too old to offer one.
+    public var home: String?
     /// Folders workspaces already use, most useful first.
     public var recent: [String]
     /// Project roots, each with the folders in it.
@@ -102,6 +105,10 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
     public var source: Source?
     /// What the first pane runs; left out, a chat.
     public var opens: Opens?
+    /// A workspace of its own even when one is already in `cwd`, as a chat
+    /// outside any project asks for; left out, a new workspace in a folder
+    /// joins the one the computer keeps there.
+    public var separate: Bool?
 
     /// A worktree the computer finds: a pull request of
     /// `NewSources.repository`, whose head it fetches, or a checkout
@@ -147,7 +154,7 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         case chat, shell
     }
 
-    public init(cwd: String, branch: String = "", agent: String, prompt: String = "", start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil) {
+    public init(cwd: String, branch: String = "", agent: String, prompt: String = "", start: ChatStart? = nil, session: String? = nil, title: String? = nil, source: Source? = nil, opens: Opens? = nil, separate: Bool? = nil) {
         self.cwd = cwd
         self.branch = branch
         self.agent = agent
@@ -157,6 +164,34 @@ public struct NewWorkspaceRequest: Codable, Hashable, Sendable {
         self.title = title
         self.source = source
         self.opens = opens
+        self.separate = separate
+    }
+
+    /// The name of a workspace in no project: the title typed, or else the
+    /// first prompt's first line, shortened, as its home folder's name
+    /// would say nothing of it; nil when both are blank. Tabs and other
+    /// control characters, which the computer refuses in a name, become
+    /// spaces, and runs of spaces one.
+    public static func looseTitle(_ title: String, prompt: String) -> String? {
+        let typed = plain(title)
+        if !typed.isEmpty { return typed }
+        let line = prompt.split(whereSeparator: \.isNewline).lazy
+            .map { plain(String($0)) }
+            .first { !$0.isEmpty }
+        guard let line else { return nil }
+        guard line.count > looseTitleLength else { return line }
+        return line.prefix(looseTitleLength - 1).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    static let looseTitleLength = 40
+
+    /// `text` on one line, its control characters as spaces, and its words
+    /// one space apart.
+    private static func plain(_ text: String) -> String {
+        let spaced = String(String.UnicodeScalarView(text.unicodeScalars.map {
+            CharacterSet.controlCharacters.contains($0) ? " " : $0
+        }))
+        return spaced.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// The branch proposed for `seed`, the same one the desktop's new

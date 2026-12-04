@@ -31,5 +31,5 @@ pub use endpoint::Endpoint;
 pub use error::{Error, Result, Violation};
 pub use identity::{agent_kind, agent_name};
 pub use method::Method;
-pub use start::{PROGRAM, start};
+pub use start::{PROGRAM, restart, start};
 pub use stream::{Attachment, Chunk, Closed, End, MAX_BUFFERED, Subscription};

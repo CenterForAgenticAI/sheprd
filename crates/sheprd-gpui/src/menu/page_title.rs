@@ -18,6 +18,7 @@ impl Page {
             | Self::Host
             | Self::Menu
             | Self::Pane
+            | Self::SpaceAutomations
             | Self::Tab
             | Self::Workspace => Role::Menu,
             _ => Role::Dialog,
@@ -77,6 +78,8 @@ impl Page {
             Self::Install => fl!("menu-page-install"),
             Self::Keybinds => fl!("menu-page-keyboard-shortcuts"),
             Self::KillProcesses => fl!("menu-page-end-processes"),
+            Self::LockInspect => fl!("menu-page-file-locks"),
+            Self::LockUnlock => fl!("menu-page-file-locks"),
             Self::Menu => fl!("menu-page-menu"),
             Self::MovePane => fl!("menu-page-move-pane"),
             Self::MoveTab => fl!("menu-page-move-tab"),
@@ -104,6 +107,7 @@ impl Page {
             Self::RenameTab => fl!("menu-page-rename-tab"),
             Self::RevokeDevice => fl!("menu-page-revoke-device"),
             Self::ShareSession => fl!("menu-page-share-session"),
+            Self::SpaceAutomations => fl!("menu-page-space-automations"),
             Self::Tab => fl!("menu-page-tab"),
             Self::Teleport => fl!("menu-page-teleport"),
             Self::Themes => fl!("menu-page-themes"),

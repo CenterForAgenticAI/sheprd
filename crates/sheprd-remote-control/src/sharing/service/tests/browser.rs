@@ -96,6 +96,7 @@ async fn browser_share_fixture() {
             signal(&dir, "end-session").await;
             transcript.status = sheprd_chat_protocol::Status::Exited {
                 message: "private".into(),
+                restarts: false,
             };
             cursor.seq += 1;
             tx.send(snapshot(cursor, transcript)).unwrap();

@@ -145,6 +145,7 @@ async fn a_new_workspace_is_refused_in_a_distribution() {
             agent: Agent::Codex,
             branch: None,
             cwd: "/home/me/repo",
+            separate: false,
             session: Some("default@Ubuntu"),
             title: None,
         })

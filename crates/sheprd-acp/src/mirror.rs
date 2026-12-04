@@ -112,6 +112,10 @@ impl Mirror {
                 // old log records never become actionable permission requests.
                 self.ack(conn, id, Some(Rejection::NotReady));
             }
+            Input::SteerPop { reply, .. } => {
+                let _ = reply.send(crate::session::SteerLease::default());
+            }
+            Input::SteerConfirm { .. } => {}
             Input::Agent(..) | Input::AgentExited { .. } | Input::Shutdown => {}
         }
     }
@@ -204,7 +208,7 @@ fn changes(previous: &Transcript, next: &Transcript) -> Option<Vec<Change>> {
         });
     }
     // A view's composer follows `read_only` from its snapshot alone.
-    if previous.read_only != next.read_only {
+    if previous.read_only != next.read_only || previous.service != next.service {
         return None;
     }
     for asked in &previous.permissions {

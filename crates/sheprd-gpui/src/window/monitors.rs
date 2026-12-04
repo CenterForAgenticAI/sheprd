@@ -36,12 +36,13 @@ impl SheprdWindow {
         changed
     }
 
-    /// CPU, memory and GPU are sampled for every enabled host, while they
-    /// are shown, a Devices overview is open, or a host picker ranks hosts by
-    /// them.
+    /// CPU, memory, GPU and disk space are sampled for every enabled host,
+    /// while they are shown, a Devices overview is open, or a host picker
+    /// ranks hosts by them.
     pub(super) fn update_system_load(&mut self) -> bool {
         if !self.config.show_system_load
             && !self.config.gpu_sampled()
+            && !self.config.disk_shown()
             && !self.devices_overview_open()
             && !self.overview_shown()
             && !self.dispatch_sampling()
@@ -125,18 +126,8 @@ impl SheprdWindow {
             .iter()
             .enumerate()
             .filter(|(index, endpoint)| {
-                let live = if *index == self.selected_endpoint {
-                    &self.live
-                } else {
-                    &endpoint.live
-                };
-                // A host whose core answers while its Herdr 1 does not
-                // keeps workspaces too, with ports and load of its own.
-                let core = crate::core_terminals::Host::of(&crate::browser::scope(endpoint));
                 endpoint.enabled
-                    && (live.status.is_connected()
-                        || !endpoint.connection.target.is_remote()
-                        || self.core_terminals.answers(&core))
+                    && (!endpoint.connection.target.is_remote() || self.endpoint_online(*index))
             })
             .filter_map(|(_, endpoint)| host(&endpoint.connection.target))
             .collect()

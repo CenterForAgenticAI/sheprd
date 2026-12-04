@@ -330,3 +330,38 @@ fn stdio_exchange_is_bounded_and_a_transport_error_keeps_progress() {
     ));
     assert!(output.is_empty());
 }
+
+#[test]
+fn streaming_exchange_converges_over_one_stdio_session() {
+    let (mut a, mut b) = (Store::in_memory().unwrap(), Store::in_memory().unwrap());
+    let _a = source(&mut a, "A", 1);
+    let _b = source(&mut b, "B", 1);
+    let (from_client, mut to_server) = std::io::pipe().unwrap();
+    let (from_server, to_client) = std::io::pipe().unwrap();
+    let server = std::thread::spawn(move || {
+        serve_stream(&mut b, std::io::BufReader::new(from_client), to_client).unwrap();
+        b
+    });
+    let mut reader = std::io::BufReader::new(from_server);
+    let mut rounds = 0;
+    for _ in 0..10 {
+        rounds += 1;
+        let request = a.sync_request("B").unwrap();
+        let mut encoded = encode(&request).unwrap();
+        encoded.push(b'\n');
+        to_server.write_all(&encoded).unwrap();
+        to_server.flush().unwrap();
+        let mut line = Vec::new();
+        std::io::BufRead::read_until(&mut reader, b'\n', &mut line).unwrap();
+        assert!(!line.is_empty());
+        let reply: Response = decode(&line).unwrap();
+        if !a.sync_complete("B", &request, reply, NOW).unwrap() {
+            break;
+        }
+    }
+    drop(to_server);
+    let b = server.join().unwrap();
+    assert!(rounds >= 2, "new peer handshake + exchange took {rounds}");
+    assert_eq!(a.sessions(None, 10).unwrap().len(), 2);
+    assert_eq!(b.sessions(None, 10).unwrap().len(), 2);
+}

@@ -13,24 +13,39 @@ use std::{
 const WINDOW_RADIUS: f32 = 18.;
 
 pub(super) fn frame(status: AgentStatus, settings: EdgeLight, rounded: bool) -> AnyElement {
-    if status == AgentStatus::Unknown {
-        return Empty.into_any_element();
-    }
-    Layer {
-        status,
-        settings,
-        rounded,
-    }
-    .into_any_element()
+    drawn(layer(status, settings, rounded))
 }
 
 /// Edge Light cue pattern for an active agent interaction (`yubikey`,
 /// `decision`, `secret`, `countdown`, `done`).
 pub(super) fn frame_for_cue(
     cue: sheprd_control_protocol::protocol::modal::CueKind,
-    mut settings: EdgeLight,
+    settings: EdgeLight,
     rounded: bool,
 ) -> AnyElement {
+    drawn(cue_layer(cue, settings, rounded))
+}
+
+fn drawn(layer: Option<Layer>) -> AnyElement {
+    layer.map_or_else(|| Empty.into_any_element(), IntoElement::into_any_element)
+}
+
+/// The one rule for what the perimeter draws: nothing while the light is off
+/// or the status says nothing.
+fn layer(status: AgentStatus, settings: EdgeLight, rounded: bool) -> Option<Layer> {
+    (settings.enabled && status != AgentStatus::Unknown).then_some(Layer {
+        status,
+        settings,
+        rounded,
+    })
+}
+
+/// A cue's layer, tinted with the cue's own color.
+fn cue_layer(
+    cue: sheprd_control_protocol::protocol::modal::CueKind,
+    mut settings: EdgeLight,
+    rounded: bool,
+) -> Option<Layer> {
     use sheprd_control_protocol::protocol::modal::CueKind;
     let (status, color) = match cue {
         CueKind::Yubikey => (AgentStatus::Blocked, 0xe59a24),
@@ -40,12 +55,7 @@ pub(super) fn frame_for_cue(
         CueKind::Done => (AgentStatus::Done, 0x3ea866),
     };
     settings.color = Some(color);
-    Layer {
-        status,
-        settings,
-        rounded,
-    }
-    .into_any_element()
+    layer(status, settings, rounded)
 }
 
 #[derive(Clone, Copy, PartialEq, IntoElement)]

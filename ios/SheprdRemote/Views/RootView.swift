@@ -135,7 +135,7 @@ struct RootView: View {
             tab = wanted
             model.pendingTab = nil
         }
-        .onChange(of: model.pendingRoute) { _, route in
+        .onChange(of: model.pendingRoute, initial: true) { _, route in
             guard let route else { return }
             let replaced = model.pendingRouteReplaces
             model.pendingRouteReplaces = nil
@@ -149,7 +149,9 @@ struct RootView: View {
             } else {
                 tab = .home
                 if let replaced { homePath.removeAll { $0.showsTerminal(replaced) } }
-                homePath.append(route)
+                if homePath.last?.opensSameTab(as: route) != true {
+                    homePath.append(route)
+                }
             }
             model.pendingRoute = nil
         }
@@ -210,7 +212,7 @@ struct RootView: View {
                     .slidesTabBar(hidden: !workspacesPath.isEmpty)
                     .connectionToast(pairing: $window.pairing)
             }
-            Tab("PRs", systemImage: "arrow.triangle.pull", value: RootTab.pullRequests) {
+            Tab("GitHub", image: "GitHubMark", value: RootTab.pullRequests) {
                 NavigationStack { PullRequestsTab().makesRoomForConnectionToast() }
                     .connectionToast(pairing: $window.pairing)
             }
@@ -290,6 +292,17 @@ extension RootView {
             try? await Task.sleep(for: .seconds(2))
             model.creating = .workspace(device: nil)
         }
+        // `-newChat YES` opens the New Chat form, for a chat outside any
+        // project, of the first computer to connect, as its menu does.
+        if defaults.bool(forKey: "newChat") {
+            for _ in 0..<30 {
+                if let machine = model.fleet.machines.first(where: { if case .online = $0.status { true } else { false } }) {
+                    model.creating = .loose(device: machine.id)
+                    break
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         if let workspace = defaults.string(forKey: "openWorkspace") {
             try? await Task.sleep(for: .seconds(2))
             if let machine = model.fleet.machines.first(where: { $0.home?.workspaces.contains { $0.id == workspace } == true }) {
@@ -322,6 +335,7 @@ struct CreatingSheet: View {
     var body: some View {
         switch creating {
         case let .project(device): NewProjectSheet(device: device)
+        case let .loose(device): LooseChatSheet(device: device)
         case let .workspace(device, folder, session): NewWorkspaceSheet(device: device, folder: folder, session: session)
         case let .chat(device, workspace, label, agent): NewChatSheet(device: device, workspace: workspace, label: label, agent: agent)
         }
@@ -348,6 +362,7 @@ extension Route {
         case let .chat(key, title): ChatScreen(key: key, title: title)
         case let .term(key, title): TerminalScreen(key: key, title: title)
         case let .workspace(key): WorkspaceScreen(key: key)
+        case let .worktrees(key): WorktreesScreen(key: key)
         case let .changes(key): ChangesScreen(key: key)
         case let .browser(key, title): ServedBrowserScreen(key: key, title: title)
         }

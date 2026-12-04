@@ -16,12 +16,13 @@ usual behavior.
 On Windows, Moonframe needs `HOME` or the XDG variables to persist its files
 and window placement across launches.
 
-The two windows keep their state apart. The classic window's settings, log,
-and saved tabs stay under `herdr` as before; Moonframe keeps its own under
-the name `sheprd`: `~/.config/sheprd` (your copies of the layout's files),
-`~/.cache/sheprd` (the layout written out to run), and `~/.local/state/sheprd`
-(where the window was, and each mod's state). Both read the same settings
-file and talk to the same daemon.
+The two windows keep their window state apart while sharing Sheprd's settings
+in `~/.config/sheprd` (migrated automatically from `~/.config/herdr`). The
+classic window's log and saved tabs stay under `herdr`; Moonframe keeps its
+copies of the layout's files in `~/.config/sheprd`, `~/.cache/sheprd` (the
+layout written out to run), and `~/.local/state/sheprd` (where the window was,
+and each mod's state). Both read the same settings file and talk to the same
+daemon.
 
 ## Builds
 
@@ -50,7 +51,7 @@ The window layout is defined in `crates/sheprd-gpui/moonframe/app`:
 | `mods/agents/main.luau` | Hosts the shared agents list, including favorites, sort, groups and the empty state |
 | `mods/devices/main.luau` | The device picker at the left pane's foot, and the sheet it opens: the agents' activity, every device and the unfolded one's sessions, and Add Device |
 | `mods/details/main.luau` | The optional worktree details pane, opened from the title bar with Moonframe tools enabled |
-| `mods/turns/main.luau` | The optional chat turn timeline in the left gutter, with Moonframe tools enabled: a tight stack of ticks in the gutter's middle, one per prompt, the prompt and the start of its reply on the card under the pointer, the turn being read marked, and a click back to a prompt. The shell floats it where Sheprd laid the gutter out |
+| `mods/turns/main.luau` | The optional chat turn timeline in the left gutter, with Moonframe tools enabled, always shown once a prompt is sent (smaller ticks when the gutter is narrow): a tight stack of ticks in the gutter's middle, one per prompt, the prompt and the start of its reply on the card under the pointer, the turn being read marked, and a click back to a prompt. The shell floats it where Sheprd laid the gutter out |
 | `mods/build/main.luau` | Hosts the shared worktree build strip with its branch and pull request link |
 | `mods/status/main.luau` | Hosts the classic status bar with `region = "status"`, including the version and update button, configured controls, and mod items |
 | `components/sheprd-*.luau` | Reusable Luau rows, Orca status marks (working spinner, blocked question bubble, completed check and idle dot), and section headings for custom mods |
@@ -78,6 +79,12 @@ Sheprd's main region paints around page rectangles. Sidebar, toolbar and
 popover backgrounds remain solid. Adding a full-window background to the shell
 hides loaded pages, even when WebKit text and page captures look correct.
 
+## Project groups and Details
+
+Select **Groups** in the Spaces header on the local device. Use **+** to create a group and drag projects onto its folder. Clicking the folder name opens its own terminal workspace. The workspace’s agent instructions point to the current roster in `project-groups/groups.json` in Sheprd’s state directory. Removing a group returns its projects to **Ungrouped** and keeps their files and terminals. **Spaces** returns to the native sidebar.
+
+With **Moonframe tools** enabled, the title bar’s **Details** button opens the pane on the right. Further clicks hide it, place it on the left, and return it to the right. The position is saved. **Git** lists local checkouts, changes and recent commits. **Files** browses the focused local folder. **Agents** shows the agents in the focused workspace on the selected device. The Git and file reads run on a native provider thread while Details is open.
+
 ## Edge lighting
 
 The window can carry a passive light around its edge, following the focused
@@ -87,10 +94,14 @@ workspace or an unknown status clears it. This is native
 (`crates/sheprd-gpui/src/window/edge_light.rs`), not a Luau mod: it follows
 both sides of each macOS window corner and uses square corners in fullscreen.
 
-**Settings > Indicators > Edge Lighting** chooses **Auto (status)**, a
-preset, or a custom `#RRGGBB` color; the stroke width (1–12 logical pixels)
-and trail length (5–50% of the perimeter). The same values are available as
-`[edge_light] color`, `width` and `trail` in `config-gpui.toml`.
+**Settings > Indicators > Edge Lighting** offers **Show Edge Lighting** to
+switch the perimeter light off entirely. **Auto (status)**, a preset, or a
+custom `#RRGGBB` color picks its tint; the stroke width (1–12 logical pixels)
+and trail length (5–50% of the perimeter) shape it. Off darkens the edge for
+agent interaction cues too. The same values are available as
+`[edge_light] enabled`, `color`, `width` and `trail` in `config-gpui.toml`.
+It does not follow Reduce Motion: the explicit switch is the only thing that
+stops it.
 
 ## Changing it
 
@@ -115,7 +126,7 @@ shows in the log when one appears: `unknown key` names it.
 | `device_picker` | The device picker: `footer` (`label`, `initials` beside the activity bar, `hosts`, `connected`, `adding`, `settings` (its tooltip, without the bar), `aria`, `shown`, `width`), `online` and `wash` (the connected dot's and the current line's colors), `open`, and while open `sheet`: `activity` (`heading`, `overview`, `working`, `blocked`, `bars` of `working` and `blocked`, or `false` before a step was seen, and their `peak`), `heading`, `hint`, `selected` (the line the keys are on), `lines` (each `kind`: `all`, `device`, `session`, `add`, `note` or `error`; the lines the keys reach have `ordinal`, `key`, `label`, `detail`, `checked`, `enabled`, and `online`, a device its session `chip` (`word`, `session`, `open`, `hint`), a session `delete` (whether it can be deleted now); a note or error its `text`), and `adding` (cloud machines still being added) |
 | `moonframe_tools` | Whether the stock layout shows the editor, worktree details control and chat turn timeline |
 | `build` | The worktree a build came from: `worktree`, `branch`, `pr` |
-| `chat_turns` | The turns of the chat on screen (Herdr's focused pane when several are), or `null` while none shows, its gutter (the room its reading column, `[chat] max_width`, leaves on the left) is under 120 pixels, or no prompt has been sent yet: `pane`; `left`, `top`, `width`, `height`, where the ticks go in the `main` region's coordinates: the gutter's width, and a stack only as tall as the ticks need at `spacing` points apart, in the gutter's middle (the whole gutter once they fill it), since the timeline spreads its ticks over the height it gets; `entries`, each prompt's `id` (its entry), `label` and the start of its reply as `summary`, once there is one; and `selected`, the turn being read |
+| `chat_turns` | The turns of the chat on screen (Herdr's focused pane when several are), or `null` while Moonframe tools are off, none shows, or no prompt has been sent yet. Its gutter is the room its reading column (`[chat] max_width`) leaves on the left, never under 32 pixels: the column narrows to leave that much, and the mod draws smaller ticks, without a card, in a gutter that narrow: `pane`; `left`, `top`, `width`, `height`, where the ticks go in the `main` region's coordinates: the gutter's width, and a stack only as tall as the ticks need at `spacing` points apart, in the gutter's middle (the whole gutter once they fill it), since the timeline spreads its ticks over the height it gets; `entries`, each prompt's `id` (its entry), `label` and the start of its reply as `summary`, once there is one; and `selected`, the turn being read |
 | `workspaces` | The selected device's, folded or not, in the sidebar's order: `id`, `number`, `label`, `branch`, `repo`, `repo_key`, `repo_tile` (initials and colors when repository icons are enabled), `linked`, `child` (shown under its checkout), `focused`, `agent_status`, `ahead`, `behind`, `added`, `removed`, `dirty`, `pr`, `pr_color` (the number's color for its state) |
 | `agents` | In Sheprd's sort: `name`, `kind` (`claude`, `codex`, ...), `status`, `state` (the status's word, when the agent's integration shows one), `title`, `pane`, `pane_name`, `workspace`, `workspace_label`, `tab`, `focused`, `unread` (a reply no one read), `drafted` (its chat holds a draft not sent) |
 | `agent_sort` | `grouped` or `priority` |

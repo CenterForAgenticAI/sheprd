@@ -13,7 +13,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 fn fixture_status() -> Status {
-    let mut relays = std::collections::BTreeMap::new();
+    let mut relays = BTreeMap::new();
     relays.insert(
         "https://relay.example.test".into(),
         RelayStatus::from(RelayState::Listening { rtt_ms: Some(12) }),
@@ -75,6 +75,7 @@ fn mock_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> 
             include_tools,
             lifetime_secs,
             relay,
+            ..
         } => {
             let share_id = Uuid::new_v4();
             Ok(Response::ShareCreated(ShareCreated {
@@ -224,4 +225,349 @@ fn remote_share_cli_parses_shares_and_share_pane() {
                 ControlCommand::Remote(RemoteCommand::Share { pane: Some(ref p) }) if p == "w1:p2"
             )
     ));
+}
+
+fn remote_ssh_target() -> RemoteTarget {
+    let target = chat::Target {
+        endpoint: EndpointId::random(),
+        existing: None,
+        pane_id: "w1:p1".into(),
+        route: Route::Ssh("m4max".into()),
+        surface: Surface::Herdr,
+    };
+    RemoteTarget::from_chat(
+        &target,
+        "m4max".into(),
+        ConnectTarget::Ssh {
+            target: "m4max".into(),
+            session: String::new(),
+        },
+    )
+}
+
+fn mock_host_delegated(
+    _: &ConnectTarget,
+    request: &HostRequest,
+    _: &AtomicBool,
+) -> Result<Option<HostResponse>, host::Error> {
+    match request {
+        HostRequest::Probe { pane, endpoint, .. } => {
+            assert_eq!(pane, "w1:p1");
+            assert!(endpoint.is_some());
+            Ok(Some(HostResponse::Probe {
+                relays: vec!["https://m4max-relay.example.test".into()],
+                active: Vec::new(),
+                preview: Some(SharePreview {
+                    entries: Vec::new(),
+                    truncated: false,
+                    total_entries: 0,
+                }),
+                preview_error: None,
+            }))
+        }
+        HostRequest::Preview {
+            endpoint,
+            history,
+            include_tools,
+            ..
+        } => {
+            assert!(endpoint.is_some());
+            let mut entries = Vec::new();
+            if *history == ShareHistory::All {
+                entries.push(PreviewEntry {
+                    role: PreviewRole::User,
+                    text: "Remote prompt".into(),
+                });
+                if *include_tools {
+                    entries.push(PreviewEntry {
+                        role: PreviewRole::Tool,
+                        text: "Remote tool".into(),
+                    });
+                }
+            }
+            let total_entries = entries.len();
+            Ok(Some(HostResponse::Preview(SharePreview {
+                entries,
+                truncated: false,
+                total_entries,
+            })))
+        }
+        HostRequest::Create {
+            pane,
+            endpoint,
+            history,
+            include_tools,
+            lifetime_secs,
+            relay,
+        } => {
+            assert!(endpoint.is_some());
+            Ok(Some(HostResponse::Created(ShareCreated {
+                share: ShareSummary {
+                    share: Uuid::new_v4(),
+                    pane: pane.clone(),
+                    history: *history,
+                    include_tools: *include_tools,
+                    created_ms: 2_000,
+                    expires_ms: 2_000 + lifetime_secs * 1_000,
+                    grants: 1,
+                    relay: relay
+                        .clone()
+                        .unwrap_or_else(|| "https://m4max-relay.example.test".into()),
+                },
+                grant: Uuid::new_v4(),
+                link: ShareLink::new("https://m4max-relay.example.test/share/#remote".into()),
+            })))
+        }
+        HostRequest::Revoke { .. } => Ok(Some(HostResponse::Done)),
+        HostRequest::List => Ok(Some(HostResponse::List { shares: Vec::new() })),
+    }
+}
+
+fn mock_host_unavailable(
+    _: &ConnectTarget,
+    _: &HostRequest,
+    _: &AtomicBool,
+) -> Result<Option<HostResponse>, host::Error> {
+    Ok(None)
+}
+
+#[gpui::test]
+fn remote_share_delegates_to_remote_host_even_when_local_remote_is_off(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    let remote = remote_ssh_target();
+    let share_key = remote.share_key.clone();
+    let opened = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_share_session_with(
+                "w1:p1".into(),
+                "Claude".into(),
+                Some(remote),
+                mock_host_delegated,
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(opened);
+    cx.run_until_parked();
+
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.enabled);
+        assert!(matches!(dialog.backend, ShareBackend::Delegated { .. }));
+        assert_eq!(
+            dialog.selected_relay(),
+            Some("https://m4max-relay.example.test")
+        );
+    });
+
+    view.update(cx, |view, cx| view.set_share_history(ShareHistory::All, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        match &dialog.preview {
+            PreviewState::Ready(preview) => assert_eq!(preview.total_entries, 1),
+            other => panic!("expected Ready preview, got {other:?}"),
+        }
+    });
+
+    view.update(cx, |view, cx| view.create_share_link(cx));
+    cx.run_until_parked();
+    let share_id = view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert_eq!(
+            dialog.created.as_ref().unwrap().link.expose(),
+            "https://m4max-relay.example.test/share/#remote"
+        );
+        assert!(Supervisor::is_pane_shared(&share_key, cx));
+        assert!(!Supervisor::is_pane_shared("w1:p1", cx));
+        dialog.active[0].share
+    });
+
+    view.update(cx, |view, cx| view.stop_share(share_id, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.active.is_empty());
+        assert!(!Supervisor::is_pane_shared(&share_key, cx));
+    });
+}
+
+#[gpui::test]
+fn remote_share_falls_back_to_local_daemon_when_remote_host_cannot_host(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, true);
+    let remote = remote_ssh_target();
+    let share_key = remote.share_key.clone();
+    let opened = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_share_session_with(
+                "w1:p1".into(),
+                "Codex".into(),
+                Some(remote),
+                mock_host_unavailable,
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(opened);
+    cx.run_until_parked();
+
+    view.read_with(cx, |view, _| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.enabled);
+        assert!(matches!(dialog.backend, ShareBackend::Relayed { .. }));
+        assert_eq!(dialog.selected_relay(), Some("https://relay.example.test"));
+        assert!(matches!(dialog.preview, PreviewState::Ready(_)));
+    });
+
+    view.update(cx, |view, cx| view.create_share_link(cx));
+    cx.run_until_parked();
+    let share_id = view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert_eq!(dialog.active.len(), 1);
+        assert_eq!(dialog.active[0].pane, share_key);
+        assert!(Supervisor::is_pane_shared(&share_key, cx));
+        assert!(!Supervisor::is_pane_shared("w1:p1", cx));
+        dialog.active[0].share
+    });
+
+    view.update(cx, |view, cx| view.stop_share(share_id, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.active.is_empty());
+        assert!(!Supervisor::is_pane_shared(&share_key, cx));
+    });
+}
+
+const FALLBACK_SHARE_ID: Uuid = Uuid::from_u128(0x1111_2222_3333_4444_5555_6666_7777_8888);
+const DELEGATED_SHARE_ID: Uuid = Uuid::from_u128(0x9999_aaaa_bbbb_cccc_dddd_eeee_ffff_0000);
+
+fn mock_local_with_fallback_share(_: &Path, request: &Request) -> Result<Response, control::Error> {
+    match request {
+        Request::ShareList => Ok(Response::Shares {
+            shares: vec![ShareSummary {
+                share: FALLBACK_SHARE_ID,
+                pane: "ssh:m4max/w1:p1".into(),
+                history: ShareHistory::FromNow,
+                include_tools: false,
+                created_ms: 1_000,
+                expires_ms: 4_600_000,
+                grants: 1,
+                relay: "https://relay.example.test".into(),
+            }],
+        }),
+        Request::ShareRevoke { share, .. } => {
+            assert_eq!(
+                *share, FALLBACK_SHARE_ID,
+                "only local fallback shares should be revoked on the local daemon"
+            );
+            Ok(Response::Done)
+        }
+        other => mock_daemon(Path::new(""), other),
+    }
+}
+
+fn mock_host_delegated_strict(
+    _: &ConnectTarget,
+    request: &HostRequest,
+    _: &AtomicBool,
+) -> Result<Option<HostResponse>, host::Error> {
+    match request {
+        HostRequest::Probe { .. } => Ok(Some(HostResponse::Probe {
+            relays: vec!["https://m4max-relay.example.test".into()],
+            active: vec![ShareSummary {
+                share: DELEGATED_SHARE_ID,
+                pane: "w1:p1".into(),
+                history: ShareHistory::FromNow,
+                include_tools: false,
+                created_ms: 2_000,
+                expires_ms: 4_602_000,
+                grants: 1,
+                relay: "https://m4max-relay.example.test".into(),
+            }],
+            preview: Some(SharePreview {
+                entries: Vec::new(),
+                truncated: false,
+                total_entries: 0,
+            }),
+            preview_error: None,
+        })),
+        HostRequest::Revoke { share, .. } => {
+            assert_eq!(
+                *share, DELEGATED_SHARE_ID,
+                "only remote-hosted shares should be revoked on the remote host"
+            );
+            Ok(Some(HostResponse::Done))
+        }
+        other => mock_host_delegated(&ConnectTarget::Local, other, &AtomicBool::new(false)),
+    }
+}
+
+#[gpui::test]
+fn delegated_dialog_keeps_existing_local_fallback_shares_and_routes_each_stop(
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        Supervisor::fixture(
+            cx,
+            RemoteConfig {
+                enabled: true,
+                ..RemoteConfig::default()
+            },
+            mock_local_with_fallback_share,
+        );
+        Supervisor::set_health(cx, Health::Running(fixture_status()), Some(Vec::new()));
+    });
+    let (view, cx) = cx.add_window_view(fixture_window);
+    view.update(cx, |view, _| {
+        view.config.remote.enabled = true;
+    });
+
+    let remote = remote_ssh_target();
+    let share_key = remote.share_key.clone();
+    let opened = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.open_share_session_with(
+                "w1:p1".into(),
+                "Claude".into(),
+                Some(remote),
+                mock_host_delegated_strict,
+                window,
+                cx,
+            )
+        })
+    });
+    assert!(opened);
+    cx.run_until_parked();
+
+    view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(matches!(dialog.backend, ShareBackend::Delegated { .. }));
+        let ids: Vec<Uuid> = dialog.active.iter().map(|entry| entry.share).collect();
+        assert_eq!(ids, vec![DELEGATED_SHARE_ID, FALLBACK_SHARE_ID]);
+        assert!(Supervisor::is_pane_shared(&share_key, cx));
+    });
+
+    // Stopping the local fallback share routes to the local daemon and keeps
+    // the remote-hosted share active.
+    view.update(cx, |view, cx| view.stop_share(FALLBACK_SHARE_ID, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        let ids: Vec<Uuid> = dialog.active.iter().map(|entry| entry.share).collect();
+        assert_eq!(ids, vec![DELEGATED_SHARE_ID]);
+        assert!(Supervisor::is_pane_shared(&share_key, cx));
+    });
+
+    // Stopping the remote-hosted share routes to the remote host and clears
+    // the indicator once no shares remain.
+    view.update(cx, |view, cx| view.stop_share(DELEGATED_SHARE_ID, cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        let dialog = view.menu.remote_share.as_ref().unwrap();
+        assert!(dialog.active.is_empty());
+        assert!(!Supervisor::is_pane_shared(&share_key, cx));
+    });
 }

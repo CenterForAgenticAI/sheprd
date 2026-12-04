@@ -65,7 +65,7 @@ impl SettingsWindow {
                     },
                 ),
             );
-        let mut state = ui::row(theme, "remote-web-share-state", web_share_line(on, health));
+        let mut state = ui::row(theme, "remote-web-share-state", web_share_line(on, health)).last();
         if let Some(url) = ready_url(health).filter(|_| on) {
             state = state.control(
                 ui::button(
@@ -79,6 +79,6 @@ impl SettingsWindow {
                 }),
             );
         }
-        div().flex().flex_col().child(row).child(state)
+        ui::card(theme).mt(px(10.)).child(row).child(state)
     }
 }

@@ -193,6 +193,17 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     #[cfg(target_os = "macos")]
     crate::accessibility::window_focus::install();
     crate::caffeine::install(cx);
+    let start_keep_awake = personal
+        && cx
+            .global::<InitialAppearance>()
+            .config
+            .status_bar
+            .keep_awake_on_launch;
+    if start_keep_awake {
+        crate::caffeine::toggle(cx, |error, _| {
+            tracing::warn!(category = "caffeine", %error, "could not start keep-awake on launch");
+        });
+    }
     crate::endpoint::watch_network();
     #[cfg(any(target_os = "macos", windows))]
     crate::app_badge::install(cx);
@@ -503,7 +514,10 @@ pub(crate) fn run() -> std::process::ExitCode {
             .detach();
             // Native test modes and CLI invocations never start an updater worker.
             let updater = if mode == LaunchMode::Normal {
-                updater::Updater::start(cx.global::<InitialAppearance>().config.updates.channel)
+                let updates = cx.global::<InitialAppearance>().config.updates;
+                let mut updater = updater::Updater::start(updates.channel);
+                updater.set_auto_update(updates.auto_update);
+                updater
             } else {
                 updater::Updater::default()
             };

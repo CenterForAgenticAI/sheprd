@@ -183,11 +183,19 @@ impl<R: FnMut(Update)> Session<R> {
                 .is_some_and(|meta| {
                     meta.get(project::opencode::CAPABILITY) == Some(&Value::Bool(true))
                 });
-        self.can_steer = response
+        let native_steer = response
             .agent_capabilities
             .meta
             .as_ref()
             .is_some_and(|meta| meta.get(steer::CAPABILITY) == Some(&Value::Bool(true)));
+        let hook_steer = !native_steer
+            && self.config.listens
+            && self
+                .config
+                .harness
+                .is_some_and(crate::steer_hook::detect::installed);
+        self.hook_steer.reset(hook_steer);
+        self.can_steer = native_steer || hook_steer;
         self.accepts = crate::files::Accepts {
             embedded: prompts.embedded_context,
             image: prompts.image,
@@ -198,18 +206,14 @@ impl<R: FnMut(Update)> Session<R> {
         if self.config.harness == Some(Agent::Antigravity)
             && let Some(method_id) = self.auth_method_for(Agent::Antigravity)
         {
-            self.auth_attempted = true;
-            self.request(
-                "authenticate",
-                &wire::AuthenticateRequest::new(method_id),
-                Pending::Authenticate { load_session },
-            );
+            self.authenticate(method_id, load_session);
         } else {
             self.open_session(load_session);
         }
     }
 
     fn authenticated(&mut self, load_session: bool, result: Result<Value, wire::Error>) {
+        self.explain_sign_in_at = None;
         match result {
             Ok(value) => match serde_json::from_value::<wire::AuthenticateResponse>(value) {
                 Ok(_) => self.open_session(load_session),
@@ -231,6 +235,7 @@ impl<R: FnMut(Update)> Session<R> {
             Some(id) if can_load => {
                 let id = wire::SessionId::new(id);
                 self.acp_session = Some(id.clone());
+                self.loading = Some(super::harness::Replay::after(&self.transcript));
                 self.request(
                     "session/load",
                     &wire::LoadSessionRequest::new(id, cwd).mcp_servers(self.mcp_servers()),
@@ -262,20 +267,14 @@ impl<R: FnMut(Update)> Session<R> {
     }
 
     /// The MCP servers an ACP agent's session gets: the one reading the
-    /// chat's thread, when the agent takes it in its session.
+    /// chat's thread and those the chat was started with, when the agent
+    /// takes them in its session.
     fn mcp_servers(&self) -> Vec<wire::McpServer> {
-        match &self.config.given {
-            crate::thread_mcp::Given::InSession(server) => {
-                vec![wire::McpServer::Stdio(
-                    wire::McpServerStdio::new(crate::thread_mcp::NAME, &server.program)
-                        .args(server.args.clone()),
-                )]
-            }
-            _ => Vec::new(),
-        }
+        self.config.given.in_session()
     }
 
     fn session_opened(&mut self, loaded: bool, result: Result<Value, wire::Error>) {
+        self.loading = None;
         let mut value = match result {
             Ok(value) => value,
             // An agent switched back to that cannot continue its earlier
@@ -307,15 +306,8 @@ impl<R: FnMut(Update)> Session<R> {
                             .harness
                             .and_then(|agent| self.auth_method_for(agent))
                     {
-                        self.auth_attempted = true;
                         self.acp_session = None;
-                        self.request(
-                            "authenticate",
-                            &wire::AuthenticateRequest::new(method_id),
-                            Pending::Authenticate {
-                                load_session: self.can_load_session,
-                            },
-                        );
+                        self.authenticate(method_id, self.can_load_session);
                         return;
                     }
                     let message = self.auth_failed_message(&error);
@@ -499,6 +491,15 @@ impl<R: FnMut(Update)> Session<R> {
             return;
         }
         let mut update = notification.update;
+        // A hook-steered prompt was already shown in the transcript when popped;
+        // suppress a mid-turn echo if the agent replays the injected user step.
+        if self.turn.is_some()
+            && let wire::SessionUpdate::UserMessageChunk(chunk) = &update
+            && let wire::ContentBlock::Text(content) = &chunk.content
+            && self.hook_steer.consume_echo(&content.text)
+        {
+            return;
+        }
         // A conversation the agent replays holds Sheprd's notes ahead of
         // the person's words: they are hidden, as when they were sent, and
         // say what the agent was already told.
@@ -685,6 +686,11 @@ impl<R: FnMut(Update)> Session<R> {
                 (end, tokens, None)
             }
             Ok(Err(_)) => (TurnEnd::Other, None, None),
+            Err(error) if error.code == wire::Error::auth_required().code => (
+                TurnEnd::Failed,
+                None,
+                Some(self.auth_failed_message(&error)),
+            ),
             Err(error) => (TurnEnd::Failed, None, Some(error.message)),
         };
         let ended =
@@ -739,6 +745,8 @@ impl<R: FnMut(Update)> Session<R> {
         for id in pending {
             self.emit(Change::PermissionResolved { id });
         }
+        self.explain_sign_in_at = None;
+        self.pending.clear();
         self.turn = None;
         self.watchdog.clear();
         self.ready = false;
@@ -755,7 +763,11 @@ impl<R: FnMut(Update)> Session<R> {
         };
         let notice = self.projector.notice(level, message);
         self.emit(notice);
-        self.status(Status::Exited { message: summary });
+        let restarts = self.restarts();
+        self.status(Status::Exited {
+            message: summary,
+            restarts,
+        });
         self.keep_entries();
     }
 }

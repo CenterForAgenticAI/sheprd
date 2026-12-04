@@ -121,9 +121,21 @@ pub(super) fn describe_mute(mute: &MuteInfo) -> String {
 
 pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Result<Output> {
     let op = match command {
+        WorktreeCommand::Groups => WorkOp::ProjectGroups {},
         WorktreeCommand::List => WorkOp::KeptList {},
-        WorktreeCommand::Create { branch } => {
-            return context.act(Request::Work, WorkOp::KeptCreate { branch });
+        WorktreeCommand::Create {
+            branch,
+            backend,
+            base,
+        } => {
+            return context.act(
+                Request::Work,
+                WorkOp::KeptCreate {
+                    branch,
+                    backend,
+                    base,
+                },
+            );
         }
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),
         WorktreeCommand::Delete => return context.act(Request::Work, WorkOp::KeptDelete {}),
@@ -133,18 +145,34 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
     };
     match context.call(Request::Work, op)? {
         Response::Work {
+            reply: Reply::ProjectGroups { groups },
+        } => {
+            let text = groups
+                .iter()
+                .map(|group| format!("{}\t{}", group.id, group.name))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Output::data(text, &serde_json::json!({"groups":groups}))
+        }
+        Response::Work {
             reply: Reply::Worktrees { worktrees },
         } => {
             let text = worktrees
                 .iter()
                 .map(|tree| {
-                    format!(
+                    let line = format!(
                         "{}\t{}\t{}\t{}",
                         tree.host,
                         tree.workspace,
                         tree.branch.as_deref().unwrap_or("detached"),
                         tree.path
-                    )
+                    );
+                    // A fifth column only on a shared main checkout, so
+                    // scripts reading four keep working.
+                    match &tree.shared_checkout {
+                        Some(shared) => format!("{line}\tshared:{shared}"),
+                        None => line,
+                    }
                 })
                 .collect::<Vec<_>>()
                 .join("\n");

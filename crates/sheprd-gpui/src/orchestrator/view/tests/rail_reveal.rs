@@ -1,14 +1,27 @@
-//! A pull request opened from elsewhere, such as a chat's rail, shows its
-//! row in the list, selected, whatever the search and filters hide.
+//! A pull request opened from elsewhere, such as an origin indicator, shows
+//! its row in the list, selected, whatever the search and filters hide.
 use super::*;
 use crate::orchestrator::{
     PullRequest, Request, Timing,
     service::PullRequestLookup,
-    view::{RepoSpec, repo::Repo, rows::Tab},
+    view::{OrchestratorView, RepoSpec, repo::Repo, rows::Tab},
 };
 use std::sync::Arc;
 
 const URL: &str = "https://github.com/penso/app/pull/8";
+
+/// Opens the listed pull request at `url` as an origin indicator does: by
+/// its key, found from its address whatever its case.
+fn open_pull_request_at(
+    view: &mut OrchestratorView,
+    url: &str,
+    cx: &mut gpui::Context<OrchestratorView>,
+) -> bool {
+    let Some(key) = view.pull_request_at(url).map(|item| item.key.canonical()) else {
+        return false;
+    };
+    view.open_item(&key, cx).is_some()
+}
 
 fn pull_request(number: u64, title: &str) -> Item {
     let mut pr = item(
@@ -45,7 +58,7 @@ fn opening_a_hidden_pull_request_lists_and_selects_its_row(cx: &mut gpui::TestAp
             view.yours.authored = true;
             view.refresh_rows();
 
-            assert!(view.open_pull_request_at(&URL.to_uppercase(), cx));
+            assert!(open_pull_request_at(view, &URL.to_uppercase(), cx));
             assert_eq!(view.tab, Tab::PullRequests);
             assert_eq!(
                 view.keys(),
@@ -74,7 +87,7 @@ fn a_pull_request_the_section_does_not_list_is_not_opened(cx: &mut gpui::TestApp
         view.update(cx, |view, cx| {
             view.repo_mut().snapshot.items = Arc::new(vec![pull_request(7, "Other")]);
             view.show_list(Tab::Issues, cx);
-            assert!(!view.open_pull_request_at(URL, cx));
+            assert!(!open_pull_request_at(view, URL, cx));
             assert_eq!(view.tab, Tab::Issues);
             assert!(view.detail.is_none());
         })
@@ -111,7 +124,7 @@ fn the_page_reads_the_checkout_the_revealed_row_shows(cx: &mut gpui::TestAppCont
             view.projects = std::collections::HashSet::from(["other".to_owned()]);
             view.refresh_rows();
 
-            assert!(view.open_pull_request_at(URL, cx));
+            assert!(open_pull_request_at(view, URL, cx));
             assert_eq!(view.keys(), std::slice::from_ref(&key));
             assert_eq!(view.repo_of(&key), Some(1), "the picked checkout's row");
             assert_eq!(view.active, 1, "the page reads the row's checkout");

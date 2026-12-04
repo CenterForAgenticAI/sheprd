@@ -91,7 +91,9 @@ fn a_hosts_address_carries_its_page_name() {
         plan,
         |_, _| {
             let mut command = sheprd_client::new_command("/bin/sh");
-            command.args(["-c", "echo 'Web UI available'; exec sleep 60"]);
+            // Outlast the 180s resolver wait below so the child does not exit
+            // before the test shuts it down on loaded runners.
+            command.args(["-c", "echo 'Web UI available'; exec sleep 300"]);
             Ok(command)
         },
         |_| Ok(Server::from_version(COMMIT).unwrap()),

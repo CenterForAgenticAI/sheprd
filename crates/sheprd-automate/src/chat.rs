@@ -205,6 +205,7 @@ pub(crate) fn handshake_stream(
             revision: REVISION,
             since: None,
             version: VERSION,
+            drafts: false,
         },
     )?;
     loop {
@@ -315,7 +316,7 @@ pub(crate) fn wait_ready_at(address: &Path, endpoint: &str, until: Until<'_>) ->
                             message: message.clone(),
                         });
                     }
-                    Status::Exited { message } => {
+                    Status::Exited { message, .. } => {
                         return Err(Error::Closed {
                             reason: message.clone(),
                         });
@@ -400,7 +401,11 @@ pub(crate) fn send_prompt_over(
                 message: message.clone(),
             });
         }
-        Status::Exited { message } => {
+        // An exited agent the chat starts again takes the prompt.
+        Status::Exited {
+            message,
+            restarts: false,
+        } => {
             return Err(Error::Closed {
                 reason: message.clone(),
             });
@@ -479,7 +484,7 @@ pub(crate) fn send_prompt_over(
                 ..
             } => match status {
                 Status::Failed { message } => return Err(Error::Failed { message }),
-                Status::Exited { message } => {
+                Status::Exited { message, .. } => {
                     return Err(Error::Closed { reason: message });
                 }
                 Status::Working => match phase {

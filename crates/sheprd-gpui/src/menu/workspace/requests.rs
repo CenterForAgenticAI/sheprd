@@ -75,6 +75,10 @@ impl SheprdWindow {
                 )
             }
         };
+        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+        crate::browser::Store::update(cx, |store| {
+            store.unmark_closing_herdr_workspace(&scope, &removal.workspace)
+        });
         if dialog_open {
             if let Some(deletion) = &mut self.menu.deletion {
                 deletion.force = force;
@@ -142,9 +146,12 @@ impl SheprdWindow {
         // its boot; only a change of shown host makes it stale.
         if self
             .menu
-            .target
-            .as_ref()
-            .is_some_and(|target| target.keeper == sheprd_session::Keeper::App)
+            .creation
+            .as_deref()
+            .is_some_and(|id| id.starts_with("kept-"))
+            || self.menu.target.as_ref().is_some_and(|target| {
+                target.keeper == sheprd_session::Keeper::App && target.boot_id.is_empty()
+            })
         {
             if !self.menu_target_current() {
                 self.menu.reset();
@@ -416,24 +423,13 @@ impl SheprdWindow {
             self.save_worktree_note(window, cx);
             return;
         }
-        if self
-            .menu
-            .target
-            .as_ref()
-            .is_some_and(|target| target.keeper == sheprd_session::Keeper::App)
-        {
-            // Sent to another host, a kept workspace's new worktree is a
-            // dispatch, as a Herdr 1 workspace's is.
-            if let Some(target) = self.dispatch_choice(action) {
-                let name = self.worktree_name(cx);
-                match self.submit_dispatch(action, &target, name) {
-                    Ok(()) => self.local_error = None,
-                    Err(error) => self.menu.error = Some(error.to_string()),
-                }
-                cx.notify();
-                return;
-            }
-            self.submit_kept_workspace_dialog(action, window, cx);
+        let new_form = action == WorkspaceAction::NewWorktree && !self.worktree_listing();
+        if new_form && (self.menu.creation.is_some() || self.dispatch_job.is_some()) {
+            return;
+        }
+        // A base a command asked for is chosen once it is listed; creating
+        // before then would start from `HEAD` instead.
+        if new_form && self.worktree_base_pending() {
             return;
         }
         if action == WorkspaceAction::OpenWorktree
@@ -465,6 +461,18 @@ impl SheprdWindow {
                 Err(error) => self.menu.error = Some(error.to_string()),
             }
             cx.notify();
+            return;
+        }
+        let kept = if new_form {
+            self.worktree_backend() != sheprd_backend::WorktreeBackend::HERDR
+        } else {
+            self.menu
+                .target
+                .as_ref()
+                .is_some_and(|target| target.keeper == sheprd_session::Keeper::App)
+        };
+        if kept {
+            self.submit_kept_workspace_dialog(action, window, cx);
             return;
         }
         let result = (|| {
@@ -499,12 +507,22 @@ impl SheprdWindow {
                     .map(|input| input.text.as_str())
                     .unwrap_or("")
             };
-            let (method, mut params) = target.request(snapshot, action, text)?;
+            let from_kept = new_form && target.keeper == sheprd_session::Keeper::App;
+            let (method, mut params) = if from_kept {
+                self.herdr_create_from_kept(text)?
+            } else {
+                target.request(snapshot, action, text)?
+            };
             // The daemon names the workspace as it creates it, so no rename follows.
             if action == WorkspaceAction::NewWorktree
                 && let Some(name) = name
             {
                 params["label"] = name.into();
+            }
+            // The commit the form showed, so a branch that moved or went
+            // since cannot change where the checkout starts.
+            if new_form && let Some(base) = self.form_base() {
+                params["base"] = base.into();
             }
             if matches!(
                 action,
@@ -581,7 +599,7 @@ impl SheprdWindow {
                         focus_changed: true,
                     });
                 }
-                self.queue_worktree_removal(&boot, &workspace, force)?;
+                self.queue_worktree_removal(&boot, &workspace, force, cx)?;
                 self.menu.error = None;
                 return Ok(Submission::Awaiting {
                     focus_changed: true,
@@ -598,7 +616,10 @@ impl SheprdWindow {
                 }
                 // Correlated, so the daemon's failure reaches the dialog and the
                 // created checkout can be focused once it exists.
-                let boot = target.boot_id.clone();
+                let boot = snapshot.boot_id.clone();
+                if from_kept && let Some(target) = &mut self.menu.target {
+                    target.boot_id.clone_from(&boot);
+                }
                 let opens = action == WorkspaceAction::OpenWorktree;
                 let id = self.request_checkout(&boot, method, params, opens)?;
                 self.menu.creation = Some(id);
@@ -610,6 +631,8 @@ impl SheprdWindow {
                     focus_changed: true,
                 });
             }
+            let close_members =
+                (action == WorkspaceAction::Close).then(|| target.close_members.clone());
             let handle = self.endpoints[self.selected_endpoint]
                 .connection
                 .handle
@@ -617,14 +640,27 @@ impl SheprdWindow {
                 .ok_or(crate::Error::NotConnected)?;
             handle
                 .request(&target.boot_id, method, params)
-                .map(|_| Submission::Queued {
-                    focus_changed: action != WorkspaceAction::Rename,
+                .map(|_| {
+                    if let Some(members) = close_members {
+                        let scope = crate::browser::scope(&self.endpoints[self.selected_endpoint]);
+                        crate::browser::Store::update(cx, |store| {
+                            store.mark_closing_herdr_workspaces(&scope, &members)
+                        });
+                    }
+                    Submission::Queued {
+                        focus_changed: action != WorkspaceAction::Rename,
+                    }
                 })
                 .map_err(|source| crate::Error::Request { method, source })
         })();
         match result {
             Ok(submission) => {
                 self.local_error = None;
+                if matches!(submission, Submission::Queued { .. })
+                    && action == WorkspaceAction::Close
+                {
+                    self.drop_closed_rows(cx);
+                }
                 if submission.focus_changed() {
                     self.fence_focus_change(None);
                 }

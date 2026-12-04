@@ -17,6 +17,7 @@ mod herdr_core;
 mod logbook;
 mod notify;
 mod paths;
+mod pr_gate;
 mod process;
 mod report;
 mod runner;
@@ -24,6 +25,7 @@ mod sampler;
 mod scan;
 mod service;
 mod settings;
+mod spaces;
 mod steps;
 mod store;
 #[cfg(all(test, unix))]

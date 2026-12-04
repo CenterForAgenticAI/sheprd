@@ -158,11 +158,92 @@ impl SettingsWindow {
             vec![invite, later],
         ))
     }
+
+    /// The plain SSH hosts this member reaches that are not in the fleet yet,
+    /// with a one-click Share all button once this computer has relays; none
+    /// once the person said Not now on this visit.
+    pub(super) fn fleet_share_plain_card(
+        &self,
+        view: &View,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if self.fleet.plain_not_now || plain::relays(view).is_empty() {
+            return None;
+        }
+        let theme = &self.theme;
+        let eligible: Vec<(String, Machine)> = Fleet::machines(cx)
+            .into_iter()
+            .filter(|(id, _)| Fleet::standing(cx, id) == Standing::NoDaemon)
+            .filter(|(_, machine)| {
+                plain::strict_target(&machine.target)
+                    .is_ok_and(|target| !sheprd_client::relay_host::is_relay_target(&target))
+            })
+            .collect();
+        if eligible.is_empty() {
+            return None;
+        }
+        let sharing = eligible.iter().any(|(id, _)| Fleet::acting(cx, id));
+        let busy = Fleet::busy(cx);
+        let count = eligible.len();
+        let names = eligible
+            .iter()
+            .map(|(_, machine)| crate::notifications::safe_text(&machine.label, 80))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let share = primary(
+            theme,
+            "fleet-share-plain-card-share",
+            if sharing {
+                fl!("settings-fleet-machine-working")
+            } else {
+                fl!("settings-fleet-share-plain-card-share", count = count)
+            },
+            !busy,
+        )
+        .when(!busy, |button| {
+            button.on_click(cx.listener(move |this, _, _, cx| {
+                this.fleet.error = None;
+                this.fleet.sharing = None;
+                this.fleet.sharing_plain = false;
+                let view = cx.entity().downgrade();
+                plain::share_all(cx, eligible.clone(), move |failure, cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        view.fleet.error = failure;
+                        cx.notify();
+                    });
+                });
+                cx.notify();
+            }))
+        });
+        let later = ui::button(
+            theme,
+            "fleet-share-plain-card-later",
+            fl!("settings-fleet-invite-card-later"),
+            !sharing,
+        )
+        .when(!sharing, |button| {
+            button.on_click(cx.listener(|this, _, _, cx| {
+                this.fleet.plain_not_now = true;
+                cx.notify();
+            }))
+        });
+        Some(card(
+            theme,
+            "fleet-share-plain-card".into(),
+            fl!("settings-fleet-share-plain-card", count = count),
+            fl!(
+                "settings-fleet-share-plain-card-description",
+                count = count,
+                machines = names
+            ),
+            vec![share, later],
+        ))
+    }
 }
 
 /// A button filled with the theme's primary color: the card's main
 /// action. Built as [`ui::button`] is, with its own fill and hover.
-fn primary(
+pub(super) fn primary(
     theme: &crate::config::Theme,
     id: impl Into<SharedString>,
     label: impl Into<SharedString>,
@@ -196,7 +277,7 @@ fn primary(
 }
 
 /// A tinted card: a title, what follows, and the actions.
-fn card(
+pub(super) fn card(
     theme: &crate::config::Theme,
     id: String,
     title: String,

@@ -160,10 +160,22 @@ impl SheprdWindow {
             WorkOp::Script { kind } => flows::script(self, source, kind, cx),
             WorkOp::Teleport { host } => flows::teleport(self, source, &host, window, cx),
             WorkOp::FanOut(request) => flows::fan_out(self, source, request, window, cx),
+            WorkOp::ProjectGroups {} => Response::error(
+                ErrorCode::Unsupported,
+                "Project groups belong to the local desktop",
+            ),
             WorkOp::KeptList {} => worktrees::list(self, source),
-            WorkOp::KeptCreate { branch } => {
-                worktrees::dialog(self, source, worktrees::Dialog::Create(branch), window, cx)
-            }
+            WorkOp::KeptCreate {
+                branch,
+                backend,
+                base,
+            } => worktrees::dialog(
+                self,
+                source,
+                worktrees::Dialog::Create(branch, backend, base),
+                window,
+                cx,
+            ),
             WorkOp::KeptOpen {} => {
                 worktrees::dialog(self, source, worktrees::Dialog::Open, window, cx)
             }

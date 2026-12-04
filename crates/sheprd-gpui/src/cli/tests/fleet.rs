@@ -93,4 +93,8 @@ fn fleet_join_may_name_the_member_reached() {
             machine: Some("studio".into())
         })
     );
+    assert_eq!(
+        command(&["fleet", "update"]),
+        ControlCommand::Fleet(FleetCommand::Update)
+    );
 }

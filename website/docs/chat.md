@@ -171,7 +171,7 @@ When you scroll up, the conversation stays put and a round button appears, sayin
 
 Besides your words, a chat tells the agent two things it cannot see, in a note ahead of your message that the chat itself does not show:
 
-- **Your instructions.** Instructions for every chat go in `~/.config/herdr/chat-prompts/instructions.md` (under `XDG_CONFIG_HOME` when set, `%APPDATA%` on Windows), on the machine the agent runs on. The first message of each chat sends them, once: a chat restored after a restart does not send them again unless you edited the file. The file may hold up to 16 KiB; an empty file means no instructions. An older `~/.config/herdr/chat-system-prompt.md` is still read only when `instructions.md` does not exist.
+- **Your instructions.** Instructions for every chat go in `~/.config/sheprd/chat-prompts/instructions.md` (under `XDG_CONFIG_HOME` when set, `%APPDATA%` on Windows), on the machine the agent runs on; existing files under `~/.config/herdr/chat-prompts/` are migrated automatically. The first message of each chat sends them, once: a chat restored after a restart does not send them again unless you edited the file. The file may hold up to 16 KiB; an empty file means no instructions. An older `chat-system-prompt.md` is still read only when `instructions.md` does not exist.
 - **Where you are typing.** The desktop app on the agent's machine or on another computer over SSH, the terminal pane's own chat view, or Sheprd's iPhone and iPad app or web app, along with how the phone reached the computer: the local network, Tailscale, or Sheprd's relay. The note goes again only when you switch devices, so moving from your desk to your phone and back mid-chat tells the agent each time, while a phone changing networks does not. Opening the same chat from the desktop app on another computer over SSH also counts, since paths are no longer yours to open.
 
 Where you cannot open files on the agent's machine, as on a phone, the agent is asked to put pictures in the chat instead of giving a path: it saves a screenshot or a mockup as an image and links it, which attaches the picture to the message. HTML mockups are rendered to screenshots first.
@@ -182,7 +182,7 @@ Where you cannot open files on the agent's machine, as on a phone, the agent is 
 
 ### Changing what the agent is told
 
-Every part of the note is a template you can replace. Copy the built-in file from [`crates/sheprd-acp/prompts`](https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-acp/prompts) into `~/.config/herdr/chat-prompts/` on the machine the agent runs on and edit it; chats started afterwards use it, and an empty file brings the built-in text back.
+Every part of the note is a template you can replace. Copy the built-in file from [`crates/sheprd-acp/prompts`](https://github.com/sheprd-labs/sheprd/tree/main/crates/sheprd-acp/prompts) into `~/.config/sheprd/chat-prompts/` on the machine the agent runs on and edit it; chats started afterwards use it, and an empty file brings the built-in text back.
 
 | File | Sent when you are typing |
 | --- | --- |
@@ -206,6 +206,16 @@ Every part of the note is a template you can replace. Copy the built-in file fro
 | `max_image_mb` | The largest picture, in MB |
 
 `instructions.md` may use all but `where`, `device`, and `connection`, since it goes once wherever you are; it is filled in when sent, so `{{ agent }}` follows a switch to another agent. Before any client has said where you are, the place names read as an unknown Sheprd client. A name Sheprd does not know is sent as written, and the chat shows a warning, as it does for a file larger than 16 KiB or not UTF-8 text, which is then skipped for the built-in one.
+
+## Voice mode
+
+Click the waveform button beside a chat's send button to talk with its agent. Voice mode covers that chat with big waves, coloured for who is talking: blue while it listens, orange while the agent works, terracotta while it reads the answer, grey when muted. Speak, then pause: what you said is written down by your transcription provider and sent as a prompt, the answer is read aloud as it arrives, and the microphone listens again. Everything stays in the chat as text, and your prompts are marked **Spoken**.
+
+The buttons under the waves mute the microphone and do what fits the moment: send now without waiting for a pause, interrupt the answer being read, stop the agent while it works, or try again after a problem. The red button or Escape ends voice mode. Without a transcription provider, voice mode asks you to choose one and opens Settings > Voice. Agents can open it with `sheprd chat voice`.
+
+## Voice settings
+
+Settings > Voice connects the speaking voice that reads answers aloud, and below it the **Transcription** provider that writes down what you say in voice mode. The desktop app has no speech recognition of its own, so voice mode needs a cloud provider: OpenAI, Groq, Deepgram, ElevenLabs, Mistral, Google Cloud, or any OpenAI-compatible service at an `https://` address. Choose one, paste its API key, and leave **Model** empty for the provider's default. When none is chosen and the speaking voice uses OpenAI, ElevenLabs, or Deepgram, its key transcribes too, shown as **Speaking voice's provider**. Your audio goes to the provider and uses your credits; the key stays on this computer and is never copied to a paired phone.
 
 ## Existing CLI sessions
 

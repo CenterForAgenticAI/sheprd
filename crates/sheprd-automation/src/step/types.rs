@@ -91,6 +91,54 @@ impl fmt::Display for PrCondition {
     }
 }
 
+/// What `pr_check` asks of the pull request a `for_each = "pr"` pass is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrCheck {
+    // keep-sorted start
+    Approved,
+    CiPassed,
+    Greptile5,
+    NoConflicts,
+    // keep-sorted end
+}
+
+impl PrCheck {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "approved" => Some(Self::Approved),
+            "ci_passed" => Some(Self::CiPassed),
+            "greptile_5" => Some(Self::Greptile5),
+            "no_conflicts" => Some(Self::NoConflicts),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Approved => "approved",
+            Self::CiPassed => "ci_passed",
+            Self::Greptile5 => "greptile_5",
+            Self::NoConflicts => "no_conflicts",
+        }
+    }
+
+    pub fn summary(self) -> &'static str {
+        match self {
+            Self::Approved => "approved by a reviewer",
+            Self::CiPassed => "CI passed",
+            Self::Greptile5 => "Greptile 5/5",
+            Self::NoConflicts => "no merge conflicts",
+        }
+    }
+}
+
+impl fmt::Display for PrCheck {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.summary())
+    }
+}
+
 /// Cross-run deduplication scope for `pr_agents` and `issue_agents`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

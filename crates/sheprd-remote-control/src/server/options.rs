@@ -133,6 +133,11 @@ pub enum Invocation {
     PushStatus {
         state_dir: Option<PathBuf>,
     },
+    /// Runs one session-sharing action against this computer's daemon, reading
+    /// JSON on stdin and printing JSON on stdout (`app::share`).
+    Share {
+        state_dir: Option<PathBuf>,
+    },
     /// Marks a device near or away, for Sheprd on the computer the phone
     /// is near (`app::presence`).
     Presence {
@@ -187,11 +192,28 @@ pub enum Invocation {
         /// From a pairing link on stdin, not over Bluetooth.
         link: bool,
     },
+    /// Prints this computer's desktop public keys as JSON (`crate::desktop::run_keys`).
+    DesktopKeys {
+        state_dir: Option<PathBuf>,
+    },
+    /// Saves an enrolled desktop relay record read from stdin (`crate::desktop::run_save`).
+    DesktopSave {
+        state_dir: Option<PathBuf>,
+    },
+    /// Admits a desktop over SSH through this computer's relays (`app::enroll::enroll_desktop`).
+    DesktopEnroll {
+        state_dir: Option<PathBuf>,
+    },
     /// Carries `ssh` to a machine added over Bluetooth, `r-ID.sheprd.invalid`,
     /// through its relays: its `ProxyCommand`.
     RelayConnect {
         state_dir: Option<PathBuf>,
         host: String,
+    },
+    /// Keeps warm QUIC connections to relays for local `relay-connect` calls
+    /// until standard input closes.
+    RelayBroker {
+        state_dir: Option<PathBuf>,
     },
     /// The fleet's halves Sheprd runs over SSH (`crate::fleet`).
     Fleet {
@@ -209,8 +231,9 @@ pub enum FleetAction {
     /// what came of it, with what the caller lacks.
     Apply,
     /// Prints this computer's bundle signed for the fleet with this id, for
-    /// the member about to admit it.
-    Bundle { fleet: String },
+    /// the member about to admit it. When `auto` is set, a saved scrub guard
+    /// refuses signing rather than being lifted.
+    Bundle { fleet: String, auto: bool },
     /// Prints this computer as a Sheprd host, its record signed by its
     /// certificate authority, for the member about to share it.
     Intro,
@@ -231,6 +254,7 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control revoke --device ID [--state-dir DIR]
        sheprd-remote-control relay-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control push-status [--state-dir DIR]
+       sheprd-remote-control share [--state-dir DIR] < REQUEST.json
        sheprd-remote-control presence --device ID --near|--away [--state-dir DIR]
        sheprd-remote-control labels [list|add TAG|rename OLD NEW|remove TAG] [--worktree] [--pane ID | --workspace ID] [--json]
        sheprd-remote-control tags [--offer] [--state-dir DIR] [< TAGS.json]
@@ -239,13 +263,17 @@ Usage: sheprd-remote-control serve --state-dir DIR [options]
        sheprd-remote-control read [--offer] [--state-dir DIR] [< CHANGE.json]
        sheprd-remote-control relays [--offer] [--state-dir DIR] [< RELAYS.json]
        sheprd-remote-control fleet apply [--state-dir DIR] < APPLY.json
-       sheprd-remote-control fleet bundle --fleet ID [--state-dir DIR]
+       sheprd-remote-control fleet bundle --fleet ID [--auto] [--state-dir DIR]
        sheprd-remote-control fleet intro [--state-dir DIR]
        sheprd-remote-control fleet scrub [--state-dir DIR]
        sheprd-remote-control fleet status [--state-dir DIR]
        sheprd-remote-control fleet admit [--state-dir DIR] < ADMISSION.json
        sheprd-remote-control desktop-pair --name NAME [--link] [--state-dir DIR]
+       sheprd-remote-control desktop-keys [--state-dir DIR]
+       sheprd-remote-control desktop-save [--state-dir DIR] < ENROLLED.json
+       sheprd-remote-control desktop-enroll [--state-dir DIR] < REQUEST.json
        sheprd-remote-control relay-connect [--state-dir DIR] HOST
+       sheprd-remote-control relay-broker [--state-dir DIR]
 
 Serves this computer's Herdr chats to paired phones over HTTPS. Sheprd
 starts it when Remote control is on.
@@ -355,6 +383,30 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
                 other => other,
             });
         }
+        Some("desktop-keys") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::DesktopKeys { state_dir },
+                other => other,
+            });
+        }
+        Some("desktop-save") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::DesktopSave { state_dir },
+                other => other,
+            });
+        }
+        Some("desktop-enroll") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::DesktopEnroll { state_dir },
+                other => other,
+            });
+        }
+        Some("share") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::Share { state_dir },
+                other => other,
+            });
+        }
         Some("presence") => return parse_presence(args),
         Some("labels") => {
             let mut words = Vec::new();
@@ -408,6 +460,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         Some("fleet") => return parse_fleet(args),
         Some(verb @ ("desktop-pair" | "relay-connect")) => {
             return parse_desktop(verb == "desktop-pair", args);
+        }
+        Some("relay-broker") => {
+            return parse_host(true, args).map(|invocation| match invocation {
+                Invocation::Enroll { state_dir } => Invocation::RelayBroker { state_dir },
+                other => other,
+            });
         }
         Some("-h" | "--help") | None => return Ok(Invocation::Help),
         Some("-V" | "--version") => return Ok(Invocation::Version),
@@ -728,7 +786,7 @@ fn parse_desktop(
     })
 }
 
-/// `fleet apply|bundle|intro|scrub|status|admit [--fleet ID] [--state-dir DIR]`.
+/// `fleet apply|bundle|intro|scrub|status|admit [--fleet ID] [--auto] [--state-dir DIR]`.
 fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, ParseError> {
     let verb = args
         .next()
@@ -736,7 +794,7 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
         .ok_or(ParseError::Missing(
             "apply, bundle, intro, scrub, status, or admit",
         ))?;
-    let (mut state_dir, mut fleet) = (None, None);
+    let (mut state_dir, mut fleet, mut auto) = (None, None, false);
     while let Some(arg) = args.next() {
         let name = arg.to_str().unwrap_or_default().to_owned();
         match name.as_str() {
@@ -756,18 +814,20 @@ fn parse_fleet(mut args: impl Iterator<Item = OsString>) -> Result<Invocation, P
                         .to_owned(),
                 );
             }
+            "--auto" => auto = true,
             "-h" | "--help" => return Ok(Invocation::Help),
             _ => return Err(ParseError::Unknown(name)),
         }
     }
     let action = match verb.as_str() {
-        "apply" if fleet.is_none() => FleetAction::Apply,
-        "intro" if fleet.is_none() => FleetAction::Intro,
-        "scrub" if fleet.is_none() => FleetAction::Scrub,
-        "status" if fleet.is_none() => FleetAction::Status,
-        "admit" if fleet.is_none() => FleetAction::Admit,
+        "apply" if fleet.is_none() && !auto => FleetAction::Apply,
+        "intro" if fleet.is_none() && !auto => FleetAction::Intro,
+        "scrub" if fleet.is_none() && !auto => FleetAction::Scrub,
+        "status" if fleet.is_none() && !auto => FleetAction::Status,
+        "admit" if fleet.is_none() && !auto => FleetAction::Admit,
         "bundle" => FleetAction::Bundle {
             fleet: fleet.ok_or(ParseError::Missing("--fleet"))?,
+            auto,
         },
         "-h" | "--help" => return Ok(Invocation::Help),
         _ => return Err(ParseError::Unknown(verb)),

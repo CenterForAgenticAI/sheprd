@@ -1,5 +1,5 @@
 //! Finding and revealing an Orchestrator item from elsewhere in the window,
-//! such as a chat's rail or a workspace/tab origin indicator.
+//! such as a workspace/tab origin indicator.
 
 use super::{OrchestratorView, rows::Tab};
 use crate::orchestrator::{Item, Provider};
@@ -76,19 +76,9 @@ impl OrchestratorView {
     /// Opens the item named by `key` on its list (Pull requests, Tasks, or
     /// Issues) with its row revealed, selected, and scrolled to, whatever the
     /// search and filters would hide; `None` when the section has no such item.
+    #[cfg(test)]
     pub(crate) fn open_item(&mut self, key: &str, cx: &mut Context<Self>) -> Option<Tab> {
         let tab = self.tab_for_item(key)?;
         self.open_item_in(key, tab, cx).then_some(tab)
-    }
-
-    /// Opens the listed pull request at `url` on its conversation, on the
-    /// Pull requests list with its row shown, selected, and scrolled to,
-    /// whatever the search and filters would hide; false when the section
-    /// does not list it.
-    pub(crate) fn open_pull_request_at(&mut self, url: &str, cx: &mut Context<Self>) -> bool {
-        let Some(key) = self.pull_request_at(url).map(|item| item.key.canonical()) else {
-            return false;
-        };
-        self.open_item(&key, cx).is_some()
     }
 }

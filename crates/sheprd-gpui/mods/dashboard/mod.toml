@@ -1,4 +1,4 @@
-# An example activity bar app: copy this folder to <config>/herdr/gpui-mods/dashboard.
+# An example activity bar app: copy this folder to <config>/sheprd/gpui-mods/dashboard.
 name = "dashboard"
 api = 1
 commands = [{ id = "refresh", title = "Mark the dashboard as reviewed" }]

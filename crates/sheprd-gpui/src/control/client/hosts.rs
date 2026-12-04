@@ -5,7 +5,7 @@ mod cloud;
 pub(super) mod exec;
 mod text;
 
-pub(super) use text::bytes;
+pub(super) use text::{bytes, update_batch};
 
 #[cfg(test)]
 mod tests;
@@ -75,8 +75,10 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
         HostCommand::Select(id) => HostOp::Select { id },
         HostCommand::Mute { host, muted } => HostOp::Mute { host, muted },
         HostCommand::Pause { host, paused } => HostOp::Pause { host, paused },
+        HostCommand::PauseTag { tag, paused } => HostOp::PauseTag { tag, paused },
         HostCommand::Tag { id, tags } => HostOp::Tag { id, tags },
         HostCommand::Update(host) => HostOp::Update { host },
+        HostCommand::UpdateAll => HostOp::UpdateAll,
     };
     match context.call(Request::Host, op)? {
         Response::Done { message } => Ok(Output::message(message)),
@@ -91,6 +93,17 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
                 Some(latest) => Output::data(text::update_asked(&host, &latest), &json),
                 None => Ok(Output::data(text::no_update(&host, note.as_deref()), &json)?.nothing()),
             }
+        }
+        Response::Host {
+            reply: Reply::UpdateAll { targets, skipped },
+        } => {
+            let json = serde_json::json!({ "targets": targets, "skipped": skipped });
+            let output = Output::data(update_batch(&targets, &skipped, false), &json)?;
+            Ok(if targets.is_empty() {
+                output.nothing()
+            } else {
+                output
+            })
         }
         response => Err(unexpected(response)),
     }

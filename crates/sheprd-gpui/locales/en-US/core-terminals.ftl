@@ -11,12 +11,25 @@ core-terminals-too-many-tabs = Too many tabs are open
 # which every computer and phone showing the host reads, refused. $reason is
 # the error, in English or from herdr-core.
 core-terminals-shared-refused = The host's other clients will not see this change: { $reason }
+# A new tab or split in one of the Herdr desktop app's spaces, which that app
+# owns and Sheprd only shows.
+core-terminals-herdr-app-read-only = This space belongs to the Herdr app. Open new tabs and splits there, or in a Sheprd workspace
+# A rename, mirror, or pane close in one of the Herdr desktop app's tabs, which
+# that app owns. Closing the whole tab hides it here.
+core-terminals-herdr-app-owned = This tab belongs to the Herdr app, so change it there. Closing it only hides it here
 # An automation's agent runs in this computer's Herdr 2, not on the host shown.
 core-terminals-this-computer = This agent runs on this computer; show it to open the agent
 core-terminals-connecting = Connecting to herdr-core...
 # $reason is the error, in English or from herdr-core.
 core-terminals-unavailable = herdr-core is unavailable: { $reason }
 core-terminals-start-failed = Could not start a terminal: { $reason }
+# herdr-core (Herdr 2) was updated or rebuilt while it ran, so it starts no
+# new terminals until it restarts. Each body is followed, on its own line, by
+# the command that restarts it, the same in every language.
+core-terminals-stale-title = Herdr 2 needs a restart
+core-terminals-stale-body = It was updated or rebuilt while it ran and cannot start new terminals. Run this on its computer, then try again; running programs keep running.
+# $reason is why the app's own restart failed, in English or from herdr-core.
+core-terminals-stale-restart-failed = It was updated or rebuilt while it ran, and Sheprd could not restart it: { $reason }. Run this, then try again; running programs keep running.
 core-terminals-exited = Exited with code { $code }
 core-terminals-ended = Ended
 # Shown over a terminal's last frame while the app reconnects to herdr-core.
