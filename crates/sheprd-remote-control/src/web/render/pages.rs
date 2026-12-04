@@ -9,6 +9,8 @@ use sheprd_chat_protocol::Agent;
 /// The folders a new workspace may start in, grouped for the picker.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Folders {
+    /// The home folder, for a workspace in no project.
+    pub(crate) home: Option<String>,
     /// Folders workspaces already use.
     pub(crate) recent: Vec<String>,
     /// Each project root with the folders in it.
@@ -17,11 +19,12 @@ pub(crate) struct Folders {
 
 impl Folders {
     /// Whether `path` is one this form offers, so a request cannot name
-    /// another folder: one workspaces use, or a visible folder directly in
-    /// a project root, even one past the picker's limit, such as a project
-    /// just made there.
+    /// another folder: the home folder, one workspaces use, or a visible
+    /// folder directly in a project root, even one past the picker's limit,
+    /// such as a project just made there.
     pub(crate) fn offers(&self, path: &str) -> bool {
-        self.recent.iter().any(|folder| folder == path)
+        self.home.as_deref() == Some(path)
+            || self.recent.iter().any(|folder| folder == path)
             || self.roots.iter().any(|(root, folders)| {
                 folders.iter().any(|folder| folder == path) || directly_in(root, path)
             })

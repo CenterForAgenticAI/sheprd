@@ -33,6 +33,10 @@ pub(crate) struct NewWorkspace<'a> {
     /// workspace of its own instead; the caller checked it is one.
     pub(crate) checkout: Option<&'a str>,
     pub(crate) cwd: &'a str,
+    /// A workspace of its own even when one is already in `cwd`, as a chat
+    /// outside any project wants in the home folder. Herdr 1 always makes
+    /// one; the core's shared document otherwise joins the folder's.
+    pub(crate) separate: bool,
     /// The Herdr 1 session this daemon follows by that name; the primary
     /// otherwise.
     pub(crate) session: Option<&'a str>,
@@ -140,6 +144,7 @@ impl Hub {
         let (branch, root) = (new.branch.map(str::to_owned), self.worktrees.clone());
         let base = new.base.unwrap_or("HEAD").to_owned();
         let title = new.title.map(str::to_owned);
+        let separate = new.separate;
         let (pane, folder, kept) = on_core(move || {
             let title = title.as_deref();
             let (pane, folder) = match branch {
@@ -165,7 +170,7 @@ impl Hub {
             // Kept in the core's shared document at once, titled as the
             // phone shows it; its label still asks a desktop to keep it.
             let kept = core
-                .share_new_workspace(&folder, &pane, title.unwrap_or(named))
+                .share_new_workspace(&folder, &pane, title, named, separate)
                 .unwrap_or_else(|error| {
                     tracing::warn!(%error, "A phone's new workspace waits for Sheprd to keep it");
                     None

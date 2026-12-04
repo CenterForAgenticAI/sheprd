@@ -448,6 +448,7 @@ pub(super) async fn create_workspace(
             agent,
             branch: branch.as_deref(),
             cwd: &request.cwd,
+            separate: false,
             session: None,
             title: None,
         })
