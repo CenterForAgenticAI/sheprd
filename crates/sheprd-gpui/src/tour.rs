@@ -15,6 +15,8 @@ pub(crate) use sheprd_control_protocol::TourChapter as Chapter;
 use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 mod content;
+#[cfg(feature = "integration-test")]
+pub(crate) mod native;
 mod render;
 
 pub(crate) use content::Text;
