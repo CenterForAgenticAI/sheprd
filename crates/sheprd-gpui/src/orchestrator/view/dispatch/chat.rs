@@ -12,8 +12,8 @@ use crate::{
     teleport::AgentKind,
 };
 use gpui::{prelude::*, *};
-use sheprd_chat_protocol::Agent;
-use std::{collections::BTreeMap, path::PathBuf};
+use sheprd_chat_protocol::{Agent, SETTINGS_ENV, Settings};
+use std::{borrow::Cow, collections::BTreeMap, path::PathBuf};
 
 /// How this window starts a chat on this machine, as a new worktree's chat
 /// starts: its `herdr-acp`, whether that takes `--choose`, the `[chat.env]`
@@ -35,10 +35,24 @@ impl Chats {
             .filter(|agent| self.agents.contains(agent))
     }
 
-    /// The chat that starts `kind`; `None` without one.
-    fn chat(&self, kind: AgentKind) -> Option<Chat> {
+    /// The chat that starts `kind` with `settings`; `None` without one.
+    /// Settings too long for the variable are left out, and the chat
+    /// starts with its agent's own.
+    fn chat(&self, kind: AgentKind, settings: Option<&Settings>) -> Option<Chat> {
         let agent = self.agent(kind)?;
-        let argv = shell_words(agent, &self.program, self.choice, &self.env)?;
+        let env = match settings.map(Settings::encode).transpose() {
+            Ok(Some(text)) => {
+                let mut env = self.env.clone();
+                env.insert(SETTINGS_ENV.to_owned(), text);
+                Cow::Owned(env)
+            }
+            Ok(None) => Cow::Borrowed(&self.env),
+            Err(error) => {
+                tracing::warn!(%error, "A dispatched chat starts without its settings");
+                Cow::Borrowed(&self.env)
+            }
+        };
+        let argv = shell_words(agent, &self.program, self.choice, &env)?;
         Some(Chat { argv })
     }
 }
@@ -90,16 +104,17 @@ impl OrchestratorView {
                 .is_some_and(|chats| chats.agent(kind).is_some())
     }
 
-    /// The chat the dialog starts, or `None` for the agent's terminal; why
-    /// not when its agent has no chat.
-    pub(super) fn dialog_chat(&self, dialog: &Dialog) -> Result<Option<Chat>, Problem> {
+    /// The chat the dialog starts, in the mode it names, or `None` for the
+    /// agent's terminal; why not when its agent has no chat.
+    pub(super) fn dialog_chat(&self, dialog: &Dialog, cx: &App) -> Result<Option<Chat>, Problem> {
         if !self.dispatches_chat(dialog) {
             return Ok(None);
         }
+        let settings = self.dialog_chat_settings(dialog, cx);
         dialog
             .kind
             .zip(self.chats.as_ref())
-            .and_then(|(kind, chats)| chats.chat(kind))
+            .and_then(|(kind, chats)| chats.chat(kind, settings.as_ref()))
             .map(Some)
             .ok_or(Problem::Agent)
     }

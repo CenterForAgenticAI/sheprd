@@ -20,6 +20,9 @@ orchestrator-extra-placeholder = Extra instructions, appended verbatim (optional
 orchestrator-model-placeholder = Agent default
 # Under an empty Model field: the model the agent starts with instead of its own default.
 orchestrator-model-picked = Empty starts it with { $model }, last picked in a chat
+# Under a dispatched chat's modes: $settings names the model and thinking it
+# starts with, such as "Opus 5.5 · High".
+orchestrator-chat-picked = Starts with { $settings }, last picked in a chat
 
 # The list's header, filters, and sort.
 orchestrator-no-repositories-yet = No repositories yet
@@ -339,6 +342,7 @@ orchestrator-section-prompt = PROMPT
 orchestrator-section-agent = AGENT
 orchestrator-section-host = HOST
 orchestrator-section-model = MODEL
+orchestrator-section-mode = MODE
 orchestrator-section-branch = BRANCH
 orchestrator-section-extra = EXTRA INSTRUCTIONS
 # The prompt that ships with the app, beside the repository's own profiles.

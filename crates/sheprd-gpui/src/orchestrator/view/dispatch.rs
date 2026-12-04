@@ -19,6 +19,7 @@ use gpui::{prelude::*, *};
 use sheprd_orchestrator::actions::Done;
 
 mod chat;
+mod mode;
 mod model;
 #[cfg(test)]
 mod tests;
@@ -39,6 +40,12 @@ pub(crate) struct Dialog {
     /// The models last picked in chats on this computer, read as the
     /// dialog opens; `None` until read.
     picks: Option<model::Picks>,
+    /// What each chat agent offered here and was last given, read with
+    /// the picks.
+    offers: mode::Offers,
+    /// The mode chosen here for a chat with that agent, over the one last
+    /// chosen in its chats.
+    mode: Option<(sheprd_chat_protocol::Agent, String)>,
     /// Dispatch was pressed before the picks were read: it goes once they are.
     submit_on_picks: bool,
     /// Another host to start on, by endpoint; the tab's own when `None`.
@@ -354,6 +361,8 @@ impl OrchestratorView {
             extra,
             model,
             picks: None,
+            offers: Vec::new(),
+            mode: None,
             submit_on_picks: false,
             host: None,
             problem: None,
@@ -384,7 +393,10 @@ impl OrchestratorView {
             None => (&self.blank, String::new()),
         };
         let here = self.dispatches_here();
-        let chat = self.dialog.as_ref().map(|dialog| self.dialog_chat(dialog));
+        let chat = self
+            .dialog
+            .as_ref()
+            .map(|dialog| self.dialog_chat(dialog, cx));
         let Some(dialog) = &mut self.dialog else {
             return;
         };
@@ -430,8 +442,9 @@ impl OrchestratorView {
             cx.notify();
             return;
         }
-        if chat.is_none() && dialog.awaits_picks(here, &model) {
-            // Sent once the picks are read, so the saved model is not missed.
+        if dialog.awaits_picks(here, &model) {
+            // Sent once the picks are read, so the saved model is not missed:
+            // a terminal's when its field is empty, a chat's always.
             dialog.submit_on_picks = true;
             return;
         }
@@ -848,26 +861,11 @@ impl OrchestratorView {
                 (!bead).then(|| self.render_hosts(dialog, cx)).flatten(),
                 |el, hosts| el.child(section(fl!("orchestrator-section-host"), hosts)),
             )
+            .children(self.render_chat_mode(dialog, cx))
             .when(!chat, |el| {
                 el.child(section(
                     fl!("orchestrator-section-model"),
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(field(&dialog.model))
-                        .when_some(
-                            dialog
-                                .picked_model(self.dispatches_here())
-                                .filter(|_| dialog.model.read(cx).text().trim().is_empty()),
-                            |el, model| {
-                                el.child(
-                                    look.muted(fl!("orchestrator-model-picked", model = model))
-                                        .debug_selector(|| "orchestrator-model-picked".into()),
-                                )
-                            },
-                        )
-                        .into_any_element(),
+                    self.render_model(dialog, field(&dialog.model), cx),
                 ))
             })
             .child(section(

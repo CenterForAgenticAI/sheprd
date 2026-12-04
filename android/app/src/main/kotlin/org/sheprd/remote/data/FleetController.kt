@@ -34,6 +34,7 @@ import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
 import org.sheprd.model.LiveEvent
+import org.sheprd.model.LiveHome
 import org.sheprd.model.LiveRequest
 import org.sheprd.model.LiveView
 import org.sheprd.model.NewChatRequest
@@ -909,6 +910,8 @@ class FleetController(
                     try {
                         val (client, bearer) = sessionFor(computer.device)
                         val done = kotlinx.coroutines.CompletableDeferred<Unit>()
+                        // This socket's home, which each `home_changes` builds on.
+                        val liveHome = LiveHome()
                         val socket = client.openLiveSocket(
                             bearer,
                             object : WebSocketListener() {
@@ -939,8 +942,10 @@ class FleetController(
                                 }
 
                                 override fun onMessage(webSocket: WebSocket, text: String) {
-                                    runCatching { SheprdJson.decodeFromString<LiveEvent>(text) }
-                                        .onSuccess { handleLiveEvent(computer.device, it) }
+                                    // A home change that cannot be applied ends the socket.
+                                    runCatching { liveHome.event(text) }
+                                        .onSuccess { event -> event?.let { handleLiveEvent(computer.device, it) } }
+                                        .onFailure { webSocket.cancel() }
                                 }
 
                                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {

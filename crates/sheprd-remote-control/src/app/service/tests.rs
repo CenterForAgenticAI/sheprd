@@ -364,6 +364,7 @@ fn status(version: &str) -> Response {
         connected: 0,
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
         relays: Default::default(),
     })
 }

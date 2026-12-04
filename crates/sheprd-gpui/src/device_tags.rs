@@ -325,7 +325,7 @@ impl DeviceTags {
                 let link = this.links.get(*id);
                 let interval = match daemon {
                     Daemon::Local => LOCAL_INTERVAL,
-                    Daemon::Remote(_) => REMOTE_INTERVAL,
+                    Daemon::Remote(_) => crate::stagger::period(id, REMOTE_INTERVAL),
                 };
                 !link.is_some_and(|link| link.running)
                     && link.is_none_or(|link| {

@@ -122,7 +122,7 @@ fn gpu_history_follows_the_cards_and_clears_without_them() {
     };
     let mut reading = Reading::default();
     for busy in 0..HISTORY + 3 {
-        reading.apply(Ok(Sample {
+        reading.apply(&Ok(Sample {
             gpu: gpu(busy as f32),
             ..Sample::default()
         }));
@@ -131,7 +131,7 @@ fn gpu_history_follows_the_cards_and_clears_without_them() {
     assert_eq!(reading.gpu_history().last(), Some((HISTORY + 2) as f32));
     // CPU history is separate and empty here.
     assert_eq!(reading.history().len(), 0);
-    reading.apply(Ok(Sample::default()));
+    reading.apply(&Ok(Sample::default()));
     assert_eq!(reading.gpu_history().len(), 0);
 }
 

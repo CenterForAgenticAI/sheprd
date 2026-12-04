@@ -218,7 +218,7 @@ return mod {
 					ui.hsplit {
 						id = "body",
 						divider = false,
-						if details and sheprd.details_left then ui.pane { size = 300, min = 200, ui.mount "details" } else false,
+						if details and sheprd.details_left then ui.pane { size = 300, min = 200, fixed = true, ui.mount "details" } else false,
 						ui.pane {
 							ui.column {
 								grow = true,
@@ -251,7 +251,7 @@ return mod {
 							},
 						},
 						-- Opened by the toggle that ends Sheprd's title bar.
-						if details and not sheprd.details_left then ui.pane { size = 300, min = 200, ui.mount "details" } else false,
+						if details and not sheprd.details_left then ui.pane { size = 300, min = 200, fixed = true, ui.mount "details" } else false,
 					},
 					ui.row { height = state.status_bar, shrink = false, gap = "none", style = { background = theme.surface }, ui.column { grow = true, gap = "none", ui.mount "status" } },
 				},

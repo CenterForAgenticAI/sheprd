@@ -71,8 +71,8 @@ fn limited(outcome: Outcome) -> Option<Option<Offense>> {
     }
 }
 
-/// Applies what a listener says about who may dial it, unless it says too
-/// much too fast.
+/// Applies what a listener says about who may dial it, or an invitation it
+/// asks the relay to hold, unless it says too much too fast.
 pub fn apply(hub: &Arc<Hub>, registration: &Registration, message: Message) -> Status {
     if !registration.allow_message() {
         hub.offend(registration.address, Offense::Limited);
@@ -86,6 +86,26 @@ pub fn apply(hub: &Arc<Hub>, registration: &Registration, message: Message) -> S
         Message::PairingKey { key, seconds } => {
             let lifetime = Duration::from_secs(u64::from(seconds));
             if registration.add_pairing_key(key, lifetime) {
+                Status::Ok
+            } else {
+                Status::TooMany
+            }
+        }
+        Message::Invitation {
+            id,
+            seconds,
+            sealed,
+        } => {
+            let lifetime = Duration::from_secs(u64::from(seconds));
+            if registration.add_invitation(id, sealed, lifetime) {
+                Status::Ok
+            } else {
+                Status::TooMany
+            }
+        }
+        Message::Card { id, seconds, png } => {
+            let lifetime = Duration::from_secs(u64::from(seconds));
+            if registration.add_card(id, png, lifetime) {
                 Status::Ok
             } else {
                 Status::TooMany

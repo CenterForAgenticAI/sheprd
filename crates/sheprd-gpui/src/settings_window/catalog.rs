@@ -374,6 +374,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-hosts",
+        "settings-status-hosts",
+        "settings-status-hosts-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",

@@ -779,6 +779,7 @@ impl SheprdWindow {
             let share_key = crate::remote::share_pane_key(&target);
             let agent = chat.session.agent().to_owned();
             let sharing = crate::remote::Supervisor::is_pane_shared(&share_key, cx);
+            let viewers = crate::remote::Supervisor::pane_viewers(&share_key, cx).unwrap_or(0);
             let ink = if sharing {
                 crate::menu::accent(theme)
             } else {
@@ -793,10 +794,10 @@ impl SheprdWindow {
                         .size(px(12.))
                         .text_color(ink),
                 )
-                .child(if sharing {
-                    fl!("chat-sharing")
-                } else {
-                    fl!("chat-share")
+                .child(match (sharing, viewers) {
+                    (true, 0) => fl!("chat-sharing"),
+                    (true, count) => fl!("chat-sharing-watching", count = count),
+                    (false, _) => fl!("chat-share"),
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();
