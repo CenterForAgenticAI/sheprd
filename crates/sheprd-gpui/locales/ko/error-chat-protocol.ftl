@@ -1,0 +1,22 @@
+# 항목과 권한 ID는 EntryId(3)처럼 프로토콜이 쓰는 그대로 둡니다.
+error-chat-protocol-activity-limit = 이미 활동 { $count }개가 실행 중입니다
+error-chat-protocol-activity-text = 활동의 글이 { $bytes }바이트를 넘습니다
+error-chat-protocol-duplicate-permission = 권한 요청 { $id }이(가) 이미 대기 중입니다
+error-chat-protocol-empty-frame = 채팅 프레임이 비어 있습니다
+error-chat-protocol-entry-order = 추가된 항목 { $id }이(가) 마지막 항목 { $last } 다음이 아닙니다
+error-chat-protocol-frame-limit = { $bytes }바이트 채팅 프레임이 한도를 넘습니다
+error-chat-protocol-invalid-endpoint = 채팅 엔드포인트 ID가 아닙니다
+error-chat-protocol-io = 채팅 I/O에 실패했습니다
+error-chat-protocol-json = 채팅 메시지가 이 프로토콜의 올바른 JSON이 아닙니다
+error-chat-protocol-no-modes = 세션에 모드가 없습니다
+error-chat-protocol-not-text = 항목 { $id }에 이어 붙일 글이 없습니다
+error-chat-protocol-pull-request = GitHub 풀 리퀘스트가 아니거나 같은 동작이 두 번 들어 있습니다
+error-chat-protocol-pull-request-limit = 이미 풀 리퀘스트 { $count }개를 두고 있습니다
+error-chat-protocol-question-answers-limit = 항목 { $id }의 질문 답변이 개수나 글 한도를 넘습니다
+error-chat-protocol-restore = 채팅의 복원 기록을 쓸 수 없습니다
+error-chat-protocol-settings-limit = 채팅 설정 { $bytes }바이트가 한도를 넘습니다
+error-chat-protocol-unknown-entry = 항목 { $id }이(가) 없습니다
+error-chat-protocol-unknown-permission = 대기 중인 권한 요청 { $id }이(가) 없습니다
+error-chat-protocol-brief-limit = 이미 요약 { $count }개를 보관하고 있습니다
+error-chat-protocol-brief-not-prompt = 항목 { $id }은(는) 프롬프트가 아닙니다
+error-chat-protocol-thread = 채팅 스레드를 사용할 수 없습니다
