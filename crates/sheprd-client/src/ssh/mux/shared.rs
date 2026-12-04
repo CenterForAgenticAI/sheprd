@@ -1,5 +1,6 @@
 //! The registry of this process's shared masters (see the parent module).
 mod launch;
+mod signin;
 pub(super) use launch::channel_command;
 use launch::{Process, StartError, elapsed_ms, launch_timed, socket_alive, user_master_alive};
 #[cfg(test)]
@@ -155,6 +156,8 @@ pub(crate) struct Registry {
     idle: Duration,
     /// Whether the thread that stops idle masters is running.
     janitor: AtomicBool,
+    /// Turns for masters to sign in; see [`signin`].
+    sign_ins: signin::Gate,
     next: AtomicU64,
     /// `ssh`, or a stand-in under test.
     program: OsString,
@@ -241,6 +244,7 @@ impl Registry {
             changed: Condvar::new(),
             idle,
             janitor: AtomicBool::new(false),
+            sign_ins: signin::Gate::new(signin::SIGN_INS),
             next: AtomicU64::new(1),
             program: program.into(),
         })
@@ -616,8 +620,11 @@ impl Registry {
         thread::Builder::new()
             .name("herdr-ssh-mux".into())
             .spawn(move || {
+                let turn = (!crate::relay_host::is_relay_target(&target))
+                    .then(|| registry.sign_ins.enter());
                 let (started, timing) =
                     launch_timed(&registry.program, &target, host_keys, check_user_master, id);
+                drop(turn);
                 let mut hosts = registry.lock();
                 let host = hosts.entry(key.clone()).or_default();
                 host.targets.insert(target.clone());

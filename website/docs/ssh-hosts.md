@@ -23,6 +23,8 @@ For hosts that need MFA or a password, set `ControlMaster auto` with a `ControlP
 
 On macOS and Linux, Sheprd's own short commands on a host (Git reads, avatars, usage, scripts) share one SSH login per host, so hosts that rate-limit new SSH connections are not flooded. Large transfers such as [Teleport](teleport.md) get a second login of their own, and terminals keep their own connection. These shared logins never touch a master of yours, and they end with the app.
 
+With many hosts, at most four of these logins sign in at once. A security key that asks for a touch on each login is then asked one host after another rather than by every host together, and each login's 30-second limit starts on its turn.
+
 Set `ForwardAgent yes` only for hosts you trust. Herdr servers that support it then keep remote panes' `SSH_AUTH_SOCK` working across reconnects.
 
 ## Adding a machine
