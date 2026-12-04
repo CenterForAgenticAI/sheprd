@@ -626,6 +626,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-wizz-shake",
+        "settings-chat-wizz-shake",
+        "settings-chat-wizz-shake-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-agent-modals",
         "settings-chat-agent-modals",
         "settings-chat-agent-modals-description",

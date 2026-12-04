@@ -596,6 +596,10 @@ size = 12
 [chat]
 # Play bubble and screen effects in agent replies. Settings > Chat edits this.
 message_effects = true
+# How far a chat shakes when an agent's reply asks for attention with
+# ::wizz, in percent of the widest shake (0-100). 0 keeps the chat still.
+# Settings > Chat edits this.
+# wizz_shake = 30
 # Opt in to auto-accept permission requests when writable chats attach (default off).
 # Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
 # auto_accept = false
