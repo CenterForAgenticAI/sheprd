@@ -26,14 +26,45 @@ fn inside(outer: Bounds<Pixels>, inner: Bounds<Pixels>) -> bool {
         && inner.bottom() <= outer.bottom()
 }
 
+/// How the sidebar is set up around the space that reports.
+#[derive(Clone, Copy, Debug)]
+enum Fixture {
+    /// Each layout's own rows.
+    Plain,
+    /// Rows the sidebar config defines, which carry their own status word.
+    Configured,
+    /// A space with no branch, so Orca's card has no meta line.
+    NoBranch,
+}
+
 /// Every layout draws reported progress inside the space's own row, its own
 /// way, without changing the row's height, and drops it once cleared.
 #[gpui::test]
 fn each_layout_draws_a_spaces_progress_inside_its_row(cx: &mut gpui::TestAppContext) {
+    for fixture in [Fixture::Plain, Fixture::Configured, Fixture::NoBranch] {
+        check(fixture, cx);
+    }
+}
+
+fn check(fixture: Fixture, cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
-        view.live.snapshot = Some(Arc::new(snapshot(6)));
+        let mut snapshot = snapshot(6);
+        if let Fixture::NoBranch = fixture {
+            snapshot.workspaces[0].branch = None;
+        }
+        view.live.snapshot = Some(Arc::new(snapshot));
         view.endpoints[0].live = view.live.clone();
+        if let Fixture::Configured = fixture {
+            view.config.usage.inline = true;
+            view.config.sidebar_layout = toml::from_str(
+                r#"
+                [spaces]
+                rows = [["workspace"], ["state_text"], ["branch"]]
+            "#,
+            )
+            .unwrap();
+        }
         view
     });
     cx.simulate_resize(size(px(800.), px(900.)));
@@ -54,7 +85,7 @@ fn each_layout_draws_a_spaces_progress_inside_its_row(cx: &mut gpui::TestAppCont
             });
             report(cx, None);
             cx.update(|window, cx| full_draw(window, cx).clear(cx));
-            let context = format!("{mode} at {width}px");
+            let context = format!("{fixture:?}: {mode} at {width}px");
             let plain = cx.debug_bounds("row-herdr").unwrap();
             assert!(
                 cx.debug_bounds("progress-amount-herdr").is_none(),
@@ -67,7 +98,9 @@ fn each_layout_draws_a_spaces_progress_inside_its_row(cx: &mut gpui::TestAppCont
             });
             let row = cx.debug_bounds("row-herdr").unwrap();
             assert_eq!(row.size.height, plain.size.height, "{context}");
-            let amount = cx.debug_bounds("progress-amount-herdr").unwrap();
+            let amount = cx
+                .debug_bounds("progress-amount-herdr")
+                .unwrap_or_else(|| panic!("{context}: no amount"));
             assert!(inside(row, amount), "{context}: {amount:?} outside {row:?}");
             let piece = match mode {
                 LayoutMode::Minimal => "progress-wash-herdr",
@@ -81,12 +114,12 @@ fn each_layout_draws_a_spaces_progress_inside_its_row(cx: &mut gpui::TestAppCont
             assert!(piece.size.width > px(0.), "{context}");
             let probes = cx.update(|_, cx| cx.global::<TextProbes>().0.clone());
             assert!(probes.contains_key("15%"), "{context}");
-            // A two-line row shows the label where the branch was.
-            let two_lines = match mode {
-                LayoutMode::Classic { .. } => {
+            // A plain two-line row shows the label where the branch was.
+            let two_lines = match (fixture, mode) {
+                (Fixture::Plain, LayoutMode::Classic { .. }) => {
                     crate::sidebar::SidebarMetrics::for_mode(mode).workspace_details
                 }
-                LayoutMode::Orca => true,
+                (Fixture::Plain, LayoutMode::Orca) => true,
                 _ => false,
             };
             if two_lines {

@@ -4,7 +4,7 @@
 //! one nobody updates lapses after half an hour, as its agent may be gone.
 
 use crate::control::protocol::work::{Progress, ProgressState, progress::MAX_LABEL};
-use gpui::{App, Global};
+use gpui::{App, Global, Task};
 use std::{
     collections::HashMap,
     time::{Duration, Instant},
@@ -28,6 +28,9 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct SpaceProgress {
     hosts: HashMap<String, HashMap<String, Entry>>,
+    /// The one pending redraw, for the report that lapses first. Replacing
+    /// it drops, and so cancels, the timer it held.
+    wake: Option<(Instant, Task<()>)>,
 }
 
 impl Global for SpaceProgress {}
@@ -125,6 +128,15 @@ impl SpaceProgress {
         });
     }
 
+    /// When the first report lapses, if any shows.
+    fn next_lapse(&self) -> Option<Instant> {
+        self.hosts
+            .values()
+            .flat_map(HashMap::values)
+            .map(|entry| entry.until)
+            .min()
+    }
+
     fn len(&self) -> usize {
         self.hosts.values().map(HashMap::len).sum()
     }
@@ -146,14 +158,32 @@ impl SpaceProgress {
     }
 }
 
-/// Redraws every window once `after` has passed, when the report set now
-/// lapses.
-pub(crate) fn lapse_after(after: Duration, cx: &App) {
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(after).await;
-        cx.update(|cx| SpaceProgress::update(cx, |progress| progress.prune(Instant::now())));
-    })
-    .detach();
+/// Keeps one timer pending, for the report that lapses first, so every
+/// window redraws as it goes; none once nothing shows. Call it after each
+/// change to the reports.
+pub(crate) fn schedule(cx: &mut App) {
+    let Some(all) = SpaceProgress::of(cx) else {
+        return;
+    };
+    let next = all.next_lapse();
+    if all.wake.as_ref().map(|(at, _)| *at) == next {
+        return;
+    }
+    let wake = next.map(|at| {
+        let task = cx.spawn(async move |cx| {
+            let wait = at.saturating_duration_since(Instant::now());
+            cx.background_executor().timer(wait).await;
+            cx.update(|cx| {
+                SpaceProgress::update(cx, |all| {
+                    all.wake = None;
+                    all.prune(Instant::now());
+                });
+                schedule(cx);
+            });
+        });
+        (at, task)
+    });
+    cx.global_mut::<SpaceProgress>().wake = wake;
 }
 
 #[cfg(test)]

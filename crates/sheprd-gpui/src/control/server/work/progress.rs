@@ -7,7 +7,7 @@ use crate::{
         ErrorCode, Response,
         work::{Progress, ProgressInfo, Reply},
     },
-    space_progress::{SpaceProgress, clean_label, lapse_after},
+    space_progress::{SpaceProgress, clean_label, schedule},
 };
 use gpui::App;
 use std::time::Instant;
@@ -58,11 +58,9 @@ pub(super) fn set<'a>(
         ..progress
     });
     let host = view.endpoints[found.index].id.clone();
-    let lasts = SpaceProgress::update(cx, |all| {
-        all.set(&host, &found.workspace.id, progress, Instant::now())
+    SpaceProgress::update(cx, |all| {
+        all.set(&host, &found.workspace.id, progress, Instant::now());
     });
-    if let Some(lasts) = lasts {
-        lapse_after(lasts, cx);
-    }
+    schedule(cx);
     status(view, caller, cx)
 }

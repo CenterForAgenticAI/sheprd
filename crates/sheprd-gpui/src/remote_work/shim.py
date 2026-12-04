@@ -26,6 +26,68 @@ class Unsupported(ValueError):
     pass
 
 
+def percent(text):
+    digits = text[:-1] if text.endswith("%") else text
+    if not digits.isascii() or not digits.isdigit() or int(digits) > 100:
+        raise ValueError("PERCENT is a whole number from 0 to 100")
+    return int(digits)
+
+
+def progress(args):
+    """The operation for progress [PERCENT|busy|done|failed [PERCENT]|clear|status] [--label TEXT]."""
+    label, rest, iterator = None, [], iter(args)
+    for arg in iterator:
+        if arg == "--label" or arg.startswith("--label="):
+            label = next(iterator, "") if arg == "--label" else arg.split("=", 1)[1]
+            if not label:
+                raise ValueError("--label needs text")
+        else:
+            rest.append(arg)
+    verb = rest.pop(0) if rest else None
+    if verb in (None, "status", "clear"):
+        if label is not None:
+            raise ValueError("--label needs PERCENT, busy, done, or failed")
+        if rest:
+            raise ValueError("Unexpected arguments: " + " ".join(rest))
+        if verb == "clear":
+            return {"op": "set_progress", "progress": None}
+        return {"op": "progress_status"}
+    if verb == "busy":
+        state = {"kind": "busy"}
+    elif verb == "done":
+        state = {"kind": "done"}
+    elif verb == "failed":
+        state = {"kind": "failed"}
+        if rest:
+            state["percent"] = percent(rest.pop(0))
+    elif verb[:1].isdigit():
+        state = {"kind": "running", "percent": percent(verb)}
+    else:
+        raise ValueError("Use progress PERCENT|busy|done|failed [PERCENT]|clear [--label TEXT]")
+    if rest:
+        raise ValueError("Unexpected arguments: " + " ".join(rest))
+    report = {"state": state}
+    if label is not None:
+        report["label"] = label
+    return {"op": "set_progress", "progress": report}
+
+
+def describe_progress(info):
+    report = info["progress"]
+    if report is None:
+        return info["workspace"] + " shows no progress"
+    state = report["state"]
+    kind = state["kind"]
+    if kind == "running":
+        amount = "%d%%" % state["percent"]
+    elif kind == "failed" and state.get("percent") is not None:
+        amount = "failed at %d%%" % state["percent"]
+    else:
+        amount = kind
+    label = report.get("label")
+    return info["workspace"] + ": " + amount + (", " + label if label else "")
+
+
 def parse(arguments):
     args, window, as_json = [], None, False
     iterator = iter(arguments)
@@ -81,6 +143,8 @@ def parse(arguments):
             operation = {"op": "notes" if verb == "list" else "note"}
         else:
             raise ValueError("Use notes list|get|set TEXT|clear")
+    elif family == "progress":
+        operation, args = progress(args), []
     elif family == "scripts" and args and args[0] in ("run", "setup", "archive"):
         operation = {"op": "script", "kind": args.pop(0)}
     elif family == "checkpoint" and args and args.pop(0) == "restore" and len(args) <= 1:
@@ -139,7 +203,7 @@ def parse(arguments):
         else:
             raise ValueError("Use tab [list] or tab close-finished [ID...] [--dry-run]")
     else:
-        raise ValueError("Remote work supports tab, notes, worktree, scripts setup/run, checkpoint restore, teleport --to, and fan-out")
+        raise ValueError("Remote work supports tab, notes, progress, worktree, scripts setup/run, checkpoint restore, teleport --to, and fan-out")
     if args:
         raise ValueError("Unexpected arguments: " + " ".join(args))
     request = json.dumps({"version": 1, "window": window, "operation": operation}, ensure_ascii=False)
@@ -254,6 +318,9 @@ def output(response, as_json):
         elif kind == "note":
             result = {"note": reply["note"]}
             text = reply["note"]["text"] if reply["note"] else "This checkout has no note"
+        elif kind == "progress":
+            result = reply["progress"]
+            text = describe_progress(result)
         elif kind in ("notes", "worktrees"):
             result = {key: value for key, value in reply.items() if key != "kind"}
             text = json.dumps(result, ensure_ascii=False)
@@ -280,6 +347,8 @@ def run(arguments):
   tab close-finished [ID...] [--dry-run]       (closes only definitively finished tabs)
   worktree [status|mute|unmute|list|create [BRANCH] [--base BRANCH|HEAD]|open|delete]
   notes [list|get|set TEXT|clear]              (list is restricted to this host)
+  progress [PERCENT|busy|done|failed [PERCENT]|clear] [--label TEXT]
+                                               (shown on this space's sidebar row)
   scripts setup|run                            (unseen scripts ask in Sheprd)
   checkpoint restore [ID]
   teleport --to HOST

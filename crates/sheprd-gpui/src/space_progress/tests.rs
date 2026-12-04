@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use super::*;
 
 fn running(percent: u8) -> Progress {
@@ -80,4 +81,35 @@ fn labels_are_one_bounded_line_of_safe_text() {
         clean_label(&long).map(|label| label.chars().count()),
         Some(MAX_LABEL)
     );
+}
+
+/// However often spaces report, one timer waits, for the first report to
+/// lapse, and none once nothing shows.
+#[gpui::test]
+fn one_timer_waits_for_the_first_report_to_lapse(cx: &mut gpui::TestAppContext) {
+    let wake = |cx: &mut gpui::TestAppContext| {
+        cx.update(|cx| SpaceProgress::of(cx).and_then(|all| all.wake.as_ref().map(|(at, _)| *at)))
+    };
+    let report = |cx: &mut gpui::TestAppContext, id: &str, progress: Option<Progress>| {
+        cx.update(|cx| {
+            SpaceProgress::update(cx, |all| all.set("local", id, progress, Instant::now()));
+            schedule(cx);
+        });
+    };
+    for percent in 0..50 {
+        report(cx, "w_1", Some(running(percent)));
+    }
+    let first = wake(cx).unwrap();
+    let done = Progress {
+        state: ProgressState::Done,
+        label: None,
+    };
+    report(cx, "w_2", Some(done));
+    let sooner = wake(cx).unwrap();
+    assert!(sooner < first, "the finished report lapses first");
+    report(cx, "w_1", Some(running(60)));
+    assert_eq!(wake(cx), Some(sooner), "a later lapse keeps the timer");
+    report(cx, "w_2", None);
+    report(cx, "w_1", None);
+    assert_eq!(wake(cx), None);
 }

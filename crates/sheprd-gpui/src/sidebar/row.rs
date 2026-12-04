@@ -543,7 +543,9 @@ pub(super) fn row(
     let teleported = badge.as_ref().is_some_and(|badge| badge.teleported);
     let leading_icon = leading_status(lines);
     let show_status = !configured || leading_icon.is_some() || removing || closed;
-    let trailing = trailing.filter(|_| !configured);
+    // Configured lines carry their own status word, but no token shows
+    // reported progress, so that stays.
+    let trailing = trailing.filter(|trailing| !configured || trailing.progress().is_some());
     // An agent with nothing to say below its name, such as one nested under
     // the workspace that names its place, takes one line.
     let show_detail = match kind {
