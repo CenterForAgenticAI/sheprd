@@ -275,3 +275,49 @@ async fn a_udp_flood_does_not_close_the_tcp_retry() {
         vec![(1, vec![203, 0, 113, 5])]
     );
 }
+
+#[tokio::test]
+async fn a_tcp_client_that_stops_reading_times_out_and_frees_its_slot() {
+    use tokio::io::AsyncWriteExt;
+
+    let zone = Zone::parse(ZONE).unwrap();
+    let limits = Limits {
+        max_connections_per_ip: 1,
+        ..Limits::default()
+    };
+    let hub = Arc::new(Hub::new(limits, Access::Open).with_web_zone(Some(zone.clone())));
+    let authority = Arc::new(Authority {
+        hub: Arc::clone(&hub),
+        zone,
+        addresses: vec!["203.0.113.5".parse().unwrap()],
+    });
+    let peer: std::net::SocketAddr = "198.51.100.7:54321".parse().unwrap();
+    let (mut client, server) = tokio::io::duplex(64);
+    let task = tokio::spawn({
+        let authority = Arc::clone(&authority);
+        async move {
+            authority
+                .connection_with_idle(server, peer, Duration::from_millis(50))
+                .await;
+        }
+    });
+
+    // Send queries without reading replies so the server's reply buffer
+    // fills and `write_all` blocks until its idle timeout fires.
+    let raw = query(&format!("a.{}.{ZONE}", host()), 1);
+    let framed = [&u16::try_from(raw.len()).unwrap().to_be_bytes()[..], &raw].concat();
+    for _ in 0..4 {
+        if client.write_all(&framed).await.is_err() {
+            break;
+        }
+    }
+
+    tokio::time::timeout(Duration::from_secs(2), task)
+        .await
+        .expect("a stalled TCP DNS reply must time out")
+        .unwrap();
+    assert!(
+        hub.admit(peer.ip(), crate::metrics::Kind::Web).is_ok(),
+        "the timed-out TCP DNS task must release its connection slot"
+    );
+}

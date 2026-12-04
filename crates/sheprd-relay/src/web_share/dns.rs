@@ -23,7 +23,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
     time::timeout,
 };
@@ -362,14 +362,25 @@ impl Authority {
         !self.hub.is_banned(peer.ip()) && self.hub.allow_tcp_lookup(peer.ip()) == Outcome::Allowed
     }
 
-    async fn connection(&self, mut stream: TcpStream, peer: SocketAddr) {
+    async fn connection(&self, stream: TcpStream, peer: SocketAddr) {
+        self.connection_with_idle(stream, peer, TCP_IDLE).await;
+    }
+
+    pub(crate) async fn connection_with_idle<S>(
+        &self,
+        mut stream: S,
+        peer: SocketAddr,
+        idle: Duration,
+    ) where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
         let Ok(_permit) = self.hub.admit(peer.ip(), Kind::Web) else {
             return;
         };
         loop {
             let mut length = [0; 2];
             if !matches!(
-                timeout(TCP_IDLE, stream.read_exact(&mut length)).await,
+                timeout(idle, stream.read_exact(&mut length)).await,
                 Ok(Ok(_))
             ) {
                 return;
@@ -380,7 +391,7 @@ impl Authority {
             }
             let mut query = vec![0; length];
             if !matches!(
-                timeout(TCP_IDLE, stream.read_exact(&mut query)).await,
+                timeout(idle, stream.read_exact(&mut query)).await,
                 Ok(Ok(_))
             ) {
                 return;
@@ -392,7 +403,7 @@ impl Authority {
                 return;
             };
             let framed = [&size.to_be_bytes()[..], &answer].concat();
-            if stream.write_all(&framed).await.is_err() {
+            if !matches!(timeout(idle, stream.write_all(&framed)).await, Ok(Ok(()))) {
                 return;
             }
         }
