@@ -23,6 +23,7 @@ mod sort;
 mod state;
 
 /// A scan the OS refused, as the worker reports it.
+#[cfg(unix)]
 pub(super) fn scan_failure() -> crate::Error {
     Error::Scan(std::io::Error::other("Operation not permitted")).into()
 }
