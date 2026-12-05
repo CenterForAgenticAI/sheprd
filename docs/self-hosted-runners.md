@@ -63,6 +63,34 @@ next run. Only members' code runs on these runners, the same trust `main`
 has. A runner that starts each job in a fresh Tart VM keeps nothing between
 jobs, at the cost of building cold.
 
+`runs-on` alone does not hold that line: a pull request runs its own copy
+of the workflows, so a fork can name these runners' labels in it. Each
+runner therefore has a job-started hook, `~/actions-runner/job-started.sh`
+(`scripts/ci-runners/guest-job-started.sh`, set as
+`ACTIONS_RUNNER_HOOK_JOB_STARTED` in the runner's `.env` by `setup`), which
+fails a job before its first step unless it comes from a push, the merge
+queue, a manual or scheduled run, or a pull request from a branch here by
+the owner, a member, or a collaborator, not a bot. A pull request cannot
+change a file on the runner. The hook reads the event the runner wrote into
+its own work folder rather than trusting the job's `GITHUB_*` variables,
+and runs only jobs of the repositories listed in
+`~/actions-runner/job-started.repositories` (this one, written by `setup`),
+whatever repositories the runner group lets reach the runners. `setup` refuses a runner too old for job
+hooks (one that would ignore the variable and run every job) and checks
+that the installed hook refuses a fork's pull request and lets a member's
+run; `status` shows whether each runner has loaded the hook and when it
+last ran it.
+
+The merge queue is the one way an outside contributor's code still reaches
+these runners: a merge group's event does not say whose pull requests it
+carries, and its workflow files include their changes. Only someone with
+write access can queue a pull request, and queueing it is merging it: the
+push to `main` that follows runs the same code here anyway. So review an
+outsider's pull request before it enters the queue, as before merging it. Behind it, the repository asks for approval
+before running any outside contributor's workflows (Settings > Actions >
+General > Approval for running fork pull request workflows > Require
+approval for all external contributors).
+
 ## Organization runners and a public repository
 
 Runners registered on the organization join a runner group, and a group
@@ -109,8 +137,10 @@ scripts/ci-runners/runners.sh status m4-pro-1.local
   the hosts compressing memory.
 - `setup` installs what the Cirrus Labs base images lack
   (`guest-setup.sh`): Rust through `rustup`, `openssl@3` and a recent
-  Python on macOS, build tools and an 8 GB swap file on Ubuntu, and the
-  runner's `.path` and `.env`. The Ubuntu image has no swap, and one
+  Python on macOS, build tools and an 8 GB swap file on Ubuntu, the
+  runner's `.path` and `.env`, and the job-started hook (see Trust). A
+  runner busy with a job is not restarted, so it picks the hook up only at
+  the next `setup`. The Ubuntu image has no swap, and one
   compiler process of the app takes over 5 GB: without swap the kernel kills
   compilers, and the Tart guest agent with them.
 - `warm` builds `main` once in the runner's own checkout with the commands

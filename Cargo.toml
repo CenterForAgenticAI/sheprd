@@ -152,7 +152,7 @@ mlua                 = { features = ["error-send", "luau"], version = "0.12.2" }
 # Moonframe 1.6.0 with a fix on top (branch fix/mod-window-field-focus-1.6): a
 # field in a mod's own window, such as "Make it yours", keeps the keyboard as the
 # window redraws (moonframehq/moonframe#359).
-moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "4d010b19b0bb96f11ba5822929f7b8521d0e5f01" }
+moonframe            = { default-features = false, git = "https://github.com/moonframehq/moonframe", rev = "8df16e44f193137aa78d944b559bd2995bc989b1" }
 # Mermaid and DOT fences in chat answers become diagrams, parsed, laid out and
 # drawn in the theme by Moonframe's diagram crate (`diagram` feature of
 # `sheprd-gpui`). Pinned on its own, newer than `moonframe` above: diagrams

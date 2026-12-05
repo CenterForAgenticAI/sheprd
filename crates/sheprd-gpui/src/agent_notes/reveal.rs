@@ -1,8 +1,10 @@
 //! Bringing the agent that just took notes into view, so the user sees it
 //! at work: its tab replaces a page in its group and its pane takes the
 //! focus. It happens when the notes are handed over, pasted into the pane or
-//! taken by the agent waiting in `browser feedback --wait`, not when a batch
-//! is only queued for a busy agent, nor when it is kept or copied.
+//! taken by the agent waiting in `browser feedback --wait`, and before a
+//! paste into a pane the daemon does not show this client, which it would
+//! drop; not when a batch is only queued for a busy agent, nor when it is
+//! kept or copied.
 
 use super::Origin;
 use crate::{SheprdWindow, browser::Pick, navigation::NavigationTarget};
@@ -12,7 +14,7 @@ use std::time::{Duration, Instant};
 /// How long a reveal waits for the window to accept a navigation, or for
 /// the daemon to arrive in the agent's workspace, before it is dropped
 /// rather than pulling the user back later.
-const WAIT: Duration = Duration::from_secs(5);
+pub(super) const WAIT: Duration = Duration::from_secs(5);
 
 /// An agent to bring into view on the next tick that can navigate.
 pub(super) struct Reveal {
@@ -21,6 +23,13 @@ pub(super) struct Reveal {
     until: Instant,
     /// Asked the daemon for the pane in another workspace already.
     navigated: bool,
+}
+
+#[cfg(test)]
+impl Reveal {
+    pub(in crate::agent_notes) fn pane_id(&self) -> &str {
+        &self.pane_id
+    }
 }
 
 impl SheprdWindow {
