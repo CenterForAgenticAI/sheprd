@@ -26,6 +26,15 @@ pub(super) fn awaits_answer(live: &crate::state::LiveState) -> bool {
     .any(|slot| slot.as_ref().is_some_and(|(_, answer)| answer.is_none()))
 }
 
+/// Whether a request still waiting holds activation back at `now`: only as
+/// long as the client itself waits for its answer. A slot that keeps reading
+/// as waiting, such as a dialog's once its answer was delivered and nothing
+/// took it, must not keep input blocked past that.
+pub(super) fn holds_activation(since: &mut Option<Instant>, waiting: bool, now: Instant) -> bool {
+    *since = waiting.then(|| since.unwrap_or(now));
+    since.is_some_and(|since| now.duration_since(since) < sheprd_client::COMMAND_TIMEOUT)
+}
+
 impl SheprdWindow {
     /// `request`'s answer in `answer`'s slot once it has arrived, cleared
     /// from the selected connection's mailbox too so later updates do not
@@ -273,10 +282,13 @@ impl SheprdWindow {
         // Herdr 1 grants one API command per connection, so an activation
         // queued behind `worktree.create` or `worktree.remove` cannot be
         // answered until Git finishes. Its clock starts once nothing correlated
-        // is ahead; the client still ends a request unanswered for a minute.
-        if (self.live.snapshot.is_none()
-            || endpoint.outage().is_some()
-            || awaits_answer(&self.live))
+        // is ahead, or once the client would have ended a request ahead of it.
+        let held = holds_activation(
+            &mut endpoint.answer_since,
+            awaits_answer(&self.live),
+            Instant::now(),
+        );
+        if (self.live.snapshot.is_none() || endpoint.outage().is_some() || held)
             && let Some(deadline) = &mut self.activation_deadline
         {
             *deadline = Instant::now() + ACTIVATION_TIMEOUT;

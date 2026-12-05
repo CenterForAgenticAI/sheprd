@@ -183,6 +183,9 @@ pub(super) struct Endpoint {
     outage: Option<String>,
     detached: bool,
     initial_surface: bool,
+    /// When a correlated request ahead of activation was first seen
+    /// waiting; see [`polling::holds_activation`].
+    answer_since: Option<Instant>,
     /// A `server.reload_config` waiting for this connection's surface; see
     /// [`Self::reload_config`]. It outlives a reconnection, since a dropped
     /// link can come back to the same daemon process.
@@ -278,6 +281,7 @@ impl Endpoint {
             outage: None,
             detached: false,
             initial_surface: false,
+            answer_since: None,
             config_reload_pending: false,
             focus_requested: false,
             left_at: None,
@@ -297,6 +301,7 @@ impl Endpoint {
         self.toasts.entries.clear();
         self.connection.detach(false);
         self.initial_surface = false;
+        self.answer_since = None;
         self.focus_requested = false;
         self.online_since = None;
         self.generation += 1;

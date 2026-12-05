@@ -36,7 +36,12 @@ impl SheprdWindow {
         } else {
             &self.endpoints[index].live
         };
-        if let Phase::Ready { workspace, since } = &item.phase {
+        if let Phase::Ready {
+            workspace,
+            since,
+            created,
+        } = &item.phase
+        {
             let listed = live.snapshot.as_ref().is_some_and(|snapshot| {
                 snapshot
                     .workspaces
@@ -44,22 +49,29 @@ impl SheprdWindow {
                     .any(|listed| listed.workspace_id == *workspace)
             });
             if listed || since.elapsed() >= LISTING_GRACE {
-                // The checkout's own row marks it done for a few seconds, in
-                // whichever way its layout draws progress.
-                if listed {
+                // A new checkout's own row marks it done for a few seconds,
+                // in whichever way its layout draws progress. A reused one
+                // was not made now, and progress an agent already reports
+                // there is theirs to change.
+                if listed && *created {
                     let (host, workspace) = (item.endpoint_id.clone(), workspace.clone());
-                    SpaceProgress::update(cx, |all| {
-                        all.set(
-                            &host,
-                            &workspace,
-                            Some(Progress {
-                                state: ProgressState::Done,
-                                label: None,
-                            }),
-                            Instant::now(),
-                        )
+                    let marked = SpaceProgress::update(cx, |all| {
+                        let now = Instant::now();
+                        all.get(&host, &workspace, now).is_none().then(|| {
+                            all.set(
+                                &host,
+                                &workspace,
+                                Some(Progress {
+                                    state: ProgressState::Done,
+                                    label: None,
+                                }),
+                                now,
+                            )
+                        })
                     });
-                    crate::space_progress::schedule(cx);
+                    if marked.is_some() {
+                        crate::space_progress::schedule(cx);
+                    }
                 }
                 self.creations.remove(key);
                 cx.notify();
@@ -149,12 +161,13 @@ impl SheprdWindow {
             elapsed_ms = item.started.elapsed().as_millis() as u64,
             "Worktree ready"
         );
+        let created = expected == "worktree_created";
         item.phase = Phase::Ready {
             workspace: workspace.clone(),
             since: Instant::now(),
+            created,
         };
         let endpoint = item.endpoint_id.clone();
-        let created = expected == "worktree_created";
         let note = item.after.note.take().filter(|_| created);
         let landing = item.after.landing.take().filter(|_| created);
         let history = item.after.history.take();

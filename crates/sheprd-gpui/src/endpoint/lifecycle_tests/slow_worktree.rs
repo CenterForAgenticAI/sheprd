@@ -67,3 +67,22 @@ fn activation_behind_a_slow_worktree_remove_keeps_the_endpoint(cx: &mut gpui::Te
         assert!(view.local_error.is_some());
     });
 }
+
+/// A slot that keeps reading as waiting, such as a dialog's once its answer
+/// was delivered and nothing took it, holds activation back only as long as
+/// the client waits for an answer: then input recovers.
+#[test]
+fn a_waiting_request_holds_activation_only_as_long_as_the_client_waits() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let mut since = None;
+    assert!(polling::holds_activation(&mut since, true, start));
+    let almost = start + sheprd_client::COMMAND_TIMEOUT - Duration::from_secs(1);
+    assert!(polling::holds_activation(&mut since, true, almost));
+    let past = start + sheprd_client::COMMAND_TIMEOUT;
+    assert!(!polling::holds_activation(&mut since, true, past));
+    // Nothing waiting resets the clock for the next request.
+    assert!(!polling::holds_activation(&mut since, false, past));
+    assert_eq!(since, None);
+    assert!(polling::holds_activation(&mut since, true, past));
+}

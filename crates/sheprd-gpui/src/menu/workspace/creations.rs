@@ -59,6 +59,8 @@ pub(crate) enum Phase {
     Ready {
         workspace: String,
         since: Instant,
+        /// A new checkout, not an existing one reused.
+        created: bool,
     },
     Failed(String),
 }
@@ -98,12 +100,15 @@ struct After {
     notice: Option<String>,
 }
 
-/// The workspace in front of the window: an app-kept one shown over Herdr
-/// 1's, and Herdr 1's focused one, which stays put behind it.
+/// Where the user is in the window: an app-kept workspace shown over Herdr
+/// 1's, and Herdr 1's focused workspace, tab, and pane, which stay put
+/// behind it. Moving to another tab or pane counts as moving away.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Front {
     kept: Option<String>,
     herdr: Option<String>,
+    tab: Option<String>,
+    pane: Option<String>,
 }
 
 /// An existing checkout of `branch` to reuse when Git refuses to check the
@@ -178,15 +183,14 @@ impl Creation {
 }
 
 impl SheprdWindow {
-    /// The workspace in front of this window now.
+    /// Where the user is in this window now.
     fn front(&self) -> Front {
+        let snapshot = self.live.snapshot.as_ref();
         Front {
             kept: self.kept_in_front().map(str::to_owned),
-            herdr: self
-                .live
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.focused_workspace_id.clone()),
+            herdr: snapshot.and_then(|snapshot| snapshot.focused_workspace_id.clone()),
+            tab: snapshot.and_then(|snapshot| snapshot.focused_tab_id.clone()),
+            pane: snapshot.and_then(|snapshot| snapshot.focused_pane_id.clone()),
         }
     }
 

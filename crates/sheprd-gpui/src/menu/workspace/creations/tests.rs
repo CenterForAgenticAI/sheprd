@@ -159,6 +159,95 @@ fn a_ready_checkout_does_not_pull_the_user_away(cx: &mut gpui::TestAppContext) {
     });
 }
 
+/// Moving to another tab or pane of the same workspace while Git runs is
+/// moving away too: the user stays where they are.
+#[gpui::test]
+fn a_ready_checkout_leaves_a_user_on_another_tab_or_pane_alone(cx: &mut gpui::TestAppContext) {
+    for moved in ["tab", "pane"] {
+        let mut peer = peer();
+        let (view, cx) = cx.add_window_view(fixture_window);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| submit(view, &peer, "feature", window, cx));
+        });
+        let request = next(&mut peer, "worktree.create");
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+                match moved {
+                    "tab" => snapshot.focused_tab_id = Some("another-tab".into()),
+                    _ => snapshot.focused_pane_id = Some("another-pane".into()),
+                }
+                answer(view, &mut peer, &request, created());
+                view.poll_creations(window, cx);
+                assert!(
+                    matches!(phases(view).as_slice(), [Phase::Ready { .. }]),
+                    "{moved}"
+                );
+                assert!(view.pending_navigation.is_none(), "{moved}");
+            });
+        });
+    }
+}
+
+/// Lists `id` in the window's snapshot, as the daemon does once a checkout
+/// is ready.
+fn list_workspace(view: &mut SheprdWindow, id: &str) {
+    let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+    if !snapshot
+        .workspaces
+        .iter()
+        .any(|listed| listed.workspace_id == id)
+    {
+        let mut listed = snapshot.workspaces[0].clone();
+        listed.workspace_id = id.into();
+        snapshot.workspaces.push(listed);
+    }
+}
+
+fn progress_on(
+    cx: &gpui::App,
+    workspace: &str,
+) -> Option<crate::control::protocol::work::ProgressState> {
+    crate::space_progress::SpaceProgress::of(cx)
+        .and_then(|all| all.get(LOCAL, workspace, std::time::Instant::now()))
+        .map(|progress| progress.state)
+}
+
+/// Progress an agent already reports on the new checkout is theirs: the
+/// creation's "done" never replaces it.
+#[gpui::test]
+fn a_creation_keeps_progress_an_agent_already_reports(cx: &mut gpui::TestAppContext) {
+    use crate::control::protocol::work::{Progress, ProgressState};
+    let mut peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| submit(view, &peer, "feature", window, cx));
+    });
+    let request = next(&mut peer, "worktree.create");
+    let running = ProgressState::Running { percent: 40 };
+    cx.update(|window, cx| {
+        crate::space_progress::SpaceProgress::update(cx, |all| {
+            all.set(
+                LOCAL,
+                "w6",
+                Some(Progress {
+                    state: running,
+                    label: None,
+                }),
+                std::time::Instant::now(),
+            )
+        });
+        view.update(cx, |view, cx| {
+            answer(view, &mut peer, &request, created());
+            view.poll_creations(window, cx);
+            list_workspace(view, "w6");
+            view.poll_creations(window, cx);
+            assert!(phases(view).is_empty());
+        });
+        assert_eq!(progress_on(cx, "w6"), Some(running));
+    });
+}
+
 /// A refusal shows in the row; Retry asks Herdr again with the same
 /// request, and Dismiss forgets the row.
 #[gpui::test]
@@ -318,7 +407,12 @@ fn a_branch_checked_out_elsewhere_is_reused(cx: &mut gpui::TestAppContext) {
                 phases(view).as_slice(),
                 [Phase::Ready { workspace, .. }] if workspace == "w4"
             ));
+            list_workspace(view, "w4");
+            view.poll_creations(window, cx);
+            assert!(phases(view).is_empty());
         });
+        // A reused checkout was not made now, so its row shows no "done".
+        assert_eq!(progress_on(cx, "w4"), None);
     });
 }
 
