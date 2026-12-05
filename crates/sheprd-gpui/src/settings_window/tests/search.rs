@@ -277,6 +277,13 @@ fn keep_awake_on_launch_is_searchable_modified_and_toggleable_inline(cx: &mut Te
         view.controls.preference_io = Some(PreferenceIo::recording(move |edit| {
             captured.lock().unwrap().push(edit);
         }));
+        assert!(!view.is_modified("status-hosts"));
+        view.config.status_bar.hosts = false;
+        assert!(
+            view.is_modified("status-hosts"),
+            "the Modified filter lists Devices off"
+        );
+        view.config.status_bar.hosts = true;
         assert!(!view.is_modified("status-keep-awake-on-launch"));
         view.config.status_bar.keep_awake_on_launch = true;
         assert!(view.is_modified("status-keep-awake-on-launch"));

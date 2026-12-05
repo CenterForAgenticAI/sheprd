@@ -12057,6 +12057,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "flate2",
  "futures-lite",
  "futures-util",
  "getrandom 0.4.3",
@@ -12074,6 +12075,7 @@ dependencies = [
  "qrcode",
  "quinn",
  "rcgen",
+ "resvg 0.46.0",
  "roxmltree 0.21.2",
  "rustix",
  "rustls",
@@ -12206,6 +12208,7 @@ dependencies = [
 name = "sheprd-tunnel"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
  "hkdf 0.13.0",

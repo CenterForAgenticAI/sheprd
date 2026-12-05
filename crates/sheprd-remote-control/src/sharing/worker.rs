@@ -11,7 +11,7 @@ use std::{
     collections::BTreeMap,
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, SyncSender},
     },
@@ -44,10 +44,14 @@ impl Snapshot {
 
 pub type Feed = watch::Receiver<Option<Snapshot>>;
 
+/// How many guests are reading each share now, as the worker last counted.
+type Watching = Arc<Mutex<BTreeMap<ShareId, usize>>>;
+
 /// Local owner authority. Never pass this handle to a guest session dispatcher.
 #[derive(Clone, Debug)]
 pub struct Owner {
     sender: SyncSender<Message>,
+    watching: Watching,
 }
 
 /// Only one share's admission and read operations, with no owner authority.
@@ -137,6 +141,7 @@ struct Worker {
     start: Instant,
     bandwidth_since: Instant,
     bandwidth_bytes: usize,
+    watching: Watching,
 }
 
 impl Owner {
@@ -146,6 +151,8 @@ impl Owner {
         let start = Instant::now();
         let store = Store::open(directory, now(start)?)?;
         let (sender, receiver) = mpsc::sync_channel(QUEUE);
+        let watching = Watching::default();
+        let counted = Arc::clone(&watching);
         thread::Builder::new()
             .name("sheprd-sharing".into())
             .spawn(move || {
@@ -156,6 +163,7 @@ impl Owner {
                     start,
                     bandwidth_since: Instant::now(),
                     bandwidth_bytes: 0,
+                    watching: counted,
                 };
                 loop {
                     match receiver.recv_timeout(CHECK_EVERY) {
@@ -164,10 +172,20 @@ impl Owner {
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                     worker.sweep();
+                    worker.count();
                 }
                 // Dropping the senders tells every transport to close.
             })?;
-        Ok(Self { sender })
+        Ok(Self { sender, watching })
+    }
+
+    /// How many guests are reading each share now. Never blocks on the
+    /// worker: it is counted after every message and sweep.
+    pub fn watching(&self) -> BTreeMap<ShareId, usize> {
+        self.watching
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub async fn create(
@@ -430,6 +448,17 @@ impl Worker {
                 let _ = reply.send(result);
             }
         }
+    }
+
+    /// Counts the open readers per share for [`Owner::watching`].
+    fn count(&self) {
+        let mut counts = BTreeMap::new();
+        for reader in self.readers.values() {
+            if !reader.cancelled.load(Ordering::Acquire) {
+                *counts.entry(reader.share).or_insert(0) += 1;
+            }
+        }
+        *self.watching.lock().unwrap_or_else(PoisonError::into_inner) = counts;
     }
 
     fn sweep(&mut self) {

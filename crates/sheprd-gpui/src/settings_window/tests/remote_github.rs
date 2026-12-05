@@ -43,7 +43,7 @@ fn each_devices_switch_sends_its_new_choice(cx: &mut TestAppContext) {
         Supervisor::fixture(cx, config, daemon);
         Supervisor::set_health(
             cx,
-            Health::Running(status()),
+            Health::Running(Box::new(status())),
             Some(vec![phone("on", true), phone("off", false)]),
         );
     });

@@ -24,7 +24,7 @@ fn proven() -> PresenceRelay {
     let mut relay = PresenceRelay::default();
     assert_eq!(
         relay.receive(PHONE, br#"{"type":"hello","hint":"h"}"#, now),
-        Received::Ask(Request::PresenceChallenge { hint: "h".into() })
+        Received::Ask(Box::new(Request::PresenceChallenge { hint: "h".into() }))
     );
     let reply = relay.answered(PHONE, challenge("n"));
     assert_eq!(
@@ -37,10 +37,10 @@ fn proven() -> PresenceRelay {
             br#"{"type":"prove","nonce":"n","signature":"s"}"#,
             now
         ),
-        Received::Ask(Request::PresenceProve {
+        Received::Ask(Box::new(Request::PresenceProve {
             nonce: "n".into(),
             signature: "s".into(),
-        })
+        }))
     );
     let reply = relay.answered(
         PHONE,
