@@ -128,6 +128,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) _poll: Task<()>,
     pub(crate) _prefix_interceptor: Subscription,
     pub(crate) _sidebar_invalidation: Subscription,
+    /// Agents report progress on spaces from any window's panes.
+    pub(crate) _space_progress: Subscription,
     /// Clears `chrome_region` when the terminal takes focus back.
     pub(crate) _terminal_focus: Subscription,
     /// Lists again the tabs carried off to a window that closed.
@@ -207,6 +209,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) copy_mode: Option<copy_mode::CopyModeState>,
     /// herdr-core (Herdr 2): the connection and the terminal tabs it shows.
     pub(crate) core_terminals: crate::core_terminals::CoreTerminals,
+    /// Worktrees Herdr 1 is creating in the background, shown in the sidebar.
+    pub(crate) creations: menu::Creations,
     /// Prepared daemon announcement and release notes text.
     pub(crate) daemon_text: crate::release_notes::DaemonText,
     /// Notes waiting for their agents to be ready for them.
@@ -296,9 +300,6 @@ pub(crate) struct SheprdWindow {
     pub(crate) key_layout: fn(u16) -> Option<prefix::KeyChars>,
     /// The key code and Shift of the key being handled, from AppKit's event.
     pub(crate) key_press: fn() -> Option<(u16, bool)>,
-    /// What a new worktree whose creation is in flight opens in, kept
-    /// apart from the dialog so closing it does not drop the launch.
-    pub(crate) landing_launch: Option<crate::worktree_landing::Launch>,
     /// When this window last forwarded user input; gates re-claiming a frame another client sized.
     pub(crate) last_input: Option<std::time::Instant>,
     /// The last pointer position over the panes, so a move event that did not move is not use.
@@ -577,6 +578,12 @@ impl SheprdWindow {
     /// marks, and re-count the Dock badge on the next tick.
     pub(crate) fn observe_notification_mutes(cx: &mut Context<Self>) -> Subscription {
         cx.observe_global::<crate::notification_mutes::Mutes>(|_, cx| cx.notify())
+    }
+
+    /// An agent reported progress on a space, or a report lapsed: redraw
+    /// the sidebar rows that show it.
+    pub(crate) fn observe_space_progress(cx: &mut Context<Self>) -> Subscription {
+        cx.observe_global::<crate::space_progress::SpaceProgress>(|_, cx| cx.notify())
     }
 
     /// Theme and appearance changes all notify this view, so each one reaches

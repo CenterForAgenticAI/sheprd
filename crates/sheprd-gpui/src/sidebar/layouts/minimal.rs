@@ -19,6 +19,7 @@ use super::{
     parts::{self, Line},
 };
 use crate::config::Theme;
+use crate::control::protocol::work::Progress;
 use crate::direction::Logical;
 use gpui::{prelude::*, *};
 
@@ -31,6 +32,7 @@ fn shell(
     state: RowState,
     indent: f32,
     (line, lines): (Line<'_>, Option<usize>),
+    progress: Option<&Progress>,
     cx: &RowContext<'_>,
 ) -> Div {
     let look = cx.look;
@@ -47,6 +49,12 @@ fn shell(
         .items_center()
         .cursor_pointer()
         .map(|row| look.mark(row, key, (state, cx.mark), cx.theme))
+        // Under the content, so the name reads over the filled part.
+        .children(
+            progress.map(|progress| {
+                super::super::progress::row_wash(key, progress.state, &look, cx.theme)
+            }),
+        )
         .child(
             line.into_div()
                 .when(lines.is_some(), |line| line.items_start()),
@@ -177,9 +185,18 @@ impl RowLayout for Minimal {
                     parts::first_line(mark, parts::teleported(row.label, mark, theme), cx),
                 )
             })
+            // The amount takes the pull request's place while work runs.
+            .when_some(row.progress, |line, progress| {
+                let width =
+                    super::super::progress::amount_width(progress.state, cx.font, cx.font.size);
+                let size = (cx.font, cx.font.size);
+                let amount =
+                    super::super::progress::amount_text(row.label, progress.state, size, theme);
+                line.fixed(width, parts::first_line(width, amount, cx))
+            })
             // Kept, not shrunk: the name fills the line, and a long one must
             // ellipsize before the number gives way.
-            .when_some(pr, |line, pr| {
+            .when_some(pr.filter(|_| row.progress.is_none()), |line, pr| {
                 if row.closed
                     && let Some(url) = pr.url.clone()
                 {
@@ -233,7 +250,7 @@ impl RowLayout for Minimal {
         // The first line sits where Herdr's rows put it, so the tick does too.
         let look = cx.look;
         let elbow = Elbow::At(look.row_padding() + look.spacing() / 2. + line_height(cx.font) / 2.);
-        shell(row.label, state, indent, (line, lines), cx).children(guide(
+        shell(row.label, state, indent, (line, lines), row.progress, cx).children(guide(
             row.label,
             row.tree,
             tree_gutter(cx),
@@ -275,7 +292,7 @@ impl RowLayout for Minimal {
                 |line| line.fixed(size, icon),
                 cx,
             );
-            return shell(&agent.key, state, 0., (line, Some(lines)), cx);
+            return shell(&agent.key, state, 0., (line, Some(lines)), None, cx);
         }
         let line = line
             .fixed(
@@ -309,6 +326,6 @@ impl RowLayout for Minimal {
                     0.3,
                 )
             });
-        shell(&agent.key, state, 0., (line, None), cx)
+        shell(&agent.key, state, 0., (line, None), None, cx)
     }
 }

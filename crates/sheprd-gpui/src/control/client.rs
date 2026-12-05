@@ -575,6 +575,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),
         ControlCommand::Worktree(command) => work::worktree(command, context),
+        ControlCommand::Progress(command) => work::progress(command, context),
         ControlCommand::Feedback { wait } => browser::feedback(wait, context),
         ControlCommand::Checkpoint(command) => work::checkpoint(command, context),
         ControlCommand::Scripts { kind } => work::scripts(kind, context),

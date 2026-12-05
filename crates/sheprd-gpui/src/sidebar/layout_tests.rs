@@ -135,6 +135,8 @@ mod space_origin;
 #[cfg(test)]
 mod space_picks;
 #[cfg(test)]
+mod space_progress;
+#[cfg(test)]
 mod spacing_overrides;
 #[cfg(test)]
 mod split_pane;
@@ -890,7 +892,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         held_keys: Default::default(),
         // No AppKit event to read; a test that needs one supplies its own.
         key_press: || None,
-        landing_launch: None,
+        creations: Default::default(),
         key_layout: |_| None,
         file_transfer: None,
         host_drops: crate::sidebar::HostDrops::default(),
@@ -964,6 +966,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         _sidebar_invalidation: SheprdWindow::invalidate_sidebar(cx),
         _host_theme: SheprdWindow::observe_host_theme(cx),
         _notification_mutes: SheprdWindow::observe_notification_mutes(cx),
+        _space_progress: SheprdWindow::observe_space_progress(cx),
         browser: crate::browser::Browser::new(cx),
         _browser_tabs: cx.observe_global::<crate::browser::Store>(|_, cx| cx.notify()),
         _agent_favorites: cx

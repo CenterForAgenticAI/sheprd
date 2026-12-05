@@ -3,6 +3,7 @@
 //! requests to the daemon and report what came back.
 
 // i18n: migrated
+mod creations;
 mod dispatch;
 mod kept;
 mod kept_request;
@@ -32,6 +33,7 @@ pub(super) use source::{Source, known_worktree};
 
 use super::{Page, WorkspaceAction, WorkspaceMenuAction, state::Deletion};
 use crate::{SheprdWindow, dialog_input::DialogInput, i18n::fl};
+pub(crate) use creations::Creations;
 use gpui::{prelude::*, *};
 use popover::Label;
 use sheprd_client::{

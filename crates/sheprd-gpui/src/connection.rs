@@ -443,9 +443,8 @@ impl ConnectionBridge {
         Ok(id)
     }
 
-    /// [`Self::request_dialog`] for a `worktree.create` whose chosen landing
-    /// also waits on the answer, registered in both slots under one lock so
-    /// even an immediate answer reaches the landing.
+    /// [`Self::request_dialog`] for a request a background worktree creation
+    /// waits on, in the creation's own slot, which no dialog takes.
     pub(crate) fn request_creation(
         &self,
         boot_id: &str,
@@ -461,8 +460,7 @@ impl ConnectionBridge {
             .as_ref()
             .ok_or(crate::Error::NotConnected)?
             .request(boot_id, method, params)?;
-        state.dialog_response = Some((id.clone(), None));
-        state.landing_response = Some((id.clone(), None));
+        state.creation_response = Some((id.clone(), None));
         Ok(id)
     }
 

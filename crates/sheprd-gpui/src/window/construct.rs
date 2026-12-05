@@ -120,6 +120,7 @@ impl SheprdWindow {
         let device_tags_changed = Self::observe_device_tags(cx);
         let worktree_notes = Self::observe_worktree_notes(window, cx);
         let notification_mutes = Self::observe_notification_mutes(cx);
+        let space_progress = Self::observe_space_progress(cx);
         let prefix_interceptor = Self::intercept_prefix(window, cx);
         let activation = cx.observe_window_activation(window, |this, window, cx| {
             this.active = window.is_window_active();
@@ -164,6 +165,7 @@ impl SheprdWindow {
             _poll: poll,
             _prefix_interceptor: prefix_interceptor,
             _sidebar_invalidation: sidebar_invalidation,
+            _space_progress: space_progress,
             _terminal_focus: terminal_focus,
             _window_closed: window_closed,
             _worktree_notes: worktree_notes,
@@ -207,6 +209,7 @@ impl SheprdWindow {
             configured_terminal_size,
             copy_mode: None,
             core_terminals,
+            creations: Default::default(),
             daemon_text: Default::default(),
             deliveries: Default::default(),
             details_position: Default::default(),
@@ -258,7 +261,6 @@ impl SheprdWindow {
             kept_worktree_done: Vec::new(),
             key_layout: prefix::current_layout,
             key_press: function_keys::current_press,
-            landing_launch: None,
             last_input: None,
             last_pointer: None,
             last_queued_options: None,
