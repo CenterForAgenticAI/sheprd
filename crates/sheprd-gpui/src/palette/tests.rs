@@ -1,10 +1,9 @@
+use super::go_to::go_to_entries;
 use super::*;
 use crate::NavigationTarget;
 use core::prelude::v1::test;
 use gpui::TestAppContext;
-use serde_json::json;
 use sheprd_client::protocol::ClientShellCommand;
-use sheprd_client::scrollback::SelectionReadParams;
 
 mod agent_filter;
 mod background_ranking;

@@ -27,6 +27,7 @@ mod guests;
 mod guests_kept;
 mod harnesses;
 mod history;
+mod history_pagination;
 mod hook_steering;
 mod kept;
 mod known;

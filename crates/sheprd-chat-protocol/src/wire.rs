@@ -15,10 +15,11 @@ pub const VERSION: u32 = 1;
 /// `Change::PullRequest`, 4 is `Change::Brief`, 5 is threads:
 /// `Change::Thread`, `Transcript::thread`, and `EntryKind::Handoff`, 6 is
 /// guests: `Permission::guest`, `EntryKind::User::guest`, and
-/// `Queued::guest`, 7 is drafts: `Change::Draft` and `Transcript::draft`. A
-/// program sends a client of an earlier revision only what that client can
-/// decode; it names a guest's words in their text.
-pub const REVISION: u32 = 7;
+/// `Queued::guest`, 7 is drafts: `Change::Draft` and `Transcript::draft`,
+/// 8 is history pagination: `Command::LoadHistory` and
+/// `ServerMessage::History`. A program sends a client of an earlier revision
+/// only what that client can decode; it names a guest's words in their text.
+pub const REVISION: u32 = 8;
 
 /// The longest prompt a client may send, in bytes.
 pub const MAX_PROMPT_SIZE: usize = 256 * 1024;
@@ -174,6 +175,14 @@ pub enum Command {
         text: String,
         editor: crate::EditorId,
     },
+    /// Requests a page of older entries strictly before `before` from the
+    /// chat's kept on-disk thread (revision 8).
+    LoadHistory {
+        before: crate::EntryId,
+        /// Maximum entries requested; 0 asks for the server's default page size.
+        #[serde(default)]
+        limit: u32,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -194,6 +203,20 @@ pub enum ServerMessage {
     },
     /// One change, which brings the client to `cursor`.
     Change { change: Change, cursor: Cursor },
+    /// Older entries loaded from the chat's kept thread, sent only to the
+    /// client that requested them (revision 8).
+    History {
+        /// The command that requested this page.
+        id: CommandId,
+        /// Entries strictly older than the requested boundary, oldest first.
+        entries: Vec<crate::Entry>,
+        /// Whether entries older than those returned remain on disk.
+        has_more: bool,
+        /// Whether entries before what remains on disk were trimmed from the
+        /// thread file itself.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        trimmed: bool,
+    },
     /// The outcome of one command.
     Ack {
         id: CommandId,

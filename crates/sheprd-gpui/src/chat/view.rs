@@ -16,6 +16,7 @@ mod embeds;
 mod entries;
 mod files;
 pub(super) mod guest;
+mod history;
 mod jump;
 mod layout;
 mod loading;
