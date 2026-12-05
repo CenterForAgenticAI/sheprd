@@ -4,7 +4,7 @@ use crate::browser::store::closed_projects::{
 };
 use sheprd_session::{Keeper, Workspace, Worktree};
 
-fn workspace(cwd: &str, label: &str) -> Workspace {
+pub(super) fn workspace(cwd: &str, label: &str) -> Workspace {
     Workspace {
         ahead_behind: Some((2, 1)),
         branch: Some("feature/persist-sidebar-row".into()),
