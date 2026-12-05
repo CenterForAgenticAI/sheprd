@@ -61,8 +61,36 @@ pub fn when_free(
     text: &str,
     until: Until<'_>,
 ) -> Result<Replied> {
+    when_free_gated(core, terminal, agent, text, until, || true).map_err(|failed| failed.error)
+}
+
+/// A [`when_free_gated`] that failed.
+#[derive(Debug)]
+pub struct Failed {
+    pub error: Error,
+    /// Whether the text had gone to the core when it failed: only then may
+    /// it have been typed, as an answer lost after the send can hide.
+    pub sending: bool,
+}
+
+/// [`when_free`] that asks `go` just before each send whether to send at
+/// all: `false` ends it with `Error::Stopped`, nothing typed. A caller that
+/// may still take the text back makes `go` the one place deciding, so
+/// either it takes it back or the text goes, never both.
+pub fn when_free_gated(
+    core: &Core,
+    terminal: &str,
+    agent: &str,
+    text: &str,
+    until: Until<'_>,
+    go: impl Fn() -> bool,
+) -> std::result::Result<Replied, Failed> {
+    let before = |error: Error| Failed {
+        error,
+        sending: false,
+    };
     loop {
-        let listed = core.list(false)?;
+        let listed = core.list(false).map_err(before)?;
         let Some(record) = listed
             .terminals
             .iter()
@@ -74,12 +102,15 @@ pub fn when_free(
             return Ok(Replied::Gone);
         }
         let state = record.status.as_ref().map(|status| status.state);
-        let left = until.check_in()?;
+        let left = until.check_in().map_err(before)?;
         if state == Some(StatusState::Working)
             && let Some(timeout) = left
         {
-            core.wait(terminal, timeout)?;
+            core.wait(terminal, timeout).map_err(before)?;
             continue;
+        }
+        if !go() {
+            return Err(before(Error::Stopped));
         }
         // Past the deadline the text goes in whatever the agent does.
         let idle = left.is_some() && state == Some(StatusState::Idle);
@@ -95,7 +126,14 @@ pub fn when_free(
             Err(Error::Refused {
                 kind: Some(kind), ..
             }) if kind == STATUS_MISMATCH => continue,
-            Err(error) => return Err(error),
+            // Refused, or never written: nothing was typed.
+            Err(error @ (Error::Refused { .. } | Error::Busy)) => return Err(before(error)),
+            Err(error) => {
+                return Err(Failed {
+                    error,
+                    sending: true,
+                });
+            }
         }
     }
 }

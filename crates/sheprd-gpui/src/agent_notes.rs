@@ -126,7 +126,7 @@ impl PendingSend {
             || deliveries
                 .typing
                 .iter()
-                .any(|typing| typing.carries(&self.live))
+                .any(|typing| typing.waiting() && typing.carries(&self.live))
         {
             Some(Queued::UntilIdle)
         } else if feedback.is_some_and(|feedback| feedback.holds(&self.live)) {
@@ -148,7 +148,15 @@ impl PendingSend {
         deliveries
             .queue
             .retain(|delivery| !carries(delivery.pending.as_ref(), &self.live));
+        // A batch still waiting for a herdr-core agent is taken back,
+        // unless it went to the core meanwhile.
+        let typed_back = deliveries
+            .typing
+            .iter_mut()
+            .filter(|typing| typing.carries(&self.live))
+            .any(core::Typing::withdraw);
         let withdrawn = deliveries.queue.len() < queued
+            || typed_back
             || feedback.is_some_and(|feedback| feedback.withdraw(&self.live));
         withdrawn.then_some(self.last)
     }

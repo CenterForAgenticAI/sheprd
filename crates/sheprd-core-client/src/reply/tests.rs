@@ -182,3 +182,78 @@ fn a_note_to_an_agent_that_left_is_not_typed() {
     );
     assert_eq!(call.join().unwrap().unwrap(), Replied::Gone);
 }
+
+#[test]
+fn a_gated_note_says_whether_it_went_to_the_core() {
+    // Taken back at the gate: nothing is sent.
+    let (client, mut core) = connected();
+    let call = thread::spawn(move || {
+        let (stop, deadline) =
+            until(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let until = Until {
+            deadline,
+            stop: &stop,
+        };
+        when_free_gated(&client, "t1", "claude", "see note", until, || false)
+    });
+    let list = core.request();
+    core.answer(
+        &list,
+        json!({"terminals": [claude_record("zsh", 200, "idle")]}),
+    );
+    let failed = call.join().unwrap().unwrap_err();
+    assert!(matches!(failed.error, Error::Stopped));
+    assert!(!failed.sending);
+
+    // Refused by the core: it never typed the note.
+    let (client, mut core) = connected();
+    let call = thread::spawn(move || {
+        let (stop, deadline) =
+            until(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let until = Until {
+            deadline,
+            stop: &stop,
+        };
+        when_free_gated(&client, "t1", "claude", "see note", until, || true)
+    });
+    let list = core.request();
+    core.answer(
+        &list,
+        json!({"terminals": [claude_record("zsh", 200, "idle")]}),
+    );
+    let send = core.request();
+    assert_eq!(send["method"], "terminal.send");
+    let refusal = json!({"jsonrpc": "2.0", "id": send["id"],
+        "error": {"code": -32000, "message": "t1 is blocked", "data": {"kind": "blocked"}}});
+    core.send(
+        0,
+        crate::frame::Kind::Data,
+        &serde_json::to_vec(&refusal).unwrap(),
+    );
+    let failed = call.join().unwrap().unwrap_err();
+    assert!(matches!(failed.error, Error::Refused { .. }));
+    assert!(!failed.sending);
+
+    // The core went away after the send: the note may have been typed.
+    let (client, mut core) = connected();
+    let call = thread::spawn(move || {
+        let (stop, deadline) =
+            until(std::time::Instant::now() + std::time::Duration::from_secs(60));
+        let until = Until {
+            deadline,
+            stop: &stop,
+        };
+        when_free_gated(&client, "t1", "claude", "see note", until, || true)
+    });
+    let list = core.request();
+    core.answer(
+        &list,
+        json!({"terminals": [claude_record("zsh", 200, "idle")]}),
+    );
+    let send = core.request();
+    assert_eq!(send["method"], "terminal.send");
+    core.close();
+    let failed = call.join().unwrap().unwrap_err();
+    assert!(matches!(failed.error, Error::Lost), "{:?}", failed.error);
+    assert!(failed.sending);
+}
