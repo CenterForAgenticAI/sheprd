@@ -1,7 +1,7 @@
 //! Exercise GUI lifecycle transitions through real, isolated client transports.
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::controls::Command;
+use crate::{NavigationTarget, controls::Command};
 use gpui::{
     AppContext, ClipboardItem, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, point, px, size,
