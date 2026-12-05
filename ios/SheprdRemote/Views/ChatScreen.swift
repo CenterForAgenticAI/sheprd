@@ -17,7 +17,10 @@ struct ChatScreen: View {
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
     @State private var dismissedQuestion: PermissionId?
+    @State private var nearby = OpenNearbyModel()
+    @AppStorage(OpenNearby.key) private var openNearby = OpenNearby.fallback
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @Environment(\.workspaceDestination) private var workspaceDestination
 
@@ -34,6 +37,16 @@ struct ChatScreen: View {
 
     private var workspace: Home.Workspace? {
         item?.workspace ?? terminal?.workspace
+    }
+
+    /// The computer the chat runs on.
+    private var computer: Computer? {
+        item?.computer ?? terminal?.computer
+    }
+
+    /// The phone's stay near the chat's computer (presence); `nil` away.
+    private var nearbyVisit: Int? {
+        computer.flatMap { model.nearbyVisit($0) }
     }
 
     /// The chat's name as the computer last sent it, so a rename shows at
@@ -86,7 +99,8 @@ struct ChatScreen: View {
                     subtitle: subtitle,
                     canOpenSession: terminal == nil,
                     openSession: { showingSession = true },
-                    filter: $filter
+                    filter: $filter,
+                    nearby: nearby
                 )
             } else if let problem = store?.problem {
                 ContentUnavailableView {
@@ -126,6 +140,11 @@ struct ChatScreen: View {
             // the ribbon right under the bar.
             ToolbarItem(placement: .principal) {
                 EmptyView()
+            }
+            if let computer, model.openNearby.showsButton(visit: nearbyVisit, setting: openNearby) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    OpenNearbyButton(key: key, computer: computer, nearby: nearby)
+                }
             }
             if let route = terminal?.terminalRoute {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -171,6 +190,27 @@ struct ChatScreen: View {
                     .environment(model)
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))
+            }
+        }
+        .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
+            if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            }
+        }
+        // Out of sight, or behind the lock, the chat is not being read:
+        // nothing opens until the person is back.
+        .onChange(of: LockState.shared.hidesNames) {
+            if LockState.shared.hidesNames {
+                nearby.stop()
+            } else if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            }
+        }
+        .onChange(of: scenePhase) {
+            if scenePhase == .active {
+                nearby.update(key, computer: computer, setting: openNearby, model: model)
+            } else {
+                nearby.stop()
             }
         }
         .onChange(of: store?.pushedQuestionGeneration) { _, _ in
@@ -220,6 +260,7 @@ struct ChatScreen: View {
         }
         .onDisappear {
             if let store { model.fleet.closeChat(store) }
+            nearby.stop()
         }
     }
 
@@ -309,6 +350,7 @@ private struct ChatDocument: View {
     let canOpenSession: Bool
     let openSession: () -> Void
     @Binding var filter: TurnFilterState
+    let nearby: OpenNearbyModel
     @State private var problem: String?
     @State private var position = ScrollPosition(edge: .bottom)
     /// Scrolled away from the latest, so the jump back shows.
@@ -511,6 +553,7 @@ private struct ChatDocument: View {
                 if let terminal {
                     PromptCard(key: key, agent: transcript.agent, waiting: terminal.needsYou, terminal: terminal.terminalRoute)
                 }
+                OpenNearbyCapsule(key: key, nearby: nearby, width: Self.readableWidth)
                 if transcript.status == .working {
                     RunningCapsule(transcript: transcript, tools: tools)
                         .transition(.move(edge: .bottom).combined(with: .opacity))

@@ -1,12 +1,13 @@
 (() => {
   let fragment = location.hash.slice(1);
-  const landing = location.origin + location.pathname;
+  // A link with a card names it after /share/; the viewer lives beside it.
+  const landing = location.origin + location.pathname.replace(/[^/]*$/, "");
   history.replaceState(null, "", location.pathname);
 
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   const STATES = {
-    join: ["Invitation", "Join this session?", "Follow the conversation live as it happens. The agent and files stay on the owner's machine."],
+    join: ["Invitation", "Join this session?", "Follow the conversation live as it happens. The agent and files stay on the owner's machine, and the owner sees how many people are watching, never who."],
     connecting: ["Connecting", "Connecting to the host", "Opening an end-to-end encrypted WebSocket tunnel."],
     reconnecting: ["Reconnecting", "Reconnecting to the host", "Waiting for the shared session to resume."],
     live: ["Live", "", ""],
@@ -550,6 +551,41 @@
     const rendered = new Map();
     const expandedTools = new Set();
 
+    // Entries before the live window: ones that slid out of it and older
+    // pages, oldest first. IDs only compare within one epoch.
+    const MAX_OLDER = 4000;
+    const SHOWN = ["user", "agent", "tool"];
+    let older = [];
+    let olderFull = false;
+    let epochShown = null;
+    let liveShown = [];
+    let lastTranscript = null;
+    let pages = false;
+    let historyMore = null;
+    let historyLoading = false;
+    let historyFailed = false;
+    const entryJson = new WeakMap();
+
+    // The host only updates the live window: a tool outside it that has not
+    // finished would show "Running" forever, so it says it is not followed.
+    function unfollowed(entry) {
+      const kind = entry.kind;
+      if (kind.type !== "tool" || kind.status === "completed" || kind.status === "failed") {
+        return entry;
+      }
+      return { ...entry, kind: { ...kind, status: "unfollowed" } };
+    }
+
+    function resetHistory() {
+      older = [];
+      olderFull = false;
+      epochShown = null;
+      liveShown = [];
+      historyMore = null;
+      historyLoading = false;
+      historyFailed = false;
+    }
+
     const scroller = byId("scroller");
     const conversationEl = byId("conversation");
     const jumpBtn = byId("jump-latest");
@@ -661,6 +697,8 @@
       byId("history-wrap").hidden = true;
       byId("msg-count").textContent = "0 messages";
       jumpBtn.hidden = true;
+      resetHistory();
+      lastTranscript = null;
     }
 
     function updateWsChrome(name) {
@@ -838,6 +876,10 @@
       } else if (kind.status === "in_progress") {
         status.classList.add("text-yellow");
         status.textContent = "Running";
+      } else if (kind.status === "unfollowed") {
+        status.classList.add("text-muted");
+        status.textContent = "No longer followed";
+        status.title = "Left the live view before it finished; follow the latest messages for its result";
       } else {
         status.classList.add("text-muted");
         status.textContent = "Pending";
@@ -971,9 +1013,69 @@
       return article;
     }
 
-    function render(transcript) {
+    function updateHistory(truncated, count) {
+      const wrap = byId("history-wrap");
+      const label = byId("history");
+      const more = byId("history-more");
+      const canPage =
+        pages && !olderFull && historyMore !== false && (truncated || older.length > 0);
+      let text = "";
+      if (!count) text = "Waiting for shared messages…";
+      else if (canPage) text = null;
+      else if (olderFull) text = "Showing as many earlier messages as this page keeps";
+      else if (pages && historyMore === false) text = "No earlier shared messages";
+      else if (truncated) text = "Showing recent shared messages";
+      wrap.hidden = text === "";
+      label.hidden = text === null;
+      label.textContent = text || "";
+      more.hidden = text !== null;
+      more.disabled = historyLoading;
+      more.textContent = historyLoading
+        ? "Loading earlier messages…"
+        : historyFailed
+          ? "Couldn't load earlier messages · Try again"
+          : "Load earlier messages";
+    }
+
+    byId("history-more").addEventListener("click", () => {
+      if (!worker || historyLoading) return;
+      historyLoading = true;
+      historyFailed = false;
+      updateHistory(lastTranscript?.truncated, rendered.size);
+      worker.postMessage("older");
+    });
+
+    function receivePage(page, epoch) {
+      historyLoading = false;
+      if (!page) {
+        historyFailed = true;
+      } else if (!epoch || epoch === epochShown) {
+        historyFailed = false;
+        historyMore = page.more === true;
+        const first = older[0] || liveShown[0];
+        const added = (page.entries || [])
+          .filter(
+            entry => entry && entry.kind && SHOWN.includes(entry.kind.type) && (!first || entry.id < first.id)
+          )
+          .map(unfollowed);
+        if (added.length) {
+          older = added.concat(older);
+          if (older.length >= MAX_OLDER) olderFull = true;
+        }
+        if (added.length && lastTranscript) {
+          render(lastTranscript, epochShown, true);
+          return;
+        }
+      }
+      updateHistory(lastTranscript?.truncated, rendered.size);
+    }
+
+    function render(transcript, epoch, prepended = false) {
+      lastTranscript = transcript;
       const wasAtBottom = pinnedToBottom;
       const prevCount = rendered.size;
+      // Keep the reader's place when earlier messages are added above.
+      const fromBottom = scroller.scrollHeight - scroller.scrollTop;
       const agentName = transcript.agent || "Agent";
       const agentState = transcript.status?.state || "idle";
       const isWorking =
@@ -981,20 +1083,26 @@
 
       updateAgentChrome(agentName, agentState);
 
-      const visible = (transcript.entries || []).filter(
-        entry => entry && entry.kind && ["user", "agent", "tool"].includes(entry.kind.type)
+      const live = (transcript.entries || []).filter(
+        entry => entry && entry.kind && SHOWN.includes(entry.kind.type)
       );
-
-      const historyWrap = byId("history-wrap");
-      const historyEl = byId("history");
-      if (transcript.truncated || !visible.length) {
-        historyWrap.hidden = false;
-        historyEl.textContent = visible.length
-          ? "Showing recent shared messages"
-          : "Waiting for shared messages…";
-      } else {
-        historyWrap.hidden = true;
+      if (epoch !== epochShown) {
+        // A new connection or reset numbers entries afresh.
+        resetHistory();
+        epochShown = epoch;
       }
+      // Entries that slide out of the live window stay shown above it.
+      const firstLive = live.length ? live[0].id : Infinity;
+      older = older
+        .concat(liveShown.filter(entry => entry.id < firstLive).map(unfollowed))
+        .filter(entry => entry.id < firstLive);
+      if (older.length > MAX_OLDER) {
+        older = older.slice(older.length - MAX_OLDER);
+        olderFull = true;
+      }
+      liveShown = live;
+      const visible = older.concat(live);
+      updateHistory(transcript.truncated, visible.length);
 
       byId("msg-count").textContent =
         visible.length === 1 ? "1 message" : `${visible.length} messages`;
@@ -1018,8 +1126,13 @@
         const hasNext = idx < visible.length - 1 || isWorking;
         prevSide = thisSide;
 
+        let json = entryJson.get(entry);
+        if (json === undefined) {
+          json = JSON.stringify(entry);
+          entryJson.set(entry, json);
+        }
         const signature = JSON.stringify({
-          entry,
+          entry: json,
           agent: agentName,
           speaker,
           hasPrev,
@@ -1061,7 +1174,10 @@
         workingRow.hidden = true;
       }
 
-      if (mutated) {
+      if (mutated && prepended) {
+        if (prevCount === 0) scrollToBottom(false);
+        else scroller.scrollTop = scroller.scrollHeight - fromBottom;
+      } else if (mutated) {
         if (wasAtBottom || prevCount === 0) {
           scrollToBottom(false);
         } else {
@@ -1078,11 +1194,17 @@
       worker.onerror = () => state("invalid");
       worker.onmessage = ({ data }) => {
         if (data.expiry) setExpiry(data.expiry);
+        if (data.pages !== undefined) {
+          pages = data.pages === true;
+          historyLoading = false;
+          if (lastTranscript) updateHistory(lastTranscript.truncated, rendered.size);
+        }
+        if (data.page !== undefined) receivePage(data.page, data.epoch);
         if (data.transcript) {
           if (data.state === "live" && currentState !== "live") {
             state("live");
           }
-          render(data.transcript);
+          render(data.transcript, data.epoch);
           if (data.state === "ended") {
             state("ended");
           }

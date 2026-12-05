@@ -1,6 +1,8 @@
 #![allow(clippy::expect_used)]
 
-use super::{AgentStatus, EdgeLight, FRAC_PI_2, Paint, Ring, WINDOW_RADIUS, cue_layer, layer};
+use super::{
+    AgentStatus, EdgeLight, FRAC_PI_2, Paint, Ring, WINDOW_RADIUS, cue_layer, layer, trail,
+};
 use gpui::{Bounds, Pixels, Point, point, px, rgb, size};
 
 fn bounds(w: f32, h: f32) -> Bounds<Pixels> {
@@ -162,4 +164,18 @@ fn no_cue_draws_while_the_switch_is_off() {
         assert!(cue_layer(cue, on, false).is_some(), "{cue:?}");
         assert!(cue_layer(cue, off, false).is_none(), "{cue:?}");
     }
+}
+
+/// Reduce Motion keeps the status ring but drops the traveling light, which
+/// would otherwise rest parked part way round the window.
+#[test]
+fn reduced_motion_draws_no_traveling_light() {
+    let settings = EdgeLight::default();
+    near(trail(settings, false), f32::from(settings.trail) / 100.);
+    let still = trail(settings, true);
+    near(still, 0.);
+    let ring = Ring::new(bounds(841., 397.), WINDOW_RADIUS, 5.).expect("drawable bounds");
+    let mut lit = 0;
+    ring.spans(0.11 - still, 0.11, |_, _, _, _, _, _| lit += 1);
+    assert_eq!(lit, 0);
 }

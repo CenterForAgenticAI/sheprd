@@ -115,6 +115,18 @@ agents in Herdr panes can use what only this client shows or keeps
 - Animate UI that appears, disappears, moves, or changes in response to a click or hover when motion helps the user follow it: tabs, panels, popovers, revealed controls. Animate both ways, so what slides in slides back out, and reverse from where it is when interrupted. Skip it where motion would only delay the result, such as typing, scrolling content, or terminal output.
 - Time animations through `crate::motion`: read `motion::now()` instead of `Instant::now()` for start stamps and progress, pass GPUI `Animation` lengths through `motion::duration`, and prefer `motion::ENTER`/`LEAVE`, `progress`, and `Toggle` over new curves and constants. That keeps motion consistent and lets QA > Slow Animations slow every animation tenfold.
 
+## UI Feedback
+
+These rules apply to the desktop (GPUI) and iOS (SwiftUI) apps alike. A user must never wonder whether a tap, click, or key press registered.
+
+- Acknowledge every action on the next frame, within 50 ms and never later than 200 ms. Change local state before any await, socket round trip, or daemon reply: a pressed or disabled control, a row inserted in a pending state, a sheet that opens at once. Waiting for the server before anything changes on screen is a bug.
+- Show the result where it will land. Creating a workspace or worktree, for example, inserts the new row at once, marked as being created, instead of leaving the list unchanged until the daemon reports it.
+- Work that can last longer than about one second shows what it is doing: named steps (such as "Fetching origin", "Creating worktree", "Starting agent") or real progress when it is known. A bare spinner is acceptable only for work that is short or has no measurable steps. Send step updates from the daemon or worker. Do not guess them from timers.
+- Pending state always ends. On failure, replace it with the error in place and keep what the user entered so they can retry. Never silently drop the pending row or revert it. On cancel or disconnect, clear it the same way.
+- Prevent double submission while an action is pending, and keep the rest of the UI usable.
+- To avoid flicker, an indicator for fast work may wait until about 150 ms before appearing, but the immediate acknowledgement above may not. Once shown, keep it long enough to read rather than flashing it for one frame.
+- Test that the action handler sets the pending state synchronously, before the request completes, and that a failure clears it with an error.
+
 ## Protocol And Safety
 
 - Vendored bincode field and enum variant order is a compatibility contract. Do not reorder declarations as cleanup. Preserve attribution in `crates/sheprd-protocol/NOTICE.md`.

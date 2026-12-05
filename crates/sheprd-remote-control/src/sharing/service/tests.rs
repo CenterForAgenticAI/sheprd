@@ -60,22 +60,36 @@ fn sample_transcript() -> Transcript {
     }
 }
 
+fn policy(history: ShareHistory, include_tools: bool) -> Policy {
+    Policy {
+        history,
+        include_tools,
+        card: ShareCard::None,
+    }
+}
+
 #[test]
 fn preview_enforces_from_now_and_tool_opt_in() {
     let transcript = sample_transcript();
 
-    let from_now = project_preview(&transcript, ShareHistory::FromNow, false).unwrap();
+    let from_now = project_preview(&transcript, policy(ShareHistory::FromNow, false), None)
+        .unwrap()
+        .0;
     assert!(from_now.entries.is_empty());
     assert_eq!(from_now.total_entries, 0);
 
-    let all_no_tools = project_preview(&transcript, ShareHistory::All, false).unwrap();
+    let all_no_tools = project_preview(&transcript, policy(ShareHistory::All, false), None)
+        .unwrap()
+        .0;
     assert_eq!(all_no_tools.total_entries, 2);
     assert_eq!(all_no_tools.entries[0].role, PreviewRole::User);
     assert_eq!(all_no_tools.entries[1].role, PreviewRole::Agent);
     assert!(!format!("{all_no_tools:?}").contains("Internal chain of thought"));
     assert!(!format!("{all_no_tools:?}").contains("Read stream.rs"));
 
-    let all_with_tools = project_preview(&transcript, ShareHistory::All, true).unwrap();
+    let all_with_tools = project_preview(&transcript, policy(ShareHistory::All, true), None)
+        .unwrap()
+        .0;
     assert_eq!(all_with_tools.total_entries, 3);
     assert_eq!(all_with_tools.entries[1].role, PreviewRole::Tool);
     assert!(all_with_tools.entries[1].text.contains("Read stream.rs"));
@@ -134,9 +148,17 @@ async fn service_creates_lists_streams_and_revokes_over_real_loopback_relay() {
             feed_task,
             &relay,
             host_conn,
+            Support {
+                invitations: false,
+                cards: false,
+            },
             &[],
-            ShareHistory::All,
-            false,
+            Policy {
+                history: ShareHistory::All,
+                include_tools: false,
+                card: ShareCard::None,
+            },
+            None,
             Duration::from_secs(600),
         )
         .await
@@ -236,9 +258,17 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
             Some(Arc::clone(&remote_chat)),
             &relay,
             host_conn,
+            Support {
+                invitations: false,
+                cards: false,
+            },
             &[],
-            ShareHistory::All,
-            false,
+            Policy {
+                history: ShareHistory::All,
+                include_tools: false,
+                card: ShareCard::None,
+            },
+            None,
             Duration::from_secs(1),
         )
         .await
@@ -256,3 +286,109 @@ async fn expired_share_closes_remote_chat_and_feed_without_list() {
 }
 
 mod browser;
+
+#[tokio::test]
+async fn a_short_link_opens_the_sealed_invitation_its_relay_holds_until_the_share_ends() {
+    let (endpoint, info) =
+        sheprd_relay::bind_quic("127.0.0.1:0".parse().unwrap(), None, None).unwrap();
+    let quic = endpoint.local_addr().unwrap();
+    let pin = URL_SAFE_NO_PAD
+        .decode(&info.pin)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let (_, hub) = sheprd_relay::app(&sheprd_relay::Options::default(), Some(info)).unwrap();
+    tokio::spawn(sheprd_relay::quic::run(endpoint, Arc::clone(&hub)));
+    let dir = tempfile::tempdir().unwrap();
+    let sharing_dir = dir.path().join("sharing");
+    let service = tokio::task::spawn_blocking(move || Service::open(&sharing_dir))
+        .await
+        .unwrap()
+        .unwrap();
+    let (_source, feed) = watch::channel(Some(Snapshot {
+        endpoint: EndpointId::random(),
+        cursor: Cursor::new_epoch(),
+        transcript: Arc::new(sample_transcript()),
+    }));
+    let relay = Endpoint::parse("https://relay.example.test").unwrap();
+    let created = service
+        .create_on(
+            "w1:p1",
+            feed,
+            tokio::spawn(std::future::pending::<()>()),
+            &relay,
+            client::connect(quic, pin).await.unwrap(),
+            Support {
+                invitations: true,
+                cards: true,
+            },
+            &[],
+            Policy {
+                history: ShareHistory::All,
+                include_tools: false,
+                card: ShareCard::Activity,
+            },
+            // The image the owner approved in the preview.
+            card::png(&sample_transcript(), ShareCard::Activity, None)
+                .ok()
+                .flatten(),
+            Duration::from_secs(600),
+        )
+        .await
+        .unwrap();
+
+    // Only a 32-byte secret is in the link; the relay holds the rest sealed,
+    // and the card the link names, which is public.
+    let (landing, fragment) = created.link.expose().split_once('#').unwrap();
+    // Without fonts (a bare CI image) the link falls back to no card.
+    let card = landing
+        .strip_prefix("https://relay.example.test/share/")
+        .unwrap();
+    let card: Option<[u8; 16]> = card::available().then(|| {
+        assert_eq!(card.len(), 22);
+        assert_eq!(created.share.card, ShareCard::Activity);
+        let card = URL_SAFE_NO_PAD.decode(card).unwrap().try_into().unwrap();
+        assert!(hub.card(&card).unwrap().starts_with(b"\x89PNG"));
+        card
+    });
+    let landing = "https://relay.example.test/share/";
+    let secret: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(fragment)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let id = sheprd_tunnel::sealed::id(&secret);
+    let held = hub.invitation(&id).unwrap();
+    assert!(!String::from_utf8_lossy(&held).contains("capability"));
+    let envelope = sheprd_tunnel::sealed::open(&secret, &held).unwrap();
+    let long = format!("{landing}#{}", URL_SAFE_NO_PAD.encode(&envelope));
+    let (invite, offer) = link::decode(&long, &relay, now_ms()).unwrap();
+    let mut peer = Peer::connect(
+        &client::connect(quic, pin).await.unwrap(),
+        &offer,
+        invite.share,
+        invite.grant,
+        &invite.capability,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        peer.read(None).await.unwrap(),
+        Update::Snapshot { .. }
+    ));
+    // The daemon's status counts the guest under its pane.
+    assert_eq!(service.watching().get("w1:p1"), Some(&1));
+    assert_eq!(service.list()[0].viewers, 1);
+
+    service
+        .revoke(ShareId(created.share.share), None)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while hub.invitation(&id).is_some() || card.is_some_and(|card| hub.card(&card).is_some()) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+}

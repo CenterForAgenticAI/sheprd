@@ -139,6 +139,10 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: '1'
         run: python3 scripts/tests/test_ci_clean_self_hosted.py
+      - name: Test the self-hosted runners' job hook
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 scripts/tests/test_ci_runner_job_hook.py
       - name: Detect build and test inputs
         id: changes
         env:

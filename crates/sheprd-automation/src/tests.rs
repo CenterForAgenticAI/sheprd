@@ -3,6 +3,7 @@
 use super::*;
 use std::convert::Infallible;
 
+mod actions;
 mod budgets;
 mod declare;
 mod for_each;

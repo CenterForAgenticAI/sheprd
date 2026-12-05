@@ -39,6 +39,7 @@ chat-watching = { $count } watching
 chat-reconnecting = Reconnecting…
 chat-share = Share
 chat-sharing = Sharing
+chat-sharing-watching = Sharing · { $count } watching
 chat-show-chat = Chat
 chat-jump-to-end = Scroll to the latest message
 chat-jump-waiting = New output below

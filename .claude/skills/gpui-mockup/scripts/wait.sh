@@ -2,13 +2,18 @@
 # Usage: wait.sh FEEDBACK [SECONDS]
 # Waits for the mockup window's "Send to agent" and prints the notes.
 #
-# In a Herdr pane with Sheprd running, the window hands the notes to Sheprd,
-# and this waits for them with `sheprd browser feedback --wait`, so
-# they are not typed into the pane as well. It also watches FEEDBACK, since
-# an older app can accept feedback waits but reject notes.send. This prints
-# the fallback file and moves it aside to FEEDBACK.N so the next wait
-# sees only the next send. Exits 4 when nothing arrived in time (default
-# 600 s).
+# In a Herdr pane or a herdr-core or tmux terminal with Sheprd running, the
+# window hands the notes to Sheprd, and this waits for them with
+# `sheprd browser feedback --wait`, so they are not typed into the pane as
+# well. It also watches FEEDBACK, since an older app can accept feedback
+# waits but reject notes.send. This prints the fallback file and moves it
+# aside to FEEDBACK.N so the next wait sees only the next send. Exits 4
+# when nothing arrived in time (default 600 s).
+#
+# In a Sheprd chat (SHEPRD_CHAT_ENDPOINT is set) the window sends the notes
+# as the chat's next prompt, which waits behind the running turn, so this
+# does not block: it prints a fallback file already there, or exits 5 at
+# once, telling the agent to end its turn instead.
 set -euo pipefail
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -53,10 +58,33 @@ finish_feedback() {
     esac
 }
 
+# Prints the fallback file and moves it aside, so the next wait sees only
+# the next send. The app replaces the file in one rename, so it is never
+# read half-written.
+take_file() {
+    local n=1
+    while [ -e "$file.$n" ]; do
+        n=$((n + 1))
+    done
+    mv "$file" "$file.$n"
+    cat "$file.$n"
+    exit 0
+}
+
+if [ -n "${SHEPRD_CHAT_ENDPOINT:-}" ]; then
+    if [ -s "$file" ]; then take_file; fi
+    echo "wait: in a Sheprd chat the notes arrive as your next prompt; end your turn instead of waiting" >&2
+    exit 5
+fi
+
 # The binary `just mockup` builds; any build answers `browser feedback`.
 root=$(cd "$(dirname "$0")/../../../.." && pwd)
 app=$root/target/debug/sheprd
-if [ -n "${HERDR_PANE_ID:-}" ] && [ -x "$app" ]; then
+in_terminal=
+for variable in HERDR_PANE_ID HC_TERMINAL_ID SHEPRD_TERMINAL_ID; do
+    if [ -n "${!variable:-}" ]; then in_terminal=1; fi
+done
+if [ -n "$in_terminal" ] && [ -x "$app" ]; then
     output=$(mktemp -d "${TMPDIR:-/tmp}/gpui-feedback.XXXXXX")
     args=(browser feedback)
     if [ "$seconds" -gt 0 ]; then args+=(--wait "$seconds"); fi
@@ -70,18 +98,10 @@ while :; do
     if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
         finish_feedback
     fi
-    if [ -s "$file" ]; then break; fi
+    if [ -s "$file" ]; then take_file; fi
     if [ "$SECONDS" -ge "$deadline" ]; then
         echo "wait: no feedback after ${seconds}s" >&2
         exit 4
     fi
     sleep 0.1
 done
-
-n=1
-while [ -e "$file.$n" ]; do
-    n=$((n + 1))
-done
-# The app replaces the file in one rename, so it is never read half-written.
-mv "$file" "$file.$n"
-cat "$file.$n"

@@ -13,9 +13,11 @@ HERDR_UPDATE_FIXTURES=1 cargo test -p sheprd-remote-control --locked native::tes
 | File | What |
 | --- | --- |
 | `home.json`, `chat_snapshot.json`, `chat_resumed.json`, `chat_changes.json`, `chat_connection.json`, `term_screen.json`, `reload.json`, `error.json`, `bye.json` | Live socket messages from the daemon |
-| `subscribe_home.json`, `subscribe_chat.json`, `subscribe_term.json`, `unsubscribe_chat.json` | Live socket messages from the phone |
+| `home_changes.json` | What follows `home.json` once its second workspace was renamed and one more agent waits, for a phone that subscribed with `changes` |
+| `subscribe_home.json`, `subscribe_home_changes.json`, `subscribe_chat.json`, `subscribe_term.json`, `unsubscribe_chat.json` | Live socket messages from the phone |
 | `term_prompt.json`, `term_prompt_none.json` | `GET /api/term/{pane}/prompt`: a terminal agent's question read from its screen, and none |
 | `chat.json` | `GET /api/v2/chat/{pane}`: a `chat_snapshot` without its `type` |
+| `live_deflate.json` | Frames of a live socket opened with `?compress=deflate`, base64, and the messages they inflate to through one stream. A compressor may write other bytes for the same messages, so the Rust test checks that the frames still inflate to the messages rather than comparing bytes |
 | `hosts.json`, `host_state.json` | `GET /api/v2/hosts` with one host in each state, and the bare state `POST /api/v2/hosts/{host}/pair` answers |
 | `reducer/*.json` | Reducer vectors |
 

@@ -448,7 +448,7 @@ impl SheprdWindow {
         let relays: Vec<String> = self
             .config
             .remote
-            .relays
+            .relays()
             .iter()
             .map(|relay| relay.endpoint.clone())
             .collect();

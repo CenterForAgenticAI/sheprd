@@ -33,6 +33,8 @@ mod harnesses;
 mod link;
 mod list;
 pub(crate) mod modes;
+#[cfg(feature = "mockup")]
+pub(crate) mod notes;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;
@@ -67,10 +69,11 @@ mod window;
 
 pub(crate) use auto_convert::Typed;
 pub(crate) use chats::{ChatInput, Chats, LauncherDeck, Toward};
+pub(crate) use text::duration as format_duration;
 
 /// The wall clock in milliseconds since the Unix epoch, which the program
 /// on this machine stamps a running turn with.
-pub(super) fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| {

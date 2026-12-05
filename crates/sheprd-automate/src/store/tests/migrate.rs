@@ -50,7 +50,7 @@ fn an_older_database_keeps_its_agents_as_herdr_1_ones() {
             &RequestKind::RunNow {
                 path: "/a.luau".to_owned(),
                 trigger: None,
-                input: Some(RunInput::Spaces(vec!["w1".to_owned(), "w2".to_owned()])),
+                input: Some(RunInput::spaces(["w1".to_owned(), "w2".to_owned()])),
             },
             6,
         )
@@ -60,7 +60,7 @@ fn an_older_database_keeps_its_agents_as_herdr_1_ones() {
         RequestKind::RunNow {
             path: "/a.luau".to_owned(),
             trigger: None,
-            input: Some(RunInput::Spaces(vec!["w1".to_owned(), "w2".to_owned()])),
+            input: Some(RunInput::spaces(["w1".to_owned(), "w2".to_owned()])),
         }
     );
     // Opening again finds it current.

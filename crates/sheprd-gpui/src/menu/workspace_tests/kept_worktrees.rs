@@ -20,14 +20,14 @@ use sheprd_backend::TerminalId;
 use sheprd_vcs::git::Identity;
 use std::path::Path;
 
-const LINKED: &str = "/src/app-feature";
+pub(super) const LINKED: &str = "/src/app-feature";
 const MAIN: &str = "/src/app";
 const PLAIN: &str = "/src/notes";
-const NEW: &str = "/src/app-lane";
+pub(super) const NEW: &str = "/src/app-lane";
 
 /// A window with no Herdr 1, keeping a workspace at `folder`, which Git
 /// says is a checkout of `app` when `linked` is given.
-fn window<'a>(
+pub(super) fn window<'a>(
     cx: &'a mut TestAppContext,
     folder: &str,
     linked: Option<bool>,

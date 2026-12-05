@@ -32,6 +32,7 @@ mod store;
 #[allow(clippy::unwrap_used)]
 mod testing;
 mod usage;
+mod usage_gate;
 
 pub use error::{Error, Result};
 

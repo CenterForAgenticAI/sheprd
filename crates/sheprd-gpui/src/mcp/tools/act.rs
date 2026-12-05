@@ -290,6 +290,8 @@ pub(super) const TOOLS: &[Spec] = &[
                 )?,
                 base: arguments.text("base", SHORT_TEXT)?,
                 branch: arguments.text("branch", SHORT_TEXT)?,
+                // Tools here only open dialogs; the user confirms there.
+                yes: false,
             }))
         },
     },

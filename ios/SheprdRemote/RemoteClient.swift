@@ -269,6 +269,16 @@ final class RemoteClient: Sendable {
         return try await send("POST", "/api/v2/workspaces", body: request, bearer: bearer, timeout: fetches ? 100 : 30)
     }
 
+    /// Starts creating in the background: answers as soon as the request
+    /// is checked. A computer too old for it answers 404.
+    func startCreation(_ request: NewWorkspaceRequest, bearer: String) async throws -> CreationAccepted {
+        try await send("POST", "/api/v2/creations", body: request, bearer: bearer, timeout: 15)
+    }
+
+    func creation(_ id: String, bearer: String) async throws -> CreationStatus {
+        try await send("GET", "/api/v2/creations/\(Self.segment(id))", bearer: bearer, timeout: 10)
+    }
+
     func startChat(_ request: NewChatRequest, workspace: String, bearer: String) async throws -> Created {
         try await send("POST", "/api/v2/workspaces/\(Self.segment(workspace))/chats", body: request, bearer: bearer, timeout: 30)
     }
@@ -546,6 +556,16 @@ final class RemoteClient: Sendable {
         let _: EmptyAnswer = try await send("POST", "/api/v2/chat/\(Self.segment(pane))/summarize", body: NoBody(), bearer: bearer)
     }
 
+    /// Asks Sheprd on this computer to show the chat `pane` in front, for
+    /// a person who sat down at it. `automatic` asks on the phone's own:
+    /// the computer refuses it (409) unless it saw input lately while this
+    /// phone was near.
+    func showChat(pane: String, automatic: Bool, bearer: String) async throws {
+        struct Body: Encodable { let automatic: Bool }
+        let _: EmptyAnswer = try await send("POST", "/api/v2/chat/\(Self.segment(pane))/show",
+                                            body: Body(automatic: automatic), bearer: bearer, timeout: 15)
+    }
+
     /// A short title for the chat `pane` runs, from Claude run once on its
     /// own; the chat is not renamed. The agent may take up to 90
     /// seconds, so this waits longer than that for the computer to say why.
@@ -605,8 +625,10 @@ final class RemoteClient: Sendable {
     }
 
     /// The live socket, authenticated like every other call.
+    /// The live socket, its lists compressed (`LiveInflater`): a daemon
+    /// that predates compression ignores the query and sends text.
     func live(bearer: String) -> URLSessionWebSocketTask {
-        let url = URL(string: origin.replacingOccurrences(of: "https://", with: "wss://") + "/api/v2/live")
+        let url = URL(string: origin.replacingOccurrences(of: "https://", with: "wss://") + "/api/v2/live?compress=deflate")
         var request = URLRequest(url: url ?? URL(filePath: "/"))
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         let task = session.webSocketTask(with: request)

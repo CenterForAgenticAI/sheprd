@@ -3,6 +3,48 @@ use axum::{Router, http::StatusCode, response::IntoResponse, routing::get};
 
 const POLICY: &str = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
 
+/// The landing page, as [`router`] serves it at `/share/`.
+pub(crate) const INDEX: &str = include_str!("viewer/assets/index.html");
+/// The tag a landing page for a shared session with a card replaces.
+const SMALL_CARD: &str = r#"<meta name="twitter:card" content="summary">"#;
+
+/// The landing page for a link whose card is gone, or was never published.
+pub(crate) fn with_card_absent() -> axum::response::Response {
+    page(INDEX.to_owned())
+}
+
+/// The landing page for a link whose share published a card at `image`, an
+/// absolute URL: the same page, telling link previewers to show the card.
+/// `image` must need no HTML escaping, as a relay's own URL does.
+pub(crate) fn with_card(image: &str) -> axum::response::Response {
+    let tags = format!(
+        r#"<meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="{image}">
+  <meta property="og:image" content="{image}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">"#
+    );
+    page(INDEX.replacen(SMALL_CARD, &tags, 1))
+}
+
+/// An HTML page with the landing page's headers.
+fn page(html: String) -> axum::response::Response {
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("content-security-policy", POLICY),
+            ("cache-control", "no-store"),
+            ("referrer-policy", "no-referrer"),
+            ("x-frame-options", "DENY"),
+            ("x-content-type-options", "nosniff"),
+            ("x-robots-tag", "noindex, nofollow"),
+        ],
+        html,
+    )
+        .into_response()
+}
+
 pub(super) fn router() -> Router {
     macro_rules! assets {
         ($($path:literal => ($file:literal, $mime:literal)),+) => {

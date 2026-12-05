@@ -10,7 +10,8 @@ use crate::sharing::{Error, Result};
 pub const MAX_SHARES: usize = 8;
 pub const MAX_GRANTS: usize = 16;
 pub const MAX_VIEWERS: usize = 16;
-pub const MAX_LIFETIME: Duration = Duration::from_secs(60 * 60);
+/// A share's longest life: long enough to follow a working day's session.
+pub const MAX_LIFETIME: Duration = Duration::from_secs(12 * 60 * 60);
 
 pub use sheprd_chat_protocol::sharing::admission::{GrantId, ShareId};
 

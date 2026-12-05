@@ -592,6 +592,7 @@ impl SheprdWindow {
                         }),
                         force,
                         requested: true,
+                        focus: true,
                     };
                     let config = config.clone();
                     self.start_archive_script(launch, config, cx)?;

@@ -201,6 +201,11 @@ impl CoreTerminals {
             remote.infos.list_for_test(list);
         }
     }
+
+    /// Takes `list` as what this computer's core reports.
+    pub(crate) fn list_local_for_test(&mut self, list: Vec<sheprd_backend::TerminalInfo>) {
+        self.infos.list_for_test(list);
+    }
 }
 
 fn clear(backend: &CoreBackend, terminal: &TerminalId, names: &[String]) {

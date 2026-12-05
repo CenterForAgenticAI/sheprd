@@ -17,6 +17,14 @@ struct RootView: View {
     @State private var selection: Route?
     @State private var windowWidth: CGFloat = 0
     @State private var window = WindowState()
+
+    /// Where the window stands, for `countsMoves`.
+    private struct Place: Equatable {
+        var tab: RootTab
+        var home: [Route]
+        var workspaces: NavigationPath
+        var selection: Route?
+    }
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -53,6 +61,9 @@ struct RootView: View {
         .onChange(of: wide ? nil : compactFront, initial: true) { _, front in
             if let front { model.agents.front = front }
         }
+        // Any move counts, even within a tab's stack, so a workspace made
+        // in the background opens by itself only if the person stayed put.
+        .countsMoves(Place(tab: tab, home: homePath, workspaces: workspacesPath, selection: selection))
         // Folding or unfolding keeps the open chat or terminal open.
         .onChange(of: wide) { _, nowWide in
             if nowWide {
@@ -249,6 +260,16 @@ extension RootView {
         // `-demo YES` explores the demo, as its button does, and
         // `-demoChat PANE` then opens one of its chats (`DemoData`).
         if defaults.bool(forKey: "demo") { model.startDemo() }
+        // `-demoChurn YES` has its computers report every 0.3 s, as live
+        // ones do with each agent's status (`MenuScrollTests`).
+        if defaults.bool(forKey: "demoChurn") {
+            Task { [fleet = model.fleet] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    fleet.demoChurn()
+                }
+            }
+        }
         if let pane = defaults.string(forKey: "demoChat"),
            let item = model.fleet.chatItems.first(where: { $0.key.pane == pane && DemoFleet.owns($0.key.device) }) {
             model.pendingRoute = .chat(item.key, title: item.chat.title)

@@ -72,6 +72,9 @@ public struct Transcript: Codable, Hashable, Sendable {
     public var pullRequests: [ChatPullRequest] = []
     public var queued: [Queued] = []
     public var readOnly = false
+    /// The service that owns the conversation, such as T3 Code, when it
+    /// runs apart from the chat's pane; `nil` from programs that name none.
+    public var service: ChatService?
     public var session: SessionInfo?
     public var status: Status = .starting
     public var truncated = false
@@ -81,7 +84,7 @@ public struct Transcript: Codable, Hashable, Sendable {
     public init(agent: String) { self.agent = agent }
 
     enum CodingKeys: String, CodingKey {
-        case activities, agent, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, session, status
+        case activities, agent, clients, commands, draft, entries, harnesses, modes, options, permissions, plan, queued, service, session, status
         case truncated, turn, usage, briefs
         case autoAccept = "auto_accept"
         case pullRequests = "pull_requests"
@@ -106,11 +109,24 @@ public struct Transcript: Codable, Hashable, Sendable {
         pullRequests = try c.decodeIfPresent([ChatPullRequest].self, forKey: .pullRequests) ?? []
         queued = try c.decodeIfPresent([Queued].self, forKey: .queued) ?? []
         readOnly = try c.decodeIfPresent(Bool.self, forKey: .readOnly) ?? false
+        service = try c.decodeIfPresent(ChatService.self, forKey: .service)
         session = try c.decodeIfPresent(SessionInfo.self, forKey: .session)
         status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .starting
         truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
         turn = try c.decodeIfPresent(Turn.self, forKey: .turn)
         usage = try c.decodeIfPresent(Usage.self, forKey: .usage)
+    }
+
+    /// What the chat runs on, as its session sheet says it: the service
+    /// owning the conversation on the terminal `backend` its pane runs on,
+    /// such as `T3 Code on Herdr 2`, either alone, or `nil` when neither
+    /// is known.
+    public func runsOn(backend: String?) -> String? {
+        switch (service?.displayName, backend) {
+        case let (service?, backend?): "\(service) on \(backend)"
+        case let (service?, nil): service
+        case let (nil, backend): backend
+        }
     }
 
     /// Whether the agent is answering: the daemon then refuses to switch
@@ -128,6 +144,36 @@ public struct Transcript: Codable, Hashable, Sendable {
             if entries[mid].id < id { low = mid + 1 } else { high = mid }
         }
         return low < entries.count && entries[low].id == id ? low : nil
+    }
+}
+
+/// The service that owns a conversation when it runs apart from the chat's
+/// pane, as `sheprd_chat_protocol::ChatService` names it; one this app
+/// does not know keeps its name.
+public enum ChatService: Codable, Hashable, Sendable {
+    case t3Code
+    case other(String)
+
+    public init(from decoder: Decoder) throws {
+        let name = try decoder.singleValueContainer().decode(String.self)
+        self = name == "t3_code" ? .t3Code : .other(name)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .t3Code: try container.encode("t3_code")
+        case let .other(name): try container.encode(name)
+        }
+    }
+
+    /// The service as the desktop names it; `nil` for one this app does
+    /// not know.
+    public var displayName: String? {
+        switch self {
+        case .t3Code: "T3 Code"
+        case .other: nil
+        }
     }
 }
 

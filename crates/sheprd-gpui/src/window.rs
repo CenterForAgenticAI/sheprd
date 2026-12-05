@@ -62,7 +62,7 @@ mod skill_offer;
 mod sound;
 mod status_bar;
 pub(crate) mod system_notifications;
-mod tab_drag;
+pub(crate) mod tab_drag;
 #[cfg(target_os = "macos")]
 mod tab_float;
 mod tab_ghost;
@@ -273,6 +273,8 @@ pub(crate) struct SheprdWindow {
     /// A split-header host draws the standalone title bar above all its columns.
     /// None keeps the standalone bar in the main view for older layouts.
     pub(crate) hosted_full_header: Option<bool>,
+    /// Whether the status bar's Devices popover is open.
+    pub(crate) hosts_popover: bool,
     /// The sidebar row the pointer is resting on, waiting to open its menu.
     pub(crate) hover: Option<sidebar::HoverRest>,
     /// The menu that resting opened, which the pointer closes by leaving it.
@@ -376,6 +378,8 @@ pub(crate) struct SheprdWindow {
     /// The frame on screen, kept across the gap between two projections.
     pub(crate) presentation: Presentation,
     pub(crate) pressed_terminal_link: Option<PressedLink>,
+    /// Cached last-touched timestamps for local checkouts, for dimming dormant rows.
+    pub(crate) project_activity: crate::project_activity::ProjectActivity,
     /// Ctrl-Tab's order: the panes focused on any endpoint, most recent first.
     pub(crate) recent_panes: recent_panes::RecentPanes,
     /// The terminal grid's cached regions; see `host_regions`.
@@ -419,12 +423,16 @@ pub(crate) struct SheprdWindow {
     pub(crate) sessions_anchor: std::rc::Rc<std::cell::Cell<Point<Pixels>>>,
     pub(crate) settings: crate::settings_panel::SettingsPanel,
     pub(super) shift_taps: double_shift::ShiftTaps,
+    /// The spaces rows the last frame laid out, for drawing those far out of
+    /// view as placeholders.
+    pub(crate) sidebar_cull: sidebar::cull::Cull,
     pub(crate) sidebar_drag: Option<sidebar::SidebarDrag>,
     /// Whether the last spaces list render was folded to its headers for a
     /// lifted device, whose geometry the next frame must not pin from.
     pub(crate) sidebar_folded: std::cell::Cell<bool>,
     pub(crate) sidebar_modified: bool,
     pub(crate) sidebar_nested_reveal: sidebar::NestedReveal,
+    pub(crate) sidebar_nested_tab_reorder: sidebar::NestedTabReorder,
     /// A spaces row revealed last frame, which the next render moves out from
     /// under the pinned host header if it landed there.
     pub(crate) sidebar_pin_reveal: std::cell::Cell<Option<usize>>,
@@ -458,6 +466,9 @@ pub(crate) struct SheprdWindow {
     /// Starts as `config.status_bar.show`; Toggle Status Bar flips it for the
     /// session, and a reload that changes the setting applies it again.
     pub(crate) status_bar_visible: bool,
+    /// Which status bar items left a full bar for its shelf, and whether the
+    /// shelf is open.
+    pub(crate) status_overflow: status_bar::overflow::Overflow,
     /// Whether the leftmost strip gave Back and Forward their full width
     /// when it was last laid out; see `SheprdWindow::strip_leading`.
     pub(crate) strip_navigation_fits: bool,
@@ -582,27 +593,6 @@ impl SheprdWindow {
         self.sync_group_host_theme(&theme);
     }
 
-    /// Runs every display frame while the window draws, so a new surface is
-    /// shown on the refresh it arrives for instead of on the next timer tick.
-    fn poll_on_frame(this: WeakEntity<Self>, window: &mut Window) {
-        window.on_next_frame(move |window, cx| {
-            let alive = this.update(cx, |view, cx| {
-                if view
-                    .endpoints
-                    .iter()
-                    .any(|endpoint| endpoint.connection.has_update())
-                    || view.group_terminals_updated()
-                    || view.core_terminals.updated(cx)
-                {
-                    view.tick(window, cx);
-                }
-            });
-            if alive.is_ok() {
-                Self::poll_on_frame(this, window);
-            }
-        });
-    }
-
     /// Stored chrome yields to anything changed before it arrived. A stored
     /// sort is a past toggle, so it overrides the daemon's from then on.
     pub(crate) fn apply_stored_chrome(&mut self, chrome: preferences::Chrome) {
@@ -669,6 +659,9 @@ impl SheprdWindow {
             .as_mut()
             .is_some_and(|avatars| avatars.poll(std::time::Instant::now()))
         {
+            cx.notify();
+        }
+        if self.project_activity.take_changed() {
             cx.notify();
         }
         if let Some(chrome) = self.sidebar_preferences.as_mut().and_then(|p| p.loaded()) {

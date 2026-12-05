@@ -13,6 +13,7 @@ mod command_line;
 mod core;
 mod en_xa;
 mod excluded_processes;
+mod native;
 mod process_owner;
 #[cfg(unix)]
 mod repeated_scans;
@@ -190,10 +191,10 @@ fn local_ports_open_where_they_listen() {
 fn only_a_different_scan_changes_what_is_shown() {
     let mut reading = Reading::default();
     let found = parse("L 1 *:3000 node\nE 1 w1\n").unwrap();
-    assert!(reading.apply(Ok(found.clone())));
-    assert!(!reading.apply(Ok(found.clone())));
+    assert!(reading.apply(&Ok(found.clone())));
+    assert!(!reading.apply(&Ok(found.clone())));
     // A failed scan keeps the last ports and is not a change.
-    assert!(!reading.apply(Err(
+    assert!(!reading.apply(&Err(
         super::Error::Scan(Box::new(sheprd_usage::Error::Unreachable.into())).into()
     )));
     assert_eq!(reading.scan, found);
@@ -203,7 +204,7 @@ fn only_a_different_scan_changes_what_is_shown() {
         "{error}"
     );
     assert!(error.contains("SSH"), "the cause is kept: {error}");
-    assert!(reading.apply(Ok(Scan::default())));
+    assert!(reading.apply(&Ok(Scan::default())));
     assert_eq!(reading.error, None);
 }
 

@@ -12,7 +12,7 @@ use p256::ecdsa::SigningKey;
 use secrecy::ExposeSecret;
 use serde::Deserialize;
 use sheprd_chat_protocol::{
-    Cursor,
+    Cursor, EntryId,
     sharing::{MAX_RESPONSE_BYTES, Read, Update, VERSION},
 };
 use sheprd_relay::client;
@@ -21,6 +21,7 @@ use tokio::io::join;
 
 pub struct Peer {
     failed: bool,
+    pages: bool,
     tunnel: Tunnel,
 }
 
@@ -28,8 +29,14 @@ pub struct Peer {
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 enum Admission {
     // keep-sorted start
-    Ready { version: u32 },
-    Registered { version: u32 },
+    Ready {
+        version: u32,
+        #[serde(default)]
+        pages: bool,
+    },
+    Registered {
+        version: u32,
+    },
     // keep-sorted end
 }
 
@@ -69,12 +76,12 @@ impl Peer {
         let mut tunnel = tokio::time::timeout(ADMISSION, tunnel(connection, offer, &keys, &viewer))
             .await
             .map_err(|_| Error::Timeout)??;
-        tokio::time::timeout(ADMISSION, async {
+        let pages = tokio::time::timeout(ADMISSION, async {
             let bytes = proof::resume(share, grant, &viewer, &tunnel.0.hash)?;
             io::write(&mut tunnel.0.io, &bytes, 1024).await?;
             let ready: Admission = serde_json::from_slice(&io::read(&mut tunnel.0.io, 128).await?)?;
             match ready {
-                Admission::Ready { version: 0 } => Ok(()),
+                Admission::Ready { version: 0, pages } => Ok(pages),
                 _ => Err(Error::Version),
             }
         })
@@ -82,11 +89,26 @@ impl Peer {
         .map_err(|_| Error::Timeout)??;
         Ok(Self {
             failed: false,
+            pages,
             tunnel,
         })
     }
 
+    /// Whether the host answers [`Self::page`].
+    pub fn pages(&self) -> bool {
+        self.pages
+    }
+
     pub async fn read(&mut self, cursor: Option<Cursor>) -> Result<Update> {
+        self.request(cursor, None).await
+    }
+
+    /// Ask for the shared entries before `before`, as of `cursor`.
+    pub async fn page(&mut self, cursor: Option<Cursor>, before: EntryId) -> Result<Update> {
+        self.request(cursor, Some(before)).await
+    }
+
+    async fn request(&mut self, cursor: Option<Cursor>, before: Option<EntryId>) -> Result<Update> {
         if self.failed {
             self.tunnel.0.task.abort();
             return Err(Error::Denied);
@@ -98,6 +120,7 @@ impl Peer {
             let request = serde_json::to_vec(&Read {
                 version: VERSION,
                 cursor,
+                before,
             })?;
             io::write(&mut self.tunnel.0.io, &request, 1024).await?;
             let bytes = io::read(&mut self.tunnel.0.io, MAX_RESPONSE_BYTES).await?;

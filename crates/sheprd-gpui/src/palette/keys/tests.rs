@@ -50,5 +50,9 @@ fn query_editing_keys_stay_with_the_search_field() {
     assert_eq!(key("alt-p"), Some(PaletteKey::TogglePreview));
     assert_eq!(key("alt-shift-p"), None);
     assert_eq!(key("enter"), Some(PaletteKey::Activate));
+    assert_eq!(key("shift-enter"), Some(PaletteKey::ActivateSplit));
+    assert_eq!(key("alt-1"), Some(PaletteKey::Teleport(0)));
+    assert_eq!(key("cmd-9"), Some(PaletteKey::Teleport(8)));
+    assert_eq!(key("alt-y"), Some(PaletteKey::ApproveBlocked));
     assert_eq!(key("escape"), Some(PaletteKey::Dismiss));
 }

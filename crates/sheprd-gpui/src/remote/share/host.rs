@@ -274,6 +274,7 @@ mod tests {
             entries: Vec::new(),
             truncated: false,
             total_entries: 0,
+            card: None,
         };
         let decision = decide(Ok(Some(HostResponse::Probe {
             relays: vec!["https://relay.example.test".into()],
@@ -303,6 +304,7 @@ mod tests {
                     entries: Vec::new(),
                     truncated: false,
                     total_entries: 0,
+                    card: None,
                 }),
                 preview_error: None,
             }))),

@@ -16,6 +16,7 @@ mod embeds;
 mod entries;
 mod files;
 pub(super) mod guest;
+mod history;
 mod jump;
 mod layout;
 mod loading;
@@ -453,9 +454,10 @@ impl SheprdWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .when_some(Self::chat_wizz_shake(chat, cx), |view, (dx, dy)| {
-                        view.relative().left(px(dx)).top(px(dy))
-                    })
+                    .when_some(
+                        Self::chat_wizz_shake(chat, self.config.chat.wizz_shake, cx),
+                        |view, (dx, dy)| view.relative().left(px(dx)).top(px(dy)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -778,6 +780,7 @@ impl SheprdWindow {
             let share_key = crate::remote::share_pane_key(&target);
             let agent = chat.session.agent().to_owned();
             let sharing = crate::remote::Supervisor::is_pane_shared(&share_key, cx);
+            let viewers = crate::remote::Supervisor::pane_viewers(&share_key, cx).unwrap_or(0);
             let ink = if sharing {
                 crate::menu::accent(theme)
             } else {
@@ -792,10 +795,10 @@ impl SheprdWindow {
                         .size(px(12.))
                         .text_color(ink),
                 )
-                .child(if sharing {
-                    fl!("chat-sharing")
-                } else {
-                    fl!("chat-share")
+                .child(match (sharing, viewers) {
+                    (true, 0) => fl!("chat-sharing"),
+                    (true, count) => fl!("chat-sharing-watching", count = count),
+                    (false, _) => fl!("chat-share"),
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     cx.stop_propagation();

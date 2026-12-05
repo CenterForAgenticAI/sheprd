@@ -7,6 +7,7 @@ struct ChatSettingsView: View {
     @Environment(AppModel.self) private var model
     @AppStorage(RowLines.key) private var rowLines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
+    @AppStorage(OpenNearby.key) private var openNearby = OpenNearby.fallback
 
     var body: some View {
         List {
@@ -20,6 +21,13 @@ struct ChatSettingsView: View {
                 .agentHighlight(.chatRows)
             } footer: {
                 Text("How much of a chat's title, and of its latest reply or summary, its row shows in the lists.")
+            }
+            Section {
+                Picker("Open on Your Computer", selection: $openNearby) {
+                    ForEach(OpenNearby.allCases) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                Text("When you are near the computer a chat runs on, Offer shows a button over the composer to open the chat in Sheprd there. Automatically opens it there as you open the chat or sit down, while that computer is in use. Needs Hold Alerts at the Desk on for that computer.")
             }
             Section {
                 NavigationLink(value: AgentSettingsPage.textShortcuts) {

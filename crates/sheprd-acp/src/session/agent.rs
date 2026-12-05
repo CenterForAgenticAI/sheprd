@@ -39,6 +39,7 @@ impl<R: FnMut(Update)> Session<R> {
                 "session/update" => self.session_update(params),
                 steer::STEERED => self.steer_notified(true, params),
                 steer::UNSTEERED => self.steer_notified(false, params),
+                crate::harness::reset::METHOD => self.conversation_reset(params),
                 project::opencode::METHOD => {
                     if let Some(session) = &self.acp_session {
                         let changes = self.projector.opencode_child(

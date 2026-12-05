@@ -1,10 +1,40 @@
 //! The sidebar's resizable edges: its width on the end edge, and the split
 //! between the spaces and agents sections.
-use super::super::SidebarDrag;
+use super::super::{DEVICE_FOOTER_HEIGHT, SidebarDrag, sidebar_width};
 use crate::{SheprdWindow, config::Theme, direction::Logical, panel_resize::Grip};
 use gpui::{prelude::*, *};
 
 impl SheprdWindow {
+    /// Follows the pointer at `position` with the edge `drag` holds; `bounds`
+    /// are the sidebar's, which the split divides.
+    pub(super) fn follow_sidebar_edge(
+        &mut self,
+        drag: SidebarDrag,
+        position: Point<Pixels>,
+        bounds: Bounds<Pixels>,
+        window: &Window,
+    ) {
+        match drag {
+            SidebarDrag::Width { start, width } => {
+                self.sidebar_width = Some(sidebar_width(
+                    // The edge is on the sidebar's end.
+                    Some(width + crate::direction::toward_end(f32::from(position.x) - start)),
+                    f32::from(window.viewport_size().width),
+                ));
+            }
+            SidebarDrag::Split => {
+                let footer = if self.device_footer_shown() {
+                    DEVICE_FOOTER_HEIGHT
+                } else {
+                    0.
+                };
+                let height = (f32::from(bounds.size.height) - 6. - footer).max(1.);
+                self.sidebar_split =
+                    Some(((f32::from(position.y - bounds.origin.y) - 3.) / height).clamp(0.1, 0.9));
+            }
+        }
+    }
+
     /// The line between the spaces and agents sections, dragged to share the
     /// height between them; a double-click shares it evenly again.
     pub(super) fn sidebar_split_edge(&self, theme: &Theme, cx: &mut Context<Self>) -> Grip {

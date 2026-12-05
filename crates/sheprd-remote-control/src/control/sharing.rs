@@ -17,6 +17,46 @@ pub enum ShareHistory {
     FromNow,
 }
 
+/// The image a share link shows where it is posted, such as on X, Discord, or
+/// Messages. Anyone with the link can see it, and those sites keep a copy, so
+/// a share shows none unless its owner picks one when sharing.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ShareCard {
+    #[default]
+    None,
+    /// The first shared prompt, and how much the session has done.
+    Activity,
+    /// The newest shared messages.
+    Transcript,
+}
+
+/// A rendered link-preview card, for the owner to see before sharing.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct CardImage {
+    /// The PNG, in standard base64.
+    pub png: String,
+    pub width: u32,
+    pub height: u32,
+    /// Names this exact image for the create request, so the link publishes
+    /// what the owner saw rather than one redrawn later. An older host
+    /// sends none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub token: String,
+}
+
+impl fmt::Debug for CardImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "CardImage({}x{}, {} bytes)",
+            self.width,
+            self.height,
+            self.png.len()
+        )
+    }
+}
+
 /// A one-time HTTPS fragment invitation link returned to the owner. Redacted in
 /// `Debug` so logs never record bearer credentials.
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -62,6 +102,10 @@ pub struct SharePreview {
     pub entries: Vec<PreviewEntry>,
     pub truncated: bool,
     pub total_entries: usize,
+    /// The card the link would show, when one was asked for and the host
+    /// could draw it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<CardImage>,
 }
 
 /// Non-secret summary of one active host share. Never carries capabilities.
@@ -75,6 +119,12 @@ pub struct ShareSummary {
     pub expires_ms: u64,
     pub grants: usize,
     pub relay: String,
+    /// The card its link shows; `None` also when the relay cannot hold one.
+    #[serde(default)]
+    pub card: ShareCard,
+    /// Guests reading it now; an older daemon says 0.
+    #[serde(default)]
+    pub viewers: usize,
 }
 
 /// Returned once when the owner confirms creating a share and its first link.
@@ -143,7 +193,8 @@ pub enum HostRequest {
     },
     /// Lists all active shares on this host.
     List,
-    /// Computes the guest preview for `pane` under the chosen policy.
+    /// Computes the guest preview for `pane` under the chosen policy, with
+    /// the card its link would show. An older host ignores `card`.
     Preview {
         pane: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -152,6 +203,11 @@ pub enum HostRequest {
         history: ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default)]
+        card: ShareCard,
+        /// How long the link would last, for the card's expiry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lifetime_secs: Option<u64>,
     },
     /// Creates an expiring share and invitation link on this host.
     Create {
@@ -162,6 +218,12 @@ pub enum HostRequest {
         history: ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default)]
+        card: ShareCard,
+        /// The previewed card to publish ([`CardImage::token`]); without it
+        /// the link has no card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_token: Option<String>,
         lifetime_secs: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,

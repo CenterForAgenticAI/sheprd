@@ -1,6 +1,6 @@
 use super::{
     Bubble, Pose, Screen,
-    scene::{Mark, Rect, Words, scene, speck, wizz_shake},
+    scene::{Mark, Rect, WIZZ_AMPLITUDE, Words, scene, speck, wizz_shake},
 };
 
 const PANE: Rect = Rect {
@@ -213,20 +213,45 @@ fn zap_keeps_every_letter_inside_a_narrow_or_short_pane() {
 #[test]
 fn a_wizz_shakes_then_settles_and_rests_outside_its_length() {
     let length = Screen::Wizz.length().as_secs_f32();
-    assert_eq!(wizz_shake(-0.1, length), (0., 0.));
-    assert_eq!(wizz_shake(length, length), (0., 0.));
-    assert_eq!(wizz_shake(length + 1., length), (0., 0.));
-    let widest = |from: f32, to: f32| {
-        (0..100)
-            .map(|step| from + (to - from) * step as f32 / 100.)
-            .map(|t| wizz_shake(t, length).0.abs())
-            .fold(0., f32::max)
-    };
+    assert_eq!(wizz_shake(-0.1, length, 1.), (0., 0.));
+    assert_eq!(wizz_shake(length, length, 1.), (0., 0.));
+    assert_eq!(wizz_shake(length + 1., length, 1.), (0., 0.));
     for step in 0..200 {
-        let (dx, dy) = wizz_shake(length * step as f32 / 200., length);
-        assert!(dx.abs() <= 12. && dy.abs() <= 12., "{step}: {dx} {dy}");
+        let (dx, dy) = wizz_shake(length * step as f32 / 200., length, 1.);
+        assert!(
+            dx.abs() <= WIZZ_AMPLITUDE && dy.abs() <= WIZZ_AMPLITUDE,
+            "{step}: {dx} {dy}"
+        );
     }
     // Wide at first, and much calmer near the end.
-    assert!(widest(0., length * 0.2) > 8.);
-    assert!(widest(length * 0.8, length) < widest(0., length * 0.2) / 2.);
+    let early = widest_wizz(0., length * 0.2, 1.);
+    assert!(early > 8.);
+    assert!(widest_wizz(length * 0.8, length, 1.) < early / 2.);
+}
+
+#[test]
+fn a_wizz_shakes_as_far_as_its_strength_and_not_at_zero() {
+    let length = Screen::Wizz.length().as_secs_f32();
+    let full = widest_wizz(0., length, 1.);
+    let default = widest_wizz(
+        0.,
+        length,
+        f32::from(crate::config::chat::DEFAULT_WIZZ_SHAKE) / 100.,
+    );
+    // The default nudges, far short of the full shake.
+    assert!(default > 1. && default < full / 2., "{default} of {full}");
+    assert_eq!(widest_wizz(0., length, 0.), 0.);
+    // A strength past either end is held to it.
+    assert_eq!(widest_wizz(0., length, 2.), full);
+    assert_eq!(widest_wizz(0., length, -1.), 0.);
+}
+
+/// The widest sideways shift a wizz at `strength` makes between `from` and
+/// `to` seconds.
+fn widest_wizz(from: f32, to: f32, strength: f32) -> f32 {
+    let length = Screen::Wizz.length().as_secs_f32();
+    (0..100)
+        .map(|step| from + (to - from) * step as f32 / 100.)
+        .map(|t| wizz_shake(t, length, strength).0.abs())
+        .fold(0., f32::max)
 }

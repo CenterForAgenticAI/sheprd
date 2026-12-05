@@ -12,6 +12,8 @@ pub(super) enum Message {
     Resize(sheprd_backend::Size),
     Exit(sheprd_backend::Exit),
     Failed(Error),
+    /// Ends an idle `next(timeout)` wait early so queued commands run at once.
+    Wake,
 }
 
 fn decode(data: &[u8]) -> Vec<u8> {

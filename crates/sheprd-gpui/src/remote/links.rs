@@ -10,6 +10,8 @@
 //! - runs `herdr-remote-control enroll` there with the phone's key and this
 //!   computer's name, which starts the host's daemon when it does not run, adds the phone, and then turns on
 //!   `[remote]` in the host's Sheprd settings, creating them when missing;
+//! - offers the host this computer's relays (`relay_sharing`), so a phone
+//!   that cannot reach it directly finds it on them from the start;
 //! - hands the host's answer (its fingerprint and addresses) back to this
 //!   daemon, which the phone reads.
 //!
@@ -25,7 +27,7 @@ pub(crate) mod ask;
 pub(crate) mod install;
 pub(crate) mod relay;
 
-use crate::{automations::Machine, host_build, teleport::Host};
+use crate::{automations::Machine, host_build, relay_sharing::Shared, teleport::Host};
 use sheprd_client::{ConnectTarget, ScriptLimits, shell_quote};
 use sheprd_remote_control::{
     app::enroll::Input,
@@ -136,10 +138,21 @@ pub(crate) struct Job {
     pub(crate) via: String,
 }
 
-/// Runs `job`; how it ended, for the daemon to tell the phone.
-pub(crate) fn pair(job: &Job, cancelled: &AtomicBool) -> HostOutcome {
+/// Runs `job`; how it ended, for the daemon to tell the phone. Once the
+/// host holds the phone, it is offered `relays`, this computer's, before
+/// the phone hears of it: a phone that cannot reach the host directly then
+/// finds it listening on them. Not taking them leaves the pairing standing;
+/// relay sharing offers them again later.
+pub(crate) fn pair(job: &Job, relays: Option<Shared>, cancelled: &AtomicBool) -> HostOutcome {
     match enroll(job, cancelled) {
-        Ok(enrolled) => HostOutcome::Paired(enrolled),
+        Ok(enrolled) => {
+            if let (Some(relays), Some(target)) = (relays, job.target.as_ref())
+                && let Err(error) = relays.share(target, cancelled)
+            {
+                tracing::info!(host = %job.pairing.host.0, %error, "Could not share relays with a host just paired");
+            }
+            HostOutcome::Paired(enrolled)
+        }
         Err(error) => {
             tracing::warn!(host = %job.pairing.host.0, %error, "Could not pair a phone with a host");
             HostOutcome::Failed {

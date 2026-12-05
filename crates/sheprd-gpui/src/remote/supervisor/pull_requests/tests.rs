@@ -11,7 +11,7 @@ fn the_phone_gets_the_local_desktop_cache_and_loses_a_badge_after_a_branch_chang
     status.boot_id = "layout-test".into();
     cx.update(|_, cx| {
         cx.set_global(Supervisor {
-            health: Health::Running(status),
+            health: Health::Running(Box::new(status)),
             config: RemoteConfig {
                 enabled: true,
                 ..Default::default()
@@ -68,7 +68,7 @@ fn the_phone_hears_of_commits_without_a_pull_request_until_one_opens(cx: &mut Te
     status.boot_id = "layout-test".into();
     cx.update(|_, cx| {
         cx.set_global(Supervisor {
-            health: Health::Running(status),
+            health: Health::Running(Box::new(status)),
             config: RemoteConfig {
                 enabled: true,
                 ..Default::default()
@@ -116,7 +116,7 @@ fn a_workspace_kept_for_herdr_2_gets_its_badge_and_answers_under_the_daemons_boo
     status.boot_id = "core:abc".into();
     cx.update(|_, cx| {
         cx.set_global(Supervisor {
-            health: Health::Running(status),
+            health: Health::Running(Box::new(status)),
             config: RemoteConfig {
                 enabled: true,
                 ..Default::default()
@@ -190,7 +190,7 @@ fn the_phone_hears_of_uncommitted_changes_until_they_are_committed(cx: &mut Test
     status.boot_id = "layout-test".into();
     cx.update(|_, cx| {
         cx.set_global(Supervisor {
-            health: Health::Running(status),
+            health: Health::Running(Box::new(status)),
             config: RemoteConfig {
                 enabled: true,
                 ..Default::default()

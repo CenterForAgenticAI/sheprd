@@ -52,6 +52,26 @@ fn the_daemon_follows_the_herdr_this_app_resolved() {
     );
 }
 
+#[test]
+fn sheprds_relays_reach_the_daemon_with_their_pins_once_agreed_to() {
+    let mut agreed = plan();
+    agreed.config.relays = Some(crate::app::config::sheprd_relays());
+    let args = agreed.args();
+    let words = words(&args);
+    for relay in crate::app::config::sheprd_relays() {
+        let at = words
+            .iter()
+            .position(|word| *word == relay.endpoint)
+            .unwrap();
+        assert_eq!(words[at - 1], "--relay");
+        assert!(words[at..].contains(&"--relay-pin"));
+    }
+    // Undecided and declined both listen on none.
+    let mut declined = plan();
+    declined.config.relays = Some(Vec::new());
+    assert_eq!(declined.args(), plan().args());
+}
+
 fn words(args: &[OsString]) -> Vec<&str> {
     args.iter().map(|arg| arg.to_str().unwrap()).collect()
 }
@@ -92,7 +112,7 @@ fn the_daemon_runs_with_every_setting_as_an_argument() {
         // Sheprd's own: presence runs beside the daemon, not in its args.
         presence: true,
         push_relay: true,
-        relays: vec![
+        relays: Some(vec![
             "https://relay.example.org".into(),
             crate::app::config::Relay {
                 endpoint: "https://fra3.example.org".into(),
@@ -103,7 +123,7 @@ fn the_daemon_runs_with_every_setting_as_an_argument() {
                 },
                 pin: Some([7; 32]),
             },
-        ],
+        ]),
     };
     assert_eq!(
         words(&custom.args()),
@@ -344,6 +364,7 @@ fn status(version: &str) -> Response {
         connected: 0,
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
         relays: Default::default(),
     })
 }

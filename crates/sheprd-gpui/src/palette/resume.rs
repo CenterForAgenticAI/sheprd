@@ -1,7 +1,7 @@
 //! Reopening the palette as it was last left, as Telescope's resume does:
 //! the same query, filters, and selected row.
 
-use super::{AgentFilter, Filter, Identity, Palette};
+use super::{AgentFilter, Filter, Identity, Palette, deck::QuickFilter};
 use crate::SheprdWindow;
 use gpui::*;
 
@@ -11,6 +11,7 @@ pub(crate) struct Resume {
     query: String,
     filter: Filter,
     agent_filter: AgentFilter,
+    quick_filter: QuickFilter,
     selected: Option<Identity>,
 }
 
@@ -20,6 +21,7 @@ impl Palette {
             query: self.query.clone(),
             filter: self.filter,
             agent_filter: self.agent_filter,
+            quick_filter: self.quick_filter.clone(),
             selected: self.selected_identity(),
         }
     }
@@ -39,6 +41,7 @@ impl SheprdWindow {
             return;
         };
         palette.agent_filter = resume.agent_filter;
+        palette.quick_filter = resume.quick_filter;
         palette.restore = resume.selected;
         // Set first, so ranking takes the query as the one the row belongs to
         // rather than a new one that supersedes it.

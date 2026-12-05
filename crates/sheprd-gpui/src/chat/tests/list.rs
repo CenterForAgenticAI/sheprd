@@ -59,6 +59,34 @@ fn a_truncation_drops_rows_from_the_front() {
 }
 
 #[test]
+fn prepending_older_entries_splices_the_front_and_remeasures_old_first() {
+    assert_eq!(
+        splices(
+            &keys(&[(5, 0), (6, 1)]),
+            &keys(&[(2, 0), (3, 0), (4, 0), (5, 0), (6, 2), (7, 0)])
+        ),
+        Some(vec![
+            Splice {
+                range: 0..0,
+                count: 3,
+            },
+            Splice {
+                range: 3..4,
+                count: 1,
+            },
+            Splice {
+                range: 4..5,
+                count: 1,
+            },
+            Splice {
+                range: 5..5,
+                count: 1,
+            },
+        ])
+    );
+}
+
+#[test]
 fn anything_else_starts_over() {
     assert_eq!(
         splices(&keys(&[(1, 0), (2, 0)]), &keys(&[(1, 0), (3, 0)])),

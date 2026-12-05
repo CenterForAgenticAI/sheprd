@@ -127,6 +127,23 @@ async fn add_pairing(relays: &Relays, listener: &mut Listener) {
     }
 }
 
+/// Whether any paired device or fleet computer gave a dial key: only then
+/// can anyone dial in, so only then is a relay worth listening on.
+pub(super) fn any_dial_key(state: &Shared) -> bool {
+    let paired = state.auth().devices().records().iter().any(|record| {
+        record
+            .relay
+            .as_ref()
+            .and_then(|keys| keys.dial_key())
+            .is_some()
+    });
+    paired
+        || state
+            .fleet
+            .as_ref()
+            .is_some_and(|fleet| !crate::fleet::grants::dial_keys(fleet).is_empty())
+}
+
 /// The dial keys of every paired device that gave one, and of the
 /// fleet's other computers, within what a relay takes.
 fn dial_keys(state: &Shared) -> Vec<Key> {

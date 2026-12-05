@@ -357,7 +357,15 @@ fn rename_tab(
         return Ok(true);
     }
     let panes = tab.pointer("/tab/pane_count").and_then(Value::as_u64);
-    if !naming::replaceable(current, display, given) || (alone && panes != Some(1)) {
+    if alone && panes != Some(1) {
+        return Ok(false);
+    }
+    let numbered = if naming::number_like(current) {
+        numbered_label(target, &tab, tab_id)?
+    } else {
+        None
+    };
+    if !naming::replaceable(current, display, given, numbered.as_deref()) {
         return Ok(false);
     }
     call(
@@ -366,6 +374,29 @@ fn rename_tab(
         json!({"tab_id": tab_id, "label": label}),
     )?;
     Ok(true)
+}
+
+/// The label Herdr shows for the tab `tab_id` while it has no name of its
+/// own: its place among its workspace's tabs, from one. A number the user
+/// typed is left alone unless it happens to be that one.
+fn numbered_label(target: &Target, tab: &Value, tab_id: &str) -> Result<Option<String>> {
+    let workspace = tab
+        .pointer("/tab/workspace_id")
+        .and_then(Value::as_str)
+        .ok_or(Error::HerdrAnswer("tab workspace"))?;
+    let list = call(
+        &target.socket,
+        "tab.list",
+        json!({"workspace_id": workspace}),
+    )?;
+    let tabs = list
+        .get("tabs")
+        .and_then(Value::as_array)
+        .ok_or(Error::HerdrAnswer("tab list"))?;
+    Ok(tabs
+        .iter()
+        .position(|tab| tab.get("tab_id").and_then(Value::as_str) == Some(tab_id))
+        .map(|index| (index + 1).to_string()))
 }
 
 /// Calls `method` and returns its result.

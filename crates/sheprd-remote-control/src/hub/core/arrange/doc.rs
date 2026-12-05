@@ -132,7 +132,9 @@ impl Source {
             | Op::RenameWorkspace { .. }
             | Op::CloseWorkspace { .. }
             | Op::RemoveWorktree { .. }
-            | Op::HerdrWorkspaceClosing { .. } => {
+            | Op::HerdrWorkspaceClosing { .. }
+            | Op::Show
+            | Op::ShowHerdrPane { .. } => {
                 return Err(crate::hub::core::Error::Unsupported.into());
             }
         }

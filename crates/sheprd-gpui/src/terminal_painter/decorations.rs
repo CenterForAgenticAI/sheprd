@@ -27,8 +27,20 @@ pub(super) fn decoration_offsets(
 /// Whether an explicit hyperlink covers the cell at `index`. A wide glyph's
 /// continuation cell may carry no link of its own, so it takes its glyph's.
 fn hyperlinked(frame: &FrameData, index: usize) -> bool {
+    if frame.hyperlinks.is_empty() {
+        return false;
+    }
+    let Some(cell) = frame.cells.get(index) else {
+        return false;
+    };
+    if cell.hyperlink.is_some() {
+        return true;
+    }
+    if !cell.skip {
+        return false;
+    }
     let row_start = index - index % usize::from(frame.width).max(1);
-    (row_start..=index)
+    (row_start..index)
         .rev()
         .map_while(|index| frame.cells.get(index))
         .find(|cell| !cell.skip || cell.hyperlink.is_some())

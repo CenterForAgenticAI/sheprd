@@ -346,7 +346,7 @@ impl SheprdWindow {
 
     /// A visible chat owns the keyboard through its composer or inert mirror
     /// focus. Give it back once Herdr's focus moves on or a popup covers it.
-    fn follow_chat_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn follow_chat_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = self.focused_chat_handle(window, cx);
         // A herdr-core pane's chat keeps the keyboard as its terminal view
         // would; Herdr's focused pane has no say over it.
@@ -354,8 +354,20 @@ impl SheprdWindow {
             .chats
             .panes()
             .filter(|pane| pane.target.surface == super::Surface::Herdr)
-            .find_map(|pane| pane.focused_handle(window, cx));
-        match (holding, target) {
+            .find_map(|pane| {
+                let focus = pane.focused_handle(window, cx)?;
+                Some((focus, &pane.target.pane_id))
+            });
+        // A click or a selection in another chat gives it the keyboard at
+        // once and asks Herdr to focus its pane. Until Herdr answers, its
+        // focused pane is still the old one: keep the keyboard where the user
+        // put it, or Cmd-C would go to the old pane's composer.
+        if let Some((_, pane_id)) = &holding
+            && self.chat_focus_landing(pane_id)
+        {
+            return;
+        }
+        match (holding.map(|(focus, _)| focus), target) {
             (Some(holding), target) if target.as_ref() != Some(&holding) => {
                 let focus = target.unwrap_or_else(|| self.focus.clone());
                 window.focus(&focus, cx);
@@ -369,6 +381,18 @@ impl SheprdWindow {
             }
             _ => {}
         }
+    }
+
+    /// Whether a focus change to `pane_id` is on its way to Herdr and has
+    /// not failed.
+    fn chat_focus_landing(&self, pane_id: &str) -> bool {
+        self.live.activation.as_ref().is_some_and(|activation| {
+            !activation.failed
+                && matches!(
+                    &activation.focus,
+                    Some(crate::NavigationTarget::Pane(id)) if id == pane_id
+                )
+        })
     }
 
     /// Whether a chat owns the keyboard, so its hidden terminal cannot act
@@ -437,13 +461,36 @@ impl SheprdWindow {
     }
 
     /// Sends `command` to the chat over `pane_id`; a failure shows in the view.
-    pub(super) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
+    pub(crate) fn chat_send(&mut self, pane_id: &str, command: Command, cx: &mut Context<Self>) {
         self.remember_chat_mode(pane_id, &command, cx);
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
         pane.error = pane.send(command).err().map(|error| error.localize());
         cx.notify();
+    }
+
+    /// Sends `command` to `pane_id` only if its attached chat still matches
+    /// `target`, returning the submission result so callers such as the Command
+    /// Deck do not mark failed sends as answered.
+    pub(crate) fn chat_send_checked(
+        &mut self,
+        pane_id: &str,
+        target: &super::Target,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) -> super::Result<()> {
+        self.remember_chat_mode(pane_id, &command, cx);
+        let Some(pane) = self.chats.pane_mut(pane_id) else {
+            return Err(super::Error::NotAttached);
+        };
+        if pane.target != *target {
+            return Err(super::Error::NotAttached);
+        }
+        let result = pane.send(command);
+        pane.error = result.as_ref().err().map(|error| error.localize());
+        cx.notify();
+        result
     }
 
     /// Enter sends the draft, Shift-Enter starts a new line of it, and

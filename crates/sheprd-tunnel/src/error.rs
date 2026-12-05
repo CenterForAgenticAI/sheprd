@@ -18,6 +18,8 @@ pub enum Error {
     Record(#[source] snow::Error),
     #[error("the dialer's key is not one this side accepts")]
     Refused,
+    #[error("a sealed box did not open: another secret, or changed on the way")]
+    Sealed,
     // keep-sorted end
 }
 

@@ -1,3 +1,4 @@
+use super::go_to::go_to_entries;
 use super::*;
 use crate::NavigationTarget;
 use core::prelude::v1::test;
@@ -6,6 +7,8 @@ use sheprd_client::protocol::ClientShellCommand;
 
 mod agent_filter;
 mod background_ranking;
+mod command_deck;
+mod command_deck_inline;
 mod core_panes;
 mod en_xa;
 mod frecency_ranking;
@@ -118,6 +121,7 @@ fn command_badges_mark_daemon_commands_and_go_to_badges_mark_agent_status(cx: &m
                     Action::Core { terminal: None, .. } => "Tab",
                     Action::Core { .. } => "Terminal",
                     Action::Mod { .. } => "Mod",
+                    Action::Automation { .. } => "Automation",
                 };
                 assert_eq!(entry.badge, expected, "{}", entry.label);
             }

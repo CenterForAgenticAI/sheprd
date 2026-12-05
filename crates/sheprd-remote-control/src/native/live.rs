@@ -5,7 +5,7 @@
 
 use super::{
     drive::Seat,
-    home,
+    home, home_changes,
     model::{self, ChatSnapshot},
     wire::{ByeReason, ClientMessage, MAX_SCROLL_LINES, ServerMessage, Step, TermSize, View},
 };
@@ -213,7 +213,7 @@ fn handle(
     message: ClientMessage,
     outbound: &Outbound,
 ) -> Option<Refusal> {
-    let (view, since, size, background, drafts) = match message {
+    let (view, since, size, background, drafts, changes) = match message {
         ClientMessage::Unsubscribe { view } => {
             tracing::debug!(?view, "a phone stopped following a view");
             views.stop(&view);
@@ -225,10 +225,11 @@ fn handle(
             size,
             background,
             drafts,
+            changes,
         } => {
             // Only a chat is followed in the background.
             let background = background && matches!(view, View::Chat { .. });
-            (view, since, size, background, drafts)
+            (view, since, size, background, drafts, changes)
         }
         // `run` takes them before they get here.
         ClientMessage::AgentControl { .. } | ClientMessage::Driven { .. } => return None,
@@ -263,7 +264,8 @@ fn handle(
     match view.clone() {
         View::Home => {
             state.hub.wake_for_phone();
-            views.start(view, false, follow_home(state, device.clone(), out))
+            let home = follow_home(state, device.clone(), changes, out);
+            views.start(view, false, home)
         }
         View::Chat { pane } => {
             let link = layout.chat(&pane).and_then(|_| state.hub.chat(&pane));
@@ -351,8 +353,9 @@ async fn access_lost(state: &Shared, token: &str, device: &DeviceId) -> ByeReaso
 
 /// Sends home now and after every burst of changes in any chat, the
 /// layout, or the pull requests; never twice the same, and never for
-/// streamed text or drafts alone.
-async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
+/// streamed text or drafts alone. With `changes`, each after the first
+/// carries only what changed ([`home_changes`]).
+async fn follow_home(state: Shared, device: DeviceId, changes: bool, out: Outbound) {
     let mut all = state.hub.subscribe_all();
     let mut layout = state.hub.watch_layout();
     let mut pull_requests = state.pull_requests.subscribe();
@@ -370,9 +373,7 @@ async fn follow_home(state: Shared, device: DeviceId, out: Outbound) {
         state.lending.checkouts.want();
         let current = home(&state, &device);
         if sent.as_ref() != Some(&current) {
-            let message = ServerMessage::Home {
-                home: current.clone(),
-            };
+            let message = home_changes::message(sent.as_ref().filter(|_| changes), &current);
             if out.send(message).await.is_err() {
                 return;
             }

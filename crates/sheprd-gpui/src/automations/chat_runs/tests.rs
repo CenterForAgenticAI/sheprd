@@ -18,6 +18,7 @@ pub(crate) fn trigger(
         zone: String::new(),
         next: None,
         for_each,
+        ..TriggerStatus::default()
     }
 }
 
@@ -108,7 +109,7 @@ pub(crate) fn detail(state: RunState, steps: Vec<StepRecord>) -> RunDetail {
             current_step: None,
             agents: 0,
             tokens: None,
-            input: Some(RunInput::Pane("w1-p2".to_owned())),
+            input: Some(RunInput::pr_pane("w1-p2")),
         },
         steps,
     }
@@ -198,6 +199,39 @@ fn a_chat_is_offered_approved_for_each_triggers_of_its_repository() {
 }
 
 #[test]
+fn a_chat_is_offered_pane_pr_space_and_repo_actions_including_personal() {
+    let mut status = status();
+    status.scripts.push(script(
+        "/Users/me/.config/herdr-automate/automations/personal-pane.luau",
+        None,
+        ScriptState::Active,
+        vec![trigger(0, Some("summarize"), Some(ForEach::Pane))],
+    ));
+    status.scripts.push(script(
+        "/Users/me/.config/herdr-automate/automations/personal-space.luau",
+        None,
+        ScriptState::Active,
+        vec![trigger(0, Some("audit"), Some(ForEach::Space))],
+    ));
+    status.scripts.push(script(
+        "/Users/me/.config/herdr-automate/automations/files-only.luau",
+        None,
+        ScriptState::Active,
+        vec![trigger(0, Some("fmt"), Some(ForEach::File))],
+    ));
+    let list = offered(&status, Some("/Users/me/code/app"));
+    let summary: Vec<(&str, ForEach)> = list.iter().map(|a| (a.name.as_str(), a.kind)).collect();
+    assert_eq!(
+        summary,
+        [
+            ("personal-pane", ForEach::Pane),
+            ("pr-gate", ForEach::Pr),
+            ("personal-space", ForEach::Space),
+        ]
+    );
+}
+
+#[test]
 fn a_trigger_is_named_for_run_now_by_name_or_number() {
     let mut status = status();
     status.scripts[0].triggers = vec![
@@ -222,8 +256,7 @@ fn run_now_names_the_trigger_and_the_chat_pane() {
     let action = Action::RunNow {
         path: PATH.to_owned(),
         trigger: Some("pr-gate".to_owned()),
-        pane: Some("w1-p2".to_owned()),
-        spaces: Vec::new(),
+        input: Some(RunInput::pr_pane("w1-p2")),
     };
     assert_eq!(
         action.args(),
@@ -232,15 +265,13 @@ fn run_now_names_the_trigger_and_the_chat_pane() {
     let all = Action::RunNow {
         path: PATH.to_owned(),
         trigger: None,
-        pane: None,
-        spaces: Vec::new(),
+        input: None,
     };
     assert_eq!(all.args(), ["run-now", PATH]);
     let spaces = Action::RunNow {
         path: PATH.to_owned(),
         trigger: Some("review".to_owned()),
-        pane: None,
-        spaces: vec!["w4Y".to_owned(), "w5W".to_owned()],
+        input: Some(RunInput::spaces(vec!["w4Y".to_owned(), "w5W".to_owned()])),
     };
     assert_eq!(
         spaces.args(),
@@ -260,7 +291,7 @@ fn run_now_names_the_trigger_and_the_chat_pane() {
 #[test]
 fn the_run_a_click_started_is_the_newest_for_its_pane_since() {
     let automation = &offered(&status(), None)[0];
-    let pane = |pane: &str| RunInput::Pane(pane.to_owned());
+    let pane = |pane: &str| RunInput::pr_pane(pane);
     let run = ChatRun::new(Machine::Local, automation, Some(pane("w1-p2")), 1_000);
     let summary = |id: i64, started_at: i64, input: Option<&str>| RunSummary {
         id,

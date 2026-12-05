@@ -47,6 +47,9 @@ pub struct Sizes {
     /// The device picker's height, or zero while it is hidden.
     pub devices: f32,
     pub header: f32,
+    /// How far down the main view the tab strip starts: under the in-window
+    /// menu bar, whose end carries the window controls, where it is shown.
+    pub header_top: f32,
     pub full_header: bool,
     /// The window's height, which the left column's sections share.
     pub height: f32,
@@ -82,6 +85,11 @@ impl SheprdWindow {
                 0.
             },
             header: crate::titlebar::HEIGHT,
+            header_top: if self.menu_bar_shown() && !self.zen_layout() {
+                self.application_bar_height(window)
+            } else {
+                0.
+            },
             full_header: self.hosted_full_header == Some(true),
             height: f32::from(window.viewport_size().height),
             left: self.sidebar_column_width(width).unwrap_or(0.),
@@ -175,7 +183,7 @@ impl SheprdWindow {
                 .into_any_element(),
             Region::StatusBar if self.status_bar_visible => self
                 .region_root()
-                .child(self.render_status_bar(cx))
+                .child(self.render_status_bar(window, cx))
                 .into_any_element(),
             Region::TitleBar => self.render_titlebar_region(window, cx),
             _ => Empty.into_any_element(),

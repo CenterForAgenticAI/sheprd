@@ -174,6 +174,7 @@ impl Node {
         let (stop, stopped) = watch::channel(false);
         self.relays
             .start(served(self.dir.path(), &self.state).0, stopped);
+        self.relays.listen_without_devices();
         listening(&self.relays).await;
         tokio::spawn(grants::follow(self.state.clone()));
         tokio::spawn(removals::flood(self.fleet.clone()));
