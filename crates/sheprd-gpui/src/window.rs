@@ -209,6 +209,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) copy_mode: Option<copy_mode::CopyModeState>,
     /// herdr-core (Herdr 2): the connection and the terminal tabs it shows.
     pub(crate) core_terminals: crate::core_terminals::CoreTerminals,
+    /// Worktrees Herdr 1 is creating in the background, shown in the sidebar.
+    pub(crate) creations: menu::Creations,
     /// Prepared daemon announcement and release notes text.
     pub(crate) daemon_text: crate::release_notes::DaemonText,
     /// Notes waiting for their agents to be ready for them.
@@ -298,8 +300,6 @@ pub(crate) struct SheprdWindow {
     pub(crate) key_layout: fn(u16) -> Option<prefix::KeyChars>,
     /// The key code and Shift of the key being handled, from AppKit's event.
     pub(crate) key_press: fn() -> Option<(u16, bool)>,
-    /// Worktrees Herdr 1 is creating in the background, shown in the sidebar.
-    pub(crate) creations: menu::Creations,
     /// When this window last forwarded user input; gates re-claiming a frame another client sized.
     pub(crate) last_input: Option<std::time::Instant>,
     /// The last pointer position over the panes, so a move event that did not move is not use.
