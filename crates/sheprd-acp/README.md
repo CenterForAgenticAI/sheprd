@@ -450,7 +450,12 @@ The same holds for two more agents, each through a translator of its own
   lines its `docs/rpc.md` documents. pi asks no tool approvals of its own; an
   extension's `select` and `confirm` dialogs become permission requests, and
   its models and thinking levels are the session's settings. `--load` passes
-  pi's `--session`; earlier messages are not shown again.
+  pi's `--session`; earlier messages are not shown again. A turn ends when pi
+  settles (`agent_settled`), not with each `agent_end`, so it keeps running
+  while pi retries an error or compacts a conversation too large for the
+  model and tries again; notices show that recovery. A prompt goes with
+  `streamingBehavior: "followUp"`, so one sent while pi is still busy waits
+  for that work instead of being refused.
 
 Tools report as they run through the same bounded batching: the first change
 of a call shows at once, later ones share a 50 ms deadline, and an idle bridge

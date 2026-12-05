@@ -69,7 +69,9 @@ fn a_run_ending_with_a_queued_steer_waits_for_the_run_that_takes_it() {
     assert!(!answered(&end(&mut bridge), 2), "pi goes on with it");
     let outs = queue(&mut bridge, &[]);
     assert_eq!(notified(&outs, steer::STEERED), Some(&json!(STEER)));
-    assert!(answered(&end(&mut bridge), 2));
+    assert!(!answered(&end(&mut bridge), 2), "until pi settles");
+    let outs = bridge.on_harness(&json!({"type": "agent_settled"}));
+    assert!(answered(&outs, 2));
 }
 
 #[test]
