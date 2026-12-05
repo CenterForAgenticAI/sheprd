@@ -380,6 +380,9 @@ pub(crate) struct SheprdWindow {
     pub(crate) project_activity: crate::project_activity::ProjectActivity,
     /// Ctrl-Tab's order: the panes focused on any endpoint, most recent first.
     pub(crate) recent_panes: recent_panes::RecentPanes,
+    /// Which status bar items left a full bar for its shelf, and whether the
+    /// shelf is open.
+    pub(crate) status_overflow: status_bar::overflow::Overflow,
     /// The terminal grid's cached regions; see `host_regions`.
     pub(crate) regions: Vec<regions::RegionLayers>,
     /// Pages remote agents asked for, waiting for their port's forward.

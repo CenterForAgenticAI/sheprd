@@ -7,20 +7,32 @@ use crate::direction::Logical;
 use crate::i18n::{Localize, fl};
 use crate::{
     APP_VERSION,
-    config::status_bar::{AwakeScope, Button},
+    config::status_bar::{AwakeScope, Button, Overflow},
     device_tags::Status,
     state::ConnectionStatus,
 };
 use gpui::{prelude::*, *};
+use overflow::{Item, Items, Slot, Spacing};
 use std::time::Duration;
 
 /// The status bar's 24-unit SVG icons pad their artwork, so they are drawn at
 /// this size to look as large as the 12px ring of the report-issue button.
 const STATUS_GLYPH: f32 = 16.;
 
+/// The space between the bar's children, and at its two ends.
+const BAR_GAP: f32 = 6.;
+const BAR_PADDING: f32 = 12.;
+
+/// The least the connection message keeps while it has something to say,
+/// before items leave for the shelf.
+const MESSAGE_ROOM: f32 = 160.;
+
 /// The widest the focused agent's model gets, so a long name cannot crowd out
 /// the usage after it.
 const MODEL_WIDTH: f32 = 160.;
+
+pub(crate) mod overflow;
+mod shelf;
 
 impl SheprdWindow {
     /// The bar's height, which grows with the UI font.
@@ -43,7 +55,11 @@ impl SheprdWindow {
             .connection_message(self.local_error.as_deref(), self.selected_core_answers())
     }
 
-    pub(crate) fn render_status_bar(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(crate) fn render_status_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let reports = self.live.reports_herdr_1(self.selected_core_answers());
         let status = self.connection_message();
         let operation = status
@@ -51,11 +67,132 @@ impl SheprdWindow {
             .then(|| self.script_slot_status())
             .flatten();
         let has_message = status.is_some() || operation.is_some();
-        let items = self.config.status_bar;
+        let shelf = self.config.status_bar.overflow == Overflow::Shelf;
         let height = px(self.status_bar_height());
-        let usage = self.render_usage(cx);
+        let movable: Vec<(Item, AnyElement)> = Item::BAR
+            .into_iter()
+            .filter_map(|item| Some((item, self.status_item(item, shelf, cx)?)))
+            .collect();
+        let present: Items = movable.iter().map(|(item, _)| *item).collect();
+        let hidden = if shelf {
+            self.status_overflow.hidden(present)
+        } else {
+            Items::default()
+        };
+        let mut shelved = Vec::new();
+        let (mut lead, mut trail) = (Vec::new(), Vec::new());
+        for (item, element) in movable {
+            if hidden.contains(item) {
+                shelved.push((item, element));
+            } else if item.leads() {
+                lead.push((Slot::Item(item), element));
+            } else {
+                trail.push((Slot::Item(item), element));
+            }
+        }
+        let usage = self.render_usage(cx).map(IntoElement::into_any_element);
         let has_usage = usage.is_some();
+
+        let mut children: Vec<(Slot, AnyElement)> = Vec::new();
+        let mut push = |slot: Slot, element: Option<AnyElement>| {
+            children.extend(element.map(|element| (slot, element)));
+        };
+        push(
+            Slot::Absolute,
+            self.status_bar_probe().map(IntoElement::into_any_element),
+        );
+        push(
+            Slot::Frame,
+            shelf.then(|| div().absolute().inset_0().into_any_element()),
+        );
+        push(
+            Slot::Fixed,
+            self.render_agent_model(cx)
+                .map(IntoElement::into_any_element),
+        );
+        push(Slot::Elastic(self.usage_room()), usage);
+        for (slot, element) in lead {
+            push(slot, Some(element));
+        }
+        push(
+            Slot::Fixed,
+            self.render_tailscale_status()
+                .map(IntoElement::into_any_element),
+        );
+        push(
+            Slot::Fixed,
+            self.prefix_armed
+                .then(|| self.keymap().prefix_label())
+                .flatten()
+                .map(|prefix| {
+                    div()
+                        .debug_selector(|| "prefix-armed".into())
+                        .flex_none()
+                        .px(px(6.))
+                        .rounded(px(crate::config::corners::SMALL))
+                        .bg(rgb(self.theme.active))
+                        .child(prefix)
+                        .into_any_element()
+                }),
+        );
+        // The mode has no control on screen, so it says how it works.
+        push(
+            Slot::Fixed,
+            self.resize_mode.then(|| {
+                div()
+                    .debug_selector(|| "resize-mode".into())
+                    .flex_none()
+                    .px(px(6.))
+                    .rounded(px(crate::config::corners::SMALL))
+                    .bg(rgb(self.theme.active))
+                    .child(fl!("status-bar-resize"))
+                    .into_any_element()
+            }),
+        );
+        push(
+            Slot::Fixed,
+            self.resize_mode.then(|| {
+                div()
+                    .flex_none()
+                    .text_color(rgb(self.theme.muted))
+                    .child(fl!("status-bar-resize-keys"))
+                    .into_any_element()
+            }),
+        );
+        push(
+            Slot::Fixed,
+            (reports && !self.live.status.is_connected()).then(|| self.connection_dot()),
+        );
+        push(
+            Slot::Elastic(px(if has_message { MESSAGE_ROOM } else { 0. })),
+            Some(
+                self.render_connection_message(status, operation, !has_usage || has_message)
+                    .into_any_element(),
+            ),
+        );
+        for (slot, element) in trail {
+            push(slot, Some(element));
+        }
+        push(
+            Slot::Chip,
+            (!shelved.is_empty()).then(|| self.render_overflow_chip(shelved, height, window, cx)),
+        );
+        push(
+            Slot::Fixed,
+            Some(self.render_version(cx).into_any_element()),
+        );
+
+        let slots: Vec<Slot> = children.iter().map(|(slot, _)| *slot).collect();
+        let measure = self.status_overflow.measurer(
+            slots,
+            present,
+            Spacing {
+                gap: px(BAR_GAP),
+                padding: px(BAR_PADDING),
+            },
+        );
         div()
+            .when(shelf, |bar| bar.on_children_prepainted(measure))
             .id("connection-status")
             .debug_selector(|| "connection-status".into())
             .role(Role::Status)
@@ -66,179 +203,112 @@ impl SheprdWindow {
                 this.hover_status_bar(*hovered, cx);
             }))
             .relative()
-            .children(self.status_bar_probe())
             .row()
             .flex_none()
             .h(height)
             .overflow_hidden()
             .items_center()
-            .gap(px(6.))
-            .px(px(12.))
+            .gap(px(BAR_GAP))
+            .px(px(BAR_PADDING))
             .bg(self.fill().panel(self.theme.surface))
             .text_color(rgb(self.theme.foreground))
-            .children(self.render_agent_model(cx))
-            .children(usage)
-            .children(self.render_device_tags_status(cx))
-            .children(self.render_tailscale_status())
-            .when_some(
-                self.prefix_armed
-                    .then(|| self.keymap().prefix_label())
-                    .flatten(),
-                |bar, prefix| {
-                    bar.child(
-                        div()
-                            .debug_selector(|| "prefix-armed".into())
-                            .flex_none()
-                            .px(px(6.))
-                            .rounded(px(crate::config::corners::SMALL))
-                            .bg(rgb(self.theme.active))
-                            .child(prefix),
-                    )
-                },
-            )
-            // The mode has no control on screen, so it says how it works.
-            .when(self.resize_mode, |bar| {
-                bar.child(
+            .children(children.into_iter().map(|(_, element)| element))
+    }
+
+    /// What usage keeps before items leave for the shelf: about one
+    /// service's segment, as it wraps the others away by itself.
+    fn usage_room(&self) -> Pixels {
+        px(match self.config.status_bar.usage {
+            crate::config::status_bar::Detail::Detailed => 200.,
+            crate::config::status_bar::Detail::Compact => 70.,
+        })
+    }
+
+    /// The connection message, or the tab operation holding the daemon's
+    /// slot; it takes what room the bar has left when `grow` is set.
+    fn render_connection_message(
+        &self,
+        status: Option<String>,
+        operation: Option<String>,
+        grow: bool,
+    ) -> Div {
+        div()
+            .when(grow, |row| row.flex_1())
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .when_some(status, |row, status| {
+                let tooltip = crate::truncate::one_line(&status, 300);
+                row.child(
                     div()
-                        .debug_selector(|| "resize-mode".into())
-                        .flex_none()
-                        .px(px(6.))
-                        .rounded(px(crate::config::corners::SMALL))
-                        .bg(rgb(self.theme.active))
-                        .child(fl!("status-bar-resize")),
+                        .id("connection-message")
+                        .debug_selector(|| "connection-message".into())
+                        .role(Role::Label)
+                        .aria_value(status.clone())
+                        .min_w_0()
+                        .truncate()
+                        .tooltip(self.hint(tooltip))
+                        .child(status),
                 )
-                .child(
+            })
+            .when_some(operation, |row, operation| {
+                row.child(
                     div()
-                        .flex_none()
-                        .text_color(rgb(self.theme.muted))
-                        .child(fl!("status-bar-resize-keys")),
-                )
-            })
-            .when(reports && !self.live.status.is_connected(), |bar| {
-                bar.child(self.connection_dot())
-            })
-            .child(
-                div()
-                    .when(!has_usage || has_message, |row| row.flex_1())
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .when_some(status, |row, status| {
-                        let tooltip = crate::truncate::one_line(&status, 300);
-                        row.child(
+                        .id("tab-operation-status")
+                        .debug_selector(|| "tab-operation-status".into())
+                        .role(Role::Label)
+                        .aria_value(operation.clone())
+                        .row()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_color(rgb(self.theme.subtext()))
+                        .child(
                             div()
-                                .id("connection-message")
-                                .debug_selector(|| "connection-message".into())
-                                .role(Role::Label)
-                                .aria_value(status.clone())
-                                .min_w_0()
-                                .truncate()
-                                .tooltip(self.hint(tooltip))
-                                .child(status),
+                                .flex_none()
+                                .size(px(6.))
+                                .rounded_full()
+                                .bg(rgb(self.theme.primary())),
                         )
-                    })
-                    .when_some(operation, |row, operation| {
-                        row.child(
-                            div()
-                                .id("tab-operation-status")
-                                .debug_selector(|| "tab-operation-status".into())
-                                .role(Role::Label)
-                                .aria_value(operation.clone())
-                                .row()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(5.))
-                                .text_color(rgb(self.theme.subtext()))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .size(px(6.))
-                                        .rounded_full()
-                                        .bg(rgb(self.theme.primary())),
-                                )
-                                .child(div().min_w_0().truncate().child(operation)),
-                        )
-                    }),
-            )
-            .children(self.render_mod_status_items(cx))
-            .children(self.render_listening_ports(cx))
-            .children(self.render_system_load())
-            .children(self.render_gpu_load())
-            .children(self.render_disk_space())
-            .children(self.render_network_quality(cx))
-            .children(self.machines_status(cx))
-            .children(self.caffeine_button(items.keep_awake, cx))
-            .when(items.theme.shown(), |bar| {
-                bar.child(
-                    self.status_button(
-                        "status-theme",
-                        glyph("icons/theme.svg", self.theme.foreground),
-                        fl!("status-bar-theme"),
-                        items.theme,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_theme_picker(window, cx);
-                    })),
+                        .child(div().min_w_0().truncate().child(operation)),
                 )
             })
-            .when(items.shortcuts.shown(), |bar| {
-                bar.child(
-                    self.status_button(
-                        "status-keybinds",
-                        glyph("icons/keyboard.svg", self.theme.foreground),
-                        fl!("status-bar-shortcuts"),
-                        items.shortcuts,
-                    )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_keybinds(window, cx);
-                    })),
-                )
+    }
+
+    /// The app's version, or that an update waits.
+    fn render_version(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("status-version")
+            .debug_selector(|| "status-version".into())
+            .map(|control| {
+                self.chrome_stop(crate::window::chrome_focus::Region::StatusBar, control)
             })
-            .when(items.report_issue.shown(), |bar| {
-                bar.child(
-                    self.status_button(
-                        "report-issue",
-                        self.issue_ring(),
-                        fl!("status-bar-report-issue"),
-                        items.report_issue,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.open_report_issue(cx))),
-                )
+            .role(Role::Button)
+            .aria_label(if self.updater.update_available() {
+                fl!("status-bar-update-available")
+            } else {
+                fl!("status-bar-version", version = APP_VERSION)
             })
-            .child(
-                div()
-                    .id("status-version")
-                    .debug_selector(|| "status-version".into())
-                    .map(|control| {
-                        self.chrome_stop(crate::window::chrome_focus::Region::StatusBar, control)
-                    })
-                    .role(Role::Button)
-                    .aria_label(if self.updater.update_available() {
-                        fl!("status-bar-update-available")
-                    } else {
-                        fl!("status-bar-version", version = APP_VERSION)
-                    })
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(self.theme.active)))
-                    // A waiting update is the one status here worth
-                    // interrupting for, so it takes the accent color
-                    // the rest of the chrome reserves for chosen rows.
-                    .text_color(rgb(if self.updater.update_available() {
-                        self.theme.primary()
-                    } else {
-                        self.theme.muted
-                    }))
-                    .child(if self.updater.update_available() {
-                        fl!("status-bar-update-available")
-                    } else {
-                        APP_VERSION.to_owned()
-                    })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_app_update(false, window, cx);
-                    })),
-            )
+            .flex_none()
+            .whitespace_nowrap()
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(self.theme.active)))
+            // A waiting update is the one status here worth
+            // interrupting for, so it takes the accent color
+            // the rest of the chrome reserves for chosen rows.
+            .text_color(rgb(if self.updater.update_available() {
+                self.theme.primary()
+            } else {
+                self.theme.muted
+            }))
+            .child(if self.updater.update_available() {
+                fl!("status-bar-update-available")
+            } else {
+                APP_VERSION.to_owned()
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_app_update(false, window, cx);
+            }))
     }
 
     /// The focused agent's model, from the `model` and `effort` tokens its

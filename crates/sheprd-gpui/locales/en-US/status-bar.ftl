@@ -30,6 +30,17 @@ status-bar-resize-keys = h j k l or arrows resize, Esc ends
 status-bar-theme = Theme
 status-bar-shortcuts = Shortcuts
 status-bar-report-issue = Report issue
+# The button holding the items a full bar had no room for, and its name for
+# a screen reader. The shelf it opens groups them under the four titles.
+status-bar-overflow = +{ $count }
+status-bar-overflow-label = { $count ->
+    [one] One more status bar item
+   *[other] { $count } more status bar items
+}
+status-bar-lens-agents = Agents
+status-bar-lens-system = System
+status-bar-lens-network = Network
+status-bar-lens-tools = Tools
 status-bar-update-available = Update available
 # A screen reader's name for the version button; $version is the app's.
 status-bar-version = Version { $version }

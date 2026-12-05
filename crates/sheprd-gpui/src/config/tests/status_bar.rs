@@ -1,7 +1,7 @@
 use super::*;
 use crate::config::{
     preferences::Preference,
-    status_bar::{Button, Detail, Edit},
+    status_bar::{Button, Detail, Edit, Overflow},
 };
 
 #[test]
@@ -16,6 +16,7 @@ fn status_bar_items_default_to_the_full_bar() -> anyhow::Result<()> {
         assert_eq!(config.status_bar.usage, Detail::Detailed);
         assert!(config.status_bar.keep_awake);
         assert_eq!(config.status_bar.theme, Button::Label);
+        assert_eq!(config.status_bar.overflow, Overflow::Shelf);
     }
     Ok(())
 }
@@ -23,7 +24,7 @@ fn status_bar_items_default_to_the_full_bar() -> anyhow::Result<()> {
 #[test]
 fn status_bar_items_parse_and_report_unknown_keys() -> anyhow::Result<()> {
     let config = Config::parse(
-        "[status_bar]\nusage = 'compact'\nsystem_load = 'compact'\nkeep_awake = false\ntheme = 'icon'\nshortcuts = 'hidden'\nreport_issue = 'icon'\nclock = true\n",
+        "[status_bar]\nusage = 'compact'\nsystem_load = 'compact'\nkeep_awake = false\ntheme = 'icon'\nshortcuts = 'hidden'\nreport_issue = 'icon'\noverflow = 'shrink'\nclock = true\n",
     )?;
     assert_eq!(
         config.status_bar,
@@ -39,6 +40,7 @@ fn status_bar_items_parse_and_report_unknown_keys() -> anyhow::Result<()> {
             theme: Button::Icon,
             shortcuts: Button::Hidden,
             report_issue: Button::Icon,
+            overflow: Overflow::Shrink,
         }
     );
     assert_eq!(config.unknown_keys, ["status_bar.clock"]);
@@ -46,6 +48,7 @@ fn status_bar_items_parse_and_report_unknown_keys() -> anyhow::Result<()> {
         "[status_bar]\nusage = 'tiny'\n",
         "[status_bar]\ntheme = true\n",
         "[status_bar]\nkeep_awake = 'yes'\n",
+        "[status_bar]\noverflow = 'rows'\n",
         "status_bar = 'compact'\n",
     ] {
         assert!(Config::parse(invalid).is_err(), "{invalid}");
@@ -69,6 +72,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
         Edit::Theme(Button::Icon),
         Edit::Shortcuts(Button::Hidden),
         Edit::ReportIssue(Button::Icon),
+        Edit::Overflow(Overflow::Shrink),
     ];
     for edit in edits {
         Config::save_preference_path(Preference::StatusBar(edit), &path)?;
@@ -92,6 +96,7 @@ fn status_bar_edits_round_trip_through_the_overrides_file() -> anyhow::Result<()
             theme: Button::Icon,
             shortcuts: Button::Hidden,
             report_issue: Button::Icon,
+            overflow: Overflow::Shrink,
         }
     );
     for edit in [

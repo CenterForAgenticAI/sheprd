@@ -306,6 +306,7 @@ impl SheprdWindow {
             project_activity: Default::default(),
             recent_panes: Default::default(),
             regions: Vec::new(),
+            status_overflow: Default::default(),
             remote_browser: Vec::new(),
             remote_updates: Default::default(),
             remote_work: Default::default(),

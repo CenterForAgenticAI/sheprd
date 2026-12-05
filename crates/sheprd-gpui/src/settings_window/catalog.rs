@@ -383,6 +383,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-overflow",
+        "settings-status-overflow",
+        "settings-status-overflow-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-theme",
         "settings-status-theme",
         "",

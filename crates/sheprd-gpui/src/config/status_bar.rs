@@ -61,6 +61,27 @@ impl Button {
     }
 }
 
+/// What a full bar does with the items that no longer fit.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Overflow {
+    /// The least important items leave the bar for a shelf behind a "+N"
+    /// button, which lists them grouped by what they are about.
+    #[default]
+    Shelf,
+    /// Every item stays: labelled buttons shrink and the bar clips the rest.
+    Shrink,
+}
+
+impl Overflow {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Shelf => "shelf",
+            Self::Shrink => "shrink",
+        }
+    }
+}
+
 impl Detail {
     pub(crate) fn name(self) -> &'static str {
         match self {
@@ -88,6 +109,7 @@ pub struct StatusBar {
     pub theme: Button,
     pub shortcuts: Button,
     pub report_issue: Button,
+    pub overflow: Overflow,
 }
 
 impl Default for StatusBar {
@@ -104,6 +126,7 @@ impl Default for StatusBar {
             theme: Button::default(),
             shortcuts: Button::default(),
             report_issue: Button::default(),
+            overflow: Overflow::default(),
         }
     }
 }
@@ -121,6 +144,7 @@ pub(crate) enum Edit {
     Theme(Button),
     Shortcuts(Button),
     ReportIssue(Button),
+    Overflow(Overflow),
 }
 
 impl Edit {
@@ -136,6 +160,7 @@ impl Edit {
             Self::Theme(button) => ("theme", button.name().into()),
             Self::Shortcuts(button) => ("shortcuts", button.name().into()),
             Self::ReportIssue(button) => ("report_issue", button.name().into()),
+            Self::Overflow(overflow) => ("overflow", overflow.name().into()),
         }
     }
 }

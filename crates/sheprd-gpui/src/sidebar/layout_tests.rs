@@ -840,6 +840,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         project_activity: Default::default(),
         recent_panes: Default::default(),
         regions: Vec::new(),
+        status_overflow: Default::default(),
         mark_layer,
         marked: String::new(),
         marked_selection: None,
