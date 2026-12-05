@@ -97,12 +97,20 @@ pub(super) fn amount_width(state: ProgressState, font: &FontConfig, size: f32) -
     (amount(state).chars().count() as f32 * glyph).ceil() + 1.
 }
 
-/// The amount, in the progress hue, sized by the caller's text size.
-pub(super) fn amount_text(key: &str, state: ProgressState, width: f32, theme: &Theme) -> Div {
+/// The amount, in the progress hue, drawn at text `size` in the room
+/// [`amount_width`] gives it at that size, so what is measured is what is
+/// drawn and nothing is clipped.
+pub(super) fn amount_text(
+    key: &str,
+    state: ProgressState,
+    (font, size): (&FontConfig, f32),
+    theme: &Theme,
+) -> Div {
     div()
         .debug_selector(|| format!("progress-amount-{key}"))
         .flex_none()
-        .w(px(width))
+        .w(px(amount_width(state, font, size)))
+        .text_size(px(size))
         .overflow_hidden()
         .whitespace_nowrap()
         .text_color(rgb(color(state, theme)))

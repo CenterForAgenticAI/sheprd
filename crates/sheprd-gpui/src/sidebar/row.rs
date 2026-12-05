@@ -863,7 +863,7 @@ pub(super) fn row(
                     .child(super::progress::amount_text(
                         key,
                         progress.state,
-                        amount_width(progress),
+                        (font, font.size),
                         theme,
                     )),
             })

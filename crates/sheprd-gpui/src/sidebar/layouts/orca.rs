@@ -149,8 +149,8 @@ fn status_column(child: impl IntoElement, cx: &RowContext<'_>) -> Div {
 /// The reported amount drawn at text `size`, and the room it takes at it.
 fn amount(key: &str, progress: &Progress, size: f32, cx: &RowContext<'_>) -> (f32, Div) {
     let width = super::super::progress::amount_width(progress.state, cx.font, size);
-    let text = super::super::progress::amount_text(key, progress.state, width, cx.theme);
-    (width, text.text_size(px(size)))
+    let text = super::super::progress::amount_text(key, progress.state, (cx.font, size), cx.theme);
+    (width, text)
 }
 
 /// A card being removed fades to this while its worktree goes.

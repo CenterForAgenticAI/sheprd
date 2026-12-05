@@ -381,10 +381,11 @@ impl RowLayout for Superset {
             )
             // The amount takes the change counts' place while work runs.
             .when_some(progress, |line, progress| {
+                let size = (cx.font, m.small);
                 let width = super::super::progress::amount_width(progress.state, cx.font, m.small);
                 let amount =
-                    super::super::progress::amount_text(label, progress.state, width, theme);
-                line.fixed(width, amount.text_size(px(m.small)))
+                    super::super::progress::amount_text(label, progress.state, size, theme);
+                line.fixed(width, amount)
             })
             .when_some(changes.filter(|_| progress.is_none()), |line, changes| {
                 if changes.local {

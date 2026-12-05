@@ -182,8 +182,9 @@ impl RowLayout for Minimal {
             .when_some(row.progress, |line, progress| {
                 let width =
                     super::super::progress::amount_width(progress.state, cx.font, cx.font.size);
+                let size = (cx.font, cx.font.size);
                 let amount =
-                    super::super::progress::amount_text(row.label, progress.state, width, theme);
+                    super::super::progress::amount_text(row.label, progress.state, size, theme);
                 line.fixed(width, parts::first_line(width, amount, cx))
             })
             // Kept, not shrunk: the name fills the line, and a long one must
