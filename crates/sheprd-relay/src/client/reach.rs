@@ -38,25 +38,27 @@ pub async fn reach_pinned(endpoint: &Endpoint, expected: Option<Pin>) -> Result<
 }
 
 /// [`reach_pinned`], for a listener: refuses locally with
-/// [`Error::Refused`] (`Status::Forbidden`) when `/v1/info` says the relay
-/// requires a listen token and `has_token` is false, avoiding QUIC connects
-/// and ban strikes on the relay.
+/// [`Error::ListenTokenRequired`] when `/v1/info` says the relay requires a
+/// listen token and `has_token` is false, avoiding QUIC connects and ban
+/// strikes on the relay without conflating an unverified HTTPS response with
+/// an authenticated [`crate::wire::Status::Forbidden`] from the pinned QUIC
+/// server.
 pub async fn reach_listen(
     endpoint: &Endpoint,
     expected: Option<Pin>,
     has_token: bool,
 ) -> Result<Connection> {
     let (addresses, reported, info) = quic(endpoint, false).await?;
-    check_listen_token(&info, has_token)?;
     let pin = trusted(reported, expected)?;
+    check_listen_token(&info, has_token)?;
     first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await
 }
 
-/// Refuses before dialing QUIC when the relay requires a listen token and
-/// this caller has none.
+/// Refuses before dialing QUIC when `/v1/info` reports that the relay requires
+/// a listen token and this caller has none.
 fn check_listen_token(info: &Info, has_token: bool) -> Result<()> {
     if info.listen_token && !has_token {
-        return Err(Error::Refused(crate::wire::Status::Forbidden));
+        return Err(Error::ListenTokenRequired);
     }
     Ok(())
 }

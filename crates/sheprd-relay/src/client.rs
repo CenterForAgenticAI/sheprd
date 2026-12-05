@@ -40,6 +40,8 @@ pub enum Error {
     InfoFormat,
     #[error("the relay ended this listener")]
     ListenEnded,
+    #[error("the relay's /v1/info says a listen token is required")]
+    ListenTokenRequired,
     #[error("the relay sent something that is not its protocol")]
     Malformed,
     #[error("the relay offers no QUIC")]

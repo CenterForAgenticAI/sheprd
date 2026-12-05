@@ -32,16 +32,23 @@ pub(super) enum NextAttempt {
 
 /// Decides when (or whether) to retry after a failed listen attempt.
 ///
-/// `Status::Forbidden` (missing or rejected listen token) stops retrying:
-/// the relay counts each refused listen token as a `BadProof` strike, so
-/// periodic retries would escalate to a 24-hour IP ban for every host on
+/// An authenticated `Status::Forbidden` from the pinned QUIC server stops
+/// retrying: the relay counts each refused listen token as a `BadProof` strike,
+/// so periodic retries would escalate to a 24-hour IP ban for every host on
 /// the same NAT. Updating the token replaces this listener and tries again.
+///
+/// [`client::Error::ListenTokenRequired`] comes from the unpinned HTTPS
+/// `/v1/info` pre-check before dialing QUIC; it stays retryable at [`LONGEST`]
+/// so a forged or transient `/v1/info` response cannot permanently stop a
+/// listener, while an honest private relay receives zero QUIC dials or strikes.
 pub(super) fn next_attempt(error: &Error, wait: Duration) -> NextAttempt {
     match error {
         Error::Client(client::Error::Refused(sheprd_relay::wire::Status::Forbidden)) => {
             NextAttempt::Stop
         }
-        Error::Client(client::Error::Replaced) => NextAttempt::Wait(LONGEST),
+        Error::Client(client::Error::ListenTokenRequired | client::Error::Replaced) => {
+            NextAttempt::Wait(LONGEST)
+        }
         Error::Client(client::Error::Banned(ban)) => {
             let delay = ban.remaining.unwrap_or(LONGEST).clamp(FIRST, MAX_BAN_WAIT);
             NextAttempt::Wait(delay)

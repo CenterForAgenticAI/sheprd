@@ -20,14 +20,19 @@ pub(crate) enum NextAttempt {
 }
 
 /// Decides when (or whether) to retry after a failed listen attempt.
-/// `Status::Forbidden` stops retrying so a missing or rejected listen token
-/// cannot earn automatic IP bans on a private relay.
+/// An authenticated `Status::Forbidden` from the QUIC server stops retrying so
+/// a rejected listen token cannot earn automatic IP bans on a private relay.
+/// `ListenTokenRequired` from `/v1/info` stays retryable at [`LONGEST`] without
+/// dialing QUIC, so a transient or forged `/v1/info` cannot permanently silence
+/// the agent.
 pub(crate) fn next_attempt(error: &Error, wait: Duration) -> NextAttempt {
     match error {
         Error::Client(client::Error::Refused(sheprd_relay::wire::Status::Forbidden)) => {
             NextAttempt::Stop
         }
-        Error::Client(client::Error::Replaced) => NextAttempt::Wait(LONGEST),
+        Error::Client(client::Error::ListenTokenRequired | client::Error::Replaced) => {
+            NextAttempt::Wait(LONGEST)
+        }
         Error::Client(client::Error::Banned(ban)) => {
             let delay = ban.remaining.unwrap_or(LONGEST).clamp(FIRST, MAX_BAN_WAIT);
             NextAttempt::Wait(delay)

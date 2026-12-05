@@ -104,6 +104,6 @@ fn missing_listen_token_is_refused_before_dialing_quic() {
     assert!(check_listen_token(&private, true).is_ok());
     assert!(matches!(
         check_listen_token(&private, false),
-        Err(Error::Refused(crate::wire::Status::Forbidden))
+        Err(Error::ListenTokenRequired)
     ));
 }
