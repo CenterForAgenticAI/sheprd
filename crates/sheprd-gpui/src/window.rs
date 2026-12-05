@@ -382,9 +382,6 @@ pub(crate) struct SheprdWindow {
     pub(crate) project_activity: crate::project_activity::ProjectActivity,
     /// Ctrl-Tab's order: the panes focused on any endpoint, most recent first.
     pub(crate) recent_panes: recent_panes::RecentPanes,
-    /// Which status bar items left a full bar for its shelf, and whether the
-    /// shelf is open.
-    pub(crate) status_overflow: status_bar::overflow::Overflow,
     /// The terminal grid's cached regions; see `host_regions`.
     pub(crate) regions: Vec<regions::RegionLayers>,
     /// Pages remote agents asked for, waiting for their port's forward.
@@ -468,6 +465,9 @@ pub(crate) struct SheprdWindow {
     /// Starts as `config.status_bar.show`; Toggle Status Bar flips it for the
     /// session, and a reload that changes the setting applies it again.
     pub(crate) status_bar_visible: bool,
+    /// Which status bar items left a full bar for its shelf, and whether the
+    /// shelf is open.
+    pub(crate) status_overflow: status_bar::overflow::Overflow,
     /// Whether the leftmost strip gave Back and Forward their full width
     /// when it was last laid out; see `SheprdWindow::strip_leading`.
     pub(crate) strip_navigation_fits: bool,
