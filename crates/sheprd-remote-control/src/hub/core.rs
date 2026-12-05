@@ -16,7 +16,7 @@ mod hold;
 mod job;
 mod kept;
 #[cfg(feature = "tmux")]
-pub(super) use kept::tmux_placements;
+pub(super) use kept::tmux_tabs;
 mod lines;
 mod new_workspace;
 mod own;

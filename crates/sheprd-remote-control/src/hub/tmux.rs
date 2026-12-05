@@ -1,10 +1,14 @@
-//! Managed local tmux chats expose the same private ACP endpoints as Herdr
-//! chats. Inventory discovery never attaches to a pane or revives a process.
-use super::{ChatRow, Layout, Workspace, core, layout::MAX_CHATS, sessions};
-use sheprd_backend::{AgentStatus, Backend, RunState, TerminalInfo};
+//! Managed local tmux terminals: chats expose the same private ACP
+//! endpoints as Herdr chats, and other terminals list as tabs a phone
+//! opens. Inventory discovery never attaches to a pane or revives a process.
+mod project;
+
+use super::{Layout, Workspace, core, layout::MAX_CHATS, sessions};
+use project::project;
+use sheprd_backend::Backend;
 use sheprd_client::ConnectTarget;
 use sheprd_session::SavedTabs;
-use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
 const UNLISTED: &str = super::layout::TMUX_UNLISTED;
@@ -175,7 +179,9 @@ fn recover_chats(lifetime: &watch::Sender<Arc<Layout>>) {
     }
 }
 
-/// An empty tmux host still has somewhere to start its first chat.
+/// The workspaces Sheprd keeps on this host list even before they hold a
+/// terminal, as Herdr 2's do, and an empty host still has somewhere to
+/// start its first chat.
 fn list_home(layout: &mut Layout, saved: Option<(&SavedTabs, &str)>, home: &Path) {
     let id = sheprd_session::DEFAULT_WORKSPACE;
     if layout.workspace(id).is_none() {
@@ -191,86 +197,25 @@ fn list_home(layout: &mut Layout, saved: Option<(&SavedTabs, &str)>, home: &Path
             terminals: vec![],
         });
     }
+    for kept in saved
+        .into_iter()
+        .flat_map(|(tabs, scope)| tabs.workspaces(scope))
+    {
+        if layout.workspace(&kept.id).is_none() {
+            layout.workspaces.push(Workspace {
+                id: kept.id.clone(),
+                cwd: kept.cwd.clone(),
+                label: kept.label.clone(),
+                branch: None,
+                worktree: None,
+                session: None,
+                chats: vec![],
+                terminals: vec![],
+            });
+        }
+    }
     layout.connected = true;
-    layout.boot = "tmux".into();
-}
-
-fn project(
-    records: Vec<TerminalInfo>,
-    saved: Option<(&SavedTabs, &str)>,
-    named: &std::collections::BTreeMap<String, String>,
-) -> Layout {
-    let (tabs, scope) = saved.unzip();
-    let mut placements = core::tmux_placements(tabs, scope, named);
-    let mut layout = Layout::default();
-    let mut endpoints = HashSet::new();
-    for info in records {
-        if info.state != RunState::Running || !info.id.is_tmux() {
-            continue;
-        }
-        let Some(endpoint) = sheprd_core_client::convert::chat_endpoint(&info) else {
-            continue;
-        };
-        if !endpoints.insert(endpoint.clone()) {
-            continue;
-        }
-        let (workspace, name) = placements.remove(&info.id).unzip();
-        let workspace = workspace
-            .or_else(|| {
-                sheprd_session::labelled_workspace(&info.labels)
-                    .map(|w| sessions::join_id(w.session, w.id))
-            })
-            .unwrap_or_else(|| UNLISTED.to_owned());
-        let row = match layout.workspaces.iter().position(|w| w.id == workspace) {
-            Some(i) => &mut layout.workspaces[i],
-            None => {
-                let kept = saved
-                    .and_then(|(tabs, scope)| tabs.workspaces(scope).find(|w| w.id == workspace));
-                layout.workspaces.push_mut(Workspace {
-                    label: kept.map_or_else(|| "tmux".to_owned(), |w| w.label.clone()),
-                    cwd: kept
-                        .map(|w| w.cwd.clone())
-                        .or_else(|| {
-                            info.cwd
-                                .as_ref()
-                                .and_then(|p| p.to_str())
-                                .map(str::to_owned)
-                        })
-                        .unwrap_or_default(),
-                    id: workspace,
-                    branch: None,
-                    worktree: None,
-                    session: None,
-                    chats: Vec::new(),
-                    terminals: Vec::new(),
-                })
-            }
-        };
-        let pane = crate::control::favorites::tmux_pane(info.id.as_str());
-        let title = name
-            .flatten()
-            .or(info.title)
-            .or(info.name)
-            .unwrap_or_default();
-        row.chats.push(ChatRow {
-            tab: pane.clone(),
-            pane,
-            endpoint,
-            agent: info.reporter,
-            named: !title.trim().is_empty(),
-            title,
-            status: info.agent,
-        });
-        layout.working += usize::from(info.agent == AgentStatus::Working);
-        if endpoints.len() >= MAX_CHATS {
-            break;
-        }
-    }
-    if !layout.workspaces.is_empty() {
-        layout.connected = true;
-        layout.boot = "tmux".to_owned();
-    }
-    layout
+    project::BOOT.clone_into(&mut layout.boot);
 }
 
 #[cfg(test)]
