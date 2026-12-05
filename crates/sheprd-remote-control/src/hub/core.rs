@@ -4,7 +4,7 @@
 mod arrange;
 pub(crate) use arrange::{Keeper, arrangeable};
 mod chats;
-mod checkouts;
+pub(super) mod checkouts;
 mod convert;
 mod create;
 #[cfg(feature = "tmux")]

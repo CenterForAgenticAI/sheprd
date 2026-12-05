@@ -110,7 +110,13 @@ impl Spaces {
                 }
             }
             if workspace.label.is_empty() {
-                workspace.label = names.name(place.as_deref().unwrap_or(space.folder()));
+                // Named for the folder its first terminal is in, so it is
+                // there too: listed under that folder's checkout, if any,
+                // and a new worktree or tab from a phone starts from it.
+                if let Some(place) = place {
+                    workspace.cwd = place;
+                }
+                workspace.label = names.name(&workspace.cwd);
             }
             layout.workspaces.push(workspace);
         }
