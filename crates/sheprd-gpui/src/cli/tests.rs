@@ -14,6 +14,7 @@ mod cloud_exec;
 mod cloud_images;
 mod cloud_setup;
 mod control_commands;
+mod demo;
 mod fleet;
 mod host_pause_tag;
 mod language;

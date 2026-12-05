@@ -136,6 +136,30 @@ most 20 seconds after starting the app, then exits 7. Explorer's **Open in
 Sheprd** entry, which both Windows installers add, runs this command through
 `sheprd-launcher.exe`, so no console window appears.
 
+### Demo
+
+A demo is a second Sheprd with made-up projects, terminals, and agents, in a
+profile of its own under `<state>/demo/` ([plan](demo-mode-plan.md)). It
+joins a made-up herdr-core, runs no program, reads none of your sign-ins,
+settings, or ports, and leaves your own sessions alone. The app menu's **Try
+the Demo…** and `sheprd --demo` open one too; in the demo, the menu and the
+violet strip at the window's foot offer **Start Over** and **Exit Demo**.
+These commands run here, whether or not your own Sheprd runs.
+
+| Command | What it does |
+| --- | --- |
+| `demo [status]` | Every demo profile, newest first: whether a demo runs in it, its process, and how many journal entries it holds |
+| `demo start` | Open a demo in a new profile; profiles no demo runs in are removed after two minutes |
+| `demo stop` | Ask every running demo to quit. Exits 4 when none runs |
+| `demo reset` | Stop running demos and open a fresh one |
+| `demo journal [--lines N]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved (default 50 entries). Exits 4 when there is no demo |
+
+To drive a running demo, run any other command in its profile's environment:
+`env -i HOME=P/home XDG_STATE_HOME=P/state XDG_CONFIG_HOME=P/config sheprd
+tab list`, where `P` is the profile `demo status` prints. `just test-demo`
+does that for every panel and tab, and fails if the demo started a process or
+opened a network socket.
+
 ### The app's own tabs
 
 | Command | What it does |

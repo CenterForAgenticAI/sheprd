@@ -1,0 +1,20 @@
+//! Demo mode: `error-demo.ftl`.
+
+use super::Localize;
+use crate::{demo::Error, i18n::fl};
+
+impl Localize for Error {
+    fn localize(&self) -> String {
+        match self {
+            // keep-sorted start
+            Self::Core(error) => fl!("error-demo-core", error = error.to_string()),
+            Self::Io(error) => fl!("error-demo-io", error = error.to_string()),
+            Self::NoState => fl!("error-demo-no-state"),
+            Self::NotRunning => fl!("error-demo-not-running"),
+            Self::Profile(path) => fl!("error-demo-profile", path = path.display().to_string()),
+            Self::Quit(error) => fl!("error-demo-quit", error = error.to_string()),
+            Self::Unsupported => fl!("error-demo-unsupported"),
+            // keep-sorted end
+        }
+    }
+}

@@ -25,7 +25,10 @@ actions!(
         ShowUpdatePreview,
         ShowUpdateDownloadPreview,
         ShowUpdateHomebrewPreview,
-        ToggleSlowAnimations
+        ToggleSlowAnimations,
+        TryDemo,
+        ResetDemo,
+        ExitDemo
     ]
 );
 

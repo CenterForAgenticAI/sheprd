@@ -221,6 +221,9 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
     cx.on_action(|_: &ShowLogs, cx| log_window::open(cx));
+    cx.on_action(|_: &crate::actions::TryDemo, cx| crate::demo::ui::try_demo(cx));
+    cx.on_action(|_: &crate::actions::ResetDemo, cx| crate::demo::ui::reset(cx));
+    cx.on_action(|_: &crate::actions::ExitDemo, cx| cx.quit());
     cx.on_action(|action: &crate::actions::TogglePseudoLocale, cx| {
         crate::i18n::toggle_pseudo(action.pseudo, cx);
     });

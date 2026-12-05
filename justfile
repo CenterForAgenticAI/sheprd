@@ -108,6 +108,12 @@ test-sidebar:
     cargo test --locked -p sheprd-gpui --features integration-test --test live_gui native_sidebar -- --ignored --nocapture --test-threads=1
 
 # Native hover/scroll CPU scene budget in milliseconds, calibrated for this machine.
+# Opens a demo in a private state folder, shows every panel and tab, and
+# fails if it started a process or opened a network socket. Needs a desktop.
+test-demo:
+    cargo build --locked -p sheprd-gpui
+    bash scripts/demo-check.sh target/debug/sheprd
+
 test-perf budget="30":
     cargo build --locked --release -p sheprd-gpui --features integration-test
     HERDR_PERF_P95_MS="{{budget}}" target/release/sheprd --performance-test

@@ -437,6 +437,10 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
             ],
         },
     ];
+    // Under About: the demo's own items in the demo, else the way into it.
+    if let Some(app) = menus.first_mut() {
+        app.items.splice(1..1, crate::demo::ui::menu_items());
+    }
     if config.features.qa_menu {
         menus.push(qa_menu());
     }

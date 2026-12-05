@@ -84,6 +84,10 @@ fn run(
 }
 
 fn scan(system: &mut System, sampler: &mut process::Sampler, user: u32) -> Result<Vec<Listener>> {
+    // The demo lists no port of this machine's.
+    if crate::demo::active() {
+        return Ok(Vec::new());
+    }
     let sockets = scan::read().map_err(Error::Scan)?;
     Ok(process::describe(system, sampler, sockets, user))
 }

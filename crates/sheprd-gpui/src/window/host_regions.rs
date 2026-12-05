@@ -74,10 +74,12 @@ impl SheprdWindow {
             } else {
                 0.
             },
-            build: if env!("HERDR_BUILD_WORKTREE") == "1" && !self.zen_layout() {
-                crate::worktree_banner::HEIGHT
-            } else {
+            build: if self.zen_layout() {
                 0.
+            } else if env!("HERDR_BUILD_WORKTREE") == "1" {
+                crate::worktree_banner::HEIGHT + crate::demo::ui::height()
+            } else {
+                crate::demo::ui::height()
             },
             devices: if self.device_footer_shown() {
                 crate::sidebar::DEVICE_FOOTER_HEIGHT

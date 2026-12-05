@@ -6,6 +6,7 @@ mod app;
 mod batch;
 mod browser;
 mod chat;
+mod demo;
 mod exec;
 mod fleet;
 mod hosts;
@@ -32,6 +33,7 @@ pub use app::{AppCommand, UiCommand, WindowCommand};
 pub use batch::BatchCommand;
 pub use browser::{BrowserCommand, Placement};
 pub use chat::{BriefSource, ChatCommand, ChatPrCommand};
+pub use demo::DemoCommand;
 pub use exec::ExecCommand;
 pub use fleet::FleetCommand;
 pub use hosts::{
@@ -94,6 +96,7 @@ pub enum ControlCommand {
     Lock(LockCommand),
     Notes(NotesCommand),
     Memory(MemoryCommand),
+    Demo(DemoCommand),
     /// `sheprd mcp`: an MCP server on stdio, or a client's configuration.
     #[cfg(feature = "mcp")]
     Mcp(McpCommand),
@@ -231,6 +234,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "memory",
         "What agents learned about a repository, shared by its worktrees",
+    ),
+    (
+        "demo",
+        "A demo of made-up projects and agents: start, stop, status, journal",
     ),
     #[cfg(feature = "mcp")]
     (
@@ -442,6 +449,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "lock" => ControlCommand::Lock(locks::command(args)?),
         "notes" => ControlCommand::Notes(work::notes(args)?),
         "memory" => ControlCommand::Memory(memory::memory(args)?),
+        "demo" => ControlCommand::Demo(demo::demo(args)?),
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),

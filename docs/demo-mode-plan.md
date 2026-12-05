@@ -1,6 +1,11 @@
 # Demo mode plan
 
-Status: phase 0 (spike) done, 2026-12-05; see "Spike results" at the end.
+Status, 2026-12-05:
+- Phase 0 (the spike) is done; see "Spike results" at the end.
+- Phase 1 is done except Windows. It has the banner, the menu items, the
+  violet icon, `sheprd demo start|stop|status|reset|journal`, profile
+  cleanup, and `just test-demo`. Port and GPU scanners do not run in the
+  demo.
 
 ## Goal
 
