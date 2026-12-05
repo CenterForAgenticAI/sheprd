@@ -15,6 +15,7 @@ use crate::{
     wire::Status,
 };
 use std::{
+    collections::HashMap,
     net::SocketAddr,
     sync::Arc,
     time::{Duration, Instant},
@@ -24,10 +25,39 @@ use tokio::sync::{mpsc, oneshot};
 /// How long the relay serves a DNS-01 value: long enough for a CA to check
 /// it from several places, short enough that a stale one goes on its own.
 pub const ACME_LIFETIME: Duration = Duration::from_secs(10 * 60);
+/// Rolling window over which distinct hosts publishing a DNS-01 challenge
+/// count against [`crate::Limits::max_acme_hosts_per_week`]. Matches Let's
+/// Encrypt's 7-day registered-domain issuance window.
+pub const ACME_HOST_WINDOW: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Questions one address may ask the web zone's DNS a minute. A public
 /// resolver asks for many users, so this is generous; answers are small,
 /// so the server amplifies little.
 pub const LOOKUPS_PER_MINUTE: u32 = 6_000;
+
+/// Rolling weekly budget of distinct hosts allowed to publish a DNS-01
+/// challenge through this relay, so listener churn cannot exhaust the zone's
+/// shared CA issuance limit.
+#[derive(Debug, Default)]
+pub(crate) struct AcmeHosts {
+    first_seen: HashMap<HostLabel, Instant>,
+}
+
+impl AcmeHosts {
+    /// Returns whether `host` may publish a DNS-01 challenge at `now` under
+    /// `limit`, recording it on first admission within [`ACME_HOST_WINDOW`].
+    pub(crate) fn allow(&mut self, host: HostLabel, now: Instant, limit: usize) -> bool {
+        self.first_seen
+            .retain(|_, first| now.saturating_duration_since(*first) < ACME_HOST_WINDOW);
+        if self.first_seen.contains_key(&host) {
+            return true;
+        }
+        if self.first_seen.len() >= limit {
+            return false;
+        }
+        self.first_seen.insert(host, now);
+        true
+    }
+}
 
 impl Hub {
     /// The zone web shares are reached under, when the relay offers them.
@@ -44,7 +74,8 @@ impl Hub {
             return Status::Unsupported;
         }
         let host = HostLabel::of(&route);
-        let mut state = self.state();
+        let mut guard = self.state();
+        let state = &mut *guard;
         // Two routes with one 80-bit label: never in practice, and refused
         // rather than letting one reach the other's browsers.
         if on
@@ -60,6 +91,9 @@ impl Hub {
         };
         if listener.generation != generation {
             return Status::Offline;
+        }
+        if on && !listener.web && state.web_hosts.len() >= self.limits.max_web_hosts {
+            return Status::Busy;
         }
         listener.web = on;
         if on {
@@ -86,14 +120,27 @@ impl Hub {
         if self.web_zone.is_none() {
             return Status::Unsupported;
         }
-        let mut state = self.state();
+        let mut guard = self.state();
+        let state = &mut *guard;
         let Some(listener) = state.listeners.get_mut(&route) else {
             return Status::Offline;
         };
         if listener.generation != generation || !listener.web {
             return Status::Offline;
         }
-        listener.acme = value.map(|value| (value, Instant::now()));
+        let Some(value) = value else {
+            listener.acme = None;
+            return Status::Ok;
+        };
+        let now = Instant::now();
+        let host = HostLabel::of(&route);
+        if !state
+            .acme_hosts
+            .allow(host, now, self.limits.max_acme_hosts_per_week)
+        {
+            return Status::Busy;
+        }
+        listener.acme = Some((value, now));
         Status::Ok
     }
 

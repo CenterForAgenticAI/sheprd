@@ -18,6 +18,9 @@ mod web;
 
 pub use access::Access;
 pub use guards::{Buffer, Permit, Registration, Session, Slot, Unclaimed, Waiting};
+#[cfg(test)]
+pub(crate) use web::ACME_HOST_WINDOW;
+pub(crate) use web::AcmeHosts;
 
 use crate::{
     Limits, RouteId, SessionId,
@@ -123,6 +126,8 @@ struct State {
     sessions: HashMap<u64, Live>,
     /// Dials and sessions in total.
     slots: usize,
+    /// Distinct hosts that published a DNS-01 ACME challenge in the last week.
+    acme_hosts: AcmeHosts,
     /// The route of each host label whose listener turned web shares on.
     web_hosts: HashMap<HostLabel, RouteId>,
     /// Browsers' dials and sessions held against each route.

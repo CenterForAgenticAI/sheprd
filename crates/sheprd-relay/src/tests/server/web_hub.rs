@@ -268,3 +268,86 @@ fn web_visits_from_many_addresses_are_rate_limited_per_route() {
             .is_ok()
     );
 }
+
+fn numbered_route(seed: u8) -> RouteId {
+    RouteId::of(signing_key(seed).verifying_key())
+}
+
+#[test]
+fn web_enabled_hosts_are_capped_per_relay() {
+    let hub = hub(Limits {
+        max_web_hosts: 2,
+        ..Limits::default()
+    });
+    let first = hub.register(numbered_route(10), LISTENER).unwrap();
+    let second = hub.register(numbered_route(11), LISTENER).unwrap();
+    let third = hub.register(numbered_route(12), LISTENER).unwrap();
+
+    assert_eq!(first.set_web(true), Status::Ok);
+    assert_eq!(second.set_web(true), Status::Ok);
+    // Re-enabling an already-enabled listener stays idempotent.
+    assert_eq!(first.set_web(true), Status::Ok);
+    // A third concurrent host is refused while both slots are held.
+    assert_eq!(third.set_web(true), Status::Busy);
+
+    // Turning web shares off frees the slot.
+    assert_eq!(first.set_web(false), Status::Ok);
+    assert_eq!(third.set_web(true), Status::Ok);
+    assert_eq!(first.set_web(true), Status::Busy);
+
+    // Disconnecting also frees the slot.
+    drop(second);
+    assert_eq!(first.set_web(true), Status::Ok);
+}
+
+#[test]
+fn acme_challenges_are_capped_per_relay_even_across_listener_churn() {
+    use crate::hub::{ACME_HOST_WINDOW, AcmeHosts};
+    use std::time::{Duration, Instant};
+
+    let hub = hub(Limits {
+        max_web_hosts: 2,
+        max_acme_hosts_per_week: 2,
+        ..Limits::default()
+    });
+
+    // Two distinct hosts publish challenges and disconnect, freeing their
+    // concurrent web-host slots while keeping their weekly issuance slots spent.
+    let first_route = numbered_route(20);
+    let first = hub.register(first_route, LISTENER).unwrap();
+    assert_eq!(first.set_web(true), Status::Ok);
+    assert_eq!(first.set_acme(Some(acme())), Status::Ok);
+    // Retrying or clearing on the same host does not spend another slot.
+    assert_eq!(first.set_acme(Some(acme())), Status::Ok);
+    assert_eq!(first.set_acme(None), Status::Ok);
+    drop(first);
+
+    let second = hub.register(numbered_route(21), LISTENER).unwrap();
+    assert_eq!(second.set_web(true), Status::Ok);
+    assert_eq!(second.set_acme(Some(acme())), Status::Ok);
+    drop(second);
+
+    // A third distinct host can still enable web shares (if it already holds a
+    // cert), but cannot publish a DNS-01 challenge once the weekly cap is full.
+    let third_route = numbered_route(22);
+    let third = hub.register(third_route, LISTENER).unwrap();
+    assert_eq!(third.set_web(true), Status::Ok);
+    assert_eq!(third.set_acme(Some(acme())), Status::Busy);
+    assert_eq!(hub.acme_value(&HostLabel::of(&third_route)), None);
+    // Clearing always succeeds even when the budget is full.
+    assert_eq!(third.set_acme(None), Status::Ok);
+
+    // An already-admitted host reconnecting within the week can still retry.
+    let first_again = hub.register(first_route, LISTENER).unwrap();
+    assert_eq!(first_again.set_web(true), Status::Ok);
+    assert_eq!(first_again.set_acme(Some(acme())), Status::Ok);
+
+    // Entries expire after the 7-day rolling window.
+    let mut budget = AcmeHosts::default();
+    let start = Instant::now();
+    let host_a = HostLabel::of(&numbered_route(30));
+    let host_b = HostLabel::of(&numbered_route(31));
+    assert!(budget.allow(host_a, start, 1));
+    assert!(!budget.allow(host_b, start + Duration::from_secs(60), 1));
+    assert!(budget.allow(host_b, start + ACME_HOST_WINDOW, 1));
+}

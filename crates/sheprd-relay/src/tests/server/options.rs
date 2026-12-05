@@ -202,7 +202,7 @@ fn listener_silence_and_auto_ban_are_settings_for_tests_and_private_relays() {
 }
 
 #[test]
-fn an_open_relay_refuses_an_unisolated_web_zone_without_acknowledgement() {
+fn every_relay_refuses_an_unisolated_web_zone_without_acknowledgement() {
     use crate::serve::check_web_zone;
 
     let open = parse(&["--web-zone", "fra1.sheprd-relay.dev"], &[])
@@ -230,5 +230,17 @@ fn an_open_relay_refuses_an_unisolated_web_zone_without_acknowledgement() {
     .unwrap()
     .unwrap();
     assert!(!private.web_zone_isolated);
-    assert!(check_web_zone(&private, &zone).is_ok());
+    assert!(matches!(
+        check_web_zone(&private, &zone),
+        Err(Error::UnisolatedWebZone { .. })
+    ));
+
+    let private_isolated = parse(
+        &["--web-zone", "fra1.sheprd-relay.dev", "--web-zone-isolated"],
+        &[("RELAY_LISTEN_TOKEN", "a-private-relay-listen-token")],
+    )
+    .unwrap()
+    .unwrap();
+    assert!(private_isolated.web_zone_isolated);
+    assert!(check_web_zone(&private_isolated, &zone).is_ok());
 }

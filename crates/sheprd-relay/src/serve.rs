@@ -356,24 +356,17 @@ pub async fn serve(options: Options) -> Result<()> {
 }
 
 /// Checks browser site-isolation acknowledgement before serving web shares
-/// under `zone`. Open multi-tenant relays must confirm `*.ZONE` is on the
-/// Public Suffix List (`--web-zone-isolated`) so one listener cannot toss
-/// cookies onto another's share; private relays log a warning until set.
+/// under `zone`. Every relay with a web zone — open or token-protected —
+/// must confirm `*.ZONE` is on the Public Suffix List (`--web-zone-isolated`)
+/// so one listener cannot toss cookies onto another's share or the parent
+/// registered domain.
 pub(crate) fn check_web_zone(options: &Options, zone: &Zone) -> Result<()> {
     if options.web_zone_isolated {
         return Ok(());
     }
-    let open = options.listen_token.is_none() && options.listen_token_file.is_none();
-    if open {
-        return Err(Error::UnisolatedWebZone {
-            zone: zone.to_string(),
-        });
-    }
-    tracing::warn!(
-        zone = %zone,
-        "web shares under this zone share browser cookies until '*.{zone}' is on the Public Suffix List; pass --web-zone-isolated once listed"
-    );
-    Ok(())
+    Err(Error::UnisolatedWebZone {
+        zone: zone.to_string(),
+    })
 }
 
 /// Starts web shares under `zone`: the TCP port browsers reach, routed by

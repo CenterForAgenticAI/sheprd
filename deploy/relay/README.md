@@ -215,12 +215,12 @@ Check it with `dig +norec @203.0.113.5 a.aaaaaaaaaaaaaaaa.fra1.sheprd-relay.dev`
 which answers the relay's address, and `dig CAA fra1.sheprd-relay.dev`,
 which answers `0 issue "letsencrypt.org; validationmethods=dns-01"`.
 
-Before offering web shares on a public relay, the parent domain needs a
-Public Suffix List entry (`*.sheprd-relay.dev`), so browsers keep shares'
-cookies apart, and an abuse contact on its apex. An open relay (one without
-`RELAY_LISTEN_TOKEN` or `RELAY_LISTEN_TOKEN_FILE`) refuses to start with
+Before offering web shares on any relay, the parent domain needs a Public
+Suffix List entry (`*.sheprd-relay.dev`), so browsers keep shares' cookies
+apart from each other and from the parent domain, and an abuse contact on its
+apex. Every relay (open or token-protected) refuses to start with
 `RELAY_WEB_ZONE` until `RELAY_WEB_ZONE_ISOLATED=1` (`--web-zone-isolated`)
-confirms the PSL entry is in place; a private relay logs a warning without it.
+confirms the PSL entry is in place.
 
 ## Any host with Docker
 

@@ -50,7 +50,7 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  record. Off without it.
   --web-zone-isolated            Confirm that *.ZONE is on the Public Suffix
                                  List so browsers keep shares' cookies apart.
-                                 Required with --web-zone on an open relay.
+                                 Required with --web-zone.
   --web-listen ADDRESS           TCP for web shares, routed by TLS server name
                                  (default 127.0.0.1:8444; clients reach it on 443)
   --web-fallback HOST:PORT       Where TLS for any other name goes, with a PROXY
@@ -60,6 +60,10 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  clients reach it on 53)
   --web-address IPS              The addresses names in the zone resolve to,
                                  comma-separated: this relay's public IPv4 and IPv6
+  --max-web-hosts N              Listeners with web shares enabled at once
+                                 (default 32)
+  --max-acme-hosts-per-week N    Distinct hosts allowed to publish a DNS-01
+                                 challenge per 7 days (default 25)
   --max-web-sessions-per-route N Browsers' connections per listener (default 16)
   --web-visits-per-minute N      Browsers' connections per address and per listener
                                  (default 240)
@@ -156,6 +160,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("listen-token-file", Kind::File),
     ("listener-silence", Kind::Duration),
     ("listens-per-minute", Kind::Count),
+    ("max-acme-hosts-per-week", Kind::Count),
     ("max-buffer", Kind::Bytes),
     ("max-connections", Kind::Count),
     ("max-connections-per-ip", Kind::Count),
@@ -168,6 +173,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("max-sessions-per-key", Kind::Count),
     ("max-sessions-per-route", Kind::Count),
     ("max-transfer-per-hour", Kind::Bytes),
+    ("max-web-hosts", Kind::Count),
     ("max-web-sessions-per-route", Kind::Count),
     ("metrics", Kind::Address),
     ("metrics-token-file", Kind::File),
@@ -242,7 +248,7 @@ pub struct Options {
     /// The zone web shares are reached under; without it, they are off.
     pub web_zone: Option<crate::web_share::Zone>,
     /// Operator confirms `*.ZONE` is on the Public Suffix List so browsers
-    /// keep shares' cookies apart; required with `web_zone` on open relays.
+    /// keep shares' cookies apart; required with `web_zone`.
     pub web_zone_isolated: bool,
 }
 
@@ -428,6 +434,7 @@ impl Options {
             }
             "listener-silence" => limits.listener_silence = duration()?,
             "listens-per-minute" => limits.listens_per_minute = per_minute()?,
+            "max-acme-hosts-per-week" => limits.max_acme_hosts_per_week = count()?,
             "max-buffer" => limits.max_buffer = bytes()?,
             "max-connections" => limits.max_connections = count()?,
             "max-connections-per-ip" => limits.max_connections_per_ip = count()?,
@@ -446,6 +453,7 @@ impl Options {
             "max-sessions-per-key" => limits.max_sessions_per_key = count()?,
             "max-sessions-per-route" => limits.max_sessions_per_route = count()?,
             "max-transfer-per-hour" => limits.max_transfer_per_hour = bytes()?,
+            "max-web-hosts" => limits.max_web_hosts = count()?,
             "max-web-sessions-per-route" => limits.max_web_sessions_per_route = count()?,
             "metrics" if text == "off" => self.metrics = None,
             "metrics" => self.metrics = Some(text.parse().map_err(|_| invalid())?),

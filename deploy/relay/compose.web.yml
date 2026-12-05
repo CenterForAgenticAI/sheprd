@@ -16,7 +16,7 @@ services:
   relay:
     environment:
       RELAY_WEB_ZONE: ${RELAY_WEB_ZONE:?set RELAY_WEB_ZONE}
-      # Set to 1 once *.RELAY_WEB_ZONE is on the Public Suffix List (required on open relays).
+      # Set to 1 once *.RELAY_WEB_ZONE is on the Public Suffix List (required with RELAY_WEB_ZONE).
       RELAY_WEB_ZONE_ISOLATED: ${RELAY_WEB_ZONE_ISOLATED:-0}
       # What names in the zone resolve to: this droplet's public addresses.
       RELAY_WEB_ADDRESS: ${RELAY_WEB_ADDRESS:?set RELAY_WEB_ADDRESS}
