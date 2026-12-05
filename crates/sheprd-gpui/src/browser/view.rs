@@ -16,6 +16,7 @@ use std::{
 };
 
 mod agent_tab;
+mod closed_project_prune;
 mod closed_workspaces;
 pub(in crate::browser) mod present;
 mod render;

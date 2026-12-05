@@ -7,7 +7,8 @@
 #
 # Actions, default `setup warm`:
 #   resize  grow each VM (stops and restarts it through its LaunchAgent)
-#   setup   install Rust and the packages CI needs, and the runner's PATH
+#   setup   install Rust and the packages CI needs, the runner's PATH, and
+#           the hook that refuses jobs not running members' code
 #   warm    build main once in the runner's checkout, runner stopped meanwhile
 #   wait    wait for every warm build to end, then print `status`
 #   status  each VM's size, runner, and last warm build
@@ -23,7 +24,7 @@ hosts=()
 for argument in "$@"; do
   case "$argument" in
     resize | setup | warm | wait | status) actions+=("$argument") ;;
-    -h | --help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option: $argument" >&2; exit 64 ;;
     *) hosts+=("$argument") ;;
   esac
@@ -43,7 +44,8 @@ remote=/tmp/sheprd-ci-runners
 run_host() {
   local host="$1"
   ssh -o BatchMode=yes "$host" "mkdir -p $remote" &&
-    scp -q "$here/host.sh" "$here/guest-setup.sh" "$here/guest-warm.sh" "$host:$remote/" &&
+    scp -q "$here/host.sh" "$here/guest-setup.sh" "$here/guest-warm.sh" \
+      "$here/guest-job-started.sh" "$host:$remote/" &&
     ssh -o BatchMode=yes "$host" "env ${sizes[*]:-} /bin/bash $remote/host.sh ${actions[*]}" 2>&1 |
     sed "s/^/[$host] /"
 }
