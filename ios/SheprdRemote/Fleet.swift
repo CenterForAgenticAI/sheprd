@@ -522,6 +522,11 @@ final class Fleet {
         Task { await links[store.key.device]?.unwatch(.term(pane: store.key.pane)) }
     }
 
+    /// Whether a screen shows `key`, as a chat or as a terminal.
+    func shows(_ key: PaneKey) -> Bool {
+        chatViewers[key] != nil || termViewers[key] != nil
+    }
+
     /// One view of `key` closed; whether it was the last.
     private static func release(_ key: PaneKey, from viewers: inout [PaneKey: Int]) -> Bool {
         let left = (viewers[key] ?? 1) - 1
