@@ -88,6 +88,22 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
             ),
             Asked::Show,
         ),
+        PhoneCommand::Paste { device, text } => {
+            let text = match text {
+                Some(text) => text,
+                None => piped_paste()?,
+            };
+            (
+                drive(
+                    device,
+                    Command::Paste {
+                        text,
+                        from: from(context),
+                    },
+                ),
+                Asked::Paste,
+            )
+        }
         PhoneCommand::Open { device, target } => {
             let command = open(target, context)?;
             (drive(device, command), Asked::Open)
@@ -97,6 +113,36 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
         Response::Phone { answer } => output(&answer, asked),
         response => Err(unexpected(response)),
     }
+}
+
+/// The text piped on standard input for `paste`, as it is. A terminal is
+/// refused: what is typed there would be shown on screen, and a command
+/// waiting on it would look stuck.
+fn piped_paste() -> crate::Result<String> {
+    use std::io::{IsTerminal as _, Read as _};
+    let invalid = |message: &str| crate::control::Error::Rejected {
+        code: ErrorCode::InvalidRequest,
+        message: message.into(),
+    };
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return Err(invalid(
+            "Give the text, or pipe it in: phone paste reads standard input only from a pipe",
+        )
+        .into());
+    }
+    let limit = sheprd_remote_control::control::phone::MAX_PASTE_BYTES;
+    let mut bytes = Vec::new();
+    stdin
+        .lock()
+        .take(u64::try_from(limit).unwrap_or(u64::MAX) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| invalid(&format!("Could not read standard input: {error}")))?;
+    let text = String::from_utf8(bytes).map_err(|_| invalid("The piped text is not UTF-8"))?;
+    if !sheprd_remote_control::control::phone::valid_paste(&text) {
+        return Err(invalid("The piped text must be 1 byte to 16 KiB, with no NUL").into());
+    }
+    Ok(text)
 }
 
 fn drive(device: Option<String>, command: Command) -> Ask {
@@ -152,6 +198,7 @@ pub(super) enum Asked {
     State,
     Open,
     Show,
+    Paste,
 }
 
 const NO_PHONE: &str = "No phone that lets agents open screens is connected: the Sheprd app must be open on it, with Let agents open screens on for this computer";
@@ -192,6 +239,7 @@ fn done(phone: &Phone, state: &PhoneState, asked: Asked) -> String {
     let name = &phone.name;
     match asked {
         Asked::Show => format!("Shown on {name}"),
+        Asked::Paste => format!("Copied to {name}'s clipboard"),
         _ if state.locked => format!("{name} is locked"),
         Asked::Open => match &state.screen {
             Some(screen) => format!("{name} shows {}", label(screen)),

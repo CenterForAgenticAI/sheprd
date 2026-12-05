@@ -97,6 +97,30 @@ fn phone_show_takes_the_rest_as_its_note() {
 }
 
 #[test]
+fn phone_paste_takes_its_words_or_reads_a_pipe() {
+    assert_eq!(
+        command(&["phone", "paste", "--device", "iPhone", "git", "status"]),
+        PhoneCommand::Paste {
+            device: Some("iPhone".into()),
+            text: Some("git status".into())
+        }
+    );
+    // No words: the client reads the text piped in.
+    assert_eq!(
+        command(&["phone", "paste"]),
+        PhoneCommand::Paste {
+            device: None,
+            text: None
+        }
+    );
+    let long = "x".repeat(16 * 1024 + 1);
+    assert!(matches!(
+        parse(&["phone", "paste", &long]),
+        Err(CliError::InvalidValue(_))
+    ));
+}
+
+#[test]
 fn phone_guidance_and_settings_targets() {
     use sheprd_remote_control::control::phone::{Highlight, SettingsPage};
     for page in SettingsPage::ALL {

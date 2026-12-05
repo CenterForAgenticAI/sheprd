@@ -111,6 +111,18 @@ struct AgentControlTests {
         }
     }
 
+    @Test func decodesAPasteVerbatimWithinTheComputersBounds() throws {
+        #expect(try event(#"{"type":"drive","id":4,"command":"paste","text":"  tok\nen ","from":{"screen":"chat","pane":"p1"}}"#)
+            == .drive(id: 4, command: .paste(text: "  tok\nen ", from: .chat(pane: "p1"))))
+        #expect(try event(#"{"type":"drive","id":4,"command":"paste","text":"git status"}"#)
+            == .drive(id: 4, command: .paste(text: "git status")))
+        #expect(AgentCommand.validPaste("x"))
+        #expect(AgentCommand.validPaste(String(repeating: "é", count: AgentCommand.maxPasteBytes / 2)))
+        #expect(!AgentCommand.validPaste(String(repeating: "é", count: AgentCommand.maxPasteBytes / 2 + 1)))
+        #expect(!AgentCommand.validPaste(""))
+        #expect(!AgentCommand.validPaste("a\u{0}b"))
+    }
+
     @Test func decodesALuauPushAndASnapshotAndAnswersThem() throws {
         #expect(try event(#"{"type":"drive","id":3,"command":"luau","screen":"pull-requests","files":{"main.luau":"return 1"}}"#)
             == .drive(id: 3, command: .luau(screen: "pull-requests", files: ["main.luau": "return 1"])))

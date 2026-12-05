@@ -249,6 +249,13 @@ fn resolve(state: &State, command: Command) -> Result<Drive, Answer> {
             });
         }
         Command::Show { .. } => return Err(Answer::Invalid),
+        Command::Paste { text, from } if phone::valid_paste(&text) => {
+            return Ok(Drive::Paste {
+                text,
+                from: from.and_then(|pane| pane_screen(state, &layout, pane)),
+            });
+        }
+        Command::Paste { .. } => return Err(Answer::Invalid),
         Command::OpenPane { pane } if !phone::valid_id(&pane) => return Err(Answer::Invalid),
         Command::OpenPane { pane } => match pane_screen(state, &layout, pane) {
             Some(screen) => screen,

@@ -1,6 +1,8 @@
 import Foundation
 import os
 import SheprdRemoteCore
+import UIKit
+import UniformTypeIdentifiers
 
 private let log = Logger(subsystem: "so.pen.herdr.remote", category: "agents")
 
@@ -118,6 +120,23 @@ final class AgentControl {
             answerAfterNavigation(computer, model: model, answer: answer)
         case let .show(text, from):
             banner = Banner(computer: model.displayName(computer), text: text, note: true, from: from, device: computer.device)
+            answer(.done(state(for: computer, model: model)))
+        case let .paste(text, from):
+            guard AgentCommand.validPaste(text) else { return answer(.refused(.other)) }
+            // On this phone alone, not through Universal Clipboard, and
+            // only for a while: it may be a token.
+            UIPasteboard.general.setItems(
+                [[UTType.utf8PlainText.identifier: text]],
+                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(AgentCommand.pasteLifetime)]
+            )
+            log.notice("an agent on \(computer.name, privacy: .public) put \(text.count) characters on the clipboard")
+            // Says what happened without repeating the text, which may be
+            // a secret on a screen others can see.
+            banner = Banner(
+                computer: model.displayName(computer),
+                text: "Copied to the clipboard for 10 minutes. Paste it where you need it.",
+                note: true, from: from, device: computer.device
+            )
             answer(.done(state(for: computer, model: model)))
         case let .luau(screen, files):
             #if DEBUG

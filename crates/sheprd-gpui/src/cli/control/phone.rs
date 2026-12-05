@@ -34,6 +34,12 @@ pub enum PhoneCommand {
         device: Option<String>,
         text: String,
     },
+    /// Text for the phone's clipboard; `None` reads it from standard input,
+    /// which keeps a secret out of the command line.
+    Paste {
+        device: Option<String>,
+        text: Option<String>,
+    },
     /// A Luau screen's files, laid over its bundled ones on the phone; or,
     /// with `reset`, the bundled ones again.
     Luau {
@@ -121,6 +127,18 @@ pub(super) fn phone(args: &mut Args) -> Result<PhoneCommand, CliError> {
                 ));
             }
             PhoneCommand::Show { device, text }
+        }
+        // Words are joined as `show`'s; piped text goes as it is.
+        Some("paste") => {
+            let text = args.words()?;
+            if let Some(text) = &text
+                && !phone::valid_paste(text)
+            {
+                return Err(CliError::InvalidValue(
+                    "TEXT: at most 16 KiB, not empty, no NUL",
+                ));
+            }
+            PhoneCommand::Paste { device, text }
         }
         Some("luau") => {
             let screen = args.text_option("--screen")?;

@@ -24,6 +24,10 @@ use std::collections::BTreeMap;
 
 /// The longest note `show` puts on a phone, in characters.
 pub const MAX_TEXT_CHARS: usize = 500;
+/// The most text `paste` puts on a phone's clipboard, in bytes: room for
+/// a token, a command, or a short file, well under the live socket's
+/// message bound.
+pub const MAX_PASTE_BYTES: usize = 16 * 1024;
 /// The longest pane or workspace id an agent may name, in bytes.
 pub const MAX_ID_BYTES: usize = 256;
 /// The most phones a [`Answer::Phones`] lists.
@@ -90,6 +94,12 @@ pub fn valid_text(text: &str) -> bool {
     !text.trim().is_empty() && text.chars().count() <= MAX_TEXT_CHARS
 }
 
+/// Whether `text` may go on a phone's clipboard: not empty, within
+/// [`MAX_PASTE_BYTES`], and with no NUL, which no pasted text needs.
+pub fn valid_paste(text: &str) -> bool {
+    !text.is_empty() && text.len() <= MAX_PASTE_BYTES && !text.contains('\0')
+}
+
 /// What an agent asks of a phone, as Sheprd sends it to the daemon.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "command")]
@@ -133,6 +143,14 @@ pub enum Command {
     },
     /// A picture of what the phone shows.
     Snapshot,
+    /// Puts `text` on the phone's clipboard, for its person to paste, and
+    /// says so on a note. The phone keeps it there alone, not on their
+    /// other devices, and for 10 minutes only.
+    Paste {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+    },
 }
 
 /// What the daemon tells a phone to do, on the live socket as
@@ -171,6 +189,12 @@ pub enum Drive {
     /// The phone uploads a picture of its window (`/api/agent/snapshot`)
     /// and answers with its upload's id.
     Snapshot,
+    /// A phone that does not know it refuses it as `other`.
+    Paste {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<Screen>,
+    },
 }
 
 /// What the phone shows, as it reports it.
@@ -271,7 +295,8 @@ pub enum Answer {
     Ambiguous,
     /// No pane or workspace of that id on this computer.
     NotFound,
-    /// An id or note out of bounds ([`valid_id`], [`valid_text`]).
+    /// An id, note, or paste out of bounds ([`valid_id`], [`valid_text`],
+    /// [`valid_paste`]).
     Invalid,
     /// The phone said nothing within [`super::ASK_WAIT`].
     NoAnswer {

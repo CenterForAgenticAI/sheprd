@@ -86,10 +86,24 @@ public enum AgentCommand: Hashable, Sendable {
     case luau(screen: String, files: [String: String])
     /// A picture of what the app shows, uploaded for the agent.
     case snapshot
+    /// Put `text` on the clipboard for the person to paste, as it is.
+    case paste(text: String, from: AgentScreen? = nil)
     /// A command, or a screen, this app does not know: refused as `other`.
     case unknown
 
     enum CodingKeys: String, CodingKey { case command, to, text, highlight, target, from, screen, files }
+
+    /// The most a paste may hold, in UTF-8 bytes, as the computer bounds
+    /// it (`MAX_PASTE_BYTES`).
+    public static let maxPasteBytes = 16 * 1024
+    /// How long a paste stays on the clipboard: long enough to switch apps
+    /// and paste, short enough that a token does not linger.
+    public static let pasteLifetime: TimeInterval = 10 * 60
+
+    /// Whether `text` may go on the clipboard, as the computer checks it.
+    public static func validPaste(_ text: String) -> Bool {
+        !text.isEmpty && text.utf8.count <= maxPasteBytes && !text.unicodeScalars.contains("\0")
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -112,6 +126,7 @@ public enum AgentCommand: Hashable, Sendable {
                 files: try c.decodeIfPresent([String: String].self, forKey: .files) ?? [:]
             )
         case "snapshot": self = .snapshot
+        case "paste": self = .paste(text: try c.decode(String.self, forKey: .text), from: from)
         case "highlight":
             if let target = AgentHighlight(rawValue: try c.decode(String.self, forKey: .target)) { self = .highlight(target, from: from) }
             else { self = .unknown }
