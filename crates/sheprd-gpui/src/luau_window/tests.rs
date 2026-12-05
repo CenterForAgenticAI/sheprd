@@ -174,6 +174,7 @@ fn option_at_launch_opens_the_other_window() {
 mod details;
 mod devices;
 mod keys;
+mod layouts;
 mod pages;
 mod stock_chrome;
 mod turns;

@@ -2735,7 +2735,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users 0.5.3",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -3096,7 +3096,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -7440,8 +7440,8 @@ dependencies = [
 
 [[package]]
 name = "moonframe"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "anstream",
  "anstyle",
@@ -7459,16 +7459,21 @@ dependencies = [
  "moonframe-packages",
  "moonframe-providers",
  "moonframe-store",
- "notify 8.2.2",
+ "notify 9.0.0",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-application-services",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "objc2-user-notifications",
+ "objc2-vision",
  "raw-window-handle",
  "rust-embed",
  "rustix",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "toml 1.2.2+spec-1.1.0",
  "tracing",
@@ -7478,8 +7483,8 @@ dependencies = [
 
 [[package]]
 name = "moonframe-acp"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "agent-client-protocol-schema",
  "libc",
@@ -7492,8 +7497,8 @@ dependencies = [
 
 [[package]]
 name = "moonframe-core"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "chrono",
  "fluent-bundle",
@@ -7513,24 +7518,24 @@ dependencies = [
 
 [[package]]
 name = "moonframe-diagram"
-version = "1.8.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=b02238b563a07daae4ae4f66a01b75126782a7cd#b02238b563a07daae4ae4f66a01b75126782a7cd"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "gpui-kit",
 ]
 
 [[package]]
 name = "moonframe-history"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "tracing",
 ]
 
 [[package]]
 name = "moonframe-packages"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -7544,7 +7549,7 @@ dependencies = [
 [[package]]
 name = "moonframe-provider"
 version = "0.4.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "serde",
  "serde_json",
@@ -7553,8 +7558,8 @@ dependencies = [
 
 [[package]]
 name = "moonframe-providers"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "libc",
  "moonframe-core",
@@ -7564,12 +7569,13 @@ dependencies = [
  "thiserror 2.0.21",
  "toml 1.2.2+spec-1.1.0",
  "tracing",
+ "url",
 ]
 
 [[package]]
 name = "moonframe-store"
-version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+version = "1.10.0"
+source = "git+https://github.com/moonframehq/moonframe?rev=e98b843982ebd146553b69c31e7b4ab72e12eb69#e98b843982ebd146553b69c31e7b4ab72e12eb69"
 dependencies = [
  "moonframe-core",
  "rusqlite",
@@ -7861,7 +7867,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8025,7 +8031,7 @@ version = "0.7.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "680998035259dcfcafe653688bf2aa6d3e2dc05e98be6ab46afb089dc84f1df8"
 dependencies = [
- "proc-macro-crate 3.5.0",
+ "proc-macro-crate 1.3.1",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -8123,6 +8129,17 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-quartz-core 0.3.2",
  "objc2-uniform-type-identifiers",
+]
+
+[[package]]
+name = "objc2-application-services"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69282c2b5bc58fba07cb9de2113619532eb551e98efe3d8d695509ef45fbd53b"
+dependencies = [
+ "bitflags 2.13.2",
+ "libc",
+ "objc2-core-foundation",
 ]
 
 [[package]]
@@ -8228,6 +8245,7 @@ checksum = "e022c9d066895efa1345f8e33e584b9f958da2fd4cd116792e15e07e4720a807"
 dependencies = [
  "bitflags 2.13.2",
  "dispatch2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
  "objc2-io-surface",
@@ -8472,6 +8490,16 @@ dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+]
+
+[[package]]
+name = "objc2-vision"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfc194758a2d5d7540b1ad283bfb9ca318ec608991892326e95b428230b2689b"
+dependencies = [
+ "objc2 0.6.5",
  "objc2-foundation 0.3.2",
 ]
 
@@ -9833,7 +9861,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10744,7 +10772,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -10822,7 +10850,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -13069,7 +13097,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -14797,7 +14825,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

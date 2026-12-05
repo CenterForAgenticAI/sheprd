@@ -117,6 +117,53 @@ copy a build carries). It loads what is
 drawn at that moment, so a mistake in a row that only appears with an agent
 shows in the log when one appears: `unknown key` names it.
 
+## Custom layouts & live pane rearrangement
+
+Every non-classic Moonframe layout runs on Moonframe's `split-tree` component:
+
+- **Live drag resizing**: drag any split border between panes.
+- **Full-Canvas command centers**: `War Room`, `Factory Pipeline`, `Fleet Table`, `Chrono-River`, `Agent Arena`, and `Swarm Radar` open at 100% canvas width and unzoom to a resizable split when you click an agent/worktree or click **Split Pane**.
+- **⌘-drag pane moves**: hold **⌘** (or **Ctrl** on Linux/Windows) and drag any pane onto another pane's center to swap them, or onto its left/right/top/bottom edge to re-split the tree. Click **Save Layout** in the top-right bar to save the rearranged tree as a custom layout, or **Reset** to restore the layout's default splits.
+
+The top-right Layout Switcher lists the built-in window layouts alongside any
+user-created layouts discovered from `~/.config/sheprd/layouts/*.json` (via the
+`sheprd_layouts` provider). Click **+ New** in the Layout Switcher to save your
+current ⌘-dragged split tree or compose a slot-based layout (name, icon,
+left/top/right panels, activity/status bar toggles, and an optional starter
+Luau mod in `~/.config/sheprd/mods/`), or drop a JSON file directly into
+`~/.config/sheprd/layouts/`:
+
+```json
+{
+  "name": "Deep Review",
+  "description": "Top pipeline over chat with settled stream",
+  "icon": "sparkles",
+  "tree": {
+    "id": "root",
+    "kind": "row",
+    "a": { "id": "settled_agents", "kind": "leaf" },
+    "b": {
+      "id": "right-stack",
+      "kind": "column",
+      "a": { "id": "pipeline", "kind": "leaf" },
+      "b": { "id": "body", "kind": "leaf" }
+    }
+  },
+  "show_activity_bar": true,
+  "show_status_bar": true
+}
+```
+
+Legacy slot-based files (`left`, `top`, `right`, `bottom`) remain supported and
+automatically map onto `split-tree`. Leaf / slot `mod` names may reference any
+built-in composable panel (`body`, `worktrees_col`, `settled_agents`,
+`classic_stack`, `three_pane`, `worktrees`, `agents`, `project_dock`,
+`war_room`, `spaces_peek`, `issue_ledger`, `swarm_radar`, `details`,
+`pipeline`, `fleet_table`, `chrono_river`, `agent_arena`) or any custom Luau
+mod under `~/.config/sheprd/mods/<name>/main.luau`. Switching between built-in
+and custom layouts keeps `region "body"` mounted without remounting active
+terminals or chats.
+
 ## `app.sheprd`
 
 | Field | Holds |
