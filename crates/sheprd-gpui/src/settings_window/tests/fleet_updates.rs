@@ -259,9 +259,9 @@ fn fleet_host_statuses_match_local_and_remote_fleet_hosts(cx: &mut TestAppContex
             });
         Fleet::set_link_host(cx, "ssh:studio", Some("hb".into()));
         let statuses = source.read(cx).fleet_host_statuses(&view, cx);
-        let local = statuses.get("ha").expect("local host status");
+        let local = statuses.get("ha").unwrap();
         assert_eq!(local.current.as_deref(), Some(crate::APP_VERSION));
-        let remote = statuses.get("hb").expect("remote host status");
+        let remote = statuses.get("hb").unwrap();
         assert_eq!(remote.current.as_deref(), Some("20261101.1"));
         assert_eq!(remote.latest.as_deref(), Some("20261109.2"));
         assert_eq!(remote.state, FleetHostUpdateState::UpdateAvailable);

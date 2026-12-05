@@ -456,3 +456,68 @@ fn batch_dialog_closes_when_every_target_disconnects(cx: &mut gpui::TestAppConte
         assert!(view.focus.is_focused(window));
     });
 }
+
+#[gpui::test]
+fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui::TestAppContext) {
+    use crate::remote_update::FleetHostUpdateState;
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|_, cx| Fleet::install(cx));
+    view.update_in(cx, |view, _, cx| {
+        let fleet = fleet_view();
+        let studio_host_id = "bb".repeat(32);
+        let relay_id = format!(
+            "ssh:{}",
+            crate::fleet::saved::device_id(&studio_host_id).unwrap()
+        );
+        // Route 1 (relay SSH) still holds a stale Phase::Offered read.
+        add_ssh(
+            view,
+            &relay_id,
+            "Studio",
+            "me@r-studio.sheprd.invalid",
+            Ok(offered("20261101.1", "20261109.2")),
+        );
+        // Route 2 (direct SSH) reaches the same fleet host and has an active install.
+        let direct = add_ssh(
+            view,
+            "ssh:studio-direct",
+            "Studio",
+            "me@studio.local",
+            Ok(offered("20261101.1", "20261109.2")),
+        );
+        Fleet::set_link_host(cx, "ssh:studio-direct", Some(studio_host_id.clone()));
+        view.remote_updates.host_mut(&direct).unwrap().install =
+            Some(Install::new(Some("20261101.1".into()), Instant::now()));
+
+        let statuses = view.fleet_host_statuses(&fleet, cx);
+        let studio = statuses.get(&studio_host_id).unwrap();
+        assert_eq!(studio.state, FleetHostUpdateState::Updating);
+        assert_eq!(studio.current.as_deref(), Some("20261101.1"));
+
+        // Batch planning must also see Studio as already updating, not re-offer it via relay.
+        let batch = view.plan_batch_remote_update(Scope::Fleet, Some(&fleet), cx);
+        assert!(!batch.items.iter().any(|i| i.label == "Studio"));
+        assert!(
+            batch
+                .skipped
+                .iter()
+                .any(|s| s.label == "Studio" && s.reason == "already updating"),
+            "{:?}",
+            batch.skipped
+        );
+
+        // Even without a local `Install`, a `Phase::Working` read on one route
+        // beats a stale `Phase::Offered` read on the other route.
+        let host = view.remote_updates.host_mut(&direct).unwrap();
+        host.install = None;
+        host.read = Some(Ok(Remote {
+            phase: Phase::Working,
+            latest: Some("20261109.2".into()),
+            current: Some("20261101.1".into()),
+            detail: None,
+        }));
+        let statuses = view.fleet_host_statuses(&fleet, cx);
+        let studio = statuses.get(&studio_host_id).unwrap();
+        assert_eq!(studio.state, FleetHostUpdateState::Updating);
+    });
+}

@@ -387,14 +387,16 @@ fn is_remote_fleet_sheprd(view: &View, host: &HostView) -> bool {
 }
 
 /// Ranks two `HostUpdate` candidates that reach the same fleet host (e.g.
-/// direct SSH and relay SSH): prefer one with an offered release or a good
-/// read over an error or unread entry.
+/// direct SSH and relay SSH): prefer an active update (in-flight install or
+/// `Phase::Working`) over a stale `Phase::Offered` read on another route, and
+/// any good read over an error or unread entry.
 fn candidate_rank(host: &HostUpdate) -> u8 {
     if host.install.as_ref().is_some_and(|i| i.failed.is_none()) {
-        return 4;
+        return 6;
     }
     match &host.read {
-        Some(Ok(remote)) if remote.phase == Phase::Offered => 5,
+        Some(Ok(remote)) if remote.phase == Phase::Working => 5,
+        Some(Ok(remote)) if remote.phase == Phase::Offered => 4,
         Some(Ok(remote)) if remote.phase != Phase::Off => 3,
         Some(Ok(_)) => 2,
         Some(Err(_)) => 1,
