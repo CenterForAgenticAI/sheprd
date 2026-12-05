@@ -237,3 +237,34 @@ fn browsers_never_crowd_the_listeners_quic_stream_budget() {
         Err(DialRefusal::Busy)
     ));
 }
+
+#[test]
+fn web_visits_from_many_addresses_are_rate_limited_per_route() {
+    // 20 visits/min -> burst of 5 at once. Even when each short-lived visit
+    // comes from a distinct IP and finishes before the next, the route's own
+    // rate limit stops distributed TLS handshake churn.
+    let limits = Limits {
+        web_visits_per_minute: 20,
+        ..Limits::default()
+    };
+    let hub = hub(limits);
+    let listener = hub.register(route(), LISTENER).unwrap();
+    listener.set_web(true);
+    let device = signing_key(4);
+    listener.set_dial_keys(&[public(&device)]);
+
+    for index in 1..=5 {
+        let waiting = hub.web_dial(route(), visitor(index)).unwrap().unwrap();
+        drop(waiting);
+    }
+    assert!(matches!(
+        hub.web_dial(route(), visitor(6)).unwrap(),
+        Err(DialRefusal::Busy)
+    ));
+    // The owner's paired device is never slowed by browser visit churn.
+    assert!(
+        hub.dial(route(), public(&device), LISTENER)
+            .unwrap()
+            .is_ok()
+    );
+}

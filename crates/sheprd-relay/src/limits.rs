@@ -69,8 +69,8 @@ pub struct Limits {
     /// share so a saturated web share still leaves paired phones full QUIC
     /// stream and buffer headroom.
     pub max_web_sessions_per_route: usize,
-    /// Connections one address may open to web shares per minute; a
-    /// quarter of it at once.
+    /// Connections one address may open to web shares per minute, and the
+    /// rate one route accepts across all addresses; a quarter of it at once.
     pub web_visits_per_minute: u32,
 }
 

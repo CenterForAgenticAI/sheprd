@@ -20,7 +20,7 @@ pub use guards::{Buffer, Permit, Registration, Session, Slot, Unclaimed, Waiting
 
 use crate::{
     Limits, RouteId, SessionId,
-    bucket::{Outcome, Throttle, source_key},
+    bucket::{Limiter, Outcome, Rate, Throttle, source_key},
     guard::Guard,
     metrics::{Direction, Gauge, Kind, Metrics, Offense, Refused},
     splice::Peer,
@@ -172,12 +172,23 @@ struct Listener {
     pairing: Vec<(Key, Instant)>,
     /// Whether browsers may reach its web shares.
     web: bool,
+    /// Browser visits accepted for this route: caps handshake churn even
+    /// when distributed across many visitor addresses.
+    web_visits: (Limiter<()>, Instant),
     /// Shared bidirectional stream budget when the listener carries dials
     /// on one multiplexed connection (QUIC); `None` for WebSocket listeners,
     /// which accept each session on its own socket.
     shared_streams: Option<usize>,
     /// The DNS-01 value served for its host, and when it was set.
     acme: Option<(AcmeValue, Instant)>,
+}
+
+impl Listener {
+    /// Whether this route may take another browser visit now, spending one.
+    fn allow_web_visit(&mut self) -> bool {
+        let now_ms = u64::try_from(self.web_visits.1.elapsed().as_millis()).unwrap_or(u64::MAX);
+        self.web_visits.0.allow((), now_ms)
+    }
 }
 
 /// A dial the listener is told about: its id, to accept it over a
@@ -536,6 +547,10 @@ impl Hub {
                 incoming: sender,
                 pairing: Vec::new(),
                 web: false,
+                web_visits: (
+                    Limiter::bounded(Rate::per_minute(self.limits.web_visits_per_minute), 1),
+                    Instant::now(),
+                ),
                 shared_streams: None,
                 acme: None,
             },

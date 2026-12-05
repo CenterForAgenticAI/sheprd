@@ -147,8 +147,13 @@ impl Hub {
     ) -> crate::Result<Result<Waiting, DialRefusal>> {
         let session = SessionId::random()?;
         let (accepted, receiver) = oneshot::channel();
-        let mut state = self.state();
-        let Some(listener) = state.listeners.get(&route).filter(|listener| listener.web) else {
+        let mut guard = self.state();
+        let state = &mut *guard;
+        let Some(listener) = state
+            .listeners
+            .get_mut(&route)
+            .filter(|listener| listener.web)
+        else {
             return Ok(Err(DialRefusal::Offline));
         };
         let incoming = listener.incoming.clone();
@@ -168,19 +173,25 @@ impl Hub {
             None => self.limits.max_web_sessions_per_route,
         };
         if state.web_on_route.get(&route) >= web_limit {
-            drop(state);
+            drop(guard);
             return Ok(Err(self.busy(BusyReason::PerRouteLimit)));
         }
         if state.slots >= self.limits.max_sessions {
-            drop(state);
+            drop(guard);
             return Ok(Err(self.busy(BusyReason::TotalSessionLimit)));
+        }
+        // Cap per-route visit churn as well as concurrency so distributed
+        // short-lived connections cannot flood one computer with TLS handshakes.
+        if !listener.allow_web_visit() {
+            drop(guard);
+            return Ok(Err(self.busy(BusyReason::PerRouteLimit)));
         }
         let dialer = visitor.ip();
         if !state
             .dialers
             .try_add(dialer, self.limits.max_sessions_per_ip)
         {
-            drop(state);
+            drop(guard);
             return Ok(Err(self.busy(BusyReason::PerDialerAddressLimit)));
         }
         let dial = Incoming {
@@ -190,7 +201,7 @@ impl Hub {
         };
         if let Err(error) = incoming.try_send(dial) {
             state.dialers.remove(dialer);
-            drop(state);
+            drop(guard);
             let reason = match error {
                 mpsc::error::TrySendError::Full(_) => BusyReason::ListenerQueueFull,
                 mpsc::error::TrySendError::Closed(_) => BusyReason::ListenerUnavailable,
@@ -201,7 +212,7 @@ impl Hub {
         state.web_on_route.add(route);
         state.slots += 1;
         self.metrics.raise(Gauge::Pending);
-        drop(state);
+        drop(guard);
         Ok(Ok(Waiting {
             accepted: receiver,
             pending: Unclaimed::new(Arc::clone(self), session),
