@@ -191,6 +191,38 @@ impl Store {
         self.forget_closed_project_path(scope, cwd);
     }
 
+    /// The folder and repository key (Git's common directory) of each of
+    /// `scope`'s retained linked worktrees, which merged cleanup or `herdr
+    /// worktree remove` may delete after their row is kept.
+    pub(crate) fn closed_linked_worktree_paths(&self, scope: &Scope) -> Vec<(String, String)> {
+        self.closed_projects(scope)
+            .filter_map(|project| {
+                let tree = project.worktree.as_ref().filter(|tree| tree.linked)?;
+                Some((project.cwd.clone(), tree.key.clone()))
+            })
+            .collect()
+    }
+
+    /// Forgets `scope`'s retained linked worktrees whose folder is one of
+    /// `removed`: a row for a checkout that no longer exists cannot reopen.
+    pub(crate) fn forget_removed_closed_worktrees(
+        &mut self,
+        scope: &Scope,
+        removed: &[String],
+    ) -> bool {
+        let before = self.closed_projects.len();
+        self.closed_projects.retain(|project| {
+            project.scope != scope.as_str()
+                || !project.worktree.as_ref().is_some_and(|tree| tree.linked)
+                || !removed.contains(&project.cwd)
+        });
+        let changed = self.closed_projects.len() != before;
+        if changed {
+            self.persist_closed_projects();
+        }
+        changed
+    }
+
     pub(super) fn forget_closed_project_path(&mut self, scope: &Scope, cwd: &str) {
         let before = self.closed_projects.len();
         self.closed_projects

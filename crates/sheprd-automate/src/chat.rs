@@ -230,7 +230,9 @@ pub(crate) fn handshake_stream(
                     reason: format!("{reason:?}"),
                 });
             }
-            ServerMessage::Change { .. } | ServerMessage::Ack { .. } => {}
+            ServerMessage::Change { .. }
+            | ServerMessage::History { .. }
+            | ServerMessage::Ack { .. } => {}
         }
     }
 }
