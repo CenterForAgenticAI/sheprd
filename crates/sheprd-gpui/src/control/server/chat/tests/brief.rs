@@ -81,7 +81,7 @@ fn a_brief_that_needs_a_copy_is_refused_where_none_is_made(cx: &mut gpui::TestAp
         target: "host".into(),
         session: "default".into(),
     };
-    let response = cx.update(|cx| Started::Copy(brief, host).answer(cx));
+    let response = cx.update(|cx| Started::Copy(Box::new((brief, host))).answer(cx));
     assert_eq!(code(&response), Some(ErrorCode::Unsupported));
     cx.run_until_parked();
     assert!(!file.exists());

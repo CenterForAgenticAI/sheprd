@@ -206,7 +206,7 @@ enum Started {
     Answered(Response),
     /// The chat runs on another host, which must first get a copy of the
     /// brief; it starts once it has one.
-    Copy(Brief, sheprd_client::ConnectTarget),
+    Copy(Box<(Brief, sheprd_client::ConnectTarget)>),
 }
 
 impl Started {
@@ -215,7 +215,8 @@ impl Started {
     fn answer(self, cx: &App) -> Response {
         match self {
             Self::Answered(response) => response,
-            Self::Copy(brief, target) => {
+            Self::Copy(copy) => {
+                let (brief, target) = *copy;
                 discard(Some(brief), cx);
                 let error = crate::chat::StartError::BriefHost(target);
                 Response::error(start_code(&error), error.to_string())
@@ -319,7 +320,7 @@ fn start_new(
         }
     });
     if let Some((brief, target)) = kept.clone().zip(copy_to) {
-        return Started::Copy(brief, target);
+        return Started::Copy(Box::new((brief, target)));
     }
     if matches!(response, Response::Error { .. }) {
         discard(kept, cx);
@@ -432,7 +433,8 @@ pub(super) fn serve_parked(
                 Err(error) => return Some(brief_copy::refusal(&error)),
             };
             match start_new(&caller, agent.clone(), pane.clone(), Some(brief), cx) {
-                Started::Copy(brief, target) if copied.is_none() => {
+                Started::Copy(copy) if copied.is_none() => {
+                    let (brief, target) = *copy;
                     copied = Some(brief_copy::copy(brief, target, abandon.flag(), cx));
                     request = Some((caller, agent, pane));
                     None
@@ -516,6 +518,8 @@ fn convert_code(error: &crate::chat::ConvertError) -> ErrorCode {
         | ConvertError::Stale
         | ConvertError::Type(_)
         | ConvertError::Worker(_) => ErrorCode::Failed,
+        #[cfg(feature = "tmux")]
+        ConvertError::Tmux(_) => ErrorCode::Failed,
     }
 }
 
