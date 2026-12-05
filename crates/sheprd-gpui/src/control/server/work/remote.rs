@@ -19,6 +19,20 @@ use gpui::{Context, Window};
 use sheprd_backend::{TerminalId, TerminalInfo};
 use std::collections::HashMap;
 
+/// What a remote work request gets: its reply now, or a worktree creation
+/// whose reply follows once Git is done and its workspace is kept.
+#[derive(Debug)]
+pub(crate) enum Served {
+    Now(Response),
+    Creating(worktrees::Creating),
+}
+
+impl From<Response> for Served {
+    fn from(response: Response) -> Self {
+        Self::Now(response)
+    }
+}
+
 impl SheprdWindow {
     #[cfg(test)]
     pub(crate) fn serve_remote_work(
@@ -31,6 +45,9 @@ impl SheprdWindow {
         self.serve_remote_work_with_snapshot(target, request, None, window, cx)
     }
 
+    /// [`Self::serve_remote_work_deferred`] for a request answered at once;
+    /// a creation under way answers that it started.
+    #[cfg(test)]
     pub(crate) fn serve_remote_work_with_snapshot(
         &mut self,
         target: Target<'_>,
@@ -39,6 +56,20 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Response {
+        match self.serve_remote_work_deferred(target, request, fresh, window, cx) {
+            Served::Now(response) => response,
+            Served::Creating(_) => Response::done("Creating the worktree"),
+        }
+    }
+
+    pub(crate) fn serve_remote_work_deferred(
+        &mut self,
+        target: Target<'_>,
+        request: Request,
+        fresh: Option<&HashMap<TerminalId, TerminalInfo>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Served {
         let Target {
             scope,
             tab,
@@ -52,10 +83,12 @@ impl SheprdWindow {
             return Response::error(
                 ErrorCode::WorkspaceNotFound,
                 "The requested window does not hold this caller",
-            );
+            )
+            .into();
         }
         let Some(stored) = cx.try_global::<Store>().and_then(|store| store.get(tab)) else {
-            return Response::error(ErrorCode::WorkspaceNotFound, "The caller's tab is gone");
+            return Response::error(ErrorCode::WorkspaceNotFound, "The caller's tab is gone")
+                .into();
         };
         let driven = matches!(&stored.location, Some(Location::CoreTerminal { panes, observe: false, .. }) if panes.contains(terminal));
         if scope.is_local()
@@ -68,7 +101,8 @@ impl SheprdWindow {
             return Response::error(
                 ErrorCode::WorkspaceNotFound,
                 "This window does not drive the caller's terminal on its host",
-            );
+            )
+            .into();
         }
         let workspace = stored.workspace_id.clone();
         let Some(index) = self
@@ -76,7 +110,8 @@ impl SheprdWindow {
             .iter()
             .position(|endpoint| crate::browser::scope(endpoint) == *scope)
         else {
-            return Response::error(ErrorCode::WorkspaceNotFound, "The caller's host is gone");
+            return Response::error(ErrorCode::WorkspaceNotFound, "The caller's host is gone")
+                .into();
         };
         match request.operation {
             WorkOp::Tabs {} => {
@@ -92,7 +127,8 @@ impl SheprdWindow {
                     REMOTE_BUDGET,
                     fresh,
                     cx,
-                );
+                )
+                .into();
             }
             WorkOp::CloseFinishedTabs { ids, dry_run } => {
                 let empty = HashMap::new();
@@ -110,7 +146,8 @@ impl SheprdWindow {
                     fresh.unwrap_or(&empty),
                     window,
                     cx,
-                );
+                )
+                .into();
             }
             _ => {}
         }
@@ -122,7 +159,7 @@ impl SheprdWindow {
         // Resolve every operation, including reads, before accessing app data.
         let found = match find(self, source) {
             Ok(found) => found,
-            Err(response) => return response,
+            Err(response) => return response.into(),
         };
         let checkout = notes::checkout_of(&self.endpoints[index].id, &found.workspace);
         let dialog = matches!(
@@ -130,7 +167,7 @@ impl SheprdWindow {
             WorkOp::Restore { .. }
                 | WorkOp::Teleport { .. }
                 | WorkOp::FanOut(_)
-                | WorkOp::KeptCreate { .. }
+                | WorkOp::KeptCreate { yes: false, .. }
                 | WorkOp::KeptOpen {}
                 | WorkOp::KeptDelete {}
         );
@@ -138,9 +175,10 @@ impl SheprdWindow {
             return Response::error(
                 ErrorCode::WindowBusy,
                 "Close the window's existing dialog first",
-            );
+            )
+            .into();
         }
-        match request.operation {
+        let response = match request.operation {
             WorkOp::Notes => notes::list_on(&self.endpoints[index].id, cx),
             WorkOp::Note | WorkOp::SetNote { .. } if checkout.is_none() => Response::error(
                 ErrorCode::InvalidRequest,
@@ -167,11 +205,23 @@ impl SheprdWindow {
                 "Project groups belong to the local desktop",
             ),
             WorkOp::KeptList {} => worktrees::list(self, source),
-            // Remote requests are answered here at once; a creation answers after Git.
-            WorkOp::KeptCreate { yes: true, .. } => Response::error(
-                ErrorCode::Unsupported,
-                "Creating without the dialog works from a terminal on this computer",
-            ),
+            // A creation without the dialog answers once Git is done.
+            WorkOp::KeptCreate {
+                branch,
+                backend,
+                base,
+                yes: true,
+            } => {
+                return match worktrees::start_now(
+                    self,
+                    source,
+                    worktrees::Dialog::Create(branch, backend, base),
+                    cx,
+                ) {
+                    Ok(creating) => Served::Creating(creating),
+                    Err(refused) => refused.into(),
+                };
+            }
             WorkOp::KeptCreate {
                 branch,
                 backend,
@@ -191,6 +241,7 @@ impl SheprdWindow {
                 worktrees::dialog(self, source, worktrees::Dialog::Delete, window, cx)
             }
             WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
-        }
+        };
+        response.into()
     }
 }

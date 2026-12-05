@@ -20,6 +20,8 @@ mod settings;
 mod tabs;
 mod work;
 
+pub(crate) use work::{RemoteCreation, RemoteServed};
+
 use super::{
     Target, main_windows, plain,
     protocol::{Caller, ErrorCode, MAX_WAIT_SECONDS, Request, Response},

@@ -26,7 +26,10 @@ and scripts list require the full binary on the host.
   require the caller's host to be selected; they never switch to another host
   to satisfy a request. Notes listings contain only the caller's host's notes.
 - Restore, Teleport, fan-out, create, open, and delete prepare the normal app
-  dialogs. The user still confirms. Scripts retain repository-content trust;
+  dialogs. The user still confirms. `worktree create --yes` instead creates
+  the worktree at once, as it does from a local terminal, on the caller's
+  host, and answers with the new workspace once Git is done, or with Git's
+  refusal; it refuses `--backend herdr` as the full CLI does. Scripts retain repository-content trust;
   a previously trusted script runs only on the caller's captured host.
 - `tab list` returns only tabs in the caller's workspace and host, with stable
   IDs, labels, per-pane authoritative agent/lifecycle state, and close-finished
@@ -47,7 +50,8 @@ and scripts list require the full binary on the host.
 namespace is independent of browser requests. Requests are limited to 4 KiB,
 replies to 16 KiB, and a window retains at most eight pending requests.
 The shim bounds each core read to 1 MiB and ten seconds while streaming.
-It waits at most 30 seconds overall, prints one answer, and removes its own
+It waits at most 30 seconds overall (120 seconds for `worktree create --yes`,
+which the window answers only after Git), prints one answer, and removes its own
 request/reply labels on completion or cancellation. It never retries work.
 
 A new or replaced connection ignores the first list requested after that

@@ -114,6 +114,45 @@ fn checked<'a>(
     Ok(id)
 }
 
+/// A creation without the dialog under way, whose caller is answered once
+/// Git is done and its workspace is kept.
+#[derive(Debug)]
+pub(crate) struct Creating(KeptAnswer);
+
+impl Creating {
+    /// The caller's answer, once the creation ended; told once.
+    pub(crate) fn answer(&self) -> Option<Response> {
+        self.0.take().map(created)
+    }
+}
+
+/// Starts creating a worktree of the caller's kept workspace without the
+/// dialog, or refuses as the dialog would.
+pub(super) fn start_now<'a>(
+    view: &mut SheprdWindow,
+    caller: impl Into<Source<'a>>,
+    dialog: Dialog,
+    cx: &mut Context<SheprdWindow>,
+) -> Result<Creating, Response> {
+    let id = checked(view, caller, &dialog)?;
+    let Dialog::Create(branch, backend, base) = dialog else {
+        return Err(Response::error(
+            ErrorCode::InvalidRequest,
+            "Only a creation runs at once",
+        ));
+    };
+    at_once(backend)?;
+    let answer = KeptAnswer::default();
+    match view.create_kept_worktree_now(&id, branch, base.as_deref(), backend, answer.clone(), cx) {
+        Ok(()) => Ok(Creating(answer)),
+        Err(error @ crate::Error::InvalidBranchName) => Err(Response::error(
+            ErrorCode::InvalidRequest,
+            error.to_string(),
+        )),
+        Err(error) => Err(Response::error(ErrorCode::Failed, error.to_string())),
+    }
+}
+
 /// Creates a worktree of the caller's kept workspace at once, without the
 /// dialog, answering once its workspace is kept, or with Git's refusal.
 pub(super) fn create_now(
@@ -123,35 +162,24 @@ pub(super) fn create_now(
     watches: &mut Watches,
     cx: &mut App,
 ) {
-    let answer = KeptAnswer::default();
-    let told = answer.clone();
+    let mut creating = None;
     let started = in_window(&caller, cx, |view, _, cx| {
-        let id = match checked(view, &caller, &dialog) {
-            Ok(id) => id,
-            Err(error) => return error,
-        };
-        let Dialog::Create(branch, backend, base) = dialog else {
-            return Response::error(ErrorCode::InvalidRequest, "Only a creation runs at once");
-        };
-        if let Err(refused) = at_once(backend) {
-            return refused;
-        }
-        match view.create_kept_worktree_now(&id, branch, base.as_deref(), backend, told, cx) {
-            Ok(()) => Response::done("Creating the worktree"),
-            Err(error @ crate::Error::InvalidBranchName) => {
-                Response::error(ErrorCode::InvalidRequest, error.to_string())
+        match start_now(view, &caller, dialog, cx) {
+            Ok(started) => {
+                creating = Some(started);
+                Response::done("Creating the worktree")
             }
-            Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+            Err(refused) => refused,
         }
     });
-    if matches!(started, Response::Error { .. }) {
+    let Some(creating) = creating else {
         incoming.respond(started);
         return;
-    }
+    };
     watches.add(
         incoming,
         Duration::from_secs(CREATE_WAIT_SECONDS),
-        move |_| answer.take().map(created),
+        move |_| creating.answer(),
         Response::error(
             ErrorCode::Timeout,
             "The worktree was not made in time; Sheprd shows what happened",
