@@ -88,8 +88,8 @@ pub(crate) struct Scrolled {
 
 /// The pane's screen `up` lines into its history, for a view that last
 /// read at `since` lines pushed: only a Herdr 2 or tmux pane scrolls its
-/// reads, and only Herdr 2's counts the lines pushed; Herdr 1's attach
-/// scrolls the terminal itself.
+/// reads and keeps a scrolled view on its lines (tmux's only while its
+/// history grows); Herdr 1's attach scrolls the terminal itself.
 pub(crate) async fn read_scrolled(
     state: &Shared,
     pane: &str,

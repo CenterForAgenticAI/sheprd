@@ -17,7 +17,12 @@ pub const MAX_PASTE: usize = 1 << 20;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Capture {
     /// The screen as a view scrolled `up` lines into its history sees it.
-    Screen { up: usize },
+    /// A view that last read when the history held `since` lines (the
+    /// [`Captured::history`] it was given) stays on the lines it read as
+    /// output pushes more into the history: `up` grows by as many. tmux
+    /// counts no lines pushed past its history limit, where it drops the
+    /// oldest tenth at once; there a view keeps its distance instead.
+    Screen { up: usize, since: Option<usize> },
     /// The last `lines` lines, history and screen together.
     Recent { lines: usize },
 }
@@ -26,7 +31,8 @@ pub enum Capture {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Captured {
     pub text: String,
-    /// History lines above the screen.
+    /// History lines above the screen, which the view's next read passes
+    /// back as its `since`.
     pub history: usize,
     /// How far up the screen read is, within the history.
     pub up: usize,
@@ -39,8 +45,27 @@ impl Tmux {
     /// SGR escapes when `colors` is set.
     pub fn capture(&self, id: &TerminalId, capture: Capture, colors: bool) -> Result<Captured> {
         let pane = format!("{}:", Self::target(id)?);
+        let capture = match capture {
+            Capture::Screen {
+                up,
+                since: Some(since),
+            } if up > 0 => {
+                let mut cmd = self.command();
+                cmd.args(["display-message", "-p", "-t", &pane, "#{history_size}"]);
+                let output = self.run(cmd)?;
+                let history: usize = String::from_utf8_lossy(&output)
+                    .trim()
+                    .parse()
+                    .map_err(|_| Error::Invalid)?;
+                Capture::Screen {
+                    up: up.saturating_add(history.saturating_sub(since)),
+                    since: Some(since),
+                }
+            }
+            capture => capture,
+        };
         let start = match capture {
-            Capture::Screen { up } => up,
+            Capture::Screen { up, .. } => up,
             Capture::Recent { lines } => lines,
         }
         .min(MAX_CAPTURE_LINES);
@@ -65,7 +90,8 @@ impl Tmux {
         }
         let pane = format!("{}:", Self::target(id)?);
         let mut cmd = self.command();
-        cmd.args(["send-keys", "-t", &pane]);
+        // Past `--`, a key such as `-t` is a key, never an option.
+        cmd.args(["send-keys", "-t", &pane, "--"]);
         cmd.args(keys.iter().map(|key| escape_separator(key)));
         self.run(cmd).map(drop)
     }
@@ -131,7 +157,7 @@ fn parse_capture(output: &str, capture: Capture) -> Result<Captured> {
         .split('\n')
         .collect();
     let (kept, up) = match capture {
-        Capture::Screen { up } => {
+        Capture::Screen { up, .. } => {
             let up = up.min(history).min(MAX_CAPTURE_LINES);
             (&lines[..height.min(lines.len())], up)
         }
@@ -155,13 +181,24 @@ mod tests {
     #[test]
     fn a_scrolled_capture_keeps_the_screen_height_from_its_top() {
         let output = "5 2\nh3\nh4\nscreen1\nscreen2\n";
-        let read = parse_capture(output, Capture::Screen { up: 2 }).unwrap();
+        let read = parse_capture(output, Capture::Screen { up: 2, since: None }).unwrap();
         assert_eq!(read.text, "h3\nh4");
         assert_eq!((read.history, read.up), (5, 2));
-        let live = parse_capture("5 2\nscreen1\nscreen2\n", Capture::Screen { up: 0 }).unwrap();
+        let live = parse_capture(
+            "5 2\nscreen1\nscreen2\n",
+            Capture::Screen { up: 0, since: None },
+        )
+        .unwrap();
         assert_eq!(live.text, "screen1\nscreen2");
         // A view scrolled past the history reads its top.
-        let past = parse_capture(output, Capture::Screen { up: 99 }).unwrap();
+        let past = parse_capture(
+            output,
+            Capture::Screen {
+                up: 99,
+                since: None,
+            },
+        )
+        .unwrap();
         assert_eq!(past.up, 5);
     }
 

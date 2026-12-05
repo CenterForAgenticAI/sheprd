@@ -53,10 +53,13 @@ fn answer(tmux: &Tmux, request: Request) -> Result<Value> {
             colors,
         } => {
             let read = tmux.capture(&id, capture, colors)?;
+            // The history's size stands for the lines pushed into it, which
+            // the view's next read passes back as `since`.
             return Ok(json!({"read": {
                 "text": read.text,
                 "history": read.history,
                 "scroll": read.up,
+                "lines": read.history,
             }}));
         }
         Request::Keys { id, keys } => tmux.send_keys(&id, &keys)?,
@@ -85,6 +88,7 @@ fn request(method: ApiMethod, params: &Value, layout: &Layout) -> Result<Request
                 },
                 _ => Capture::Screen {
                     up: count("scroll").unwrap_or(0),
+                    since: count("since"),
                 },
             };
             Ok(Request::Read {

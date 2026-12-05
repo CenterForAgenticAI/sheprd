@@ -38,10 +38,15 @@ fn reads_follow_herdrs_parameters() {
     let pane = format!("tmux:{ONE}");
     let read = |params: Value| request(ApiMethod::PaneRead, &params, &layout).unwrap();
     assert_eq!(
-        read(json!({"pane_id": pane, "source": "visible", "format": "ansi", "scroll": 12})),
+        read(
+            json!({"pane_id": pane, "source": "visible", "format": "ansi", "scroll": 12, "since": 40})
+        ),
         Request::Read {
             id: id(ONE),
-            capture: Capture::Screen { up: 12 },
+            capture: Capture::Screen {
+                up: 12,
+                since: Some(40)
+            },
             colors: true
         }
     );
@@ -49,7 +54,7 @@ fn reads_follow_herdrs_parameters() {
         read(json!({"pane_id": pane, "source": "visible", "format": "text"})),
         Request::Read {
             id: id(ONE),
-            capture: Capture::Screen { up: 0 },
+            capture: Capture::Screen { up: 0, since: None },
             colors: false
         }
     );

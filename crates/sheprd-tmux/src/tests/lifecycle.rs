@@ -286,19 +286,47 @@ fn one_shot_pane_ops(tmux: &Tmux, id: &TerminalId) {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
-    let screen = read(Capture::Screen { up: 0 }, "reply=again λ");
+    let screen = read(Capture::Screen { up: 0, since: None }, "reply=again λ");
     assert_eq!(screen.up, 0);
     assert!(screen.history > 0, "{screen:?}");
     assert!(screen.text.lines().count() <= 24, "{screen:?}");
-    let top = read(Capture::Screen { up: usize::MAX }, "history-row-0");
+    let top = read(
+        Capture::Screen {
+            up: usize::MAX,
+            since: None,
+        },
+        "history-row-0",
+    );
     assert_eq!(top.up, top.history);
     read(Capture::Recent { lines: 1000 }, "history-row-0");
-    let plain = tmux.capture(id, Capture::Screen { up: 0 }, false).unwrap();
+    let plain = tmux
+        .capture(id, Capture::Screen { up: 0, since: None }, false)
+        .unwrap();
     assert!(plain.text.contains("reply=again λ") && !plain.text.contains('\u{1b}'));
-    let keys = ["k", "e", "y", ";", "Enter"].map(str::to_owned);
+    // A scrolled view stays on its lines as output pushes more into history.
+    let anchored = tmux
+        .capture(id, Capture::Screen { up: 3, since: None }, false)
+        .unwrap();
+    let keys = ["k", "e", "y", ";", "-", "-t", "Enter"].map(str::to_owned);
     tmux.send_keys(id, &keys).unwrap();
-    read(Capture::Screen { up: 0 }, "reply=key;");
+    read(Capture::Screen { up: 0, since: None }, "reply=key;--t");
+    let moved = tmux
+        .capture(
+            id,
+            Capture::Screen {
+                up: 3,
+                since: Some(anchored.history),
+            },
+            false,
+        )
+        .unwrap();
+    assert!(moved.history > anchored.history, "{anchored:?} {moved:?}");
+    assert_eq!(moved.up, 3 + moved.history - anchored.history);
+    assert_eq!(moved.text, anchored.text);
     tmux.paste(id, "pasted λ; text;").unwrap();
     tmux.send_keys(id, &["Enter".to_owned()]).unwrap();
-    read(Capture::Screen { up: 0 }, "reply=pasted λ; text;");
+    read(
+        Capture::Screen { up: 0, since: None },
+        "reply=pasted λ; text;",
+    );
 }
