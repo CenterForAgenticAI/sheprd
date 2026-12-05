@@ -11,6 +11,27 @@ pub struct GrantId(pub Uuid);
 
 pub const MAX_LINK_BYTES: usize = 8192;
 pub const VIEWER_PATH: &str = "/share/";
+/// Link detectors, such as the one Messages uses on macOS and iOS, stop a link
+/// at a run of about 300 unbroken characters. A writer breaks the fragment's
+/// base64url with a dot this often; base64url has no dots, so readers drop them.
+pub const FRAGMENT_RUN: usize = 200;
+
+/// The fragment for `encoded` base64url, with a dot every [`FRAGMENT_RUN`].
+pub fn split_fragment(encoded: &str) -> String {
+    let mut fragment = String::with_capacity(encoded.len() + encoded.len() / FRAGMENT_RUN);
+    for (index, part) in encoded.as_bytes().chunks(FRAGMENT_RUN).enumerate() {
+        if index > 0 {
+            fragment.push('.');
+        }
+        fragment.extend(part.iter().map(|byte| char::from(*byte)));
+    }
+    fragment
+}
+
+/// The base64url in a fragment, with or without the dots a writer added.
+pub fn join_fragment(fragment: &str) -> String {
+    fragment.replace('.', "")
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]

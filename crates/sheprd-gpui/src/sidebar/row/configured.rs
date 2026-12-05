@@ -2,8 +2,8 @@
 //! built-in name and detail lines.
 
 use super::{
-    RowIcon, RowKind, agent_icon_size, agent_mark, label_text, left_behind, place_line, row_text,
-    shared_label_text,
+    RowIcon, RowKind, agent_icon_size, agent_mark, label_text, place_line, row_text,
+    shared_label_text, workspace_name_color,
 };
 use crate::{
     config::Theme,
@@ -29,6 +29,8 @@ pub(in crate::sidebar) struct TokenLook {
     pub(in crate::sidebar) teleported: bool,
     /// A retained closed folder dims its label, icon, and status text.
     pub(in crate::sidebar) closed: bool,
+    /// A local checkout untouched for a week dims only its workspace label.
+    pub(in crate::sidebar) dormant: bool,
 }
 
 fn token_appearance(kind: &TokenKind, look: TokenLook, cx: &RowContext<'_>) -> (u32, FontWeight) {
@@ -41,11 +43,17 @@ fn token_appearance(kind: &TokenKind, look: TokenLook, cx: &RowContext<'_>) -> (
         TokenKind::StateIcon | TokenKind::Text(_, TextRole::Status) => {
             (cx.indicators.color(look.status), FontWeight::NORMAL)
         }
-        TokenKind::Text(_, TextRole::Workspace) if look.teleported => {
-            (left_behind(name, theme), weight)
-        }
-        TokenKind::Text(_, TextRole::Workspace) if look.closed => (theme.muted, weight),
-        TokenKind::Text(_, TextRole::Workspace) => (name, weight),
+        TokenKind::Text(_, TextRole::Workspace) => (
+            workspace_name_color(
+                name,
+                look.focused,
+                look.teleported,
+                look.closed,
+                look.dormant,
+                theme,
+            ),
+            weight,
+        ),
         TokenKind::Text(_, TextRole::Secondary | TextRole::Agent) => {
             (secondary, FontWeight::NORMAL)
         }

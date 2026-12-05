@@ -91,6 +91,28 @@ pub(crate) enum Link {
     Disabled,
 }
 
+impl Link {
+    /// A device's link: off when not `enabled`, online once `reached`,
+    /// offline after an error or a drop, and connecting otherwise.
+    pub(crate) fn of(enabled: bool, reached: bool, live: &LiveState) -> Self {
+        if !enabled {
+            Self::Disabled
+        } else if reached {
+            Self::Online
+        } else if live.error.is_some()
+            || matches!(
+                live.status,
+                crate::state::ConnectionStatus::Disconnected
+                    | crate::state::ConnectionStatus::Detached
+            )
+        {
+            Self::Offline
+        } else {
+            Self::Connecting
+        }
+    }
+}
+
 /// One agent as an expanded device row lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AgentLine {
@@ -156,21 +178,7 @@ impl Device {
         sessions: &Sessions,
         reached: bool,
     ) -> Self {
-        let link = if !endpoint.enabled {
-            Link::Disabled
-        } else if reached {
-            Link::Online
-        } else if live.error.is_some()
-            || matches!(
-                live.status,
-                crate::state::ConnectionStatus::Disconnected
-                    | crate::state::ConnectionStatus::Detached
-            )
-        {
-            Link::Offline
-        } else {
-            Link::Connecting
-        };
+        let link = Link::of(endpoint.enabled, reached, live);
         // A device out of reach shows no agents rather than stale ones.
         let empty = Sessions::default();
         let sessions = if link == Link::Online {

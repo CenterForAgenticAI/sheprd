@@ -79,7 +79,7 @@ impl Auth {
                 },
                 now_ms,
                 Some(via),
-                Vec::new(),
+                super::links::HostGrant::default(),
                 false,
             )
             .inspect_err(|_| {

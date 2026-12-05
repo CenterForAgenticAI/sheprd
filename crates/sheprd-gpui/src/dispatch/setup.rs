@@ -105,6 +105,7 @@ impl SheprdWindow {
             }),
             force: false,
             requested: false,
+            focus: true,
         };
         if let Err(error) = self.start_worktree_script(launch, cx) {
             self.local_error = Some(fl!("dispatch-setup-not-started", error = error.localize()));

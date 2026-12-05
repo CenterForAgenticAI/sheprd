@@ -35,6 +35,43 @@ fn a_message_cut_anywhere_is_finished_on_the_next_chunk() {
 }
 
 #[test]
+fn a_card_is_read_within_the_budget_all_listeners_share() {
+    use crate::hub::invitations::{MAX_LARGE_READING, Reading};
+    use std::sync::Arc;
+    let card = Message::Card {
+        id: [1; 16],
+        seconds: 60,
+        png: vec![7; 200_000],
+    };
+    let bytes = card.encode().unwrap();
+    // Without a budget, as an old relay path would be, a card is refused.
+    assert!(Messages::default().take(&bytes[..30]).is_none());
+
+    let budget = Arc::new(Reading::default());
+    let mut messages = Messages::within(Arc::clone(&budget));
+    assert!(messages.take(&bytes[..1000]).unwrap().is_empty());
+    // Held from its header: a second listener's card would exceed a budget
+    // that only had room for one, and is refused rather than buffered.
+    assert!(budget.hold(MAX_LARGE_READING - bytes.len()));
+    let mut other = Messages::within(Arc::clone(&budget));
+    assert!(other.take(&bytes[..30]).is_none());
+    budget.release(MAX_LARGE_READING - bytes.len());
+    // The first finishes, and gives back what it held.
+    assert!(messages.capacity() <= bytes.len(), "no more than was held");
+    let taken = messages.take(&bytes[1000..]).unwrap();
+    assert_eq!(taken, vec![card]);
+    // Its memory goes back with its share of the budget.
+    assert!(messages.capacity() <= crate::wire::MAX_SMALL_MESSAGE);
+    assert!(budget.hold(MAX_LARGE_READING));
+    budget.release(MAX_LARGE_READING);
+    // A listener that leaves mid-card gives it back too.
+    let mut partial = Messages::within(Arc::clone(&budget));
+    assert!(partial.take(&bytes[..30]).unwrap().is_empty());
+    drop(partial);
+    assert!(budget.hold(MAX_LARGE_READING));
+}
+
+#[test]
 fn bytes_that_are_not_messages_stop_the_listener() {
     assert!(Messages::default().take(&[0x7f]).is_none());
     assert!(

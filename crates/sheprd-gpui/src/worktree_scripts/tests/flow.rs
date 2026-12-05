@@ -23,6 +23,7 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
         view.update(cx, |view, cx| {
             let launch = Launch {
                 requested: false,
+                focus: true,
                 ..launch(view, ScriptKind::Setup, None)
             };
             view.start_worktree_script(launch, cx).unwrap();
@@ -247,6 +248,7 @@ fn missing_scripts_are_reported_only_when_asked_for(cx: &mut gpui::TestAppContex
             connect(view, &peer, cx);
             let quiet = Launch {
                 requested: false,
+                focus: true,
                 ..launch(view, ScriptKind::Setup, Some(dir.path()))
             };
             view.start_worktree_script(quiet, cx).unwrap();

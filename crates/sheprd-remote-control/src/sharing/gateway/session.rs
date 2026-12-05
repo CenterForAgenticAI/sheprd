@@ -111,7 +111,8 @@ async fn run(
             let lease = answer.await.map_err(|_| Error::Unavailable)??;
             io::write(
                 &mut tunnel.0.io,
-                br#"{"type":"ready","version":0}"#,
+                // `pages`: this host answers `Read::before` with older pages.
+                br#"{"type":"ready","version":0,"pages":true}"#,
                 MAX_RESPONSE_BYTES,
             )
             .await?;

@@ -100,6 +100,7 @@ fn wide_mark_rows_keep_layout_density_and_expand_child_indent() {
                     indicators,
                     false,
                     false,
+                    false,
                     super::super::cell::RowState::default(),
                     RowTree::LastChild,
                     true,

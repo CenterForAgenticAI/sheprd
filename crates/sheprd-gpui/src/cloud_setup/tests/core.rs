@@ -83,7 +83,7 @@ fn a_full_core_start_queue_keeps_the_script_waiting(cx: &mut TestAppContext) {
                 .unwrap();
             // No core answers in tests, so starts wait until the queue fills.
             while view
-                .try_start_in_kept_workspace(&kept, sheprd_backend::Spawn::default(), cx)
+                .try_start_in_kept_workspace(&kept, sheprd_backend::Spawn::default(), true, cx)
                 .unwrap()
             {}
             let now = Instant::now();

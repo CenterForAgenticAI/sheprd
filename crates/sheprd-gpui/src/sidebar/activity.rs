@@ -503,7 +503,37 @@ impl SheprdWindow {
                 .aria_selected(state == BarState::Selected)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.select_activity_panel(panel, window, cx);
-                }));
+                }))
+                .when(panel == ActivityPanel::Automations, |button| {
+                    button
+                        .on_drag_move(cx.listener(
+                            |this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
+                                let paths = event.drag(cx);
+                                let items = this.external_paths_context(paths, cx);
+                                let label = format!("{} file(s)", items.len());
+                                this.note_droplet_drag(
+                                    crate::automations::Machine::Local,
+                                    label,
+                                    items,
+                                    cx,
+                                );
+                            },
+                        ))
+                        .on_drag_move(cx.listener(
+                            |this,
+                             event: &DragMoveEvent<crate::automations::DraggedDroplet>,
+                             _,
+                             cx| {
+                                let dragged = event.drag(cx).clone();
+                                this.note_droplet_drag(
+                                    dragged.machine,
+                                    dragged.label,
+                                    dragged.items,
+                                    cx,
+                                );
+                            },
+                        ))
+                });
             tabs = tabs.child(button);
         }
         bar.child(tabs.children(self.mod_activity_buttons(cx)))

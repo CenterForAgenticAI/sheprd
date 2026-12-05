@@ -11,8 +11,8 @@ Writing scripts:
 Running them on this host:
   approve FILE [--hash H]    Approve a script's exact text after reading its plan
   status | list              Scripts, their state and next firing, recent runs
-  run-now SCRIPT [--trigger NAME|N] [--pane PANE | --space ID...]
-                             Start a trigger by hand (any trigger, any time)
+  run-now SCRIPT [--trigger NAME|N] [--space ID|PATH... | --pane ID... | --pr [REPO#]N... | --issue [REPO#]N... | --repo PATH... | --file PATH...]
+                             Start a trigger or action by hand on 1..N items
   pause|resume SCRIPT|--all  Stop or restart scheduling
   disable|enable SCRIPT      Turn a script off or back on
   runs [SCRIPT] | runs show RUN
@@ -22,6 +22,8 @@ Running them on this host:
   stop RUN                   Stop a running run
   usage [SCRIPT] [--since 24h|7d|30d|all] [--by script|run|step]
                              Tokens, CPU and memory
+  personal put|remove NAME [--sha256 H]
+                             Write (from stdin) or remove a synced personal script
   repo add|remove|list [PATH]
                              Repositories whose .herdr/automations are loaded
   watch                      A live dashboard; Ctrl-C to leave

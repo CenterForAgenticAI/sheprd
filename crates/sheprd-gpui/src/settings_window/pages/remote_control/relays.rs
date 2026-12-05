@@ -47,6 +47,8 @@ pub(in crate::settings_window) enum Offered {
 pub(in crate::settings_window) enum Standing {
     /// The daemon does not run, so it reports nothing.
     Off,
+    /// Configured, not connected until a paired device can use it.
+    Standby,
     /// With the round trip in milliseconds, once measured.
     Listening(Option<u32>),
     Connecting,
@@ -69,6 +71,7 @@ impl Standing {
         });
         match reported.map(|reported| &reported.state) {
             Some(RelayState::Listening { rtt_ms }) => Self::Listening(*rtt_ms),
+            Some(RelayState::Standby) => Self::Standby,
             Some(RelayState::Connecting) => Self::Connecting,
             Some(RelayState::Failed { error }) => Self::Failed(error.clone()),
             None => Self::Unreported,
@@ -81,6 +84,7 @@ impl Standing {
             Self::Off => fl!("settings-remote-while-running"),
             Self::Listening(None) => fl!("settings-remote-relay-listening"),
             Self::Listening(Some(ms)) => fl!("settings-remote-relay-listening-rtt", ms = ms),
+            Self::Standby => fl!("settings-remote-relay-standby"),
             Self::Connecting => fl!("settings-remote-relay-connecting"),
             Self::Failed(error) => fl!(
                 "settings-remote-relay-failed",
@@ -91,13 +95,13 @@ impl Standing {
     }
 
     /// The row's dot: green while listening, red once failed, yellow while
-    /// connecting, and quiet when there is nothing to say.
+    /// connecting, and quiet while standing by or with nothing to say.
     fn color(&self, theme: &Theme) -> u32 {
         match self {
             Self::Listening(_) => theme.ink(theme.palette[2]),
             Self::Failed(_) => theme.ink(theme.palette[1]),
             Self::Connecting => theme.ink(theme.palette[3]),
-            Self::Off | Self::Unreported => theme.muted,
+            Self::Off | Self::Standby | Self::Unreported => theme.muted,
         }
     }
 }
@@ -149,7 +153,7 @@ impl SettingsWindow {
     fn lists_relay(&self, address: &str) -> bool {
         self.config
             .remote
-            .relays
+            .relays()
             .iter()
             .any(|Relay { endpoint, .. }| {
                 endpoint == address || relay_address(endpoint).is_ok_and(|it| it == address)
@@ -160,7 +164,7 @@ impl SettingsWindow {
         if self.lists_relay(&relay.endpoint) {
             return;
         }
-        let mut relays = self.config.remote.relays.clone();
+        let mut relays = self.config.remote.relays().to_vec();
         relays.push(relay);
         self.save_remote(Edit::Relays(relays), cx);
     }
@@ -179,7 +183,7 @@ impl SettingsWindow {
         let Offered::Listed(listed) = &self.remote.offered else {
             return;
         };
-        let mut relays = self.config.remote.relays.clone();
+        let mut relays = self.config.remote.relays().to_vec();
         let mut changed = false;
         for relay in &mut relays {
             let Ok(address) = relay_address(&relay.endpoint) else {
@@ -281,7 +285,7 @@ impl SettingsWindow {
         index: usize,
         cx: &mut Context<Self>,
     ) {
-        let mut relays = self.config.remote.relays.clone();
+        let mut relays = self.config.remote.relays().to_vec();
         if index < relays.len() {
             let removed = relays.remove(index);
             self.remove_relay_and_token(relays, removed.endpoint, cx);
@@ -320,7 +324,7 @@ impl SettingsWindow {
 
     pub(super) fn remote_relays(&self, health: &Health, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
-        let relays = &self.config.remote.relays;
+        let relays = self.config.remote.relays();
         let idle = !self.busy();
         let (linked, token_row) = (self.linked_relay_row(cx), self.relay_token_row(cx));
         let rows = relays.iter().enumerate().map(|(index, relay)| {

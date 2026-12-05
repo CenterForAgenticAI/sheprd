@@ -2,6 +2,8 @@
 //! its items show and how compactly, so a crowded bar can give room back.
 // i18n: migrated
 
+mod hosts;
+
 use super::SheprdWindow;
 use crate::direction::Logical;
 use crate::i18n::{Localize, fl};
@@ -166,6 +168,7 @@ impl SheprdWindow {
             .children(self.render_gpu_load())
             .children(self.render_disk_space())
             .children(self.render_network_quality(cx))
+            .children(self.render_hosts_status(cx))
             .children(self.machines_status(cx))
             .children(self.caffeine_button(items.keep_awake, cx))
             .when(items.theme.shown(), |bar| {

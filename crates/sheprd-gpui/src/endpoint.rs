@@ -326,7 +326,11 @@ impl Endpoint {
     fn retarget(&mut self, target: ConnectTarget) {
         self.stop();
         self.outage = None;
+        let notifier = self.connection.notifier();
         self.connection = ConnectionBridge::new(target);
+        if let Some(notifier) = notifier {
+            self.connection.set_notifier(notifier);
+        }
         self.detached = false;
         self.attempts = 0;
         self.version_mismatch = None;
@@ -546,8 +550,17 @@ impl Endpoint {
         self.tailscale.observe(&self.live, self.outage.as_deref());
     }
 
-    fn retry_delay(&self) -> Duration {
+    /// Doubles from half a second to [`MAX_RETRY_DELAY`].
+    fn base_retry_delay(&self) -> Duration {
         Duration::from_millis(500u64 << self.attempts.min(8)).min(MAX_RETRY_DELAY)
+    }
+
+    /// After the first attempt each host takes up to a quarter off the base
+    /// delay, so hosts that dropped together do not all dial on one frame.
+    fn retry_delay(&self) -> Duration {
+        let delay = self.base_retry_delay();
+        let share = (self.attempts > 0).then(|| crate::stagger::share(&(&self.id, self.attempts)));
+        delay - delay.mul_f32(share.unwrap_or(0.) / 4.)
     }
 
     fn suspended(&self) -> bool {

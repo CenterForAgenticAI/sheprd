@@ -220,6 +220,23 @@ fn search_offers_the_editing_row_only_while_following_a_pair(cx: &mut TestAppCon
     });
 }
 
+#[gpui::test]
+fn search_offers_the_wizz_shake_only_while_message_effects_play(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    let shake = |view: &SettingsWindow| {
+        view.visible_results()
+            .iter()
+            .any(|index| catalog::CATALOG[*index].id == "chat-wizz-shake")
+    };
+    view.update(cx, |view, cx| {
+        view.set_search_query("wizz", cx);
+        assert!(view.config.chat.message_effects);
+        assert!(shake(view), "the Chat page shows the slider");
+        view.config.chat.message_effects = false;
+        assert!(!shake(view), "the Chat page hides the slider");
+    });
+}
+
 /// The catalog names its rows' messages as data, which `fl!` cannot check.
 #[test]
 fn every_catalog_row_names_english_messages_without_arguments() {
@@ -260,6 +277,13 @@ fn keep_awake_on_launch_is_searchable_modified_and_toggleable_inline(cx: &mut Te
         view.controls.preference_io = Some(PreferenceIo::recording(move |edit| {
             captured.lock().unwrap().push(edit);
         }));
+        assert!(!view.is_modified("status-hosts"));
+        view.config.status_bar.hosts = false;
+        assert!(
+            view.is_modified("status-hosts"),
+            "the Modified filter lists Devices off"
+        );
+        view.config.status_bar.hosts = true;
         assert!(!view.is_modified("status-keep-awake-on-launch"));
         view.config.status_bar.keep_awake_on_launch = true;
         assert!(view.is_modified("status-keep-awake-on-launch"));

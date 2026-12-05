@@ -3,7 +3,8 @@
 //! at a time, the next tick starting the next, and answers each on the
 //! background executor. With no phone connected it asks nothing. A phone's
 //! split or zoom of a Herdr 2 tab arrives the same way, and the window that
-//! holds the tab makes it at once.
+//! holds the tab makes it at once, as it shows a pane a phone near this
+//! computer asks to see (`core_terminals::phone::show`).
 //!
 //! The daemon's limit counts only questions a phone still waits for, and an
 //! answer keeps running after its phone gives up, so the answers running here

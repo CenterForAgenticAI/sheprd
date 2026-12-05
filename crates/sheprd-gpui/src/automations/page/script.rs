@@ -130,6 +130,56 @@ impl SheprdWindow {
                 })),
             );
         }
+        if script.state == ScriptState::Active {
+            let pinned = self
+                .config
+                .automations
+                .is_pinned(&script.name, &script.path);
+            let pin_name = script.name.clone();
+            let pin_path = script.path.clone();
+            heading = heading.child(
+                self.automation_button(
+                    "automations-pin-droplet",
+                    if pinned {
+                        "icons/check.svg"
+                    } else {
+                        "icons/automations.svg"
+                    },
+                    if pinned {
+                        fl!("automations-unpin-droplet")
+                    } else {
+                        fl!("automations-pin-droplet")
+                    },
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_pin_automation(pin_name.clone(), pin_path.clone(), cx);
+                })),
+            );
+        }
+        if host.machine.is_local()
+            && script.repo.is_none()
+            && script.plan.is_some()
+            && self.has_syncable_remote_hosts()
+        {
+            let sync_path = script.path.clone();
+            let sync_name = script.name.clone();
+            let sync_hash = script.hash.clone();
+            heading = heading.child(
+                self.automation_button(
+                    "automations-sync-hosts",
+                    "icons/refresh.svg",
+                    fl!("automations-sync-to-hosts"),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.sync_personal_script_to_remotes(
+                        sync_path.clone(),
+                        sync_name.clone(),
+                        sync_hash.clone(),
+                        cx,
+                    );
+                })),
+            );
+        }
         if script.state == ScriptState::Active && script.running.is_none() {
             heading = heading.child(self.automation_action_button(
                 "automations-run-now",
@@ -139,8 +189,7 @@ impl SheprdWindow {
                 Action::RunNow {
                     path: path.clone(),
                     trigger: None,
-                    pane: None,
-                    spaces: Vec::new(),
+                    input: None,
                 },
                 cx,
             ));

@@ -1,0 +1,230 @@
+# 에이전트 채팅: 레이아웃, 새 채팅 버튼의 위치, 채팅 패인이 보여 주는 모든 것입니다.
+
+chat-layout-timeline = 타임라인
+chat-layout-bubbles = 말풍선
+chat-layout-terminal = 터미널
+chat-layout-document = 문서
+chat-layout-cards = 카드
+chat-layout-imessage = iMessage
+chat-layout-ia = iA
+chat-layout-opencode = OpenCode
+chat-status-commands = 명령
+chat-launcher-agent = 에이전트 버튼
+chat-launcher-plus = + 위에 올리면
+chat-launcher-beside = + 뒤
+chat-launcher-leading = 탭 앞
+chat-launcher-trailing = 오른쪽 끝
+chat-launcher-button = 버튼 하나
+chat-launcher-off = 끔
+chat-html-render-always = 항상
+chat-html-render-never = 안 함
+chat-html-render-default = 기본값
+
+# 채팅 패인 제목: 에이전트 상태, 보고 있는 클라이언트, 터미널에서 채팅으로 돌아가는 버튼입니다.
+chat-status-starting = 시작하는 중
+chat-status-idle = 유휴
+chat-status-working = 작업 중
+chat-status-failed = 실패
+chat-status-exited = 종료됨
+chat-status-elapsed = { $status } { $elapsed }
+chat-needs-input = 입력 필요
+chat-watching = { $count }개 창에서 보는 중
+chat-reconnecting = 다시 연결하는 중…
+chat-show-chat = 채팅
+chat-jump-to-end = 최신 메시지로 스크롤
+chat-jump-waiting = 아래에 새 출력이 있습니다
+chat-pinned-prompt = 이 프롬프트로 이동
+
+# 입력창입니다.
+chat-composer-placeholder = 에이전트에게 메시지 보내기 — /로 명령, Shift-Enter로 줄 바꿈
+chat-composer-closed = 에이전트가 프롬프트를 받을 수 없습니다
+chat-read-only-hint = 이 대화는 터미널에서 이어 가세요.
+chat-reply-in-terminal = 터미널에서 답하기
+chat-copying-files = 파일 { $count }개를 { $host }에 복사하는 중…
+chat-preparing-pictures = 그림 { $count }개를 준비하는 중…
+chat-files-attach = 첨부
+chat-files-not-attached = 파일을 첨부하지 못했습니다: { $error }
+chat-image-not-attached = 이미지를 첨부하지 못했습니다: { $error }
+chat-files-too-many = 프롬프트 하나에 파일은 최대 { $count }개까지 넣을 수 있습니다
+chat-files-copying = 파일을 아직 복사하는 중입니다. 첨부가 끝난 뒤 보내세요
+chat-prompt-too-long = 프롬프트가 에이전트가 받을 수 있는 길이보다 깁니다
+chat-select-less = 복사하려면 글을 더 적게 선택하세요
+chat-start-failed = 채팅을 시작하지 못했습니다: { $error }
+chat-convert-failed = 에이전트를 채팅으로 옮기지 못했습니다: { $error }
+
+# 터미널에 표시된 채팅 아래의 에이전트 터미널 입력입니다.
+chat-input-awaiting-fit = 활성화해서 에이전트 입력에 맞추기
+chat-input-blocked = 질문이나 승인 대기 중 · 원래 에이전트 입력
+chat-input-ready = 에이전트 입력 · 같은 세션
+chat-input-fit = 입력 맞추기
+chat-input-compact = 입력 줄이기
+chat-input-expand = 입력 펼치기
+
+# 누가 무엇을 말했는지, 에이전트가 무엇을 하는지입니다.
+chat-you = 나
+chat-delivered = 전달됨
+chat-typing = 입력하는 중…
+chat-queued = 대기열에 있음
+chat-working = 작업 중
+chat-working-writing = 쓰는 중
+chat-working-thinking = 생각하는 중
+chat-working-doing = { $doing }…
+chat-working-deleting = { $target } 삭제 중
+chat-working-editing = { $target } 편집 중
+chat-working-moving = { $target } 옮기는 중
+chat-working-reading = { $target } 읽는 중
+chat-working-searching = { $target } 검색 중
+chat-working-more = 외 { $count }개
+chat-working-hidden = 보이지 않는 단계 { $count }개 더
+chat-answer-cut = 답변의 나머지는 너무 길어서 여기에 보여 주지 않습니다. 복사하면 전체를 가져갑니다.
+
+# 복사 버튼과, 누른 뒤 잠깐 보이는 말입니다.
+chat-copy = 복사
+chat-copy-message-done = 메시지를 복사했습니다
+chat-copy-answers-label = 답변 복사
+chat-copy-answers-done = 답변을 복사했습니다
+chat-copy-code-label = 코드 복사
+chat-code-wrap = 줄바꿈
+chat-code-unwrap = 줄바꿈 해제
+chat-page-show-code = 코드 보기
+chat-page-render = 웹 페이지 보기
+chat-copy-code-done = 코드를 복사했습니다
+chat-copy-diff-label = diff 복사
+chat-copy-diff-done = diff를 복사했습니다
+chat-copy-original-label = 원본 복사
+chat-copy-original-done = 원본 소스를 복사했습니다
+chat-copy-latex-label = LaTeX 복사
+chat-copy-latex-done = LaTeX를 복사했습니다
+
+# 도구 호출 카드: 종류, 진행 상태, 출력입니다.
+chat-tool-read = 읽기
+chat-tool-edit = 편집
+chat-tool-delete = 삭제
+chat-tool-move = 이동
+chat-tool-search = 검색
+chat-tool-run = 실행
+chat-tool-think = 생각
+chat-tool-subagent = 하위 에이전트
+chat-tool-fetch = 가져오기
+chat-tool-mode = 모드
+chat-tool-other = 도구
+chat-tool-state-pending = 대기
+chat-tool-state-running = 실행 중
+chat-tool-state-done = 완료
+chat-tool-state-failed = 실패
+chat-tool-state-stopped = 멈춤
+chat-tool-steps = { $count }단계
+chat-tool-ask-user = 사용자에게 질문
+chat-tool-more-lines = { $count }줄 더
+chat-tool-terminal-elsewhere = 터미널 출력은 프로그램 자체 화면에 보입니다
+chat-tool-terminal = 터미널 { $id }: 출력은 프로그램의 터미널 화면에서 볼 수 있습니다.
+chat-diff-before = 변경 전:
+chat-diff-after = 변경 후:
+chat-diff-written-content = 쓴 내용(이전 내용은 없음):
+chat-more = 외 { $count }개
+
+# 에이전트가 물은 질문의 답변입니다(Markdown).
+chat-answers-preparing = 답변을 준비하는 중…
+chat-answers-record = 원래 기록
+chat-question-number = 질문 { $number }
+chat-question-answer = 답변
+chat-question-truncated = … (답변 일부 생략)
+
+# 메시지 안의 페이지와 그림입니다.
+chat-page-show = 페이지 보기
+chat-page-open-in-browser = 브라우저에서 열기
+chat-page-hide = 숨기기
+chat-page-html = HTML 페이지
+chat-page-html-lines = HTML 페이지 · { $count }줄
+chat-page-opening = 페이지를 여는 중…
+chat-page-opened = 브라우저에서 페이지를 열었습니다
+chat-page-remote = 이 페이지는 { $host }에 있습니다. 보려면 그곳에서 여세요
+chat-page-failed = 페이지를 보여 주지 못했습니다: { $error }
+chat-picture = 그림
+chat-picture-web = 웹에 있는 그림
+chat-picture-web-warning = 불러오면 { $host }에 이 컴퓨터의 주소가 알려집니다
+chat-picture-load = { $host }에서 불러오기
+chat-visual-loading = 이미지를 불러오는 중…
+chat-diagram-show-diagram = 다이어그램
+chat-diagram-show-source = 소스
+chat-visual-image-failed = [이미지] { $error }
+chat-code = 코드
+chat-diff = diff
+chat-code-truncated = 미리 보기는 { $lines }줄, 줄마다 { $characters }자까지만 보여 줍니다. 코드 복사는 블록 전체를 가져갑니다.
+chat-math-unavailable = 수식을 미리 볼 수 없어 원래 LaTeX를 아래에 보여 줍니다.
+chat-summary = 맥락 요약
+chat-summary-show = 보기
+chat-summary-hide = 숨기기
+
+# 옆 레일: 에이전트의 계획과 바꾼 파일입니다.
+chat-rail-plan = 계획
+chat-rail-changed = 변경됨
+chat-rail-pull-requests = 풀 리퀘스트
+chat-rail-subagents = 하위 에이전트
+chat-rail-shells = 셸
+chat-rail-tasks = 작업
+chat-rail-monitors = 모니터
+chat-rail-running = { $count }개 실행 중
+chat-rail-ended = { $count }개 끝남
+chat-rail-stop = { $what } 멈추기
+chat-rail-files = 파일 { $count }개
+chat-plan-progress = 계획 { $done }/{ $total }
+
+# 턴이 끝난 뒤에도 실행 중인 것: 하위 에이전트, 백그라운드 셸, 작업입니다.
+chat-running-subagents = 하위 에이전트 { $count }개
+chat-running-shells = 셸 { $count }개
+chat-running-monitors = 모니터 { $count }개
+chat-running-tasks = 작업 { $count }개
+chat-running-still = { $summary } 실행 중
+chat-running-what = 항목
+chat-running-time = 시간
+chat-running-status = 상태
+chat-running-running = 실행 중
+chat-running-done = 완료
+chat-running-failed = 실패
+chat-running-stopped = 멈춤
+
+# 채팅 제목의 에이전트 설정 메뉴입니다.
+chat-settings-search = 검색…
+chat-settings-hint = { $name }: { $value }
+chat-settings-mode = 모드
+chat-settings-agent = 에이전트
+chat-settings-auto-accept = 자동 수락
+chat-settings-auto-accept-on = 자동 수락 중
+chat-settings-auto-accept-off = 먼저 묻기
+chat-settings-no-match = 맞는 항목 없음
+
+# 에이전트 답변이 보여 주는 카드와 양식입니다.
+chat-form-action = { $title } · { $caption }
+chat-form-draft = 메시지에 추가
+chat-form-send = 에이전트에게 보내기
+chat-form-read-only = 읽기 전용 기록
+chat-form-range = { $min }~{ $max }
+chat-form-not-ready = 에이전트가 아직 이 양식을 받을 수 없습니다
+chat-form-busy = 이 양식을 보내기 전에 지금 쓰는 메시지를 마치세요
+chat-share = 공유
+chat-sharing = 공유 중
+chat-empty-starting-title = 에이전트 시작 중
+chat-empty-starting-hint = 에이전트를 준비하고 있습니다. 답변이 여기에 표시됩니다.
+chat-empty-working-title = 에이전트 작업 중
+chat-empty-working-hint = 첫 답변이 여기에 표시됩니다.
+chat-empty-ended-title = 아직 대화가 없습니다
+chat-empty-ended-hint = 대화를 시작하기 전에 에이전트가 중지되었습니다.
+chat-empty-title = 대화 시작
+chat-empty-prompt-hint = 아래 입력란에 질문이나 작업 내용을 입력하세요.
+chat-empty-terminal-hint = 에이전트 터미널에 입력해 대화를 시작하세요.
+chat-empty-read-only-hint = 이 채팅에는 프롬프트를 보낼 수 없습니다. 대화 내용은 여기에 표시됩니다.
+chat-text-not-attached = 붙여넣은 텍스트를 첨부할 수 없습니다. { $error }
+chat-steering = 방향 조정 중
+chat-held = 보류 중
+chat-send-now = 지금 보내기
+chat-steer-hint = 이 메시지로 현재 응답의 방향 조정
+chat-working-waiting = 백그라운드 작업 대기 중
+chat-file-open = 열기
+chat-file-reveal = Finder에서 보기
+chat-file-reveal-folder = 폴더에서 보기
+chat-file-on-host = 에이전트 컴퓨터에 있는 파일
+chat-viewer-previous = 이전
+chat-viewer-next = 다음
+chat-open-message-text = 메시지 전체를 텍스트 파일로 열기
+chat-message-file-error = 메시지를 텍스트 파일로 저장할 수 없습니다. { $error }

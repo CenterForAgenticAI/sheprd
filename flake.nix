@@ -82,7 +82,7 @@
             lib.importTOML ./Cargo.lock
           ).package;
           moonframeRev = lib.last (lib.splitString "#" moonframePackage.source);
-          moonframeHash = "sha256-MF0ZAOKvEMjs/vEmQhjD/CxMMcKO/IZRIUCCqrVwjmE=";
+          moonframeHash = "sha256-Vdfk856gQQ+wQqkkPHLrfodq/OQ3GO9o7cUZNR08rrw=";
           moonframeSrc = pkgs.fetchgit {
             url = "https://github.com/moonframehq/moonframe";
             rev = moonframeRev;

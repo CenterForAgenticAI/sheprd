@@ -100,8 +100,9 @@ custom `#RRGGBB` color picks its tint; the stroke width (1–12 logical pixels)
 and trail length (5–50% of the perimeter) shape it. Off darkens the edge for
 agent interaction cues too. The same values are available as
 `[edge_light] enabled`, `color`, `width` and `trail` in `config-gpui.toml`.
-It does not follow Reduce Motion: the explicit switch is the only thing that
-stops it.
+While macOS's **Reduce motion** (System Settings > Accessibility > Display)
+is on, it holds still: the edge keeps the status's steady color and drops the
+traveling light. Only the switch hides it entirely.
 
 ## Changing it
 

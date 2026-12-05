@@ -287,12 +287,24 @@ public enum ToolContent: Codable, Hashable, Sendable {
 
 public struct TurnSummary: Codable, Hashable, Sendable {
     public var durationMs: UInt64
+    /// When the turn ended, in Unix milliseconds; absent from older chat
+    /// programs.
+    public var endedMs: UInt64?
     public var end: TurnEnd
     public var tokens: Tokens?
 
     enum CodingKeys: String, CodingKey {
         case end, tokens
         case durationMs = "duration_ms"
+        case endedMs = "ended_ms"
+    }
+
+    /// When the prompt was sent and when the reply ended, or `nil` when the
+    /// chat program did not record the end.
+    public var interval: DateInterval? {
+        guard let endedMs, endedMs >= durationMs else { return nil }
+        let end = Date(timeIntervalSince1970: Double(endedMs) / 1000)
+        return DateInterval(start: end.addingTimeInterval(-Double(durationMs) / 1000), end: end)
     }
 }
 

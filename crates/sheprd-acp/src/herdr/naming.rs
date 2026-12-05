@@ -21,12 +21,22 @@ pub(super) fn label(agent: &str, title: &str) -> String {
 }
 
 /// Whether the tab's `current` label is one a chat may replace: the agent's
-/// name it opened with, the label this chat gave it last, or Herdr's own
-/// numbered name. Any other is the user's, and stays.
-pub(super) fn replaceable(current: &str, agent: &str, given: Option<&str>) -> bool {
-    current == agent
-        || given == Some(current)
-        || (!current.is_empty() && current.bytes().all(|byte| byte.is_ascii_digit()))
+/// name it opened with, the label this chat gave it last, or `numbered`,
+/// Herdr's own name for the tab when it has none. Any other is the user's,
+/// and stays, a number included.
+pub(super) fn replaceable(
+    current: &str,
+    agent: &str,
+    given: Option<&str>,
+    numbered: Option<&str>,
+) -> bool {
+    current == agent || given == Some(current) || numbered == Some(current)
+}
+
+/// Whether `label` looks like the number Herdr names a tab with, so only
+/// then is the tab's place asked for to tell it from one the user typed.
+pub(super) fn number_like(label: &str) -> bool {
+    !label.is_empty() && label.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// The words of `text` joined by single spaces, without control characters,

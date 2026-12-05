@@ -53,6 +53,8 @@ mod devices_layout;
 #[cfg(test)]
 mod disk_line;
 #[cfg(test)]
+mod dormant_rows;
+#[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
 mod favorite_agents;
@@ -653,6 +655,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         chrome_region: None,
         hosted: false,
         hosted_full_header: None,
+        hosts_popover: false,
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chat_turns: Default::default(),
@@ -835,6 +838,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         painter: Default::default(),
         backdrop: Default::default(),
         device_themes: Default::default(),
+        project_activity: Default::default(),
         recent_panes: Default::default(),
         regions: Vec::new(),
         mark_layer,
@@ -855,6 +859,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         collapsed_repos: Default::default(),
         wheel: WheelAccumulator::default(),
         sidebar_width: None,
+        sidebar_cull: Default::default(),
         sidebar_drag: None,
         workspace_drag: None,
         device_drag: None,

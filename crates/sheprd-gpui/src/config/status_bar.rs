@@ -81,6 +81,9 @@ pub struct StatusBar {
     pub gpu_detail: Detail,
     /// The selected host's home disk space, while `show_disk_space` is on.
     pub disk_detail: Detail,
+    /// Every other device's link as a dot, with how many are connected,
+    /// while the window lists two or more.
+    pub hosts: bool,
     pub keep_awake: bool,
     pub keep_awake_scope: AwakeScope,
     /// Start an indefinite keep-awake hold when the personal app launches.
@@ -98,6 +101,7 @@ impl Default for StatusBar {
             system_load: Detail::default(),
             gpu_detail: Detail::default(),
             disk_detail: Detail::default(),
+            hosts: true,
             keep_awake: true,
             keep_awake_scope: AwakeScope::default(),
             keep_awake_on_launch: false,
@@ -115,6 +119,7 @@ pub(crate) enum Edit {
     SystemLoad(Detail),
     GpuDetail(Detail),
     DiskDetail(Detail),
+    Hosts(bool),
     KeepAwake(bool),
     KeepAwakeScope(AwakeScope),
     KeepAwakeOnLaunch(bool),
@@ -130,6 +135,7 @@ impl Edit {
             Self::SystemLoad(detail) => ("system_load", detail.name().into()),
             Self::GpuDetail(detail) => ("gpu_detail", detail.name().into()),
             Self::DiskDetail(detail) => ("disk_detail", detail.name().into()),
+            Self::Hosts(shown) => ("hosts", shown.into()),
             Self::KeepAwake(shown) => ("keep_awake", shown.into()),
             Self::KeepAwakeScope(scope) => ("keep_awake_scope", scope.name().into()),
             Self::KeepAwakeOnLaunch(enabled) => ("keep_awake_on_launch", enabled.into()),

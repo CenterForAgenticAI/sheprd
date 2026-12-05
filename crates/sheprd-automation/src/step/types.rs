@@ -229,3 +229,50 @@ impl fmt::Display for IssueSort {
         f.write_str(self.name())
     }
 }
+
+/// Which of a provider's limit windows `usage_check` judges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageWindow {
+    // keep-sorted start
+    /// Every window the provider reports, each of which must pass.
+    #[default]
+    All,
+    Daily,
+    Monthly,
+    Session,
+    Weekly,
+    // keep-sorted end
+}
+
+impl UsageWindow {
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "all" => Some(Self::All),
+            "daily" => Some(Self::Daily),
+            "monthly" => Some(Self::Monthly),
+            "session" => Some(Self::Session),
+            "weekly" => Some(Self::Weekly),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Daily => "daily",
+            Self::Monthly => "monthly",
+            Self::Session => "session",
+            Self::Weekly => "weekly",
+        }
+    }
+}
+
+impl fmt::Display for UsageWindow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::All => f.write_str("every window"),
+            other => write!(f, "the {} window", other.name()),
+        }
+    }
+}

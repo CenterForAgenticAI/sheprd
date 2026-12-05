@@ -127,6 +127,7 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
             branch,
             backend,
             base,
+            yes: false,
         } => {
             return context.act(
                 Request::Work,
@@ -134,9 +135,21 @@ pub(super) fn worktree(command: WorktreeCommand, context: &Context) -> crate::Re
                     branch,
                     backend,
                     base,
+                    yes: false,
                 },
             );
         }
+        WorktreeCommand::Create {
+            branch,
+            backend,
+            base,
+            yes: true,
+        } => WorkOp::KeptCreate {
+            branch,
+            backend,
+            base,
+            yes: true,
+        },
         WorktreeCommand::Open => return context.act(Request::Work, WorkOp::KeptOpen {}),
         WorktreeCommand::Delete => return context.act(Request::Work, WorkOp::KeptDelete {}),
         WorktreeCommand::Status => WorkOp::MuteStatus,

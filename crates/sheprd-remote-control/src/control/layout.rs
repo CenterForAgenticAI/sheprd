@@ -1,6 +1,8 @@
 //! A phone's change to the layout of one of Sheprd's Herdr 2 tabs: a split,
 //! a zoom, or closing it, or to a workspace Sheprd keeps: renaming or
-//! closing it, or deleting its linked worktree. herdr-core keeps no layout; Sheprd keeps it in its saved tabs
+//! closing it, or deleting its linked worktree. A phone near this computer
+//! also asks Sheprd to show one of its panes (`Op::Show`,
+//! `Op::ShowHerdrPane`). herdr-core keeps no layout; Sheprd keeps it in its saved tabs
 //! and changes it as the desktop does, so the phone never writes it and
 //! never fights the desktop over it. The question waits in the daemon with
 //! the phones' questions about workspaces (`control::changes`), and Sheprd
@@ -46,6 +48,10 @@ impl Ask {
                 names_pane && name.as_ref().is_none_or(|name| name.len() <= MAX_NAME)
             }
             Op::Close | Op::SplitDown | Op::SplitRight | Op::Zoom => names_pane,
+            Op::Show => names_pane && self.tab != 0,
+            Op::ShowHerdrPane { pane, target } => {
+                !pane.is_empty() && pane.len() <= MAX_TERMINAL && target.valid()
+            }
         }
     }
 }
@@ -89,9 +95,19 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cancel: bool,
     },
+    /// Shows the pane in a window, as a click on its agents-panel row
+    /// does, and brings that window to the front: the person reading its
+    /// chat on a phone sat down here.
+    Show,
+    /// [`Op::Show`] for a Herdr 1 pane, by its id in the daemon `target`.
+    ShowHerdrPane {
+        pane: String,
+        target: HerdrCloseTarget,
+    },
 }
 
-/// Which Herdr 1 daemon owns a workspace a phone is closing.
+/// Which Herdr 1 daemon owns a workspace a phone is closing, or a pane it
+/// shows.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum HerdrCloseTarget {
