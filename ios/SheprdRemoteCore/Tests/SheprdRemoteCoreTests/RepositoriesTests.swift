@@ -67,7 +67,7 @@ struct RepositoriesTests {
         #expect(groups[1].repositories.map(\.label) == ["moltis"])
     }
 
-    @Test func keepsARepositoryInTwoSessionsApartAndHerdr2First() {
+    @Test func keepsARepositoryInTwoSessionsApartAndHerdr2WithThePrimary() {
         let worktree = Home.Worktree(key: "k", label: "repo", linked: false)
         let home = Self.home([
             Self.workspace("a", worktree: worktree, session: "coding"),
@@ -75,8 +75,20 @@ struct RepositoriesTests {
             Self.workspace("c", worktree: worktree, session: "pilots"),
         ])
         let groups = home.sessionGroups
-        #expect(groups.map(\.name) == [nil, "coding", "pilots"])
-        #expect(groups.map { $0.repositories.flatMap(\.workspaces).map(\.id) } == [["b"], ["a"], ["c"]])
+        #expect(groups.map(\.name) == ["coding", "pilots"])
+        #expect(groups.map { $0.repositories.flatMap(\.workspaces).map(\.id) } == [["a", "b"], ["c"]])
+    }
+
+    @Test func listsAHerdr2WorktreeUnderItsHerdr1RepositoryWithSeveralSessions() {
+        let home = Self.home([
+            Self.workspace("main", worktree: .init(key: "k", label: "repo", linked: false), session: "default"),
+            Self.workspace("other", session: "pilots"),
+            Self.workspace("space", worktree: .init(key: "k", label: "repo", linked: true)),
+        ])
+        let groups = home.sessionGroups
+        #expect(groups.map(\.name) == ["default", "pilots"])
+        #expect(groups[0].repositories.map(\.label) == ["repo"])
+        #expect(groups[0].repositories[0].workspaces.map(\.id) == ["main", "space"])
     }
 
     @Test func aNewWorktreeStartsInItsCheckoutsSessionUnderNoHeader() {

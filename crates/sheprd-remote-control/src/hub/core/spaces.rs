@@ -2,12 +2,12 @@
 
 mod names;
 
-use super::{id, kept::Kept, projection};
+use super::{checkouts::Checkouts, id, kept::Kept, projection};
 use crate::hub::{Layout, Workspace};
 use sheprd_client::protocol::AgentStatus;
 use sheprd_core_client::wire::Terminal;
 use sheprd_session::herdr_app;
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Instant};
 
 pub(super) use names::{Names, repository_name};
 
@@ -47,6 +47,7 @@ impl Spaces {
         records: &[Terminal],
         kept: Option<Kept<'_>>,
         names: &mut Names,
+        checkouts: &mut Checkouts,
     ) -> Layout {
         let mut layout = Layout {
             boot: format!("core:{boot}"),
@@ -110,7 +111,14 @@ impl Spaces {
                 }
             }
             if workspace.label.is_empty() {
-                workspace.label = names.name(place.as_deref().unwrap_or(space.folder()));
+                // Named for the folder its first terminal is in, so listed
+                // under that folder's checkout too, not its space's folder's.
+                let folder = place.as_deref().unwrap_or(space.folder());
+                workspace.label = names.name(folder);
+                if let Some(checkout) = checkouts.checkout(folder, Instant::now()) {
+                    workspace.worktree = Some(checkout.worktree);
+                    workspace.branch = checkout.branch;
+                }
             }
             layout.workspaces.push(workspace);
         }

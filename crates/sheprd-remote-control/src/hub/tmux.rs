@@ -7,7 +7,7 @@ use sheprd_session::SavedTabs;
 use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::sync::watch;
 
-const UNLISTED: &str = "tmux:chats";
+const UNLISTED: &str = super::layout::TMUX_UNLISTED;
 
 fn preferred() -> bool {
     super::wake::settings_path()
@@ -79,31 +79,25 @@ pub(super) fn with_chats(
     tokio::task::spawn_blocking(move || recover_chats(&lifetime));
     tokio::spawn(async move {
         let backend = sheprd_tmux::Tmux::new(0);
+        // Read from Git, as for Herdr 2, so a phone lists each workspace
+        // under its repository beside Herdr 1's.
+        let mut checkouts = core::checkouts::Checkouts::default();
         loop {
             let backend = backend.clone();
             let named = sessions.local_scopes();
             let tabs = tabs.clone();
             let scope = scope.clone();
-            let Ok(next) = tokio::task::spawn_blocking(move || {
-                let Ok(records) = backend.terminals() else {
-                    return Layout::default();
-                };
-                let selected = preferred();
-                if records.is_empty() && !selected {
-                    return Layout::default();
-                }
-                let saved = tabs.as_deref().and_then(core::read_tabs);
-                let saved = saved.as_ref().zip(scope.as_deref());
-                let mut layout = project(records, saved, &named);
-                if selected && let Some(home) = sheprd_client::local_path::home_dir() {
-                    list_home(&mut layout, saved, &home);
-                }
-                layout
+            let mut held = std::mem::take(&mut checkouts);
+            let Ok((next, held)) = tokio::task::spawn_blocking(move || {
+                let mut layout = poll(&backend, &named, tabs.as_deref(), scope.as_deref());
+                held.fill(&mut layout, std::time::Instant::now());
+                (layout, held)
             })
             .await
             else {
                 return;
             };
+            checkouts = held;
             let interval = if next.connected { 2 } else { 10 };
             sender.send_if_modified(|current| {
                 if **current == next {
@@ -119,6 +113,30 @@ pub(super) fn with_chats(
         }
     });
     result
+}
+
+/// The tmux chats and workspaces now, or an empty layout when tmux lists
+/// none and is not the selected backend.
+fn poll(
+    backend: &sheprd_tmux::Tmux,
+    named: &std::collections::BTreeMap<String, String>,
+    tabs: Option<&Path>,
+    scope: Option<&str>,
+) -> Layout {
+    let Ok(records) = backend.terminals() else {
+        return Layout::default();
+    };
+    let selected = preferred();
+    if records.is_empty() && !selected {
+        return Layout::default();
+    }
+    let saved = tabs.and_then(core::read_tabs);
+    let saved = saved.as_ref().zip(scope);
+    let mut layout = project(records, saved, named);
+    if selected && let Some(home) = sheprd_client::local_path::home_dir() {
+        list_home(&mut layout, saved, &home);
+    }
+    layout
 }
 
 /// Scan once per service start. Each pane is claimed on its owning host
