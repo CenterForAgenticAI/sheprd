@@ -96,7 +96,7 @@ impl SheprdWindow {
             labels: Default::default(),
             name: Some("setup".to_owned()),
         };
-        if !self.try_start_in_kept_workspace(workspace, spawn, cx)? {
+        if !self.try_start_in_kept_workspace(workspace, spawn, true, cx)? {
             return Ok(Some(pending));
         }
         tracing::info!(

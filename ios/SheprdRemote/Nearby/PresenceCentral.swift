@@ -47,13 +47,31 @@ final class PresenceCentral: NSObject {
     @ObservationIgnored private var links: [UUID: Link] = [:]
     @ObservationIgnored private var ticker: Task<Void, Never>?
 
+    /// Each near computer's stay, numbered as the phone comes near it, so
+    /// what is offered once per stay is offered again after walking away.
+    private(set) var visits: [Fingerprint: Int] = [:]
+    @ObservationIgnored private var lastVisit = 0
+
     func isNear(_ fingerprint: Fingerprint) -> Bool {
         near.contains(fingerprint)
     }
 
+    /// The current stay near `fingerprint`; `nil` while away.
+    func visit(_ fingerprint: Fingerprint) -> Int? {
+        visits[fingerprint]
+    }
+
     private func refreshNear() {
         let current = Set(links.values.compactMap { $0.nearness.near ? $0.proven?.fingerprint : nil })
-        if current != near { near = current }
+        guard current != near else { return }
+        for arrived in current.subtracting(near) {
+            lastVisit += 1
+            visits[arrived] = lastVisit
+        }
+        for left in near.subtracting(current) {
+            visits[left] = nil
+        }
+        near = current
     }
 
     /// One peripheral: where its proof stands and its nearness.

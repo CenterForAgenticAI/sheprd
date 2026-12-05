@@ -38,6 +38,7 @@ pub(super) fn status() -> Status {
         relays: Default::default(),
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
         web: None,
     }
 }
@@ -92,7 +93,7 @@ pub(super) fn page(
     };
     cx.update(|_, cx| {
         Supervisor::fixture(cx, config.clone(), daemon);
-        Supervisor::set_health(cx, Health::Running(status()), Some(devices()));
+        Supervisor::set_health(cx, Health::Running(Box::new(status())), Some(devices()));
     });
     let edits = Edits::default();
     let captured = edits.clone();
@@ -231,7 +232,7 @@ fn pairing_needs_remote_control_on(cx: &mut TestAppContext) {
 
 #[test]
 fn bind_choices_come_from_the_addresses_served() {
-    let running = Health::Running(status());
+    let running = Health::Running(Box::new(status()));
     assert_eq!(
         bind_choices(Bind::All, &running),
         [
@@ -252,7 +253,7 @@ fn the_switch_row_says_how_the_daemon_stands() {
         "Updating the service\u{2026}"
     );
     assert_eq!(
-        health_line(&Health::Running(status()), false),
+        health_line(&Health::Running(Box::new(status())), false),
         "Running on port \u{2068}7443\u{2069} \u{b7} \u{2068}\u{2068}2\u{2069} devices\u{2069}, \
          \u{2068}1\u{2069} connected"
     );
@@ -260,7 +261,7 @@ fn the_switch_row_says_how_the_daemon_stands() {
     alone.herdr = false;
     alone.devices = 1;
     assert_eq!(
-        health_line(&Health::Running(alone), false),
+        health_line(&Health::Running(Box::new(alone)), false),
         "Running on port \u{2068}7443\u{2069} \u{b7} \u{2068}\u{2068}1\u{2069} device\u{2069}, \
          \u{2068}1\u{2069} connected \u{b7} Herdr is not running"
     );
@@ -319,10 +320,13 @@ fn the_web_share_row_says_where_it_stands() {
     let with = |web: Option<WebShareState>| {
         let mut status = status();
         status.web = web.map(Box::new);
-        web_share_line(true, &Health::Running(status))
+        web_share_line(true, &Health::Running(Box::new(status)))
     };
     let url = "https://k7q2m9xw.abcdefghijklmnop.fra1.sheprd-relay.dev/";
-    assert_eq!(web_share_line(false, &Health::Running(status())), "Off");
+    assert_eq!(
+        web_share_line(false, &Health::Running(Box::new(status()))),
+        "Off"
+    );
     assert_eq!(
         web_share_line(true, &Health::Off),
         "Starts with remote control."

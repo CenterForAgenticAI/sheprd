@@ -55,6 +55,10 @@ pub(super) fn guide(sheprd: &Path, agent: &str, running: &Running) -> String {
          terminal interface{setup}.\n\
          Keep the person's workspace, tab, and keyboard focus while you work. Only switch focus \
          or open a visible split or panel when they ask you to show it.\n\
+         To work on another branch without disturbing this checkout, never run `git worktree \
+         add` or switch this checkout's branch: run `{sheprd} worktree create BRANCH --base BASE \
+         --yes --json`, with BASE the local branch to start from (usually the default branch), \
+         which makes a worktree Sheprd shows in its sidebar, and work in the `path` it prints.\n\
          When the person asks you to start another agent, such as in a new Herdr workspace, \
          tab, or worktree, start a chat like this one unless they ask for another kind: \
          create the workspace or tab with `herdr` and `--no-focus`, then run `{sheprd} chat new --pane PANE` \

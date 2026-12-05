@@ -21,7 +21,15 @@ enum PaletteKey {
     CycleFilter(Direction),
     TogglePreview,
     Activate,
+    ActivateSplit,
+    Teleport(usize),
+    ApproveBlocked,
     Dismiss,
+}
+
+fn digit_index(key: &str) -> Option<usize> {
+    let byte = key.as_bytes().first().copied()?;
+    (key.len() == 1 && (b'1'..=b'9').contains(&byte)).then(|| usize::from(byte - b'1'))
 }
 
 impl PaletteKey {
@@ -30,9 +38,17 @@ impl PaletteKey {
         let plain = !modifiers.control && !modifiers.alt && !modifiers.platform;
         let control = modifiers.control && !modifiers.alt && !modifiers.platform;
         let alt = modifiers.alt && !modifiers.control && !modifiers.platform;
+        let platform = modifiers.platform && !modifiers.control && !modifiers.alt;
         let key = keystroke.key.as_str();
+        if let Some(index) = digit_index(key)
+            && (alt || platform)
+            && !modifiers.shift
+        {
+            return Some(Self::Teleport(index));
+        }
         Some(match key {
             "escape" => Self::Dismiss,
+            "enter" if plain && modifiers.shift => Self::ActivateSplit,
             "enter" => Self::Activate,
             "up" if plain => Self::Move(Direction::Up),
             "down" if plain => Self::Move(Direction::Down),
@@ -45,6 +61,7 @@ impl PaletteKey {
             "[" if alt => Self::CycleFilter(Direction::Up),
             "]" if alt => Self::CycleFilter(Direction::Down),
             "p" if alt && !modifiers.shift => Self::TogglePreview,
+            "y" if alt && !modifiers.shift => Self::ApproveBlocked,
             _ => return None,
         })
     }
@@ -81,7 +98,32 @@ impl SheprdWindow {
             self.set_palette_agent_filter(agent_filter, cx);
             return;
         }
-        let Some(key) = navigation.or_else(|| PaletteKey::of(&event.keystroke)) else {
+        let empty_query = palette.query.is_empty();
+        let modifiers = event.keystroke.modifiers;
+        let plain = !modifiers.control && !modifiers.alt && !modifiers.platform;
+        // Command Deck empty-query instant shortcuts: `1`–`9` teleport to the
+        // numbered row, and `Y` approves a waiting inline permission without
+        // blocking normal typing when no inline prompt is actionable.
+        let instant = if empty_query && plain {
+            if !modifiers.shift
+                && let Some(index) = digit_index(event.keystroke.key.as_str())
+                && index < palette.filtered.len()
+            {
+                Some(PaletteKey::Teleport(index))
+            } else if event.keystroke.key.eq_ignore_ascii_case("y")
+                && palette.has_inline_approve(modifiers.shift)
+            {
+                Some(PaletteKey::ApproveBlocked)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let Some(key) = navigation
+            .or(instant)
+            .or_else(|| PaletteKey::of(&event.keystroke))
+        else {
             return;
         };
         cx.stop_propagation();
@@ -124,6 +166,21 @@ impl SheprdWindow {
                     let action = entry.action.clone();
                     self.activate_palette(action, window, cx);
                 }
+            }
+            PaletteKey::ActivateSplit => {
+                if let Some(entry) = palette.selected_entry() {
+                    let action = entry.action.clone();
+                    self.activate_palette_split(action, window, cx);
+                }
+            }
+            PaletteKey::Teleport(index) => {
+                if let Some(hit) = palette.filtered.get(index) {
+                    let action = palette.entries[hit.index].action.clone();
+                    self.activate_palette(action, window, cx);
+                }
+            }
+            PaletteKey::ApproveBlocked => {
+                self.approve_palette_blocked(cx);
             }
         }
     }

@@ -220,3 +220,28 @@ fn a_rename_names_the_tab_or_the_pane_as_its_menu_does() {
         Some(Change::Answered(Answer::Failed(Failure::Gone)))
     ));
 }
+
+#[test]
+fn showing_makes_the_phones_pane_the_one_in_use_out_of_another_panes_zoom() {
+    let mut terminals = terminals();
+    terminals.phone_change(&ask(1, "t1", Op::Zoom));
+    assert_eq!(
+        terminals.phone_select(&ask(1, "t2", Op::Show)),
+        Some(TabId::test(1))
+    );
+    let shown = &terminals.tabs[&TabId::test(1)];
+    assert_eq!(shown.active, id("t2"));
+    assert!(!shown.zoom.is_open(), "the zoom hid the pane asked for");
+    // Another tab's terminal, or one gone, is not this window's to show.
+    assert_eq!(terminals.phone_select(&ask(1, "t3", Op::Show)), None);
+    assert_eq!(terminals.phone_select(&ask(9, "t1", Op::Show)), None);
+}
+
+#[test]
+fn a_show_is_the_windows_not_a_tab_change() {
+    let mut terminals = terminals();
+    assert!(matches!(
+        terminals.phone_change(&ask(1, "t1", Op::Show)),
+        Some(Change::Answered(Answer::Failed(Failure::Refused)))
+    ));
+}

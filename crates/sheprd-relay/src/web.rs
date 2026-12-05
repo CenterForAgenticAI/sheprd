@@ -9,6 +9,10 @@
 //! - `GET /v1/accept/{session}`: the listener's socket for one dial.
 //! - `GET /v1/info`: the protocol version, whether listening needs a token,
 //!   and how to reach QUIC.
+//! - `GET /v1/invitation/{id}`: a shared session's sealed invitation, with
+//!   the browser guest only.
+//! - `GET /share/{id}` and `GET /v1/card/{id}`: the landing page for a link
+//!   with a link-preview card, naming the card to previewers, and the card.
 //! - `GET /healthz`: for uptime checks.
 //!
 //! The dashboard is merged in from [`crate::dashboard`].
@@ -16,12 +20,13 @@
 pub use crate::ops::same_origin;
 use crate::{
     RouteId, SessionId, broker,
+    bucket::Outcome,
     endpoint::{Info, PROTOCOL},
     hub::{Accepted, Hub},
     metrics::{Dial, Kind, Listen, Offense, Refused},
     socket::{self, FromListener, Hello, NONCE_LEN, ToPeer},
     splice::{Peer, code, splice},
-    wire::Status,
+    wire::{INVITATION_ID_LEN, Status},
 };
 use axum::{
     Json, Router,
@@ -74,6 +79,7 @@ pub struct Shared {
     /// relay's challenge through could claim its own name in it. `None`
     /// turns the WebSocket fallback off.
     pub public_host: Option<Arc<str>>,
+    /// Serves the browser guest and holds shared sessions' invitations.
     pub share_viewer: bool,
     /// What `/v1/info` says about QUIC, when it runs.
     pub quic: Option<crate::endpoint::QuicInfo>,
@@ -113,11 +119,128 @@ pub fn router(shared: Shared) -> Router {
         .route("/v1/dial/{route}", get(dial))
         .route("/v1/accept/{session}", get(accept))
         .route_layer(axum::middleware::from_fn(refuse_cross_site));
-    Router::new()
+    let mut router = Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/v1/info", get(info))
-        .merge(sockets)
-        .with_state(shared)
+        .merge(sockets);
+    if shared.share_viewer {
+        router = router.route(
+            "/v1/invitation/{id}",
+            get(invitation).route_layer(axum::middleware::from_fn(refuse_cross_site)),
+        );
+        // Link previewers fetch these from their own servers. The landing
+        // page comes with the browser guest, which only `server` builds.
+        #[cfg(feature = "server")]
+        {
+            router = router
+                .route("/share/{id}", get(card_page))
+                .route("/v1/card/{id}", get(card));
+        }
+    }
+    router.with_state(shared)
+}
+
+fn id(text: &str) -> Option<[u8; INVITATION_ID_LEN]> {
+    let mut decoded = [0; INVITATION_ID_LEN];
+    (URL_SAFE_NO_PAD.decode_slice(text, &mut decoded).ok() == Some(decoded.len()))
+        .then_some(decoded)
+}
+
+/// Whether `address` may make another fetch now, counted as a dial.
+fn allowed(shared: &Shared, address: IpAddr) -> bool {
+    match shared.hub.allow_dial(address) {
+        Outcome::Allowed => true,
+        Outcome::Limited => {
+            shared.hub.offend(address, Offense::Limited);
+            false
+        }
+        Outcome::Full => false,
+    }
+}
+
+#[cfg(feature = "server")]
+/// The landing page for a link with a card: the page itself, naming the
+/// card to link previewers while it is held. The fragment still carries
+/// the link's secret; nothing here depends on it.
+async fn card_page(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(card): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let address = shared.address(peer, &headers);
+    if !allowed(&shared, address) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+    let held = id(&card).filter(|id| shared.hub.card(id).is_some());
+    match (held, shared.public_host.as_deref()) {
+        // The id decoded as base64url, so it needs no escaping.
+        (Some(_), Some(host)) => {
+            crate::viewer::with_card(&format!("https://{host}/v1/card/{card}"))
+        }
+        _ => crate::viewer::with_card_absent(),
+    }
+}
+
+#[cfg(feature = "server")]
+/// A shared session's link-preview card: public by design, served to
+/// anyone with its id while its listener listens.
+async fn card(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(card): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let address = shared.address(peer, &headers);
+    if !allowed(&shared, address) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+    let Some(png) = id(&card).and_then(|id| shared.hub.card(&id)) else {
+        return (StatusCode::NOT_FOUND, [("cache-control", "no-store")]).into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "image/png"),
+            ("cache-control", "public, max-age=300"),
+            ("x-content-type-options", "nosniff"),
+            ("content-security-policy", "default-src 'none'"),
+        ],
+        png.to_vec(),
+    )
+        .into_response()
+}
+
+/// A shared session's sealed invitation, for the browser guest on this
+/// origin. The relay cannot open it: the secret that does stays in the
+/// link's fragment, which browsers never send. Counted as a dial, which a
+/// guest makes next anyway.
+async fn invitation(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let address = shared.address(peer, &headers);
+    if !allowed(&shared, address) {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
+    }
+    let sealed = self::id(&id).and_then(|id| shared.hub.invitation(&id));
+    let Some(sealed) = sealed else {
+        return (StatusCode::NOT_FOUND, [("cache-control", "no-store")]).into_response();
+    };
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "application/octet-stream"),
+            ("cache-control", "no-store"),
+            ("referrer-policy", "no-referrer"),
+            ("x-content-type-options", "nosniff"),
+            ("x-robots-tag", "noindex, nofollow"),
+        ],
+        sealed.to_vec(),
+    )
+        .into_response()
 }
 
 /// Refuses a request a browser sends for a page on another site.
@@ -130,6 +253,8 @@ async fn refuse_cross_site(request: Request, next: Next) -> Response {
 
 async fn info(State(shared): State<Shared>) -> Json<Info> {
     Json(Info {
+        cards: shared.share_viewer && shared.public_host.is_some(),
+        invitations: shared.share_viewer,
         share_viewer: shared.share_viewer,
         listen_token: shared.hub.access.requires_token(),
         protocol: PROTOCOL,

@@ -162,9 +162,25 @@ pub(super) fn output(reply: &Reply) -> crate::Result<Output> {
                     } else {
                         "tools off"
                     };
+                    let card = match share.card {
+                        sheprd_remote_control::control::sharing::ShareCard::None => "",
+                        sheprd_remote_control::control::sharing::ShareCard::Activity => {
+                            " · activity card"
+                        }
+                        sheprd_remote_control::control::sharing::ShareCard::Transcript => {
+                            " · transcript card"
+                        }
+                    };
                     format!(
-                        "{}  pane={}  {} · {} · {} grant(s) · {}",
-                        share.share, share.pane, history, tools, share.grants, share.relay
+                        "{}  pane={}  {} · {}{} · {} grant(s) · {} watching · {}",
+                        share.share,
+                        share.pane,
+                        history,
+                        tools,
+                        card,
+                        share.grants,
+                        share.viewers,
+                        share.relay
                     )
                 })
                 .collect();

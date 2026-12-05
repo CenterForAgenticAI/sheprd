@@ -18,19 +18,27 @@ pub enum Error {
         #[source]
         source: io::Error,
     },
+    #[error("invalid personal script name `{0}`; use a plain filename without path separators")]
+    InvalidScriptName(String),
     #[error("invalid JSON: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("personal script content did not match expected sha256 {expected} (found {found})")]
+    HashMismatch { expected: String, found: String },
     #[error("no home directory; set HOME")]
     NoHome,
     #[error("{} is not in a personal or repository automations folder", .0.display())]
     NotAutomation(PathBuf),
     #[error("{0} is not approved on this host in its current form; run `sheprd-automate approve`")]
     NotApproved(String),
-    #[error("{script} has no such trigger declared with for_each = \"{for_each}\"")]
+    #[error("{script} has no such trigger accepting `{for_each}`")]
     NotForEach {
         script: String,
         for_each: &'static str,
     },
+    #[error(
+        "a personal script cannot call run(); move it to a repository's .herdr/automations or use sh()"
+    )]
+    PersonalCannotRun,
     #[error("{} is not a git repository", .0.display())]
     NotRepository(PathBuf),
     #[error("run {0} is not running")]

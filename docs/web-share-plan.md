@@ -97,7 +97,7 @@ browser ──TCP 443, TLS──▶ relay (peeks at SNI) ══ relay session �
 1. The computer reads `/v1/info` first and goes on only if it names a
    `web` zone: a relay older than web shares closes a listener that sends
    the new messages, and with it the computer's paired devices' sessions.
-   It then sends `{"t":"web","on":true}` (QUIC `0x22`), answered `ok`, or
+   It then sends `{"t":"web","on":true}` (QUIC `0x24`), answered `ok`, or
    `unsupported` by a relay without a zone. Both sides derive the host
    label from the route, `base32(SHA-256("sheprd-relay/web/v1\0" ‖
    route))[..16]`, so the relay never has to say it.

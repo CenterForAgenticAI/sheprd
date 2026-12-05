@@ -34,11 +34,14 @@ pub async fn reach(endpoint: &Endpoint) -> Result<Connection> {
 /// mis-issued certificate could forge, fails with [`Error::PinMismatch`]
 /// and nothing is dialed.
 pub async fn reach_pinned(endpoint: &Endpoint, expected: Option<Pin>) -> Result<Connection> {
-    connect_endpoint(endpoint, expected, false).await
+    Ok(connect_endpoint(endpoint, expected, false).await?.0)
 }
 
-/// Connect an owner only when the selected HTTPS relay also hosts the browser guest.
-pub async fn reach_share(endpoint: &Endpoint, expected: Option<Pin>) -> Result<Connection> {
+/// Connect an owner only when the selected HTTPS relay also hosts the browser
+/// guest, with what the relay said of itself: whether it holds sealed
+/// invitations ([`Info::invitations`]), so the owner's link can be short,
+/// and link-preview cards ([`Info::cards`]).
+pub async fn reach_share(endpoint: &Endpoint, expected: Option<Pin>) -> Result<(Connection, Info)> {
     connect_endpoint(endpoint, expected, true).await
 }
 
@@ -59,10 +62,11 @@ async fn connect_endpoint(
     endpoint: &Endpoint,
     expected: Option<Pin>,
     require_viewer: bool,
-) -> Result<Connection> {
-    let (addresses, reported, _) = quic(endpoint, require_viewer).await?;
+) -> Result<(Connection, Info)> {
+    let (addresses, reported, info) = quic(endpoint, require_viewer).await?;
     let pin = trusted(reported, expected)?;
-    first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await
+    let connection = first_reachable(&addresses, ATTEMPT, |address| connect(address, pin)).await?;
+    Ok((connection, info))
 }
 
 /// The pin to dial with: the one expected when there is one, which the

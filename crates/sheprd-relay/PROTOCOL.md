@@ -322,8 +322,8 @@ learns or checks `SHARE`.
 
 | Message | WebSocket | QUIC |
 | --- | --- | --- |
-| Web shares on or off | `{"t":"web","on":true}` | `0x22`, `0` or `1` |
-| DNS-01 value | `{"t":"acme_txt","value":"…"}`, or `null` to clear | `0x23`, length `43` or `0`, value |
+| Web shares on or off | `{"t":"web","on":true}` | `0x24`, `0` or `1` |
+| DNS-01 value | `{"t":"acme_txt","value":"…"}`, or `null` to clear | `0x25`, length `43` or `0`, value |
 
 Each is answered with a status, as other listener messages are: `ok`;
 `unsupported` (10) from a relay without a zone; `offline` for a challenge

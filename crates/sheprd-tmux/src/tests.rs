@@ -159,7 +159,7 @@ fn joined_capture_preserves_wraps_distinct_from_newlines() {
         match msg {
             control::Message::Resize(size) => emulator.resize(size),
             control::Message::Bytes(bytes) => emulator.feed(&bytes),
-            control::Message::Exit(_) | control::Message::Failed(_) => {}
+            control::Message::Exit(_) | control::Message::Failed(_) | control::Message::Wake => {}
         }
     }
     let HistoryAnswer::Text(text) = emulator.history(&History::Text).unwrap() else {

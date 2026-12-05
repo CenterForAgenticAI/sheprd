@@ -11,6 +11,7 @@
 pub mod access;
 mod busy;
 mod guards;
+pub mod invitations;
 mod rates;
 pub(crate) mod tally;
 mod web;
@@ -78,6 +79,10 @@ pub struct Hub {
     listens: PerAddress,
     pub metrics: Metrics,
     next: AtomicU64,
+    /// Large listener messages being read ([`invitations::Reading`]); only
+    /// QUIC listeners send them.
+    #[cfg(feature = "quic-server")]
+    reading: Arc<invitations::Reading>,
     state: Mutex<State>,
     /// One throttle each way, as `total_bandwidth` promises.
     total: [Option<Throttle>; 2],
@@ -101,6 +106,9 @@ struct State {
     connections: usize,
     /// Dials and sessions held by each dialing address and block.
     dialers: Tally,
+    /// Shared sessions' sealed invitations, and their link-preview cards.
+    invitations: invitations::Invitations,
+    cards: invitations::Invitations,
     /// Dials and sessions held with each dial key.
     keys: Counts<Key>,
     listeners: HashMap<RouteId, Listener>,
@@ -144,6 +152,8 @@ impl State {
         }
         // Browsers came for this listener's web shares: they go with it.
         self.end_web_sessions(route);
+        self.invitations.remove_route(route);
+        self.cards.remove_route(route);
         Some(listener)
     }
 
@@ -305,6 +315,8 @@ impl Hub {
             listens: PerAddress::new(limits.listens_per_minute, origin),
             metrics: Metrics::default(),
             next: AtomicU64::new(1),
+            #[cfg(feature = "quic-server")]
+            reading: Arc::default(),
             state: Mutex::default(),
             total: [
                 Throttle::new(limits.total_bandwidth),
@@ -533,10 +545,12 @@ impl Hub {
         }
         let replacing = replaced.is_some();
         // The new listener starts with web shares off, so the old one's
-        // browsers end now rather than outlive it.
+        // browsers, invitations, and cards go with it.
         if replacing {
             state.end_web_sessions(&route);
         }
+        state.invitations.remove_route(&route);
+        state.cards.remove_route(&route);
         state.listeners.insert(
             route,
             Listener {

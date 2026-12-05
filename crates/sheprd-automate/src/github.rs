@@ -99,6 +99,18 @@ const OPEN_ISSUES_BY_COMMENTS_DESC: &str = r#"query($owner: String!, $repo: Stri
   }
 }"#;
 
+const ISSUE_QUERY: &str = r#"query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      state
+      number title body url createdAt updatedAt
+      labels(first: 20) { nodes { name } }
+      comments { totalCount }
+      reactions { totalCount }
+    }
+  }
+}"#;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("gh {command} failed: {message}")]
@@ -228,6 +240,38 @@ pub fn list_open_issues(
         issues,
         linked_to_pr,
     })
+}
+
+/// Fetches a single issue by number directly so older open issues beyond the
+/// bounded open-issue listing are still resolved. Returns `Ok(None)` when the
+/// issue does not exist or is not open.
+pub fn fetch_issue(
+    repo: &Path,
+    gh: Option<&Path>,
+    number: u64,
+    until: Until<'_>,
+) -> Result<Option<Issue>> {
+    let (owner, name) = repo_slug(repo)?;
+    let num_text = number.to_string();
+    let data = graphql(
+        repo,
+        gh,
+        ISSUE_QUERY,
+        &owner,
+        &name,
+        &[("number", num_text.as_str())],
+        until,
+    )?;
+    let Some(node) = data.pointer("/data/repository/issue") else {
+        return Ok(None);
+    };
+    if node.is_null() {
+        return Ok(None);
+    }
+    if node.get("state").and_then(Value::as_str) != Some("OPEN") {
+        return Ok(None);
+    }
+    Ok(parse_issue_node(node))
 }
 
 fn find_gh(explicit: Option<&Path>) -> PathBuf {

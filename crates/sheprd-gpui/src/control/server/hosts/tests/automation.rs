@@ -132,3 +132,129 @@ fn a_host_not_read_yet_is_busy(cx: &mut TestAppContext) {
     let response = run(&view, cx, PATH, None);
     assert_eq!(error_code(&response), Some(ErrorCode::Busy));
 }
+
+#[gpui::test]
+fn automation_run_refuses_unapproved_unknown_and_conflicting_requests(cx: &mut TestAppContext) {
+    use crate::control::server::hosts::automation::run as run_automation;
+    use sheprd_automation::report::{InputKind, ItemRef, RunInput};
+
+    let (view, cx) = window(cx);
+    install(&view, cx, listed());
+
+    // Unapproved script is refused without launching anything.
+    let unapproved = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            run_automation(view, &caller(Some("w3")), PATH, None, None, false, None, cx)
+        })
+    });
+    assert_eq!(error_code(&unapproved), Some(ErrorCode::Failed));
+
+    // Unknown script is NotFound.
+    let missing = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            run_automation(
+                view,
+                &caller(Some("w3")),
+                "does-not-exist",
+                None,
+                None,
+                false,
+                None,
+                cx,
+            )
+        })
+    });
+    assert_eq!(error_code(&missing), Some(ErrorCode::NotFound));
+
+    // Combining --selection and explicit input is InvalidRequest.
+    let conflicting = cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            run_automation(
+                view,
+                &caller(Some("w3")),
+                "/repo/.herdr/automations/done.luau",
+                None,
+                None,
+                true,
+                Some(RunInput::new(
+                    InputKind::File,
+                    vec![ItemRef::File {
+                        path: "/a.rs".into(),
+                    }],
+                )),
+                cx,
+            )
+        })
+    });
+    assert_eq!(error_code(&conflicting), Some(ErrorCode::InvalidRequest));
+}
+
+#[gpui::test]
+fn approval_dialog_lists_only_peer_hosts_with_matching_unapproved_hash(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx);
+    install(&view, cx, listed());
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            let mut same = script(
+                "/home/me/.config/herdr-automate/automations/synced/nightly.luau",
+                ScriptState::AwaitingApproval,
+            );
+            same.repo = None;
+            let mut different = script(
+                "/home/me/.config/herdr-automate/automations/synced/other.luau",
+                ScriptState::AwaitingApproval,
+            );
+            different.hash = "deadbeefdeadbeefdeadbeefdeadbeef".into();
+            let ssh_same = sheprd_client::ConnectTarget::Ssh {
+                target: "devbox".into(),
+                session: "default".into(),
+            };
+            let ssh_diff = sheprd_client::ConnectTarget::Ssh {
+                target: "otherbox".into(),
+                session: "default".into(),
+            };
+            view.automations.install_for_test(
+                Wanted {
+                    machine: Machine::Ssh("devbox".into()),
+                    label: "devbox".into(),
+                    endpoint: Some("ssh:devbox".into()),
+                    host: Host::new(&ssh_same).unwrap(),
+                },
+                Read::Ready(Arc::new(Status {
+                    protocol: PROTOCOL,
+                    version: "0.1.0".into(),
+                    scripts: vec![same],
+                    ..Status::default()
+                })),
+            );
+            view.automations.install_for_test(
+                Wanted {
+                    machine: Machine::Ssh("otherbox".into()),
+                    label: "otherbox".into(),
+                    endpoint: Some("ssh:otherbox".into()),
+                    host: Host::new(&ssh_diff).unwrap(),
+                },
+                Read::Ready(Arc::new(Status {
+                    protocol: PROTOCOL,
+                    version: "0.1.0".into(),
+                    scripts: vec![different],
+                    ..Status::default()
+                })),
+            );
+        });
+    });
+
+    let response = run(&view, cx, PATH, None);
+    assert!(matches!(response, Response::Done { .. }), "{response:?}");
+    view.read_with(cx, |view, _| {
+        let Some(Dialog::Approve(approve)) = &view.automations.dialog else {
+            panic!("no approval dialog");
+        };
+        assert_eq!(approve.peers.len(), 1);
+        assert_eq!(approve.peers[0].host, "devbox");
+        assert!(
+            !approve.peers[0].checked,
+            "peers start unchecked for explicit consent"
+        );
+    });
+}

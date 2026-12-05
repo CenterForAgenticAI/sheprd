@@ -49,6 +49,14 @@ extension Fleet {
         }
     }
 
+    /// Shows a chat in front in Sheprd on its own computer.
+    func showOnComputer(_ key: PaneKey, automatic: Bool) async throws {
+        let pane = key.pane
+        try await call(key.device) { client, token in
+            try await client.showChat(pane: pane, automatic: automatic, bearer: token)
+        }
+    }
+
     /// A short title for a chat from Claude, run once on its own.
     func suggestTitle(_ key: PaneKey) async throws -> String {
         let pane = key.pane

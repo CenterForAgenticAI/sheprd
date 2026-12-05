@@ -434,6 +434,8 @@ pub(crate) struct CoreTerminals {
     sessions: Vec<(Scope, std::sync::Arc<sheprd_session::Session>)>,
     /// A phone's split on its way, answered once it lands or fails.
     phone_split: Option<phone::Pending>,
+    /// A phone's show of a Herdr 1 pane, answered once it is on screen.
+    phone_show: Option<phone::show::PendingShow>,
     /// The tab the active group shows and its pane in use, as of the last
     /// tick, for work that runs without the app's state at hand.
     shown: Option<(TabId, TerminalId)>,
@@ -467,11 +469,6 @@ impl CoreTerminals {
             _ => None,
         };
         self.views.values().chain(fallback)
-    }
-
-    /// Whether any shown terminal has output the window has not drawn.
-    pub(crate) fn updated(&self, cx: &App) -> bool {
-        self.shown().any(|view| view.read(cx).changed())
     }
 
     /// Whether a herdr-core terminal holds the keyboard.
@@ -844,6 +841,7 @@ impl SheprdWindow {
         // against its folder, which this computer's core reports.
         let fallback = self.core_fallback_view();
         self.answer_phone_split(cx);
+        self.answer_phone_show(window, cx);
         let dispatching = self.dispatch_sampling();
         let listed = self.core_terminals.poll_infos(
             std::time::Instant::now(),

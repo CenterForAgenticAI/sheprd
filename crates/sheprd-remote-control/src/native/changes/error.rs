@@ -7,6 +7,8 @@ use axum::http::StatusCode;
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
     // keep-sorted start
+    #[error("you are not at this computer")]
+    Away,
     #[error("too many questions are waiting for Sheprd")]
     Busy,
     #[error(transparent)]
@@ -23,6 +25,7 @@ pub(crate) enum Error {
 impl Error {
     pub(crate) fn status(&self) -> StatusCode {
         match self {
+            Self::Away => StatusCode::CONFLICT,
             Self::Busy => StatusCode::TOO_MANY_REQUESTS,
             Self::Failed(Failure::RateLimited | Failure::GitHubPending) => {
                 StatusCode::TOO_MANY_REQUESTS

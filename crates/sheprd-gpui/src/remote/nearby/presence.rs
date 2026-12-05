@@ -49,7 +49,8 @@ enum PhoneFrame {
 #[derive(Debug, PartialEq)]
 pub(crate) enum Received {
     /// Ask the daemon, then hand its answer to [`PresenceRelay::answered`].
-    Ask(Request),
+    /// Boxed: a request is far larger than the other answers.
+    Ask(Box<Request>),
     /// Write this back to the phone at once.
     Reply(Vec<u8>),
     Nothing,
@@ -97,13 +98,13 @@ impl PresenceRelay {
                     return Received::Nothing;
                 }
                 state.hellos.push_back(now);
-                Received::Ask(Request::PresenceChallenge { hint })
+                Received::Ask(Box::new(Request::PresenceChallenge { hint }))
             }
             PhoneFrame::Prove { nonce, signature } => {
                 match state.nonces.iter().position(|given| *given == nonce) {
                     Some(index) => {
                         state.nonces.remove(index);
-                        Received::Ask(Request::PresenceProve { nonce, signature })
+                        Received::Ask(Box::new(Request::PresenceProve { nonce, signature }))
                     }
                     None => Received::Reply(refused()),
                 }

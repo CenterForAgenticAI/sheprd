@@ -13,6 +13,14 @@
 use crate::step::{Call, Step};
 use std::borrow::Cow;
 
+mod items;
+
+pub use items::{
+    BATCH_FIELDS, BatchValues, FILE_FIELDS, FileValues, ISSUE_FIELDS, IssueValues, PANE_FIELDS,
+    PR_FIELDS, PaneValues, PrValues, REPO_FIELDS, RepoValues, SAFE_BATCH_TOKENS, SPACE_FIELDS,
+    SpaceValues, fields_for,
+};
+
 pub const DATE: &str = "{date}";
 pub const TIME: &str = "{time}";
 
@@ -26,97 +34,29 @@ pub fn run_id(index: usize) -> String {
     format!("{{run_id:{}}}", index + 1)
 }
 
-/// The `fire.pr` fields of a `for_each = "pr"` trigger and their tokens.
-/// They come from GitHub and the agent's pane, so like step output they
-/// reach a `sh` command only through the environment.
-pub const PR_FIELDS: &[(&str, &str)] = &[
-    ("number", "{pr_number}"),
-    ("title", "{pr_title}"),
-    ("url", "{pr_url}"),
-    ("branch", "{pr_branch}"),
-    ("head_sha", "{pr_head_sha}"),
-    ("agent", "{pr_agent}"),
-    ("failed_checks", "{failed_checks}"),
-    ("greptile_score", "{greptile_score}"),
-];
-
-/// The `fire.space` fields of a `for_each = "space"` trigger and their
-/// tokens. A space's name and path are the user's, but travel like PR
-/// fields: as text, and to a shell only through the environment.
-pub const SPACE_FIELDS: &[(&str, &str)] = &[
-    ("id", "{space_id}"),
-    ("name", "{space_name}"),
-    ("path", "{space_path}"),
-    ("branch", "{space_branch}"),
-];
-
-/// The space (Herdr workspace) one pass of a `for_each = "space"` run is on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SpaceValues {
-    pub id: String,
-    pub name: String,
-    /// Its checkout; empty when it has none.
-    pub path: String,
-    pub branch: String,
-}
-
-impl SpaceValues {
-    fn get(&self, token: &str) -> Option<String> {
-        Some(match token {
-            "{space_id}" => self.id.clone(),
-            "{space_name}" => self.name.clone(),
-            "{space_path}" => self.path.clone(),
-            "{space_branch}" => self.branch.clone(),
-            _ => return None,
-        })
-    }
-}
-
-/// The pull request one pass of a `for_each = "pr"` run is on.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PrValues {
-    pub number: u64,
-    pub title: String,
-    pub url: String,
-    pub branch: String,
-    pub head_sha: String,
-    /// The pane of the agent working on it.
-    pub agent: String,
-    /// Comma-separated, or `none`.
-    pub failed_checks: String,
-    /// `N/5`, or `unknown`.
-    pub greptile_score: String,
-}
-
-impl PrValues {
-    fn get(&self, token: &str) -> Option<String> {
-        Some(match token {
-            "{pr_number}" => self.number.to_string(),
-            "{pr_title}" => self.title.clone(),
-            "{pr_url}" => self.url.clone(),
-            "{pr_branch}" => self.branch.clone(),
-            "{pr_head_sha}" => self.head_sha.clone(),
-            "{pr_agent}" => self.agent.clone(),
-            "{failed_checks}" => self.failed_checks.clone(),
-            "{greptile_score}" => self.greptile_score.clone(),
-            _ => return None,
-        })
-    }
-}
-
 /// The real values behind the tokens, for one run.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Values<'a> {
     pub date: &'a str,
     pub time: &'a str,
     /// Indexed by step; a missing or `None` entry leaves its token as is.
     pub log_tails: &'a [Option<String>],
     pub run_ids: &'a [Option<String>],
-    /// The pull request of a `for_each = "pr"` pass; `None` leaves the
-    /// `{pr_…}` tokens for `pr_agents` to fill per PR.
+    /// The pull request of a `pr` pass; `None` leaves the `{pr_…}` tokens
+    /// for `pr_agents` to fill per PR.
     pub pr: Option<&'a PrValues>,
-    /// The space of a `for_each = "space"` pass.
+    /// The space of a `space` pass.
     pub space: Option<&'a SpaceValues>,
+    /// The pane of a `pane` pass.
+    pub pane: Option<&'a PaneValues>,
+    /// The issue of an `issue` pass; `None` leaves `{issue_…}` for `issue_agents`.
+    pub issue: Option<&'a IssueValues>,
+    /// The repository of a `repo` pass.
+    pub repo: Option<&'a RepoValues>,
+    /// The file of a `file` pass.
+    pub file: Option<&'a FileValues>,
+    /// Summary tokens for a `batch = true` pass.
+    pub batch: Option<&'a BatchValues>,
 }
 
 impl Values<'_> {
@@ -142,7 +82,7 @@ impl Values<'_> {
                 && let token = &rest[..=close]
                 && let Some(value) = self.value(token)
             {
-                if token == DATE || token == TIME {
+                if token == DATE || token == TIME || SAFE_BATCH_TOKENS.contains(&token) {
                     filled.push_str(&value);
                 } else {
                     let name = variable(token);
@@ -198,6 +138,31 @@ impl Values<'_> {
         {
             return Some(Cow::Owned(value));
         }
+        if let Some(pane) = self.pane
+            && let Some(value) = pane.get(token)
+        {
+            return Some(Cow::Owned(value));
+        }
+        if let Some(issue) = self.issue
+            && let Some(value) = issue.get(token)
+        {
+            return Some(Cow::Owned(value));
+        }
+        if let Some(repo) = self.repo
+            && let Some(value) = repo.get(token)
+        {
+            return Some(Cow::Owned(value));
+        }
+        if let Some(file) = self.file
+            && let Some(value) = file.get(token)
+        {
+            return Some(Cow::Owned(value));
+        }
+        if let Some(batch) = self.batch
+            && let Some(value) = batch.get(token)
+        {
+            return Some(Cow::Owned(value));
+        }
         let inner = token.strip_prefix('{')?.strip_suffix('}')?;
         let (name, number) = inner.split_once(':')?;
         let index = number.parse::<usize>().ok()?.checked_sub(1)?;
@@ -218,10 +183,7 @@ impl Values<'_> {
 pub(crate) fn shell_tokens_placeable(command: &str) -> bool {
     let outputs = command.contains("{log_tail:")
         || command.contains("{run_id:")
-        || PR_FIELDS
-            .iter()
-            .chain(SPACE_FIELDS)
-            .any(|(_, token)| command.contains(token));
+        || items::contains_untrusted_item_token(command);
     if !outputs {
         return true;
     }
@@ -349,6 +311,7 @@ impl Call {
                 worktree,
                 base,
                 space,
+                cwd,
                 wait,
             } => Step::Agent {
                 harness: fill(harness),
@@ -358,6 +321,7 @@ impl Call {
                 worktree: fill_opt(worktree),
                 base: fill_opt(base),
                 space: fill_opt(space),
+                cwd: fill_opt(cwd),
                 wait: *wait,
             },
             Step::IssueAgents {
@@ -423,6 +387,7 @@ impl Call {
                 branch: fill(branch),
             },
             Step::Run { name } => Step::Run { name: name.clone() },
+            Step::UsageCheck { .. } => self.step.clone(),
             Step::Sh { command } => {
                 let (command, variables) = values.fill_shell(command);
                 env = variables;

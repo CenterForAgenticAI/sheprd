@@ -18,6 +18,7 @@ pub(super) fn status(connected: usize) -> Status {
         relays: Default::default(),
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
         web: None,
     }
 }
@@ -55,7 +56,7 @@ fn a_poll_reports_only_what_changed() {
     };
     assert!(supervisor.polled(Ok(Response::Status(status(1))), Some(Ok(devices.clone()))));
     assert!(!supervisor.polling);
-    assert_eq!(supervisor.health, Health::Running(status(1)));
+    assert_eq!(supervisor.health, Health::Running(Box::new(status(1))));
     assert_eq!(supervisor.devices.as_deref().map(<[Device]>::len), Some(1));
     // The same answer changes nothing; one without devices keeps the list.
     assert!(!supervisor.polled(Ok(Response::Status(status(1))), Some(Ok(devices))));
@@ -228,3 +229,23 @@ mod host_push;
 mod indicators;
 mod push_status;
 mod restart;
+
+#[test]
+fn the_daemons_status_says_which_panes_are_shared_and_how_many_watch() {
+    let mut supervisor = Supervisor {
+        config: on(),
+        polling: true,
+        ..Supervisor::default()
+    };
+    let mut watched = status(0);
+    watched.shares.insert("w1:p1".into(), 3);
+    watched.shares.insert("w1:p2".into(), 0);
+    supervisor.polled(Ok(Response::Status(watched)), None);
+    assert_eq!(supervisor.viewers("w1:p1"), Some(3));
+    // Shared with no one watching yet is still shared.
+    assert_eq!(supervisor.viewers("w1:p2"), Some(0));
+    assert_eq!(supervisor.viewers("w1:p3"), None);
+    // A daemon that stops answering takes its counts with it.
+    supervisor.polled(Err(control::Error::NoAnswer), None);
+    assert_eq!(supervisor.viewers("w1:p1"), None);
+}

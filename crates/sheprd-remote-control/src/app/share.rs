@@ -5,7 +5,7 @@
 
 use crate::control::{
     self, ErrorCode, Request, Response,
-    sharing::{HostError, HostRequest, HostResponse, listening_relays},
+    sharing::{HostError, HostRequest, HostResponse, ShareCard, listening_relays},
 };
 use std::path::Path;
 
@@ -38,6 +38,8 @@ fn run_with(
                 pane: pane.clone(),
                 history,
                 include_tools,
+                card: ShareCard::None,
+                lifetime_secs: None,
                 endpoint,
                 source: None,
             }) {
@@ -90,10 +92,14 @@ fn run_with(
             endpoint,
             history,
             include_tools,
+            card,
+            lifetime_secs,
         } => match send(&Request::SharePreview {
             pane,
             history,
             include_tools,
+            card,
+            lifetime_secs,
             endpoint,
             source: None,
         }) {
@@ -107,12 +113,16 @@ fn run_with(
             endpoint,
             history,
             include_tools,
+            card,
+            card_token,
             lifetime_secs,
             relay,
         } => match send(&Request::ShareCreate {
             pane,
             history,
             include_tools,
+            card,
+            card_token,
             lifetime_secs,
             relay,
             endpoint,
@@ -190,6 +200,7 @@ mod tests {
             connected: 0,
             github_asks: 0,
             voice_asks: 0,
+            shares: Default::default(),
             relays,
             web: None,
         }
@@ -206,6 +217,8 @@ mod tests {
             expires_ms: 200,
             grants: 1,
             relay: "https://listening.example.test".into(),
+            card: ShareCard::None,
+            viewers: 0,
         };
         let other = ShareSummary {
             pane: "w1:p2".into(),
@@ -237,6 +250,7 @@ mod tests {
                         entries: Vec::new(),
                         truncated: false,
                         total_entries: 0,
+                        card: None,
                     }))
                 }
                 _ => panic!("unexpected request: {req:?}"),
@@ -254,6 +268,7 @@ mod tests {
                     entries: Vec::new(),
                     truncated: false,
                     total_entries: 0,
+                    card: None,
                 }),
                 preview_error: None,
             })

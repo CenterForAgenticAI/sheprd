@@ -18,6 +18,7 @@ tmux = ["dep:sheprd-tmux"]
 server = [
     "dep:aes-gcm",
     "dep:axum",
+    "dep:flate2",
     "dep:futures-lite",
     "dep:getrandom",
     "dep:gix",
@@ -35,6 +36,7 @@ server = [
     "dep:pulldown-cmark",
     "dep:quinn",
     "dep:rcgen",
+    "dep:resvg",
     "dep:rustls",
     "dep:sheprd-apns",
     "sheprd-relay/client",
@@ -100,6 +102,8 @@ uuid.workspace                = true
 
 aes-gcm        = { optional = true, workspace = true }
 axum           = { optional = true, workspace = true }
+# Live socket messages to a phone that asks for them compressed.
+flate2         = { optional = true, workspace = true }
 futures-lite   = { optional = true, workspace = true }
 getrandom      = { optional = true, workspace = true }
 gix            = { optional = true, workspace = true }
@@ -121,6 +125,7 @@ pulldown-cmark = { optional = true, workspace = true }
 # The relay connection a desktop's claim and `relay-connect` dial over.
 quinn          = { optional = true, workspace = true }
 rcgen          = { optional = true, workspace = true }
+resvg          = { optional = true, workspace = true }
 rustls         = { optional = true, workspace = true }
 sheprd-backend = { optional = true, workspace = true }
 sheprd-core-client.workspace = true

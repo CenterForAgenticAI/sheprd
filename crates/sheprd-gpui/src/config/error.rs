@@ -56,6 +56,8 @@ pub enum Error {
     InvalidUndoCloseSeconds,
     #[error("usage must be a TOML table")]
     InvalidUsageTable,
+    #[error("chat.wizz_shake must be between 0 and 100")]
+    InvalidWizzShake,
     #[error("zen.font_size must be finite and between 8 and 48 logical pixels")]
     InvalidZenFontSize,
     #[error("zen.width must be 20 to 1000 columns, or a percentage from \"10%\" to \"100%\"")]

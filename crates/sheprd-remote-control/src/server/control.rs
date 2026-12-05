@@ -767,5 +767,10 @@ fn status(state: &State) -> Status {
             .as_ref()
             .map(|relay| relay.status())
             .unwrap_or_default(),
+        shares: state
+            .sharing
+            .as_ref()
+            .map(|sharing| sharing.watching())
+            .unwrap_or_default(),
     }
 }

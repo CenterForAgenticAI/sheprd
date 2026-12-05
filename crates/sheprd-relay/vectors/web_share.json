@@ -1,7 +1,7 @@
 {
-  "acme_clear_message": "2300",
+  "acme_clear_message": "2500",
   "acme_name": "_acme-challenge.obmru5sompwsm5hs.fra1.sheprd-relay.dev",
-  "acme_txt_message": "232b4c6f71586359563871354f4e624a5178626d52375343544e6f337469415844666f77796a78416a45755830",
+  "acme_txt_message": "252b4c6f71586359563871354f4e624a5178626d52375343544e6f337469415844666f77796a78416a45755830",
   "comment": "web shares: the host label is the first 80 bits of SHA-256(host_context || route) in lowercase base32 (RFC 4648 alphabet, no padding)",
   "host_context": "7368657072642d72656c61792f7765622f763100",
   "host_label": "obmru5sompwsm5hs",
@@ -21,8 +21,8 @@
   },
   "share_name": "k7q2m9xw.obmru5sompwsm5hs.fra1.sheprd-relay.dev",
   "visitor": "203.0.113.7:51000",
-  "web_off_message": "2200",
-  "web_on_message": "2201",
+  "web_off_message": "2400",
+  "web_on_message": "2401",
   "wildcard": "*.obmru5sompwsm5hs.fra1.sheprd-relay.dev",
   "zone": "fra1.sheprd-relay.dev"
 }

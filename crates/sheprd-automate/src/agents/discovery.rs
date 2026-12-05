@@ -41,6 +41,7 @@ pub fn discover_open_agents(drive: &Drive, until: Until<'_>) -> Result<Vec<OpenA
                 };
                 found.push(OpenAgent {
                     pane: pane.pane_id,
+                    space_id: pane.workspace_id,
                     cwd,
                     branch,
                     agent: pane.agent,
@@ -79,8 +80,15 @@ pub fn discover_open_agents(drive: &Drive, until: Until<'_>) -> Result<Vec<OpenA
                         Vec::new(),
                     ),
                 };
+                let space_id = terminal
+                    .labels
+                    .get(crate::herdr_core::SPACE_LABEL)
+                    .cloned()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| cwd.as_ref().map(|p| p.to_string_lossy().into_owned()));
                 found.push(OpenAgent {
                     pane: terminal.address,
+                    space_id,
                     cwd,
                     branch,
                     agent: agent_name,
@@ -177,6 +185,41 @@ pub(crate) fn git_branch(dir: &Path) -> Option<String> {
     }
     let branch = String::from_utf8_lossy(&output.stdout).trim().to_owned();
     (!branch.is_empty()).then_some(branch)
+}
+
+/// Resolves the repository's default branch (`origin/HEAD`), falling back to
+/// local `main` / `master` refs and finally `HEAD` when no remote HEAD exists.
+pub(crate) fn git_default_branch(dir: &Path) -> Option<String> {
+    if let Ok(output) = sheprd_client::new_command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        .output()
+        && output.status.success()
+    {
+        let raw = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        let branch = raw.strip_prefix("origin/").unwrap_or(&raw).to_owned();
+        if !branch.is_empty() {
+            return Some(branch);
+        }
+    }
+    for candidate in ["main", "master"] {
+        if let Ok(output) = sheprd_client::new_command("git")
+            .arg("-C")
+            .arg(dir)
+            .args([
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{candidate}"),
+            ])
+            .output()
+            && output.status.success()
+        {
+            return Some(candidate.to_owned());
+        }
+    }
+    git_branch(dir)
 }
 
 pub(crate) fn git_common_dir(dir: &Path) -> Option<PathBuf> {
