@@ -519,8 +519,9 @@ struct StatusBarFixture(Entity<SheprdWindow>);
 
 #[cfg(test)]
 impl Render for StatusBarFixture {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.0.update(cx, |view, cx| view.render_status_bar(cx))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0
+            .update(cx, |view, cx| view.render_status_bar(window, cx))
     }
 }
 
