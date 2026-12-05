@@ -11,15 +11,49 @@ use crate::{
 };
 use gpui::{prelude::*, *};
 
+/// Why Fleet cannot create or read a fleet yet, preferring any supervisor
+/// service failure (such as a missing binary or failed launchd/systemd restart)
+/// over the generic connection-refused health error.
+pub(in crate::settings_window) fn fleet_needs_remote_description(
+    health: &Health,
+    failure: Option<&crate::Error>,
+    busy: bool,
+) -> Option<String> {
+    match health {
+        Health::Off => Some(fl!("settings-fleet-needs-remote-off")),
+        Health::NotRunning(error) if !busy => Some(match failure {
+            Some(error) => fl!(
+                "settings-remote-service-failed",
+                error = crate::notifications::safe_text(&error.to_string(), 300),
+            ),
+            None => fl!(
+                "settings-fleet-needs-remote-down",
+                error = crate::notifications::safe_text(error, 300),
+            ),
+        }),
+        Health::Unknown if !busy => failure.map(|error| {
+            fl!(
+                "settings-remote-service-failed",
+                error = crate::notifications::safe_text(&error.to_string(), 300),
+            )
+        }),
+        Health::NotRunning(_) | Health::Unknown | Health::Running(_) => None,
+    }
+}
+
 impl SettingsWindow {
     /// A direct Restart button beside "Open Remote control" when this
-    /// computer's remote control is enabled but not answering.
+    /// computer's remote control is enabled but not answering or failed to
+    /// start.
     pub(super) fn fleet_local_restart_button(
         &self,
         health: &Health,
+        has_failure: bool,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if !matches!(health, Health::NotRunning(_)) {
+        let can_show = matches!(health, Health::NotRunning(_))
+            || (matches!(health, Health::Unknown) && has_failure);
+        if !can_show {
             return None;
         }
         let enabled = !Supervisor::busy(cx);

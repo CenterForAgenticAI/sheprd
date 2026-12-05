@@ -27,6 +27,16 @@ fn record_local_restart(
     Ok(crate::remote::service::Outcome::Started)
 }
 
+fn record_local_restart_err(
+    _: &crate::config::RemoteConfig,
+) -> crate::Result<crate::remote::service::Outcome> {
+    LOCAL_RESTARTS.fetch_add(1, Ordering::SeqCst);
+    Err(crate::Error::from(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "missing sheprd-remote-control binary",
+    )))
+}
+
 fn record_core_ok() -> Result<(), crate::core_terminals::Error> {
     CORE_RESTARTS.fetch_add(1, Ordering::SeqCst);
     Ok(())
@@ -164,6 +174,38 @@ fn fleet_page_restarts_local_down_daemon_and_remote_machines(cx: &mut TestAppCon
     assert!(cx.debug_bounds("fleet-restart-remote").is_some());
     click(cx, "fleet-restart-remote");
     assert_eq!(LOCAL_RESTARTS.load(Ordering::SeqCst), 1);
+
+    // A failed local restart saves Supervisor::failure and Fleet surfaces that
+    // reason in the callout instead of hiding it behind Health::NotRunning.
+    cx.update(|_, cx| {
+        cx.global_mut::<Supervisor>()
+            .set_restart_for_tests(record_local_restart_err);
+    });
+    click(cx, "fleet-restart-remote");
+    cx.run_until_parked();
+    draw(cx);
+    assert!(cx.debug_bounds("fleet-restart-remote").is_some());
+    let description = cx.update(|_, cx| {
+        let health = Supervisor::health(cx);
+        let failure = Supervisor::failure(cx);
+        assert!(failure.is_some());
+        pages::fleet::fleet_needs_remote_description(
+            &health,
+            failure.as_deref(),
+            Supervisor::busy(cx),
+        )
+    });
+    let Some(text) = description else {
+        panic!("callout should show restart failure");
+    };
+    assert!(
+        text.contains("missing sheprd-remote-control binary"),
+        "expected supervisor failure in Fleet callout, got: {text}"
+    );
+    assert!(
+        !text.contains("refused"),
+        "supervisor failure should replace generic connection error: {text}"
+    );
 }
 
 #[gpui::test]

@@ -12,7 +12,7 @@ use super::{SettingsWindow, ui};
 use crate::{
     fleet::{Fleet, Standing, flows, plain},
     i18n::fl,
-    remote::{Health, Supervisor},
+    remote::Supervisor,
     settings_window::Section,
 };
 use gpui::{prelude::*, *};
@@ -26,6 +26,7 @@ mod joins;
 mod restart;
 mod scrub;
 pub(in crate::settings_window) mod updates;
+pub(in crate::settings_window) use restart::fleet_needs_remote_description;
 
 /// The page's state while it shows.
 #[derive(Default)]
@@ -57,13 +58,7 @@ pub(in crate::settings_window) struct FleetPage {
     /// Hosts whose per-computer access switches are expanded.
     expanded_hosts: BTreeSet<String>,
     #[cfg(test)]
-    pub(in crate::settings_window) restart_io: Option<
-        fn(
-            &sheprd_client::ConnectTarget,
-            crate::fleet::restart::Service,
-            &std::sync::atomic::AtomicBool,
-        ) -> Result<(), crate::fleet::Error>,
-    >,
+    pub(in crate::settings_window) restart_io: Option<crate::fleet::restart::Runner>,
 }
 
 /// What Settings > Fleet opens asking, from `sheprd fleet`.
@@ -157,14 +152,9 @@ impl SettingsWindow {
     /// offers Create, and a fleet already read stays shown either way.
     fn fleet_needs_remote(&self, cx: &mut Context<Self>) -> Option<ui::Row> {
         let health = Supervisor::health(cx);
-        let description = match &health {
-            Health::Off => fl!("settings-fleet-needs-remote-off"),
-            Health::NotRunning(error) if !Supervisor::busy(cx) => fl!(
-                "settings-fleet-needs-remote-down",
-                error = crate::notifications::safe_text(error, 300)
-            ),
-            Health::NotRunning(_) | Health::Unknown | Health::Running(_) => return None,
-        };
+        let failure = Supervisor::failure(cx);
+        let description =
+            fleet_needs_remote_description(&health, failure.as_deref(), Supervisor::busy(cx))?;
         let theme = &self.theme;
         let open = ui::button(
             theme,
@@ -181,7 +171,7 @@ impl SettingsWindow {
             fl!("settings-fleet-needs-remote"),
         )
         .description(description);
-        if let Some(restart) = self.fleet_local_restart_button(&health, cx) {
+        if let Some(restart) = self.fleet_local_restart_button(&health, failure.is_some(), cx) {
             row = row.control(restart);
         }
         Some(row.control(open))

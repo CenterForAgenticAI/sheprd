@@ -47,6 +47,8 @@ pub enum Error {
     OtherFleet,
     #[error("Could not reach the remote control daemon")]
     Request(#[source] sheprd_remote_control::control::Error),
+    #[error("The service did not restart on the host: {0}")]
+    Restart(String),
     #[error("Could not run sheprd-remote-control on the host")]
     Run(#[source] sheprd_client::Error),
     #[error("The fleet's log is larger than a daemon keeps")]
