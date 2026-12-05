@@ -18,6 +18,7 @@ fn demo() -> Demo {
     let socket = dir.path().join("core.sock");
     let host = Host {
         name: "demo-studio".into(),
+        scene: Scene::Studio,
         projects: dir.path().join("projects"),
     };
     let server = Server::start(&host, &socket, Journal::default()).unwrap();
@@ -68,7 +69,7 @@ fn the_shared_workspaces_name_every_project_and_only_known_terminals() {
         .iter()
         .map(|w| w.label.as_str())
         .collect();
-    assert_eq!(labels, PROJECTS);
+    assert_eq!(labels, Scene::Studio.projects());
     let listed: Vec<String> = core
         .list(false)
         .unwrap()
@@ -196,5 +197,36 @@ fn wait_for(done: impl Fn() -> bool) {
     while !done() {
         assert!(Instant::now() < deadline, "timed out");
         std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn every_scene_serves_over_a_socket_pair_with_agents_and_workspaces() {
+    let dir = tempfile::tempdir().unwrap();
+    for scene in Scene::ALL {
+        let host = Host {
+            name: scene.host().into(),
+            scene,
+            projects: dir.path().join(scene.host()),
+        };
+        let server = Server::new(&host, Journal::default()).unwrap();
+        let core = Core::over_stream(server.connect().unwrap()).unwrap();
+        assert_eq!(core.hello().core.name, scene.host());
+        let backend = CoreBackend::new(core, 100);
+        let agents = backend
+            .terminals()
+            .unwrap()
+            .iter()
+            .filter(|info| sheprd_core_client::agent_kind(info).is_some())
+            .count();
+        assert!(agents >= 2, "{scene:?} has {agents} agents");
+        let (spaces, _) = sheprd_core_client::spaces::read(backend.core()).unwrap();
+        let labels: Vec<_> = spaces
+            .workspaces()
+            .iter()
+            .map(|w| w.label.as_str())
+            .collect();
+        assert_eq!(labels, scene.projects());
     }
 }

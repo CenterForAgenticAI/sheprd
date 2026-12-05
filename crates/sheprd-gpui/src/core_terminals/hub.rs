@@ -340,6 +340,12 @@ fn join_remote(target: &ConnectTarget) -> Result<CoreBackend, Error> {
     let bridge = match target {
         ConnectTarget::Ssh { target, .. } => sheprd_client::core_bridge::ssh(target, &stop)?,
         ConnectTarget::Wsl { distro, .. } => sheprd_client::core_bridge::wsl(distro, &stop)?,
+        // A demo host's core is served in this process.
+        ConnectTarget::Demo { host } => {
+            let stream = crate::demo::connect(host)
+                .map_err(|error| Error::Bridge(std::io::Error::other(error).into()))?;
+            return Ok(CoreBackend::new(Core::over_stream(stream)?, SCROLLBACK));
+        }
         #[cfg(feature = "cloud")]
         ConnectTarget::Cloud { .. } => sheprd_remote::cloud::connect_core(target, &stop)
             .map_err(|error| Error::Bridge(error.into()))?,

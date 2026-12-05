@@ -13,6 +13,7 @@
 mod error;
 mod profile;
 pub(crate) mod ui;
+mod window;
 
 pub(crate) use error::Error;
 pub(crate) use profile::{Profile, launch, profiles};
@@ -21,8 +22,6 @@ use std::{ffi::OsString, path::PathBuf, process::ExitCode, sync::OnceLock};
 
 /// The first argument that asks for the demo.
 pub(crate) const FLAG: &str = "--demo";
-/// The demo computer's name.
-const HOST: &str = "demo-studio";
 /// The demo's own icon, violet like its banner, for the Dock and About.
 const ICON_PNG: &[u8] = include_bytes!("../../../assets/icons/sheprd-demo-1024.png"); // i18n: data
 #[cfg(target_os = "macos")]
@@ -30,10 +29,11 @@ const ICON_ICNS: &[u8] = include_bytes!("../../../assets/icons/Sheprd-demo.icns"
 #[cfg(not(target_os = "macos"))]
 const ICON_ICNS: &[u8] = &[];
 
-/// What the demo app keeps running while it is open.
+/// What the demo app keeps running while it is open: a made-up core for
+/// each scene, the first this computer's.
 struct Active {
     profile: Profile,
-    _server: sheprd_demo::Server,
+    servers: Vec<(sheprd_demo::Scene, sheprd_demo::Server)>,
 }
 
 static ACTIVE: OnceLock<Active> = OnceLock::new();
@@ -46,6 +46,37 @@ pub(crate) fn active() -> bool {
 /// The demo app's own profile; `None` outside the demo.
 pub(crate) fn current() -> Option<&'static Profile> {
     ACTIVE.get().map(|active| &active.profile)
+}
+
+/// The demo's other hosts, by name, in the order the device list shows
+/// them; none outside the demo.
+pub(crate) fn remote_hosts() -> Vec<&'static str> {
+    ACTIVE.get().map_or_else(Vec::new, |active| {
+        active
+            .servers
+            .iter()
+            .skip(1)
+            .map(|(scene, _)| scene.host())
+            .collect()
+    })
+}
+
+/// A new connection to the demo host `host`'s core, served in this
+/// process. Blocking only briefly: it makes a socket pair.
+#[cfg(unix)]
+pub(crate) fn connect(host: &str) -> Result<sheprd_client::Stream, Error> {
+    let active = ACTIVE.get().ok_or(Error::NotRunning)?;
+    let (_, server) = active
+        .servers
+        .iter()
+        .find(|(scene, _)| scene.host() == host)
+        .ok_or(Error::NotRunning)?;
+    Ok(server.connect()?)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn connect(_host: &str) -> Result<sheprd_client::Stream, Error> {
+    Err(Error::Unsupported)
 }
 
 /// Where demo profiles are kept: beside the demo app's own profile inside
@@ -97,18 +128,24 @@ fn start(profile: Profile) -> Result<(), Error> {
     sheprd_credentials::seal_keyring();
     crate::app_icon::set_host(ICON_PNG, ICON_ICNS);
     let journal = sheprd_demo::Journal::to_file(&profile.journal())?;
-    let host = sheprd_demo::Host {
-        name: HOST.to_owned(),
-        projects: profile.projects(),
-    };
-    let server = sheprd_demo::Server::start(&host, &socket, journal)?;
+    let mut servers = Vec::new();
+    for scene in sheprd_demo::Scene::ALL {
+        let host = sheprd_demo::Host {
+            name: scene.host().to_owned(),
+            scene,
+            projects: profile.projects().join(scene.host()),
+        };
+        let server = sheprd_demo::Server::new(&host, journal.clone())?;
+        // This computer's core is found at its socket, as a real one is.
+        if servers.is_empty() {
+            server.listen(&socket)?;
+        }
+        servers.push((scene, server));
+    }
     // Tells `sheprd demo status` and the opt-in demo check which process
     // to look at.
     std::fs::write(profile.root().join("pid"), std::process::id().to_string())?;
-    let _ = ACTIVE.set(Active {
-        profile,
-        _server: server,
-    });
+    let _ = ACTIVE.set(Active { profile, servers });
     Ok(())
 }
 

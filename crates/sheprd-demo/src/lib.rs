@@ -11,7 +11,7 @@ mod world;
 mod tests;
 
 pub use journal::{Effect, Entry, Journal};
-pub use scenario::PROJECTS;
+pub use scenario::Scene;
 
 use std::{
     path::{Path, PathBuf},
@@ -40,40 +40,73 @@ pub enum Error {
     Unsupported,
 }
 
-/// What a demo host is called and where its made-up projects live.
+/// What a demo host is called, what it shows, and where its made-up
+/// projects live.
 #[derive(Clone, Debug)]
 pub struct Host {
     /// Its display name, as the core's hello gives it.
     pub name: String,
+    /// The projects, terminals, and agents it opens with.
+    pub scene: Scene,
     /// The folder its projects are made in; they stay empty.
     pub projects: PathBuf,
 }
 
-/// A demo core serving on a socket; dropping it stops its clock. The
-/// socket's listener ends with the process, as the demo profile does.
+/// A demo core; dropping it stops its clock. Its listener and connections
+/// end with the process, as the demo profile does.
 pub struct Server {
     alive: Arc<AtomicBool>,
     journal: Journal,
+    world: server::Shared,
 }
 
 impl Server {
-    /// Builds `host`'s opening scene and serves it on the Unix socket
-    /// `socket`, replacing a stale socket file left there. Its effects go to
-    /// `journal`.
-    pub fn start(host: &Host, socket: &Path, journal: Journal) -> Result<Self, Error> {
-        for project in PROJECTS {
+    /// Builds `host`'s opening scene and starts its clock. Its effects go to
+    /// `journal`. Clients reach it through [`Self::listen`] or
+    /// [`Self::connect`].
+    pub fn new(host: &Host, journal: Journal) -> Result<Self, Error> {
+        for project in host.scene.projects() {
             std::fs::create_dir_all(host.projects.join(project))?;
         }
         let mut world = world::World::new(&host.name, journal.clone());
-        scenario::populate(&mut world, &host.projects)?;
+        scenario::populate(&mut world, host.scene, &host.projects)?;
         let world = Arc::new(Mutex::new(world));
         let alive = Arc::new(AtomicBool::new(true));
-        listen(&world, socket)?;
         let clock = (Arc::clone(&world), Arc::clone(&alive));
         std::thread::Builder::new()
             .name("demo-core-clock".into())
             .spawn(move || server::clock(&clock.0, &clock.1))?;
-        Ok(Self { alive, journal })
+        Ok(Self {
+            alive,
+            journal,
+            world,
+        })
+    }
+
+    /// [`Self::new`], then serving on the Unix socket `socket`.
+    pub fn start(host: &Host, socket: &Path, journal: Journal) -> Result<Self, Error> {
+        let server = Self::new(host, journal)?;
+        server.listen(socket)?;
+        Ok(server)
+    }
+
+    /// Serves on the Unix socket `socket`, replacing a stale socket file
+    /// left there.
+    pub fn listen(&self, socket: &Path) -> Result<(), Error> {
+        listen(&self.world, socket)
+    }
+
+    /// A new client connection: one end of a socket pair whose other end
+    /// this core serves, for a host no socket names.
+    #[cfg(unix)]
+    pub fn connect(&self) -> Result<std::os::unix::net::UnixStream, Error> {
+        let (client, served) = std::os::unix::net::UnixStream::pair()?;
+        let writer = served.try_clone()?;
+        let world = Arc::clone(&self.world);
+        std::thread::Builder::new()
+            .name("demo-core-conn".into())
+            .spawn(move || server::serve(&world, served, writer))?;
+        Ok(client)
     }
 
     /// The record of what requests would have done.

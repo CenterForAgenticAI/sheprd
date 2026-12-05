@@ -60,7 +60,8 @@ pub fn host_for(target: &ConnectTarget, local_daemon_peer: bool) -> Option<Host>
         }
         // A cloud machine is reached only through its provider's command, which host
         // scripts do not run over.
-        ConnectTarget::Socket(_) => None,
+        // Nor does a demo host run Git anywhere.
+        ConnectTarget::Socket(_) | ConnectTarget::Demo { .. } => None,
         #[cfg(feature = "cloud")]
         ConnectTarget::Cloud { .. } => None,
     }

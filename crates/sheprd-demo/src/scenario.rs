@@ -1,5 +1,8 @@
 //! The made-up world a demo opens on: projects, their workspaces and tabs,
-//! and the agents and shells at work in them. Every name is invented.
+//! and the agents and shells at work in them, one scene for each demo host.
+//! Every name is invented.
+
+mod scenes;
 
 use crate::{
     script::{Agent, Ending, Shell},
@@ -12,176 +15,145 @@ use sheprd_session::{
 };
 use std::{collections::BTreeMap, path::Path};
 
-/// The projects the demo shows, as folders under the profile's `projects`.
-pub const PROJECTS: [&str; 3] = ["acme-api", "acme-web", "infra"];
+/// What a demo host opens with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scene {
+    /// The demo's own computer: a web product's API, front end, and
+    /// infrastructure.
+    Studio,
+    /// A Linux build machine: a training pipeline and its data jobs.
+    BuildBox,
+    /// A cloud sandbox: a landing page and the docs site.
+    Sprite,
+}
 
-/// Fills `world` with the opening scene, its projects under `projects`.
-pub(crate) fn populate(world: &mut World, projects: &Path) -> Result<(), crate::Error> {
-    let dir = |name: &str| projects.join(name).to_string_lossy().into_owned();
-    let (api, web, infra) = (dir(PROJECTS[0]), dir(PROJECTS[1]), dir(PROJECTS[2]));
-    let mut spaces = Spaces::default();
-    let mut tabs = 0;
+impl Scene {
+    /// Every scene, the demo's own computer first.
+    pub const ALL: [Self; 3] = [Self::Studio, Self::BuildBox, Self::Sprite];
 
-    let claude = world.address();
-    world.add(Term::new(
-        &claude,
-        &api,
-        &["claude"],
-        Program::Agent(
-            Agent::new(
-                "claude",
-                "Claude Code",
-                "opus",
-                "Add rate limiting to the login endpoint",
-                &[
-                    "Read src/auth/login.rs",
-                    "Read src/auth/session.rs",
-                    "Search for existing middleware",
-                    "Edit src/auth/limits.rs (+42 −3)",
-                    "Edit src/auth/login.rs (+6 −1)",
-                    "Run cargo test auth",
-                    "Edit src/auth/limits.rs (+4 −2)",
-                    "Run cargo test auth",
-                ],
-                Ending::Done,
-            )
-            .at(2, 3),
-        ),
-    ));
-    let tests = world.address();
-    world.add(Term::new(
-        &tests,
-        &api,
-        &["zsh"],
-        Program::Shell(Shell::new("cargo test", &TEST_RUN)),
-    ));
-    let codex = world.address();
-    world.add(Term::new(
-        &codex,
-        &api,
-        &["codex"],
-        Program::Agent(
-            Agent::new(
-                "codex",
-                "Codex",
-                "gpt-5.5",
-                "Migrate the billing tables",
-                &[
-                    "Read migrations/",
-                    "Write migrations/0042_billing_cents.sql",
-                    "Run psql -f migrations/0042_billing_cents.sql",
-                ],
-                Ending::Permission,
-            )
-            .at(2, 4),
-        ),
-    ));
-    keep(&mut spaces, "space-1", PROJECTS[0], &api)?;
-    let mut panes = Panes::single(id(&claude)?);
-    panes
-        .split(&id(&claude)?, Axis::Row, id(&tests)?)
-        .map_err(|_| crate::Error::Scenario)?;
-    open(&mut spaces, &mut tabs, "space-1", "Rate limits", panes)?;
-    open(
-        &mut spaces,
-        &mut tabs,
-        "space-1",
-        "Billing",
-        Panes::single(id(&codex)?),
-    )?;
+    /// The projects it shows, as folders under the host's `projects`.
+    pub fn projects(self) -> &'static [&'static str] {
+        match self {
+            Self::Studio => &["acme-api", "acme-web", "infra"],
+            Self::BuildBox => &["ml-pipeline", "data-etl"],
+            Self::Sprite => &["landing-page", "docs-site"],
+        }
+    }
 
-    let opencode = world.address();
-    world.add(Term::new(
-        &opencode,
-        &web,
-        &["opencode"],
-        Program::Agent(
-            Agent::new(
-                "opencode",
-                "OpenCode",
-                "sonnet",
-                "Fix the checkout button on mobile",
-                &[
-                    "Read app/checkout/Button.tsx",
-                    "Edit app/checkout/Button.tsx (+9 −4)",
-                    "Run pnpm test checkout",
-                ],
-                Ending::Done,
-            )
-            .ended(),
-        ),
-    ));
-    let cursor = world.address();
-    world.add(Term::new(
-        &cursor,
-        &web,
-        &["cursor-agent"],
-        Program::Agent(
-            Agent::new(
-                "cursor",
-                "Cursor",
-                "composer",
-                "Translate the settings page",
-                &[
-                    "Read locales/en.json",
-                    "Write locales/fr.json",
-                    "Write locales/de.json",
-                    "Run pnpm lint",
-                ],
-                Ending::Idle,
-            )
-            .at(0, 5),
-        ),
-    ));
-    keep(&mut spaces, "space-2", PROJECTS[1], &web)?;
-    open(
-        &mut spaces,
-        &mut tabs,
-        "space-2",
-        "Checkout",
-        Panes::single(id(&opencode)?),
-    )?;
-    open(
-        &mut spaces,
-        &mut tabs,
-        "space-2",
-        "i18n",
-        Panes::single(id(&cursor)?),
-    )?;
+    /// The host's name.
+    pub fn host(self) -> &'static str {
+        match self {
+            Self::Studio => "demo-studio",
+            Self::BuildBox => "build-box",
+            Self::Sprite => "gpu-sprite",
+        }
+    }
+}
 
-    let pi = world.address();
-    world.add(Term::new(
-        &pi,
-        &infra,
-        &["pi"],
-        Program::Agent(
-            Agent::new(
-                "pi",
-                "Pi",
-                "kimi-k2",
-                "Rotate the staging certificates",
-                &["Read terraform/staging/tls.tf", "Run terraform plan"],
-                Ending::Permission,
-            )
-            .ended(),
-        ),
-    ));
-    let logs = world.address();
-    world.add(Term::new(
-        &logs,
-        &infra,
-        &["zsh"],
-        Program::Shell(Shell::new("kubectl logs -f deploy/api", &LOG_TAIL)),
-    ));
-    keep(&mut spaces, "space-3", PROJECTS[2], &infra)?;
-    let mut panes = Panes::single(id(&pi)?);
-    panes
-        .split(&id(&pi)?, Axis::Column, id(&logs)?)
-        .map_err(|_| crate::Error::Scenario)?;
-    open(&mut spaces, &mut tabs, "space-3", "Certificates", panes)?;
-
-    world.set_doc(DOC, spaces.to_value()?);
+/// Fills `world` with `scene`, its projects under `projects`.
+pub(crate) fn populate(
+    world: &mut World,
+    scene: Scene,
+    projects: &Path,
+) -> Result<(), crate::Error> {
+    let mut builder = Builder {
+        world,
+        projects,
+        spaces: Spaces::default(),
+        workspaces: 0,
+        tabs: 0,
+    };
+    match scene {
+        Scene::Studio => scenes::studio(&mut builder)?,
+        Scene::BuildBox => scenes::build_box(&mut builder)?,
+        Scene::Sprite => scenes::sprite(&mut builder)?,
+    }
+    let value = builder.spaces.to_value()?;
+    builder.world.set_doc(DOC, value);
     Ok(())
+}
+
+/// Adds a scene's terminals to the world and its workspaces and tabs to
+/// the shared document.
+pub(crate) struct Builder<'a> {
+    world: &'a mut World,
+    projects: &'a Path,
+    spaces: Spaces,
+    workspaces: u32,
+    tabs: u32,
+}
+
+impl Builder<'_> {
+    /// A workspace for `project`; its folder's path, for its terminals.
+    fn workspace(&mut self, project: &str) -> Result<(String, String), crate::Error> {
+        self.workspaces += 1;
+        let id = format!("space-{}", self.workspaces);
+        let cwd = self.projects.join(project).to_string_lossy().into_owned();
+        self.spaces.apply(Edit::KeepWorkspace(Workspace {
+            id: id.clone(),
+            label: project.to_owned(),
+            custom: false,
+            cwd: cwd.clone(),
+        }))?;
+        Ok((id, cwd))
+    }
+
+    fn terminal(
+        &mut self,
+        cwd: &str,
+        argv: &[&str],
+        program: Program,
+    ) -> Result<TerminalId, crate::Error> {
+        let address = self.world.address();
+        self.world.add(Term::new(&address, cwd, argv, program));
+        TerminalId::new(address).map_err(|_| crate::Error::Scenario)
+    }
+
+    fn agent(
+        &mut self,
+        cwd: &str,
+        command: &str,
+        agent: Agent,
+    ) -> Result<TerminalId, crate::Error> {
+        self.terminal(cwd, &[command], Program::Agent(agent))
+    }
+
+    fn shell(
+        &mut self,
+        cwd: &str,
+        command: &str,
+        output: &[&str],
+    ) -> Result<TerminalId, crate::Error> {
+        self.terminal(cwd, &["zsh"], Program::Shell(Shell::new(command, output)))
+    }
+
+    /// A tab named `name` in `workspace` showing `first`, split along `axis`
+    /// with `second` when given.
+    fn tab(
+        &mut self,
+        workspace: &str,
+        name: &str,
+        first: TerminalId,
+        split: Option<(Axis, TerminalId)>,
+    ) -> Result<(), crate::Error> {
+        self.tabs += 1;
+        let mut panes = Panes::single(first.clone());
+        if let Some((axis, second)) = split {
+            panes
+                .split(&first, axis, second)
+                .map_err(|_| crate::Error::Scenario)?;
+        }
+        self.spaces.apply(Edit::OpenTab(Tab {
+            id: format!("tab-{}", self.tabs),
+            workspace_id: workspace.to_owned(),
+            title: name.to_owned(),
+            name: Some(name.to_owned()),
+            names: BTreeMap::new(),
+            panes,
+            zoomed: None,
+        }))?;
+        Ok(())
+    }
 }
 
 /// What a terminal the person starts pretends to run: the agent its
@@ -210,70 +182,8 @@ pub(crate) fn program_for(argv: &[&str]) -> Program {
         "pi" => agent("pi", "Pi", "kimi-k2"),
         "copilot" => agent("copilot", "Copilot", "gpt-5.5"),
         "cursor-agent" | "cursor" => agent("cursor", "Cursor", "composer"),
+        "grok" => agent("grok", "Grok", "grok-5"),
+        "qwen" => agent("qwen", "Qwen Code", "qwen3-coder"),
         _ => Program::Shell(Shell::new("", &[])),
     }
 }
-
-fn id(address: &str) -> Result<TerminalId, crate::Error> {
-    TerminalId::new(address).map_err(|_| crate::Error::Scenario)
-}
-
-fn keep(spaces: &mut Spaces, id: &str, label: &str, cwd: &str) -> Result<(), crate::Error> {
-    spaces.apply(Edit::KeepWorkspace(Workspace {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        custom: false,
-        cwd: cwd.to_owned(),
-    }))?;
-    Ok(())
-}
-
-fn open(
-    spaces: &mut Spaces,
-    tabs: &mut u32,
-    workspace: &str,
-    name: &str,
-    panes: Panes,
-) -> Result<(), crate::Error> {
-    *tabs += 1;
-    spaces.apply(Edit::OpenTab(Tab {
-        id: format!("tab-{tabs}"),
-        workspace_id: workspace.to_owned(),
-        title: name.to_owned(),
-        name: Some(name.to_owned()),
-        names: BTreeMap::new(),
-        panes,
-        zoomed: None,
-    }))?;
-    Ok(())
-}
-
-const TEST_RUN: [&str; 14] = [
-    "   Compiling acme-api v0.4.2",
-    "    Finished `test` profile in 3.84s",
-    "     Running unittests src/lib.rs",
-    "running 9 tests",
-    "test auth::limits::allows_under_limit ... ok",
-    "test auth::limits::blocks_over_limit ... ok",
-    "test auth::limits::resets_after_window ... ok",
-    "test auth::login::rejects_bad_password ... ok",
-    "test auth::login::accepts_good_password ... ok",
-    "test auth::session::expires ... ok",
-    "test auth::session::refreshes ... ok",
-    "test billing::cents::rounds_half_even ... ok",
-    "test billing::cents::sums_lines ... ok",
-    "test result: ok. 9 passed; 0 failed; finished in 0.21s",
-];
-
-const LOG_TAIL: [&str; 10] = [
-    "12:04:01 INFO  api  GET /health 200 1ms",
-    "12:04:02 INFO  api  POST /login 200 38ms",
-    "12:04:02 INFO  api  GET /v1/invoices 200 12ms",
-    "12:04:03 WARN  api  slow query billing.lines 412ms",
-    "12:04:04 INFO  api  POST /login 429 2ms (rate limited)",
-    "12:04:05 INFO  api  GET /v1/customers 200 9ms",
-    "12:04:06 error api  upstream tls: certificate expires in 6 days",
-    "12:04:07 INFO  api  GET /health 200 1ms",
-    "12:04:08 INFO  api  POST /v1/checkout 201 54ms",
-    "12:04:09 INFO  api  GET /v1/invoices 200 11ms",
-];

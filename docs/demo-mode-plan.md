@@ -6,6 +6,12 @@ Status, 2026-12-05:
   violet icon, `sheprd demo start|stop|status|reset|journal`, profile
   cleanup, and `just test-demo`. Port and GPU scanners do not run in the
   demo.
+- Phase 2 is done. There are three hosts: `demo-studio` (this computer, on
+  its socket), and `build-box` and `gpu-sprite`, both `ConnectTarget::Demo`
+  reached through socket pairs (`Core::over_stream`). Each has its own scene
+  with agents of eight kinds. The window opens on the first tab, with no
+  stand-in shell, and Herdr 1 counts as absent on every demo host.
+  Credit-aware sending moves to phase 6, with the stress preset.
 
 ## Goal
 

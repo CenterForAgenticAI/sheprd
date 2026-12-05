@@ -61,7 +61,7 @@ impl Agent {
             ending,
             phase: Phase::Working,
             ticks: 0,
-            pace: 3,
+            pace: 6,
         }
     }
 
@@ -96,7 +96,7 @@ impl Agent {
             Phase::Working => Changed::Screen,
             // A finished or idle agent picks its work back up after a while,
             // so the demo keeps moving; one asking for permission waits.
-            Phase::Ended(Ending::Done | Ending::Idle) if self.ticks >= 40 => {
+            Phase::Ended(Ending::Done | Ending::Idle) if self.ticks >= 80 => {
                 self.restart(None);
                 Changed::Status
             }

@@ -585,7 +585,9 @@ impl SheprdWindow {
         scope: &Scope,
         cx: &mut App,
     ) -> bool {
+        // The demo opens on its own made-up projects, with no extra shell.
         if !missing_installation
+            || crate::demo::active()
             || cx
                 .try_global::<Store>()
                 .is_some_and(|store| store.kept_workspaces(scope).next().is_some())

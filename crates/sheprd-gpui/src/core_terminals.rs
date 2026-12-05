@@ -817,6 +817,7 @@ impl SheprdWindow {
             }
         }
         self.poll_core_fallback(cx);
+        self.open_demo_once(window, cx);
         self.refresh_core_looks(cx);
         // The stand-in shell rings only while its workspace is shown, as a
         // tab does; its clipboard writes land either way.

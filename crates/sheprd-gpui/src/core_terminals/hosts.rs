@@ -378,9 +378,13 @@ impl CoreTerminals {
             // This computer's core is read while it answers, tabs or not:
             // a phone may start a terminal there for one of its workspaces
             // (`adopt`), and its stand-in shell runs agents too.
+            // So is a demo host's, whose agents the demo shows from the start.
             let listed = dispatching
                 || host == Host::Local
-                || self.tabs.values().any(|shown| shown.host == host);
+                || self.tabs.values().any(|shown| shown.host == host)
+                || matches!(&host, Host::Remote(scope) if self.remote.get(scope).is_some_and(|remote| {
+                    matches!(remote.target, ConnectTarget::Demo { .. })
+                }));
             let core = listed
                 .then(|| self.backend_of(&host).cloned())
                 .flatten()
@@ -475,6 +479,21 @@ impl SheprdWindow {
                 if let Some(hub) = self.core_hub(&host) {
                     hub.connect(super::Start::Join);
                 }
+            }
+        }
+        // The demo's hosts show their workspaces from the start: their cores
+        // are made up and answer at once.
+        let demo_hosts: Vec<_> = self
+            .endpoints
+            .iter()
+            .filter(|endpoint| {
+                endpoint.enabled && matches!(endpoint.connection.target, ConnectTarget::Demo { .. })
+            })
+            .map(|endpoint| Host::of(&crate::browser::scope(endpoint)))
+            .collect();
+        for host in demo_hosts {
+            if let Some(hub) = self.core_hub(&host) {
+                hub.connect(super::Start::Join);
             }
         }
         let scrollback = self.config.herdr_2_scrollback;

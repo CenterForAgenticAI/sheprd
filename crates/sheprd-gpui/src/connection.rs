@@ -259,8 +259,10 @@ impl ConnectionBridge {
                     };
                     tracing::debug!(category, error_kind = ?error.kind(), raw_os_error = ?error.raw_os_error(), "Connection bridge connector failed");
                 }
-                let join_only_absent = !start_local && matches!(target, ConnectTarget::Local | ConnectTarget::Session { development: false, .. })
-                    && result.as_ref().is_err_and(|error| matches!(error.kind(),std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused));
+                // A demo host has no Herdr 1, ever.
+                let join_only_absent = matches!(target, ConnectTarget::Demo { .. })
+                    || (!start_local && matches!(target, ConnectTarget::Local | ConnectTarget::Session { development: false, .. })
+                        && result.as_ref().is_err_and(|error| matches!(error.kind(),std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused)));
                 if (result.as_ref().is_err_and(crate::daemon::is_missing_installation) || join_only_absent)
                     && let Ok(mut state) = startup_inbox.lock()
                     && (state.status == ConnectionStatus::StartingDaemon || join_only_absent)

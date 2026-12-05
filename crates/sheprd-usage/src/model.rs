@@ -39,6 +39,8 @@ impl Host {
             ConnectTarget::Wsl { distro, .. } => Some(Self::Wsl(distro.clone())),
             #[cfg(feature = "cloud")]
             ConnectTarget::Cloud { .. } => None,
+            // A demo host's sign-ins are made up; none of this machine's.
+            ConnectTarget::Demo { .. } => None,
             ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => {
                 Some(Self::Local)
             }
