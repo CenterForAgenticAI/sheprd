@@ -29,3 +29,6 @@ menu-chrome-install-title = Herdr must be installed
 menu-chrome-install-note = Install Herdr first, then choose Terminal > Reconnect. The Install button opens the Herdr website; nothing is installed automatically.
 menu-chrome-install = Install
 menu-chrome-dismiss = Dismiss
+
+# Keyboard sequence printed on a button that requires explicit focus.
+menu-chrome-confirm-shortcut = F6 ↵

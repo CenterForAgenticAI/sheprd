@@ -10,12 +10,13 @@ use gpui::Context;
 use sheprd_client::{
     ClientHandle, ConnectOptions, ConnectTarget, SshFailure, TailscaleCheck, VersionMismatch,
 };
+#[cfg(test)]
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::{
     collections::HashSet,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
     time::{Duration, Instant},
 };
 
@@ -27,6 +28,8 @@ mod online;
 mod order;
 pub(crate) mod origin;
 mod polling;
+mod release;
+pub(crate) mod routes;
 mod selection;
 mod status;
 mod tailscale;
@@ -34,6 +37,7 @@ mod wake;
 
 pub(super) use catalog::Catalog;
 pub(crate) use history::Step;
+pub(super) use release::{Release, ReleasePhase};
 use tailscale::PendingCheck;
 pub(super) use wake::WakeClock;
 pub(crate) use wake::watch_network;
@@ -70,80 +74,6 @@ pub(super) enum Redraw {
     Window,
 }
 
-pub(super) struct Release {
-    inbox: Arc<Mutex<LiveState>>,
-    drained: Arc<AtomicBool>,
-    phase: ReleasePhase,
-    boot: String,
-}
-
-enum ReleasePhase {
-    Deferred(ClientHandle),
-    Sent(String),
-    Disconnecting,
-}
-
-impl Release {
-    fn resolved(&mut self) -> bool {
-        // Disconnect() requests shutdown; only the event receiver closing proves
-        // that this generation's transport is gone. Catalog removal alone is not
-        // sufficient evidence to let another surface take ownership.
-        if self.drained.load(Ordering::Acquire) {
-            return true;
-        }
-        let Ok(mut state) = self.inbox.try_lock() else {
-            return false;
-        };
-        if let ReleasePhase::Deferred(handle) = &self.phase {
-            // Queue and register under the same lock, but never wait for that lock
-            // on the UI thread. The destination stays fenced until acknowledgement.
-            if !state.status.is_connected()
-                || state
-                    .snapshot
-                    .as_ref()
-                    .is_none_or(|s| s.boot_id != self.boot)
-            {
-                handle.disconnect();
-                self.phase = ReleasePhase::Disconnecting;
-                return false;
-            }
-            state.set_outer_focus(false);
-            state.invalidate_surface();
-            state.dirty = true;
-            let result = handle
-                .set_focus(&self.boot, false)
-                .and_then(|()| handle.set_surface_active(&self.boot, false));
-            match result {
-                Ok(request) => {
-                    state.activation = Some(super::state::SurfaceActivation {
-                        request: request.clone(),
-                        boot: self.boot.clone(),
-                        revision: None,
-                        failed: false,
-                        focus: None,
-                        active: false,
-                    });
-                    self.phase = ReleasePhase::Sent(request);
-                }
-                Err(_) => {
-                    handle.disconnect();
-                    self.phase = ReleasePhase::Disconnecting;
-                }
-            }
-        }
-        match &self.phase {
-            ReleasePhase::Sent(request) => state.activation.as_ref().is_some_and(|a| {
-                a.request == *request
-                    && a.boot == self.boot
-                    && !a.active
-                    && !a.failed
-                    && a.revision.is_some()
-            }),
-            _ => false,
-        }
-    }
-}
-
 pub(super) struct Endpoint {
     pub id: String,
     pub label: String,
@@ -154,6 +84,9 @@ pub(super) struct Endpoint {
     /// since, so a catalog change can only be told from such a pick by
     /// remembering what the catalog said.
     saved: Option<ConnectTarget>,
+    /// Multi-route transport state for SSH hosts (saved, merged, fleet relay,
+    /// and auto-discovered LAN/Tailscale routes with latency readings).
+    pub(crate) routes: Option<routes::HostRoutes>,
     pub collapsed: bool,
     pub collapsed_repos: HashSet<String>,
     pub live: LiveState,
@@ -258,12 +191,17 @@ impl Endpoint {
         );
     }
     pub fn new(id: String, label: String, target: ConnectTarget, enabled: bool) -> Self {
+        let routes = match &target {
+            ConnectTarget::Ssh { target, .. } => Some(routes::HostRoutes::new(target)),
+            _ => None,
+        };
         Self {
             id,
             label,
             connection: ConnectionBridge::new(target),
             enabled,
             saved: None,
+            routes,
             collapsed: false,
             collapsed_repos: HashSet::new(),
             live: LiveState::default(),
@@ -458,6 +396,7 @@ impl Endpoint {
                     .clone()
                     .unwrap_or_else(|| fl!("endpoint-connection-lost")),
             );
+            self.handle_route_failure(now);
             changed = Redraw::Window;
         }
         if let Some(trigger) = self.recovery

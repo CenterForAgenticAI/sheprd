@@ -249,3 +249,123 @@ fn view_variants_keep_their_state_across_theme_changes(cx: &mut TestAppContext) 
         assert_eq!(after, views);
     });
 }
+
+static CLICKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn to_agent_by_click(text: String) -> crate::Result<crate::control::NotesTo> {
+    CLICKED.lock().unwrap().push(text);
+    Ok(crate::control::NotesTo::Agent)
+}
+
+/// A press then release on `at`, as macOS sends the click that also
+/// activates an inactive window when `first_mouse` is set.
+fn click(cx: &mut VisualTestContext, at: Point<Pixels>, first_mouse: bool) {
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+        first_mouse,
+    });
+    cx.simulate_event(MouseUpEvent {
+        position: at,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 1,
+    });
+}
+
+/// One click sends, whether it also activates the window or ends typing in
+/// a note; the button says so while it runs, takes no second click
+/// meanwhile, and offers to send again after, with the outcome in color.
+#[gpui::test]
+fn one_click_sends_and_the_button_shows_each_state(cx: &mut TestAppContext) {
+    let (view, cx) = open_sending(None, to_agent_by_click, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(send_label(view.sending, view.outcome), "Send to agent");
+    });
+    let send = cx.debug_bounds("mockup-send").unwrap().center();
+    // While a send runs, the button says so and a click is not a second send.
+    view.update(cx, |view, cx| view.send(cx));
+    view.read_with(cx, |view, _| {
+        assert!(view.sending);
+        assert_eq!(send_label(view.sending, view.outcome), "Sending...");
+    });
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+    });
+    assert_eq!(cx.debug_bounds("mockup-send").unwrap().center(), send);
+    // A whole click while it runs: press and release before it finishes.
+    cx.update(|window, cx| {
+        for event in [
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: send,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            PlatformInput::MouseUp(MouseUpEvent {
+                position: send,
+                button: MouseButton::Left,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+            }),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+    });
+    cx.run_until_parked();
+    assert_eq!(CLICKED.lock().unwrap().len(), 1);
+    view.read_with(cx, |view, _| {
+        assert!(!view.sending);
+        assert_eq!(view.outcome, Some(Outcome::Sent));
+        assert_eq!(send_label(view.sending, view.outcome), "Send again");
+        assert_eq!(view.status.as_ref(), "Sent to the agent");
+    });
+    // The button has not moved, so the click that also activates the window
+    // lands on it again, and sends.
+    draw(cx);
+    assert_eq!(cx.debug_bounds("mockup-send").unwrap().center(), send);
+    click(cx, send, true);
+    assert_eq!(CLICKED.lock().unwrap().len(), 2);
+    // With a note being typed, the first click still sends.
+    view.update_in(cx, |view, window, cx| {
+        let focus = view.overall.read(cx).focus.clone();
+        window.focus(&focus, cx);
+    });
+    cx.simulate_input("ship B");
+    draw(cx);
+    click(cx, send, false);
+    cx.run_until_parked();
+    let sent = CLICKED.lock().unwrap().clone();
+    assert_eq!(sent.len(), 3, "{sent:?}");
+    assert!(sent[2].contains("Overall: ship B"), "{}", sent[2]);
+}
+
+#[test]
+fn outcomes_read_as_sent_held_or_failed() {
+    use feedback::Sent;
+    assert_eq!(Outcome::of(&Ok(Sent::Agent)), Outcome::Sent);
+    assert_eq!(Outcome::of(&Ok(Sent::Kept)), Outcome::Held);
+    let unreached = || crate::Error::MissingStateRoot;
+    for held in [
+        Sent::Unconfirmed {
+            source: unreached(),
+        },
+        Sent::File {
+            path: "feedback.md".into(),
+            unreached: unreached(),
+        },
+        Sent::Printed {
+            unreached: unreached(),
+        },
+    ] {
+        assert_eq!(Outcome::of(&Ok(held)), Outcome::Held);
+    }
+    assert_eq!(Outcome::of(&Err(unreached())), Outcome::Failed);
+    let theme = Theme::default();
+    let colors = [Outcome::Sent, Outcome::Held, Outcome::Failed].map(|o| o.color(&theme));
+    assert!(colors[0] != colors[1] && colors[1] != colors[2] && colors[0] != colors[2]);
+}

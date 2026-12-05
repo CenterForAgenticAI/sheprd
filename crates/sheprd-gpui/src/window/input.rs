@@ -49,6 +49,20 @@ fn plain_ctrl_v(keystroke: &Keystroke) -> bool {
 }
 
 impl SheprdWindow {
+    /// A focused child terminal handles Escape before the window's bubbling
+    /// key handler. Capture a lifted sidebar tab drag at the root first.
+    pub(super) fn capture_nested_tab_escape(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "escape" && self.cancel_nested_tab_drag(cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+        }
+    }
+
     pub(crate) fn open_terminal_link(
         &mut self,
         event: &gpui::ClickEvent,
@@ -312,6 +326,15 @@ impl SheprdWindow {
         // A new press goes wherever this decides; only the pane branch at the
         // end holds it again for its release.
         self.held_keys.forget(&event.keystroke.key);
+        // An open status bar shelf takes Escape, whatever holds the keyboard.
+        if event.keystroke.key == "escape"
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+            && self.close_status_shelf(cx)
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // A keystroke bubbling out of the find field, the terminal note field,
         // or the copy-mode search prompt is the field's: an unhandled one is
         // still on its way to the field's IME.
@@ -383,7 +406,8 @@ impl SheprdWindow {
         }
         self.clear_retained_selection(cx);
         if event.keystroke.key == "escape"
-            && (self.cancel_workspace_drag(cx)
+            && (self.cancel_nested_tab_drag(cx)
+                | self.cancel_workspace_drag(cx)
                 | self.cancel_device_drag(cx)
                 | self.cancel_tab_drag(cx))
         {

@@ -15,3 +15,5 @@ settings-status-bar-awake-display = Display and system
 settings-status-bar-awake-system = System only
 settings-status-bar-with-label = With label
 settings-status-bar-icon-only = Icon only
+settings-status-bar-overflow-shelf = Shelf
+settings-status-bar-overflow-shrink = Shrink

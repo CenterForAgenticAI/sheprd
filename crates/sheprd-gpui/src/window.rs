@@ -62,7 +62,7 @@ mod skill_offer;
 mod sound;
 mod status_bar;
 pub(crate) mod system_notifications;
-mod tab_drag;
+pub(crate) mod tab_drag;
 #[cfg(target_os = "macos")]
 mod tab_float;
 mod tab_ghost;
@@ -399,6 +399,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) review_files_width: crate::panel_resize::PanelWidth,
     /// Each review tab's state, by its tab.
     pub(crate) reviews: std::collections::HashMap<crate::browser::TabId, crate::review::Review>,
+    /// Background route discovery and ping probes for remote SSH hosts.
+    pub(crate) route_prober: endpoint::routes::probe::RouteProber,
     /// Sandbox images this window was asked to build ahead of a dispatch.
     #[cfg(feature = "cloud")]
     pub(crate) sandbox_image_builds: crate::cloud::image::Prebuilds,
@@ -433,6 +435,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) sidebar_folded: std::cell::Cell<bool>,
     pub(crate) sidebar_modified: bool,
     pub(crate) sidebar_nested_reveal: sidebar::NestedReveal,
+    pub(crate) sidebar_nested_tab_reorder: sidebar::NestedTabReorder,
     /// A spaces row revealed last frame, which the next render moves out from
     /// under the pinned host header if it landed there.
     pub(crate) sidebar_pin_reveal: std::cell::Cell<Option<usize>>,
@@ -466,6 +469,9 @@ pub(crate) struct SheprdWindow {
     /// Starts as `config.status_bar.show`; Toggle Status Bar flips it for the
     /// session, and a reload that changes the setting applies it again.
     pub(crate) status_bar_visible: bool,
+    /// Which status bar items left a full bar for its shelf, and whether the
+    /// shelf is open.
+    pub(crate) status_overflow: status_bar::overflow::Overflow,
     /// Whether the leftmost strip gave Back and Forward their full width
     /// when it was last laid out; see `SheprdWindow::strip_leading`.
     pub(crate) strip_navigation_fits: bool,

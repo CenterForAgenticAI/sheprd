@@ -80,7 +80,9 @@ Herdr 1 workspaces and chats keep their existing behavior.
 When the Herdr desktop app's `herdr-app` document exists in the core,
 the phone shows its local spaces in document order, with their tabs and
 split panes. Named spaces keep their names. Unnamed spaces use the first
-terminal's current repository or folder, with `~` for home. Spaces from
+terminal's current repository or folder, with `~` for home, and are listed
+under that folder's checkout; a phone's new tab or worktree there starts
+from it. Spaces from
 other machines are omitted. A terminal Sheprd's own tabs hold stays in that
 tab and its split, even when a space holds it too. Unlisted terminals stay in
 **Herdr 2**.

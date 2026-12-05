@@ -52,6 +52,8 @@ pub(crate) enum Page {
     /// Confirming saved cloud devices a command named should be destroyed.
     #[cfg(feature = "cloud")]
     DestroyCloud,
+    /// Picks which transport route connects to a saved SSH device.
+    DeviceRoute,
     Devices,
     /// Groups a device by tag.
     DeviceTags,

@@ -4,7 +4,6 @@ use crate::{
     pull_request::Input,
     state::ConnectionStatus,
 };
-use gpui::{KeyDownEvent, Keystroke};
 
 fn prepare(view: &mut crate::SheprdWindow) -> Input {
     view.live.status = ConnectionStatus::Connected;
@@ -19,28 +18,29 @@ fn prepare(view: &mut crate::SheprdWindow) -> Input {
 }
 
 #[gpui::test]
-fn command_opened_creation_ignores_enter_and_only_a_click_starts_work(cx: &mut TestAppContext) {
+fn enter_starts_creation_for_the_command_opened_checkout(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             prepare(view);
             assert!(view.ask_pr_create(window, cx));
             assert_eq!(view.menu.git_selected, Some(Row::PullRequest));
-            for is_held in [false, true] {
-                view.git_key(
-                    &KeyDownEvent {
-                        keystroke: Keystroke::parse("enter").unwrap(),
-                        is_held,
-                        prefer_character_input: false,
-                    },
-                    window,
-                    cx,
-                );
-                assert!(view.git.running().is_none());
-            }
-            view.activate_git_row(Row::PullRequest, window, cx);
-            assert_eq!(view.git.running(), Some(&Action::CreatePullRequest));
+            assert!(view.git.running().is_none());
         });
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, _| assert!(view.git.running().is_none()));
+    cx.simulate_keystrokes("up tab enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.git_selected, Some(Row::Push));
+        assert!(view.git.running().is_none());
+    });
+    cx.simulate_keystrokes("down f6");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.git.running(), Some(&Action::CreatePullRequest));
     });
 }
 

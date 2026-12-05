@@ -2,7 +2,7 @@ use super::*;
 
 fn update(wsl: &[&str], selection: Option<Option<&str>>) -> CatalogUpdate {
     CatalogUpdate {
-        hosts: vec![host("a", true)],
+        hosts: vec![grouped("a", true)],
         wsl: wsl
             .iter()
             .map(|distro| WslHost {

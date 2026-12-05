@@ -1,27 +1,30 @@
 //! A terminal view's size: while a phone follows a terminal at its own
 //! size, the view holds a direct attach that makes Herdr size the pane's
 //! terminal to it. Dropping the view drops the attach, and Herdr sizes the
-//! terminal back to its layout. A Herdr 2 terminal is held the same way,
-//! and its view scrolls through the history the daemon keeps.
+//! terminal back to its layout. A Herdr 2 or tmux terminal is held the
+//! same way, and its view scrolls through the history the daemon or tmux
+//! keeps.
 
 use super::super::wire::TermSize;
 use crate::{
-    hub::{Hub, TermHold},
+    hub::TermHold,
     web::{ApiError, Shared, read_scrolled},
 };
+use sheprd_backend::TerminalBackend;
 use sheprd_client::{protocol::AttachScrollDirection, terminal_attach};
 
 /// The attach a terminal view holds, and the size it holds it at.
 #[derive(Default)]
 pub(super) struct Sizing {
     held: Option<Held>,
-    /// History lines above the screen at the last read of a Herdr 2 pane.
+    /// History lines above the screen at the last read of a Herdr 2 or tmux
+    /// pane.
     history: usize,
     /// Lines the pane had pushed into history at that read, which keeps a
     /// scrolled view on the same lines as output arrives.
     lines: Option<u64>,
     size: Option<TermSize>,
-    /// Lines a Herdr 2 view is scrolled up into its history.
+    /// Lines a Herdr 2 or tmux view is scrolled up into its history.
     up: usize,
 }
 
@@ -71,8 +74,8 @@ impl Sizing {
         true
     }
 
-    /// The screen as this view shows it: a Herdr 2 pane scrolled where the
-    /// view scrolled it.
+    /// The screen as this view shows it: a Herdr 2 or tmux pane scrolled
+    /// where the view scrolled it.
     pub(super) async fn read(&mut self, state: &Shared, pane: &str) -> Result<String, ApiError> {
         let read = read_scrolled(state, pane, self.up, self.lines).await?;
         self.history = read.history;
@@ -86,7 +89,7 @@ impl Sizing {
         self.up = 0;
     }
 
-    /// Moves a Herdr 2 view after a scroll: back to the live screen when
+    /// Moves a Herdr 2 or tmux view after a scroll: back to the live screen when
     /// its program took the wheel, else `lines` within its history.
     fn scroll_core(&mut self, lines: i32, wheeled: bool) {
         if wheeled {
@@ -106,15 +109,23 @@ impl Sizing {
     /// only through an attach holding it. A Herdr 2 program that reads the
     /// wheel, as a full-screen agent does, scrolls itself instead.
     pub(super) async fn scroll(&mut self, state: &Shared, pane: &str, lines: i32) -> bool {
-        if Hub::is_core_pane(pane) {
-            let wheeled = state
-                .hub
-                .wheel(pane, lines)
-                .await
-                .inspect_err(|error| tracing::debug!(%error, "terminal wheel not sent"))
-                .unwrap_or(false);
-            self.scroll_core(lines, wheeled);
-            return true;
+        match crate::hub::pane_backend(pane) {
+            TerminalBackend::Core => {
+                let wheeled = state
+                    .hub
+                    .wheel(pane, lines)
+                    .await
+                    .inspect_err(|error| tracing::debug!(%error, "terminal wheel not sent"))
+                    .unwrap_or(false);
+                self.scroll_core(lines, wheeled);
+                return true;
+            }
+            // Its reads scroll through the history tmux keeps.
+            TerminalBackend::Tmux => {
+                self.scroll_core(lines, false);
+                return true;
+            }
+            TerminalBackend::Herdr => {}
         }
         let Some(attach) = self
             .held

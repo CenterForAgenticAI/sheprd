@@ -93,6 +93,8 @@ mod nested_agent_tab_names;
 #[cfg(test)]
 mod nested_agents;
 #[cfg(test)]
+mod nested_tab_reorder;
+#[cfg(test)]
 mod other_device_prs;
 #[cfg(test)]
 mod palette;
@@ -608,6 +610,19 @@ pub(crate) fn full_draw(window: &mut Window, cx: &mut App) -> ArenaClearNeeded {
     window.draw(cx)
 }
 
+/// Send both halves of Enter. GPUI activates a focused button on release,
+/// whereas simulate_keystrokes sends only the key-down event.
+#[cfg(test)]
+pub(crate) fn press_enter(cx: &mut gpui::VisualTestContext) {
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+}
+
 /// Lets `frames` display frames pass, `step` apart: each advances the clock,
 /// runs the frame callbacks a moving mark waits on, and draws what they
 /// invalidated, as the platform would.
@@ -843,6 +858,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         project_activity: Default::default(),
         recent_panes: Default::default(),
         regions: Vec::new(),
+        status_overflow: Default::default(),
         mark_layer,
         marked: String::new(),
         marked_selection: None,
@@ -861,6 +877,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         collapsed_repos: Default::default(),
         wheel: WheelAccumulator::default(),
         sidebar_width: None,
+        route_prober: Default::default(),
         sidebar_cull: Default::default(),
         sidebar_drag: None,
         workspace_drag: None,
@@ -883,6 +900,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         sidebar_revealed: Default::default(),
         sidebar_pin_reveal: Default::default(),
         sidebar_nested_reveal: Default::default(),
+        sidebar_nested_tab_reorder: Default::default(),
         sidebar_folded: Default::default(),
         sidebar_search: crate::sidebar::SidebarSearch::new(cx),
         sidebar_slide: Default::default(),

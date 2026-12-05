@@ -92,11 +92,13 @@ impl SheprdWindow {
     }
 
     pub(crate) fn poll_endpoints(&mut self, cx: &mut Context<Self>) {
-        self.recover_connections(
+        if self.recover_connections(
             Instant::now(),
             std::time::SystemTime::now(),
             super::wake::network_changes(),
-        );
+        ) {
+            self.refresh_routes_after_network_change(Instant::now());
+        }
         // Record the focused target the user last saw before a newer snapshot
         // can replace it; input held across a gap may only go there.
         self.flush_pending_input(cx);
@@ -124,7 +126,11 @@ impl SheprdWindow {
                 }
             }
         }
-        let mut changed = Redraw::None;
+        let mut changed = if self.poll_host_routes(Instant::now(), cx) {
+            Redraw::Window
+        } else {
+            Redraw::None
+        };
         // Whether the selected endpoint itself moved on. Only then does the
         // window take its state: another endpoint changing, or this one's
         // inbox being busy for a poll, must not replace what the window has
@@ -276,12 +282,34 @@ impl SheprdWindow {
         }
         let endpoint = &mut self.endpoints[self.selected_endpoint];
         if self.selected_generation != endpoint.generation {
-            // The install instructions have no daemon-bound target. A background
-            // retry must not dismiss them before the user can follow the link.
-            let installing = self.menu.page == Some(crate::menu::Page::Install);
+            // Keep the install instructions or host/route menu open if a
+            // background retry or route upgrade replaces the connection.
+            let kept_page = matches!(
+                self.menu.page,
+                Some(
+                    crate::menu::Page::Install
+                        | crate::menu::Page::Host
+                        | crate::menu::Page::DeviceRoute
+                )
+            )
+            .then_some(self.menu.page)
+            .flatten();
+            let kept_host = matches!(
+                kept_page,
+                Some(crate::menu::Page::Host | crate::menu::Page::DeviceRoute)
+            )
+            .then(|| self.menu.host.take())
+            .flatten();
+            let kept_anchor = kept_host.as_ref().map(|_| self.menu.anchor);
             self.reset_selected(cx);
-            if installing {
-                self.menu.page = Some(crate::menu::Page::Install);
+            if let Some(page) = kept_page {
+                self.menu.page = Some(page);
+            }
+            if let Some(host) = kept_host {
+                self.menu.host = Some(host);
+            }
+            if let Some(anchor) = kept_anchor {
+                self.menu.anchor = anchor;
             }
         }
         let endpoint = &mut self.endpoints[self.selected_endpoint];

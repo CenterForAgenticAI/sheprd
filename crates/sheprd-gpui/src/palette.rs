@@ -27,7 +27,6 @@ mod last_seen;
 pub(crate) use canonical::canonicalize;
 pub(crate) use error::Error;
 pub(crate) use last_seen::LastSeen;
-use target::Target;
 mod preview;
 mod project_create;
 mod project_open;
@@ -41,6 +40,7 @@ mod target;
 
 use agent_filter::AgentFilter;
 use go_to::destination_exists;
+use target::Target;
 
 #[derive(Clone, Debug, serde::Deserialize, PartialEq, Eq)]
 #[serde(default)]

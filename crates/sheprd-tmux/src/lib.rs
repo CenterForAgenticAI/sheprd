@@ -4,6 +4,8 @@ pub use agent::AgentReport;
 mod control;
 mod host;
 pub use host::{CommandHost, CommandTask, HostCommand};
+mod pane;
+pub use pane::{Capture, Captured, MAX_CAPTURE_LINES, MAX_KEYS, MAX_PASTE};
 mod recovery;
 pub use recovery::ChatRecovery;
 mod terminal;

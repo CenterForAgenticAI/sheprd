@@ -145,33 +145,63 @@ impl<'a> Kept<'a> {
     }
 }
 
-/// Placement of managed tmux panes in the same saved tabs the core reads.
-/// A named Herdr session can have its own w1 on this computer.
+/// A saved tab of managed tmux terminals.
 #[cfg(feature = "tmux")]
-pub(in crate::hub) fn tmux_placements(
+pub(in crate::hub) struct TmuxTab {
+    /// Its id in the layout, in tmux's namespace so requests for it never
+    /// reach the core.
+    pub(in crate::hub) id: String,
+    pub(in crate::hub) workspace: String,
+    /// The name the user gave it, else its title.
+    pub(in crate::hub) label: String,
+    /// Its tmux terminals in the tab's order, with the names the user gave.
+    pub(in crate::hub) panes: Vec<(TerminalId, Option<String>)>,
+    pub(in crate::hub) active: Option<TerminalId>,
+    pub(in crate::hub) zoomed: bool,
+}
+
+/// The tabs holding managed tmux panes, in the same saved tabs the core
+/// reads. A named Herdr session can have its own w1 on this computer.
+#[cfg(feature = "tmux")]
+pub(in crate::hub) fn tmux_tabs(
     file: Option<&SavedTabs>,
     primary: Option<&str>,
     named: &BTreeMap<String, String>,
-) -> std::collections::HashMap<TerminalId, (String, Option<String>)> {
+) -> Vec<TmuxTab> {
     let kept = Kept {
         file,
         primary,
         named,
         doc: None,
     };
-    let mut locations = std::collections::HashMap::new();
-    for tab in kept.tabs() {
-        for pane in tab.panes.terminals().into_iter().filter(|id| id.is_tmux()) {
-            let name = tab
-                .names
-                .and_then(|names| names.get(pane.as_str()))
-                .cloned();
-            locations
-                .entry(pane.clone())
-                .or_insert_with(|| (tab.workspace_id.to_string(), name));
-        }
-    }
-    locations
+    let mut held = HashSet::new();
+    kept.tabs()
+        .into_iter()
+        .filter_map(|tab| {
+            let panes: Vec<_> = tab
+                .panes
+                .terminals()
+                .into_iter()
+                .filter(|id| id.is_tmux() && held.insert((*id).clone()))
+                .map(|id| {
+                    let name = tab.names.and_then(|names| names.get(id.as_str())).cloned();
+                    (id.clone(), name)
+                })
+                .collect();
+            if panes.is_empty() {
+                return None;
+            }
+            let target = tab.target.strip_prefix("core:").unwrap_or(&tab.target);
+            Some(TmuxTab {
+                id: format!("tmux:{target}"),
+                workspace: tab.workspace_id.into_owned(),
+                label: tab.name.unwrap_or(tab.title).to_owned(),
+                panes,
+                active: tab.active.filter(|id| id.is_tmux()).cloned(),
+                zoomed: tab.zoomed,
+            })
+        })
+        .collect()
 }
 
 fn file_tabs<'a>(

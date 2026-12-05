@@ -1,5 +1,6 @@
-//! What a palette command acts on: the session, workspace, tab, and pane
-//! focused when the palette opened, checked again before the command runs.
+//! Capturing and validating the focused Herdr snapshot target for palette
+//! command invocations.
+
 use super::Error;
 use crate::Result;
 use serde_json::{Value, json};
@@ -33,7 +34,7 @@ impl Target {
         }
     }
 
-    fn validate_boot(&self, snapshot: &ClientShellSnapshot) -> Result<()> {
+    pub(super) fn validate_boot(&self, snapshot: &ClientShellSnapshot) -> Result<()> {
         if self.boot.is_empty() || self.boot != snapshot.boot_id {
             return Err(Error::SessionChanged.into());
         }

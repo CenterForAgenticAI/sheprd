@@ -435,6 +435,16 @@ app learns the pane it should open:
   on branch `pr/N`), and `{"kind": "checkout", "path"}` opens a checkout
   `new/sources` listed. `"opens": "shell"` lands in the checkout's shell
   instead of a chat; `prompt` and `start` are then ignored.
+- `POST /api/v2/creations` takes the same body and makes the workspace in
+  the background. It refuses what the waiting route would refuse at once,
+  else answers 202 `{"id": "c1", "step": "checking_out"}` before Git
+  starts. `GET /api/v2/creations/{id}` answers `{"step", "elapsed_ms",
+  "created"?, "error"?}`, where `step` is `fetching`, `checking_out`,
+  `opening`, `starting_chat`, `done` (with `created`, as the waiting route
+  answers) or `failed` (with `error`). Only the device that asked sees a
+  creation, which is kept ten minutes once it ends; a device runs at most
+  four at once. The phone checks every half second. An older computer
+  answers 404, and the phone waits on `POST /api/v2/workspaces` instead.
 - `GET /api/v2/new/sources?cwd=` answers what a worktree of that offered
   folder's repository may start from: `{"branches": ["fix-1"],
   "checkouts": [{"path", "branch"?}], "repository": {"host", "owner",

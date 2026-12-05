@@ -197,12 +197,29 @@ pub(super) fn hosts(hosts: &[HostInfo]) -> String {
     hosts
         .iter()
         .map(|host| {
+            let route = match &host.route {
+                Some(route) => {
+                    let kind = match (route.kind.as_str(), route.detail.as_deref()) {
+                        ("lan", _) => "local".to_owned(),
+                        ("relay", Some(region)) if !region.is_empty() => {
+                            format!("relay ({region})")
+                        }
+                        (kind, _) => kind.to_owned(),
+                    };
+                    match route.rtt_ms {
+                        Some(ms) => format!(", via {kind} ({ms} ms)"),
+                        None => format!(", via {kind}"),
+                    }
+                }
+                None => String::new(),
+            };
             format!(
-                "{} {} ({}): {}{}{}{}",
+                "{} {} ({}): {}{}{}{}{}",
                 if host.selected { ">" } else { " " },
                 host.label,
                 host.id,
                 host.status,
+                route,
                 if host.muted { ", muted" } else { "" },
                 if host.tags.is_empty() {
                     String::new()

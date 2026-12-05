@@ -8,6 +8,50 @@ use sheprd_chat_protocol::EntryId;
 use sheprd_control_protocol::protocol::modal::ModalScope;
 use std::time::{Duration, Instant};
 
+pub(super) fn card_button(button: Stateful<Div>) -> Stateful<Div> {
+    button.tab_index(0).focus_visible(|s| {
+        s.shadow(vec![BoxShadow {
+            color: rgb(0x5989ec).into(),
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(2.),
+            inset: true,
+        }])
+    })
+}
+
+/// A persistent card takes keys while one of its buttons has focus. GPUI
+/// activates that button on Enter release, using the same callback as a click.
+pub(super) fn card_keys(
+    card: Stateful<Div>,
+    store: Entity<InteractionStore>,
+    id: String,
+) -> Stateful<Div> {
+    card.tab_group()
+        .on_key_down(move |event, window, cx| {
+            match event.keystroke.key.as_str() {
+                "escape" if event.keystroke.modifiers == Modifiers::default() => {
+                    store.update(cx, |store, cx| {
+                        store.dismiss(&id);
+                        cx.notify();
+                    });
+                    window.prevent_default();
+                }
+                "tab" if event.keystroke.modifiers == Modifiers::default() => {
+                    window.focus_next(cx);
+                    window.prevent_default();
+                }
+                "tab" if event.keystroke.modifiers == Modifiers::shift() => {
+                    window.focus_prev(cx);
+                    window.prevent_default();
+                }
+                _ => {}
+            }
+            cx.stop_propagation();
+        })
+        .on_key_up(|_, _, cx| cx.stop_propagation())
+}
+
 impl SheprdWindow {
     /// Renders the active persistent modal / runbook / mini-diff / spotlight
     /// overlay for this window (called from `append_overlays`).
@@ -274,6 +318,7 @@ impl SheprdWindow {
             .child(
                 div()
                     .id("agent-window-modal")
+                    .map(|card| card_keys(card, store.clone(), item.id.clone()))
                     .max_w(px(520.))
                     .w_full()
                     .rounded(px(12.))
@@ -314,6 +359,7 @@ impl SheprdWindow {
                                         .child(
                                             div()
                                                 .id("modal-deck-prev")
+                                                .map(card_button)
                                                 .px(px(5.))
                                                 .cursor_pointer()
                                                 .child("‹")
@@ -328,6 +374,7 @@ impl SheprdWindow {
                                         .child(
                                             div()
                                                 .id("modal-deck-next")
+                                                .map(card_button)
                                                 .px(px(5.))
                                                 .cursor_pointer()
                                                 .child("›")
@@ -383,6 +430,7 @@ impl SheprdWindow {
                             .child(
                                 div()
                                     .id("modal-snooze")
+                                    .map(card_button)
                                     .px(px(10.))
                                     .py(px(5.))
                                     .rounded(px(6.))
@@ -405,6 +453,7 @@ impl SheprdWindow {
                             .child(
                                 div()
                                     .id("modal-dismiss")
+                                    .map(card_button)
                                     .px(px(10.))
                                     .py(px(5.))
                                     .rounded(px(6.))
@@ -424,6 +473,7 @@ impl SheprdWindow {
                                 row.child(
                                     div()
                                         .id("modal-jump")
+                                        .map(card_button)
                                         .px(px(12.))
                                         .py(px(5.))
                                         .rounded(px(6.))
@@ -467,6 +517,7 @@ impl SheprdWindow {
                             let store = store.clone();
                             div()
                                 .id(("modal-choice", i))
+                                    .map(card_button)
                                 .px(px(10.))
                                 .py(px(5.))
                                 .rounded(px(6.))
@@ -531,6 +582,7 @@ impl SheprdWindow {
                                 .child(
                                     div()
                                         .id("countdown-cancel")
+                                    .map(card_button)
                                         .px(px(9.))
                                         .py(px(4.))
                                         .rounded(px(6.))
@@ -582,6 +634,7 @@ impl SheprdWindow {
                         .child(
                             div()
                                 .id("secret-paste-inject")
+                                    .map(card_button)
                                 .self_start()
                                 .px(px(11.))
                                 .py(px(6.))
@@ -680,7 +733,7 @@ impl SheprdWindow {
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .when(step.human, |row| row.cursor_pointer())
+                                .when(step.human, |row| card_button(row).cursor_pointer())
                                 .child(mark)
                                 .child(div().flex_1().child(step.label.clone()))
                                 .child(div().text_size(px(11.)).text_color(rgb(theme.muted)).child(owner))
@@ -762,6 +815,7 @@ impl SheprdWindow {
                                 .child(
                                     div()
                                         .id("diff-reject")
+                                    .map(card_button)
                                         .px(px(10.))
                                         .py(px(5.))
                                         .rounded(px(6.))
@@ -786,6 +840,7 @@ impl SheprdWindow {
                                 .child(
                                     div()
                                         .id("diff-approve")
+                                    .map(card_button)
                                         .px(px(10.))
                                         .py(px(5.))
                                         .rounded(px(6.))
@@ -835,6 +890,7 @@ impl SheprdWindow {
                             row.child(
                                 div()
                                     .id("oauth-open-url")
+                                    .map(card_button)
                                     .px(px(10.))
                                     .py(px(5.))
                                     .rounded(px(6.))

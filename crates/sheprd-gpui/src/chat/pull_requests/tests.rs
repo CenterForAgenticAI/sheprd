@@ -8,7 +8,7 @@ use std::{ffi::OsString, thread};
 const URL: &str = "https://github.com/o/r/pull/7";
 
 /// A private address for one test's chat.
-fn private_address(dir: &Path) -> PathBuf {
+pub(in crate::chat) fn private_address(dir: &Path) -> PathBuf {
     if cfg!(windows) {
         PathBuf::from(format!(
             r"\\.\pipe\sheprd-chat-pr-test-{}",
@@ -21,7 +21,7 @@ fn private_address(dir: &Path) -> PathBuf {
 
 /// A chat that greets one client with `transcript`, then answers its one
 /// command with `answer` after a change of no interest; what it was sent.
-fn chat(
+pub(in crate::chat) fn chat(
     address: &Path,
     transcript: Transcript,
     answer: Option<Rejection>,

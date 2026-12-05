@@ -176,6 +176,21 @@ fn host(id: &str, target: &str) -> sheprd_client::SavedHost {
     }
 }
 
+fn wanted_host(id: &str, target: &str, user: &str, keys: &[&str]) -> saved::WantedHost {
+    saved::WantedHost {
+        host: host(id, target),
+        user: Some(user.into()),
+        ssh_host_keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+    }
+}
+
+fn saved_identity(user: Option<&str>, keys: &[&str]) -> saved::SavedIdentity {
+    saved::SavedIdentity {
+        user: user.map(str::to_owned),
+        keys: keys.iter().map(|key| (*key).to_owned()).collect(),
+    }
+}
+
 #[test]
 fn a_fleet_host_whose_route_moved_is_saved_again_not_forgotten() {
     let before = BTreeSet::from(["moved".to_owned(), "same".to_owned(), "gone".to_owned()]);
@@ -186,13 +201,13 @@ fn a_fleet_host_whose_route_moved_is_saved_again_not_forgotten() {
         host("mine", "me@build-01"),
     ];
     let wanted = [
-        host("moved", "me@r-new.sheprd.invalid"),
-        host("same", "me@r-same.sheprd.invalid"),
-        host("new", "me@r-fresh.sheprd.invalid"),
+        wanted_host("moved", "me@r-new.sheprd.invalid", "me", &[]),
+        wanted_host("same", "me@r-same.sheprd.invalid", "me", &[]),
+        wanted_host("new", "me@r-fresh.sheprd.invalid", "me", &[]),
         // A person saved this id: it is left alone.
-        host("mine", "me@r-other.sheprd.invalid"),
+        wanted_host("mine", "me@r-other.sheprd.invalid", "me", &[]),
     ];
-    let plan = saved::plan(&before, &saved_now, &wanted);
+    let plan = saved::plan(&before, &saved_now, &HashMap::new(), &wanted);
     assert_eq!(plan.forget, vec!["moved".to_owned(), "gone".to_owned()]);
     assert_eq!(
         plan.save,
@@ -204,6 +219,69 @@ fn a_fleet_host_whose_route_moved_is_saved_again_not_forgotten() {
     assert_eq!(
         plan.kept,
         BTreeSet::from(["moved".to_owned(), "new".to_owned(), "same".to_owned()])
+    );
+}
+
+#[test]
+fn fleet_skips_and_forgets_duplicates_matching_an_existing_ssh_host_key_and_user() {
+    let before = BTreeSet::from(["fleet-old".to_owned()]);
+    let saved_now = [
+        host("ts-1", "m4-pro-1.taile9ca9.ts.net"),
+        host("fleet-old", "penso@r-73d6e8be8c302847.sheprd.invalid"),
+        host("ts-2", "m4-pro-2.taile9ca9.ts.net"),
+    ];
+    let saved_identities = HashMap::from([
+        (
+            "ts-1".to_owned(),
+            saved_identity(Some("penso"), &["ssh-ed25519 AAAAkey1"]),
+        ),
+        (
+            "ts-2".to_owned(),
+            saved_identity(Some("penso"), &["ssh-ed25519 AAAAkey2"]),
+        ),
+    ]);
+    let wanted = [
+        // Existing fleet duplicate whose key and user match ts-1 -> forgotten!
+        wanted_host(
+            "fleet-old",
+            "penso@r-73d6e8be8c302847.sheprd.invalid",
+            "penso",
+            &["ssh-ed25519 AAAAkey1"],
+        ),
+        // New fleet host whose key and user match ts-2 -> never saved as duplicate!
+        wanted_host(
+            "fleet-new-dup",
+            "penso@r-6daa517b70c09470.sheprd.invalid",
+            "penso",
+            &["ssh-ed25519 AAAAkey2"],
+        ),
+        // Same host key as ts-1, but DIFFERENT SSH account (`bob` != `penso`) -> kept separate!
+        wanted_host(
+            "fleet-other-user",
+            "bob@r-9999999999999999.sheprd.invalid",
+            "bob",
+            &["ssh-ed25519 AAAAkey1"],
+        ),
+        // Fleet-only host -> saved normally!
+        wanted_host(
+            "fleet-unique",
+            "penso@r-7e5816f9ebee23fd.sheprd.invalid",
+            "penso",
+            &["ssh-ed25519 AAAAkey3"],
+        ),
+    ];
+    let plan = saved::plan(&before, &saved_now, &saved_identities, &wanted);
+    assert_eq!(plan.forget, vec!["fleet-old".to_owned()]);
+    assert_eq!(
+        plan.save,
+        vec![
+            host("fleet-other-user", "bob@r-9999999999999999.sheprd.invalid"),
+            host("fleet-unique", "penso@r-7e5816f9ebee23fd.sheprd.invalid"),
+        ]
+    );
+    assert_eq!(
+        plan.kept,
+        BTreeSet::from(["fleet-other-user".to_owned(), "fleet-unique".to_owned()])
     );
 }
 
@@ -228,7 +306,7 @@ fn leaving_the_fleet_forgets_every_device_it_saved() {
     // In no fleet: nothing is wanted.
     let wanted = saved::wanted(None);
     assert!(wanted.is_empty());
-    let plan = saved::plan(&before, &saved_now, &wanted);
+    let plan = saved::plan(&before, &saved_now, &HashMap::new(), &wanted);
     assert_eq!(plan.forget, vec!["one".to_owned(), "two".to_owned()]);
     assert!(plan.save.is_empty() && plan.kept.is_empty());
 }
@@ -279,6 +357,7 @@ fn a_removed_host_shared_again_or_another_fleet_is_synced_again() {
             grants: Vec::new(),
             relays: Vec::new(),
             target: None,
+            ssh_host_keys: Vec::new(),
             rev: 1,
             held: false,
             flagged: false,

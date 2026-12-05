@@ -49,6 +49,14 @@ settings-fleet-host-line = Added by { $member } · { $allowed ->
 }
 settings-fleet-host-held = Two members added it with different keys: open it from a computer that can check them.
 settings-fleet-host-member = Allow { $member }
+settings-fleet-host-access = Access
+settings-fleet-host-access-hide = Hide access
+settings-fleet-host-version = Sheprd { $version }
+settings-fleet-host-up-to-date = up to date
+settings-fleet-host-update-available = update available
+settings-fleet-host-update-to = update available ({ $latest })
+settings-fleet-host-updating = updating…
+settings-fleet-host-update-failed = update failed
 settings-fleet-remove-host = Remove everywhere
 settings-fleet-remove-host-ask = Every computer loses its access to this host.
 
