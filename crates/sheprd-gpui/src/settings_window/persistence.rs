@@ -215,7 +215,6 @@ impl SettingsWindow {
             });
             let (shared, error, theme) = match herdr_settings::Settings::load() {
                 Ok(shared) => {
-                    config.apply_shared_notifications(&shared);
                     // i18n: data
                     let theme = if config.theme == "Follow Herdr" {
                         shared.theme(light)?.styled_for(&config)

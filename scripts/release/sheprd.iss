@@ -4,8 +4,9 @@
 ; also the command line terminals and agents run, sheprd-launcher.exe,
 ; which starts it without a console window, sheprd-acp.exe, which the app starts
 ; chats with, sheprd-remote-control.exe, the remote control daemon the app runs as
-; a scheduled task, sheprd-automate.exe, the automation daemon, sheprd-nearby.exe,
-; the Bluetooth helper for nearby pairing and presence, and the licenses.
+; a scheduled task, sheprd-automate.exe, the automation daemon, sheprd-notify.exe,
+; which posts notifications while the app is closed, sheprd-nearby.exe, the
+; Bluetooth helper for nearby pairing and presence, and the licenses.
 ; Closing applications before replacing files also ends running chats, whose
 ; agents' sessions can be resumed, and Remote control, which the app starts
 ; again. It never installs, starts, or stops the Herdr daemon, and uninstalling
@@ -37,6 +38,9 @@
 #define Launcher "sheprd-launcher.exe"
 ; The automation daemon the app finds beside its executable.
 #define Automate "sheprd-automate.exe"
+#define Notify "sheprd-notify.exe"
+; The logon task sheprd-notify installs itself as (its service.rs TASK).
+#define NotifyTask "Sheprd Notifications"
 ; The app's AppUserModelID (sheprd_updater::APP_ID), which each window carries with
 ; relaunch properties naming the launcher (src/taskbar.rs). Shortcuts carry it
 ; too, so a pinned shortcut and the window share one taskbar button.
@@ -106,6 +110,7 @@ Source: "{#SourceDir}\{#Launcher}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\sheprd-acp.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\sheprd-remote-control.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\{#Automate}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\sheprd-notify.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\sheprd-nearby.exe"; DestDir: "{app}"; Flags: ignoreversion
 ; Real compatibility copies keep saved shortcuts and service commands usable.
 Source: "{#SourceDir}\herdr-gpui.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -174,6 +179,8 @@ Filename: "{app}\{#Launcher}"; Description: "{cm:LaunchProgram,{#AppName}}"; Fla
 Filename: "{app}\{#Launcher}"; WorkingDir: "{app}"; Flags: nowait; Check: RelaunchRequested
 ; The automation daemon Setup stopped to replace it, now the new copy.
 Filename: "{app}\{#Automate}"; Parameters: "start"; WorkingDir: "{app}"; Flags: runhidden nowait; Check: AutomateStopped
+; The notification service Setup ended to replace it, now the new copy.
+Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN ""{#NotifyTask}"""; Flags: runhidden nowait; Check: NotifyEnded
 
 [Code]
 const
@@ -181,6 +188,7 @@ const
 
 var
   StoppedAutomate: Boolean;
+  EndedNotify: Boolean;
 
 { Set by the app's own updater, which has quit for the install. }
 function RelaunchRequested(): Boolean;
@@ -340,8 +348,54 @@ begin
     Result := StopAutomateAt(ExpandConstant('{app}\{#Automate}'));
 end;
 
+{ sheprd-notify posts notifications while the app is closed, from a logon
+  task the app sets up. Windows will not replace its executable while it
+  runs, so Setup ends the task first and starts it again once the new copy
+  is in place; uninstalling removes the task, which would otherwise start a
+  deleted program at every sign-in. Nothing to do where the app never set it
+  up. }
+function NotifyTaskExists(): Boolean;
+var
+  Code: Integer;
+begin
+  Result := Exec(ExpandConstant('{sys}\schtasks.exe'), '/Query /TN "{#NotifyTask}"', '',
+    SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+end;
+
+procedure EndNotify();
+var
+  Code: Integer;
+begin
+  if not NotifyTaskExists() then
+    exit;
+  if Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN "{#NotifyTask}"', '',
+    SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+    EndedNotify := True;
+  { The task's program exits once ended; give it a moment to let go. }
+  Sleep(500);
+end;
+
+procedure RemoveNotify();
+var
+  Code: Integer;
+  Exe: String;
+begin
+  Exe := ExpandConstant('{app}\{#Notify}');
+  if FileExists(Exe) then
+    Exec(Exe, 'uninstall-service', ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code)
+  else if NotifyTaskExists() then
+    Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "{#NotifyTask}" /F', '',
+      SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function NotifyEnded(): Boolean;
+begin
+  Result := EndedNotify;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
+  EndNotify();
   Result := StopAutomate();
 end;
 
@@ -357,7 +411,9 @@ begin
   Problem := StopAutomate();
   Result := Problem = '';
   if not Result then
-    SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
+    SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK)
+  else
+    RemoveNotify();
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

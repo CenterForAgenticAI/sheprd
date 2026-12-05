@@ -13,9 +13,16 @@
 //! reconnected inbox or a restarted daemon instead of guessing.
 // i18n: migrated
 
+mod background;
 mod core;
 #[cfg(target_os = "linux")]
 mod freedesktop;
+mod post_helper;
+pub(crate) use background::{
+    ServiceState, follow_settings, hold_posting, open_waiting_click, programs,
+    refresh_service_state, service_state, sync_service,
+};
+pub(crate) use post_helper::run_helper as run_post_helper;
 #[cfg(windows)]
 mod toast;
 
@@ -154,6 +161,8 @@ fn remember<T: PartialEq>(list: &mut VecDeque<T>, item: T) {
 /// so they never reach the notification center or prompt for permission.
 pub(crate) fn install(cx: &mut App) {
     install_registry(cx);
+    // The daemon that posts while the app is closed follows the settings.
+    sync_service(cx);
     #[cfg(target_os = "linux")]
     freedesktop::connect(cx);
 }
@@ -179,13 +188,20 @@ pub(crate) fn install_registry(cx: &mut App) {
 }
 
 /// Brings forward the window that posted `tag` and opens its target, as a
-/// click on the notification does; whether this app posted it recently.
+/// click on the notification does; whether this app posted it recently, or
+/// it names an agent the daemon posted about while the app was closed.
 pub(crate) fn open(tag: &str, cx: &mut App) -> bool {
     let Some((window, target)) = cx.try_global::<Registry>().and_then(|registry| {
         let posted = registry.find(tag)?;
         Some((posted.window.clone(), posted.target.clone()))
     }) else {
-        return false;
+        // The daemon's tags name their agent, as the app's do.
+        return match sheprd_notify::text::terminal_of(tag) {
+            Some(terminal) if cx.has_global::<Registry>() => {
+                background::open_unposted(terminal, cx)
+            }
+            _ => false,
+        };
     };
     cx.activate(true);
     match target {
@@ -277,19 +293,6 @@ fn deliver(notification: SystemNotification, cx: &mut App) {
     cx.show_system_notification(notification);
 }
 
-/// The host leads the body's last line, which names the agent's place, so
-/// the task above it stays visible in a two-line banner.
-fn body(label: Option<&str>, body: Option<&str>) -> SharedString {
-    match (label, body) {
-        (Some(label), Some(body)) => match body.rsplit_once('\n') {
-            Some((task, place)) => format!("{task}\n{label} · {place}").into(),
-            None => format!("{label} · {body}").into(),
-        },
-        (Some(text), None) | (None, Some(text)) => SharedString::from(text.to_owned()),
-        (None, None) => SharedString::default(),
-    }
-}
-
 impl SheprdWindow {
     /// Posts what the last tick made ready. Runs from the poll loop only.
     pub(crate) fn post_system_notifications(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -341,7 +344,7 @@ impl SheprdWindow {
         let notification = SystemNotification {
             tag: tag.clone(),
             title: title.into(),
-            body: body(label.as_deref(), text.as_deref()),
+            body: sheprd_notify::text::body(label.as_deref(), text.as_deref()).into(),
             actions: Vec::new(),
         };
         cx.global_mut::<Registry>().record(Posted {
@@ -455,7 +458,7 @@ impl SheprdWindow {
 
 #[cfg(test)]
 mod tests {
-    use super::{PREVIEW_DELAY, body};
+    use super::PREVIEW_DELAY;
     use gpui::TestAppContext;
 
     #[gpui::test]
@@ -494,20 +497,5 @@ mod tests {
                 view.live.snapshot.as_ref().unwrap().focused_pane_id
             );
         });
-    }
-
-    #[test]
-    fn host_label_leads_the_place_line_only_when_given() {
-        assert_eq!(body(None, None), "");
-        assert_eq!(body(None, Some("Review")), "Review");
-        assert_eq!(body(Some("build box"), None), "build box");
-        assert_eq!(
-            body(Some("build box"), Some("Review")),
-            "build box · Review"
-        );
-        assert_eq!(
-            body(Some("build box"), Some("Fix login\nherdr · tests")),
-            "Fix login\nbuild box · herdr · tests"
-        );
     }
 }

@@ -192,7 +192,7 @@ jobs:
       - name: Require Rosetta for the x86_64 executable
         if: matrix.arch == 'x86_64'
         run: arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate --target "$TARGET"
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify --target "$TARGET"
       # Nearby pairing's Bluetooth side, in Swift; the app starts it beside
       # its executable while the pairing dialog is open.
       - run: bash scripts/release/build-nearby.sh "$TARGET"
@@ -212,6 +212,8 @@ jobs:
       - run: '"target/$TARGET/release/sheprd-remote-control" --version'
       # Automations run in the sheprd-automate beside it.
       - run: '"target/$TARGET/release/sheprd-automate" --version'
+      # Notifications post from the sheprd-notify beside it while it is closed.
+      - run: '"target/$TARGET/release/sheprd-notify" --version'
       - run: '"target/$TARGET/release/herdr-core" --version'
       # Sheprd installs this thin sheprd-relay-agent on Macs of this
       # architecture it shares as a fleet's plain host. The sign job signs
@@ -233,6 +235,7 @@ jobs:
             target/${{ matrix.target }}/release/sheprd-acp
             target/${{ matrix.target }}/release/sheprd-remote-control
             target/${{ matrix.target }}/release/sheprd-automate
+            target/${{ matrix.target }}/release/sheprd-notify
             target/${{ matrix.target }}/release/sheprd-nearby
             target/${{ matrix.target }}/release/herdr-core
             target/${{ matrix.target }}/release/herdr-core-licenses.txt
@@ -275,7 +278,7 @@ jobs:
       - name: Require the declared native target
         run: |
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-nearby --target "$TARGET"
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET"
       # Herdr 2 terminals run in the pinned herdr-core beside it, fetched
       # and checked against its checksum in herdr-core.json.
       - run: python3 scripts/release/fetch-herdr-core.py "$TARGET" "target/$TARGET/release"
@@ -286,6 +289,8 @@ jobs:
       - run: '"target/$TARGET/release/sheprd-remote-control" --version'
       # Automations run in the sheprd-automate beside it.
       - run: '"target/$TARGET/release/sheprd-automate" --version'
+      # Notifications post from the sheprd-notify beside it while it is closed.
+      - run: '"target/$TARGET/release/sheprd-notify" --version'
       # Nearby pairing and presence run the sheprd-nearby beside it.
       - run: '"target/$TARGET/release/sheprd-nearby" --version'
       - run: '"target/$TARGET/release/herdr-core" --version'
@@ -392,7 +397,7 @@ jobs:
       - name: Require the declared native target
         run: |
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$TARGET"
-      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-launcher -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-nearby --target "$TARGET"
+      - run: cargo build --locked --release -p sheprd-gpui -p sheprd-launcher -p sheprd-acp -p sheprd-remote-control -p sheprd-automate -p sheprd-notify -p sheprd-nearby --target "$TARGET"
       # Herdr 2 terminals run in the pinned herdr-core beside it; ARM64 gets
       # the x64 build, which Windows on ARM runs.
       - run: python scripts/release/fetch-herdr-core.py "$TARGET" "target/$TARGET/release"
@@ -400,6 +405,7 @@ jobs:
       - run: '"target/$TARGET/release/sheprd-acp.exe" --help'
       - run: '"target/$TARGET/release/sheprd-remote-control.exe" --version'
       - run: '"target/$TARGET/release/sheprd-automate.exe" --version'
+      - run: '"target/$TARGET/release/sheprd-notify.exe" --version'
       - run: '"target/$TARGET/release/sheprd-nearby.exe" --version'
       - run: '"target/$TARGET/release/herdr-core.exe" --version'
       - name: Install the notice generator
@@ -489,6 +495,7 @@ jobs:
             ${{ runner.temp }}\signing\Sheprd-${{ needs.validate.outputs.version }}-${{ matrix.target }}\sheprd-acp.exe
             ${{ runner.temp }}\signing\Sheprd-${{ needs.validate.outputs.version }}-${{ matrix.target }}\sheprd-remote-control.exe
             ${{ runner.temp }}\signing\Sheprd-${{ needs.validate.outputs.version }}-${{ matrix.target }}\sheprd-automate.exe
+            ${{ runner.temp }}\signing\Sheprd-${{ needs.validate.outputs.version }}-${{ matrix.target }}\sheprd-notify.exe
             ${{ runner.temp }}\signing\Sheprd-${{ needs.validate.outputs.version }}-${{ matrix.target }}\sheprd-nearby.exe
             ${{ runner.temp }}\signing\Sheprd-${{ needs.validate.outputs.version }}-${{ matrix.target }}\herdr-core.exe
             ${{ runner.temp }}\signing\Sheprd-${{ needs.validate.outputs.version }}-${{ matrix.target }}\herdr-gpui.exe
@@ -671,7 +678,7 @@ jobs:
       - name: Assemble without executing the downloaded binaries
         run: |
           mkdir dist
-          chmod +x binaries/arm64/sheprd binaries/x86_64/sheprd binaries/arm64/sheprd-acp binaries/x86_64/sheprd-acp binaries/arm64/sheprd-remote-control binaries/x86_64/sheprd-remote-control binaries/arm64/sheprd-automate binaries/x86_64/sheprd-automate binaries/arm64/herdr-core binaries/x86_64/herdr-core binaries/arm64/sheprd-nearby binaries/x86_64/sheprd-nearby
+          chmod +x binaries/arm64/sheprd binaries/x86_64/sheprd binaries/arm64/sheprd-acp binaries/x86_64/sheprd-acp binaries/arm64/sheprd-remote-control binaries/x86_64/sheprd-remote-control binaries/arm64/sheprd-automate binaries/x86_64/sheprd-automate binaries/arm64/herdr-core binaries/x86_64/herdr-core binaries/arm64/sheprd-nearby binaries/x86_64/sheprd-nearby binaries/arm64/sheprd-notify binaries/x86_64/sheprd-notify
           # sheprd-relay-agent ships outside the app, one thin build each,
           # signed below with the app and packed with the Linux builds.
           mkdir host-agents

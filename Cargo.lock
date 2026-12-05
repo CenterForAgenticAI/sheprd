@@ -11754,6 +11754,7 @@ dependencies = [
  "sheprd-mcp",
  "sheprd-memory",
  "sheprd-mods",
+ "sheprd-notify",
  "sheprd-orchestrator",
  "sheprd-relay",
  "sheprd-relay-agent",
@@ -11869,6 +11870,27 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "windows 0.62.2",
+ "zbus",
+]
+
+[[package]]
+name = "sheprd-notify"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sheprd-backend",
+ "sheprd-client",
+ "sheprd-core-client",
+ "sheprd-i18n",
+ "sheprd-session",
+ "tempfile",
+ "thiserror 2.0.21",
+ "toml 1.2.2+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
  "zbus",
 ]
 

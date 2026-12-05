@@ -1,13 +1,10 @@
 //! Notifications: delivery, in-app toasts, and sound.
 // i18n: migrated
-use super::{
-    SettingsWindow, TOAST_POSITIONS, on_off, on_off_choices, on_value, position_name,
-    position_names, ui,
-};
+use super::{SettingsWindow, TOAST_POSITIONS, on_value, position_name, position_names, ui};
 use crate::settings_window::inputs::{DropdownField, NumberField};
 use crate::{
-    config::{QuietHours, preferences::Preference},
-    herdr_settings::{Edit, ToastDelivery},
+    config::{NotificationDelivery, QuietHours, preferences::Preference},
+    herdr_settings::Edit,
     i18n::fl,
 };
 use gpui::{prelude::*, *};
@@ -18,53 +15,72 @@ impl SettingsWindow {
         let ready = self.controls_shared_ready();
         let shared = self.shared.as_ref();
         let overrides = self.config.notification_overrides;
-        let shared_enabled = shared.is_some_and(|s| s.toast_delivery == ToastDelivery::Herdr);
+        let delivery = overrides.delivery();
+        let when_closed = overrides.when_closed();
         let position = overrides
             .position()
             .and_then(|p| TOAST_POSITIONS.iter().position(|(c, _)| *c == p));
         let position_names = position_names(&TOAST_POSITIONS);
-        let base_position = shared.map_or(
-            crate::config::NotificationConfig::default().position,
-            |shared| shared.toast_position,
-        );
+        let base_position = crate::config::NotificationConfig::default().position;
         let base_position = position_name(&TOAST_POSITIONS, &base_position);
         let sound = shared.is_some_and(|shared| shared.sound_enabled);
         let finished = self.config.notifications.finished;
         let source_alive = self.source.upgrade().is_some();
         let delivery_card = ui::card(theme)
             .child(
-                self.gate_shared(
-                    ui::row(theme, "notif-delivery", fl!("settings-notif-delivery"))
-                        .description(fl!("settings-notif-delivery-description"))
-                        .stacked(),
+                ui::row(theme, "notif-delivery", fl!("settings-notif-delivery"))
+                    .description(fl!("settings-notif-delivery-description"))
+                    .stacked()
+                    .control(ui::segmented(
+                        theme,
+                        "notif-delivery-control",
+                        &[
+                            (
+                                NotificationDelivery::Off,
+                                fl!("settings-notifications-delivery-off"),
+                            ),
+                            (
+                                NotificationDelivery::App,
+                                fl!("settings-notifications-delivery-herdr"),
+                            ),
+                            (
+                                NotificationDelivery::System,
+                                fl!("settings-notifications-delivery-system"),
+                            ),
+                        ],
+                        Some(delivery),
+                        true,
+                        on_value(cx, |this, mode, _, cx| {
+                            this.save_preference(Preference::NotificationDelivery(Some(mode)), cx)
+                        }),
+                    )),
+            )
+            .child(
+                self.when_closed_status(
+                    ui::row(
+                        theme,
+                        "notif-when-closed",
+                        fl!("settings-notif-when-closed"),
+                    ),
+                    delivery == NotificationDelivery::System && when_closed,
+                    cx,
                 )
-                .control(ui::segmented(
-                    theme,
-                    "notif-delivery-control",
-                    &[
-                        (
-                            ToastDelivery::Off,
-                            fl!("settings-notifications-delivery-off"),
-                        ),
-                        (
-                            ToastDelivery::Herdr,
-                            fl!("settings-notifications-delivery-herdr"),
-                        ),
-                        (
-                            ToastDelivery::Terminal,
-                            fl!("settings-notifications-delivery-terminal"),
-                        ),
-                        (
-                            ToastDelivery::System,
-                            fl!("settings-notifications-delivery-system"),
-                        ),
-                    ],
-                    shared.map(|shared| shared.toast_delivery),
-                    ready,
-                    on_value(cx, |this, mode, _, cx| {
-                        this.save_shared(Edit::Toasts(mode), cx)
+                .switch(
+                    ui::toggle(
+                        theme,
+                        "notif-when-closed-toggle",
+                        when_closed && delivery == NotificationDelivery::System,
+                        delivery == NotificationDelivery::System,
+                    )
+                    .when(delivery == NotificationDelivery::System, |toggle| {
+                        toggle.on_click(cx.listener(move |this, _, _, cx| {
+                            this.save_preference(
+                                Preference::NotificationWhenClosed(!when_closed),
+                                cx,
+                            )
+                        }))
                     }),
-                )),
+                ),
             )
             .child(
                 ui::row(theme, "notif-finished", fl!("settings-notif-finished"))
@@ -79,31 +95,18 @@ impl SettingsWindow {
             )
             .child(self.quiet_hours_row(cx).last());
 
-        let toasts_card = ui::card(theme)
-            .child(
-                ui::row(theme, "notif-show", fl!("settings-notif-show")).control(
-                    self.override_dropdown(
-                        DropdownField::ToastEnabled,
-                        &on_off(shared_enabled),
-                        &on_off_choices(),
-                        overrides.enabled().map(|on| usize::from(!on)),
-                        cx,
-                    ),
-                ),
-            )
-            .child(self.delay_row(cx))
-            .child(
-                ui::row(theme, "notif-position", fl!("settings-notif-position"))
-                    .description(fl!("settings-notifications-position-description"))
-                    .last()
-                    .control(self.override_dropdown(
-                        DropdownField::ToastPosition,
-                        &base_position,
-                        &position_names,
-                        position,
-                        cx,
-                    )),
-            );
+        let toasts_card = ui::card(theme).child(self.delay_row(cx)).child(
+            ui::row(theme, "notif-position", fl!("settings-notif-position"))
+                .description(fl!("settings-notifications-position-description"))
+                .last()
+                .control(self.override_dropdown(
+                    DropdownField::ToastPosition,
+                    &base_position,
+                    &position_names,
+                    position,
+                    cx,
+                )),
+        );
 
         let sound_card = ui::card(theme)
             .child(
@@ -147,7 +150,7 @@ impl SettingsWindow {
             .child(ui::section(
                 theme,
                 &fl!("settings-notifications-section-delivery"),
-                Some(ui::Source::Herdr),
+                Some(ui::Source::Sheprd),
             ))
             .child(delivery_card)
             .child(ui::section(
@@ -162,6 +165,35 @@ impl SettingsWindow {
                 None,
             ))
             .child(sound_card)
+    }
+
+    /// The "when closed" row's description, with what the service last
+    /// said while it should run, and a dot for how it is doing.
+    fn when_closed_status(&self, row: ui::Row, wanted: bool, cx: &Context<Self>) -> ui::Row {
+        use crate::window::system_notifications::{ServiceState, service_state};
+        let base = fl!("settings-notif-when-closed-description");
+        let state = wanted.then(|| service_state(cx)).flatten();
+        let (status, color) = match state {
+            None => return row.description(base),
+            Some(ServiceState::Running) => (
+                fl!("settings-notif-when-closed-running"),
+                self.theme.palette[2],
+            ),
+            Some(ServiceState::Stopped) => (
+                fl!("settings-notif-when-closed-stopped"),
+                self.theme.palette[3],
+            ),
+            Some(ServiceState::Missing) => (
+                fl!("settings-notif-when-closed-missing"),
+                self.theme.palette[3],
+            ),
+            Some(ServiceState::Failed(error)) => (
+                fl!("settings-notif-when-closed-failed", error = error),
+                self.theme.palette[1],
+            ),
+        };
+        row.description(format!("{base} {status}"))
+            .dot(self.theme.ink(color))
     }
 
     /// The quiet hours, from common windows. One set by hand in the config

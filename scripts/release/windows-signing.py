@@ -5,8 +5,8 @@
       Extract the tested release zip that package-windows.py wrote
       into DIRECTORY, which must not exist, and print the tree root holding
       sheprd.exe, sheprd-launcher.exe, sheprd-acp.exe,
-      sheprd-remote-control.exe, sheprd-automate.exe, sheprd-nearby.exe, and
-      herdr-core.exe for the signing action.
+      sheprd-remote-control.exe, sheprd-automate.exe, sheprd-notify.exe,
+      sheprd-nearby.exe, and herdr-core.exe for the signing action.
   repack ZIP TREE_DIRECTORY OUTPUT_DIR
       Write OUTPUT_DIR/ZIP's name from the signed tree. Refuses unless every
       file is the zip's own and each executable differs from the tested one

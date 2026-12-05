@@ -560,6 +560,11 @@ impl CoreTerminals {
             .is_some_and(|shown| shown.activate(terminal))
     }
 
+    /// Whether this computer's core was listed yet.
+    pub(crate) fn core_listed(&self) -> bool {
+        self.infos.read_at().is_some()
+    }
+
     /// The tab whose panes hold `terminal` of this computer's core, among
     /// tabs that hold chats. Another host's `t1` is another terminal.
     pub(crate) fn tab_of(&self, terminal: &TerminalId) -> Option<TabId> {

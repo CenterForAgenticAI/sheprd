@@ -289,6 +289,10 @@ pub(crate) fn open_additional_window_then(
 /// the Moonframe build's included, must run them first: the app starts
 /// `current_exe()` with these arguments and waits for its answer.
 pub(crate) fn run_helpers(args: &mut Vec<std::ffi::OsString>) -> Option<std::process::ExitCode> {
+    // `sheprd-notify` posts as the app through this while no window runs.
+    if let Some(exit) = crate::window::system_notifications::run_post_helper(args) {
+        return Some(exit);
+    }
     #[cfg(target_os = "macos")]
     if let Some(exit) = crate::window::run_clipboard_helper(args) {
         return Some(exit);

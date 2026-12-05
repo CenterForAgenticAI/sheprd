@@ -249,7 +249,6 @@ settings-notif-finished = 完了の通知
 settings-notif-finished-description = オフにすると、エージェントのターンごとの完了通知を表示しません。対応が必要なときの通知は引き続き表示されます。
 settings-notif-quiet-hours = サイレント時間帯
 settings-notif-quiet-hours-description = このコンピュータの時計で毎日決まった時間帯に、サウンド、トースト、システム通知を止めます。バッジと「Overview」は引き続き更新され、止めた通知は「Recent alerts」に残ります。
-settings-notif-show = トーストを表示
 settings-notif-delay = 遅延
 settings-notif-delay-description = トーストを表示するまで待つことで、すぐに終わるターンでは通知しないようにします。
 settings-notif-position = 位置

@@ -271,7 +271,6 @@ settings-notif-finished = 완료 알림
 settings-notif-finished-description = 끄면 에이전트 턴이 끝날 때의 알림을 보내지 않습니다. 주의 필요 알림은 계속 보입니다.
 settings-notif-quiet-hours = 방해 금지 시간
 settings-notif-quiet-hours-description = 이 컴퓨터 시계로 매일 정한 시간 동안 소리, 토스트, 시스템 알림을 끕니다. 배지와 개요는 계속 업데이트되고, 보류한 알림은 최근 알림에 남습니다.
-settings-notif-show = 토스트 보이기
 settings-notif-delay = 지연
 settings-notif-delay-description = 토스트가 나타나기 전에 기다립니다. 빨리 끝나는 턴은 조용히 지나갑니다.
 settings-notif-position = 위치

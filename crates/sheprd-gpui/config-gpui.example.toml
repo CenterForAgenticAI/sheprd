@@ -249,18 +249,21 @@ double_shift = true
 project_roots = []
 # Example override: project_roots = ["~/Code", "$HOME/Projects"]
 
-# Inherit shared [ui.toast] delivery, delay_seconds, and herdr.position.
-# Only delivery = "herdr" enables in-app toasts; "off", "terminal", and "system"
-# do not. QA previews bypass delivery policy. In config-gpui.local.toml, each
-# explicit key overrides the shared setting independently, including false.
+# Agent notifications are Sheprd's own; Herdr's shared [ui.toast] delivery is
+# not read. QA previews bypass delivery policy. The sheprd-notify service
+# reads this table too, while Sheprd is closed.
 # [notifications]
-# enabled = false
+# system posts OS notifications, app shows in-app toasts, off shows neither.
+# delivery = "system"
+# With system delivery, keep posting while Sheprd is closed (sheprd-notify).
+# when_closed = true
 # Inclusive 0..3600. Custom notifications are immediate.
 # delay_seconds = 1
-# top-left, top-right, bottom-left, bottom-right. Explicit wire corners win.
+# Where in-app toasts appear: top-left, top-right, bottom-left, bottom-right.
+# Explicit wire corners win.
 # position = "bottom-right"
-# GUI-only: false posts no "finished" toasts or OS notifications. "Needs
-# attention" and custom notifications (herdr notification show) still appear.
+# false posts no "finished" toasts or OS notifications. "Needs attention" and
+# custom notifications (herdr notification show) still appear.
 # finished = true
 
 # The "copied to clipboard" flash shown after a terminal selection is copied.

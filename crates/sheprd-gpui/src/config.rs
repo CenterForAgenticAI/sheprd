@@ -810,9 +810,7 @@ impl Config {
             .retain(|name| starred.insert(name.clone()));
         config.features = settings.features;
         config.notification_overrides = settings.notifications;
-        config.notifications = settings
-            .notifications
-            .resolve(NotificationConfig::default());
+        config.notifications = notifications::resolve(&settings.notifications);
         config.clipboard_overrides = settings.clipboard_toast;
         config.clipboard_toast = settings.clipboard_toast.resolve(base.clipboard_toast);
         config.bell = settings.bell;

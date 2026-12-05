@@ -226,7 +226,6 @@ settings-notif-finished = 完成通知
 settings-notif-finished-description = 关闭后，每轮智能体会话结束时不发送通知。需要处理的通知仍会显示。
 settings-notif-quiet-hours = 免打扰时段
 settings-notif-quiet-hours-description = 按本机时间在每天指定时段停用声音、弹出提示和系统通知。角标和概览仍会更新，暂缓的通知会保留在“最近提醒”中。
-settings-notif-show = 显示弹出提示
 settings-notif-delay = 延迟
 settings-notif-delay-description = 等待指定时间再显示提示，避免短任务频繁打扰。
 settings-notif-position = 位置
