@@ -458,11 +458,11 @@ fn owns_id(id: &str) -> bool {
     id.starts_with(PREFIX)
 }
 
-/// The Herdr 2 tabs `workspace` lists, when it holds nothing of Herdr 1's:
-/// such a row, even one named for a Herdr 1 workspace that is gone, stays
-/// listed only for those tabs, so closing it closes them. `None` when any
-/// of it is Herdr 1's, or it lists nothing.
-pub(crate) fn core_tabs(workspace: &Workspace) -> Option<Vec<String>> {
+/// The Herdr 2 and tmux tabs `workspace` lists, when it holds nothing of
+/// Herdr 1's: such a row, even one named for a Herdr 1 workspace that is
+/// gone, stays listed only for those tabs, so closing it closes them.
+/// `None` when any of it is Herdr 1's, or it lists nothing.
+pub(crate) fn backend_tabs(workspace: &Workspace) -> Option<Vec<String>> {
     let mut tabs: Vec<String> = Vec::new();
     let listed = workspace
         .terminals
@@ -470,7 +470,7 @@ pub(crate) fn core_tabs(workspace: &Workspace) -> Option<Vec<String>> {
         .map(|terminal| &terminal.tab)
         .chain(workspace.chats.iter().map(|chat| &chat.tab));
     for tab in listed {
-        if !owns_id(tab) {
+        if !owns_id(tab) && !tab.starts_with("tmux:") {
             return None;
         }
         if !tabs.contains(tab) {
