@@ -10,6 +10,31 @@ use tokio::sync::watch;
 /// Reconnects wait this long at first, doubling to [`LONGEST`].
 const FIRST: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(60);
+/// Longest wait honored from a relay's ban duration.
+const MAX_BAN_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum NextAttempt {
+    Wait(Duration),
+    Stop,
+}
+
+/// Decides when (or whether) to retry after a failed listen attempt.
+/// `Status::Forbidden` stops retrying so a missing or rejected listen token
+/// cannot earn automatic IP bans on a private relay.
+pub(crate) fn next_attempt(error: &Error, wait: Duration) -> NextAttempt {
+    match error {
+        Error::Client(client::Error::Refused(sheprd_relay::wire::Status::Forbidden)) => {
+            NextAttempt::Stop
+        }
+        Error::Client(client::Error::Replaced) => NextAttempt::Wait(LONGEST),
+        Error::Client(client::Error::Banned(ban)) => {
+            let delay = ban.remaining.unwrap_or(LONGEST).clamp(FIRST, MAX_BAN_WAIT);
+            NextAttempt::Wait(delay)
+        }
+        _ => NextAttempt::Wait(wait),
+    }
+}
 
 /// Keeps listening on `relay` until `stopped`.
 pub(crate) async fn run(agent: Arc<Agent>, relay: Relay, mut stopped: watch::Receiver<bool>) {
@@ -20,24 +45,29 @@ pub(crate) async fn run(agent: Arc<Agent>, relay: Relay, mut stopped: watch::Rec
             result = session(&agent, &relay, &mut wait) => result,
             _ = stopped.wait_for(|stop| *stop) => return,
         };
-        if let Err(error) = result {
-            // Another agent with these keys took the route: come back
-            // slowly, so the two do not take it from each other forever.
-            if matches!(error, Error::Client(client::Error::Replaced)) {
-                wait = LONGEST;
+        let delay = match result {
+            Ok(()) => wait,
+            Err(error) => {
+                tracing::warn!(relay = %relay.endpoint, error = %error, "relay listening failed");
+                agent.set_state(
+                    &relay.endpoint,
+                    RelayState::Failed {
+                        error: crate::error::chain(&error),
+                    },
+                );
+                match next_attempt(&error, wait) {
+                    NextAttempt::Stop => {
+                        let _ = stopped.wait_for(|stop| *stop).await;
+                        return;
+                    }
+                    NextAttempt::Wait(delay) => delay,
+                }
             }
-            tracing::warn!(relay = %relay.endpoint, error = %error, "relay listening failed");
-            agent.set_state(
-                &relay.endpoint,
-                RelayState::Failed {
-                    error: crate::error::chain(&error),
-                },
-            );
-        }
+        };
         // Jitter, so a relay restarting does not see every agent at once.
         let jitter = Duration::from_millis(u64::from(random_byte()) * 4);
         tokio::select! {
-            () = tokio::time::sleep(wait + jitter) => {}
+            () = tokio::time::sleep(delay + jitter) => {}
             _ = stopped.wait_for(|stop| *stop) => return,
         }
         wait = (wait * 2).min(LONGEST);
@@ -52,7 +82,7 @@ fn random_byte() -> u8 {
 
 /// One connection's life: listen, name keys, serve dials, until it ends.
 async fn session(agent: &Arc<Agent>, relay: &Relay, wait: &mut Duration) -> Result<()> {
-    let connection = client::reach(&relay.endpoint).await?;
+    let connection = client::reach_listen(&relay.endpoint, None, !relay.token.is_empty()).await?;
     let mut listener = Listener::listen(connection, &agent.keys.route, &relay.token).await?;
     let mut admitted = agent.admitted();
     let keys = admitted.borrow_and_update().dial_keys();

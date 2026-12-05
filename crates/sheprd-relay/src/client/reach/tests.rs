@@ -81,3 +81,29 @@ fn an_expected_pin_must_be_the_one_reported() {
         Err(Error::PinMismatch)
     ));
 }
+
+#[test]
+fn missing_listen_token_is_refused_before_dialing_quic() {
+    let open = Info {
+        cards: false,
+        invitations: false,
+        share_viewer: false,
+        listen_token: false,
+        protocol: 1,
+        quic: None,
+        version: "0.1".into(),
+        websocket: false,
+    };
+    assert!(check_listen_token(&open, false).is_ok());
+    assert!(check_listen_token(&open, true).is_ok());
+
+    let private = Info {
+        listen_token: true,
+        ..open
+    };
+    assert!(check_listen_token(&private, true).is_ok());
+    assert!(matches!(
+        check_listen_token(&private, false),
+        Err(Error::Refused(crate::wire::Status::Forbidden))
+    ));
+}
