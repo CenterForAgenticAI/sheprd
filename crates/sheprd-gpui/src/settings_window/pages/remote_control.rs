@@ -535,14 +535,6 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .child(ui::section(theme, &fl!("settings-drill-fleet"), None))
-            .child(ui::card(theme).child(self.drill_row(
-                "remote-drill-fleet",
-                Section::Fleet,
-                None,
-                true,
-                cx,
-            )))
             .child(self.remote_pair_card(enabled, cx))
             .child(ui::section(
                 theme,
@@ -572,7 +564,8 @@ impl SettingsWindow {
             .child(devices_card)
     }
 
-    /// Pairing card near the top, right below Fleet, where it cannot be missed.
+    /// Pairing first, where it cannot be missed: what the page is for most
+    /// of the time.
     fn remote_pair_card(&self, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = &self.theme;
         let connected = Supervisor::connected(cx);

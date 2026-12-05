@@ -80,7 +80,7 @@ const fn entry(
     }
 }
 
-/// A `[features]` flag's row: cloud toggles live in Cloud & VMs, other flags
+/// A `[features]` flag's row: cloud toggles live in Cloud devices, other flags
 /// live in Labs.
 const fn feature(feature: Feature) -> Entry {
     let section = if feature.is_cloud() {
