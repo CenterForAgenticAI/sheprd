@@ -469,7 +469,11 @@ impl SheprdWindow {
         if !job.launch.focus {
             let (boot, kind) = (job.launch.boot.clone(), job.launch.kind);
             self.worktree_script = None;
-            let send = self.send_background_script_line(&boot, &pane, None, line, cx);
+            // A remote host proves the pane by its terminal, which a restarted
+            // daemon would not have.
+            let terminal = created_tab_terminal(&response);
+            let send =
+                self.send_background_script_line(&boot, &pane, terminal.as_deref(), line, cx);
             cx.spawn(async move |this, cx| {
                 if let Err(error) = send.await {
                     let _ = this.update(cx, |this, cx| {
