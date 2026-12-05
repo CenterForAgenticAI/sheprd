@@ -1,6 +1,7 @@
 use super::*;
 
 mod chrome;
+mod offer;
 mod stage;
 mod window;
 

@@ -277,8 +277,9 @@ struct Saved {
     offered: bool,
 }
 
-/// Whether this run should offer the tour on its own: only the first run of
-/// a new install, which has neither offered it nor saved a window.
+/// Whether this run should offer the tour on its own: once to everyone who
+/// has not seen it, a new install or someone updating from a version
+/// without it. Seeing it any way spends the offer.
 #[derive(Debug, Default)]
 pub(crate) struct Offer {
     ask: bool,
@@ -288,13 +289,15 @@ pub(crate) struct Offer {
 impl Global for Offer {}
 
 impl Offer {
-    /// Called before starting GPUI, as it reads the disk. Someone who used
-    /// the app before the tour existed has a saved window, and is not
-    /// interrupted with it; Help › Take the Tour still opens it.
+    /// Called before starting GPUI, as it reads the disk.
     pub(crate) fn load() -> Self {
-        let Some(dir) = crate::preferences::state_dir() else {
-            return Self::default();
-        };
+        crate::preferences::state_dir().map_or_else(Self::default, |dir| Self::at(&dir))
+    }
+
+    /// The offer kept in the state directory `dir`: still to be made until
+    /// `tour.json` records it was. A file that cannot be read counts as
+    /// made, so a broken one never brings the tour back on every launch.
+    fn at(dir: &std::path::Path) -> Self {
         let path = dir.join("tour.json");
         let offered = match state_file::read(&path, 4096) {
             Ok(bytes) => bytes.is_some(),
@@ -303,9 +306,8 @@ impl Offer {
                 true
             }
         };
-        let used_before = dir.join("window-state.json").exists();
         Self {
-            ask: !offered && !used_before,
+            ask: !offered,
             path: Some(path),
         }
     }
