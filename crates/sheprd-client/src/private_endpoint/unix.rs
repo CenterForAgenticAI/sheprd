@@ -9,6 +9,7 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::Path,
+    sync::Arc,
     time::Duration,
 };
 
@@ -46,42 +47,55 @@ impl Connection {
     }
 
     pub fn split(self) -> io::Result<(Reader, Writer, Closer)> {
+        let stream = Arc::new(self.0);
         Ok((
-            Reader(self.0.try_clone()?),
-            Writer(self.0.try_clone()?),
-            Closer(self.0),
+            Reader(Arc::clone(&stream)),
+            Writer(Arc::clone(&stream)),
+            Closer(stream),
         ))
     }
 }
 
-pub struct Reader(UnixStream);
+pub struct Reader(Arc<UnixStream>);
 
 impl Reader {
     /// Bounds each read; `None` waits as long as it takes.
     pub fn set_timeout(&mut self, timeout: Option<Duration>) -> io::Result<()> {
         self.0.set_read_timeout(timeout)
     }
+
+    #[cfg(test)]
+    pub(super) fn raw_fd(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(self.0.as_ref())
+    }
 }
 
 impl Read for Reader {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.read(buf)
+        self.0.as_ref().read(buf)
     }
 }
 
-pub struct Writer(UnixStream);
+pub struct Writer(Arc<UnixStream>);
+
+impl Writer {
+    #[cfg(test)]
+    pub(super) fn raw_fd(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(self.0.as_ref())
+    }
+}
 
 impl Write for Writer {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
+        self.0.as_ref().write(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.0.flush()
+        self.0.as_ref().flush()
     }
 }
 
-pub struct Closer(UnixStream);
+pub struct Closer(Arc<UnixStream>);
 
 impl Closer {
     /// Ends the connection both ways: the reader sees the end of the stream
@@ -91,6 +105,11 @@ impl Closer {
     }
 
     pub fn try_clone(&self) -> io::Result<Self> {
-        Ok(Self(self.0.try_clone()?))
+        Ok(Self(Arc::clone(&self.0)))
+    }
+
+    #[cfg(test)]
+    pub(super) fn raw_fd(&self) -> std::os::fd::RawFd {
+        std::os::fd::AsRawFd::as_raw_fd(self.0.as_ref())
     }
 }
