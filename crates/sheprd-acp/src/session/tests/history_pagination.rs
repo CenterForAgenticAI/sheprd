@@ -6,6 +6,7 @@ use sheprd_chat_protocol::{
 
 fn kept_ready(dir: &std::path::Path, id: ThreadId) -> Harness {
     let mut cfg = config();
+    cfg.cwd = kept::work();
     cfg.harness = Some(Agent::Claude);
     cfg.thread = Some(ThreadStart::read(dir.to_owned(), id).unwrap());
     let mut harness = harness_with(cfg);
@@ -156,6 +157,7 @@ fn load_history_after_thread_reopen_skips_recovered_duplicates() {
         },
     ];
     let mut cfg = config();
+    cfg.cwd = kept::work();
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
@@ -286,6 +288,7 @@ fn disk_trimmed_thread_reports_trimmed_when_reaching_the_end() {
         },
     ];
     let mut cfg = config();
+    cfg.cwd = kept::work();
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
@@ -356,6 +359,7 @@ fn load_history_returns_reopened_entries_after_live_truncation() {
         },
     ];
     let mut cfg = config();
+    cfg.cwd = kept::work();
     cfg.harness = Some(Agent::Claude);
     cfg.load = Some("s1".to_owned());
     cfg.history = Some(history);
