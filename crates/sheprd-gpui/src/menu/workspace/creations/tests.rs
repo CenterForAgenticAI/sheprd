@@ -1,0 +1,338 @@
+#![allow(clippy::unwrap_used)]
+
+use super::Phase;
+use crate::{
+    NavigationTarget, SheprdWindow,
+    dialog_input::DialogInput,
+    endpoint::LOCAL,
+    menu::{Page, WorkspaceAction},
+    sidebar::layout_tests::{fixture_window, snapshot},
+    window::MockPeer,
+    worktree_landing::{Landing, Remembered},
+    worktree_scripts::tests::connect,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+fn peer() -> MockPeer {
+    MockPeer::advertising(&["worktree.create", "worktree.list", "worktree.open"])
+}
+
+/// Open the New worktree dialog on `w3` of a window connected to `peer`,
+/// with `branch` typed, and submit it.
+fn submit(
+    view: &mut SheprdWindow,
+    peer: &MockPeer,
+    branch: &str,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<SheprdWindow>,
+) {
+    connect(view, peer, cx);
+    Arc::make_mut(view.live.snapshot.as_mut().unwrap()).workspaces = snapshot(7).workspaces;
+    view.open_workspace_menu("w3", Default::default(), window, cx);
+    view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+    view.menu.input = Some(DialogInput::new(branch.into()));
+    view.submit_workspace_dialog(window, cx);
+}
+
+fn phases(view: &SheprdWindow) -> Vec<Phase> {
+    view.creations
+        .under(LOCAL, "w3")
+        .map(|item| item.phase().clone())
+        .collect()
+}
+
+/// The request the connection's creation slot waits on.
+fn waiting(view: &SheprdWindow) -> Option<String> {
+    let inbox = view.endpoints[0].connection.inbox.lock().unwrap();
+    inbox.creation_response.as_ref().map(|(id, _)| id.clone())
+}
+
+/// Answer the creation slot's request with `answer`, on the wire, which
+/// frees Herdr's one request lease, and as projecting the mailbox does.
+fn answer(view: &mut SheprdWindow, peer: &mut MockPeer, request: &Value, mut answer: Value) {
+    let id = request["id"].as_str().unwrap().to_owned();
+    assert_eq!(waiting(view).as_deref(), Some(id.as_str()));
+    answer["id"] = id.clone().into();
+    peer.respond("boot-v1", &id, &answer);
+    view.live.creation_response = Some((id, Some(Ok(answer))));
+}
+
+/// The next request named `method`. The listings the dialog asks for when
+/// it opens are answered on the way: Herdr takes one request at a time.
+fn next(peer: &mut MockPeer, method: &str) -> Value {
+    loop {
+        let request = peer.request();
+        if request["method"] == method {
+            return request;
+        }
+        let id = request["id"].as_str().unwrap();
+        peer.respond("boot-v1", id, &json!({"id": id, "result": {}}));
+    }
+}
+
+fn created() -> Value {
+    json!({"result": {"type": "worktree_created",
+        "workspace": {"workspace_id": "w6"}, "root_pane": {"pane_id": "p9"}}})
+}
+
+/// The dialog closes as soon as Herdr is asked, without fencing input or
+/// moving Herdr's focus; the sidebar row follows the creation, the window
+/// follows the checkout once Herdr answers, and the row goes once the
+/// checkout's own row is listed.
+#[gpui::test]
+fn submitting_closes_the_dialog_and_the_sidebar_follows_the_creation(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        Remembered::record(Landing::Agent(crate::teleport::AgentKind::Codex), cx);
+        view.update(cx, |view, cx| {
+            submit(view, &peer, "feature", window, cx);
+            assert!(view.menu.page.is_none(), "the dialog waits for nothing");
+            assert!(view.menu.error.is_none() && view.local_error.is_none());
+            assert!(view.live.activation.is_none(), "no input fence");
+            assert_eq!(phases(view), [Phase::Creating]);
+            assert_eq!(
+                view.creations.under(LOCAL, "w3").next().unwrap().label(),
+                "feature"
+            );
+        });
+    });
+    let request = next(&mut peer, "worktree.create");
+    assert_eq!(request["params"]["branch"], "feature");
+    assert_eq!(request["params"]["focus"], false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            // No dialog's slot holds it, so a dialog opened meanwhile
+            // cannot take its answer.
+            assert!(view.live.dialog_response.is_none());
+            view.poll_creations(window, cx);
+            assert_eq!(phases(view), [Phase::Creating]);
+            answer(view, &mut peer, &request, created());
+            view.poll_creations(window, cx);
+            assert!(matches!(
+                phases(view).as_slice(),
+                [Phase::Ready { workspace, .. }] if workspace == "w6"
+            ));
+            assert_eq!(
+                view.pending_navigation,
+                Some(NavigationTarget::Pane("p9".into()))
+            );
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            let mut listed = snapshot.workspaces[0].clone();
+            listed.workspace_id = "w6".into();
+            snapshot.workspaces.push(listed);
+            view.poll_creations(window, cx);
+            assert!(phases(view).is_empty());
+        });
+    });
+}
+
+/// A user who moved elsewhere while Git ran stays where they are.
+#[gpui::test]
+fn a_ready_checkout_does_not_pull_the_user_away(cx: &mut gpui::TestAppContext) {
+    let mut peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| submit(view, &peer, "feature", window, cx));
+    });
+    let request = next(&mut peer, "worktree.create");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            Arc::make_mut(view.live.snapshot.as_mut().unwrap()).focused_workspace_id =
+                Some("elsewhere".into());
+            answer(view, &mut peer, &request, created());
+            view.poll_creations(window, cx);
+            assert!(matches!(phases(view).as_slice(), [Phase::Ready { .. }]));
+            assert!(view.pending_navigation.is_none());
+        });
+    });
+}
+
+/// A refusal shows in the row; Retry asks Herdr again with the same
+/// request, and Dismiss forgets the row.
+#[gpui::test]
+fn a_refusal_shows_in_the_row_until_retried_or_dismissed(cx: &mut gpui::TestAppContext) {
+    let mut peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| submit(view, &peer, "", window, cx));
+    });
+    let first = next(&mut peer, "worktree.create");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            answer(
+                view,
+                &mut peer,
+                &first,
+                json!({"error": {"code": "worktree_create_failed", "message": "disk full"}}),
+            );
+            view.poll_creations(window, cx);
+            assert!(matches!(
+                phases(view).as_slice(),
+                [Phase::Failed(error)] if error.contains("disk full")
+            ));
+            // An unnamed branch cannot be checked out elsewhere, so nothing
+            // was listed in search of it.
+            assert!(waiting(view).is_none());
+            let key = view.creations.under(LOCAL, "w3").next().unwrap().key();
+            view.retry_creation(key, cx);
+            assert_eq!(phases(view), [Phase::Creating]);
+        });
+    });
+    let second = next(&mut peer, "worktree.create");
+    assert_eq!(second["params"], first["params"]);
+    assert_ne!(second["id"], first["id"]);
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let key = view.creations.under(LOCAL, "w3").next().unwrap().key();
+            view.dismiss_creation(key, cx);
+            assert!(phases(view).is_empty());
+            assert!(waiting(view).is_none());
+        });
+    });
+}
+
+/// The connection holds one creation answer at a time, so a second creation
+/// on the same device is refused in its dialog until the first is answered.
+#[gpui::test]
+fn one_creation_waits_on_a_device_at_a_time(cx: &mut gpui::TestAppContext) {
+    let mut peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            submit(view, &peer, "first", window, cx);
+            view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+            view.menu.input = Some(DialogInput::new("second".into()));
+            view.submit_workspace_dialog(window, cx);
+            assert_eq!(
+                view.menu.page,
+                Some(Page::Dialog(WorkspaceAction::NewWorktree))
+            );
+            assert_eq!(
+                view.menu.error.as_deref(),
+                Some(crate::Error::CreationBusy.to_string().as_str())
+            );
+            assert_eq!(view.creations.under(LOCAL, "w3").count(), 1);
+        });
+    });
+    assert_eq!(
+        next(&mut peer, "worktree.create")["params"]["branch"],
+        "first"
+    );
+}
+
+/// A daemon that restarted never answers the old request.
+#[gpui::test]
+fn a_restarted_daemon_fails_the_creation(cx: &mut gpui::TestAppContext) {
+    let peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            submit(view, &peer, "feature", window, cx);
+            Arc::make_mut(view.live.snapshot.as_mut().unwrap()).boot_id = "boot-v2".into();
+            view.poll_creations(window, cx);
+            assert!(matches!(phases(view).as_slice(), [Phase::Failed(_)]));
+        });
+    });
+}
+
+fn listing(branch: &str) -> Value {
+    json!({"result": {"type": "worktree_list",
+        "source": {"repo_key": "/repo/.git", "repo_name": "repo", "source_workspace_id": "w3"},
+        "worktrees": [{"path": "/repo/existing", "branch": branch, "label": "existing",
+            "is_bare": false, "is_prunable": false, "is_detached": false,
+            "open_workspace_id": "w4"}]
+    }})
+}
+
+/// Git refuses a branch checked out elsewhere: that checkout is found and
+/// opened instead, still without moving Herdr's focus, and it starts no
+/// new agent. A failed pull is reported, never fatal.
+#[gpui::test]
+fn a_branch_checked_out_elsewhere_is_reused(cx: &mut gpui::TestAppContext) {
+    let mut peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| submit(view, &peer, "feature", window, cx));
+    });
+    let create = next(&mut peer, "worktree.create");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            answer(
+                view,
+                &mut peer,
+                &create,
+                json!({"error": {"code": "worktree_create_failed",
+                    "message": "'feature' is already checked out"}}),
+            );
+            view.poll_creations(window, cx);
+            assert_eq!(phases(view), [Phase::Reusing]);
+        });
+    });
+    let list = next(&mut peer, "worktree.list");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            answer(view, &mut peer, &list, listing("feature"));
+            view.poll_creations(window, cx);
+        });
+    });
+    // The pull runs off the UI thread; this socket names no host to pull on.
+    cx.run_until_parked();
+    let open = next(&mut peer, "worktree.open");
+    assert_eq!(open["params"]["path"], "/repo/existing");
+    assert_eq!(open["params"]["focus"], false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            answer(
+                view,
+                &mut peer,
+                &open,
+                json!({"result": {"type": "worktree_opened",
+                    "workspace": {"workspace_id": "w4"}}}),
+            );
+            view.poll_creations(window, cx);
+            assert!(matches!(
+                phases(view).as_slice(),
+                [Phase::Ready { workspace, .. }] if workspace == "w4"
+            ));
+        });
+    });
+}
+
+/// With no checkout of the branch listed, Git's own refusal stands: a
+/// checkout is never guessed.
+#[gpui::test]
+fn a_refused_branch_with_no_checkout_keeps_the_refusal(cx: &mut gpui::TestAppContext) {
+    let mut peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| submit(view, &peer, "feature", window, cx));
+    });
+    let create = next(&mut peer, "worktree.create");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            answer(
+                view,
+                &mut peer,
+                &create,
+                json!({"error": {"code": "worktree_create_failed", "message": "refused"}}),
+            );
+            view.poll_creations(window, cx);
+        });
+    });
+    let list = next(&mut peer, "worktree.list");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            answer(view, &mut peer, &list, listing("feature-2"));
+            view.poll_creations(window, cx);
+            assert!(matches!(
+                phases(view).as_slice(),
+                [Phase::Failed(error)] if error == "worktree_create_failed: refused"
+            ));
+        });
+    });
+}

@@ -754,17 +754,14 @@ impl SheprdWindow {
                     workspace_id: workspace.id.clone(),
                 };
                 let drop_bg = self.inline_drop_bg(&drop_key);
-                let drop_line = self
-                    .inline_drop_controls(&drop_key, cx)
-                    .map(|(_, controls)| {
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .ps(px(under_left))
-                            .pe(px(content_x))
-                            .py(px(1.))
-                            .child(controls)
-                    });
+                let drop_line = self.inline_drop_line(&drop_key, (under_left, content_x), cx);
+                let creating = self.creation_lines(
+                    &endpoint_id,
+                    &workspace.id,
+                    (under_left, content_x),
+                    font,
+                    cx,
+                );
                 // The origin, note, ports and nested agents ride under their
                 // row as one list item, so the drop preview still measures
                 // one height per workspace.
@@ -772,7 +769,8 @@ impl SheprdWindow {
                 let details = (origin_line.is_some()
                     || note_line.is_some()
                     || ports.is_some()
-                    || drop_line.is_some())
+                    || drop_line.is_some()
+                    || creating.is_some())
                 .then(|| {
                     let column = div().relative().w_full().flex_none().flex().flex_col();
                     mark.apply(
@@ -784,6 +782,7 @@ impl SheprdWindow {
                     .children(note_line)
                     .children(ports)
                     .children(drop_line)
+                    .children(creating)
                 });
                 let element = if details.is_none() && agent_rows.is_empty() {
                     element

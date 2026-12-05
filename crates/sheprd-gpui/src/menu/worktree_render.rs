@@ -197,9 +197,7 @@ impl SheprdWindow {
             ),
         };
         let message = self.menu.error.as_ref().or(message);
-        let status = if let Some(notice) = &source.reuse_notice {
-            notice.clone()
-        } else if let Some(pending) = &source.pending {
+        let status = if let Some(pending) = &source.pending {
             // Dismissing only closes the panel; the daemon keeps queued work,
             // as the branch tab's own waiting note says.
             if pending.opens() {

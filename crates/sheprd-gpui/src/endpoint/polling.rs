@@ -20,7 +20,7 @@ pub(super) fn awaits_answer(live: &crate::state::LiveState) -> bool {
         &live.script_response,
         &live.editor_response,
         &live.cleanup_response,
-        &live.landing_response,
+        &live.creation_response,
     ]
     .into_iter()
     .any(|slot| slot.as_ref().is_some_and(|(_, answer)| answer.is_none()))

@@ -141,23 +141,42 @@ fn a_trusted_archive_script_runs_in_a_tab_instead_of_removing(cx: &mut gpui::Tes
     assert_eq!(tab["params"]["env"]["HERDR_ROOT_PATH"], "/repo");
 }
 
-/// Creating a worktree starts its setup script, asking first; opening an
-/// existing checkout does not.
+/// Creating a worktree starts its setup script, asking first, once Herdr
+/// answers the background creation.
 #[gpui::test]
 fn a_created_worktree_offers_its_setup_script(cx: &mut gpui::TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     crate::worktree_scripts::tests::write_scripts(dir.path(), "[scripts]\nsetup = \"npm ci\"\n");
-    let created = serde_json::json!({"result":{"type":"worktree_created","workspace":{"workspace_id":"w1",
-        "worktree":{"checkout_path":dir.path().to_str().unwrap(),"repo_root":"/repo","repo_key":"repo/main","repo_name":"main"}}}});
-    let peer = crate::window::MockPeer::new();
+    let mut peer = crate::window::MockPeer::advertising(&["worktree.create"]);
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             crate::worktree_scripts::tests::connect(view, &peer, cx);
-            view.open_workspace_menu("w1", Default::default(), window, cx);
-            view.menu.page = Some(crate::menu::Page::Dialog(WorkspaceAction::NewWorktree));
-            view.apply_creation_response(Ok(created), window, cx);
+            std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).workspaces =
+                sidebar::layout_tests::snapshot(7).workspaces;
+            view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+            view.submit_workspace_dialog(window, cx);
             assert!(view.menu.page.is_none());
+        })
+    });
+    // The dialog lists checkouts on opening; Herdr takes one request at a time.
+    let request = loop {
+        let request = peer.request();
+        let id = request["id"].as_str().unwrap().to_owned();
+        if request["method"] == "worktree.create" {
+            break request;
+        }
+        peer.respond("boot-v1", &id, &serde_json::json!({"id": id, "result": {}}));
+    };
+    let id = request["id"].as_str().unwrap().to_owned();
+    let created = serde_json::json!({"id": id, "result":{"type":"worktree_created","workspace":{"workspace_id":"w6",
+        "worktree":{"checkout_path":dir.path().to_str().unwrap(),"repo_root":"/repo","repo_key":"repo/main","repo_name":"main"}}}});
+    peer.respond("boot-v1", &id, &created);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.creation_response = Some((id, Some(Ok(created))));
+            view.poll_creations(window, cx);
         })
     });
     cx.run_until_parked();

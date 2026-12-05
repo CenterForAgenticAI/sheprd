@@ -9,7 +9,7 @@ fn a_landing_keeps_its_creation_answer_when_a_newer_dialog_asks() {
         status: ConnectionStatus::Connected,
         // The closed dialog's creation, then a newer dialog's listing.
         dialog_response: Some(("list".into(), None)),
-        landing_response: Some(("create".into(), None)),
+        creation_response: Some(("create".into(), None)),
         ..LiveState::default()
     };
     let created = serde_json::json!({"result": {"type": "worktree_created"}});
@@ -17,16 +17,16 @@ fn a_landing_keeps_its_creation_answer_when_a_newer_dialog_asks() {
         request_id: "create".into(),
         response: created.clone(),
     });
-    assert!(matches!(&state.landing_response,
+    assert!(matches!(&state.creation_response,
         Some((id, Some(Ok(value)))) if id == "create" && value == &created));
     assert!(matches!(&state.dialog_response, Some((id, None)) if id == "list"));
 
-    state.landing_response = Some(("again".into(), None));
+    state.creation_response = Some(("again".into(), None));
     state.apply(ClientEvent::CommandRejected {
         request_id: Some("again".into()),
         reason: sheprd_client::Error::CommandBoot,
     });
-    assert!(matches!(&state.landing_response, Some((id, Some(Err(_)))) if id == "again"));
+    assert!(matches!(&state.creation_response, Some((id, Some(Err(_)))) if id == "again"));
     // The rejection is the landing's to report, not a connection error.
     assert_eq!(state.error, None);
 }
