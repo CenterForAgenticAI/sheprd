@@ -191,8 +191,33 @@ fn an_unnamed_space_is_listed_under_the_checkout_it_is_named_for() {
         assert_eq!(worktree.key, key.display().to_string());
         assert_eq!(workspace.branch.as_deref(), Some("master"));
     }
-    // New tabs still start in the space's own folder.
-    assert_eq!(layout.workspaces[0].cwd, home.to_str().unwrap());
+    // A new worktree or tab from a phone starts where it is listed.
+    assert_eq!(layout.workspaces[0].cwd, repo.to_str().unwrap());
+    drop(source);
+    fake.server.join().unwrap();
+}
+
+#[test]
+fn an_unnamed_space_whose_terminal_left_git_is_listed_under_no_checkout() {
+    // Named for a folder outside any repository, it is not listed under
+    // the repository its space's folder is in.
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let repo = root.join("app");
+    drop(gix::init(&repo).unwrap());
+    let plain = root.join("plain");
+    std::fs::create_dir(&plain).unwrap();
+    let mut left = space("sp-a", "", "t1");
+    left["folder"] = json!(repo.to_str().unwrap());
+    let mut records = vec![record("t1")];
+    records[0]["cwd"] = json!(plain.to_str().unwrap());
+    let (source, fake) = fake_with_doc(false, json!({"spaces": [left]}), records);
+    let layout = source.poll().unwrap();
+    let workspace = &layout.workspaces[0];
+    assert_eq!(workspace.label, "plain");
+    assert_eq!(workspace.cwd, plain.to_str().unwrap());
+    assert!(workspace.worktree.is_none());
+    assert!(workspace.branch.is_none());
     drop(source);
     fake.server.join().unwrap();
 }

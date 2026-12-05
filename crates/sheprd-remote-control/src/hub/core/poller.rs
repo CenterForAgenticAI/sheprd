@@ -190,8 +190,7 @@ impl Poller {
         let kept = kept(shared, self.saved.as_ref(), scope, &self.named_scopes);
         let mut layout = match &self.doc {
             Some((_, Some(spaces))) => {
-                let mut layout =
-                    spaces.project(boot, terminals, kept, &mut self.names, &mut self.checkouts);
+                let mut layout = spaces.project(boot, terminals, kept, &mut self.names);
                 projection::lead_kept(&mut layout, kept);
                 layout
             }
