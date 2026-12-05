@@ -46,6 +46,8 @@ fn discovers_each_live_helper_once_and_uses_its_saved_workspace_and_pane_name() 
     let (workspace, row) = layout.chat(&key).unwrap();
     assert_eq!((&*workspace.id, &*workspace.label), ("kept", "Builds"));
     assert_eq!(row.title, "Release");
+    // In its saved tab, so a phone's rename reaches it there.
+    assert_eq!(row.tab, "tmux:tab:7");
     assert_eq!(row.endpoint.as_str(), info.labels[TOKEN]);
     assert!(!crate::control::favorites::primary_pane(&key));
     assert_eq!(layout.chats().count(), 1);
