@@ -53,13 +53,6 @@ struct AgentBanner: View {
                     HStack(spacing: 4) {
                         Text(banner.computer).fontWeight(.semibold).foregroundStyle(.primary)
                         Text("· Agent").foregroundStyle(.secondary)
-                        if opens {
-                            Spacer(minLength: 4)
-                            Text("Open chat").foregroundStyle(.tint)
-                            Image(systemName: "chevron.right")
-                                .font(.caption2.weight(.bold))
-                                .foregroundStyle(.tint)
-                        }
                     }
                     .font(.caption)
                     .lineLimit(1)
@@ -70,6 +63,24 @@ struct AgentBanner: View {
                     .lineLimit(banner.note ? 2 : 1)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if opens {
+                    // A button of its own, as big as a finger: a caption
+                    // beside the computer's name was too small to find.
+                    Button { model.agents.tapped(banner, model: model) } label: {
+                        HStack(spacing: 4) {
+                            Text("Open chat")
+                            Image(systemName: "chevron.right").font(.caption.weight(.bold))
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 36)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.15)))
+                        .contentShape(.capsule)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .padding(.top, 6)
+                }
             }
             Button {
                 model.agents.banner = nil
