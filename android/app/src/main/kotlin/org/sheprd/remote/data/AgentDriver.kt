@@ -104,7 +104,7 @@ class AgentDriver {
                 if (locked) return refused("locked") to none
                 val machine = find(to.text("computer").orEmpty()) ?: return refused("not_found") to none
                 _opens.trySend(machine.computer.device)
-                front = Front(computerScreen(machine.computer.device))
+                front = Front(computerScreen(machine.computer.device), machine.computer.device)
                 done(asking, locked) to none
             }
             else -> refused("other") to none

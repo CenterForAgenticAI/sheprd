@@ -390,7 +390,8 @@ private fun agentFront(tab: RootTab, detail: DetailRoute?): AgentDriver.Front = 
             },
         ),
     )
-    is DetailRoute.Computer -> AgentDriver.Front(AgentDriver.computerScreen(detail.device))
+    // Another computer hears nothing of which computer's page is open.
+    is DetailRoute.Computer -> AgentDriver.Front(AgentDriver.computerScreen(detail.device), detail.device)
     is DetailRoute.Chat -> AgentDriver.paneScreen("chat", "pane", detail.key.pane, detail.key.device)
     is DetailRoute.Term -> AgentDriver.paneScreen("term", "pane", detail.key.pane, detail.key.device)
     is DetailRoute.Workspace -> AgentDriver.paneScreen("workspace", "workspace", detail.key.workspace, detail.key.device)
