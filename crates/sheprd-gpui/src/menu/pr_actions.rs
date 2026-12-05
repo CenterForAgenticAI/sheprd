@@ -66,7 +66,7 @@ impl SheprdWindow {
             .git_open_pull_request()
             .map(|pr| pr.merge_methods.clone())
             .unwrap_or_default();
-        self.menu.command_page = None;
+        self.menu.unsolicited_page = None;
         self.menu.page = Some(Page::PrMerge);
         self.menu.error = None;
         self.menu.merge_method = methods.first().copied();
@@ -596,7 +596,7 @@ impl SheprdWindow {
             .child(
                 self.pr_footer().child(self.pr_back_button(cx)).child(
                     self.pr_button("pr-merge-confirm", label, armed)
-                        .when(armed && self.menu.opened_by_command(), |button| {
+                        .when(armed && self.menu.opened_without_user_gesture(), |button| {
                             self.explicit_confirmation(button)
                         })
                         .on_click(cx.listener(|this, _, _, cx| {

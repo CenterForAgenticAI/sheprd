@@ -368,7 +368,7 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::PrComment) => self.submit_pr_comment(cx),
             "enter"
                 if matches!(self.menu.page, Some(Page::PrQueue | Page::PrMerge))
-                    && self.menu.opened_by_command() => {}
+                    && self.menu.opened_without_user_gesture() => {}
             "enter" if self.menu.page == Some(Page::PrMerge) => self.submit_pr_merge(cx),
             "enter" if self.menu.page == Some(Page::PrQueue) => self.submit_pr_queue(cx),
             "enter" if self.menu.page == Some(Page::OverviewReply) => {
@@ -463,7 +463,10 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::OpenCheckout) => {
                 self.confirm_open_checkout(window, cx);
             }
-            "enter" if self.menu.page == Some(Page::VersionMismatch) => {
+            "enter"
+                if self.menu.page == Some(Page::VersionMismatch)
+                    && !self.menu.opened_without_user_gesture() =>
+            {
                 self.act_on_version_mismatch(window, cx);
             }
             "enter" if self.menu.page == Some(Page::Install) => {
@@ -476,7 +479,8 @@ impl SheprdWindow {
                 self.dismiss_menu(window, cx)
             }
             "enter"
-                if self.menu.page == Some(Page::RevokeDevice) && !self.menu.opened_by_command() =>
+                if self.menu.page == Some(Page::RevokeDevice)
+                    && !self.menu.opened_without_user_gesture() =>
             {
                 self.confirm_revoke(window, cx)
             }

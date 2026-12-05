@@ -139,8 +139,8 @@ pub(crate) struct MenuState {
     pub focus: FocusHandle,
     /// F6 moves here when the visible confirmation needs explicit focus.
     pub(super) confirm_focus: FocusHandle,
-    /// The active page a pane command requested, until the user navigates away.
-    pub(crate) command_page: Option<Page>,
+    /// Page opened by a command or background event, until the user navigates away.
+    pub(crate) unsolicited_page: Option<Page>,
     pub(super) selected: Option<usize>,
     pub(super) workspace_selected: Option<WorkspaceMenuAction>,
     pub(super) git_selected: Option<git::Row>,
@@ -319,8 +319,8 @@ impl Submission {
 }
 
 impl MenuState {
-    pub(crate) fn opened_by_command(&self) -> bool {
-        self.page.is_some() && self.command_page == self.page
+    pub(crate) fn opened_without_user_gesture(&self) -> bool {
+        self.page.is_some() && self.unsolicited_page == self.page
     }
 
     /// Whether a menu or dialog is open on `workspace`.
@@ -448,7 +448,7 @@ impl MenuState {
             opening_right_click: false,
             focus: cx.focus_handle(),
             confirm_focus: cx.focus_handle(),
-            command_page: None,
+            unsolicited_page: None,
             selected: None,
             workspace_selected: None,
             git_selected: None,
@@ -590,7 +590,7 @@ impl MenuState {
         self.workspace_selected = None;
         self.git_selected = None;
         self.git_create_target = None;
-        self.command_page = None;
+        self.unsolicited_page = None;
         self.merge_method = None;
         self.merge_target = None;
         self.queue_change = None;

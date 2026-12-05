@@ -833,7 +833,7 @@ impl SheprdWindow {
             {
                 self.confirm_remote_host(window, cx)
             }
-            "enter" if !self.menu.opened_by_command() => self.pair_from_link(cx),
+            "enter" if !self.menu.opened_without_user_gesture() => self.pair_from_link(cx),
             "enter" => {}
             "escape" => {
                 let pairing = self

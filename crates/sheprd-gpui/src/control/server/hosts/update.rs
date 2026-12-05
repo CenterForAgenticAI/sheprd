@@ -65,7 +65,7 @@ pub(super) fn ask(
             "A dialog is open in the window; close it first",
         );
     }
-    view.menu.command_page = view.menu.page;
+    view.menu.unsolicited_page = view.menu.page;
     super::super::work::bring_forward(window, cx);
     Response::Host {
         reply: Reply::Update {

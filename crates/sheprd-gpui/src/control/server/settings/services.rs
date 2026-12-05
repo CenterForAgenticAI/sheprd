@@ -113,7 +113,7 @@ pub(super) fn install_update(caller: &Caller, confirmed: bool, cx: &mut App) -> 
                     );
                 }
                 view.open_app_update(false, window, cx);
-                view.menu.command_page = view.menu.page;
+                view.menu.unsolicited_page = view.menu.page;
                 reply(&view.updater)
             })
             .unwrap_or_else(|_| no_window());

@@ -259,9 +259,10 @@ impl SheprdWindow {
                             Tone::Primary,
                             can_create,
                         )
-                        .when(can_create && self.menu.opened_by_command(), |btn| {
-                            self.explicit_confirmation(btn)
-                        })
+                        .when(
+                            can_create && self.menu.opened_without_user_gesture(),
+                            |btn| self.explicit_confirmation(btn),
+                        )
                         .when(can_create, |btn| {
                             btn.on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();

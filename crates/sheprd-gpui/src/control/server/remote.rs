@@ -43,7 +43,7 @@ pub(super) fn serve(
     if let RemoteOp::AddLink { link } = op {
         return incoming.respond(in_free_window(&caller, cx, |view, window, cx| {
             if view.open_pairing_link(&link.0, window, cx) {
-                view.menu.command_page = view.menu.page;
+                view.menu.unsolicited_page = view.menu.page;
                 Response::done(
                     "Showing Add Device > Nearby Sheprd with the link; the user clicks Pair there",
                 )
@@ -93,7 +93,7 @@ pub(super) fn serve(
                 None => view.open_share_session(pane_id, agent, window, cx),
             };
             if opened {
-                view.menu.command_page = view.menu.page;
+                view.menu.unsolicited_page = view.menu.page;
                 Response::done("Showing the Share this session dialog in Sheprd; confirm there")
             } else {
                 Response::error(
@@ -182,7 +182,7 @@ pub(super) fn serve(
                     in_free_window(&caller, cx, |view, window, cx| {
                         let name = crate::notifications::safe_text(&device.name, 64);
                         if view.ask_to_revoke(device, window, cx) {
-                            view.menu.command_page = view.menu.page;
+                            view.menu.unsolicited_page = view.menu.page;
                             Response::done(format!(
                                 "Asking in Sheprd to revoke {name}; the user confirms there"
                             ))
