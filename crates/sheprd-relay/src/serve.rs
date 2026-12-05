@@ -261,6 +261,9 @@ async fn bind(address: SocketAddr) -> Result<TcpListener> {
 
 /// Runs the relay until it is told to stop.
 pub async fn serve(options: Options) -> Result<()> {
+    if let Some(zone) = &options.web_zone {
+        check_web_zone(&options, zone)?;
+    }
     let quic = options
         .quic
         .map(|address| bind_quic(address, options.quic_port, options.quic_identity.as_deref()))
@@ -349,6 +352,27 @@ pub async fn serve(options: Options) -> Result<()> {
         endpoint.close(quinn::VarInt::from_u32(crate::wire::code::SHUTDOWN), b"");
         endpoint.wait_idle().await;
     }
+    Ok(())
+}
+
+/// Checks browser site-isolation acknowledgement before serving web shares
+/// under `zone`. Open multi-tenant relays must confirm `*.ZONE` is on the
+/// Public Suffix List (`--web-zone-isolated`) so one listener cannot toss
+/// cookies onto another's share; private relays log a warning until set.
+pub(crate) fn check_web_zone(options: &Options, zone: &Zone) -> Result<()> {
+    if options.web_zone_isolated {
+        return Ok(());
+    }
+    let open = options.listen_token.is_none() && options.listen_token_file.is_none();
+    if open {
+        return Err(Error::UnisolatedWebZone {
+            zone: zone.to_string(),
+        });
+    }
+    tracing::warn!(
+        zone = %zone,
+        "web shares under this zone share browser cookies until '*.{zone}' is on the Public Suffix List; pass --web-zone-isolated once listed"
+    );
     Ok(())
 }
 

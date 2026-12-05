@@ -48,6 +48,9 @@ Every option is optional, and each can also be set as a RELAY_* variable
                                  own HTTPS at SHARE.HOST.ZONE, which this relay
                                  answers DNS for. Delegate ZONE here with an NS
                                  record. Off without it.
+  --web-zone-isolated            Confirm that *.ZONE is on the Public Suffix
+                                 List so browsers keep shares' cookies apart.
+                                 Required with --web-zone on an open relay.
   --web-listen ADDRESS           TCP for web shares, routed by TLS server name
                                  (default 127.0.0.1:8444; clients reach it on 443)
   --web-fallback HOST:PORT       Where TLS for any other name goes, with a PROXY
@@ -58,7 +61,8 @@ Every option is optional, and each can also be set as a RELAY_* variable
   --web-address IPS              The addresses names in the zone resolve to,
                                  comma-separated: this relay's public IPv4 and IPv6
   --max-web-sessions-per-route N Browsers' connections per listener (default 16)
-  --web-visits-per-minute N      Browsers' connections per address (default 240)
+  --web-visits-per-minute N      Browsers' connections per address and per listener
+                                 (default 240)
   --behind-proxy                 Take the caller's address from the last entry
                                  of the last X-Forwarded-For line. Only when
                                  nothing reaches the relay but that proxy, and
@@ -180,6 +184,7 @@ pub const SETTINGS: &[(&str, Kind)] = &[
     ("web-listen", Kind::Address),
     ("web-visits-per-minute", Kind::Count),
     ("web-zone", Kind::Text),
+    ("web-zone-isolated", Kind::Flag),
     // keep-sorted end
 ];
 
@@ -236,6 +241,9 @@ pub struct Options {
     pub web_listen: SocketAddr,
     /// The zone web shares are reached under; without it, they are off.
     pub web_zone: Option<crate::web_share::Zone>,
+    /// Operator confirms `*.ZONE` is on the Public Suffix List so browsers
+    /// keep shares' cookies apart; required with `web_zone` on open relays.
+    pub web_zone_isolated: bool,
 }
 
 impl Default for Options {
@@ -262,6 +270,7 @@ impl Default for Options {
             web_fallback: None,
             web_listen: SocketAddr::from(([127, 0, 0, 1], 8444)),
             web_zone: None,
+            web_zone_isolated: false,
         }
     }
 }
@@ -356,7 +365,11 @@ impl Options {
         if kind == Kind::Flag {
             // As a variable, a flag is on unless it says otherwise.
             let on = text.is_none_or(|text| !matches!(text, "0" | "false" | "no" | ""));
-            self.behind_proxy = on;
+            match name {
+                "behind-proxy" => self.behind_proxy = on,
+                "web-zone-isolated" => self.web_zone_isolated = on,
+                _ => return Err(invalid()),
+            }
             return Ok(());
         }
         let text = text.ok_or_else(invalid)?;

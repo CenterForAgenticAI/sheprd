@@ -38,6 +38,10 @@ pub enum Error {
     Serve(#[source] io::Error),
     #[error("the listen token file holds more than {max} tokens")]
     TooManyTokens { max: usize },
+    #[error(
+        "web zone '{zone}' shares browser cookies across listeners until '*.{zone}' is on the Public Suffix List; pass --web-zone-isolated (RELAY_WEB_ZONE_ISOLATED=1) once listed or set a listen token for a private relay"
+    )]
+    UnisolatedWebZone { zone: String },
     #[error("{name} must be at least {min} characters")]
     WeakSecret { min: usize, name: &'static str },
     // keep-sorted end

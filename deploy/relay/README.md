@@ -217,7 +217,10 @@ which answers `0 issue "letsencrypt.org; validationmethods=dns-01"`.
 
 Before offering web shares on a public relay, the parent domain needs a
 Public Suffix List entry (`*.sheprd-relay.dev`), so browsers keep shares'
-cookies apart, and an abuse contact on its apex.
+cookies apart, and an abuse contact on its apex. An open relay (one without
+`RELAY_LISTEN_TOKEN` or `RELAY_LISTEN_TOKEN_FILE`) refuses to start with
+`RELAY_WEB_ZONE` until `RELAY_WEB_ZONE_ISOLATED=1` (`--web-zone-isolated`)
+confirms the PSL entry is in place; a private relay logs a warning without it.
 
 ## Any host with Docker
 
