@@ -460,6 +460,7 @@ fn batch_dialog_closes_when_every_target_disconnects(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui::TestAppContext) {
     use crate::remote_update::FleetHostUpdateState;
+    use std::time::Duration;
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|_, cx| Fleet::install(cx));
     view.update_in(cx, |view, _, cx| {
@@ -506,18 +507,37 @@ fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui
             batch.skipped
         );
 
-        // Even without a local `Install`, a `Phase::Working` read on one route
-        // beats a stale `Phase::Offered` read on the other route.
+        // Even without a local `Install`, a newer `Phase::Working` read on one
+        // route beats an older `Phase::Offered` read on the other route.
+        let now = Instant::now();
+        let older = now - Duration::from_secs(60);
+        let relay = Machine::Ssh("me@r-studio.sheprd.invalid".into());
+        view.remote_updates.host_mut(&relay).unwrap().last = Some(older);
         let host = view.remote_updates.host_mut(&direct).unwrap();
         host.install = None;
+        host.last = Some(now);
         host.read = Some(Ok(Remote {
             phase: Phase::Working,
             latest: Some("20261109.2".into()),
             current: Some("20261101.1".into()),
             detail: None,
         }));
+        // A passive Phase::Working host refreshes promptly instead of waiting 30 minutes.
+        assert!(!host.due(now + Duration::from_secs(10)));
+        assert!(host.due(now + Duration::from_secs(30)));
         let statuses = view.fleet_host_statuses(&fleet, cx);
         let studio = statuses.get(&studio_host_id).unwrap();
         assert_eq!(studio.state, FleetHostUpdateState::Updating);
+
+        // Conversely, a newer `Phase::Offered` read on the relay route beats an
+        // older passive `Phase::Working` read on the direct route.
+        view.remote_updates.host_mut(&direct).unwrap().last = Some(older);
+        view.remote_updates.host_mut(&relay).unwrap().last = Some(now);
+        let statuses = view.fleet_host_statuses(&fleet, cx);
+        let studio = statuses.get(&studio_host_id).unwrap();
+        assert_eq!(studio.state, FleetHostUpdateState::UpdateAvailable);
+        assert_eq!(studio.latest.as_deref(), Some("20261109.2"));
+        let batch = view.plan_batch_remote_update(Scope::Fleet, Some(&fleet), cx);
+        assert!(batch.items.iter().any(|i| i.label == "Studio" && i.offered));
     });
 }

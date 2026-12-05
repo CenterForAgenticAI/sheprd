@@ -44,6 +44,10 @@ const READ_EVERY: Duration = Duration::from_secs(30 * 60);
 const MISSING_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// How often a machine is read while it updates.
 const FOLLOW_EVERY: Duration = Duration::from_secs(5);
+/// How often a machine that reported `Phase::Working` without a local
+/// `Install` (for instance, during a release check or an update started
+/// elsewhere) is re-read so it does not appear busy for [`READ_EVERY`].
+const WORKING_EVERY: Duration = Duration::from_secs(30);
 /// Downloading, installing, and restarting take longer than this only when
 /// something went wrong.
 const INSTALL_LIMIT: Duration = Duration::from_secs(20 * 60);
@@ -270,6 +274,11 @@ impl HostUpdate {
         }
         let every = if self.following() {
             FOLLOW_EVERY
+        } else if self
+            .remote()
+            .is_some_and(|remote| remote.phase == Phase::Working)
+        {
+            WORKING_EVERY
         } else if matches!(&self.read, Some(Err(error)) if matches!(**error, Error::Missing)) {
             MISSING_EVERY
         } else {

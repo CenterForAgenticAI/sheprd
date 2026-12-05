@@ -388,10 +388,10 @@ fn is_remote_fleet_sheprd(view: &View, host: &HostView) -> bool {
 
 /// Ranks two `HostUpdate` candidates that reach the same fleet host (e.g.
 /// direct SSH and relay SSH): prefer an active update (in-flight install or
-/// `Phase::Working`) over a stale `Phase::Offered` read on another route, and
-/// any good read over an error or unread entry.
+/// `Phase::Working`) over `Phase::Offered`, and any good read over an error
+/// or unread entry.
 fn candidate_rank(host: &HostUpdate) -> u8 {
-    if host.install.as_ref().is_some_and(|i| i.failed.is_none()) {
+    if host.following() {
         return 6;
     }
     match &host.read {
@@ -401,6 +401,32 @@ fn candidate_rank(host: &HostUpdate) -> u8 {
         Some(Ok(_)) => 2,
         Some(Err(_)) => 1,
         None => 0,
+    }
+}
+
+/// Whether `candidate` should replace `prev` when two SSH routes reach the
+/// same fleet host. Active local installs always win; between a passive
+/// `Phase::Working` read and another good read (such as `Phase::Offered`
+/// after a release check completes), the fresher read wins when timestamps
+/// differ.
+fn prefer_candidate(candidate: &HostUpdate, prev: &HostUpdate) -> bool {
+    let cand_active = candidate.following();
+    let prev_active = prev.following();
+    if cand_active != prev_active {
+        return cand_active;
+    }
+    if !cand_active
+        && let (Some(Ok(c)), Some(Ok(p))) = (&candidate.read, &prev.read)
+        && (c.phase == Phase::Working) != (p.phase == Phase::Working)
+        && let (Some(c_at), Some(p_at)) = (candidate.last, prev.last)
+        && c_at != p_at
+    {
+        return c_at > p_at;
+    }
+    match candidate_rank(candidate).cmp(&candidate_rank(prev)) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => candidate.last > prev.last,
     }
 }
 
@@ -543,8 +569,7 @@ impl SheprdWindow {
                         match self.fleet_match(host, &fleet_hosts, cx) {
                             Some(Some(host_id)) => {
                                 let replace = by_host_id.get(host_id).is_none_or(|&prev| {
-                                    candidate_rank(host)
-                                        > candidate_rank(&self.remote_updates.hosts[prev])
+                                    prefer_candidate(host, &self.remote_updates.hosts[prev])
                                 });
                                 if replace {
                                     by_host_id.insert(host_id, index);
@@ -695,9 +720,9 @@ impl SheprdWindow {
         let mut by_host_id: HashMap<&str, usize> = HashMap::new();
         for (index, host) in self.remote_updates.hosts.iter().enumerate() {
             if let Some(Some(host_id)) = self.fleet_match(host, &fleet_hosts, cx) {
-                let replace = by_host_id.get(host_id).is_none_or(|&prev| {
-                    candidate_rank(host) > candidate_rank(&self.remote_updates.hosts[prev])
-                });
+                let replace = by_host_id
+                    .get(host_id)
+                    .is_none_or(|&prev| prefer_candidate(host, &self.remote_updates.hosts[prev]));
                 if replace {
                     by_host_id.insert(host_id, index);
                 }
