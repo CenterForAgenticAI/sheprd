@@ -562,14 +562,6 @@ impl SettingsWindow {
                 None,
             ))
             .child(devices_card)
-            .child(ui::section(theme, &fl!("settings-drill-fleet"), None))
-            .child(ui::card(theme).child(self.drill_row(
-                "remote-drill-fleet",
-                Section::Fleet,
-                None,
-                true,
-                cx,
-            )))
     }
 
     /// Pairing first, where it cannot be missed: what the page is for most

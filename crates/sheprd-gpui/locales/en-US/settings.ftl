@@ -66,8 +66,6 @@ settings-pane-appearance = Appearance
 settings-pane-workspace = Workspace
 settings-pane-agents = Agents & chat
 settings-pane-code = Code & tools
-settings-pane-cloud = Cloud & VMs
-settings-pane-remote = Remote & fleet
 
 ## Navigation, search filters, drill-downs, and live preview.
 
@@ -75,8 +73,6 @@ settings-nav-back = Back
 settings-nav-forward = Forward
 settings-filter-all = All
 settings-filter-modified = Modified
-settings-filter-herdr = Herdr
-settings-filter-sheprd = Sheprd
 settings-filter-clear = Clear filter
 settings-search-open = Open
 settings-search-results-count = { $count } matching settings
@@ -84,9 +80,7 @@ settings-drill-typography = Typography
 settings-drill-surfaces = Surfaces & chrome
 settings-drill-agents-more = Voice & shortcuts
 settings-drill-ecosystem = Ecosystem
-settings-drill-local-vms = Local virtualization
 settings-drill-cloud-providers = Cloud providers
-settings-drill-fleet = Multi-machine fleet
 settings-badge-on = { $count } on
 settings-badge-live = Live
 settings-badge-off = Off
@@ -128,7 +122,7 @@ settings-lead-status-bar = Which items the bottom bar shows, and how compactly.
 settings-lead-code = Review code and diffs beside your terminals through a Visual Studio Code server.
 settings-lead-integrations = Agents Herdr can launch and track.
 settings-lead-plugins = Show what your plugins report in the sidebar.
-settings-lead-cloud-devices = Enable cloud providers, configure accounts, and manage virtual Macs.
+settings-lead-cloud-devices = Enable cloud providers and configure accounts.
 settings-lead-machines = Macs that run inside tabs. Each keeps running with its tab closed until you suspend it, and quitting saves it.
 settings-lead-remote-control = Lets your phone use this computer: chats, terminals, and notifications, over your network, Tailscale, or a relay. Fleet runs on it.
 settings-lead-labs = Experimental and developer features, separated from everyday settings.
