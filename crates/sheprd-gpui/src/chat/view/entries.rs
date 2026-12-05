@@ -133,9 +133,13 @@ impl SheprdWindow {
                         voice,
                         cx,
                     ),
-                    Some(Body::UserTextFile(file)) => {
-                        self.render_user_text_file(pane_id, entry.id, file, cx)
-                    }
+                    Some(Body::UserTextFile(file)) => self.render_user_text_file(
+                        pane_id,
+                        entry.id,
+                        file,
+                        chat.expanded.contains(&entry.id),
+                        cx,
+                    ),
                     Some(Body::Summary(summary)) => {
                         // Copy takes the whole summary, as its cut note says.
                         let card = div()
