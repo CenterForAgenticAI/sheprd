@@ -22,6 +22,7 @@ fn find_agent_for_pr_refuses_other_repositories_and_unverified_cwds() {
         title: "Fix".into(),
         url: "https://github.com/org/repo-a/pull/42".into(),
         head_branch: "feat/x".into(),
+        base_branch: "main".into(),
         head_sha: "abc".into(),
         cross_repository: false,
         head_owner: Some("org".into()),
@@ -38,6 +39,7 @@ fn find_agent_for_pr_refuses_other_repositories_and_unverified_cwds() {
     let repo_a_common = repo_a.join(".git").canonicalize().unwrap();
     let wrong_repo_chat = OpenAgent {
         pane: "p_other_chat".into(),
+        space_id: None,
         cwd: Some(repo_b.clone()),
         branch: Some("feat/x".into()),
         agent: Some("claude".into()),
@@ -47,6 +49,7 @@ fn find_agent_for_pr_refuses_other_repositories_and_unverified_cwds() {
     };
     let unverified_cwd = OpenAgent {
         pane: "p_no_cwd".into(),
+        space_id: None,
         cwd: None,
         branch: Some("feat/x".into()),
         agent: Some("claude".into()),
@@ -66,6 +69,7 @@ fn find_agent_for_pr_refuses_other_repositories_and_unverified_cwds() {
 
     let right_repo_agent = OpenAgent {
         pane: "p_right".into(),
+        space_id: Some("w1".into()),
         cwd: Some(repo_a),
         branch: Some("feat/x".into()),
         agent: Some("claude".into()),

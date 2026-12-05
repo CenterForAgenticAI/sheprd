@@ -9,6 +9,8 @@ Engineering guidance for agents working in this repository. Read this alongside
 - Preserve user and other agents' changes. Never revert unrelated edits.
 - Prefer existing standard traits and generics over unnecessarily concrete APIs.
 - Protect protocol compatibility, bounded resource use, and UI responsiveness.
+- Every user action shows visible feedback within 50 ms, and never later than 200 ms, on desktop and iOS.
+  Work that can last over a second shows its steps or progress. Follow the [UI feedback rules](docs/engineering-guide.md#ui-feedback).
 - Add regression tests for changed behavior and report what was actually verified.
 - Never modify or patch Herdr itself. It is owned by an unrelated external team;
   sibling Herdr checkouts are read-only references. Propose an upstream PR only

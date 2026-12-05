@@ -322,7 +322,7 @@ async fn run(
             Ok(Event::PresenceFrame { central, data }) => {
                 let reply = match (presence.receive(&central, &data, Instant::now()), client) {
                     (Received::Ask(request), Some(client)) => {
-                        Some(presence.answered(&central, client.request(request).await))
+                        Some(presence.answered(&central, client.request(*request).await))
                     }
                     (Received::Ask(_), None) => Some(refusal()),
                     (Received::Reply(reply), _) => Some(reply),

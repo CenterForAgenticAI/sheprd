@@ -50,6 +50,8 @@ pub(crate) enum Preference {
     ChatRenderHtml(HtmlRender),
     /// `[chat] wrap_code`: whether code blocks wrap long lines.
     ChatWrapCode(bool),
+    /// `[chat] wizz_shake`: how far a wizz shakes the chat, in percent.
+    ChatWizzShake(u8),
     ConfirmCloseTab(bool),
     /// `language`: `system` or the BCP 47 tag the windows show.
     Language(sheprd_i18n::Language),
@@ -80,6 +82,8 @@ pub(crate) enum Preference {
     StatusIcons(StatusIcons),
     /// `[tab_labels] agent_title`: unnamed tabs show their agent's title.
     TabAgentTitle(bool),
+    /// `[tab_labels] backend`: tabs draw their backend in a corner.
+    TabBackend(bool),
     /// `tab_layout`: how tab strips draw their tabs.
     TabLayout(TabLayoutMode),
     /// `[undo_close_tab] enabled`: closed tabs wait before Herdr closes them.
@@ -279,6 +283,10 @@ impl Config {
                     (Some("chat"), "render_html", Some(mode.name().into()))
                 }
                 Preference::ChatWrapCode(value) => (Some("chat"), "wrap_code", Some(value.into())),
+                Preference::ChatWizzShake(value) => {
+                    chat::check_wizz_shake(value)?;
+                    (Some("chat"), "wizz_shake", Some(i64::from(value).into()))
+                }
                 Preference::ConfirmCloseTab(value) => {
                     (None, "confirm_close_tab", Some(value.into()))
                 }
@@ -361,6 +369,9 @@ impl Config {
                 Preference::EdgeRail(value) => (None, "edge_rail", Some(value.into())),
                 Preference::TabAgentTitle(value) => {
                     (Some("tab_labels"), "agent_title", Some(value.into()))
+                }
+                Preference::TabBackend(value) => {
+                    (Some("tab_labels"), "backend", Some(value.into()))
                 }
                 Preference::TabLayout(mode) => (None, "tab_layout", Some(mode.name().into())),
                 Preference::UndoCloseTab(value) => {

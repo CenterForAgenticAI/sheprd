@@ -49,6 +49,20 @@ fn plain_ctrl_v(keystroke: &Keystroke) -> bool {
 }
 
 impl SheprdWindow {
+    /// A focused child terminal handles Escape before the window's bubbling
+    /// key handler. Capture a lifted sidebar tab drag at the root first.
+    pub(super) fn capture_nested_tab_escape(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "escape" && self.cancel_nested_tab_drag(cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+        }
+    }
+
     pub(crate) fn open_terminal_link(
         &mut self,
         event: &gpui::ClickEvent,
@@ -342,15 +356,11 @@ impl SheprdWindow {
             self.input_probe.keys += 1;
         }
         let modifiers = event.keystroke.modifiers;
-        let option_keys = if modifiers.alt {
-            crate::input::held_option_keys()
-        } else {
-            crate::config::OptionKeys::LEFT
-        };
-        let alt_keys = self
-            .config
-            .option_as_alt
-            .sends_alt(cx.keyboard_layout().id(), option_keys);
+        let alt_keys = modifiers.alt
+            && self
+                .config
+                .option_as_alt
+                .sends_alt(cx.keyboard_layout().id(), crate::input::held_option_keys());
         // Cmd-C copies a selection that is still highlighted. Ctrl-C does too
         // only while Herdr's `copy_on_select` is off, as in Herdr, where the
         // highlight is waiting for that copy; a selection the release already
@@ -387,7 +397,8 @@ impl SheprdWindow {
         }
         self.clear_retained_selection(cx);
         if event.keystroke.key == "escape"
-            && (self.cancel_workspace_drag(cx)
+            && (self.cancel_nested_tab_drag(cx)
+                | self.cancel_workspace_drag(cx)
                 | self.cancel_device_drag(cx)
                 | self.cancel_tab_drag(cx))
         {

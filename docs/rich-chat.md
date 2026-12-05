@@ -757,7 +757,9 @@ All 214 tests pass.
   the terminals, tabs, or sidebar, and never take the pointer. A message plays its first; another
   arriving while one plays is dropped, not queued.
 - A line `::wizz` asks for the person's attention, as MSN Messenger's nudge
-  did: the chat shakes for a second and, on a phone, buzzes. A turn whose
+  did: the chat shakes for a second and, on a phone, buzzes. How far the
+  desktop chat shakes is `[chat] wizz_shake`, a percentage from 0 (still) to
+  100, 30 by default, also in **Settings > Chat > Wizz shake**. A turn whose
   last reply holds it sends a time-sensitive push that plays the same buzz,
   whatever the push privacy, so a locked phone buzzes too. The excerpt a
   push shows leaves every directive line out and reads as plain text,

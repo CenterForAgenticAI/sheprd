@@ -107,6 +107,15 @@ fn redrawing_the_entry_at_the_top_keeps_the_place_in_it() {
     list.scroll_to(inside);
     splice_in_place(&list, 0..1, 2);
     assert_eq!(list.logical_scroll_top().item_ix, 2);
+    // Prepending older entries ahead of a non-empty list keeps the top row anchored.
+    let at_top = ListOffset {
+        item_ix: 0,
+        offset_in_item: px(12.),
+    };
+    list.scroll_to(at_top);
+    splice_in_place(&list, 0..0, 5);
+    let after = list.logical_scroll_top();
+    assert_eq!((after.item_ix, after.offset_in_item), (5, px(12.)));
 }
 
 #[test]

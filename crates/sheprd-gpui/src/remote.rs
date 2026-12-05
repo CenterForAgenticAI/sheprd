@@ -24,6 +24,8 @@ pub(crate) mod public_relays;
 pub(crate) mod relay_token;
 mod revoke;
 mod share;
+#[cfg(feature = "integration-test")]
+pub(crate) use share::native as share_native;
 pub(crate) mod supervisor;
 
 pub(crate) use dialog::{PairingDialog, addresses};

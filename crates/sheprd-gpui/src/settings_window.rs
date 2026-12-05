@@ -982,7 +982,7 @@ impl Render for SettingsWindow {
         );
         let root = root.children(self.voice_sheet(window, cx));
         let border = self.theme.active;
-        crate::titlebar::frame(window, border, root)
+        crate::titlebar::frame(window, border, false, root)
     }
 }
 

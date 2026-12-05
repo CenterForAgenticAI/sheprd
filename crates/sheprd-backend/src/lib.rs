@@ -9,7 +9,7 @@ mod terminal;
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 pub use choice::{TerminalBackend, WorktreeBackend};
 pub use error::{Error, Result};
@@ -92,6 +92,12 @@ pub trait Terminal: Send {
     /// Answers `request` from the history this view keeps. Scrolling and
     /// clearing change only this view; the program never sees them.
     fn history(&mut self, request: &History) -> Result<HistoryAnswer, Self::Error>;
+
+    /// A handle that ends an in-progress `next(timeout)` wait early so the
+    /// worker applies queued commands without waiting for the timeout.
+    fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        None
+    }
 }
 
 /// Changes to a host's terminals after a `WatchBackend::watch` snapshot.

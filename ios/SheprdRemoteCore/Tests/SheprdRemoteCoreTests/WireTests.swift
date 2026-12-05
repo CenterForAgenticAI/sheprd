@@ -81,7 +81,7 @@ struct WireTests {
 
     /// The phone's messages must be what the daemon reads, key for key.
     @Test(arguments: [
-        ("subscribe_home", LiveRequest.subscribe(.home)),
+        ("subscribe_home_changes", LiveRequest.subscribe(.home)),
         ("subscribe_term", LiveRequest.subscribe(.term(pane: "p2"))),
         ("unsubscribe_chat", LiveRequest.unsubscribe(.chat(pane: "p1"))),
         (

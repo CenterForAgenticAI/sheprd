@@ -14,8 +14,3 @@ space-automations-run = Run { $name }
 space-automations-none = No approved automation runs per space here. Write one with for_each = "space".
 space-automations-unread = This device's automations have not been read yet.
 space-automations-clear = Clear selection
-# The flash after a run starts; $name is the automation, $count the spaces.
-space-automations-starting = { $count ->
-    [one] Starting { $name } on 1 space
-   *[other] Starting { $name } on { $count } spaces
-}

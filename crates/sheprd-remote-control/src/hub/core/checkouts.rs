@@ -1,9 +1,9 @@
-//! The repository checkout each Herdr 2 workspace's folder is in. Herdr 1
-//! reports a workspace's branch and worktree; herdr-core knows neither, so
-//! the worker reads them from Git, as Herdr does: the repository is keyed by
-//! its common Git folder, which a repository's linked worktrees share, and
-//! named after it. A phone then lists Herdr 2 workspaces under their
-//! repository beside Herdr 1's.
+//! The repository checkout each Herdr 2 or tmux workspace's folder is in.
+//! Herdr 1 reports a workspace's branch and worktree; herdr-core and tmux
+//! know neither, so the workers read them from Git, as Herdr does: the
+//! repository is keyed by its common Git folder, which a repository's linked
+//! worktrees share, and named after it. A phone then lists those workspaces
+//! under their repository beside Herdr 1's.
 
 use super::spaces::repository_name;
 use crate::hub::Layout;
@@ -27,14 +27,14 @@ pub(super) struct Checkout {
 }
 
 #[derive(Default)]
-pub(super) struct Checkouts {
+pub(in crate::hub) struct Checkouts {
     pub(super) cached: HashMap<String, (Instant, Option<Checkout>)>,
 }
 
 impl Checkouts {
-    /// Gives each Herdr 2 workspace that has none the branch and checkout
-    /// of its folder. The group of terminals no tab holds has no one folder.
-    pub(super) fn fill(&mut self, layout: &mut Layout, now: Instant) {
+    /// Gives each workspace that has none the branch and checkout of its
+    /// folder. A group of terminals no tab holds has no one folder.
+    pub(in crate::hub) fn fill(&mut self, layout: &mut Layout, now: Instant) {
         for workspace in &mut layout.workspaces {
             if workspace.worktree.is_some() {
                 continue;

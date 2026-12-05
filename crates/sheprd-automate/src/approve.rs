@@ -97,6 +97,9 @@ pub fn approve(
     let found = scan::locate(paths, store, file)?;
     let source = Source::read(&found.path)?;
     let plan = Plan::build(&source, Limits::default())?;
+    if found.repo.is_none() && plan.uses_run() {
+        return Err(crate::Error::PersonalCannotRun);
+    }
     let fingerprint = Fingerprint::of(&source, &plan, found.repo.as_deref());
     let by = match mode {
         Mode::Hash(hash) => {
@@ -133,8 +136,8 @@ pub fn approve(
             let mut out = std::io::stdout().lock();
             let _ = write!(
                 out,
-                "{plan}{}\nsha256 {}\n\nType the script's name ({}) to approve it on this host: ",
-                fingerprint.describe().unwrap_or_default(),
+                "{}\nsha256 {}\n\nType the script's name ({}) to approve it on this host: ",
+                scan::describe_plan(&plan, Some(&fingerprint), found.repo.as_deref()),
                 fingerprint.hash,
                 source.name
             );

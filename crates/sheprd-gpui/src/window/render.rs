@@ -794,6 +794,7 @@ impl Render for SheprdWindow {
         }
         let mut root = div()
             .capture_key_down(cx.listener(Self::application_menu_shortcut))
+            .capture_key_down(cx.listener(Self::capture_nested_tab_escape))
             .capture_key_down(cx.listener(Self::chrome_focus_key))
             .on_modifiers_changed(cx.listener(Self::double_shift_modifiers))
             .on_modifiers_changed(cx.listener(Self::recent_pane_modifiers))
@@ -971,6 +972,6 @@ impl Render for SheprdWindow {
             crate::agent_guidance::banner(&self.agent_guidance, &self.theme, window, cx)
                 .map(IntoElement::into_any_element),
         );
-        crate::titlebar::frame(window, self.theme.active, root)
+        crate::titlebar::frame(window, self.theme.active, self.hosted, root)
     }
 }

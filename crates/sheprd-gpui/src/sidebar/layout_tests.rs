@@ -93,6 +93,8 @@ mod nested_agent_tab_names;
 #[cfg(test)]
 mod nested_agents;
 #[cfg(test)]
+mod nested_tab_reorder;
+#[cfg(test)]
 mod other_device_prs;
 #[cfg(test)]
 mod palette;
@@ -655,6 +657,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         chrome_region: None,
         hosted: false,
         hosted_full_header: None,
+        hosts_popover: false,
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chat_turns: Default::default(),
@@ -858,6 +861,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         collapsed_repos: Default::default(),
         wheel: WheelAccumulator::default(),
         sidebar_width: None,
+        sidebar_cull: Default::default(),
         sidebar_drag: None,
         workspace_drag: None,
         device_drag: None,
@@ -879,6 +883,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         sidebar_revealed: Default::default(),
         sidebar_pin_reveal: Default::default(),
         sidebar_nested_reveal: Default::default(),
+        sidebar_nested_tab_reorder: Default::default(),
         sidebar_folded: Default::default(),
         sidebar_search: crate::sidebar::SidebarSearch::new(cx),
         sidebar_slide: Default::default(),

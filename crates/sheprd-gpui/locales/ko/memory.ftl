@@ -1,0 +1,74 @@
+memory-title = 메모리
+memory-refresh = 새로 고침
+memory-reading = 메모리를 읽는 중…
+memory-empty-repos = 저장소 메모리를 보고 편집하려면 로컬 Git 워크스페이스를 여세요.
+memory-empty-entries = 이 보기에 맞는 메모리 항목이 없습니다.
+memory-empty-select = 항목을 선택하거나 +를 눌러 추가하세요.
+memory-search = 항목 필터…
+memory-new-button = 새로 만들기
+memory-back = 뒤로
+memory-rail-views = 보기
+memory-rail-pinned = 고정된 항목 전체
+memory-rail-handoffs = 브랜치 인계
+memory-rail-repositories = 저장소
+memory-rail-repo-wide = 저장소 전체
+memory-rail-focused = 포커스됨
+memory-kind-all = 전체
+memory-kind-fact = 사실
+memory-kind-gotcha = 주의점
+memory-kind-command = 명령
+memory-kind-decision = 결정
+memory-kind-preference = 선호
+memory-kind-handoff = 인계
+memory-entry-id = #{ $id }
+memory-entry-details-badge = +세부 정보
+memory-entry-uses = { $count ->
+   *[other] { $count }회 사용
+    }
+memory-entry-used = { $ago } 사용
+memory-entry-updated = { $ago } 수정
+memory-entry-created = { $ago } 생성
+memory-repo-stats = { $total } / { $max } · 고정 { $pinned } / { $maxPinned }
+memory-tab-entry = 항목 #{ $id }
+memory-tab-new = 새 항목
+memory-tab-index = 에이전트 색인
+memory-field-repository = 저장소
+memory-field-kind = 종류
+memory-field-scope = 범위
+memory-scope-repo = 저장소 전체
+memory-scope-branch = 브랜치만
+memory-field-branch = 브랜치
+memory-field-branch-placeholder = 예: feat/memory-ui
+memory-field-name = 이름(선택)
+memory-field-name-placeholder = 소문자 슬러그, 예: test-commands
+memory-field-text = 요약
+memory-field-text-placeholder = 목록에 보이고 에이전트가 불러올 때 쓰는 한두 문장…
+memory-field-details = 세부 정보(선택)
+memory-field-details-placeholder = 더 긴 근거, 명령, 주의 사항…
+memory-field-pinned = 항목 고정(모든 에이전트에게 먼저 보이고, 밀려나지 않음)
+memory-bytes-counter = { $used } / { $max } B
+memory-kb-counter = { $used } / { $max } KB
+memory-save = 저장
+memory-create = 만들기
+memory-revert = 되돌리기
+memory-cancel = 취소
+memory-forget = #{ $id } 잊기
+memory-pin = 고정
+memory-unpin = 고정 해제
+memory-index-heading = { $repo }의 { $branch } 브랜치에서 `sheprd memory index`가 출력하는 줄 그대로(고정, 브랜치 인계, 최근 순):
+memory-index-heading-detached = { $repo }에서 `sheprd memory index`가 출력하는 줄 그대로(분리된 HEAD, 고정, 최근 순):
+memory-index-empty = 이 저장소의 에이전트 색인에 아직 보일 항목이 없습니다.
+memory-index-budget = { $total }개 중 { $shown }개 표시 · { $chars } / { $budget }자
+memory-prune-banner = { $count ->
+   *[other] 삭제되었거나 병합된 브랜치의 인계가 { $count }개 있습니다.
+    }
+memory-prune-action = 병합된 인계 정리
+memory-undo-forgot-one = #{ $id } 항목을 잊었습니다
+memory-undo-forgot-many = { $count ->
+   *[other] 병합된 브랜치 인계 { $count }개를 잊었습니다
+    }
+memory-undo = 실행 취소
+memory-error-save = 메모리를 저장하지 못했습니다: { $error }
+memory-error-delete = 메모리를 삭제하지 못했습니다: { $error }
+memory-error-read = 메모리를 읽지 못했습니다: { $error }
+memory-error-branch-empty = 브랜치 이름을 입력하거나 범위를 저장소 전체로 바꾸세요.

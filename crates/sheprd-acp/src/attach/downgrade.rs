@@ -19,6 +19,9 @@ const THREADS: u32 = 5;
 const GUESTS: u32 = 6;
 /// The revision that added drafts: `Change::Draft` and `Transcript::draft`.
 const DRAFTS: u32 = 7;
+/// The revision that added history pagination: `Command::LoadHistory` and
+/// `ServerMessage::History`.
+const HISTORY: u32 = 8;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -92,6 +95,7 @@ impl Downgrade {
                 };
                 Some(ServerMessage::Change { change, cursor })
             }
+            ServerMessage::History { .. } if self.revision < HISTORY => None,
             message => Some(message),
         }
     }

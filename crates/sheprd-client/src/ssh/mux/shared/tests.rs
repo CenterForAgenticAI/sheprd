@@ -822,3 +822,5 @@ fn master_launch_skips_user_master_check_when_config_has_no_control_path() {
     assert_eq!(fixture.starts(), 1);
     drop(channel);
 }
+
+mod sign_ins;

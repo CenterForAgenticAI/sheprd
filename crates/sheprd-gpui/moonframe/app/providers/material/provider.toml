@@ -1,0 +1,4 @@
+# Optional Material Icon Theme pack for the native Details pane.
+command = ["python3", "material.py"]
+kind    = "process"
+publish = "latest"

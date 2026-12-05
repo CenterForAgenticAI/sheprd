@@ -771,7 +771,7 @@ impl Render for LogWindow {
                     .child(summary)
             });
         let border = theme.active;
-        crate::titlebar::frame(window, border, root)
+        crate::titlebar::frame(window, border, false, root)
     }
 }
 

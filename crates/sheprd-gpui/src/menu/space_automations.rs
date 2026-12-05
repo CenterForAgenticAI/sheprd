@@ -1,17 +1,15 @@
-//! The menu a right-click on a picked space opens: the automations that run
-//! once per space (`for_each = "space"`) on the picked spaces' host, each
-//! run for every picked space with `herdr-automate run-now --space ID ...`.
-//! Only Herdr 1 workspaces have tabs the daemon can open, so spaces the app
-//! keeps for herdr-core, and closed project rows, are left out and counted.
+//! The menu a right-click on picked spaces opens, plus the Automations section
+//! shown on a single space's right-click menu (`Page::Workspace`). Both use
+//! [`match_automations`] so Herdr 1 and Herdr 2 spaces, `batch = true` actions,
+//! and 1-hop coerced (`pr`, `repo`) automations all work uniformly.
 // i18n: migrated
 
 use super::Page;
 use crate::{
     SheprdWindow,
-    automations::{Action, ChatAutomation, Machine, offered_for_spaces},
+    automations::{ContextItem, Machine, MatchedAutomation, match_automations},
     i18n::fl,
     notifications::safe_text,
-    window::Flash,
 };
 use gpui::{prelude::*, *};
 use sheprd_session::Keeper;
@@ -22,11 +20,11 @@ pub(crate) struct SpaceOffer {
     machine: Option<Machine>,
     /// The picked spaces an automation can run on, in sidebar order.
     pub(crate) spaces: Vec<String>,
-    /// Picked spaces left out: kept for herdr-core, or closed.
+    /// Picked spaces left out: closed project rows, or Herdr 2 spaces with no checkout path.
     pub(crate) skipped: usize,
     /// Whether the host's automations have been read yet.
     read: bool,
-    pub(crate) automations: Vec<ChatAutomation>,
+    pub(crate) automations: Vec<MatchedAutomation>,
 }
 
 impl SheprdWindow {
@@ -37,16 +35,25 @@ impl SheprdWindow {
         let picked = self.space_selection.listed(&self.listed_spaces(index, cx));
         let sessions = self.sidebar_sessions(index, cx);
         let merged = sessions.merged();
-        let (mut spaces, mut cwds, mut skipped) = (Vec::new(), Vec::new(), 0);
+        let (mut spaces, mut items, mut skipped) = (Vec::new(), Vec::new(), 0);
         for id in picked {
             let runnable = merged.workspaces.iter().find(|space| {
                 space.id == id
-                    && space.keeper == Keeper::Herdr1
                     && !self.is_closed_project_row(endpoint, &id, cx)
+                    && (space.keeper == Keeper::Herdr1 || !space.cwd.is_empty())
             });
             match runnable {
                 Some(space) => {
-                    cwds.push(space.cwd.clone());
+                    items.push(ContextItem::Space {
+                        id: Some(space.id.clone()),
+                        path: space.cwd.clone(),
+                        name: space.label.clone(),
+                        branch: space.branch.clone(),
+                        repo: (!space.cwd.is_empty()).then(|| space.cwd.clone()),
+                        keeper: space.keeper,
+                        pr: None,
+                        pane: None,
+                    });
                     spaces.push(id);
                 }
                 None => skipped += 1,
@@ -57,14 +64,13 @@ impl SheprdWindow {
             .as_ref()
             .and_then(|machine| self.automations.host(machine))
             .and_then(|host| host.status());
-        let cwds: Vec<&str> = cwds.iter().map(String::as_str).collect();
         Some(SpaceOffer {
             machine,
             spaces,
             skipped,
             read: status.is_some(),
             automations: status
-                .map(|status| offered_for_spaces(status, &cwds))
+                .map(|status| match_automations(status, &items))
                 .unwrap_or_default(),
         })
     }
@@ -103,30 +109,10 @@ impl SheprdWindow {
         else {
             return;
         };
-        // The daemon skips a script that is running, so a click on one
-        // would announce a run that never starts.
         if offer.spaces.is_empty() || automation.running {
             return;
         }
-        let count = offer.spaces.len();
-        self.automation_action(
-            &machine,
-            Action::RunNow {
-                path: automation.path.clone(),
-                trigger: Some(automation.trigger.clone()),
-                pane: None,
-                spaces: offer.spaces,
-            },
-            cx,
-        );
-        self.show_flash(
-            Flash::success(fl!(
-                "space-automations-starting",
-                name = automation.name.clone(),
-                count = count
-            )),
-            cx,
-        );
+        self.run_matched_automation(&machine, automation, cx);
         self.space_selection.clear();
         self.dismiss_menu(window, cx);
     }
@@ -135,6 +121,88 @@ impl SheprdWindow {
     pub(crate) fn clear_space_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.space_selection.clear();
         self.dismiss_menu(window, cx);
+    }
+
+    /// Compact Automations section appended to a single space's right-click menu
+    /// (`Page::Workspace`) when approved automations match that space.
+    pub(super) fn render_single_workspace_automations(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let target = self.menu.target.as_ref()?;
+        let endpoint_id = self.endpoints.get(self.selected_endpoint)?.id.clone();
+        let (machine, item) = self.space_item_context(&endpoint_id, &target.id, cx)?;
+        let status = self.automations.host(&machine)?.status()?;
+        let matched = match_automations(status, &[item]);
+        if matched.is_empty() {
+            return None;
+        }
+        let theme = &self.theme;
+        let row_height = px(self.config.ui.line_height() + 8.);
+        let small = px((self.config.ui.size - 1.).max(9.));
+        let mut section = div()
+            .debug_selector(|| "workspace-automations-section".into())
+            .mt(px(4.))
+            .pt(px(4.))
+            .border_t_1()
+            .border_color(rgb(theme.active))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(8.))
+                    .pb(px(2.))
+                    .text_size(small)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme.muted))
+                    .child(fl!("automations-menu-section")),
+            );
+        for (idx, automation) in matched.into_iter().take(6).enumerate() {
+            let runnable = !automation.running;
+            let machine_click = machine.clone();
+            let auto_click = automation.clone();
+            section = section.child(
+                div()
+                    .id(("workspace-automation", idx))
+                    .debug_selector(move || format!("workspace-automation-{idx}"))
+                    .min_h(row_height)
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .when(runnable, |row| {
+                        row.cursor_pointer()
+                            .hover(|row| row.bg(rgb(theme.active)))
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.run_matched_automation(&machine_click, &auto_click, cx);
+                                this.dismiss_menu(window, cx);
+                            }))
+                    })
+                    .when(!runnable, |row| row.opacity(0.5))
+                    .child(
+                        svg()
+                            .flex_none()
+                            .size(px(12.))
+                            .path("icons/automations.svg")
+                            .text_color(rgb(theme.subtext())),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(safe_text(&automation.title, 80)),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_size(small)
+                            .text_color(rgb(theme.muted))
+                            .child(safe_text(&automation.target_summary, 32)),
+                    ),
+            );
+        }
+        Some(section)
     }
 
     pub(super) fn render_space_automations(&self, cx: &mut Context<Self>) -> Div {
@@ -182,10 +250,10 @@ impl SheprdWindow {
         let runnable = !offer.spaces.is_empty() && !busy;
         for (index, automation) in offer.automations.iter().enumerate() {
             let runnable = runnable && !automation.running;
-            let schedule = if automation.running {
+            let detail = if automation.running {
                 fl!("chat-automations-already-running")
             } else {
-                automation.schedule.clone()
+                automation.target_summary.clone()
             };
             body = body.child(
                 div()
@@ -213,7 +281,7 @@ impl SheprdWindow {
                     )
                     .child(div().min_w_0().truncate().child(fl!(
                         "space-automations-run",
-                        name = safe_text(&automation.name, 120)
+                        name = safe_text(&automation.title, 120)
                     )))
                     .child(div().flex_1())
                     .child(
@@ -221,7 +289,7 @@ impl SheprdWindow {
                             .flex_none()
                             .text_size(small)
                             .text_color(rgb(theme.muted))
-                            .child(safe_text(&schedule, 60)),
+                            .child(safe_text(&detail, 60)),
                     ),
             );
         }

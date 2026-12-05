@@ -82,7 +82,7 @@ impl RenderOnce for Layer {
 }
 
 impl Render for Layer {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (ms, fps, tint, highlight, depth) = match self.status {
             AgentStatus::Working => (4000, crate::mark_layer::MAX_FPS, 0x63baff, 0xd7f4ff, 1.),
             AgentStatus::Blocked => (3200, 20., 0xffad53, 0xffa042, 0.8),
@@ -96,7 +96,7 @@ impl Render for Layer {
             light: rgb(self.settings.color.unwrap_or(highlight)).into(),
             radius: if self.rounded { WINDOW_RADIUS } else { 0. },
             width: (f32::from(self.settings.width) * depth).max(1.),
-            trail: f32::from(self.settings.trail) / 100.,
+            trail: trail(self.settings, cx.reduce_motion()),
             phase: 0.,
         };
         frame
@@ -108,6 +108,17 @@ impl Render for Layer {
                 |frame, phase| Paint { phase, ..frame },
             )
             .into_any_element()
+    }
+}
+
+/// How much of the lap the traveling light covers. Under Reduce Motion GPUI
+/// holds the animation on its first frame, which would leave the light
+/// parked mid-lap; it draws none, and the steady status ring remains.
+fn trail(settings: EdgeLight, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        0.
+    } else {
+        f32::from(settings.trail) / 100.
     }
 }
 

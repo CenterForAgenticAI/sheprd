@@ -34,3 +34,21 @@ fn choosing_agent_titles_saves_in_place() -> anyhow::Result<()> {
     assert!(Config::parse(&text)?.tab_labels.agent_title);
     Ok(())
 }
+
+#[test]
+fn the_backend_stays_out_of_the_corner_until_chosen() -> anyhow::Result<()> {
+    assert!(!Config::default().tab_labels.backend);
+    assert!(!Config::parse(DEFAULT_CONFIG)?.tab_labels.backend);
+    assert!(
+        Config::parse("[tab_labels]\nbackend = true")?
+            .tab_labels
+            .backend
+    );
+    let temp = TempDirectory::new()?;
+    let path = temp.0.join("local.toml");
+    fs::write(&path, "[tab_labels]\nagent_title = true\n")?;
+    Config::save_preference_path(Preference::TabBackend(true), &path)?;
+    let labels = Config::parse(&fs::read_to_string(&path)?)?.tab_labels;
+    assert!(labels.agent_title && labels.backend);
+    Ok(())
+}

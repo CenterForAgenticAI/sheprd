@@ -62,6 +62,7 @@ return mod {
 			agents = previous and previous.agents,
 			devices = 0,
 			header = 34,
+			header_top = 0,
 			height = 780,
 			left = 300,
 			sidebar_title = 32,
@@ -78,6 +79,7 @@ return mod {
 			state.build = msg.build
 			state.devices = msg.devices or 0
 			state.header = msg.header
+			state.header_top = msg.header_top or 0
 			state.full_header = msg.full_header
 			state.height = msg.height or state.height
 			state.left = msg.left
@@ -216,7 +218,7 @@ return mod {
 					ui.hsplit {
 						id = "body",
 						divider = false,
-						if details and sheprd.details_left then ui.pane { size = 300, min = 200, ui.mount "details" } else false,
+						if details and sheprd.details_left then ui.pane { size = 300, min = 200, fixed = true, ui.mount "details" } else false,
 						ui.pane {
 							ui.column {
 								grow = true,
@@ -236,9 +238,11 @@ return mod {
 										ui.mount "turns",
 									}
 									else false,
-								-- Drawn before Sheprd has measured it, so it can.
+								-- Drawn before Sheprd has measured it, so it can. Beside
+								-- the tab strip, under the menu bar Linux and Windows
+								-- show, whose end holds the window controls.
 								if not state.full_header and not state.zen then ui.row {
-									float = { top = 0, right = 0 },
+									float = { top = state.header_top, right = 0 },
 									width = math.max(state.titlebar, 1),
 									height = state.header,
 									gap = "none",
@@ -247,7 +251,7 @@ return mod {
 							},
 						},
 						-- Opened by the toggle that ends Sheprd's title bar.
-						if details and not sheprd.details_left then ui.pane { size = 300, min = 200, ui.mount "details" } else false,
+						if details and not sheprd.details_left then ui.pane { size = 300, min = 200, fixed = true, ui.mount "details" } else false,
 					},
 					ui.row { height = state.status_bar, shrink = false, gap = "none", style = { background = theme.surface }, ui.column { grow = true, gap = "none", ui.mount "status" } },
 				},

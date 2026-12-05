@@ -16,7 +16,7 @@ fn every_tooltip_line_is_a_message_under_en_xa() {
         total: 16 << 30,
     };
     let mut reading = Reading::default();
-    reading.apply(Ok(Sample {
+    reading.apply(&Ok(Sample {
         cpu: Some(12.),
         memory: Some(memory),
         cores: Some(8),
@@ -34,7 +34,7 @@ fn every_tooltip_line_is_a_message_under_en_xa() {
     }));
     i18n::show(&Pseudo::Accented.locale());
     let mut shown = details(&reading, &Host::Local);
-    reading.apply(Err(Error::Remote(Box::new(
+    reading.apply(&Err(Error::Remote(Box::new(
         sheprd_usage::Error::Unreachable.into(),
     ))
     .into()));

@@ -171,6 +171,16 @@ impl SettingsWindow {
                 )),
             )
             .child(
+                ui::row(theme, "status-hosts", fl!("settings-status-hosts"))
+                    .description(fl!("settings-status-hosts-description"))
+                    .switch(self.preference_toggle(
+                        "status-hosts-toggle",
+                        items.hosts,
+                        Preference::StatusBar(Edit::Hosts(!items.hosts)),
+                        cx,
+                    )),
+            )
+            .child(
                 ui::row(
                     theme,
                     "status-keep-awake",

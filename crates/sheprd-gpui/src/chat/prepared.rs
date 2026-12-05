@@ -531,6 +531,7 @@ impl Prepared {
         }
         self.pictures.clear();
         self.changed.clear();
+        let mut changed_index: HashMap<String, usize> = HashMap::new();
         for entry in &transcript.entries {
             let Some((_, body)) = self.bodies.get(&entry.id) else {
                 continue;
@@ -572,13 +573,13 @@ impl Prepared {
                 lines: None,
             });
             for diff in summary.diffs.iter().cloned().chain(unshown) {
-                match self
-                    .changed
-                    .iter_mut()
-                    .find(|known| known.path == diff.path)
-                {
-                    Some(known) => known.merge(diff.lines),
-                    None => self.changed.push(diff),
+                match changed_index.get(&diff.path).copied() {
+                    Some(index) => self.changed[index].merge(diff.lines),
+                    None => {
+                        let index = self.changed.len();
+                        changed_index.insert(diff.path.clone(), index);
+                        self.changed.push(diff);
+                    }
                 }
             }
         }
