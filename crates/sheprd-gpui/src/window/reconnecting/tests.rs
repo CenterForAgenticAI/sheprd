@@ -11,11 +11,12 @@
 // glob-imported macro of the same name would take a plain `#[test]` over.
 use super::SheprdWindow;
 use crate::{LiveState, sidebar::layout_tests, state::ConnectionStatus};
-use gpui::{Modifiers, TestAppContext, VisualTestContext, px, size};
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size};
 use sheprd_client::{
     SshFailure, TailscaleCheck,
     protocol::{FrameData, PaneSurfaceFrame},
 };
+use sheprd_i18n::{Locale, Pseudo};
 use std::sync::Arc;
 
 const URL: &str = "https://login.tailscale.com/a/o84652-335960037";
@@ -193,6 +194,84 @@ fn the_prompts_retry_dials_at_once_and_closes_the_prompt(cx: &mut TestAppContext
             "the prompt closes with the click that ends its wait"
         );
     });
+}
+
+/// The longest address the client holds: a token at the bound a banner can
+/// make Sheprd keep, so the address row is as wide as the prompt allows.
+fn longest_address() -> String {
+    let token: String = "abcdefghijklmnopqrstuvwxyz0123456789"
+        .chars()
+        .cycle()
+        .take(128)
+        .collect();
+    format!("https://login.tailscale.com/a/{token}")
+}
+
+/// Whether `inner` lies wholly inside `outer`. A centre inside `outer` is not
+/// the same claim: a button wider than the prompt still has its middle in it.
+fn fits(inner: &Bounds<Pixels>, outer: &Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left()
+        && inner.right() <= outer.right()
+        && inner.top() >= outer.top()
+        && inner.bottom() <= outer.bottom()
+}
+
+fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} draws"))
+}
+
+/// The smallest window the app keeps, with the sidebar open and the longest
+/// labels and address it can show: the prompt and both of its buttons must lie
+/// wholly inside the box they dim, on one row and not covering each other.
+/// Adding the second button is what made this worth pinning — at 900×700 there
+/// is room for a button to hang over the prompt's edge and still read as
+/// placed, so the whole box is what this checks.
+#[gpui::test]
+fn both_buttons_fit_the_prompt_at_the_smallest_window(cx: &mut TestAppContext) {
+    // `en-XA` accents every letter and doubles each vowel: the longest these
+    // two labels get in any locale Sheprd ships.
+    crate::i18n::show(&Pseudo::Accented.locale());
+    let (view, cx) = cx.add_window_view(layout_tests::fixture_window);
+    view.update(cx, |view, _| {
+        // The fixture's sidebar is open, and the label runs past the 80
+        // characters the prompt keeps of it.
+        view.endpoints[0].label = "a-host-whose-name-is-as-long-as-it-gets".into();
+        pending(
+            view,
+            Some(SshFailure::Tailscale(
+                TailscaleCheck::from_address(&longest_address()).unwrap(),
+            )),
+            None,
+        );
+    });
+    cx.run_until_parked();
+    // What `window_state` clamps a window to, so no window is narrower.
+    cx.simulate_resize(size(px(640.), px(400.)));
+    draw(cx);
+    let dim = drawn(cx, "tailscale-dim");
+    let card = drawn(cx, "tailscale-prompt");
+    assert!(
+        fits(&card, &dim),
+        "the prompt fits the box it dims: {card:?} hangs over {dim:?}"
+    );
+    let open = drawn(cx, "tailscale-open");
+    let retry = drawn(cx, "tailscale-reconnect");
+    for (name, button) in [("Open in browser", open), ("Reconnect now", retry)] {
+        assert!(
+            fits(&button, &card),
+            "{name} fits wholly inside the prompt, not only its centre: {button:?} hangs over {card:?}"
+        );
+    }
+    assert!(
+        open.bottom() > retry.top() && retry.bottom() > open.top(),
+        "the two buttons share one row: {open:?} and {retry:?}"
+    );
+    assert!(
+        !open.intersects(&retry),
+        "the two buttons do not cover each other: {open:?} meets {retry:?}"
+    );
+    crate::i18n::show(&Locale::FALLBACK);
 }
 
 /// The prompt dims the box the tabs fill and centres in it, not the window:
