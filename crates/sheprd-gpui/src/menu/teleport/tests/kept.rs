@@ -131,3 +131,28 @@ fn this_computer_lands_work_in_a_kept_workspace(cx: &mut TestAppContext) {
         assert_eq!(herdr_1.repositories, None);
     });
 }
+
+/// With tmux chosen for new terminals, Teleport lands work on another host
+/// in a workspace the app keeps, as Smart Dispatch would, and the source
+/// asks the destination for tmux.
+#[gpui::test]
+fn another_host_lands_work_in_a_kept_workspace_with_tmux_chosen(cx: &mut TestAppContext) {
+    let (view, cx, id) = window(cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            let host = Host::new(&view.endpoints[1].connection.target).unwrap();
+            let herdr_1 = view.teleport_host(1, host.clone());
+            assert_eq!(herdr_1.lands_in, Keeper::Herdr1);
+
+            view.config.terminal_backend = crate::config::TerminalBackend::Tmux;
+            let kept = view.teleport_host(1, host);
+            assert_eq!(kept.lands_in, Keeper::App);
+            assert_eq!(kept.repositories.as_deref(), Some(&[][..]));
+
+            view.open_kept_workspace_menu(&id, Default::default(), window, cx);
+            view.activate_workspace_menu(WorkspaceMenuAction::Teleport, window, cx);
+            let source = view.teleport.as_ref().unwrap().source_for_test();
+            assert_eq!(source.terminals, crate::config::TerminalBackend::Tmux);
+        })
+    });
+}
