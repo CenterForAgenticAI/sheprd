@@ -11638,6 +11638,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sheprd-backend",
+ "sheprd-chat-protocol",
  "sheprd-core-client",
  "sheprd-session",
  "tempfile",
