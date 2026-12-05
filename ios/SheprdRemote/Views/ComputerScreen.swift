@@ -52,6 +52,7 @@ struct ComputerScreen: View {
                     }
                 }
             }
+            ComputerLoadHistorySection(device: device)
             Section {
                 ForEach(addresses, id: \.origin) { address in
                     LabeledContent {

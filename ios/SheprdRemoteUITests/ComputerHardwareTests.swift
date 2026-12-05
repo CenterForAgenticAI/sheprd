@@ -32,4 +32,31 @@ final class ComputerHardwareTests: XCTestCase {
         shot.lifetime = .keepAlways
         add(shot)
     }
+
+    /// The page charts the computer's busy peaks, and switching the range
+    /// redraws them.
+    @MainActor
+    func testTheComputerPageChartsUsageByRange() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Opens the page from the iPhone's Workspaces tab.")
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo", "YES", "-hideDemoBar", "YES", "-tab", "workspaces",
+                               "-provisionalAlerts", "YES", "-AppleLanguages", "(en)"]
+        app.launch()
+        let more = app.buttons["Studio actions"]
+        XCTAssertTrue(more.waitForExistence(timeout: 10))
+        more.tap()
+        app.buttons["Computer Details"].tap()
+        let cpu = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'CPU, busiest'")).firstMatch
+        let week = app.buttons["7d"]
+        XCTAssertTrue(week.waitForExistence(timeout: 5))
+        app.swipeUp()
+        XCTAssertTrue(cpu.waitForExistence(timeout: 5))
+        week.tap()
+        XCTAssertTrue(app.staticTexts["A bar per 4 hours, each its busiest half hour."].waitForExistence(timeout: 5))
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Computer page usage over 7 days"
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

@@ -20,6 +20,7 @@ mod installed_agents_path;
 mod labels;
 #[cfg(unix)]
 mod live_chat;
+mod load_history_fixture;
 mod messages;
 mod pane_job;
 mod pictures;

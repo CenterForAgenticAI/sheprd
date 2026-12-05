@@ -515,6 +515,13 @@ app learns the pane it should open:
   not open. The phone names no release: Sheprd's own updater checks,
   verifies, and installs, then restarts the daemon from the new binary. A
   daemon older than this route answers 404, so that one update is by hand.
+- `GET /api/v2/load/history?range=24h|7d|30d|90d` answers `{"step_minutes",
+  "end_ms", "cpu", "memory"}`: per step, oldest first, the busiest half hour
+  in it (its 95th percentile share), or null where the daemon kept no
+  samples. Steps grow with the range so an answer holds 48 at most (30 min,
+  4 h, 1 day, 2 days). The daemon keeps 90 days of half hours in
+  `load-history.json` in its state directory (`load/history.rs`). An older
+  daemon answers 404, and the computer's page leaves the chart out.
 - Both wait up to 10 s for the chat's program to report in, then send the
   first prompt if it is not blank. `pane` is `null` when the chat was not
   listed in time; `prompted` is false when there was no prompt or the
