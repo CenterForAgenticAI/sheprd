@@ -168,3 +168,50 @@ fn shelved_buttons_that_shrink_come_back(cx: &mut TestAppContext) {
     assert_eq!(shelved(cx), 0, "icons fit where the labels did not");
     assert!(cx.debug_bounds("status-overflow").is_none());
 }
+
+/// Devices opens its own popover on the press; the shelf it sits on stays
+/// open under it, and a press elsewhere closes both.
+#[gpui::test]
+fn an_item_with_its_own_popover_keeps_the_shelf_open(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        for index in 0..3 {
+            let mut endpoint = crate::endpoint::Endpoint::new(
+                format!("ssh:build-{index}"),
+                format!("build-{index}"),
+                sheprd_client::ConnectTarget::Ssh {
+                    target: format!("build-{index}.invalid"),
+                    session: "default".into(),
+                },
+                true,
+            );
+            endpoint.never_connect();
+            view.endpoints.push(endpoint);
+        }
+        view
+    });
+    // Narrow enough that Devices leaves the bar.
+    cx.simulate_resize(size(px(460.), px(600.)));
+    settle(cx);
+    let chip = cx
+        .debug_bounds("status-overflow")
+        .expect("the +N button is drawn");
+    cx.simulate_click(chip.center(), gpui::Modifiers::default());
+    settle(cx);
+    let hosts = cx
+        .debug_bounds("hosts-status")
+        .expect("Devices waits on the shelf");
+    let shelf = cx.debug_bounds("status-shelf").expect("the shelf opens");
+    assert!(shelf.contains(&hosts.center()));
+
+    cx.simulate_click(hosts.center(), gpui::Modifiers::default());
+    settle(cx);
+    assert!(is_open(&view, cx), "the shelf stays under the popover");
+    assert!(cx.debug_bounds("hosts-popover").is_some());
+
+    cx.simulate_click(gpui::point(px(5.), px(5.)), gpui::Modifiers::default());
+    settle(cx);
+    assert!(!is_open(&view, cx));
+    assert!(!view.read_with(cx, |view, _| view.hosts_popover));
+    assert!(cx.debug_bounds("hosts-popover").is_none());
+}

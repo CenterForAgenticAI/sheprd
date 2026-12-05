@@ -205,8 +205,7 @@ impl SheprdWindow {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, _, cx| {
-                                this.status_overflow.set_open(false);
-                                cx.notify();
+                                this.close_status_shelf(cx);
                             }),
                         ),
                 ),
@@ -253,12 +252,14 @@ impl SheprdWindow {
             .into_any_element()
     }
 
-    /// Closes the shelf, if open; true when it was.
+    /// Closes the shelf, if open, and any popover an item on it opened,
+    /// which would otherwise hang off a row nothing shows; true when it was.
     pub(crate) fn close_status_shelf(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.status_overflow.is_open() {
             return false;
         }
         self.status_overflow.set_open(false);
+        self.hosts_popover = false;
         cx.notify();
         true
     }
@@ -288,8 +289,12 @@ impl SheprdWindow {
             // A click on the shelf acts and then closes it, so a menu an
             // item opens is not left under the shelf's click shield. The
             // capture phase runs first, and the item still sees the click.
+            // An item whose own popover the press opened, such as
+            // Devices, keeps the shelf open, as that popover hangs off it.
             .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
-                this.close_status_shelf(cx);
+                if !this.hosts_popover {
+                    this.close_status_shelf(cx);
+                }
             }))
             .row()
             .flex_wrap()
