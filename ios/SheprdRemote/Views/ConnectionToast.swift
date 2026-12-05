@@ -168,6 +168,7 @@ extension View {
 }
 
 private struct ConnectionToastHost: ViewModifier {
+    @Environment(WindowState.self) private var window: WindowState?
     @Binding var pairing: Bool
     @State private var space = ConnectionToastSpace()
 
@@ -175,8 +176,13 @@ private struct ConnectionToastHost: ViewModifier {
         content
             .environment(space)
             .overlay(alignment: .bottom) {
-                ConnectionToast(pairing: $pairing)
-                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
+                VStack(spacing: 0) {
+                    // New workspaces being made share the slot, and stay
+                    // away from chats and terminals as it does.
+                    if (window?.typing ?? 0) == 0 { CreationToast() }
+                    ConnectionToast(pairing: $pairing)
+                }
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { space.height = $0 }
             }
     }
 }
