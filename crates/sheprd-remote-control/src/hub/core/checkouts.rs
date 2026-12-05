@@ -52,8 +52,7 @@ impl Checkouts {
         }
     }
 
-    /// The checkout `folder` is in, read again once the last reading is stale.
-    pub(super) fn checkout(&mut self, folder: &str, now: Instant) -> Option<Checkout> {
+    fn checkout(&mut self, folder: &str, now: Instant) -> Option<Checkout> {
         if let Some((at, checkout)) = self.cached.get(folder)
             && now.saturating_duration_since(*at) < FRESH
         {

@@ -63,6 +63,11 @@ impl Recall {
         Some(index.text())
     }
 
+    /// The conversation started over: every entry may be offered again.
+    pub(crate) fn forget(&mut self) {
+        self.offered.clear();
+    }
+
     /// Lines for the entries that bear on `prompt` and were not offered
     /// yet, or `None`.
     pub(crate) fn recall(&mut self, prompt: &str) -> Option<String> {

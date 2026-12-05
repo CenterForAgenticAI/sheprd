@@ -10,6 +10,7 @@ mod client_answers;
 mod names;
 mod progress;
 mod questions;
+mod resets;
 mod settings;
 mod steering;
 mod stopping;

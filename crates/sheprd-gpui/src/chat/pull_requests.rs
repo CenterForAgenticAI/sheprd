@@ -2,7 +2,8 @@
 //! requests that chat's rail shows. The chat program gives its agent its
 //! own endpoint in [`sheprd_chat_protocol::AGENT_CHAT_ENV`], so the command reaches that chat
 //! directly over its attach socket, as a command-line client, with or
-//! without the app running. Nothing else is read or sent.
+//! without the app running. Nothing else is read or sent. The connection and
+//! acknowledgement are shared with [`super::notes`].
 
 mod error;
 
@@ -64,16 +65,23 @@ pub(crate) fn add(chat: &Path, url: &str) -> Result<PullRequest> {
     };
     write_frame(&mut writer, &command)?;
     writer.flush()?;
+    acked(&mut reader, id)?;
+    Ok(pull)
+}
+
+/// Waits for the chat to acknowledge the command `id`: `Ok` once it took
+/// it, or the rejection it gave.
+pub(super) fn acked(reader: &mut impl Read, id: CommandId) -> Result<()> {
     let deadline = Instant::now() + WAIT;
     for _ in 0..MAX_MESSAGES {
-        match next(&mut reader, deadline)? {
+        match next(reader, deadline)? {
             ServerMessage::Ack {
                 id: acked,
                 rejected,
             } if acked == id => {
                 return match rejected {
                     Some(rejection) => Err(Error::Rejected(rejection)),
-                    None => Ok(pull),
+                    None => Ok(()),
                 };
             }
             ServerMessage::Bye { .. } => return Err(Error::Refused),
@@ -84,7 +92,7 @@ pub(crate) fn add(chat: &Path, url: &str) -> Result<PullRequest> {
 }
 
 /// Connects and greets the chat as a command-line client.
-fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
+pub(super) fn connect(chat: &Path) -> Result<(impl Read, impl Write)> {
     let connection = Connection::connect(chat, WAIT).map_err(Error::Connect)?;
     let (mut reader, writer, _closer) = connection.split()?;
     reader.set_timeout(Some(WAIT))?;
@@ -119,4 +127,4 @@ fn next(reader: &mut impl Read, deadline: Instant) -> Result<ServerMessage> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
