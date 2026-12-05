@@ -12,6 +12,15 @@ Status, 2026-12-05:
   with agents of eight kinds. The window opens on the first tab, with no
   stand-in shell, and Herdr 1 counts as absent on every demo host.
   Credit-aware sending moves to phase 6, with the stress preset.
+- Phase 3 is done for this computer's chats. Claude and Codex in
+  `demo-studio` are chats (`sheprd-demo`'s `chat` module). Each keeps a real
+  `Transcript` changed by the protocol's reducer and serves the attach wire
+  on its endpoint socket. The terminal reports `sheprd-acp` in front, with a
+  pid no system hands out. The native chat view shows history, reasoning,
+  tool calls with diffs, a plan, turn summaries, and a permission card.
+  Prompts, answers, cancels, and settings are journaled, and a prompt gets a
+  scripted reply. Chats on the other demo hosts would need a demo route for
+  `Route::Remote`; those agents stay in their terminals for now.
 
 ## Goal
 

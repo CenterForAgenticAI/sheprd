@@ -20,6 +20,7 @@ fn demo() -> Demo {
         name: "demo-studio".into(),
         scene: Scene::Studio,
         projects: dir.path().join("projects"),
+        chats: Some(dir.path().join("acp")),
     };
     let server = Server::start(&host, &socket, Journal::default()).unwrap();
     Demo {
@@ -209,6 +210,7 @@ fn every_scene_serves_over_a_socket_pair_with_agents_and_workspaces() {
             name: scene.host().into(),
             scene,
             projects: dir.path().join(scene.host()),
+            chats: None,
         };
         let server = Server::new(&host, Journal::default()).unwrap();
         let core = Core::over_stream(server.connect().unwrap()).unwrap();
@@ -229,4 +231,74 @@ fn every_scene_serves_over_a_socket_pair_with_agents_and_workspaces() {
             .collect();
         assert_eq!(labels, scene.projects());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_chat_serves_its_transcript_and_records_prompts_and_answers() {
+    use sheprd_chat_protocol::{
+        ClientKind, ClientMessage, Command, CommandId, REVISION, ServerMessage, VERSION,
+        read_frame, write_frame,
+    };
+    let demo = demo();
+    let core = Core::connect(&demo.endpoint).unwrap();
+    let chats: Vec<_> = core
+        .list(false)
+        .unwrap()
+        .terminals
+        .into_iter()
+        .filter_map(|terminal| terminal.labels.get(sheprd_chat_protocol::TOKEN).cloned())
+        .collect();
+    assert_eq!(chats.len(), 2, "the studio's Claude and Codex are chats");
+    let id: sheprd_chat_protocol::EndpointId = chats[0].parse().unwrap();
+    let socket = sheprd_chat_protocol::endpoint_path(&demo._dir.path().join("acp"), &id);
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    write_frame(
+        &mut stream,
+        &ClientMessage::Hello {
+            client: ClientKind::Gui,
+            revision: REVISION,
+            since: None,
+            version: VERSION,
+            drafts: false,
+        },
+    )
+    .unwrap();
+    let welcome: ServerMessage = read_frame(&mut stream).unwrap().unwrap();
+    assert!(matches!(
+        welcome,
+        ServerMessage::Welcome {
+            version: VERSION,
+            ..
+        }
+    ));
+    let ServerMessage::Snapshot { transcript, .. } = read_frame(&mut stream).unwrap().unwrap()
+    else {
+        panic!("no snapshot");
+    };
+    assert!(transcript.entries.len() >= 3, "the earlier turn is there");
+    let asked = CommandId::random();
+    write_frame(
+        &mut stream,
+        &ClientMessage::Command {
+            command: Command::Prompt {
+                text: "Also log blocked tries".into(),
+                attachments: Vec::new(),
+                origin: None,
+            },
+            id: asked,
+        },
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "no ack");
+        if let ServerMessage::Ack { id, rejected } = read_frame(&mut stream).unwrap().unwrap() {
+            assert_eq!((id, rejected), (asked, None));
+            break;
+        }
+    }
+    assert!(demo.server.journal().deliveries().iter().any(|entry| {
+        entry.effect == Effect::Send && entry.detail.contains("Also log blocked tries")
+    }));
 }

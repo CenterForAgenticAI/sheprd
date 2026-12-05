@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+mod chat;
 pub mod journal;
 mod scenario;
 mod script;
@@ -50,6 +51,9 @@ pub struct Host {
     pub scene: Scene,
     /// The folder its projects are made in; they stay empty.
     pub projects: PathBuf,
+    /// Where its chats listen, as `sheprd_chat_protocol::endpoint_dir`
+    /// names the folder; `None` leaves its agents without chats.
+    pub chats: Option<PathBuf>,
 }
 
 /// A demo core; dropping it stops its clock. Its listener and connections
@@ -69,7 +73,12 @@ impl Server {
             std::fs::create_dir_all(host.projects.join(project))?;
         }
         let mut world = world::World::new(&host.name, journal.clone());
-        scenario::populate(&mut world, host.scene, &host.projects)?;
+        scenario::populate(
+            &mut world,
+            host.scene,
+            &host.projects,
+            host.chats.as_deref(),
+        )?;
         let world = Arc::new(Mutex::new(world));
         let alive = Arc::new(AtomicBool::new(true));
         let clock = (Arc::clone(&world), Arc::clone(&alive));

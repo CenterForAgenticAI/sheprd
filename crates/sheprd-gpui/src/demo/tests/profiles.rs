@@ -41,3 +41,19 @@ fn the_profile_selects_herdr_core_and_nothing_else() {
     .unwrap();
     assert_eq!(config.trim(), "terminal_backend = \"herdr-core\"");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_home_too_long_for_sockets_moves_to_a_private_tmp_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let short = PathBuf::from("/s");
+    assert_eq!(profile::home_in(short.clone()).unwrap(), short);
+    let moved = profile::home_in(PathBuf::from(format!("/{}", "x".repeat(80)))).unwrap();
+    assert!(
+        moved.to_string_lossy().starts_with("/tmp/sheprd-demo-"),
+        "{}",
+        moved.display()
+    );
+    let mode = std::fs::metadata(&moved).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+}

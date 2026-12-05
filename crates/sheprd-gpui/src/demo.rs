@@ -80,13 +80,18 @@ pub(crate) fn connect(_host: &str) -> Result<sheprd_client::Stream, Error> {
 }
 
 /// Where demo profiles are kept: beside the demo app's own profile inside
-/// it, else under this user's state directory.
+/// it; else `SHEPRD_DEMO_HOME`, which tests set; else under this user's
+/// state directory when its sockets fit there, and a private folder in
+/// `/tmp` when they would not.
 pub(crate) fn home() -> Result<PathBuf, Error> {
     if let Some(parent) = current().and_then(|profile| profile.root().parent()) {
         return Ok(parent.to_owned());
     }
+    if let Some(home) = std::env::var_os(profile::HOME_VARIABLE).filter(|home| !home.is_empty()) {
+        return Ok(PathBuf::from(home));
+    }
     let state = sheprd_client::local_path::state_dir().ok_or(Error::NoState)?;
-    Ok(state.join("demo"))
+    profile::home_in(state.join("demo"))
 }
 
 /// Handles `--demo` before anything else reads the environment: the
@@ -130,10 +135,17 @@ fn start(profile: Profile) -> Result<(), Error> {
     let journal = sheprd_demo::Journal::to_file(&profile.journal())?;
     let mut servers = Vec::new();
     for scene in sheprd_demo::Scene::ALL {
+        // Chats listen where the app looks for this computer's; another
+        // host's agents stay in their terminals.
+        let chats = servers
+            .is_empty()
+            .then(sheprd_chat_protocol::endpoint_dir)
+            .flatten();
         let host = sheprd_demo::Host {
             name: scene.host().to_owned(),
             scene,
             projects: profile.projects().join(scene.host()),
+            chats,
         };
         let server = sheprd_demo::Server::new(&host, journal.clone())?;
         // This computer's core is found at its socket, as a real one is.

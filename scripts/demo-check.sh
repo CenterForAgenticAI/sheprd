@@ -12,7 +12,9 @@ pid=""
 
 # Commands about demos run against the private state folder; commands for
 # the demo app run in its own profile's environment.
-outside() { env -i HOME="$root" XDG_STATE_HOME="$root" PATH=/usr/bin:/bin "$binary" "$@"; }
+outside() {
+  env -i HOME="$root" XDG_STATE_HOME="$root" SHEPRD_DEMO_HOME="$root/d" PATH=/usr/bin:/bin "$binary" "$@"
+}
 inside() {
   env -i HOME="$profile/home" XDG_STATE_HOME="$profile/state" \
     XDG_CONFIG_HOME="$profile/config" PATH=/usr/bin:/bin "$binary" "$@"

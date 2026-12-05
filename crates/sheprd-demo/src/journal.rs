@@ -32,6 +32,12 @@ pub enum Effect {
     Label,
     /// The shared workspaces and tabs written.
     Layout,
+    /// A permission request answered.
+    Answer,
+    /// A running turn stopped.
+    Cancel,
+    /// A chat's setting changed: its mode, model, or auto-accept.
+    Setting,
 }
 
 /// One recorded effect.

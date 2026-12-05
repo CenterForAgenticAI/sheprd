@@ -2,7 +2,10 @@
 //! output its shells show.
 
 use super::Builder;
-use crate::script::{Agent, Ending};
+use crate::{
+    chat::Story,
+    script::{Agent, Ending},
+};
 use sheprd_session::panes::Axis;
 
 type Result = std::result::Result<(), crate::Error>;
@@ -10,46 +13,9 @@ type Result = std::result::Result<(), crate::Error>;
 /// The demo's own computer: agents of four kinds across a web product.
 pub(super) fn studio(b: &mut Builder<'_>) -> Result {
     let (api, cwd) = b.workspace("acme-api")?;
-    let claude = b.agent(
-        &cwd,
-        "claude",
-        Agent::new(
-            "claude",
-            "Claude Code",
-            "opus",
-            "Add rate limiting to the login endpoint",
-            &[
-                "Read src/auth/login.rs",
-                "Read src/auth/session.rs",
-                "Search for existing middleware",
-                "Edit src/auth/limits.rs (+42 −3)",
-                "Edit src/auth/login.rs (+6 −1)",
-                "Run cargo test auth",
-                "Edit src/auth/limits.rs (+4 −2)",
-                "Run cargo test auth",
-            ],
-            Ending::Done,
-        )
-        .at(2, 6),
-    )?;
+    let claude = b.chat(&cwd, "claude", Story::RateLimits, true)?;
     let tests = b.shell(&cwd, "cargo test", &TEST_RUN)?;
-    let codex = b.agent(
-        &cwd,
-        "codex",
-        Agent::new(
-            "codex",
-            "Codex",
-            "gpt-5.5",
-            "Migrate the billing tables",
-            &[
-                "Read migrations/",
-                "Write migrations/0042_billing_cents.sql",
-                "Run psql -f migrations/0042_billing_cents.sql",
-            ],
-            Ending::Permission,
-        )
-        .at(2, 8),
-    )?;
+    let codex = b.chat(&cwd, "codex", Story::Billing, true)?;
     b.tab(&api, "Rate limits", claude, Some((Axis::Row, tests)))?;
     b.tab(&api, "Billing", codex, None)?;
 

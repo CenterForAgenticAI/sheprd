@@ -15,6 +15,13 @@ use std::{
 
 /// Set only in the demo app: its profile folder.
 pub(super) const VARIABLE: &str = "SHEPRD_DEMO_PROFILE";
+/// Where profiles go instead of the state directory, for tests.
+pub(super) const HOME_VARIABLE: &str = "SHEPRD_DEMO_HOME";
+/// The longest Unix socket path the system takes, less its terminator.
+const MAX_SOCKET_PATH: usize = 103;
+/// What follows the demo home in its longest socket path: a profile's name
+/// and a chat's socket (`<profile>/state/herdr/acp/<32 digits>.sock`).
+const LONGEST_SOCKET: usize = "/18f3a2b4c5d-1a2b3/state/herdr/acp/".len() + 32 + ".sock".len();
 /// Variables the demo app keeps from the launcher's environment: the
 /// language and log level, and what a Linux desktop needs to show a window
 /// and notifications. No token, socket, or path of the person's.
@@ -153,6 +160,35 @@ impl Profile {
     }
 }
 
+/// `preferred` when every demo socket fits under it, else a folder in
+/// `/tmp` of this user's alone, as SSH keeps its control sockets.
+#[cfg(unix)]
+pub(super) fn home_in(preferred: PathBuf) -> Result<PathBuf, Error> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    if preferred.as_os_str().len() + LONGEST_SOCKET <= MAX_SOCKET_PATH {
+        return Ok(preferred);
+    }
+    let uid = rustix::process::getuid().as_raw();
+    let dir = PathBuf::from(format!("/tmp/sheprd-demo-{uid}"));
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)?;
+    // Anyone may make a name in `/tmp` first: a link or another user's
+    // folder is refused rather than used.
+    let metadata = std::fs::symlink_metadata(&dir)?;
+    if !metadata.is_dir() || metadata.uid() != uid {
+        return Err(Error::Profile(dir));
+    }
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    Ok(dir)
+}
+
+#[cfg(not(unix))]
+pub(super) fn home_in(preferred: PathBuf) -> Result<PathBuf, Error> {
+    Ok(preferred)
+}
+
 /// Every profile under `home`, newest first.
 pub(crate) fn profiles(home: &Path) -> Vec<Profile> {
     let Ok(entries) = std::fs::read_dir(home) else {
@@ -200,7 +236,7 @@ pub(crate) fn launch(home: &Path) -> Result<Profile, Error> {
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
-    let profile = Profile::new(home.join(format!("{stamp}-{}", std::process::id())));
+    let profile = Profile::new(home.join(format!("{stamp:x}-{:x}", std::process::id())));
     profile.create()?;
     let mut command = sheprd_client::new_command(std::env::current_exe()?);
     command.arg(FLAG).env_clear();
@@ -209,11 +245,14 @@ pub(crate) fn launch(home: &Path) -> Result<Profile, Error> {
             command.env(name, value);
         }
     }
+    // What the demo app prints, such as why it could not start, stays in
+    // its profile.
+    let output = std::fs::File::create(profile.root.join("app.log"))?;
     command
         .envs(profile.environment())
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+        .stdout(output.try_clone()?)
+        .stderr(output);
     let mut child = command.spawn()?;
     // Reaped when it quits, so a long-lived app that started it keeps no
     // zombie; a launcher that exits first leaves it to the system.

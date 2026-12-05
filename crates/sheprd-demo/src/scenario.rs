@@ -55,10 +55,12 @@ pub(crate) fn populate(
     world: &mut World,
     scene: Scene,
     projects: &Path,
+    chats: Option<&Path>,
 ) -> Result<(), crate::Error> {
     let mut builder = Builder {
         world,
         projects,
+        chats,
         spaces: Spaces::default(),
         workspaces: 0,
         tabs: 0,
@@ -78,6 +80,7 @@ pub(crate) fn populate(
 pub(crate) struct Builder<'a> {
     world: &'a mut World,
     projects: &'a Path,
+    chats: Option<&'a Path>,
     spaces: Spaces,
     workspaces: u32,
     tabs: u32,
@@ -125,6 +128,48 @@ impl Builder<'_> {
         output: &[&str],
     ) -> Result<TerminalId, crate::Error> {
         self.terminal(cwd, &["zsh"], Program::Shell(Shell::new(command, output)))
+    }
+
+    /// An agent in a chat telling `story`, listening in the host's chat
+    /// folder; a plain scripted agent when the host has none.
+    fn chat(
+        &mut self,
+        cwd: &str,
+        command: &str,
+        story: crate::chat::Story,
+        working: bool,
+    ) -> Result<TerminalId, crate::Error> {
+        let Some(chats) = self.chats else {
+            let agent = Agent::new(
+                story.app(),
+                story.agent(),
+                "",
+                story.title(),
+                &["Thinking"],
+                Ending::Done,
+            );
+            return self.agent(cwd, command, agent);
+        };
+        let address = self.world.address();
+        let id = sheprd_chat_protocol::EndpointId::random();
+        let chat = std::sync::Arc::new(std::sync::Mutex::new(crate::chat::Chat::new(
+            &self.world.host,
+            &address,
+            self.world.journal.clone(),
+            story,
+            working,
+        )));
+        crate::chat::listen(
+            std::sync::Arc::clone(&chat),
+            &sheprd_chat_protocol::endpoint_path(chats, &id),
+        )?;
+        let mut term = Term::new(&address, cwd, &["sheprd-acp", command], Program::Chat(chat));
+        term.labels.insert(
+            sheprd_chat_protocol::TOKEN.to_owned(),
+            id.as_str().to_owned(),
+        );
+        self.world.add(term);
+        TerminalId::new(address).map_err(|_| crate::Error::Scenario)
     }
 
     /// A tab named `name` in `workspace` showing `first`, split along `axis`

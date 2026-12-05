@@ -139,7 +139,10 @@ Sheprd** entry, which both Windows installers add, runs this command through
 ### Demo
 
 A demo is a second Sheprd with made-up projects, terminals, and agents, in a
-profile of its own under `<state>/demo/` ([plan](demo-mode-plan.md)). It
+profile of its own ([plan](demo-mode-plan.md)): under `<state>/demo/`, or in
+a private `/tmp/sheprd-demo-<uid>` when its socket paths would not fit there
+(`SHEPRD_DEMO_HOME` overrides both, for tests). `app.log` in the profile holds
+what the demo app printed. It
 joins a made-up herdr-core, runs no program, reads none of your sign-ins,
 settings, or ports, and leaves your own sessions alone. The app menu's **Try
 the Demo…** and `sheprd --demo` open one too; in the demo, the menu and the

@@ -13,6 +13,10 @@ use std::{
     sync::mpsc::{SyncSender, TrySendError},
 };
 
+/// The pid a chat's made-up `sheprd-acp` reports: above every system's
+/// largest (Linux allows at most 2^22, macOS 99,999), so it names no process.
+const NO_PROCESS: i32 = 1_999_999_999;
+
 /// Bytes queued for one connection's writer.
 pub(crate) type Outbox = SyncSender<Vec<u8>>;
 
@@ -21,6 +25,8 @@ pub(crate) type Outbox = SyncSender<Vec<u8>>;
 pub(crate) enum Program {
     Agent(Agent),
     Shell(Shell),
+    /// An agent in a chat (`sheprd-acp`), whose status is its chat's.
+    Chat(crate::chat::Shared),
 }
 
 /// A terminal of the made-up core.
@@ -72,8 +78,21 @@ impl Term {
         if let Some(reason) = &self.finished {
             record["reason"] = json!(reason);
         }
-        if let Program::Agent(agent) = &self.program {
-            record["status"] = agent.status();
+        match &self.program {
+            Program::Agent(agent) => record["status"] = agent.status(),
+            Program::Chat(chat) => {
+                record["status"] = crate::chat::lock(chat).status();
+                // The app takes a terminal for a chat only while
+                // `sheprd-acp` is in front. Its pid is past any a system
+                // hands out, so nothing that looks it up finds a process.
+                record["foreground"] = json!({
+                    "argv": self.argv,
+                    "cwd": self.cwd,
+                    "name": "sheprd-acp",
+                    "pid": NO_PROCESS,
+                });
+            }
+            Program::Shell(_) => {}
         }
         record
     }
@@ -83,6 +102,10 @@ impl Term {
             Program::Agent(agent) => format!("{} · {}", agent.title, agent.task),
             Program::Shell(shell) if shell.command.is_empty() => "zsh".to_owned(),
             Program::Shell(shell) => shell.command.clone(),
+            Program::Chat(chat) => {
+                let status = crate::chat::lock(chat).status();
+                status["title"].as_str().unwrap_or_default().to_owned()
+            }
         }
     }
 
@@ -91,6 +114,7 @@ impl Term {
         match &self.program {
             Program::Agent(agent) => agent.lines(cwd),
             Program::Shell(shell) => shell.lines(cwd),
+            Program::Chat(chat) => crate::chat::lock(chat).lines(),
         }
     }
 
@@ -265,6 +289,7 @@ impl World {
                 let term = self.term(params)?;
                 let status = match &term.program {
                     Program::Agent(agent) => agent.status()["state"].clone(),
+                    Program::Chat(chat) => crate::chat::lock(chat).status()["state"].clone(),
                     Program::Shell(_) => Value::Null,
                 };
                 Ok(
@@ -386,6 +411,12 @@ impl World {
                 shell.typed.clear();
                 (Value::Null, None)
             }
+            Program::Chat(chat) => {
+                let mut chat = crate::chat::lock(chat);
+                let before = chat.status()["state"].clone();
+                chat.prompt(text.trim());
+                (before, Some(true))
+            }
         };
         self.changed(&address, Changed::Status);
         Ok(json!({"turn": turn, "status": status, "started": started}))
@@ -505,7 +536,7 @@ impl World {
                 agent.restart(None);
                 Changed::Status
             }
-            Program::Agent(_) => Changed::Nothing,
+            Program::Agent(_) | Program::Chat(_) => Changed::Nothing,
         };
         self.changed(&address, changed);
     }
@@ -558,6 +589,7 @@ impl World {
             let changed = match &mut term.program {
                 Program::Agent(agent) => agent.tick(),
                 Program::Shell(shell) => shell.tick(),
+                Program::Chat(chat) => crate::chat::lock(chat).tick(),
             };
             if changed != Changed::Nothing {
                 changes.push((term.address.clone(), changed));
@@ -579,6 +611,11 @@ impl World {
         let paint = term.paint();
         let status = match (&term.program, changed) {
             (Program::Agent(agent), Changed::Status) => Some((agent.status(), term.title())),
+            (Program::Chat(chat), Changed::Status) => {
+                // One lock at a time: the title reads the chat too.
+                let status = crate::chat::lock(chat).status();
+                Some((status, term.title()))
+            }
             _ => None,
         };
         let viewers: Vec<(u64, u32)> = self
