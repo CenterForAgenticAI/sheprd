@@ -129,3 +129,7 @@ sidebar-agent-watching = { $count ->
     [one] One guest is watching this shared session
    *[other] { $count } guests are watching this shared session
 }
+
+# Hovering the lock mark on a workspace row that comes from the Herdr desktop
+# app's read-only document.
+sidebar-herdr-app-read-only-hint = Owned by the Herdr app (read-only). Open new tabs and splits there.
