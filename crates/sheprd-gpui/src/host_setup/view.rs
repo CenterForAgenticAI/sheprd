@@ -486,13 +486,7 @@ fn render_done(theme: &Theme, run: &Run) -> Div {
     if let Some(error) = &run.local_failed {
         return body.child(fl!("host-setup-local-failed", error = error.localize()));
     }
-    let rows = run.hosts.iter().flat_map(|host| &host.rows);
-    let installed = (rows.clone())
-        .filter(|row| matches!(row.progress, Progress::Done))
-        .count();
-    let failed = rows
-        .filter(|row| matches!(row.progress, Progress::Failed(_)))
-        .count();
+    let (installed, failed) = tally(run);
     let signed = (run.sign_ins.iter())
         .filter(|sign_in| sign_in.answer == Answer::Signed)
         .count();
@@ -505,6 +499,13 @@ fn render_done(theme: &Theme, run: &Run) -> Div {
         skipped = skipped
     ));
     for host in &run.hosts {
+        if let Read::Failed(error) = &host.read {
+            body = body.child(div().text_color(rgb(theme.ink(FAILED))).child(fl!(
+                "host-setup-done-unread",
+                host = host.label.as_str(),
+                error = error.localize()
+            )));
+        }
         for row in &host.rows {
             if let Progress::Failed(error) = &row.progress {
                 body = body.child(div().text_color(rgb(theme.ink(FAILED))).child(fl!(
@@ -517,6 +518,22 @@ fn render_done(theme: &Theme, run: &Run) -> Div {
         }
     }
     body
+}
+
+/// How many items installed, and how many failed, counting a host that
+/// could not be read as one failure: it got nothing.
+pub(super) fn tally(run: &Run) -> (usize, usize) {
+    let rows = run.hosts.iter().flat_map(|host| &host.rows);
+    let installed = (rows.clone())
+        .filter(|row| matches!(row.progress, Progress::Done))
+        .count();
+    let failed = rows
+        .filter(|row| matches!(row.progress, Progress::Failed(_)))
+        .count();
+    let unread = (run.hosts.iter())
+        .filter(|host| matches!(host.read, Read::Failed(_)))
+        .count();
+    (installed, failed + unread)
 }
 
 fn item_text(item: Item, wanted: Option<&Wanted>) -> String {

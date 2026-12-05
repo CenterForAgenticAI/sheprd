@@ -16,6 +16,7 @@
 
 mod flow;
 mod install;
+mod local;
 mod open;
 mod plan;
 mod recipe;

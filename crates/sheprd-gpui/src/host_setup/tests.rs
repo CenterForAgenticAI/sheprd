@@ -2,17 +2,16 @@
 
 use super::{
     Answer, HostRow, Progress, Read, Row, Run, Stage,
-    flow::{advance, ask_sign_ins},
+    flow::{advance, ask_sign_ins, settle_check},
     install::clone_script,
     plan::{self, Cell, Item, Method, Need, Repo, Wanted},
     survey::{self, RepoState, Survey},
 };
 use crate::{automations::Machine, cloud_setup::Agent, teleport::Host};
 use sheprd_client::ConnectTarget;
-use std::{
-    process::Command,
-    sync::{Arc, atomic::AtomicBool},
-};
+#[cfg(unix)]
+use std::process::Command;
+use std::sync::{Arc, atomic::AtomicBool};
 
 fn repo(path: &str, url: &str) -> Repo {
     Repo {
@@ -32,8 +31,6 @@ fn a_report_reads_every_fact_and_skips_the_rest() {
                   repo\t1\tmissing\n\
                   repo\t2\toccupied\n\
                   repo\tx\tmissing\n\
-                  found\tcode/a\thttps://github.com/o/a\n\
-                  found\t../escape\thttps://github.com/o/b\n\
                   something new\n";
     let survey = survey::parse(report);
     assert_eq!(survey.system, "Linux x86_64");
@@ -56,7 +53,6 @@ fn a_report_reads_every_fact_and_skips_the_rest() {
             (2, RepoState::Occupied),
         ]
     );
-    assert_eq!(survey.found, [repo("code/a", "https://github.com/o/a")]);
 }
 
 #[test]
@@ -279,31 +275,29 @@ fn the_clone_quotes_the_folder_and_remote_and_never_prompts() {
     assert!(script.contains("GIT_TERMINAL_PROMPT=0"), "{script}");
 }
 
-/// The survey script, run by `/bin/sh` in a home of its own, finds the
-/// repository behind a linked worktree's folder and reports the state of
-/// each repository it is asked about.
+/// A home of its own with one repository at `code/app`, a linked worktree
+/// of it, and a folder that is not a checkout.
 #[cfg(unix)]
-#[test]
-fn the_survey_script_runs_in_a_shell() {
+fn home_with_a_repository() -> (tempfile::TempDir, std::path::PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     // Git reports resolved paths, so the home is too, as a real one is.
     let home = dir.path().canonicalize().unwrap();
     let git = |args: &[&str]| {
         let status = Command::new("git")
             .args(args)
-            .env("HOME", home.as_path())
+            .env("HOME", &home)
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .unwrap();
         assert!(status.status.success(), "{status:?}");
     };
-    let main = home.as_path().join("code/app");
+    let main = home.join("code/app");
     std::fs::create_dir_all(&main).unwrap();
-    let main_str = main.to_str().unwrap();
-    git(&["init", "-q", main_str]);
+    let main = main.to_str().unwrap();
+    git(&["init", "-q", main]);
     git(&[
         "-C",
-        main_str,
+        main,
         "remote",
         "add",
         "origin",
@@ -311,7 +305,7 @@ fn the_survey_script_runs_in_a_shell() {
     ]);
     git(&[
         "-C",
-        main_str,
+        main,
         "-c",
         "user.name=t",
         "-c",
@@ -322,27 +316,34 @@ fn the_survey_script_runs_in_a_shell() {
         "-m",
         "one",
     ]);
-    let linked = home.as_path().join("trees/app-feature");
+    let linked = home.join("trees/app-feature");
     git(&[
         "-C",
-        main_str,
+        main,
         "worktree",
         "add",
         "-q",
         linked.to_str().unwrap(),
     ]);
-    std::fs::create_dir_all(home.as_path().join("code/taken")).unwrap();
+    std::fs::create_dir_all(home.join("code/taken")).unwrap();
+    (dir, home)
+}
 
+/// The host script, run by `/bin/sh` in a home of its own, reports the
+/// state of each repository it is asked about.
+#[cfg(unix)]
+#[test]
+fn the_survey_script_runs_in_a_shell() {
+    let (_dir, home) = home_with_a_repository();
     let asked = [
         repo("code/app", "https://github.com/o/app"),
         repo("code/missing", "https://github.com/o/missing"),
         repo("code/taken", "https://github.com/o/taken"),
     ];
-    let roots = [linked.to_str().unwrap().to_owned()];
     let output = Command::new("/bin/sh")
         .arg("-c")
-        .arg(format!("set -eu\n{}", survey::script(&asked, &roots)))
-        .env("HOME", home.as_path())
+        .arg(format!("set -eu\n{}", survey::script(&asked)))
+        .env("HOME", &home)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .unwrap();
@@ -363,7 +364,66 @@ fn the_survey_script_runs_in_a_shell() {
             (2, RepoState::Occupied),
         ]
     );
-    assert_eq!(survey.found, [repo("code/app", "git@github.com:o/app.git")]);
+}
+
+/// This computer is read without a shell: a linked worktree's folder names
+/// its main checkout, a folder outside the home names nothing.
+#[cfg(unix)]
+#[test]
+fn this_computer_finds_the_repository_behind_a_worktree() {
+    let (_dir, home) = home_with_a_repository();
+    let found = super::local::repo_of(&home, &home.join("trees/app-feature"));
+    assert_eq!(found, Some(repo("code/app", "git@github.com:o/app.git")));
+    assert_eq!(super::local::repo_of(&home, &home.join("code/taken")), None);
+    let other_home = tempfile::tempdir().unwrap();
+    assert_eq!(
+        super::local::repo_of(other_home.path(), &home.join("code/app")),
+        None
+    );
+}
+
+#[test]
+fn a_check_that_lands_after_a_skip_changes_nothing_else() {
+    let mut setup = run(vec![host("one", Survey::default(), Vec::new())]);
+    setup.stage = Stage::SignIn;
+    let ask = |agent| super::SignIn {
+        host: 0,
+        agent,
+        answer: Answer::Asked,
+    };
+    setup.sign_ins = vec![ask(Agent::Claude), ask(Agent::Codex), ask(Agent::Gemini)];
+    setup.sign_ins[0].answer = Answer::Checking;
+    // Skipped while its check ran: the setup moves to the second.
+    setup.sign_ins[0].answer = Answer::Skipped;
+    advance(&mut setup);
+    assert_eq!(setup.current, 1);
+    settle_check(&mut setup, 0, true);
+    assert_eq!(setup.current, 1);
+    assert_eq!(setup.sign_ins[0].answer, Answer::Skipped);
+    // A check of the one asked now moves on once signed.
+    setup.sign_ins[1].answer = Answer::Checking;
+    settle_check(&mut setup, 1, false);
+    assert_eq!(
+        (setup.current, setup.sign_ins[1].answer),
+        (1, Answer::NotYet)
+    );
+    setup.sign_ins[1].answer = Answer::Checking;
+    settle_check(&mut setup, 1, true);
+    assert_eq!(setup.current, 2);
+}
+
+#[test]
+fn a_host_that_could_not_be_read_counts_as_a_failure() {
+    let mut unread = host("two", Survey::default(), Vec::new());
+    unread.read = Read::Failed(Arc::new(sheprd_client::Error::ScriptCancelled));
+    let done = Row {
+        item: Item::Core,
+        cell: Cell::Install(Method::Pinned),
+        picked: true,
+        progress: Progress::Done,
+    };
+    let setup = run(vec![host("one", Survey::default(), vec![done]), unread]);
+    assert_eq!(super::view::tally(&setup), (1, 1));
 }
 
 /// Unticking an item leaves it out; confirming runs the rest, and with

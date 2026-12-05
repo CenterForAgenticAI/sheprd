@@ -1,7 +1,7 @@
 //! One script per host that reports what it has: its system, the tools it
 //! installs with, herdr-core and `sheprd-acp`, each agent and whether it is
-//! signed in, and the repositories the setup asks about. On this computer
-//! it also finds the repositories behind the folders the window shows.
+//! signed in, and the repositories the setup asks about. This computer is
+//! read without a script (`local`).
 //!
 //! The report is one fact per line, its fields split by tabs, so a folder
 //! with spaces stays whole; a line this version does not know is skipped.
@@ -40,13 +40,12 @@ pub(crate) struct Survey {
     pub(crate) signed_in: Vec<Agent>,
     /// By index into the repositories asked about.
     pub(crate) repos: Vec<(usize, RepoState)>,
-    /// The repositories behind the folders asked about, on this computer.
+    /// The repositories behind the window's folders, on this computer.
     pub(crate) found: Vec<Repo>,
 }
 
-/// The script for a host: `repos` to look for under its home, and on this
-/// computer the `roots` whose repositories to find.
-pub(crate) fn script(repos: &[Repo], roots: &[String]) -> String {
+/// The script for a host: `repos` to look for under its home.
+pub(crate) fn script(repos: &[Repo]) -> String {
     let mut script = String::from(
         // i18n: data
         r#"printf 'system\t%s %s\n' "$(uname -s)" "$(uname -m)"
@@ -86,21 +85,6 @@ else printf 'repo\t{index}\tmissing\n'; fi
             path = shell_quote(&repo.path),
         ));
     }
-    for root in roots.iter().take(MAX_ROOTS) {
-        // The main checkout of a linked worktree, so every worktree of a
-        // repository names the same folder.
-        script.push_str(&format!(
-            // i18n: data
-            r#"common=$(git -C {root} rev-parse --path-format=absolute --git-common-dir 2>/dev/null || :)
-case "$common" in "$HOME"/*/.git)
-  top=${{common%/.git}}
-  url=$(git -C "$top" remote get-url origin 2>/dev/null || :)
-  if [ -n "$url" ]; then printf 'found\t%s\t%s\n' "${{top#"$HOME"/}}" "$url"; fi;;
-esac
-"#,
-            root = shell_quote(root),
-        ));
-    }
     script
 }
 
@@ -133,18 +117,6 @@ pub(crate) fn parse(report: &str) -> Survey {
                 };
                 if index < MAX_REPOS && !survey.repos.iter().any(|(known, _)| *known == index) {
                     survey.repos.push((index, state));
-                }
-            }
-            ["found", path, url] => {
-                let repo = Repo {
-                    path: (*path).to_owned(),
-                    url: clean(url),
-                };
-                let fits = !repo.path.is_empty()
-                    && !repo.path.split('/').any(|part| part == "..")
-                    && !repo.path.chars().any(char::is_control);
-                if fits && survey.found.len() < MAX_REPOS && !survey.found.contains(&repo) {
-                    survey.found.push(repo);
                 }
             }
             _ => {}

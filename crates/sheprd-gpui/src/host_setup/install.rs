@@ -46,10 +46,9 @@ impl Localize for Failed {
 pub(crate) fn survey(
     host: &Host,
     repos: &[Repo],
-    roots: &[String],
     cancelled: &AtomicBool,
 ) -> Result<survey::Survey, sheprd_client::Error> {
-    let report = host.capture_within(&survey::script(repos, roots), SURVEY_IDLE, cancelled)?;
+    let report = host.capture_within(&survey::script(repos), SURVEY_IDLE, cancelled)?;
     let report = &report[..report.len().min(survey::MAX_REPORT)];
     Ok(survey::parse(&String::from_utf8_lossy(report)))
 }
@@ -64,7 +63,7 @@ pub(crate) fn install(
     cancelled: &AtomicBool,
 ) -> Result<(), Failed> {
     match (item, method) {
-        (Item::Core, _) => crate::core_terminals::install::install(target)
+        (Item::Core, _) => crate::core_terminals::install::install_until(target, cancelled)
             .map(drop)
             .map_err(Failed::Core),
         (Item::Chats, _) => {

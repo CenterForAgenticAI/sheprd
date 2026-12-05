@@ -88,4 +88,6 @@ host-setup-done-body = { $installed ->
 }, { $skipped } skipped.
 # $item is what did not install; $error says why.
 host-setup-done-failure = { $host }: { $item }: { $error }
+# A host the setup could not read, so it set nothing up there.
+host-setup-done-unread = { $host }: could not read it, so nothing was set up: { $error }
 host-setup-local-failed = Could not read this computer: { $error }

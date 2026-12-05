@@ -2,12 +2,11 @@
 //! the hosts, installing on them a few at a time, and the sign-ins after.
 
 use super::{
-    Answer, HostRow, PARALLEL, Progress, Read, Row, Run, SignIn, Stage, install, plan,
+    Answer, HostRow, PARALLEL, Progress, Read, Row, Run, SignIn, Stage, install, local, plan,
     view::HostSetupWindow,
 };
-use crate::{core_terminals, teleport::Host, window::main_window::MainWindow};
+use crate::{core_terminals, window::main_window::MainWindow};
 use gpui::Context;
-use sheprd_client::ConnectTarget;
 use std::sync::{Arc, atomic::AtomicBool};
 
 impl HostSetupWindow {
@@ -33,11 +32,10 @@ impl HostSetupWindow {
             cancelled: cancelled.clone(),
             tasks: Vec::new(),
         };
-        let local = Host::new(&ConnectTarget::Local);
-        let work = cx.background_executor().spawn(async move {
-            let local = local.map_err(|_| sheprd_client::Error::ScriptUnsupported)?;
-            install::survey(&local, &[], &roots, &cancelled)
-        });
+        let home = std::env::home_dir().unwrap_or_default();
+        let work = cx
+            .background_executor()
+            .spawn(async move { local::survey(&home, &roots, &cancelled) });
         run.tasks.push(cx.spawn(async move |this, cx| {
             let read = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -126,7 +124,7 @@ impl HostSetupWindow {
         let repos = wanted.repos.clone();
         let work = cx
             .background_executor()
-            .spawn(async move { install::survey(&script_host, &repos, &[], &cancelled) });
+            .spawn(async move { install::survey(&script_host, &repos, &cancelled) });
         run.tasks.push(cx.spawn(async move |this, cx| {
             let read = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -328,15 +326,7 @@ impl HostSetupWindow {
                 let Some(run) = this.run_of(id) else {
                     return;
                 };
-                let Some(asking) = run.sign_ins.get_mut(current) else {
-                    return;
-                };
-                if matches!(signed, Ok(true)) {
-                    asking.answer = Answer::Signed;
-                    advance(run);
-                } else {
-                    asking.answer = Answer::NotYet;
-                }
+                settle_check(run, current, matches!(signed, Ok(true)));
                 cx.notify();
             });
         }));
@@ -399,6 +389,26 @@ pub(super) fn ask_sign_ins(run: &mut Run) {
     } else {
         Stage::SignIn
     };
+}
+
+/// Takes the answer of the check of sign-in `index`. A sign-in skipped
+/// while its check ran keeps that answer, and the setup stays where the
+/// skip moved it.
+pub(super) fn settle_check(run: &mut Run, index: usize, signed: bool) {
+    let Some(asking) = run.sign_ins.get_mut(index) else {
+        return;
+    };
+    if asking.answer != Answer::Checking {
+        return;
+    }
+    asking.answer = if signed {
+        Answer::Signed
+    } else {
+        Answer::NotYet
+    };
+    if signed && run.current == index {
+        advance(run);
+    }
 }
 
 /// Moves to the next sign-in not yet answered, or ends the setup.
