@@ -42,7 +42,7 @@ impl Localize for Failed {
 }
 
 /// Blocking: installs the pinned core on `target` unless it has one.
-fn install(target: &ConnectTarget) -> Result<Outcome, Failed> {
+pub(crate) fn install(target: &ConnectTarget) -> Result<Outcome, Failed> {
     // The install runs to its end; its idle bound stops a stalled one.
     let stop = AtomicBool::new(false);
     match target {
@@ -150,7 +150,7 @@ impl SheprdWindow {
     /// host the window could not reach is dialed anew; a connected core
     /// keeps its views and their history. A terminal asked for meanwhile
     /// keeps its place and waits for the new attempt.
-    fn core_installed(&mut self, host: &Host) {
+    pub(crate) fn core_installed(&mut self, host: &Host) {
         let terminals = &mut self.core_terminals;
         if terminals.backend_of(host).is_some() {
             return;
