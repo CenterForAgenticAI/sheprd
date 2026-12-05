@@ -101,6 +101,22 @@ fn a_plain_folder_and_a_kept_workspace_do_not_claim_the_repository() {
 }
 
 #[test]
+fn a_checkout_tmux_lists_does_not_claim_the_repository() {
+    // Listed only through tmux, with its repository read from Git: a new
+    // worktree there is tmux's to make, never Herdr 1's.
+    let layout = layout(vec![
+        workspace("tmux:new:0011", "/code/app", Some(false)),
+        workspace("tmux:chats", "/code/app", None),
+        workspace("kept", "/code/app", Some(false)),
+    ]);
+    let not_herdr_1 = |id: &str| id == "kept";
+    assert_eq!(
+        herdr_1_repository(&layout, &main_checkout(), None, not_herdr_1),
+        None
+    );
+}
+
+#[test]
 fn a_checkout_before_its_first_worktree_uses_the_existing_workspace() {
     let workspaces = layout(vec![workspace("w1", "/code/app", None)]);
     assert_eq!(

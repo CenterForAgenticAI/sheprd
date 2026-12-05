@@ -366,7 +366,7 @@ fn herdr_close_target_carries_wsl_distribution_and_session() {
 }
 
 #[test]
-fn a_workspace_holding_only_herdr_2_tabs_closes_them() {
+fn a_workspace_holding_only_herdr_2_or_tmux_tabs_closes_them() {
     let mut core_only = workspace("w7", "/code/app", None);
     core_only.terminals = vec![
         crate::hub::layout_terminal("core:tab:4", "editor"),
@@ -374,16 +374,25 @@ fn a_workspace_holding_only_herdr_2_tabs_closes_them() {
         crate::hub::layout_terminal("core:tab:4", "split"),
     ];
     assert_eq!(
-        crate::hub::core_tabs(&core_only),
+        crate::hub::backend_tabs(&core_only),
         Some(vec!["core:tab:4".to_owned(), "core:0000-74".to_owned()])
     );
     let mut mixed = core_only.clone();
     mixed
         .terminals
         .push(crate::hub::layout_terminal("t2", "zsh"));
-    assert_eq!(crate::hub::core_tabs(&mixed), None, "Herdr 1 closes it");
+    assert_eq!(crate::hub::backend_tabs(&mixed), None, "Herdr 1 closes it");
+    let mut tmux = workspace("tmux:new:00", "/code/app", None);
+    tmux.terminals = vec![crate::hub::layout_terminal("tmux:tab:3", "server")];
+    tmux.terminals
+        .push(crate::hub::layout_terminal("core:tab:4", "editor"));
     assert_eq!(
-        crate::hub::core_tabs(&workspace("w8", "/code/app", None)),
+        crate::hub::backend_tabs(&tmux),
+        Some(vec!["tmux:tab:3".to_owned(), "core:tab:4".to_owned()]),
+        "a phone's new tmux workspace closes by ending its terminals"
+    );
+    assert_eq!(
+        crate::hub::backend_tabs(&workspace("w8", "/code/app", None)),
         None,
         "nothing to close"
     );
