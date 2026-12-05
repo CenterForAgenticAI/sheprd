@@ -41,24 +41,36 @@ impl SheprdWindow {
                 .into_any_element()
         };
         let fold = self.chats.pane(pane_id).and_then(|chat| chat.earlier());
-        let Some(fold) = fold else {
-            return shown(cx);
-        };
-        if fold.hides(index) {
+        if let Some(fold) = fold
+            && fold.hides(index)
+        {
             return div().into_any_element();
         }
-        let row = shown(cx);
-        if index != fold.start {
-            return row;
+        let mut row = shown(cx);
+        if let Some(fold) = fold
+            && index == fold.start
+        {
+            // Full width, as a row alone is: a prompt keeps its side.
+            row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(self.render_chat_earlier(pane_id, fold, cx))
+                .child(row)
+                .into_any_element();
         }
-        // Full width, as a row alone is: a prompt keeps its side.
-        div()
-            .w_full()
-            .flex()
-            .flex_col()
-            .child(self.render_chat_earlier(pane_id, fold, cx))
-            .child(row)
-            .into_any_element()
+        if index == 0
+            && let Some(header) = self.render_chat_history_header(pane_id, cx)
+        {
+            row = div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(header)
+                .child(row)
+                .into_any_element();
+        }
+        row
     }
 
     fn render_chat_earlier(

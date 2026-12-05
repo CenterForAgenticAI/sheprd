@@ -276,12 +276,18 @@ fn behind(list: &ListState) -> f32 {
 }
 
 /// `list.splice`, keeping the list's top where it was when the entry it
-/// falls in is redrawn in place, such as a reply that grew: the list
-/// itself moves the top to that entry's start.
+/// falls in is redrawn in place, such as a reply that grew, or when older
+/// entries are prepended ahead of a non-empty list.
 pub(crate) fn splice_in_place(list: &ListState, range: Range<usize>, count: usize) {
+    let before = list.item_count();
     let top = list.logical_scroll_top();
     list.splice(range.clone(), count);
-    if range.len() == count && range.contains(&top.item_ix) {
+    if range == (0..0) && count > 0 && before > 0 {
+        list.scroll_to(ListOffset {
+            item_ix: top.item_ix + count,
+            offset_in_item: top.offset_in_item,
+        });
+    } else if range.len() == count && range.contains(&top.item_ix) {
         list.scroll_to(top);
     }
 }
