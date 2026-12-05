@@ -89,6 +89,7 @@ overview-meter-cpu = CPU
 overview-meter-memory = MEM
 overview-meter-gpu = GPU
 overview-meter-vram = VRAM
+overview-meter-disk = DISK
 overview-session-gone = 에이전트의 원래 세션이 더 이상 연결되어 있지 않습니다
 overview-tab-opening = 다른 탭을 아직 여는 중입니다
 overview-host-switch = 에이전트의 호스트로 바꿀 수 없습니다

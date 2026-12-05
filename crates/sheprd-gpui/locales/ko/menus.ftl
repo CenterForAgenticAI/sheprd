@@ -6,6 +6,7 @@ menus-command-palette = 명령 팔레트
 menus-settings = 설정
 menus-keyboard-shortcuts = 키보드 단축키
 menus-check-for-updates = 업데이트 확인...
+menus-update-all-sheprd = 모든 Sheprd 업데이트...
 menus-hide-herdr = Sheprd 가리기
 menus-hide-others = 기타 가리기
 menus-show-all = 모두 보기

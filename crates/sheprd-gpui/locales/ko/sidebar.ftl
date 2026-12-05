@@ -48,6 +48,7 @@ sidebar-rail-collapsed = { $host } (접힘)
 sidebar-origin-local = 이 컴퓨터
 sidebar-origin-ssh = SSH 호스트
 sidebar-origin-tailscale = SSH로 연결한 Tailscale 호스트
+sidebar-origin-relay = SSH로 연결한 릴레이 호스트
 sidebar-origin-wsl = WSL 배포판
 sidebar-origin-cloud = { $provider } { $noun ->
         [VM] VM
@@ -79,4 +80,6 @@ sidebar-origin-created-from = { $identifier }에서 만듦: { $title }
 sidebar-origin-created-from-id = { $identifier }에서 만듦
 sidebar-shared-checkout-hint = 연결된 워크트리가 아닙니다. { $workspace } 워크스페이스와 같은 폴더에서 작업하므로 둘 다 같은 파일과 브랜치를 봅니다. 따로 워크트리를 만들려면 마우스 오른쪽 버튼으로 클릭하세요.
 sidebar-shared-checkout-contended-hint = 에이전트가 이곳과 { $workspace } 워크스페이스에서 같은 폴더로 동시에 작업합니다. 서로의 변경을 덮어쓸 수 있습니다. 따로 워크트리를 만들려면 마우스 오른쪽 버튼으로 클릭하세요.
+sidebar-agent-watching = 게스트 { $count }명이 이 공유 세션을 보고 있습니다
+sidebar-herdr-app-read-only-hint = Herdr 앱이 관리합니다(읽기 전용). 새 탭과 분할은 Herdr 앱에서 여세요.
 sidebar-host-paused = 일시 정지

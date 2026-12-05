@@ -28,6 +28,7 @@ workspace-dialog-opens-in = { $machine }을(를) 만들고, 그곳에 저장소�
 workspace-dialog-close-note = 워크스페이스 { $count }개를 닫고 실행 중인 터미널을 끝냅니다. 체크아웃 파일과 브랜치는 지우지 않습니다.
 workspace-dialog-name = 이름
 workspace-dialog-branch = 브랜치
+workspace-dialog-base = 기준
 workspace-dialog-lands-in = 열 곳
 workspace-dialog-creates-on = 저장소 신뢰를 주지 않고 { $host }에서 { $base }(으)로 워크트리를 만듭니다:
 workspace-dialog-creates-on-clone = 저장소 신뢰를 주지 않고 { $host }에서 { $base }(으)로 워크트리를 만듭니다. 먼저 그곳에 저장소를 복제합니다:

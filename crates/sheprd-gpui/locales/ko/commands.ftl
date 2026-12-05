@@ -12,6 +12,7 @@ commands-close-window = 창 닫기
 commands-close-workspace = 워크스페이스 닫기
 commands-command-palette = 명령 팔레트
 commands-convert-to-chat = 에이전트를 채팅으로 옮기기
+commands-resume-chat = 이 프로젝트의 채팅 이어 가기…
 commands-copy-mode = 복사 모드
 commands-cycle-windows = 창 순환
 commands-decrease-font-size = 글꼴 크기 줄이기
