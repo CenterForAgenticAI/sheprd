@@ -7,6 +7,8 @@ pub enum Error {
     // keep-sorted start
     #[error("Could not run the demo's made-up core: {0}")]
     Core(#[from] sheprd_demo::Error),
+    #[error("The phone was not approved")]
+    Declined,
     #[error("Could not set up the demo profile: {0}")]
     Io(#[from] std::io::Error),
     #[error("The remote control daemon is not beside Sheprd, so no phone can see the demo")]

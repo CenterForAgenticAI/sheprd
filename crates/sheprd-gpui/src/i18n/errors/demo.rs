@@ -8,6 +8,7 @@ impl Localize for Error {
         match self {
             // keep-sorted start
             Self::Core(error) => fl!("error-demo-core", error = error.to_string()),
+            Self::Declined => fl!("error-demo-declined"),
             Self::Io(error) => fl!("error-demo-io", error = error.to_string()),
             Self::NoDaemon => fl!("error-demo-no-daemon"),
             Self::NoPhone => fl!("error-demo-no-phone"),

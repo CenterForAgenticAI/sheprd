@@ -2,6 +2,7 @@
 
 # $error is the system's text.
 error-demo-core = Could not run the demo's made-up core: { $error }
+error-demo-declined = The phone was not approved
 # $error is the system's text.
 error-demo-io = Could not set up the demo profile: { $error }
 error-demo-no-daemon = The remote control daemon is not beside Sheprd, so no phone can see the demo

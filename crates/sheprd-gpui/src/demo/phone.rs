@@ -146,14 +146,17 @@ fn free_port() -> std::io::Result<u16> {
 }
 
 /// A pairing link for `target`, and the claim answered once a phone makes
-/// it: approves the first phone that claims within `wait`, as the pairing
-/// dialog would. `link` is called with the link as soon as it is known.
-/// Blocking.
+/// it within `wait`. A simulator or emulator reaches only this computer's
+/// loopback, so its claim is approved as the pairing dialog would. A
+/// device on the network could be anyone's: `confirm` is shown its name
+/// and code and must say they match the phone. `link` is called with the
+/// link as soon as it is known. Blocking.
 pub(crate) fn pair(
     profile: &Profile,
     target: Target,
     wait: Duration,
     mut link: impl FnMut(&str),
+    confirm: impl FnOnce(&str, &str) -> bool,
 ) -> Result<String, Error> {
     let port = profile.phone_port().ok_or(Error::NoPhone)?;
     let address = control::address(&profile.remote_dir());
@@ -180,9 +183,10 @@ pub(crate) fn pair(
             device_name, code, ..
         }) = state
         {
+            let allow = target != Target::Device || confirm(&device_name, &code);
             let approve = Request::Approve {
                 id: offer.id.clone(),
-                allow: true,
+                allow,
                 code,
                 hosts: Vec::new(),
                 declined: Vec::new(),
@@ -190,7 +194,11 @@ pub(crate) fn pair(
                 fleet: None,
             };
             control::request(&address, &approve).map_err(Error::Pair)?;
-            return Ok(device_name);
+            return if allow {
+                Ok(device_name)
+            } else {
+                Err(Error::Declined)
+            };
         }
         std::thread::sleep(Duration::from_millis(500));
     }

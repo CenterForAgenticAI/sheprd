@@ -151,14 +151,35 @@ fn pair(home: &std::path::Path, target: demo::phone::Target) -> crate::Result<Ou
         .into_iter()
         .find(|profile| profile.phone().is_some() && profile.running())
         .ok_or(demo::Error::NoPhone)?;
-    let device = demo::phone::pair(&profile, target, demo::phone::CLAIM_WAIT, |link| {
-        // The phone needs the link before this command can answer.
-        // i18n: data
-        eprintln!("Open this pairing link on the phone; it is approved once claimed:\n{link}");
-    })?;
+    let device = demo::phone::pair(
+        &profile,
+        target,
+        demo::phone::CLAIM_WAIT,
+        |link| {
+            // The phone needs the link before this command can answer.
+            // i18n: data
+            eprintln!("Open this pairing link on the phone:\n{link}");
+        },
+        confirm,
+    )?;
     Output::data(
         // i18n: data
         format!("Paired {device} with the demo"),
         &serde_json::json!({ "device": device }),
     )
+}
+
+/// Asks in this terminal whether the phone that claimed is the one in hand:
+/// its name and the code both screens show. No terminal is no answer.
+fn confirm(device: &str, code: &str) -> bool {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return false;
+    }
+    // i18n: data
+    eprint!("{device} claimed the link with code {code}. Does the phone show this code? [y/N] ");
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer).is_ok()
+        && matches!(answer.trim(), "y" | "Y" | "yes")
 }
