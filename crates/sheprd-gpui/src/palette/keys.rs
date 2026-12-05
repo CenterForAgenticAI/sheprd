@@ -88,6 +88,11 @@ impl SheprdWindow {
         if palette.search.read(cx).is_composing() {
             return;
         }
+        if event.is_held && event.keystroke.key == "enter" {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         // A Go To navigation binding keeps its key; otherwise Alt and a
         // navigator letter filter by agent status without typing the letter.
         if navigation.is_none()

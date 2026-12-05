@@ -54,6 +54,11 @@ pub fn set_relay_proxy(proxy: Option<RelayProxy>) {
     *PROXY.write().unwrap_or_else(PoisonError::into_inner) = proxy;
 }
 
+/// The currently configured relay proxy, if any.
+pub(crate) fn current_proxy() -> Option<RelayProxy> {
+    PROXY.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
 /// The host name of the machine `id`.
 #[must_use]
 pub fn host_name(id: &str) -> String {
@@ -159,7 +164,7 @@ fn proxy_options(proxy: &RelayProxy) -> Option<Vec<String>> {
 /// expands `%` tokens even in a command line argument, and runs
 /// `ProxyCommand` through the shell, so what the shell expands inside
 /// double quotes is refused too.
-fn quoted(path: &Path) -> Option<String> {
+pub(crate) fn quoted(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     if !path.is_absolute() || text.contains(['"', '\n', '\r', '\0', '$', '`', '\\']) {
         return None;

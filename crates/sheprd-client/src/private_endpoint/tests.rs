@@ -152,3 +152,18 @@ fn nothing_listening_fails_to_connect() {
     let address = address();
     assert!(Connection::connect(&address.path, Duration::from_millis(50)).is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn split_and_cloned_closers_share_one_file_descriptor() {
+    let address = address();
+    let (_listener, server, _client) = pair(&address);
+    let (reader, writer, closer) = server.split().unwrap();
+    let cloned = closer.try_clone().unwrap();
+    let cloned_again = closer.try_clone().unwrap();
+    let fd = reader.raw_fd();
+    assert_eq!(writer.raw_fd(), fd);
+    assert_eq!(closer.raw_fd(), fd);
+    assert_eq!(cloned.raw_fd(), fd);
+    assert_eq!(cloned_again.raw_fd(), fd);
+}

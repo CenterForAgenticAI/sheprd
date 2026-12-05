@@ -4,6 +4,7 @@
 //! name the mode and auto-accepting a chat starts with; those go first, so
 //! the first prompt never runs in a mode the person did not pick.
 
+pub(crate) mod creations;
 pub(super) mod sources;
 
 pub(crate) use sources::{Error as SourceError, new_sources};
@@ -277,80 +278,131 @@ pub(super) fn offered(installed: Option<Vec<Agent>>) -> Vec<Agent> {
         .unwrap_or_else(|| Agent::ALL.to_vec())
 }
 
-/// `POST /api/v2/workspaces`.
+/// `POST /api/v2/workspaces`: answers once the workspace is made and its
+/// chat has its first prompt. `POST /api/v2/creations` runs the same in the
+/// background.
 pub(crate) async fn create_workspace(
     State(state): State<Shared>,
     device: Device,
     TypedFrom(origin): TypedFrom,
     Json(request): Json<NewWorkspace>,
 ) -> Result<Json<CreatedWorkspace>, ApiError> {
+    let checked = check(&state, request).await?;
+    let origin = TypedFrom::authenticated(origin, &device.0);
+    Ok(Json(checked.create(&state, origin, |_| {}).await?))
+}
+
+/// A request that passed every check made before anything is created.
+pub(crate) struct Checked {
+    agent: Agent,
+    branch: Option<String>,
+    request: NewWorkspace,
+    title: Option<String>,
+}
+
+/// Refuses what is wrong with `request` before anything is created, so a
+/// background creation refuses it while the form is still open.
+pub(crate) async fn check(state: &Shared, request: NewWorkspace) -> Result<Checked, ApiError> {
     check_prompt(&request.prompt)?;
-    let title = check_title(&request.title)?;
-    let (agent, mut branch) =
-        check_new_workspace(&state, &request.cwd, &request.branch, &request.agent).await?;
-    let (mut base, mut checkout) = (None, None);
-    if let Some(source) = request.source.clone() {
-        let cwd = std::path::PathBuf::from(&request.cwd);
-        match source {
-            sources::Source::Pull {
-                number,
-                head,
-                head_owner,
-            } => {
-                let fetched = tokio::task::spawn_blocking(move || {
-                    sources::fetch_pull(&cwd, number, &head, head_owner.as_deref())
-                })
-                .await
-                .map_err(|_| ApiError::Folder)??;
-                branch = Some(fetched.branch);
-                base = Some(fetched.base);
-            }
-            sources::Source::Checkout { path } => {
-                let found = tokio::task::spawn_blocking(move || sources::checkout_of(&cwd, &path))
-                    .await
-                    .map_err(|_| ApiError::Folder)??;
-                branch = None;
-                checkout = Some(found);
-            }
+    let title = check_title(&request.title)?.map(str::to_owned);
+    let (agent, branch) =
+        check_new_workspace(state, &request.cwd, &request.branch, &request.agent).await?;
+    Ok(Checked {
+        agent,
+        branch,
+        request,
+        title,
+    })
+}
+
+impl Checked {
+    /// The step a creation starts with.
+    pub(crate) fn first_step(&self) -> creations::Step {
+        match (&self.request.source, &self.branch) {
+            (Some(sources::Source::Pull { .. }), _) => creations::Step::Fetching,
+            (Some(sources::Source::Checkout { .. }), _) | (None, None) => creations::Step::Opening,
+            (None, Some(_)) => creations::Step::CheckingOut,
         }
     }
-    let shell = request.opens == Opens::Shell;
-    let created = state
-        .hub
-        .create_workspace(hub::NewWorkspace {
+
+    /// Creates the workspace, telling `step` what it does next.
+    pub(crate) async fn create(
+        self,
+        state: &Shared,
+        origin: Origin,
+        step: impl Fn(creations::Step),
+    ) -> Result<CreatedWorkspace, ApiError> {
+        let Self {
             agent,
-            base: base.as_deref(),
-            branch: branch.as_deref(),
-            checkout: checkout.as_deref(),
-            cwd: &request.cwd,
-            separate: request.separate,
-            session: request.session.as_deref(),
-            shell,
+            mut branch,
+            request,
             title,
-        })
-        .await?;
-    if shell {
-        return Ok(Json(CreatedWorkspace {
-            pane: Some(created.pane),
-            prompted: false,
-            started: true,
+        } = self;
+        let (mut base, mut checkout) = (None, None);
+        if let Some(source) = request.source.clone() {
+            let cwd = std::path::PathBuf::from(&request.cwd);
+            match source {
+                sources::Source::Pull {
+                    number,
+                    head,
+                    head_owner,
+                } => {
+                    step(creations::Step::Fetching);
+                    let fetched = tokio::task::spawn_blocking(move || {
+                        sources::fetch_pull(&cwd, number, &head, head_owner.as_deref())
+                    })
+                    .await
+                    .map_err(|_| ApiError::Folder)??;
+                    branch = Some(fetched.branch);
+                    base = Some(fetched.base);
+                }
+                sources::Source::Checkout { path } => {
+                    let found =
+                        tokio::task::spawn_blocking(move || sources::checkout_of(&cwd, &path))
+                            .await
+                            .map_err(|_| ApiError::Folder)??;
+                    branch = None;
+                    checkout = Some(found);
+                }
+            }
+        }
+        step(if branch.is_some() {
+            creations::Step::CheckingOut
+        } else {
+            creations::Step::Opening
+        });
+        let shell = request.opens == Opens::Shell;
+        let created = state
+            .hub
+            .create_workspace(hub::NewWorkspace {
+                agent,
+                base: base.as_deref(),
+                branch: branch.as_deref(),
+                checkout: checkout.as_deref(),
+                cwd: &request.cwd,
+                separate: request.separate,
+                session: request.session.as_deref(),
+                shell,
+                title: title.as_deref(),
+            })
+            .await?;
+        if shell {
+            return Ok(CreatedWorkspace {
+                pane: Some(created.pane),
+                prompted: false,
+                started: true,
+                workspace: created.workspace,
+            });
+        }
+        step(creations::Step::StartingChat);
+        let opened = open(state, created.pane, request.start, request.prompt, origin).await;
+        Ok(CreatedWorkspace {
+            pane: opened.pane,
+            prompted: opened.prompted,
+            started: opened.started,
             workspace: created.workspace,
-        }));
+        })
     }
-    let opened = open(
-        &state,
-        created.pane,
-        request.start,
-        request.prompt,
-        TypedFrom::authenticated(origin, &device.0),
-    )
-    .await;
-    Ok(Json(CreatedWorkspace {
-        pane: opened.pane,
-        prompted: opened.prompted,
-        started: opened.started,
-        workspace: created.workspace,
-    }))
 }
 
 /// `POST /api/v2/workspaces/{workspace}/chats`.

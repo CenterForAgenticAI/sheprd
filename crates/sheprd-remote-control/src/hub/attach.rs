@@ -1,6 +1,7 @@
 //! Sizing a terminal to a phone: a direct attach to the pane's terminal,
 //! which Herdr resizes to the attach's size for as long as it is held. A
-//! Herdr 2 terminal is held through its shared screen instead.
+//! Herdr 2 terminal is held through its shared screen instead, and a tmux
+//! terminal through a control client of its own.
 
 use super::{ApiMethod, Error, Hub, Result};
 use serde_json::json;
@@ -16,6 +17,8 @@ const RETRY: Duration = Duration::from_millis(250);
 pub(crate) enum TermHold {
     Core(Arc<super::core::Hold>),
     Herdr(TerminalAttach),
+    #[cfg(feature = "tmux")]
+    Tmux(super::tmux::Hold),
 }
 
 impl TermHold {
@@ -25,6 +28,8 @@ impl TermHold {
             // A recovered stream's new screen does not hold it yet.
             Self::Core(hold) => hold.is_held(),
             Self::Herdr(attach) => attach.is_attached(),
+            #[cfg(feature = "tmux")]
+            Self::Tmux(hold) => hold.is_attached(),
         }
     }
 
@@ -38,15 +43,17 @@ impl TermHold {
                     .unwrap_or(false)
             }
             Self::Herdr(attach) => attach.resize(cols, rows).is_ok(),
+            #[cfg(feature = "tmux")]
+            Self::Tmux(hold) => hold.resize(cols, rows),
         }
     }
 
-    /// Herdr 1's attach, which scrolls the terminal; a Herdr 2 view
-    /// scrolls its own reads.
+    /// Herdr 1's attach, which scrolls the terminal; a Herdr 2 or tmux
+    /// view scrolls its own reads.
     pub(crate) fn attach(&self) -> Option<&TerminalAttach> {
         match self {
-            Self::Core(_) => None,
             Self::Herdr(attach) => Some(attach),
+            _ => None,
         }
     }
 }
@@ -84,6 +91,15 @@ impl Hub {
                 .await
                 .map_err(|_| super::core::Error::Disconnected)??;
             return Ok(TermHold::Core(Arc::new(hold)));
+        }
+        #[cfg(feature = "tmux")]
+        if super::pane_backend(pane) == sheprd_backend::TerminalBackend::Tmux {
+            let pane = pane.to_owned();
+            let hold =
+                tokio::task::spawn_blocking(move || super::tmux::Hold::open(&pane, cols, rows))
+                    .await
+                    .map_err(|_| Error::NotConnected)??;
+            return Ok(TermHold::Tmux(hold));
         }
         // A named session's pane is asked of, and attached on, its socket.
         let (api, pane) = match self.session_for(ApiMethod::PaneGet, &json!({ "pane_id": pane }))? {

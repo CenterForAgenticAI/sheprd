@@ -25,6 +25,7 @@ mod panels;
 mod pinned;
 mod poll;
 mod rail;
+mod resume;
 mod rich;
 pub(crate) mod running;
 pub(crate) mod selection;

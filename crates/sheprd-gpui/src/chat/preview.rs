@@ -35,6 +35,7 @@ mod guests;
 mod input_resize;
 mod progress;
 mod pull_requests;
+mod resume;
 mod running;
 mod scroll;
 mod selection;
@@ -153,6 +154,7 @@ impl Options {
                 | "progress-before"
                 | "pull-requests"
                 | "pull-requests-before"
+                | "resume"
                 | "running"
                 | "running-open"
                 | "running-rail"
@@ -165,7 +167,7 @@ impl Options {
                 | "all"
         ) {
             bail!(
-                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
+                "HERDR_TEST_RICH_CHAT expects math, code, diagram, diagram-start, scroll-diagrams, scroll-code, effects, empty, activity, activity-open, running-rail, attachments, files, guests, questions, selection, user, widgets, widgets-end, jump, workspace-backend, t3, conversation, continued, continued-before, continued-open, existing, loading, input-resize, tool-pane, tools, turns, progress, progress-before, pull-requests, pull-requests-before, resume, running, running-open, steps, steps-open, state-completed, state-failed, state-stopped, state-waiting, or all"
             );
         }
         let hold = std::env::var("HERDR_TEST_RICH_CHAT_HOLD_MS")
@@ -239,6 +241,9 @@ async fn run(
     options: Options,
     cx: &mut AsyncApp,
 ) -> Result<()> {
+    if options.case == "resume" {
+        resume::prepare(cx).await?;
+    }
     handle.update(cx, |view, window, cx| install(view, window, cx, &options))??;
     let timer = cx.background_executor().clone();
     let deadline = Instant::now() + WAIT;
@@ -527,6 +532,9 @@ fn install(
     if options.case.starts_with("pull-requests") {
         pull_requests::apply(&mut transcript, options.case == "pull-requests");
     }
+    if options.case == "resume" {
+        resume::transcript(&mut transcript);
+    }
     if options.case.starts_with("running") {
         transcript.entries = running::entries();
         transcript.activities = running::activities(super::now_ms());
@@ -681,6 +689,9 @@ fn install(
             pane.composer = Some(input);
             pane.attachments = options.attach.clone();
         }
+    }
+    if options.case == "resume" {
+        view.open_chat_resume(PANE, window, cx);
     }
     window.set_window_title("Sheprd · Rich chat preview"); // i18n: data
     window.resize(size(

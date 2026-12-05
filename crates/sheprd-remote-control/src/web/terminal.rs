@@ -74,7 +74,7 @@ pub(crate) async fn read_screen(state: &Shared, pane: &str) -> Result<String, Ap
     Ok(read_scrolled(state, pane, 0, None).await?.text)
 }
 
-/// A Herdr 2 screen as one view scrolled it.
+/// A Herdr 2 or tmux screen as one view scrolled it.
 #[derive(Debug, Default)]
 pub(crate) struct Scrolled {
     pub(crate) text: String,
@@ -87,8 +87,9 @@ pub(crate) struct Scrolled {
 }
 
 /// The pane's screen `up` lines into its history, for a view that last
-/// read at `since` lines pushed: only a Herdr 2 pane scrolls its reads
-/// and counts its history; Herdr 1's attach scrolls the terminal itself.
+/// read at `since` lines pushed: only a Herdr 2 or tmux pane scrolls its
+/// reads and keeps a scrolled view on its lines (tmux's only while its
+/// history grows); Herdr 1's attach scrolls the terminal itself.
 pub(crate) async fn read_scrolled(
     state: &Shared,
     pane: &str,

@@ -7,6 +7,9 @@ fn listening_ports_are_vertically_centered_in_the_status_bar(cx: &mut TestAppCon
     let (view, cx) = cx.add_window_view(|window, cx| {
         let mut view = fixture_window(window, cx);
         view.sidebar_visible = false;
+        // Every port stays in the bar, however narrow, rather than leaving
+        // for its shelf: this measures the bar's own row.
+        view.config.status_bar.overflow = crate::config::status_bar::Overflow::Shrink;
         let snapshot = std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap());
         snapshot.focused_workspace_id = Some("w0".into());
         view.listening_ports.seed(

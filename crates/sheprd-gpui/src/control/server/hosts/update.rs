@@ -65,6 +65,7 @@ pub(super) fn ask(
             "A dialog is open in the window; close it first",
         );
     }
+    view.menu.opened_without_user_gesture = true;
     super::super::work::bring_forward(window, cx);
     Response::Host {
         reply: Reply::Update {

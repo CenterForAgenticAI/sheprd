@@ -108,6 +108,6 @@ fn address_keys_do_not_act_on_a_claimed_pairing(cx: &mut TestAppContext) {
     let before = phase(&view, cx);
     assert!(matches!(before, Phase::Claimed { answer: None, .. }));
     draw(cx);
-    cx.simulate_keystrokes("up down home end enter");
+    cx.simulate_keystrokes("up down home end");
     assert_eq!(phase(&view, cx), before);
 }

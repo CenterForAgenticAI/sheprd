@@ -17,6 +17,7 @@ menu-page-close = Close
 menu-page-create-cloud-machines = Create cloud machines
 menu-page-destroy-cloud-devices = Destroy cloud devices
 menu-page-devices = Devices
+menu-page-device-route = Device connection route
 menu-page-device-theme = Device theme
 menu-page-rename-workspace = Rename workspace
 menu-page-close-workspace = Close workspace

@@ -2,8 +2,8 @@
 //! phone closes a workspace, or deletes its linked worktree and closes it,
 //! as Sheprd's workspace menu does. Herdr 1 does both through its API; a
 //! workspace Sheprd keeps for Herdr 2 is Sheprd's to change, while it runs;
-//! one listed only for Herdr 2 terminals closes by ending them. A space of
-//! the Herdr app is that app's: Sheprd never changes one.
+//! one listed only for Herdr 2 or tmux terminals closes by ending them. A
+//! space of the Herdr app is that app's: Sheprd never changes one.
 //!
 //! A checkout with uncommitted changes stays unless the phone asks with
 //! `?discard=true`, which it sends only once the person confirmed losing
@@ -181,14 +181,14 @@ pub(super) async fn remove_worktree(
 }
 
 async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<Value>, ApiError> {
-    let (cwd, worktree, target, core_tabs) = {
+    let (cwd, worktree, target, backend_tabs) = {
         let layout = state.hub.layout();
         let listed = layout.workspace(&workspace).ok_or(ApiError::NotFound)?;
         (
             listed.cwd.clone(),
             listed.worktree.clone(),
             state.hub.workspace_target(listed.session.as_deref()),
-            crate::hub::core_tabs(listed),
+            crate::hub::backend_tabs(listed),
         )
     };
     if crate::hub::herdr_app_space(&workspace) {
@@ -223,10 +223,10 @@ async fn act(state: &Shared, workspace: String, action: Action) -> Result<Json<V
         crate::native::changes::arrange(state, keeper, action.op(workspace)).await?;
         return Ok(Json(json!({})));
     }
-    // Only Herdr 2 terminals keep it listed, and Herdr 1, which may not
-    // even run, has nothing to close: closing it ends them.
+    // Only Herdr 2 or tmux terminals keep it listed, and Herdr 1, which
+    // may not even run, has nothing to close: closing it ends them.
     if action == Action::Close
-        && let Some(tabs) = core_tabs
+        && let Some(tabs) = backend_tabs
     {
         for tab in tabs {
             state

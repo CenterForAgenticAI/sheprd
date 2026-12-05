@@ -33,6 +33,8 @@ mod harnesses;
 mod link;
 mod list;
 pub(crate) mod modes;
+#[cfg(feature = "mockup")]
+pub(crate) mod notes;
 pub(crate) mod page;
 pub(crate) mod pasted;
 mod pick;
@@ -44,6 +46,7 @@ mod rail_folds;
 mod reader;
 mod remote_route;
 mod restore;
+pub(crate) mod resume;
 mod rich;
 pub(crate) mod screen_link;
 mod selection;

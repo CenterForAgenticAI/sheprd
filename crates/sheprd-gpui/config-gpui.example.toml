@@ -901,6 +901,11 @@ message_effects = true
 # theme = "label"
 # shortcuts = "label"
 # report_issue = "label"
+# When the items no longer fit on one row: "shelf" moves the least important
+# ones (Report issue first, then Shortcuts, Theme, ...) behind a "+N" button
+# whose shelf lists them by group; "shrink" keeps them all, shrinking labels
+# and clipping the rest.
+# overflow = "shelf"
 
 # Mods: sandboxed Luau folders in <config>/sheprd/gpui-mods that add status
 # bar items, sidebar sections, and palette commands (docs/mods.md).

@@ -314,6 +314,7 @@ impl SheprdWindow {
             resize_mode: false,
             review_files_width: crate::panel_resize::REVIEW_FILES,
             reviews: Default::default(),
+            route_prober: Default::default(),
             #[cfg(feature = "cloud")]
             sandbox_image_builds: Default::default(),
             scrollbar_drag: None,
@@ -335,6 +336,7 @@ impl SheprdWindow {
             sidebar_folded: Default::default(),
             sidebar_modified: false,
             sidebar_nested_reveal: Default::default(),
+            sidebar_nested_tab_reorder: Default::default(),
             sidebar_pin_reveal: Default::default(),
             sidebar_preferences: None,
             sidebar_revealed: Default::default(),
@@ -352,6 +354,7 @@ impl SheprdWindow {
             split_cursor: None,
             split_drag: None,
             status_bar_visible,
+            status_overflow: Default::default(),
             strip_navigation_fits: true,
             surface_signal,
             system_load: Default::default(),

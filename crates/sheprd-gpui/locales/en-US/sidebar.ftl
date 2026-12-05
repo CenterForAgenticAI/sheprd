@@ -74,6 +74,7 @@ sidebar-rail-collapsed = { $host } (collapsed)
 sidebar-origin-local = This machine
 sidebar-origin-ssh = SSH host
 sidebar-origin-tailscale = Tailscale host over SSH
+sidebar-origin-relay = Relay host over SSH
 sidebar-origin-wsl = WSL distribution
 sidebar-origin-cloud = { $provider } { $noun ->
         [VM] VM
@@ -129,3 +130,7 @@ sidebar-agent-watching = { $count ->
     [one] One guest is watching this shared session
    *[other] { $count } guests are watching this shared session
 }
+
+# Hovering the lock mark on a workspace row that comes from the Herdr desktop
+# app's read-only document.
+sidebar-herdr-app-read-only-hint = Owned by the Herdr app (read-only). Open new tabs and splits there.

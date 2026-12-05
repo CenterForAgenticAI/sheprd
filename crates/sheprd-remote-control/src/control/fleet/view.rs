@@ -54,6 +54,11 @@ pub struct HostView {
     /// when the fleet lets it in there; through `relay-connect`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
+    /// The host's trusted SSH host keys (`TYPE BASE64`), from its signed
+    /// record: used to match a fleet host against saved SSH profiles so one
+    /// machine is not duplicated in the sidebar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ssh_host_keys: Vec<String>,
     pub rev: u64,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
@@ -99,6 +104,7 @@ impl View {
                         .allowed(id, me)
                         .then(|| target(&host.intro.user, &host.record.route))
                         .flatten(),
+                    ssh_host_keys: host.record.ssh_host_keys.clone(),
                     rev: host.record.rev,
                     held: host.held,
                     flagged: host.flagged,

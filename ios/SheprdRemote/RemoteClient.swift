@@ -269,6 +269,16 @@ final class RemoteClient: Sendable {
         return try await send("POST", "/api/v2/workspaces", body: request, bearer: bearer, timeout: fetches ? 100 : 30)
     }
 
+    /// Starts creating in the background: answers as soon as the request
+    /// is checked. A computer too old for it answers 404.
+    func startCreation(_ request: NewWorkspaceRequest, bearer: String) async throws -> CreationAccepted {
+        try await send("POST", "/api/v2/creations", body: request, bearer: bearer, timeout: 15)
+    }
+
+    func creation(_ id: String, bearer: String) async throws -> CreationStatus {
+        try await send("GET", "/api/v2/creations/\(Self.segment(id))", bearer: bearer, timeout: 10)
+    }
+
     func startChat(_ request: NewChatRequest, workspace: String, bearer: String) async throws -> Created {
         try await send("POST", "/api/v2/workspaces/\(Self.segment(workspace))/chats", body: request, bearer: bearer, timeout: 30)
     }

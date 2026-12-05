@@ -76,6 +76,8 @@ fn a_host_with_a_gpu_adds_a_line_and_a_status_item_once_shown(cx: &mut gpui::Tes
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.status_bar_visible = true;
+            // In the bar itself, not on its shelf, however narrow the window.
+            view.config.status_bar.overflow = crate::config::status_bar::Overflow::Shrink;
             cx.notify();
         });
         full_draw(window, cx).clear(cx);

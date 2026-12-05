@@ -59,6 +59,37 @@ fn chat_refuses_what_it_does_not_know() {
 }
 
 #[test]
+fn chat_resume_lists_or_continues_a_session() {
+    let resume = |pane: Option<&str>, cwd: Option<&str>, session: Option<&str>, all: bool| {
+        ControlCommand::Chat(ChatCommand::Resume {
+            pane: pane.map(Into::into),
+            cwd: cwd.map(Into::into),
+            session: session.map(Into::into),
+            all,
+        })
+    };
+    assert_eq!(
+        command(&["chat", "resume"]),
+        resume(None, None, None, false)
+    );
+    assert_eq!(
+        command(&["chat", "resume", "--cwd", "/code/app", "--pane", "w1:p2"]),
+        resume(Some("w1:p2"), Some("/code/app"), None, false)
+    );
+    assert_eq!(
+        command(&["chat", "resume", "--all"]),
+        resume(None, None, None, true)
+    );
+    assert_eq!(
+        command(&["chat", "resume", "abc-1", "--pane", "core:t7"]),
+        resume(Some("core:t7"), None, Some("abc-1"), false)
+    );
+    assert!(parse(&["chat", "resume", "--all", "abc-1"]).is_err());
+    assert!(parse(&["chat", "resume", "--all", "--cwd", "/code"]).is_err());
+    assert!(parse(&["chat", "resume", "abc-1", "abc-2"]).is_err());
+}
+
+#[test]
 fn chat_convert_takes_an_optional_pane() {
     assert_eq!(
         command(&["chat", "convert"]),
