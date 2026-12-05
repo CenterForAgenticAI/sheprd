@@ -49,6 +49,20 @@ fn plain_ctrl_v(keystroke: &Keystroke) -> bool {
 }
 
 impl SheprdWindow {
+    /// A focused child terminal handles Escape before the window's bubbling
+    /// key handler. Capture a lifted sidebar tab drag at the root first.
+    pub(super) fn capture_nested_tab_escape(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "escape" && self.cancel_nested_tab_drag(cx) {
+            cx.stop_propagation();
+            window.prevent_default();
+        }
+    }
+
     pub(crate) fn open_terminal_link(
         &mut self,
         event: &gpui::ClickEvent,
@@ -383,7 +397,8 @@ impl SheprdWindow {
         }
         self.clear_retained_selection(cx);
         if event.keystroke.key == "escape"
-            && (self.cancel_workspace_drag(cx)
+            && (self.cancel_nested_tab_drag(cx)
+                | self.cancel_workspace_drag(cx)
                 | self.cancel_device_drag(cx)
                 | self.cancel_tab_drag(cx))
         {

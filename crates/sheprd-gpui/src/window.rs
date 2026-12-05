@@ -62,7 +62,7 @@ mod skill_offer;
 mod sound;
 mod status_bar;
 pub(crate) mod system_notifications;
-mod tab_drag;
+pub(crate) mod tab_drag;
 #[cfg(target_os = "macos")]
 mod tab_float;
 mod tab_ghost;
@@ -432,6 +432,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) sidebar_folded: std::cell::Cell<bool>,
     pub(crate) sidebar_modified: bool,
     pub(crate) sidebar_nested_reveal: sidebar::NestedReveal,
+    pub(crate) sidebar_nested_tab_reorder: sidebar::NestedTabReorder,
     /// A spaces row revealed last frame, which the next render moves out from
     /// under the pinned host header if it landed there.
     pub(crate) sidebar_pin_reveal: std::cell::Cell<Option<usize>>,
