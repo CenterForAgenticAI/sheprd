@@ -205,6 +205,66 @@ Stress is the slowness test. With a seed, the same load can be replayed after
 a fix, and `sheprd demo stats` plus the existing frame-timing output give the
 before and after numbers.
 
+## Every activity bar screen has demo data
+
+The owner decided (2026-12-05) that the demo covers every screen in the
+activity bar (`ActivityPanel`), not only the workspaces. Each screen gets
+made-up data through the seam nearest its source, so the screen's own code
+runs unchanged:
+
+| Screen | Real source | Demo source |
+| --- | --- | --- |
+| Workspaces, Overview | herdr-core terminals and the spaces document | The fake core (done in the spike) |
+| Pull requests, Issues, Tasks (orchestrator) | `sheprd-github`'s REST and GraphQL calls, plus the GitLab and Beads readers, for each repository's remote | Projects become real Git repositories in the profile, with a `github.com/acme/...` remote. `sheprd-github` gets one process-wide transport hook, grown from `fake_graphql`, that answers every call from the scenario without opening a socket. The orchestrator's SQLite database fills itself as it would with real data. |
+| Security | Dependabot alerts through the same GitHub calls | The same hook |
+| Automations | `sheprd-automate --json` reports for each host | A demo report source with scripts, schedules, and past runs |
+| Ports, and the port chips on workspaces | `local_ports/scan.rs` (the `listeners` crate) and `listening_ports` (`sh -s` with `lsof` or `ss`) | Listeners and processes from the scenario; neither scanner runs |
+| Usage | `sheprd-usage` providers reading sign-ins | `Host::Demo` reports that drain as agents work |
+| Traces | `sheprd-traces` indexing Claude Code and Codex session files | Made-up session files in the profile's home; the real indexer reads them |
+| Memory | `sheprd-memory` SQLite for each repository | Entries written through its API into the profile's repositories |
+| Chats | `sheprd-acp` endpoints | The fake chat server (phase 3) |
+| Devices, system load | `system_load` sampling over SSH or locally | Samples from the scenario |
+| Mod apps | The person's mods | One sample mod shipped with the demo |
+
+A new activity bar screen is not done until it has demo data. The
+tripwire test checks every screen: it opens each `ActivityPanel` in the demo
+and expects no real scanner, process, or network call.
+
+## Beyond demos: screenshots, screencasts, and tests
+
+The same profile and scenarios replace today's one-off setups:
+
+- **PR screenshots.** These currently need temporary, uncommitted
+  `#[cfg(feature = "mockup")]` hooks that seed one view (see the sidebar,
+  status bar, and orchestrator capture recipes in the repository's memory).
+  Instead, `sheprd --demo --scenario NAME` opens the state wanted, the demo's
+  control socket selects the screen (`sheprd ui`, `tab focus`, an activity
+  panel), and a native capture takes the shot.
+- **Screencasts.** The `screencast` skill records a demo in a virtual Mac:
+  a seeded scenario and a manual clock give the same video every take, with
+  nothing private on screen.
+- **Behavior tests.** An opt-in integration test starts the demo app on a
+  scenario, drives it through the control socket, and checks two things:
+  what the app shows (`--json` output) and what it would have done
+  (`sheprd demo journal --json`).
+- **Performance.** The `stress` preset under `--release`, with a fixed seed,
+  gives a load that can be repeated before and after a fix.
+
+What that needs, beyond the phases below:
+
+- **Scenarios as data.** A built-in scenario is a name: `tour`, `stress`,
+  or a narrow one such as `pr-failing-checks`. A scenario can also be a
+  TOML file that names only what a shot or test needs (hosts, projects,
+  agents with scripts, PRs, ports, usage). The built-in ones are written in
+  that same format.
+- **`--clock manual`.** Nothing moves until `sheprd demo tick [N]` or
+  `sheprd demo set AGENT STATE`, so a capture or an assertion sees an exact
+  frame.
+- **`--bare`.** Hides the demo banner (and keeps the demo icon) for
+  screenshots, like the iOS `-hideDemoBar`.
+- **`--profile DIR`.** Reuses a profile, so a test can start from state it
+  prepared. Tests run in a temporary directory and leave nothing behind.
+
 ## Phases (one PR each)
 
 0. **Spike (1–2 days).** A fake herdr-core on the sandbox `HC_SOCKET`, in a
@@ -226,11 +286,17 @@ before and after numbers.
      what the fake has to match.
 3. **Chats.** The fake chat server, rich scripts, and interactive prompts and
    permissions.
-4. **Data surfaces.** Usage, GitHub and the orchestrator, traces, memory,
-   and the devices overview.
+4. **Activity bar screens.** Every screen in the table above, plus the
+   tripwire test that opens each one. Split into PRs by source: GitHub
+   (pull requests, issues, tasks, security), then ports and load, then usage,
+   traces, and memory, then automations and the sample mod.
 5. **Journal.** The tab, `sheprd demo journal`, and `deliveries()` in tests.
-6. **Performance.** Presets, `--seed`, and `sheprd demo stats`, with a perf
-   check under `--release`.
+6. **Scenarios and tooling.**
+   - Scenario files, `--scenario`, `--seed`, `--clock manual`, `--bare`,
+     `--profile`, and `sheprd demo tick|set|stats`.
+   - The stress preset and a performance check under `--release`.
+   - Switching the screenshot recipes and the `screencast` skill to the
+     demo.
 7. **Onboarding.** The owner decided (2026-12-05) that this phase waits for
    PR #1733 (`feat/onboarding-tour`) to merge. Until then, the demo is
    reached only from the menu and the command line. The phase adds:
