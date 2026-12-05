@@ -273,6 +273,71 @@ fn show_more_unfolds_the_message_excerpt_in_place(cx: &mut TestAppContext) {
     assert!(cx.opened_url().is_none());
 }
 
+#[gpui::test]
+fn tab_reaches_show_more_and_enter_unfolds_the_excerpt(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let prompt = format!("Review the release\n\n{}", "Check this step.\n".repeat(14));
+    let entry = user(1, &prompt);
+    let _stream = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), vec![entry]), cx);
+    let folded = cx.debug_bounds("chat-message-excerpt").unwrap().size.height;
+    let press = |key: &str, cx: &mut gpui::VisualTestContext| {
+        let keystroke = crate::keymap::parse_keystroke(key).unwrap();
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        overlay::poll(&view, &program, cx);
+    };
+    // Open, then Show more.
+    cx.simulate_keystrokes("tab");
+    overlay::poll(&view, &program, cx);
+    cx.simulate_keystrokes("tab");
+    overlay::poll(&view, &program, cx);
+    press("enter", cx);
+    let unfolded = cx.debug_bounds("chat-message-excerpt").unwrap().size.height;
+    assert!(unfolded > folded * 4., "{folded:?} -> {unfolded:?}");
+    assert!(cx.opened_url().is_none());
+    // Focus stays on the toggle, and Shift-Tab steps back to Open.
+    cx.simulate_keystrokes("shift-tab");
+    overlay::poll(&view, &program, cx);
+    press("enter", cx);
+    wait_until(|| {
+        cx.run_until_parked();
+        cx.opened_url().is_some()
+    });
+}
+
+#[gpui::test]
+fn the_shown_excerpt_is_selectable_and_hidden_lines_stay_out(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let steps: Vec<String> = (1..=45).map(|n| format!("step {n}")).collect();
+    let prompt = format!("Review the release\n\n{}", steps.join("\n"));
+    let entry = user(1, &prompt);
+    let _stream = overlay::attach_with(&view, &program, snapshot(cursor(1, 0), vec![entry]), cx);
+    let text = |cx: &mut gpui::VisualTestContext| {
+        view.update(cx, |view, _| {
+            let pane = view.chats.pane_mut("w1:p1").unwrap();
+            pane.selection.select_all(pane.prepared.text());
+            pane.selection
+                .text(pane.prepared.text())
+                .unwrap_or_default()
+        })
+    };
+    let folded = text(cx);
+    assert!(folded.contains("step 1\nstep 2"), "{folded}");
+    assert!(!folded.contains("step 3"), "{folded}");
+    let toggle = cx.debug_bounds("chat-message-toggle").unwrap();
+    cx.simulate_click(toggle.center(), Modifiers::default());
+    overlay::poll(&view, &program, cx);
+    let unfolded = text(cx);
+    assert!(unfolded.contains("step 39\nstep 40"), "{unfolded}");
+    assert!(!unfolded.contains("step 41"), "{unfolded}");
+}
+
 fn open_long_prompt(key: Option<&str>, cx: &mut TestAppContext) {
     let (view, _peer, cx) = overlay::open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -290,7 +355,12 @@ fn open_long_prompt(key: Option<&str>, cx: &mut TestAppContext) {
     assert!(cx.opened_url().is_none());
     let button = cx.debug_bounds("chat-open-message").unwrap();
     if let Some(key) = key {
-        cx.simulate_keystrokes(if key == "space" { "shift-tab" } else { "tab" });
+        // Shift-Tab from the composer reaches Show more first, then Open.
+        cx.simulate_keystrokes(if key == "space" {
+            "shift-tab shift-tab"
+        } else {
+            "tab"
+        });
         overlay::poll(&view, &program, cx);
         let keystroke = crate::keymap::parse_keystroke(key).unwrap();
         cx.simulate_event(gpui::KeyDownEvent {

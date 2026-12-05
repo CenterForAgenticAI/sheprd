@@ -31,18 +31,31 @@ const SHOWN_LINES: usize = 40;
 const LINE_CHARS: usize = 500;
 /// Rows the folded excerpt wraps to.
 const FOLDED_ROWS: usize = 2;
+/// Where the excerpt's text sits in the selection document, between the
+/// preview line and the attachments.
+pub(super) const EXCERPT: Region = Region::Body(2);
 
 #[derive(Debug)]
 pub(crate) struct UserTextFile {
     pub(super) attachments: String,
     pub(super) preview: String,
     /// What follows the preview, up to [`SHOWN_LINES`] lines.
-    excerpt: Vec<SharedString>,
+    pub(super) excerpt: Vec<SharedString>,
+    /// The first non-blank excerpt lines, enough to fill the folded rows.
+    pub(super) folded: String,
     /// The lines after the excerpt, which only the file shows.
     hidden: usize,
     lines: usize,
     text: Arc<str>,
     focus: OnceCell<FocusHandle>,
+    toggle_focus: OnceCell<FocusHandle>,
+}
+
+/// A keyboard stop on a message card, in the order Tab visits them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Stop {
+    Open,
+    Toggle,
 }
 
 impl UserTextFile {
@@ -60,28 +73,41 @@ impl UserTextFile {
             .lines()
             .skip(skip)
             .skip_while(|line| line.trim().is_empty());
-        let excerpt = rest.by_ref().take(SHOWN_LINES).map(excerpt_line).collect();
-        Some(Self {
-            attachments: shown[text.len()..].trim_start_matches('\n').into(),
-            preview: safe_text(first, PREVIEW_CHARS),
-            excerpt,
-            hidden: rest.count(),
-            lines: text.lines().count(),
-            text: text.into(),
-            focus: OnceCell::new(),
-        })
-    }
-
-    /// The first non-blank excerpt lines, enough to fill the folded rows.
-    fn folded(&self) -> String {
-        let lines: Vec<&str> = self
-            .excerpt
+        let excerpt: Vec<SharedString> =
+            rest.by_ref().take(SHOWN_LINES).map(excerpt_line).collect();
+        let folded = excerpt
             .iter()
             .map(|line| line.as_ref())
             .filter(|line| !line.trim().is_empty())
             .take(FOLDED_ROWS)
-            .collect();
-        lines.join("\n")
+            .collect::<Vec<_>>()
+            .join("\n");
+        Some(Self {
+            attachments: shown[text.len()..].trim_start_matches('\n').into(),
+            preview: safe_text(first, PREVIEW_CHARS),
+            excerpt,
+            folded,
+            hidden: rest.count(),
+            lines: text.lines().count(),
+            text: text.into(),
+            focus: OnceCell::new(),
+            toggle_focus: OnceCell::new(),
+        })
+    }
+
+    /// The card's keyboard stops with their focus handles, in Tab order.
+    fn stops(&self, cx: &mut App) -> Vec<(Stop, FocusHandle)> {
+        let mut stops = vec![(
+            Stop::Open,
+            self.focus.get_or_init(|| cx.focus_handle()).clone(),
+        )];
+        if !self.excerpt.is_empty() {
+            stops.push((
+                Stop::Toggle,
+                self.toggle_focus.get_or_init(|| cx.focus_handle()).clone(),
+            ));
+        }
+        stops
     }
 }
 
@@ -179,18 +205,33 @@ impl SheprdWindow {
             .text_color(rgb(theme.foreground))
             .map(|excerpt| {
                 if expanded {
-                    excerpt.children(
-                        file.excerpt
-                            .iter()
-                            .map(|line| div().min_w_0().min_h(mono * 1.3).child(line.clone())),
-                    )
+                    excerpt.children(file.excerpt.iter().enumerate().map(|(row, line)| {
+                        div()
+                            .min_w_0()
+                            .min_h(mono * 1.3)
+                            .child(self.render_chat_text(
+                                pane,
+                                entry,
+                                EXCERPT,
+                                Cell::row(row),
+                                line.clone(),
+                                cx,
+                            ))
+                    }))
                 } else {
                     excerpt.child(
                         div()
                             .min_w_0()
                             .text_ellipsis()
                             .line_clamp(FOLDED_ROWS)
-                            .child(file.folded()),
+                            .child(self.render_chat_text(
+                                pane,
+                                entry,
+                                EXCERPT,
+                                Cell::default(),
+                                file.folded.clone(),
+                                cx,
+                            )),
                     )
                 }
             });
@@ -239,12 +280,12 @@ impl SheprdWindow {
                                 .child(fl!("chat-message-more-lines", count = file.hidden)),
                         )
                     })
-                    .child(self.render_message_toggle(pane, entry, expanded, cx))
+                    .child(self.render_message_toggle(pane, entry, file, expanded, cx))
             })
     }
 
     /// Opens the whole message in the system's text editor. It is the
-    /// card's keyboard stop, which Tab steps through in transcript order.
+    /// card's first keyboard stop.
     fn render_open_message(
         &self,
         pane: &str,
@@ -253,7 +294,6 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let text = file.text.clone();
-        let button_pane = pane.to_owned();
         let theme = &self.theme;
         let ring = rgb(theme.primary());
         let hover = crate::config::mix(theme.active, theme.foreground, 8);
@@ -285,40 +325,56 @@ impl SheprdWindow {
                 theme.subtext(),
             ))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                // GPUI activates a focused click listener on Enter/Space key-up.
-                // Keep its key-down away from the composer and terminal.
-                cx.stop_propagation();
-                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
-                    this.focus_chat(&button_pane, window, cx);
-                    window.prevent_default();
-                } else if Self::message_tab(event) {
-                    this.step_message_file(
-                        &button_pane,
-                        Some(entry),
-                        event.keystroke.modifiers.shift,
-                        window,
-                        cx,
-                    );
-                    window.prevent_default();
-                }
-            }))
+            .on_key_down(self.message_stop_keys(pane, entry, Stop::Open, cx))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.open_user_text_file(text.clone(), cx);
             }))
     }
 
-    /// Unfolds the excerpt in place, or folds it back.
+    /// Keys on a card's stop: Tab and Shift-Tab step through the stops in
+    /// transcript order, and Escape returns to the chat.
+    fn message_stop_keys(
+        &self,
+        pane: &str,
+        entry: EntryId,
+        stop: Stop,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
+        let pane = pane.to_owned();
+        cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            // GPUI activates a focused click listener on Enter/Space key-up.
+            // Keep its key-down away from the composer and terminal.
+            cx.stop_propagation();
+            if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                this.focus_chat(&pane, window, cx);
+                window.prevent_default();
+            } else if Self::message_tab(event) {
+                this.step_message_file(
+                    &pane,
+                    Some((entry, stop)),
+                    event.keystroke.modifiers.shift,
+                    window,
+                    cx,
+                );
+                window.prevent_default();
+            }
+        })
+    }
+
+    /// Unfolds the excerpt in place, or folds it back. It is the card's
+    /// second keyboard stop.
     fn render_message_toggle(
         &self,
         pane: &str,
         entry: EntryId,
+        file: &UserTextFile,
         expanded: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = &self.theme;
         let hover = theme.foreground;
+        let ring = theme.active;
         let toggle_pane = pane.to_owned();
         let toggle = move |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             if let Some(pane) = this.chats.pane_mut(&toggle_pane) {
@@ -329,6 +385,9 @@ impl SheprdWindow {
         let row = div()
             .id(("chat-message-toggle", entry.0))
             .debug_selector(|| "chat-message-toggle".into())
+            .track_focus(file.toggle_focus.get_or_init(|| cx.focus_handle()))
+            .tab_index(0)
+            .focus_visible(move |style| style.bg(rgb(ring)))
             .role(Role::Button)
             .flex()
             .items_center()
@@ -354,7 +413,8 @@ impl SheprdWindow {
             } else {
                 fl!("chat-message-show-more")
             })
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(self.message_stop_keys(pane, entry, Stop::Toggle, cx));
         let click = toggle.clone();
         crate::accessibility::expandable(row, expanded, cx.entity().downgrade(), toggle).on_click(
             cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -369,11 +429,12 @@ impl SheprdWindow {
         key.key == "tab" && (!key.modifiers.modified() || key.modifiers == Modifiers::shift())
     }
 
-    /// Traverse the unfolded file buttons in transcript order, then return to the input.
+    /// Traverse the stops of the unfolded message cards in transcript order,
+    /// then return to the input.
     pub(super) fn step_message_file(
         &mut self,
         pane_id: &str,
-        current: Option<EntryId>,
+        current: Option<(EntryId, Stop)>,
         reverse: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -382,30 +443,36 @@ impl SheprdWindow {
             return false;
         };
         let entries = &pane.session.transcript().entries;
-        let mut range = 0..entries.len();
-        if let Some(index) = current.and_then(|id| entries.iter().position(|entry| entry.id == id))
-        {
-            if reverse {
-                range.end = index;
-            } else {
-                range.start = index + 1;
-            }
-        }
-        if let Some(fold) = pane.earlier().filter(|fold| !fold.open) {
-            range.start = range.start.max(fold.start);
-        }
-        let mut stops = range.filter_map(|index| {
-            let body = pane.prepared.body(entries[index].id)?;
-            let super::prepared::Body::UserTextFile(file) = &*body else {
-                return None;
-            };
-            Some((index, file.focus.get_or_init(|| cx.focus_handle()).clone()))
+        let start = pane
+            .earlier()
+            .filter(|fold| !fold.open)
+            .map_or(0, |fold| fold.start);
+        let stops: Vec<(usize, Stop, FocusHandle)> = (start..entries.len())
+            .flat_map(|index| {
+                let Some(body) = pane.prepared.body(entries[index].id) else {
+                    return Vec::new();
+                };
+                let super::prepared::Body::UserTextFile(file) = &*body else {
+                    return Vec::new();
+                };
+                file.stops(cx)
+                    .into_iter()
+                    .map(|(stop, focus)| (index, stop, focus))
+                    .collect()
+            })
+            .collect();
+        let at = current.and_then(|(id, stop)| {
+            stops
+                .iter()
+                .position(|(index, at, _)| entries[*index].id == id && *at == stop)
         });
-        let next = if reverse {
-            stops.next_back()
-        } else {
-            stops.next()
-        };
+        let next = match (at, reverse) {
+            (None, false) => stops.first(),
+            (None, true) => stops.last(),
+            (Some(at), false) => stops.get(at + 1),
+            (Some(at), true) => at.checked_sub(1).and_then(|at| stops.get(at)),
+        }
+        .map(|(index, _, focus)| (*index, focus.clone()));
         if let Some((index, next)) = next {
             let viewport = pane.list.viewport_bounds();
             if !pane
@@ -465,7 +532,7 @@ mod tests {
             UserTextFile::from_prompt("Title\n\n\tfirst\n\nsecond\nthird\n", 0, RULE).unwrap();
         assert_eq!(file.preview, "Title");
         assert_eq!(excerpt(&file), ["    first", "", "second", "third"]);
-        assert_eq!(file.folded(), "    first\nsecond");
+        assert_eq!(file.folded, "    first\nsecond");
         assert_eq!((file.hidden, file.lines), (0, 6));
     }
 

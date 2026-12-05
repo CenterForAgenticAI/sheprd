@@ -299,6 +299,16 @@ fn project(
         Some(Body::Message(parts)) => builder.parts(parts),
         Some(Body::UserTextFile(file)) => {
             builder.plain(Region::Body(0), Cell::default(), file.preview.clone());
+            // Only the lines the card shows: the folded rows, or the unfolded
+            // excerpt one row each. Lines only the file holds stay out.
+            let excerpt = crate::chat::user_text_file::EXCERPT;
+            if expanded {
+                for (row, line) in file.excerpt.iter().enumerate() {
+                    builder.plain(excerpt, Cell::row(row), line.to_string());
+                }
+            } else if !file.folded.is_empty() {
+                builder.plain(excerpt, Cell::default(), file.folded.clone());
+            }
             if !file.attachments.is_empty() {
                 builder.plain(Region::Body(1), Cell::default(), file.attachments.clone());
             }
