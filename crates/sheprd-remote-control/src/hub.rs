@@ -501,7 +501,7 @@ impl Hub {
                 .as_str()
                 .is_some_and(|id| id.starts_with("tmux:"))
         }) {
-            return Err(Error::TmuxAction);
+            return self.tmux_call(method, params).await;
         }
         if core::owns(&params) {
             if !self.layout().connected {

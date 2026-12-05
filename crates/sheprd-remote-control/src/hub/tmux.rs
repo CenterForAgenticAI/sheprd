@@ -1,6 +1,9 @@
 //! Managed local tmux terminals: chats expose the same private ACP
 //! endpoints as Herdr chats, and other terminals list as tabs a phone
 //! opens. Inventory discovery never attaches to a pane or revives a process.
+mod hold;
+pub(crate) use hold::Hold;
+mod pane;
 mod project;
 
 use super::{Layout, Workspace, core, layout::MAX_CHATS, sessions};
