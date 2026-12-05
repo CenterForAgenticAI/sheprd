@@ -188,3 +188,78 @@ fn a_created_worktree_offers_its_setup_script(cx: &mut gpui::TestAppContext) {
         })
     });
 }
+
+/// A trusted setup script for a creation the user walked away from runs in
+/// a tab opened behind them: neither the checkout nor its setup tab comes to
+/// the front.
+#[gpui::test]
+fn a_setup_script_for_a_creation_the_user_left_runs_behind_them(cx: &mut gpui::TestAppContext) {
+    use crate::worktree_scripts::{Grant, Trust, read_config};
+    let dir = tempfile::tempdir().unwrap();
+    crate::worktree_scripts::tests::write_scripts(dir.path(), "[scripts]\nsetup = \"npm ci\"\n");
+    let config = read_config(
+        &sheprd_client::ConnectTarget::Local,
+        dir.path().to_str().unwrap(),
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .unwrap()
+    .unwrap();
+    let mut peer = crate::window::MockPeer::advertising(&["worktree.create", "tab.create"]);
+    let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            crate::worktree_scripts::tests::connect(view, &peer, cx);
+            std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).workspaces =
+                sidebar::layout_tests::snapshot(7).workspaces;
+            cx.default_global::<Trust>().grant(Grant {
+                endpoint: view.endpoints[0].id.clone(),
+                repo_key: sidebar::layout_tests::REPO_KEY.into(),
+                digest: config.digest.clone(),
+            });
+            view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+            view.submit_workspace_dialog(window, cx);
+        })
+    });
+    let next = |peer: &mut crate::window::MockPeer, method: &str| loop {
+        let request = peer.request();
+        let id = request["id"].as_str().unwrap().to_owned();
+        if request["method"] == method {
+            break (id, request);
+        }
+        peer.respond("boot-v1", &id, &serde_json::json!({"id": id, "result": {}}));
+    };
+    let (id, _) = next(&mut peer, "worktree.create");
+    let created = serde_json::json!({"id": id, "result":{"type":"worktree_created",
+        "workspace":{"workspace_id":"w6","worktree":{"checkout_path":dir.path().to_str().unwrap(),
+            "repo_root":"/repo","repo_key":sidebar::layout_tests::REPO_KEY,"repo_name":"main"}},
+        "root_pane":{"pane_id":"p9"}}});
+    peer.respond("boot-v1", &id, &created);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).focused_workspace_id =
+                Some("elsewhere".into());
+            view.live.creation_response = Some((id, Some(Ok(created))));
+            view.poll_creations(window, cx);
+            assert!(view.pending_navigation.is_none());
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| view.update(cx, |view, cx| view.poll_worktree_script(window, cx)));
+    let (tab_id, tab) = next(&mut peer, "tab.create");
+    assert_eq!(tab["params"]["label"], "setup");
+    assert_eq!(tab["params"]["focus"], false);
+    let answer = serde_json::json!({"result":{"type":"tab_created",
+        "tab":{"tab_id":"w6:t9"},"root_pane":{"pane_id":"w6:p9"}}});
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.script_response = Some((tab_id, Some(Ok(answer))));
+            view.poll_worktree_script(window, cx);
+            assert!(view.worktree_script.is_none());
+            assert!(
+                view.pending_navigation.is_none(),
+                "the setup tab stays behind"
+            );
+        })
+    });
+}

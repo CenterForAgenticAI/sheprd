@@ -90,16 +90,25 @@ struct After {
     /// The sidebar group the checkout lands in, unfolded for it.
     group: Option<String>,
     landing: Option<Launch>,
-    /// The workspace the user was in when asking; still being there lets
-    /// the window follow the new checkout.
-    front: Option<String>,
+    /// The workspace in front when asking; still being there lets the
+    /// window follow the new checkout.
+    front: Front,
     reuse: Option<Reuse>,
     /// How bringing a reused checkout up to date went.
     notice: Option<String>,
 }
 
+/// The workspace in front of the window: an app-kept one shown over Herdr
+/// 1's, and Herdr 1's focused one, which stays put behind it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Front {
+    kept: Option<String>,
+    herdr: Option<String>,
+}
+
 /// An existing checkout of `branch` to reuse when Git refuses to check the
-/// branch out twice.
+/// branch out twice. Kept across attempts, so Retry can reuse it too.
+#[derive(Clone)]
 struct Reuse {
     branch: String,
     /// The remote and ref a pull request checkout pulls from.
@@ -120,12 +129,14 @@ impl Creations {
             .filter(move |item| item.endpoint_id == endpoint_id && item.anchor == anchor)
     }
 
-    /// Whether `endpoint_id`'s connection already has a request in the
-    /// creation slot, which holds one answer at a time.
+    /// Whether a creation still runs on `endpoint_id`. The connection's
+    /// creation slot holds one answer at a time, and a reuse between its
+    /// requests (while it pulls) still needs it for the opening.
     fn waiting_on(&self, endpoint_id: &str) -> bool {
-        self.items
-            .iter()
-            .any(|item| item.endpoint_id == endpoint_id && item.request.id.is_some())
+        self.items.iter().any(|item| {
+            item.endpoint_id == endpoint_id
+                && matches!(item.phase, Phase::Creating | Phase::Reusing)
+        })
     }
 
     fn get_mut(&mut self, key: u64) -> Option<&mut Creation> {
@@ -167,6 +178,18 @@ impl Creation {
 }
 
 impl SheprdWindow {
+    /// The workspace in front of this window now.
+    fn front(&self) -> Front {
+        Front {
+            kept: self.kept_in_front().map(str::to_owned),
+            herdr: self
+                .live
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.focused_workspace_id.clone()),
+        }
+    }
+
     /// Ask the selected Herdr 1 for a new checkout and close the dialog
     /// straight away: the sidebar follows the creation from here.
     pub(in crate::menu) fn create_in_background(
@@ -210,11 +233,7 @@ impl SheprdWindow {
             note: self.worktree_note(),
             history: self.menu.dispatch_repo(),
             landing: self.menu.landing.as_ref().map(Launch::new),
-            front: self
-                .live
-                .snapshot
-                .as_ref()
-                .and_then(|snapshot| snapshot.focused_workspace_id.clone()),
+            front: self.front(),
             group: group.clone(),
             reuse,
             notice: None,
@@ -284,29 +303,42 @@ impl SheprdWindow {
             return;
         };
         let endpoint = &self.endpoints[self.selected_endpoint];
-        let current = endpoint.id == item.endpoint_id
-            && endpoint.generation == item.request.generation
-            && self
+        let sent = (|| {
+            if endpoint.id != item.endpoint_id || !self.live.status.is_connected() {
+                return Err(crate::Error::StaleConnection);
+            }
+            if self.creations.waiting_on(&endpoint.id) {
+                return Err(crate::Error::CreationBusy);
+            }
+            let snapshot = self
                 .live
                 .snapshot
                 .as_ref()
-                .is_some_and(|snapshot| snapshot.boot_id == item.request.boot);
-        let sent = if !current {
-            Err(crate::Error::StaleConnection)
-        } else if self.creations.waiting_on(&endpoint.id) {
-            Err(crate::Error::CreationBusy)
-        } else {
-            endpoint.connection.request_creation(
-                &item.request.boot,
+                .ok_or(crate::Error::NoSnapshot)?;
+            let mut target = item.after.target.clone();
+            // After a reconnect or daemon restart, the request still names
+            // the same repository only if the workspace it came from does.
+            if endpoint.generation != item.request.generation
+                || snapshot.boot_id != item.request.boot
+            {
+                target.boot_id.clone_from(&snapshot.boot_id);
+                target.validate_repository(snapshot)?;
+            }
+            let id = endpoint.connection.request_creation(
+                &snapshot.boot_id,
                 Method::WorktreeCreate,
                 item.request.retry.clone(),
-            )
-        };
+            )?;
+            Ok((id, target, snapshot.boot_id.clone(), endpoint.generation))
+        })();
         let Some(item) = self.creations.get_mut(key) else {
             return;
         };
         match sent {
-            Ok(id) => {
+            Ok((id, target, boot, generation)) => {
+                item.after.target = target;
+                item.request.boot = boot;
+                item.request.generation = generation;
                 item.request.id = Some(id);
                 item.request.step = Step::Create;
                 if let Some(reuse) = &mut item.after.reuse {

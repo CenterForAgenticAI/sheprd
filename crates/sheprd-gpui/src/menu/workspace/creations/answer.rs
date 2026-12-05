@@ -189,14 +189,10 @@ impl SheprdWindow {
         if let Some(notice) = notice {
             self.local_transfer_notice(&fl!("worktree-source-already-exists"), notice, cx);
         }
-        // Follow the new checkout only from where it was asked for: by now
-        // the user may be typing somewhere else.
-        let still_there = self.menu.page.is_none()
-            && self
-                .live
-                .snapshot
-                .as_ref()
-                .is_some_and(|snapshot| snapshot.focused_workspace_id == front);
+        // Follow the new checkout only from where it was asked for, an
+        // app-kept workspace included: by now the user may be typing
+        // somewhere else.
+        let still_there = self.menu.page.is_none() && self.front() == front;
         if still_there {
             match result["root_pane"]["pane_id"]
                 .as_str()
@@ -211,13 +207,15 @@ impl SheprdWindow {
         if let Some(launch) = landing {
             self.land(launch, response, cx);
         }
-        if let Some(launch) = setup
-            && let Err(error) = self.start_worktree_script(launch, cx)
-        {
-            self.local_error = Some(fl!(
-                "workspace-dialog-setup-failed",
-                error = error.to_string()
-            ));
+        // The setup script's tab comes to the front only with the checkout.
+        if let Some(mut launch) = setup {
+            launch.focus = still_there;
+            if let Err(error) = self.start_worktree_script(launch, cx) {
+                self.local_error = Some(fl!(
+                    "workspace-dialog-setup-failed",
+                    error = error.to_string()
+                ));
+            }
         }
     }
 
@@ -253,10 +251,13 @@ impl SheprdWindow {
     /// thread, then open it. A missing match keeps Git's refusal: a
     /// checkout is never guessed from its diagnostic or a slug collision.
     fn reuse_listed(&mut self, key: u64, answer: DialogResponse, cx: &mut Context<Self>) {
+        // Cloned, not taken: a failed listing or opening can be retried.
         let Some(reuse) = self
             .creations
-            .get_mut(key)
-            .and_then(|item| item.after.reuse.take())
+            .items
+            .iter()
+            .find(|item| item.key == key)
+            .and_then(|item| item.after.reuse.clone())
         else {
             return;
         };

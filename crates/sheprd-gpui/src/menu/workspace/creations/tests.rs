@@ -286,6 +286,17 @@ fn a_branch_checked_out_elsewhere_is_reused(cx: &mut gpui::TestAppContext) {
         view.update(cx, |view, cx| {
             answer(view, &mut peer, &list, listing("feature"));
             view.poll_creations(window, cx);
+            // No request is out while the checkout is pulled, but the device
+            // stays reserved: the opening that follows needs the slot.
+            view.open_workspace_menu("w3", Default::default(), window, cx);
+            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
+            view.menu.input = Some(DialogInput::new("second".into()));
+            view.submit_workspace_dialog(window, cx);
+            assert_eq!(
+                view.menu.error.as_deref(),
+                Some(crate::Error::CreationBusy.to_string().as_str())
+            );
+            view.dismiss_menu(window, cx);
         });
     });
     // The pull runs off the UI thread; this socket names no host to pull on.
@@ -341,6 +352,60 @@ fn a_refused_branch_with_no_checkout_keeps_the_refusal(cx: &mut gpui::TestAppCon
                 phases(view).as_slice(),
                 [Phase::Failed(error)] if error == "worktree_create_failed: refused"
             ));
+            let key = view.creations.under(LOCAL, "w3").next().unwrap().key();
+            view.retry_creation(key, cx);
+        });
+    });
+    // Retrying keeps what to reuse: the same refusal looks for it again.
+    let create = next(&mut peer, "worktree.create");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            answer(
+                view,
+                &mut peer,
+                &create,
+                json!({"error": {"code": "worktree_create_failed", "message": "refused"}}),
+            );
+            view.poll_creations(window, cx);
+            assert_eq!(phases(view), [Phase::Reusing]);
+        });
+    });
+    assert_eq!(next(&mut peer, "worktree.list")["method"], "worktree.list");
+}
+
+/// A creation failed by a reconnect can be retried on the new connection,
+/// once the workspace it came from still names the same repository.
+#[gpui::test]
+fn a_creation_lost_to_a_reconnect_can_be_retried(cx: &mut gpui::TestAppContext) {
+    let mut peer = peer();
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| submit(view, &peer, "feature", window, cx));
+    });
+    let first = next(&mut peer, "worktree.create");
+    peer.respond(
+        "boot-v1",
+        first["id"].as_str().unwrap(),
+        &json!({"id": first["id"], "result": {}}),
+    );
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints[0].generation += 1;
+            view.poll_creations(window, cx);
+            assert!(matches!(phases(view).as_slice(), [Phase::Failed(_)]));
+            let key = view.creations.under(LOCAL, "w3").next().unwrap().key();
+            view.retry_creation(key, cx);
+            assert_eq!(phases(view), [Phase::Creating]);
+        });
+    });
+    let second = next(&mut peer, "worktree.create");
+    assert_eq!(second["params"], first["params"]);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            // Answers on the new connection are followed.
+            answer(view, &mut peer, &second, created());
+            view.poll_creations(window, cx);
+            assert!(matches!(phases(view).as_slice(), [Phase::Ready { .. }]));
         });
     });
 }
