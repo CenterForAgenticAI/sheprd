@@ -24,6 +24,8 @@ const MIN_WIDTH: u16 = 160;
 const MAX_WIDTH: u16 = 720;
 const MIN_HEIGHT: u16 = 100;
 const MAX_HEIGHT: u16 = 480;
+const MIN_TREE_SIZE: u16 = 100;
+const MAX_TREE_SIZE: u16 = 1200;
 const MAX_TREE_DEPTH: usize = 8;
 const MAX_TREE_LEAVES: usize = 12;
 
@@ -81,6 +83,8 @@ pub(super) struct TreeNodeSpec {
     pub(super) kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) size: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) a: Option<Box<TreeNodeSpec>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -228,8 +232,8 @@ impl Layouts {
 
         let tree = match payload.get("tree") {
             Some(data) => {
-                let parsed = tree_from_data(data, 0)?;
-                validate_tree(&parsed, &user_mods)?;
+                let mut parsed = tree_from_data(data, 0)?;
+                validate_tree(&mut parsed, &user_mods)?;
                 Some(parsed)
             }
             None => None,
@@ -418,7 +422,7 @@ fn read_layout(path: &Path, user_mods: &BTreeSet<String>) -> Result<LayoutFile, 
     }
     spec.description = spec.description.trim().chars().take(MAX_DESC_LEN).collect();
     spec.icon = sanitize_icon(Some(&spec.icon));
-    if let Some(tree) = &spec.tree {
+    if let Some(tree) = &mut spec.tree {
         validate_tree(tree, user_mods)?;
     }
     validate_slot(&mut spec.left, true, user_mods)?;
@@ -448,6 +452,11 @@ fn tree_from_data(data: &Data, depth: usize) -> Result<TreeNodeSpec, String> {
         .get("title")
         .and_then(Data::as_str)
         .map(|s| s.trim().chars().take(MAX_NAME_LEN).collect());
+    let size = data
+        .get("size")
+        .and_then(Data::as_f64)
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| (v.round() as u16).clamp(MIN_TREE_SIZE, MAX_TREE_SIZE));
     if kind == "row" || kind == "column" {
         let a = data
             .get("a")
@@ -459,6 +468,7 @@ fn tree_from_data(data: &Data, depth: usize) -> Result<TreeNodeSpec, String> {
             id,
             kind,
             title,
+            size,
             a: Some(Box::new(tree_from_data(a, depth + 1)?)),
             b: Some(Box::new(tree_from_data(b, depth + 1)?)),
         })
@@ -467,19 +477,20 @@ fn tree_from_data(data: &Data, depth: usize) -> Result<TreeNodeSpec, String> {
             id,
             kind: "leaf".into(),
             title,
+            size,
             a: None,
             b: None,
         })
     }
 }
 
-fn validate_tree(root: &TreeNodeSpec, user_mods: &BTreeSet<String>) -> Result<(), String> {
+fn validate_tree(root: &mut TreeNodeSpec, user_mods: &BTreeSet<String>) -> Result<(), String> {
     let mut leaves = BTreeSet::new();
     validate_tree_node(root, 0, user_mods, &mut leaves)
 }
 
 fn validate_tree_node(
-    node: &TreeNodeSpec,
+    node: &mut TreeNodeSpec,
     depth: usize,
     user_mods: &BTreeSet<String>,
     leaves: &mut BTreeSet<String>,
@@ -490,20 +501,29 @@ fn validate_tree_node(
     if !is_valid_slug(&node.id) {
         return Err(format!("invalid split node id `{}`", node.id));
     }
+    node.size = node
+        .size
+        .map(|size| size.clamp(MIN_TREE_SIZE, MAX_TREE_SIZE));
     match node.kind.as_str() {
         "row" | "column" => {
             let a = node
                 .a
-                .as_deref()
+                .as_deref_mut()
                 .ok_or_else(|| format!("split node `{}` missing `a`", node.id))?;
+            validate_tree_node(a, depth + 1, user_mods, leaves)?;
             let b = node
                 .b
-                .as_deref()
+                .as_deref_mut()
                 .ok_or_else(|| format!("split node `{}` missing `b`", node.id))?;
-            validate_tree_node(a, depth + 1, user_mods, leaves)?;
             validate_tree_node(b, depth + 1, user_mods, leaves)
         }
         "leaf" => {
+            if node.id == "three_pane" {
+                return Err(
+                    "tree leaf `three_pane` is a composite preset; use `worktrees_col` and `settled_agents` leaves instead"
+                        .into(),
+                );
+            }
             if !is_known_mod(&node.id, user_mods) {
                 return Err(format!("unknown tree leaf mod `{}`", node.id));
             }

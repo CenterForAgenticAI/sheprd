@@ -115,10 +115,24 @@ return component {
 	},
 	styles = {
 		[".split-tree-leaf"] = { border = "all", border_color = "background/0", gap = 0 },
-		[".split-tree-movable"] = { border_color = "accent/75", radius = 6 },
-		[".split-tree-handle"] = { background = "card", border = "all", border_color = "accent", radius = 999, padding = { 3, 10 } },
-		[".split-tree-drop"] = { background = "accent/20", border = "all", border_color = "accent", radius = 8 },
-		[".split-tree-drop-pill"] = { background = "accent", color = "accent-foreground", radius = 999, padding = { 4, 12 } },
+		[".split-tree-movable"] = { border_color = "accent/70", radius = 8 },
+		[".split-tree-veil"] = { background = "accent/6", radius = 8 },
+		[".split-tree-handle"] = {
+			background = "card/95",
+			border = "all",
+			border_color = "accent/75",
+			radius = 12,
+			padding = { 8, 14 },
+			shadow = "0 10px 28px -8px #00000038, 0 2px 6px #0000001a",
+		},
+		[".split-tree-drop"] = { background = "accent/22", border = "all", border_color = "accent", radius = 10 },
+		[".split-tree-drop-pill"] = {
+			background = "accent",
+			color = "accent-foreground",
+			radius = 999,
+			padding = { 6, 14 },
+			shadow = "0 8px 20px -6px #00000040",
+		},
 	},
 	example = {
 		height = 240,
@@ -165,14 +179,21 @@ return component {
 			local drop_text = props.drop_label or (props.drop_zone and ZONE_LABELS[props.drop_zone]) or "Drop Here"
 			local movable_badge = if props.movable and carry_on ~= nil and props.drop_target == nil and props.drop_area == nil then
 				ui.row {
-					float = { top = 8, left = 0, right = 0 },
+					class = "split-tree-veil",
+					area = { left = 0, top = 0, width = 1, height = 1 },
+					align = "center",
 					justify = "center",
-					ui.row {
+					ui.column {
 						class = "split-tree-handle",
 						align = "center",
-						gap = "small",
-						ui.icon { "grip-vertical", size = "small", tone = "accent" },
-						ui.text { label, size = "small", weight = "semibold" },
+						gap = "none",
+						ui.row {
+							align = "center",
+							gap = "small",
+							ui.icon { "grip-vertical", size = "small", tone = "accent" },
+							ui.text { label, weight = "bold" },
+						},
+						ui.text { "Drag to reorder or split", size = "small", tone = "muted" },
 					},
 				}
 			else false

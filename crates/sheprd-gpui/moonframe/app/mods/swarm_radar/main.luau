@@ -4,6 +4,13 @@
 --   Ring 2 (Done / Review) | Outer Rim (Idle)
 
 local SHEPRD = "provider:sheprd"
+local meta_row = use "sheprd-meta-row"
+
+local function is_random_slug(s: string?): boolean
+	if type(s) ~= "string" or s == "" then return false end
+	local cleaned = string.gsub(string.lower(s), "^worktree[/%-]", "")
+	return string.match(cleaned, "^[a-z]+%-[a-z]+%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil
+end
 
 local function harness_name(a)
 	local raw = a.name or a.kind or "agent"
@@ -14,13 +21,28 @@ local function harness_name(a)
 	return raw
 end
 
-local function ring_section(title, tint, items, theme, urgent)
+local function smart_agent_title(a, ws): string
+	if a.title and a.title ~= "" and not is_random_slug(a.title) and (not ws or a.title ~= ws.repo) then
+		return a.title
+	end
+	if ws and ws.origin and ws.origin.title and ws.origin.title ~= "" then return ws.origin.title end
+	if ws and ws.note and ws.note ~= "" then return ws.note end
+	if ws and ws.label and ws.label ~= "" and not is_random_slug(ws.label) and ws.label ~= ws.repo then return ws.label end
+	if ws and ws.branch and ws.branch ~= "" and not is_random_slug(ws.branch) and ws.branch ~= "main" and ws.branch ~= "master" then
+		return ws.branch
+	end
+	local h = harness_name(a)
+	local repo = (ws and ws.repo) or nil
+	return if repo then `{h} · {repo}` else h
+end
+
+local function ring_section(title, tint, items, theme, urgent, multi)
 	local chips = {}
 	for _, item in ipairs(items) do
 		local a = item.agent
-		table.insert(chips, ui.row {
-			align = "center",
-			gap = "small",
+		local ws = item.ws
+		table.insert(chips, ui.column {
+			gap = "none",
 			shrink = false,
 			cursor = "pointer",
 			msg = { open_agent = { pane = a.pane, endpoint = a.endpoint } },
@@ -31,10 +53,27 @@ local function ring_section(title, tint, items, theme, urgent)
 				border_color = if a.focused then theme.accent elseif urgent then tint else theme.active,
 				background = if a.focused then theme.active else theme.surface,
 			},
-			ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = tint } },
-			ui.text { item.proj, size = "small", weight = "bold", tone = "muted" },
-			ui.row { grow = true, ui.text { a.title or a.workspace_label or a.name or "Agent", size = "small", weight = "semibold", truncate = true } },
-			ui.badge { harness_name(a) },
+			ui.row {
+				align = "center",
+				gap = "small",
+				ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = tint } },
+				ui.text { item.proj, size = "small", weight = "bold", tone = "muted" },
+				ui.row { grow = true, ui.text { item.title, size = "small", weight = "semibold", truncate = true } },
+				if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
+				if a.drafted then ui.text { "Draft", size = "small", weight = "semibold", style = { color = theme.accent } } else false,
+				ui.badge { harness_name(a) },
+			},
+			if ws and (ws.added ~= nil or ws.dirty or (ws.ahead and ws.ahead > 0) or (ws.branch and not is_random_slug(ws.branch) and ws.branch ~= "main" and ws.branch ~= "master")) then ui.row {
+				style = { padding = { top = 3, left = 13 } },
+				meta_row {
+					ws = ws,
+					agent = a,
+					multi = multi,
+					theme = theme,
+					show_pr = false,
+					show_harness = false,
+				},
+			} else false,
 		})
 	end
 	if #chips == 0 then
@@ -97,7 +136,7 @@ return mod {
 		local bullseye, working, done, idle = {}, {}, {}, {}
 		for _, a in sheprd.agents or {} do
 			local ws = ws_by[`{a.endpoint or "local"}/{a.workspace or ""}`]
-			local item = { agent = a, proj = (ws and ws.repo) or "WS" }
+			local item = { agent = a, ws = ws, proj = (ws and ws.repo) or "WS", title = smart_agent_title(a, ws) }
 			if a.status == "blocked" then table.insert(bullseye, item)
 			elseif a.status == "working" then table.insert(working, item)
 			elseif a.status == "done" or a.unread then table.insert(done, item)
@@ -106,6 +145,7 @@ return mod {
 		end
 
 		local sc = theme.status or {}
+		local multi = sheprd.multi == true
 		return ui.column {
 			grow = true,
 			gap = "normal",
@@ -122,14 +162,14 @@ return mod {
 			ui.row {
 				grow = true,
 				gap = "normal",
-				ring_section("BULLSEYE · NEEDS YOU", sc.blocked or theme.danger or "#dc3545", bullseye, theme, true),
-				ring_section("RING 1 · WORKING LIVE", sc.working or theme.warning or "#c98a00", working, theme, false),
+				ring_section("BULLSEYE · NEEDS YOU", sc.blocked or theme.danger or "#dc3545", bullseye, theme, true, multi),
+				ring_section("RING 1 · WORKING LIVE", sc.working or theme.warning or "#c98a00", working, theme, false, multi),
 			},
 			ui.row {
 				grow = true,
 				gap = "normal",
-				ring_section("RING 2 · DONE / REVIEW", sc.done or theme.success or "#0d9488", done, theme, false),
-				ring_section("OUTER RIM · IDLE", theme.muted or "#8c889b", idle, theme, false),
+				ring_section("RING 2 · DONE / REVIEW", sc.done or theme.success or "#0d9488", done, theme, false, multi),
+				ring_section("OUTER RIM · IDLE", theme.muted or "#8c889b", idle, theme, false, multi),
 			},
 		}
 	end,

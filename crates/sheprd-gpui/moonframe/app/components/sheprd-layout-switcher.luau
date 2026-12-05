@@ -253,7 +253,7 @@ local function popover_content(props)
 					class = "mf-chip",
 					shrink = false,
 					cursor = "pointer",
-					msg = { delete_custom_layout = item.slug, id = item.id },
+					msg = { delete_custom_layout = item.slug, id = item.id, active_id = active_id, created_seq = created_seq },
 					tooltip = `Delete custom layout "{item.name}"`,
 					style = { padding = { x = 5, y = 2 }, radius = 5, border = "all", border_color = theme.active, background = theme.sidebar },
 					ui.text { "Delete", size = "small", style = { color = theme.danger or "#dc3545" } },
@@ -309,7 +309,7 @@ local function popover_content(props)
 			if not state.layout_create then ui.row {
 				class = "mf-chip",
 				cursor = "pointer",
-				msg = { open_new_layout = true, root = props.current_root },
+				msg = { open_new_layout = true, layout_id = active_id, created_seq = created_seq, root = props.current_root },
 				tooltip = "Create a custom layout saved in ~/.config/sheprd/layouts/",
 				style = { padding = { x = 6, y = 2 }, radius = 6, border = "all", border_color = theme.accent, background = theme.sidebar },
 				ui.text { "+ New", size = "small", weight = "semibold", style = { color = theme.accent } },
@@ -367,6 +367,8 @@ return component {
 		local state = props.state or {}
 		local theme = props.theme or {}
 		local meta = props.meta or { name = "Layout", icon = "layers" }
+		local active_id = props.active_id
+		local created_seq = (props.custom_data and props.custom_data.created_seq) or 0
 		local pill_h = math.max((props.header_height or 34) - 8, 24)
 		return ui.row {
 			float = { top = 4, right = props.right or 12 },
@@ -376,7 +378,7 @@ return component {
 				class = "mf-chip",
 				align = "center",
 				cursor = "pointer",
-				msg = { open_save_arrangement = true, root = props.current_root },
+				msg = { open_save_arrangement = true, layout_id = active_id, created_seq = created_seq, root = props.current_root },
 				tooltip = "Save your Cmd-dragged pane arrangement as a custom layout",
 				style = {
 					height = pill_h,
@@ -392,7 +394,7 @@ return component {
 				class = "mf-chip",
 				align = "center",
 				cursor = "pointer",
-				msg = { reset_layout_tree = true },
+				msg = { reset_layout_tree = true, layout_id = active_id, created_seq = created_seq },
 				tooltip = "Reset pane positions to this layout's default",
 				style = {
 					height = pill_h,
@@ -409,7 +411,7 @@ return component {
 				align = "center",
 				gap = "small",
 				cursor = "pointer",
-				msg = { toggle_overview_body = true },
+				msg = { toggle_overview_body = true, layout_id = active_id, created_seq = created_seq },
 				tooltip = if props.overview_split_open then "Return to 100% full-canvas overview" else "Open resizable active agent pane",
 				style = {
 					height = pill_h,

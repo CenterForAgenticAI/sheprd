@@ -3,6 +3,13 @@
 -- Clicking any card focuses that agent and slides open the resizable Agent Pane.
 
 local SHEPRD = "provider:sheprd"
+local meta_row = use "sheprd-meta-row"
+
+local function is_random_slug(s: string?): boolean
+	if type(s) ~= "string" or s == "" then return false end
+	local cleaned = string.gsub(string.lower(s), "^worktree[/%-]", "")
+	return string.match(cleaned, "^[a-z]+%-[a-z]+%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil
+end
 
 local function harness_name(a)
 	local raw = a.name or a.kind or "agent"
@@ -13,10 +20,19 @@ local function harness_name(a)
 	return raw
 end
 
-local function fmt_diff(val, prefix: string): string
-	local s = tostring(val)
-	if string.sub(s, 1, 1) == prefix then return s end
-	return prefix .. s
+local function smart_agent_title(a, ws): (string, boolean)
+	if a.title and a.title ~= "" and not is_random_slug(a.title) and (not ws or a.title ~= ws.repo) then
+		return a.title, false
+	end
+	if ws and ws.origin and ws.origin.title and ws.origin.title ~= "" then return ws.origin.title, false end
+	if ws and ws.note and ws.note ~= "" then return ws.note, true end
+	if ws and ws.label and ws.label ~= "" and not is_random_slug(ws.label) and ws.label ~= ws.repo then return ws.label, false end
+	if ws and ws.branch and ws.branch ~= "" and not is_random_slug(ws.branch) and ws.branch ~= "main" and ws.branch ~= "master" then
+		return ws.branch, false
+	end
+	local h = harness_name(a)
+	local repo = (ws and ws.repo) or nil
+	return if repo then `{h} · {repo}` else h, false
 end
 
 return mod {
@@ -75,6 +91,7 @@ return mod {
 				or (state.filter == "blocked" and is_blocked)
 			if keep then
 				local ws = ws_by[`{a.endpoint or "local"}/{a.workspace or ""}`]
+				local title, used_note = smart_agent_title(a, ws)
 				local st_col = (theme.status and theme.status[a.status]) or theme.muted
 				local border = if a.focused then theme.accent elseif is_blocked then (theme.danger or "#dc3545") else theme.active
 				table.insert(tiles, ui.column {
@@ -93,7 +110,7 @@ return mod {
 						align = "center",
 						gap = "small",
 						ui.row { width = 8, height = 8, shrink = false, style = { radius = 4, background = st_col } },
-						ui.row { grow = true, ui.text { a.title or a.workspace_label or a.name or "Agent", weight = "bold", truncate = true } },
+						ui.row { grow = true, ui.text { title, weight = "bold", truncate = true } },
 						if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
 					},
 					ui.row {
@@ -102,15 +119,15 @@ return mod {
 						ui.text { (ws and ws.repo) or "Workspace", size = "small", weight = "semibold", tone = "muted", truncate = true },
 						ui.text { "·", size = "small", tone = "muted" },
 						ui.text { a.state or a.status or "idle", size = "small", weight = "semibold", style = { color = st_col }, truncate = true },
+						if a.unread then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } } else false,
 					},
-					ui.row {
-						align = "center",
-						gap = "small",
-						ui.text { (ws and ws.branch) or a.workspace_label or "", size = "small", tone = "muted", truncate = true },
-						ui.spacer(),
-						if ws and ws.added then ui.text { fmt_diff(ws.added, "+"), size = "small", style = { color = theme.added or theme.success } } else false,
-						if ws and ws.removed then ui.text { fmt_diff(ws.removed, "-"), size = "small", style = { color = theme.removed or theme.danger } } else false,
-						ui.badge { harness_name(a) },
+					meta_row {
+						ws = ws,
+						agent = a,
+						multi = sheprd.multi == true,
+						theme = theme,
+						show_pr = false,
+						skip_note = used_note,
 					},
 				})
 			end

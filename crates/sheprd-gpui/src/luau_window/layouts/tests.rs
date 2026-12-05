@@ -176,11 +176,19 @@ fn saves_and_reloads_rearranged_split_tree_layouts() {
                 ("kind", "column".into()),
                 (
                     "a",
-                    Data::map([("id", "settled_agents".into()), ("kind", "leaf".into())]),
+                    Data::map([
+                        ("id", "settled_agents".into()),
+                        ("kind", "leaf".into()),
+                        ("size", 320_f64.into()),
+                    ]),
                 ),
                 (
                     "b",
-                    Data::map([("id", "details".into()), ("kind", "leaf".into())]),
+                    Data::map([
+                        ("id", "details".into()),
+                        ("kind", "leaf".into()),
+                        ("size", 5000_f64.into()),
+                    ]),
                 ),
             ]),
         ),
@@ -195,14 +203,40 @@ fn saves_and_reloads_rearranged_split_tree_layouts() {
     let layout = &snap["layouts"][0];
     assert_eq!(layout["tree"]["kind"], "row");
     assert_eq!(layout["tree"]["a"]["id"], "body");
+    assert_eq!(layout["tree"]["b"]["a"]["size"], 320);
     assert_eq!(layout["tree"]["b"]["b"]["id"], "details");
+    assert_eq!(layout["tree"]["b"]["b"]["size"], 1200);
     assert!(
         layout["origin"]
             .as_str()
             .is_some_and(|text| text.contains("settled_agents"))
     );
 
-    // Reloading from disk preserves the exact split tree.
+    // Reloading from disk preserves the exact split tree including pane size hints.
     let reloaded = Layouts::in_dir(dir.path().to_path_buf()).snapshot();
     assert_eq!(reloaded["layouts"][0]["tree"], layout["tree"]);
+
+    // Reject non-mountable composite preset `three_pane` as a tree leaf.
+    let bad_tree = Data::map([
+        ("id", "root".into()),
+        ("kind", "row".into()),
+        (
+            "a",
+            Data::map([("id", "three_pane".into()), ("kind", "leaf".into())]),
+        ),
+        (
+            "b",
+            Data::map([("id", "body".into()), ("kind", "leaf".into())]),
+        ),
+    ]);
+    provider.handle_message(&Data::map([(
+        "create",
+        Data::map([("name", "Bad Tree".into()), ("tree", bad_tree)]),
+    )]));
+    let after_bad = provider.snapshot();
+    assert!(
+        after_bad["errors"][0]
+            .as_str()
+            .is_some_and(|text| text.contains("three_pane"))
+    );
 }

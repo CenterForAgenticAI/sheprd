@@ -4,6 +4,44 @@
 -- Bottom: Space switcher tabs
 
 local SHEPRD = "provider:sheprd"
+local meta_row = use "sheprd-meta-row"
+
+local function is_random_slug(s: string?): boolean
+	if type(s) ~= "string" or s == "" then return false end
+	local cleaned = string.gsub(string.lower(s), "^worktree[/%-]", "")
+	return string.match(cleaned, "^[a-z]+%-[a-z]+%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil
+end
+
+local function index_agents(sheprd)
+	local by_ws = {}
+	local prio = { blocked = 1, working = 2, done = 3, idle = 4 }
+	for _, a in sheprd.agents or {} do
+		local k = `{a.endpoint or "local"}/{a.workspace or ""}`
+		local entry = by_ws[k]
+		if not entry then
+			by_ws[k] = { count = 1, primary = a }
+		else
+			entry.count += 1
+			local cur_p = prio[entry.primary.status or "idle"] or 5
+			local new_p = prio[a.status or "idle"] or 5
+			if new_p < cur_p or (new_p == cur_p and a.title and not entry.primary.title) then
+				entry.primary = a
+			end
+		end
+	end
+	return by_ws
+end
+
+local function smart_ws_title(ws, primary_agent): (string, boolean, boolean)
+	if ws.origin and ws.origin.title and ws.origin.title ~= "" then return ws.origin.title, false, false end
+	if primary_agent and primary_agent.title and primary_agent.title ~= "" and not is_random_slug(primary_agent.title) and primary_agent.title ~= ws.repo then
+		return primary_agent.title, false, false
+	end
+	if ws.note and ws.note ~= "" then return ws.note, true, false end
+	if ws.label and ws.label ~= "" and not is_random_slug(ws.label) then return ws.label, false, false end
+	if ws.branch and ws.branch ~= "" and not is_random_slug(ws.branch) then return ws.branch, false, false end
+	return ws.label or "worktree", false, true
+end
 
 return mod {
 	init = function(previous)
@@ -67,6 +105,7 @@ return mod {
 			}
 		end
 
+		local agents_by_ws = index_agents(sheprd)
 		local pinned_rows = {}
 		local today_rows = {}
 		for _, ws in sheprd.workspaces or {} do
@@ -76,26 +115,54 @@ return mod {
 				or (state.filter_tile == "working" and ws.agent_status == "working")
 				or (state.filter_tile == "prs" and ws.pr ~= nil)
 			if ok_space and ok_tile then
+				local ag = agents_by_ws[`{ws.endpoint or "local"}/{ws.id}`]
+				local primary_agent = ag and ag.primary
+				local title, used_note, is_quiet = smart_ws_title(ws, primary_agent)
 				local st_col = (theme.status and theme.status[ws.agent_status]) or theme.muted
-				local row = ui.row {
-					align = "center",
-					gap = "small",
+				local is_pinned = ws.agent_status == "blocked" or ws.agent_status == "working" or ws.pr ~= nil or (primary_agent and primary_agent.unread)
+				local row = ui.column {
+					gap = "none",
 					shrink = false,
 					cursor = "pointer",
 					msg = { focus_workspace = ws.id, endpoint = ws.endpoint },
 					to = SHEPRD,
 					style = {
-						padding = { x = 9, y = 6 },
+						padding = { x = 9, y = if is_pinned then 7 else 5 },
 						radius = 9,
 						background = if ws.focused then theme.surface else nil,
 						border = if ws.focused then "all" else nil,
 						border_color = theme.accent,
 					},
-					ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = st_col } },
-					ui.row { grow = true, ui.text { ws.label, size = "small", weight = if ws.focused then "bold" else "semibold", truncate = true } },
-					if ws.pr then ui.text { ws.pr, size = "small", style = { color = ws.pr_color or theme.success } } else false,
+					ui.row {
+						align = "center",
+						gap = "small",
+						ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = st_col } },
+						ui.row {
+							grow = true,
+							ui.text {
+								title,
+								size = "small",
+								weight = if is_quiet then nil elseif ws.focused or is_pinned then "bold" else "semibold",
+								tone = if is_quiet then "muted" else nil,
+								truncate = true,
+							},
+						},
+						if ws.repo and state.space == "all" and ws.repo ~= title then ui.text { ws.repo, size = "small", tone = "muted", style = { opacity = 0.7 } } else false,
+						if ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
+					},
+					if is_pinned or (ws.added ~= nil or ws.dirty or primary_agent ~= nil) then ui.row {
+						style = { padding = { top = 2, left = 13 } },
+						meta_row {
+							ws = ws,
+							agent = primary_agent,
+							multi = sheprd.multi == true,
+							theme = theme,
+							show_pr = false,
+							skip_note = used_note,
+						},
+					} else false,
 				}
-				if ws.agent_status == "blocked" or ws.agent_status == "working" or ws.pr then
+				if is_pinned then
 					table.insert(pinned_rows, row)
 				else
 					table.insert(today_rows, row)

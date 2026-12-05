@@ -3,6 +3,13 @@
 -- Clicking any lane opens that agent in the resizable Agent Drawer.
 
 local SHEPRD = "provider:sheprd"
+local meta_row = use "sheprd-meta-row"
+
+local function is_random_slug(s: string?): boolean
+	if type(s) ~= "string" or s == "" then return false end
+	local cleaned = string.gsub(string.lower(s), "^worktree[/%-]", "")
+	return string.match(cleaned, "^[a-z]+%-[a-z]+%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil
+end
 
 local function harness_name(a)
 	local raw = a.name or a.kind or "agent"
@@ -11,6 +18,21 @@ local function harness_name(a)
 		return string.upper(string.sub(base, 1, 1)) .. string.sub(base, 2)
 	end
 	return raw
+end
+
+local function smart_agent_title(a, ws): (string, boolean)
+	if a.title and a.title ~= "" and not is_random_slug(a.title) and (not ws or a.title ~= ws.repo) then
+		return a.title, false
+	end
+	if ws and ws.origin and ws.origin.title and ws.origin.title ~= "" then return ws.origin.title, false end
+	if ws and ws.note and ws.note ~= "" then return ws.note, true end
+	if ws and ws.label and ws.label ~= "" and not is_random_slug(ws.label) and ws.label ~= ws.repo then return ws.label, false end
+	if ws and ws.branch and ws.branch ~= "" and not is_random_slug(ws.branch) and ws.branch ~= "main" and ws.branch ~= "master" then
+		return ws.branch, false
+	end
+	local h = harness_name(a)
+	local repo = (ws and ws.repo) or nil
+	return if repo then `{h} · {repo}` else h, false
 end
 
 local function swim_bar(status, state_text, theme)
@@ -96,6 +118,7 @@ return mod {
 		local lanes = {}
 		for _, a in sheprd.agents or {} do
 			local ws = ws_by[`{a.endpoint or "local"}/{a.workspace or ""}`]
+			local title, used_note = smart_agent_title(a, ws)
 			table.insert(lanes, ui.row {
 				align = "center",
 				gap = "normal",
@@ -109,11 +132,32 @@ return mod {
 					border_color = if a.focused then theme.accent else theme.active,
 				},
 				ui.column {
-					width = 280,
+					width = 300,
 					shrink = false,
 					gap = "none",
-					ui.text { a.title or a.workspace_label or a.name or "Agent", size = "small", weight = "bold", truncate = true },
-					ui.text { `{(ws and ws.repo) or "Workspace"} · {harness_name(a)}{if ws and ws.branch then ` · {ws.branch}` else ""}`, size = "small", tone = "muted", truncate = true },
+					ui.row {
+						align = "center",
+						gap = "small",
+						ui.row { grow = true, ui.text { title, size = "small", weight = "bold", truncate = true } },
+						if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
+					},
+					ui.row {
+						align = "center",
+						gap = "small",
+						style = { padding = { top = 2 } },
+						ui.text { (ws and ws.repo) or "Workspace", size = "small", weight = "semibold", tone = "muted" },
+						ui.row {
+							grow = true,
+							meta_row {
+								ws = ws,
+								agent = a,
+								multi = sheprd.multi == true,
+								theme = theme,
+								show_pr = false,
+								skip_note = used_note,
+							},
+						},
+					},
 				},
 				swim_bar(a.status or "idle", a.state, theme),
 			})
@@ -128,7 +172,7 @@ return mod {
 				gap = "small",
 				shrink = false,
 				style = { padding = { x = 14, y = 8 }, border = "bottom", border_color = theme.active, background = theme.sidebar },
-				ui.row { width = 280, shrink = false, ui.text { "CHRONO-RIVER · SWIMLANES", weight = "bold" } },
+				ui.row { width = 300, shrink = false, ui.text { "CHRONO-RIVER · SWIMLANES", weight = "bold" } },
 				ui.text { "-60m", size = "small", tone = "muted" },
 				ui.spacer(),
 				ui.text { "-30m", size = "small", tone = "muted" },

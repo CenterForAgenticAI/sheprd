@@ -18,6 +18,27 @@ local function fmt_diff(val, prefix: string): string
 	return prefix .. s
 end
 
+local function is_random_slug(s: string?): boolean
+	if type(s) ~= "string" or s == "" then return false end
+	local cleaned = string.gsub(string.lower(s), "^worktree[/%-]", "")
+	return string.match(cleaned, "^[a-z]+%-[a-z]+%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil
+end
+
+local function smart_agent_title(a, ws): string
+	if a.title and a.title ~= "" and not is_random_slug(a.title) and (not ws or a.title ~= ws.repo) then
+		return a.title
+	end
+	if ws and ws.origin and ws.origin.title and ws.origin.title ~= "" then return ws.origin.title end
+	if ws and ws.note and ws.note ~= "" then return ws.note end
+	if ws and ws.label and ws.label ~= "" and not is_random_slug(ws.label) and ws.label ~= ws.repo then return ws.label end
+	if ws and ws.branch and ws.branch ~= "" and not is_random_slug(ws.branch) and ws.branch ~= "main" and ws.branch ~= "master" then
+		return ws.branch
+	end
+	local h = harness_name(a)
+	local repo = (ws and ws.repo) or nil
+	return if repo then `{h} · {repo}` else h
+end
+
 return mod {
 	init = function(previous)
 		return {
@@ -64,11 +85,13 @@ return mod {
 		for _, a in sheprd.agents or {} do
 			local ws = ws_by[`{a.endpoint or "local"}/{a.workspace or ""}`]
 			local proj = (ws and ws.repo) or "—"
-			local wt = (ws and ws.label) or a.workspace_label or "—"
-			local branch = (ws and ws.branch) or "—"
+			local title = smart_agent_title(a, ws)
+			local raw_branch = (ws and ws.branch) or ""
+			local random_branch = is_random_slug(raw_branch)
+			local branch_display = if raw_branch == "" then "—" elseif random_branch then "worktree" else raw_branch
 			local host = a.host or "Local"
 			local st = a.status or "idle"
-			local hay = string.lower(`{proj} {wt} {branch} {a.title or ""} {a.name or ""} {host} {st}`)
+			local hay = string.lower(`{proj} {title} {raw_branch} {a.name or ""} {host} {st} {(ws and ws.pr) or ""}`)
 			local ok_q = q == "" or string.find(hay, q, 1, true) ~= nil
 			local ok_s = state.status == "all" or st == state.status
 
@@ -91,13 +114,25 @@ return mod {
 						ui.text { st, size = "small", weight = "semibold", style = { color = st_col } },
 					},
 					ui.row { width = 124, shrink = false, ui.text { proj, size = "small", weight = "semibold", truncate = true } },
-					ui.row { grow = true, ui.text { a.title or wt, size = "small", weight = if a.unread or a.focused then "bold" else nil, truncate = true } },
-					ui.row { width = 180, shrink = false, ui.text { branch, size = "small", tone = "muted", truncate = true } },
+					ui.row {
+						grow = true,
+						align = "center",
+						gap = "small",
+						if a.unread then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } } else false,
+						ui.row { grow = true, ui.text { title, size = "small", weight = if a.unread or a.focused then "bold" else nil, truncate = true } },
+						if a.drafted then ui.text { "Draft", size = "small", weight = "semibold", style = { color = theme.accent } } else false,
+					},
+					ui.row {
+						width = 180,
+						shrink = false,
+						ui.text { branch_display, size = "small", tone = "muted", truncate = true, style = if random_branch then { opacity = 0.45 } else nil },
+					},
 					ui.row { width = 100, shrink = false, ui.text { harness_name(a), size = "small", tone = "muted", truncate = true } },
 					ui.row { width = 80, shrink = false, ui.text { host, size = "small", tone = "muted", truncate = true } },
-					ui.row { width = 110, shrink = false, gap = "small",
-						if ws and ws.added then ui.text { fmt_diff(ws.added, "+"), size = "small", style = { color = theme.added or theme.success } } else ui.text { "—", size = "small", tone = "muted" },
+					ui.row { width = 120, shrink = false, gap = "small", align = "center",
+						if ws and ws.added then ui.text { fmt_diff(ws.added, "+"), size = "small", style = { color = theme.added or theme.success } } elseif ws and ws.dirty then ui.text { "● dirty", size = "small", style = { color = theme.warning } } else ui.text { "—", size = "small", tone = "muted" },
 						if ws and ws.removed then ui.text { fmt_diff(ws.removed, "-"), size = "small", style = { color = theme.removed or theme.danger } } else false,
+						if ws and type(ws.ahead) == "number" and ws.ahead > 0 then ui.text { `↑{ws.ahead}`, size = "small", tone = "muted" } else false,
 					},
 					ui.row { width = 72, shrink = false, justify = "end",
 						if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else ui.text { "—", size = "small", tone = "muted" },
@@ -147,7 +182,7 @@ return mod {
 				ui.row { width = 180, shrink = false, ui.text { "BRANCH", size = "small", tone = "muted", weight = "semibold" } },
 				ui.row { width = 100, shrink = false, ui.text { "HARNESS", size = "small", tone = "muted", weight = "semibold" } },
 				ui.row { width = 80, shrink = false, ui.text { "HOST", size = "small", tone = "muted", weight = "semibold" } },
-				ui.row { width = 110, shrink = false, ui.text { "DIFF", size = "small", tone = "muted", weight = "semibold" } },
+				ui.row { width = 120, shrink = false, ui.text { "DIFF", size = "small", tone = "muted", weight = "semibold" } },
 				ui.row { width = 72, shrink = false, justify = "end", ui.text { "PR", size = "small", tone = "muted", weight = "semibold" } },
 			},
 			ui.column { grow = true, scroll = true, gap = "none", table.unpack(rows) },

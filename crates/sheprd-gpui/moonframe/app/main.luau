@@ -64,8 +64,31 @@ local PANE_TITLES = {
 	agents = "Agents",
 }
 
+local DEFAULT_PANE_SIZES = {
+	worktrees_col = 220,
+	settled_agents = 300,
+	classic_stack = 280,
+	project_dock = 440,
+	spaces_peek = 340,
+	issue_ledger = 350,
+	war_room = 460,
+	swarm_radar = 440,
+	pipeline = 260,
+	fleet_table = 260,
+	chrono_river = 250,
+	agent_arena = 220,
+	details = 300,
+	worktrees = 240,
+	agents = 260,
+}
+
 local function leaf(id: string, size: number?)
 	return { id = id, kind = "leaf", title = PANE_TITLES[id] or id, size = size }
+end
+
+local function sized_leaf(id: string)
+	if id == "body" then return leaf(id, nil) end
+	return leaf(id, DEFAULT_PANE_SIZES[id])
 end
 
 local function split_node(id: string, kind: string, a: any, b: any)
@@ -157,8 +180,8 @@ end
 local function swap_leaves(node: any, a_id: string, b_id: string): any
 	if type(node) ~= "table" then return node end
 	if is_leaf(node) then
-		if node.id == a_id then return leaf(b_id)
-		elseif node.id == b_id then return leaf(a_id)
+		if node.id == a_id then return sized_leaf(b_id)
+		elseif node.id == b_id then return sized_leaf(a_id)
 		end
 		return node
 	end
@@ -202,7 +225,7 @@ local function move_pane_tree(root: any, src_id: string, dst_id: string, zone: s
 	end
 	local without = remove_leaf(root, src_id)
 	if not without then return nil end
-	local moved = insert_split(without, dst_id, leaf(src_id), zone, `s-move-{seq}`)
+	local moved = insert_split(without, dst_id, sized_leaf(src_id), zone, `s-move-{seq}`)
 	if tree_key(moved) == tree_key(root) then return nil end
 	return moved
 end
@@ -238,6 +261,27 @@ local function active_mods_for(layout_id: string, extra: { string }?, overview_o
 		table.insert(fx, { to = m, msg = { active = need[m] == true } })
 	end
 	return fx
+end
+
+local function sync_layout_id(state, msg): string
+	if type(msg.layout_id) == "string" and msg.layout_id ~= "" then
+		state.window_layout = msg.layout_id
+	end
+	if msg.created_seq then
+		state.acked_created_seq = msg.created_seq
+	end
+	return state.window_layout or "settled_stream"
+end
+
+local function activate_layout(state, new_id: string)
+	state.window_layout = new_id
+	state.overview_body_open = false
+	state.drop = nil
+	local leaves = {}
+	if state.trees and state.trees[new_id] then
+		collect_leaves(state.trees[new_id], leaves)
+	end
+	return state, active_mods_for(new_id, if #leaves > 0 then leaves else nil, false)
 end
 
 local function slugify(name: string): string
@@ -432,10 +476,10 @@ return mod {
 			end
 		elseif msg.action == "pane_drop" then
 			if msg.other_window then return end
-			local carried = msg.carried
+			local carried = msg.carry
 			local src_id = type(carried) == "table" and carried.scope == TREE_SCOPE and type(carried.pane) == "string" and carried.pane or nil
 			local target_id = type(msg.target) == "string" and msg.target or nil
-			local lid = type(msg.layout_id) == "string" and msg.layout_id or (state.window_layout or "settled_stream")
+			local lid = sync_layout_id(state, msg)
 			local cur_root = (state.trees and state.trees[lid]) or msg.root or default_tree_for(lid, nil)
 			if msg.phase == "leave" then
 				if state.drop and state.drop.target == target_id then state.drop = nil end
@@ -453,7 +497,7 @@ return mod {
 				end
 				local two_leaf = cur_root and is_leaf(cur_root.a) and is_leaf(cur_root.b)
 				local area = if two_leaf and zone ~= "center" then two_leaf_area(zone) else nil
-				state.drop = { target = target_id, zone = zone, area = area }
+				state.drop = { source = src_id, target = target_id, zone = zone, area = area }
 			elseif msg.phase == "drop" then
 				state.drop = nil
 				if not src_id or not target_id or src_id == target_id then return end
@@ -472,10 +516,11 @@ return mod {
 		elseif msg.action == "carry_end" then
 			state.drop = nil
 		elseif msg.reset_layout_tree then
-			local lid = state.window_layout or "settled_stream"
+			local lid = sync_layout_id(state, msg)
 			if state.trees then state.trees[lid] = nil end
 			state.drop = nil
 		elseif msg.open_save_arrangement then
+			sync_layout_id(state, msg)
 			state.layout_menu = true
 			state.layout_create = true
 			state.layout_customize = false
@@ -483,12 +528,14 @@ return mod {
 			state.draft_tree = msg.root
 			state.draft_error = nil
 		elseif msg.show_overview_body ~= nil then
+			local lid = sync_layout_id(state, msg)
 			state.overview_body_open = msg.show_overview_body == true
-			local single = OVERVIEW_LAYOUTS[state.window_layout] ~= nil and not state.overview_body_open
+			local single = OVERVIEW_LAYOUTS[lid] ~= nil and not state.overview_body_open
 			return state, { { to = "move_cue", msg = { single_pane = single } } }
 		elseif msg.toggle_overview_body then
+			local lid = sync_layout_id(state, msg)
 			state.overview_body_open = not state.overview_body_open
-			local single = OVERVIEW_LAYOUTS[state.window_layout] ~= nil and not state.overview_body_open
+			local single = OVERVIEW_LAYOUTS[lid] ~= nil and not state.overview_body_open
 			return state, { { to = "move_cue", msg = { single_pane = single } } }
 		elseif msg.toggle_layout_menu then
 			state.layout_menu = not state.layout_menu
@@ -508,7 +555,7 @@ return mod {
 			state.layout_customize = not state.layout_customize
 			state.layout_create = false
 		elseif msg.open_new_layout then
-			local lid = state.window_layout or "settled_stream"
+			local lid = sync_layout_id(state, msg)
 			state.layout_create = true
 			state.layout_customize = false
 			state.draft_use_tree = (state.trees and state.trees[lid] ~= nil) or false
@@ -590,36 +637,28 @@ return mod {
 		elseif msg.delete_custom_layout then
 			local slug = msg.delete_custom_layout
 			local id = msg.id or `custom:{slug}`
+			if msg.created_seq then state.acked_created_seq = msg.created_seq end
 			state.enabled_layouts[id] = nil
 			if state.trees then state.trees[id] = nil end
 			local fx = { { to = LAYOUTS_PROVIDER, msg = { delete = slug } } }
-			if state.window_layout == id then
-				state.window_layout = "settled_stream"
-				for _, e in ipairs(active_mods_for("settled_stream", nil)) do table.insert(fx, e) end
+			if state.window_layout == id or msg.active_id == id then
+				local _, act_fx = activate_layout(state, "settled_stream")
+				for _, e in ipairs(act_fx) do table.insert(fx, e) end
 			end
 			return state, fx
 		elseif msg.set_window_layout then
-			state.window_layout = msg.set_window_layout
-			state.overview_body_open = false
-			state.drop = nil
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
 			state.layout_menu = false
 			state.layout_customize = false
 			state.layout_create = false
-			local leaves = {}
-			if state.trees and state.trees[state.window_layout] then
-				collect_leaves(state.trees[state.window_layout], leaves)
-			end
-			return state, active_mods_for(state.window_layout, if #leaves > 0 then leaves else nil)
+			return activate_layout(state, msg.set_window_layout)
 		elseif msg.cycle_window_layout then
 			local list = enabled_list(state, nil)
 			local idx = 1
 			for i, item in ipairs(list) do
 				if item.id == state.window_layout then idx = i break end
 			end
-			state.window_layout = list[(idx % #list) + 1].id
-			state.overview_body_open = false
-			return state, active_mods_for(state.window_layout, nil)
+			return activate_layout(state, list[(idx % #list) + 1].id)
 		elseif msg.toggle_enabled_layout then
 			local id = msg.toggle_enabled_layout
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
@@ -629,7 +668,7 @@ return mod {
 			if currently_on and count <= 1 then return end
 			state.enabled_layouts[id] = not currently_on
 			if not state.enabled_layouts[state.window_layout] then
-				state.window_layout = enabled_list(state, nil)[1].id
+				return activate_layout(state, enabled_list(state, nil)[1].id)
 			end
 		elseif msg.preset_layouts == "all" then
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
@@ -638,7 +677,7 @@ return mod {
 			if msg.created_seq then state.acked_created_seq = msg.created_seq end
 			state.enabled_layouts = { classic = true, three_pane = true, settled_stream = true }
 			if not state.enabled_layouts[state.window_layout] then
-				state.window_layout = "settled_stream"
+				return activate_layout(state, "settled_stream")
 			end
 		elseif msg.sidebar_width then
 			state.left_edge = edge_look(state.left_edge, msg.phase)
@@ -787,9 +826,16 @@ return mod {
 		else
 			-- All modern & custom layouts run on Moonframe 1.10's `split-tree`:
 			-- resizable splits, Cmd-drag pane swap & re-split, and Full-Canvas zoom!
+			-- Respect host sidebar collapse (`sidebar_visible == false`), activity
+			-- sections (`sheprd.section`), and compact/nested `region "sidebar"`.
 			local root = current_root
-			local zoomed = if overview and not overview_split_open then overview.mod else nil
-			local can_rearrange = zoomed == nil and not is_leaf(root)
+			local created_seq = (app and app.sheprd_layouts and app.sheprd_layouts.created_seq) or 0
+			local host_sidebar_region = state.sidebar_region == true and not sheprd.section and not overview
+			local sidebar_collapsed = sheprd.section ~= nil or (not overview and sheprd.sidebar_visible == false)
+			local zoomed = if sidebar_collapsed then "body"
+				elseif overview and not overview_split_open then overview.mod
+				else nil
+			local can_rearrange = zoomed == nil and not host_sidebar_region and not is_leaf(root)
 			local cmd_held = app and app.modifiers and app.modifiers.secondary == true
 			local drop_label = nil
 			if state.drop and state.drop.zone then
@@ -812,28 +858,48 @@ return mod {
 				if id == "body" then return body_with_details
 				elseif id == "worktrees_col" then return worktrees_col(state, theme)
 				elseif id == "classic_stack" then return classic_sidebar(state, sheprd, theme)
+				elseif id == "three_pane" then
+					return ui.hsplit {
+						id = "leaf-3p",
+						ui.pane { size = 220, min = 140, worktrees_col(state, theme) },
+						ui.pane { size = 260, min = 160, ui.mount "settled_agents" },
+					}
 				end
 				return ui.mount(id)
 			end
 
-			local tree_view = split_tree {
-				root = root,
-				render = render_leaf,
-				labels = PANE_TITLES,
-				zoomed = zoomed,
-				min_width = 180,
-				min_height = 120,
-				carry_on = if can_rearrange then "secondary" else false,
-				carry_end = { action = "carry_end" },
-				accept = { action = "pane_drop", layout_id = layout_id, root = root },
-				scope = TREE_SCOPE,
-				movable = can_rearrange and cmd_held,
-				drop_target = state.drop and state.drop.target,
-				drop_zone = state.drop and state.drop.zone,
-				drop_area = state.drop and state.drop.area,
-				drop_label = drop_label,
-			}
+			local tree_view = if host_sidebar_region then
+				ui.row {
+					grow = true,
+					gap = "none",
+					if state.left > act_w then ui.column {
+						width = math.max(state.left - act_w, 0),
+						shrink = false,
+						gap = "none",
+						region "sidebar",
+					} else false,
+					ui.column { grow = true, gap = "none", body_with_details },
+				}
+			else
+				split_tree {
+					root = root,
+					render = render_leaf,
+					labels = PANE_TITLES,
+					zoomed = zoomed,
+					min_width = 180,
+					min_height = 120,
+					carry_on = if can_rearrange then "secondary" else false,
+					carry_end = { action = "carry_end" },
+					accept = { action = "pane_drop", layout_id = layout_id, created_seq = created_seq, root = root },
+					scope = TREE_SCOPE,
+					movable = can_rearrange and cmd_held,
+					drop_target = state.drop and state.drop.target,
+					drop_zone = state.drop and state.drop.zone,
+					drop_area = state.drop and state.drop.area,
+					drop_label = drop_label,
+				}
 
+			local zoomed_non_body = zoomed ~= nil and zoomed ~= "body"
 			workspace_row = ui.column {
 				grow = true,
 				gap = "none",
@@ -854,7 +920,7 @@ return mod {
 					ui.column {
 						grow = true,
 						gap = "none",
-						style = if zoomed then { background = theme.background } else nil,
+						style = if zoomed_non_body then { background = theme.background } else nil,
 						tree_view,
 						status_row,
 					},

@@ -3,11 +3,32 @@
 -- the focused ticket's autonomous Spec -> Worktree -> Agent -> Diff -> PR progress.
 
 local SHEPRD = "provider:sheprd"
+local meta_row = use "sheprd-meta-row"
 
-local function fmt_diff(val, prefix: string): string
-	local s = tostring(val)
-	if string.sub(s, 1, 1) == prefix then return s end
-	return prefix .. s
+local function is_random_slug(s: string?): boolean
+	if type(s) ~= "string" or s == "" then return false end
+	local cleaned = string.gsub(string.lower(s), "^worktree[/%-]", "")
+	return string.match(cleaned, "^[a-z]+%-[a-z]+%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil
+end
+
+local function index_agents(sheprd)
+	local by_ws = {}
+	local prio = { blocked = 1, working = 2, done = 3, idle = 4 }
+	for _, a in sheprd.agents or {} do
+		local k = `{a.endpoint or "local"}/{a.workspace or ""}`
+		local entry = by_ws[k]
+		if not entry then
+			by_ws[k] = { count = 1, primary = a }
+		else
+			entry.count += 1
+			local cur_p = prio[entry.primary.status or "idle"] or 5
+			local new_p = prio[a.status or "idle"] or 5
+			if new_p < cur_p or (new_p == cur_p and a.title and not entry.primary.title) then
+				entry.primary = a
+			end
+		end
+	end
+	return by_ws
 end
 
 return mod {
@@ -24,16 +45,34 @@ return mod {
 		local sheprd = app.sheprd or { workspaces = {}, agents = {} }
 		local theme = app.sheprd_theme or {}
 
+		local agents_by_ws = index_agents(sheprd)
 		local issue_rows = {}
 		local other_rows = {}
 		for _, ws in sheprd.workspaces or {} do
+			local ag = agents_by_ws[`{ws.endpoint or "local"}/{ws.id}`]
+			local primary_agent = ag and ag.primary
 			local st_raw = ws.agent_status
 			local st_label = if st_raw and st_raw ~= "" and st_raw ~= "unknown" then st_raw else nil
 			local st_col = (st_label and theme.status and theme.status[st_label]) or theme.muted
 			local origin = ws.origin
 			local has_ticket = origin ~= nil or ws.pr ~= nil
-			local id_tag = if origin and origin.identifier then origin.identifier elseif ws.pr then ws.pr else "WT"
-			local title = if origin and origin.title then origin.title else ws.label
+			local id_tag = if origin and origin.identifier then origin.identifier elseif ws.pr then ws.pr else nil
+			local used_note = false
+			local is_quiet = false
+			local title
+			if origin and origin.title and origin.title ~= "" then
+				title = origin.title
+			elseif primary_agent and primary_agent.title and primary_agent.title ~= "" and not is_random_slug(primary_agent.title) and primary_agent.title ~= ws.repo then
+				title = primary_agent.title
+			elseif ws.note and ws.note ~= "" then
+				title = ws.note
+				used_note = true
+			elseif ws.label and ws.label ~= "" and not is_random_slug(ws.label) then
+				title = ws.label
+			else
+				title = ws.label or "worktree"
+				is_quiet = true
+			end
 
 			local card = ui.column {
 				gap = "none",
@@ -52,19 +91,26 @@ return mod {
 					align = "center",
 					gap = "small",
 					ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = st_col } },
-					ui.text { id_tag, size = "small", weight = "bold", style = { color = ws.pr_color or theme.accent } },
-					ui.text { ws.repo or "", size = "small", tone = "muted", truncate = true },
+					if id_tag then ui.text { id_tag, size = "small", weight = "bold", style = { color = ws.pr_color or theme.accent } } else false,
+					ui.text { ws.repo or "", size = "small", tone = "muted", weight = "semibold", truncate = true },
 					ui.spacer(),
 					if st_label then ui.text { st_label, size = "small", style = { color = st_col } } else false,
 				},
-				ui.text { title, size = "small", weight = "bold", truncate = true, style = { padding = { top = 3 } } },
-				ui.row {
-					align = "center",
-					gap = "small",
-					style = { padding = { top = 3 } },
-					ui.text { ws.branch or ws.label, size = "small", tone = "muted", truncate = true },
-					ui.spacer(),
-					if ws.added then ui.text { `{fmt_diff(ws.added, "+")} {fmt_diff(ws.removed or "0", "-")}`, size = "small", tone = "muted" } else false,
+				ui.text {
+					title,
+					size = "small",
+					weight = if is_quiet then nil else "bold",
+					tone = if is_quiet then "muted" else nil,
+					truncate = true,
+					style = { padding = { top = 3, bottom = 3 } },
+				},
+				meta_row {
+					ws = ws,
+					agent = primary_agent,
+					multi = sheprd.multi == true,
+					theme = theme,
+					show_pr = origin ~= nil,
+					skip_note = used_note,
 				},
 			}
 

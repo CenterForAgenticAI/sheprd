@@ -6,6 +6,34 @@
 --   • Clicking or waking a Settled row promotes it right back to Active
 
 local SHEPRD = "provider:sheprd"
+local meta_row = use "sheprd-meta-row"
+
+local function is_random_slug(s: string?): boolean
+	if type(s) ~= "string" or s == "" then return false end
+	local cleaned = string.gsub(string.lower(s), "^worktree[/%-]", "")
+	return string.match(cleaned, "^[a-z]+%-[a-z]+%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil
+end
+
+local function smart_agent_title(a, ws, harness: string): (string, boolean)
+	if a.title and a.title ~= "" and not is_random_slug(a.title) and (not ws or a.title ~= ws.repo) then
+		return a.title, false
+	end
+	if ws and ws.origin and ws.origin.title and ws.origin.title ~= "" then
+		return ws.origin.title, false
+	end
+	if ws and ws.note and ws.note ~= "" then
+		return ws.note, true
+	end
+	if ws and ws.label and ws.label ~= "" and not is_random_slug(ws.label) and ws.label ~= ws.repo then
+		return ws.label, false
+	end
+	if ws and ws.branch and ws.branch ~= "" and not is_random_slug(ws.branch) and ws.branch ~= "main" and ws.branch ~= "master" then
+		return ws.branch, false
+	end
+	local repo = (ws and ws.repo) or (if a.workspace_label and not is_random_slug(a.workspace_label) then a.workspace_label else nil)
+	if repo and repo ~= "" then return `{harness} · {repo}`, false end
+	return harness, false
+end
 
 local PRIORITY = { blocked = 0, done = 1, working = 2, idle = 3, unknown = 4 }
 
@@ -166,13 +194,14 @@ return mod {
 			local key = agent_key(agent)
 			local ws_entry = ws_index[`{agent.endpoint or "local"}/{agent.workspace or ""}`]
 			local ws = ws_entry and ws_entry.ws
-			local proj = (ws and ws.repo) or agent.workspace_label or "Workspace"
-			local title = agent.title or agent.workspace_label or agent.name or "Agent"
+			local harness = harness_name(agent)
+			local proj = (ws and ws.repo) or (if agent.workspace_label and not is_random_slug(agent.workspace_label) then agent.workspace_label else "Workspace")
+			local title, used_note = smart_agent_title(agent, ws, harness)
 			local branch = (ws and ws.branch) or agent.workspace_label or ""
 			local host = agent.host or (ws_entry and ws_entry.dev and ws_entry.dev.label) or "Local"
 
 			local matches_proj = state.project == "all" or proj == state.project
-			local hay = string.lower(`{proj} {title} {branch} {host} {agent.name or ""}`)
+			local hay = string.lower(`{proj} {title} {branch} {host} {agent.name or ""} {(ws and ws.pr) or ""} {(ws and ws.note) or ""}`)
 			local matches_q = q == "" or string.find(hay, q, 1, true) ~= nil
 			local matches_unread = (not state.unread_only) or agent.unread == true or agent.status == "blocked"
 
@@ -182,7 +211,7 @@ return mod {
 				if agent.status == "blocked" or agent.status == "working" then
 					is_settled = false
 				end
-				local item = { agent = agent, key = key, ws = ws, proj = proj, title = title, branch = branch, host = host }
+				local item = { agent = agent, key = key, ws = ws, proj = proj, title = title, used_note = used_note, branch = branch, host = host }
 				if is_settled then
 					table.insert(settled_items, item)
 				else
@@ -224,12 +253,13 @@ return mod {
 					border_color = border_col,
 					padding = { x = 9, y = 7 },
 				},
-				-- Line 1: Project + Live Status + Settle action
+				-- Line 1: Project + PR/Issue tag + Live Status + Settle action
 				ui.row {
 					align = "center",
 					gap = "small",
 					if ws and ws.repo_tile then ui.row { width = 7, height = 7, shrink = false, style = { radius = 2, background = ws.repo_tile.background } } else false,
 					ui.text { item.proj, size = "small", tone = "muted", weight = "semibold", truncate = true },
+					if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } elseif ws and ws.origin and ws.origin.identifier then ui.text { ws.origin.identifier, size = "small", weight = "semibold", style = { color = theme.accent } } else false,
 					ui.spacer(),
 					if st == "done" or st == "idle" then ui.row {
 						class = "mf-settle-btn",
@@ -245,19 +275,18 @@ return mod {
 				ui.row {
 					align = "center",
 					gap = "small",
-					style = { padding = { top = 2, bottom = 2 } },
+					style = { padding = { top = 2, bottom = 3 } },
 					if a.unread then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } } else false,
 					ui.text { item.title, weight = "bold", truncate = true },
 				},
-				-- Line 3: Branch + Host on left · PR badge + Agent harness on right
-				ui.row {
-					align = "center",
-					gap = "small",
-					ui.text { if item.branch ~= "" then `{item.branch} · {item.host}` else item.host, size = "small", tone = "muted", truncate = true },
-					ui.spacer(),
-					if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
-					if a.drafted then ui.icon { "pencil", size = "small", style = { color = theme.accent } } else false,
-					ui.badge { harness_name(a) },
+				-- Line 3: Meaningful git/diff/branch/draft signals (random worktree slugs suppressed)
+				meta_row {
+					ws = ws,
+					agent = a,
+					multi = sheprd.multi == true,
+					theme = theme,
+					show_pr = false,
+					skip_note = item.used_note,
 				},
 			})
 		end

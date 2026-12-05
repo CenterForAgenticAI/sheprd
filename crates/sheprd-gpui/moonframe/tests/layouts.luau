@@ -146,7 +146,7 @@ return mod {
 			layout_id = "settled_stream",
 			phase = "drop",
 			target = "body",
-			carried = { scope = "sheprd-window", pane = "settled_agents" },
+			carry = { scope = "sheprd-window", pane = "settled_agents" },
 			x = 0.5,
 			y = 0.5,
 		})

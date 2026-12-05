@@ -12,6 +12,13 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
                 texts(child, found);
             }
         }
+        Node::Split(split) => {
+            for pane in &split.panes {
+                for child in &pane.children {
+                    texts(child, found);
+                }
+            }
+        }
         Node::Popover(popover) => {
             for child in &popover.anchor {
                 texts(child, found);
@@ -179,7 +186,8 @@ fn cmd_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
         "expected move_cue hint while secondary modifier is held, got: {cue_texts:?}"
     );
 
-    // Dispatch a Cmd-drag hover + center drop swapping `settled_agents` onto `body`.
+    // Dispatch a Cmd-drag hover + center drop swapping `settled_agents` onto `body`
+    // using Moonframe 1.10's real `carry` message payload field.
     let drop_msg = |phase: &str| {
         Data::map([
             ("action", "pane_drop".into()),
@@ -187,7 +195,7 @@ fn cmd_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
             ("phase", phase.into()),
             ("target", "body".into()),
             (
-                "carried",
+                "carry",
                 Data::map([
                     ("scope", "sheprd-window".into()),
                     ("pane", "settled_agents".into()),
@@ -199,6 +207,16 @@ fn cmd_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
     };
     workspace.send("shell", "shell", drop_msg("over"));
     workspace.flush();
+    let hover_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing shell view during hover"));
+    let mut hover_texts = Vec::new();
+    texts(hover_view, &mut hover_texts);
+    assert!(
+        hover_texts.iter().any(|t| t.contains("Swap with")),
+        "expected drop preview pill during Cmd-drag hover, got: {hover_texts:?}"
+    );
     workspace.send("shell", "shell", drop_msg("drop"));
     workspace.flush();
 
@@ -383,5 +401,199 @@ fn full_canvas_overview_keeps_host_anchor_and_activates_overview_mod() {
     assert!(
         split_regions.contains(&"body") && split_regions.contains(&"host"),
         "expected split overview to mount both host and body, got: {split_regions:?}"
+    );
+}
+
+#[test]
+fn preset_top3_from_war_room_activates_fallback_sidebar_and_sidebar_controls_work() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("sidebar_visible", true.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "war_room".into())]),
+    );
+    workspace.flush();
+
+    // Choosing "Top 3 only" from War Room switches to settled_stream and MUST activate settled_agents.
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("preset_layouts", "top3".into())]),
+    );
+    workspace.flush();
+    let settled_view = workspace
+        .slot("settled_agents")
+        .and_then(|slot| slot.view())
+        .unwrap_or_else(|| panic!("missing settled_agents view"));
+    let mut settled_texts = Vec::new();
+    texts(settled_view, &mut settled_texts);
+    assert!(
+        settled_texts.contains(&"Settled"),
+        "expected settled_agents to activate after top3 fallback, got: {settled_texts:?}"
+    );
+
+    // Collapsing the sidebar (`sidebar_visible = false`) hides settled_agents and keeps body intact.
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("sidebar_visible", false.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.flush();
+    let collapsed = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing collapsed shell view"));
+    let mut collapsed_mounts = Vec::new();
+    mounts(collapsed, &mut collapsed_mounts);
+    assert!(
+        !collapsed_mounts.contains(&"settled_agents"),
+        "expected collapsed sidebar to hide settled_agents, got: {collapsed_mounts:?}"
+    );
+    let mut collapsed_regions = Vec::new();
+    regions(collapsed, &mut collapsed_regions);
+    assert!(
+        collapsed_regions.contains(&"body"),
+        "expected collapsed sidebar to keep body mounted, got: {collapsed_regions:?}"
+    );
+
+    // Host compact/nested `sidebar_region = true` mounts `region "sidebar"` in modern layouts too.
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("sidebar_visible", true.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([
+            ("activity_bar", 44_f64.into()),
+            ("header", 34_f64.into()),
+            ("left", 240_f64.into()),
+            ("sidebar_region", true.into()),
+            ("status_bar", 22_f64.into()),
+            ("titlebar", 200_f64.into()),
+        ]),
+    );
+    workspace.flush();
+    let compact_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing compact sidebar view"));
+    let mut compact_regions = Vec::new();
+    regions(compact_view, &mut compact_regions);
+    assert!(
+        compact_regions.contains(&"sidebar") && compact_regions.contains(&"body"),
+        "expected sidebar_region to mount both sidebar and body, got: {compact_regions:?}"
+    );
+}
+
+#[test]
+fn reset_targets_suffixed_duplicate_custom_layout_id() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+    let custom1 = Data::map([
+        ("id", "custom:ops-deck".into()),
+        ("slug", "ops-deck".into()),
+        ("name", "Ops Deck".into()),
+        ("origin", "Custom".into()),
+        ("icon", "sparkles".into()),
+        ("custom", true.into()),
+        (
+            "left",
+            Data::map([("mod", "settled_agents".into()), ("width", 320_f64.into())]),
+        ),
+    ]);
+    let custom2 = Data::map([
+        ("id", "custom:ops-deck-2".into()),
+        ("slug", "ops-deck-2".into()),
+        ("name", "Ops Deck".into()),
+        ("origin", "Custom".into()),
+        ("icon", "sparkles".into()),
+        ("custom", true.into()),
+        (
+            "left",
+            Data::map([("mod", "war_room".into()), ("width", 360_f64.into())]),
+        ),
+    ]);
+    workspace.set_host(
+        "sheprd_layouts",
+        Data::map([
+            ("dir", "/tmp/.config/sheprd/layouts".into()),
+            ("layouts", Data::List(vec![custom1, custom2])),
+            ("user_mods", Data::List(Vec::new())),
+            ("created_seq", 2_f64.into()),
+            ("last_created", "custom:ops-deck-2".into()),
+            ("errors", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.flush();
+
+    // Drag a pane inside the suffixed custom layout, then reset using its active layout_id.
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([
+            ("action", "pane_drop".into()),
+            ("layout_id", "custom:ops-deck-2".into()),
+            ("created_seq", 2_f64.into()),
+            ("phase", "drop".into()),
+            ("target", "body".into()),
+            (
+                "carry",
+                Data::map([
+                    ("scope", "sheprd-window".into()),
+                    ("pane", "war_room".into()),
+                ]),
+            ),
+            ("x", 0.5_f64.into()),
+            ("y", 0.5_f64.into()),
+        ]),
+    );
+    workspace.flush();
+    let rearranged_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing rearranged view"));
+    let mut texts_before = Vec::new();
+    texts(rearranged_view, &mut texts_before);
+    assert!(texts_before.contains(&"Save Layout"));
+
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([
+            ("reset_layout_tree", true.into()),
+            ("layout_id", "custom:ops-deck-2".into()),
+            ("created_seq", 2_f64.into()),
+        ]),
+    );
+    workspace.flush();
+    let reset_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing reset view"));
+    let mut texts_after = Vec::new();
+    texts(reset_view, &mut texts_after);
+    assert!(
+        !texts_after.contains(&"Save Layout"),
+        "expected Reset to clear custom:ops-deck-2 tree, got: {texts_after:?}"
     );
 }

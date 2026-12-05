@@ -3,11 +3,52 @@
 -- Column 2: Clean flat Worktree Deck for ONLY the chosen project (diff, PR, git divergence)
 
 local SHEPRD = "provider:sheprd"
+local meta_row = use "sheprd-meta-row"
 
-local function fmt_diff(val, prefix: string): string
-	local s = tostring(val)
-	if string.sub(s, 1, 1) == prefix then return s end
-	return prefix .. s
+local function is_random_slug(s: string?): boolean
+	if type(s) ~= "string" or s == "" then return false end
+	local cleaned = string.gsub(string.lower(s), "^worktree[/%-]", "")
+	return string.match(cleaned, "^[a-z]+%-[a-z]+%-[0-9a-f][0-9a-f][0-9a-f][0-9a-f]$") ~= nil
+end
+
+local function index_agents(sheprd)
+	local by_ws = {}
+	local prio = { blocked = 1, working = 2, done = 3, idle = 4 }
+	for _, a in sheprd.agents or {} do
+		local k = `{a.endpoint or "local"}/{a.workspace or ""}`
+		local entry = by_ws[k]
+		if not entry then
+			by_ws[k] = { count = 1, primary = a }
+		else
+			entry.count += 1
+			local cur_p = prio[entry.primary.status or "idle"] or 5
+			local new_p = prio[a.status or "idle"] or 5
+			if new_p < cur_p or (new_p == cur_p and a.title and not entry.primary.title) then
+				entry.primary = a
+			end
+		end
+	end
+	return by_ws
+end
+
+local function smart_ws_title(ws, primary_agent): (string, boolean, boolean)
+	if ws.origin and ws.origin.title and ws.origin.title ~= "" then
+		return ws.origin.title, false, false
+	end
+	if primary_agent and primary_agent.title and primary_agent.title ~= "" and not is_random_slug(primary_agent.title) and primary_agent.title ~= ws.repo then
+		return primary_agent.title, false, false
+	end
+	if ws.note and ws.note ~= "" then
+		return ws.note, true, false
+	end
+	if ws.label and ws.label ~= "" and not is_random_slug(ws.label) then
+		return ws.label, false, false
+	end
+	if ws.branch and ws.branch ~= "" and not is_random_slug(ws.branch) then
+		return ws.branch, false, false
+	end
+	-- Random worktree slug with no active task/issue/note: mark quiet so it's muted & smaller
+	return ws.label or "worktree", false, true
 end
 
 local function collect_projects(sheprd)
@@ -100,6 +141,7 @@ return mod {
 			})
 		end
 
+		local agents_by_ws = index_agents(sheprd)
 		local wt_rows = {}
 		local chosen = active_proj and by_proj[active_proj]
 		if chosen then
@@ -108,6 +150,9 @@ return mod {
 					or (state.mode == "worktrees" and ws.linked == true)
 					or (state.mode == "local" and not ws.linked)
 				if keep then
+					local ag = agents_by_ws[`{ws.endpoint or "local"}/{ws.id}`]
+					local primary_agent = ag and ag.primary
+					local title, used_note, is_quiet = smart_ws_title(ws, primary_agent)
 					local st_col = (theme.status and theme.status[ws.agent_status]) or theme.muted
 					table.insert(wt_rows, ui.column {
 						gap = "none",
@@ -127,17 +172,29 @@ return mod {
 							align = "center",
 							gap = "small",
 							ui.row { width = 7, height = 7, shrink = false, style = { radius = 4, background = st_col } },
-							ui.row { grow = true, ui.text { ws.label, weight = "bold", truncate = true } },
+							ui.row {
+								grow = true,
+								ui.text {
+									title,
+									size = if is_quiet then "small" else nil,
+									weight = if is_quiet then "medium" else "bold",
+									tone = if is_quiet then "muted" else nil,
+									truncate = true,
+								},
+							},
+							if ag and ag.count > 1 then ui.text { `{ag.count}×`, size = "small", tone = "muted" } else false,
 							if ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
 						},
 						ui.row {
-							align = "center",
-							gap = "small",
 							style = { padding = { top = 3 } },
-							ui.text { ws.branch or (if ws.linked then "worktree" else "main checkout"), size = "small", tone = "muted", truncate = true },
-							ui.spacer(),
-							if ws.added then ui.text { fmt_diff(ws.added, "+"), size = "small", style = { color = theme.added or theme.success } } else false,
-							if ws.removed then ui.text { fmt_diff(ws.removed, "-"), size = "small", style = { color = theme.removed or theme.danger } } else false,
+							meta_row {
+								ws = ws,
+								agent = primary_agent,
+								multi = sheprd.multi == true,
+								theme = theme,
+								show_pr = false,
+								skip_note = used_note,
+							},
 						},
 					})
 				end

@@ -26,7 +26,7 @@ return mod {
 		local theme = app.sheprd_theme or {}
 		local is_single = state.single_pane == true
 		return ui.row {
-			float = { bottom = 52, left = 0, right = 0 },
+			float = { top = 4, left = 0, right = 0 },
 			justify = "center",
 			ui.row {
 				align = "center",
@@ -34,7 +34,8 @@ return mod {
 				cursor = if is_single then "pointer" else nil,
 				msg = if is_single then { open_split = true } else nil,
 				style = {
-					padding = { x = 12, y = 5 },
+					height = 26,
+					padding = { x = 12, y = 0 },
 					radius = 999,
 					border = "all",
 					border_color = theme.accent or "#6855e0",
@@ -44,7 +45,7 @@ return mod {
 				ui.text {
 					if is_single
 						then "Full view (1 pane) · Click Split Pane first to rearrange with ⌘-drag"
-						else "⌘ Drag any pane to swap or re-split",
+						else "⌘ Drag any pane to reorder or re-split",
 					size = "small",
 					weight = "semibold",
 				},
