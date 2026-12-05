@@ -12,9 +12,9 @@ use gpui::{ClipboardItem, Context};
 use sheprd_client::{ConnectTarget, RemoteHost};
 use std::time::Instant;
 
-/// Whether a correlated request, such as a worktree being created or
-/// removed, still waits on the daemon's answer.
-pub(super) fn awaits_answer(live: &crate::state::LiveState) -> bool {
+/// The correlated requests, such as a worktree being created or removed,
+/// that still wait on the daemon's answer, by request ID.
+fn waiting_requests(live: &crate::state::LiveState) -> impl Iterator<Item = &str> {
     [
         &live.dialog_response,
         &live.script_response,
@@ -23,16 +23,38 @@ pub(super) fn awaits_answer(live: &crate::state::LiveState) -> bool {
         &live.creation_response,
     ]
     .into_iter()
-    .any(|slot| slot.as_ref().is_some_and(|(_, answer)| answer.is_none()))
+    .flatten()
+    .filter(|(_, answer)| answer.is_none())
+    .map(|(id, _)| id.as_str())
 }
 
-/// Whether a request still waiting holds activation back at `now`: only as
-/// long as the client itself waits for its answer. A slot that keeps reading
-/// as waiting, such as a dialog's once its answer was delivered and nothing
-/// took it, must not keep input blocked past that.
-pub(super) fn holds_activation(since: &mut Option<Instant>, waiting: bool, now: Instant) -> bool {
-    *since = waiting.then(|| since.unwrap_or(now));
-    since.is_some_and(|since| now.duration_since(since) < sheprd_client::COMMAND_TIMEOUT)
+/// Whether a correlated request still waits on the daemon's answer.
+#[cfg(all(test, unix))]
+pub(super) fn awaits_answer(live: &crate::state::LiveState) -> bool {
+    waiting_requests(live).next().is_some()
+}
+
+/// Whether the requests `waiting` hold activation back at `now`: each only as
+/// long as the client itself waits for its answer, timed from when that
+/// request was first seen. A slot that keeps reading as waiting, such as a
+/// dialog's once its answer was delivered and nothing took it, must not keep
+/// input blocked past that, and a new request always gets its own full time.
+/// `clocks` holds one entry per waiting request, at most one per slot.
+pub(super) fn holds_activation<'a>(
+    clocks: &mut Vec<(String, Instant)>,
+    waiting: impl IntoIterator<Item = &'a str>,
+    now: Instant,
+) -> bool {
+    let waiting: Vec<&str> = waiting.into_iter().collect();
+    clocks.retain(|(id, _)| waiting.contains(&id.as_str()));
+    for id in waiting {
+        if !clocks.iter().any(|(known, _)| known == id) {
+            clocks.push((id.to_owned(), now));
+        }
+    }
+    clocks
+        .iter()
+        .any(|(_, since)| now.duration_since(*since) < sheprd_client::COMMAND_TIMEOUT)
 }
 
 impl SheprdWindow {
@@ -284,8 +306,8 @@ impl SheprdWindow {
         // answered until Git finishes. Its clock starts once nothing correlated
         // is ahead, or once the client would have ended a request ahead of it.
         let held = holds_activation(
-            &mut endpoint.answer_since,
-            awaits_answer(&self.live),
+            &mut endpoint.answer_clocks,
+            waiting_requests(&self.live),
             Instant::now(),
         );
         if (self.live.snapshot.is_none() || endpoint.outage().is_some() || held)

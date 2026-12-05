@@ -70,19 +70,33 @@ fn activation_behind_a_slow_worktree_remove_keeps_the_endpoint(cx: &mut gpui::Te
 
 /// A slot that keeps reading as waiting, such as a dialog's once its answer
 /// was delivered and nothing took it, holds activation back only as long as
-/// the client waits for an answer: then input recovers.
+/// the client waits for an answer: then input recovers. A new request, such
+/// as the removal a long-open Delete dialog finally sends, gets its own time.
 #[test]
 fn a_waiting_request_holds_activation_only_as_long_as_the_client_waits() {
     use std::time::{Duration, Instant};
     let start = Instant::now();
-    let mut since = None;
-    assert!(polling::holds_activation(&mut since, true, start));
+    let mut clocks = Vec::new();
+    assert!(polling::holds_activation(&mut clocks, ["list"], start));
     let almost = start + sheprd_client::COMMAND_TIMEOUT - Duration::from_secs(1);
-    assert!(polling::holds_activation(&mut since, true, almost));
+    assert!(polling::holds_activation(&mut clocks, ["list"], almost));
     let past = start + sheprd_client::COMMAND_TIMEOUT;
-    assert!(!polling::holds_activation(&mut since, true, past));
-    // Nothing waiting resets the clock for the next request.
-    assert!(!polling::holds_activation(&mut since, false, past));
-    assert_eq!(since, None);
-    assert!(polling::holds_activation(&mut since, true, past));
+    assert!(!polling::holds_activation(&mut clocks, ["list"], past));
+    // The removal sent after the listing starts a clock of its own.
+    assert!(polling::holds_activation(&mut clocks, ["remove"], past));
+    assert!(polling::holds_activation(
+        &mut clocks,
+        ["remove"],
+        past + sheprd_client::COMMAND_TIMEOUT - Duration::from_secs(1)
+    ));
+    // A stale slot beside a fresh request does not cut the fresh one short.
+    let later = past + Duration::from_secs(1);
+    assert!(polling::holds_activation(
+        &mut clocks,
+        ["remove", "list"],
+        later
+    ));
+    // Nothing waiting forgets every clock.
+    assert!(!polling::holds_activation(&mut clocks, [], later));
+    assert!(clocks.is_empty());
 }
