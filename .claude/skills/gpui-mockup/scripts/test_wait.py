@@ -85,6 +85,10 @@ class WaitTests(unittest.TestCase):
         app.chmod(0o700)
         self.feedback = self.root / "feedback.md"
         self.env = dict(os.environ, HERDR_PANE_ID="test:pane", TEST_ROOT=str(self.root))
+        # The tests choose where the agent runs; the caller's own chat or
+        # terminal must not leak in.
+        for name in ["SHEPRD_CHAT_ENDPOINT", "HC_TERMINAL_ID", "SHEPRD_TERMINAL_ID"]:
+            self.env.pop(name, None)
 
     def run_wait(self, seconds=0, mode="empty"):
         return subprocess.run(
@@ -132,6 +136,36 @@ class WaitTests(unittest.TestCase):
         self.assertEqual(self.run_wait().stdout, "File notes\n")
         self.assertEqual(self.run_wait().returncode, 4)
         self.assertFalse((self.root / "called").exists())
+
+    def test_terminals_of_every_backend_wait_through_the_app(self):
+        self.env.pop("HERDR_PANE_ID")
+        for name, value in [("HC_TERMINAL_ID", "t7"),
+                            ("SHEPRD_TERMINAL_ID", "tmux-0123abcd-0123-4567-89ab-0123456789ab")]:
+            with self.subTest(name=name):
+                result = subprocess.run(
+                    [BASH, self.script.as_posix(), self.feedback.as_posix(), "0"],
+                    env=dict(self.env, TEST_MODE="notes", **{name: value}),
+                    capture_output=True, text=True, timeout=5, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, "Picked: B\n")
+                (self.root / "called").unlink()
+
+    def test_a_chat_does_not_block_its_own_turn(self):
+        # A chat inside a Herdr pane too: its notes come as the next prompt.
+        self.env["SHEPRD_CHAT_ENDPOINT"] = "ab" * 16
+        started = time.monotonic()
+        result = self.run_wait(seconds=60, mode="waiting")
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(result.returncode, 5, result.stderr)
+        self.assertIn("next prompt", result.stderr)
+        self.assertFalse((self.root / "called").exists())
+        # A send the chat could not take is in the file: it is printed.
+        self.feedback.write_text("Chat fallback\n")
+        result = self.run_wait(seconds=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "Chat fallback\n")
+        self.assertEqual(Path(f"{self.feedback}.1").read_text(), "Chat fallback\n")
 
     def test_older_app_wait_does_not_hide_fallback_send(self):
         # Older apps accept browser.feedback but reject notes.send, so the

@@ -20,6 +20,13 @@ struct IPadRoot: View {
 
     enum SidebarTab: Hashable { case chats, workspaces, pullRequests, settings }
 
+    /// Where the window stands, for `countsMoves`.
+    private struct Place: Equatable {
+        var tab: SidebarTab
+        var workspaces: [WorkspaceKey]
+        var sheet: WorkspaceKey?
+    }
+
     /// The workspace a chat or terminal's header opened, over the window.
     @State private var workspaceSheet: WorkspaceKey?
     private var front: AgentControl.Front {
@@ -72,6 +79,8 @@ struct IPadRoot: View {
         // What the window shows, for agents asking (`AgentControl`): the
         // workspace sheet over the tab beside the sidebar.
         .onChange(of: front, initial: true) { _, front in model.agents.front = front }
+        // As `RootView`'s, for a workspace made in the background.
+        .countsMoves(Place(tab: tab, workspaces: workspacesPath, sheet: workspaceSheet))
         // From a chat or terminal's header: the workspace in a sheet,
         // which closes once a tab is picked or started, and that tab opens
         // beside the sidebar.

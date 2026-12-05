@@ -99,4 +99,15 @@ import Testing
         // A clock before 1970 still proposes a branch rather than trapping.
         #expect(NewWorkspaceRequest.proposedBranch(at: Date(timeIntervalSince1970: -1)) == "worktree/brave-river-0000")
     }
+
+    @Test func creationStatusFollowsEachStep() throws {
+        let statuses = try JSONDecoder().decode([CreationStatus].self, from: WireTests.fixture("creation_status"))
+        #expect(statuses.map(\.step) == [.checkingOut, .done, .failed])
+        #expect(statuses[0].elapsedMs == 4_200)
+        #expect(statuses[1].created?.pane == "p7")
+        #expect(statuses[2].error == "that branch is checked out elsewhere")
+        // A step a newer computer adds still reads.
+        let newer = try JSONDecoder().decode(CreationStatus.self, from: Data(#"{"step":"indexing","elapsed_ms":1}"#.utf8))
+        #expect(newer.step == .working)
+    }
 }

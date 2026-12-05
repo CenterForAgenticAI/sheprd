@@ -61,3 +61,16 @@ fn pairing_shows_only_messages_under_en_xa() {
         );
     });
 }
+
+#[test]
+fn the_relay_question_shows_only_messages_under_en_xa() {
+    under_en_xa("remote pairing relays en-XA leak", |cx, recorder| {
+        let (view, cx) = window(cx, true, daemon);
+        view.update(cx, |view, _| view.config.remote.relays = None);
+        draw(cx);
+        recorder.take();
+        open(&view, cx);
+        draw(cx);
+        assert_translated("relay question", &uncut(recorder.take()), &[]);
+    });
+}

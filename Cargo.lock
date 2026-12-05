@@ -6945,6 +6945,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "listeners"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "504c4ecfa20498c07ae4ff19b632d212e1fdcef83195b8e9eb2552306c42205f"
+dependencies = [
+ "byteorder",
+ "cc",
+ "libc",
+ "rustix",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "litemap"
 version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7441,7 +7454,7 @@ dependencies = [
 [[package]]
 name = "moonframe"
 version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
 dependencies = [
  "anstream",
  "anstyle",
@@ -7479,7 +7492,7 @@ dependencies = [
 [[package]]
 name = "moonframe-acp"
 version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
 dependencies = [
  "agent-client-protocol-schema",
  "libc",
@@ -7493,7 +7506,7 @@ dependencies = [
 [[package]]
 name = "moonframe-core"
 version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
 dependencies = [
  "chrono",
  "fluent-bundle",
@@ -7522,7 +7535,7 @@ dependencies = [
 [[package]]
 name = "moonframe-history"
 version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
 dependencies = [
  "tracing",
 ]
@@ -7530,7 +7543,7 @@ dependencies = [
 [[package]]
 name = "moonframe-packages"
 version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
 dependencies = [
  "moonframe-core",
  "moonframe-providers",
@@ -7544,7 +7557,7 @@ dependencies = [
 [[package]]
 name = "moonframe-provider"
 version = "0.4.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
 dependencies = [
  "serde",
  "serde_json",
@@ -7554,7 +7567,7 @@ dependencies = [
 [[package]]
 name = "moonframe-providers"
 version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
 dependencies = [
  "libc",
  "moonframe-core",
@@ -7569,7 +7582,7 @@ dependencies = [
 [[package]]
 name = "moonframe-store"
 version = "1.6.0"
-source = "git+https://github.com/moonframehq/moonframe?rev=bd9bd9e4f522caf0c41744e11a8098f77f04e12f#bd9bd9e4f522caf0c41744e11a8098f77f04e12f"
+source = "git+https://github.com/moonframehq/moonframe?rev=8df16e44f193137aa78d944b559bd2995bc989b1#8df16e44f193137aa78d944b559bd2995bc989b1"
 dependencies = [
  "moonframe-core",
  "rusqlite",
@@ -11483,6 +11496,7 @@ dependencies = [
  "sheprd-chat-protocol",
  "sheprd-client",
  "sheprd-core-client",
+ "sheprd-usage",
  "sysinfo 0.39.6",
  "tempfile",
  "thiserror 2.0.21",
@@ -11570,6 +11584,7 @@ dependencies = [
  "interprocess",
  "serde",
  "serde_json",
+ "sheprd-automation",
  "sheprd-backend",
  "sheprd-client",
  "sheprd-github",
@@ -11695,6 +11710,7 @@ dependencies = [
  "keepawake",
  "lb-wry",
  "libc",
+ "listeners",
  "mdns-sd",
  "moonframe",
  "moonframe-diagram",
@@ -12041,6 +12057,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "flate2",
  "futures-lite",
  "futures-util",
  "getrandom 0.4.3",
@@ -12058,6 +12075,7 @@ dependencies = [
  "qrcode",
  "quinn",
  "rcgen",
+ "resvg 0.46.0",
  "roxmltree 0.21.2",
  "rustix",
  "rustls",
@@ -12190,6 +12208,7 @@ dependencies = [
 name = "sheprd-tunnel"
 version = "0.1.0"
 dependencies = [
+ "chacha20poly1305",
  "getrandom 0.3.4",
  "getrandom 0.4.3",
  "hkdf 0.13.0",

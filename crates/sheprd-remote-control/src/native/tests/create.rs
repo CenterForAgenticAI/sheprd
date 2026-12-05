@@ -52,11 +52,15 @@ async fn the_form_offers_every_agent_and_the_folders_beside_workspaces() {
         .collect();
     assert_eq!(ids, expected);
     assert_eq!(options.recent, vec![app.clone()]);
-    assert_eq!(options.roots.len(), 1);
-    assert_eq!(options.roots[0].path, root);
-    assert!(options.roots[0].folders.contains(&app));
+    // The usual project folders in the real home folder may be roots too.
+    let beside = options
+        .roots
+        .iter()
+        .find(|offered| offered.path == root)
+        .expect("the workspace's parent is a root");
+    assert!(beside.folders.contains(&app));
     assert!(
-        !options.roots[0]
+        !beside
             .folders
             .iter()
             .any(|folder| folder.ends_with(".hidden"))
@@ -224,5 +228,90 @@ fn the_sources_json_matches_the_fixture() {
                 repo: "app".into(),
             }),
         },
+    );
+}
+
+#[tokio::test]
+async fn a_background_creation_is_checked_at_once_then_followed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, app, _) = with_folders(dir.path());
+    let (_, token) = signed_in(&state, 7);
+    // Refused while the form is still open, as the waiting route is.
+    let request = authorized(
+        post(
+            "/api/v2/creations",
+            json!({"cwd": app, "agent": "claude", "branch": "a..b"}),
+        ),
+        &token,
+    );
+    let (status, _, answer) = send(&state, request).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    // Accepted at once, it then fails at the hub, which has no Herdr here.
+    let request = authorized(
+        post(
+            "/api/v2/creations",
+            json!({"cwd": app, "agent": "claude", "branch": "feat/x"}),
+        ),
+        &token,
+    );
+    let (status, _, answer) = send(&state, request).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let accepted: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(accepted["step"], "checking_out");
+    let path = format!("/api/v2/creations/{}", accepted["id"].as_str().unwrap());
+    let mut last = serde_json::Value::Null;
+    for _ in 0..200 {
+        let request = Request::get(&path).body(Body::empty()).unwrap();
+        let (status, _, body) = send(&state, authorized(request, &token)).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        last = serde_json::from_str(&body).unwrap();
+        if last["step"] == "failed" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(last["step"], "failed", "{last}");
+    assert!(
+        last["error"]
+            .as_str()
+            .is_some_and(|error| !error.is_empty())
+    );
+    // Another phone does not see it.
+    let (_, other) = signed_in(&state, 8);
+    let request = Request::get(&path).body(Body::empty()).unwrap();
+    let (status, _, _) = send(&state, authorized(request, &other)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[test]
+fn the_creation_status_json_matches_the_fixture() {
+    use crate::native::create::creations::{Status, Step};
+    fixtures::check(
+        "creation_status",
+        &[
+            Status {
+                step: Step::CheckingOut,
+                elapsed_ms: 4_200,
+                created: None,
+                error: None,
+            },
+            Status {
+                step: Step::Done,
+                elapsed_ms: 9_100,
+                created: Some(CreatedWorkspace {
+                    pane: Some("p7".into()),
+                    prompted: true,
+                    started: true,
+                    workspace: "w3".into(),
+                }),
+                error: None,
+            },
+            Status {
+                step: Step::Failed,
+                elapsed_ms: 1_300,
+                created: None,
+                error: Some("that branch is checked out elsewhere".into()),
+            },
+        ],
     );
 }

@@ -28,7 +28,7 @@ pub(crate) use chat::{Chat, Event, Summary, View};
 pub(crate) use convert::Error as ConvertError;
 #[cfg(test)]
 pub(crate) use core::project_spaces;
-pub(crate) use core::{Keeper, TabRef, arrangeable};
+pub(crate) use core::{Keeper, TabRef, arrangeable, backend_tabs, herdr_app_space};
 pub(crate) use launcher::Launcher;
 pub(crate) use layout::{
     Chat as ChatRow, Job, Layout, Terminal, TerminalAgent, TerminalPane, Workspace,
@@ -390,7 +390,7 @@ impl Hub {
             .cwd
             .clone();
         #[cfg(feature = "tmux")]
-        if self.wants_tmux_chat(workspace).await {
+        if self.wants_tmux(Some(workspace)).await {
             let cwd = cwd.unwrap_or(&folder).to_owned();
             let workspace = workspace.to_owned();
             return tokio::task::spawn_blocking(move || {
@@ -457,6 +457,10 @@ impl Hub {
         if sessions::in_wsl(workspace) {
             return Ok(None);
         }
+        #[cfg(feature = "tmux")]
+        if self.wants_tmux(Some(workspace)).await {
+            return self.new_tmux_tab(workspace).await.map(Some);
+        }
         let Some(core) = self.core_for_work().await? else {
             return Ok(None);
         };
@@ -501,7 +505,7 @@ impl Hub {
                 .as_str()
                 .is_some_and(|id| id.starts_with("tmux:"))
         }) {
-            return Err(Error::TmuxAction);
+            return self.tmux_call(method, params).await;
         }
         if core::owns(&params) {
             if !self.layout().connected {
@@ -730,7 +734,11 @@ fn program_dirs(
 /// phone's new workspace Sheprd keeps none for yet is its `folder`, so more
 /// work there joins the workspace Sheprd keeps for it.
 fn place<'a>(workspace: &'a str, folder: &'a str) -> core::Place<'a> {
-    if core::is_new_workspace(workspace) {
+    #[cfg(feature = "tmux")]
+    let new = core::is_new_workspace(workspace) || tmux::is_new_workspace(workspace);
+    #[cfg(not(feature = "tmux"))]
+    let new = core::is_new_workspace(workspace);
+    if new {
         return core::Place::New {
             cwd: folder,
             title: None,

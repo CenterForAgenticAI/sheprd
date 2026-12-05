@@ -55,7 +55,9 @@ pub(crate) enum Health {
     Off,
     /// On, and not asked yet.
     Unknown,
-    Running(Status),
+    /// Boxed: a status with its relays and shares is far larger than the
+    /// other states.
+    Running(Box<Status>),
     /// On, but the daemon did not answer; why, for a person.
     NotRunning(String),
 }
@@ -542,7 +544,7 @@ impl Supervisor {
             return false;
         }
         let health = match status {
-            Ok(Response::Status(status)) => Health::Running(status),
+            Ok(Response::Status(status)) => Health::Running(Box::new(status)),
             Ok(_) => Health::NotRunning(super::Error::Unexpected.localize()),
             Err(error) => Health::NotRunning(error.localize()),
         };
@@ -566,8 +568,23 @@ impl Supervisor {
     }
 
     pub(crate) fn is_pane_shared(pane: &str, cx: &App) -> bool {
-        cx.try_global::<Self>()
-            .is_some_and(|supervisor| supervisor.shared_panes.contains(pane))
+        cx.try_global::<Self>().is_some_and(|supervisor| {
+            supervisor.shared_panes.contains(pane) || supervisor.viewers(pane).is_some()
+        })
+    }
+
+    /// How many guests read `pane`'s share now, from this computer's
+    /// daemon's last status; `None` when it does not share the pane, or is
+    /// older than the count. A share hosted on another computer has none.
+    pub(crate) fn pane_viewers(pane: &str, cx: &App) -> Option<usize> {
+        cx.try_global::<Self>()?.viewers(pane)
+    }
+
+    fn viewers(&self, pane: &str) -> Option<usize> {
+        match &self.health {
+            Health::Running(status) => status.shares.get(pane).copied(),
+            _ => None,
+        }
     }
 
     pub(crate) fn set_pane_shared(cx: &mut App, pane: &str, active: bool) {
@@ -596,6 +613,22 @@ impl Supervisor {
 
     pub(crate) fn failure(cx: &App) -> Option<Arc<crate::Error>> {
         cx.try_global::<Self>()?.failure.clone()
+    }
+
+    /// Whether the service was last changed to run with `relays` as
+    /// `[remote] relays`, and is not being changed now: saved settings
+    /// reach the daemon only once applied, by a restart.
+    pub(crate) fn applied_relays(
+        cx: &App,
+        relays: &[sheprd_remote_control::app::config::Relay],
+    ) -> bool {
+        cx.try_global::<Self>().is_some_and(|supervisor| {
+            !supervisor.reconciling
+                && supervisor
+                    .synced
+                    .as_ref()
+                    .is_some_and(|synced| synced.relays.as_deref() == Some(relays))
+        })
     }
 
     /// Whether the service is being changed now.
@@ -655,7 +688,9 @@ impl Supervisor {
             supervisor.restart,
             supervisor.check_approval,
         );
-        cx.global_mut::<Self>().reconciling = true;
+        let supervisor = cx.global_mut::<Self>();
+        supervisor.reconciling = true;
+        supervisor.failure = None;
         let task = cx.background_executor().spawn(async move {
             let result = restart(&config);
             let approval = approval_after(&config, &result, check);
@@ -718,6 +753,13 @@ impl Supervisor {
             send,
             ..Self::default()
         });
+    }
+
+    /// Takes settings as the config watcher would, as tests outside this
+    /// module do.
+    #[cfg(test)]
+    pub(crate) fn apply_config_for_tests(cx: &mut App, config: RemoteConfig) {
+        Self::apply_config(cx, config);
     }
 
     /// Replaces the restart, as tests outside this module do.

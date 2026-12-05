@@ -152,8 +152,9 @@ impl SheprdWindow {
             .filter(|suggestion| {
                 !self.endpoints.iter().any(|endpoint| {
                     endpoint
-                        .saved_ssh()
-                        .is_some_and(|(target, _)| suggestion.saved_as(target))
+                        .all_ssh_targets()
+                        .into_iter()
+                        .any(|target| suggestion.saved_as(target))
                 })
             })
             .collect();

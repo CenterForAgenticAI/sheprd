@@ -132,37 +132,60 @@ pub struct ScriptCaps {
     pub wall_time_seconds: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TriggerStatus {
     pub index: usize,
     pub name: Option<String>,
+    /// Human-readable display title from `sheprd.action { title = "..." }`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// As people read it: `daily at 03:00`, `every 6h`, `manual only`.
     pub schedule: String,
     pub zone: String,
     /// When it fires next; `None` for manual triggers and inactive scripts.
     pub next: Option<i64>,
-    /// What its handler runs once per, which also lets a chat start it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub for_each: Option<ForEach>,
+    /// What its handler accepts (once per item, or as a batch when `batch` is true).
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "accepts")]
+    pub for_each: Option<InputKind>,
+    /// When true, all resolved items reach one pass through `fire.batch`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub batch: bool,
 }
 
-/// What a trigger's handler runs once per.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What kind of item an action or `for_each` trigger accepts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum ForEach {
-    /// `for_each = "pr"`: started from a chat, once for that chat's pull
-    /// request; otherwise once for every open pull request that has an
-    /// opened agent.
+pub enum InputKind {
+    // keep-sorted start
+    File,
+    Issue,
+    Pane,
     Pr,
-    /// `for_each = "space"`: once for each space (Herdr workspace) the user
-    /// selected; otherwise once for every open space of the repository.
+    Repo,
     Space,
+    // keep-sorted end
 }
 
-impl ForEach {
+/// Alias kept for callers written before `InputKind` generalized `ForEach`.
+pub type ForEach = InputKind;
+
+impl InputKind {
+    pub const ALL: &[Self] = &[
+        Self::File,
+        Self::Issue,
+        Self::Pane,
+        Self::Pr,
+        Self::Repo,
+        Self::Space,
+    ];
+
     pub fn parse(text: &str) -> Option<Self> {
         match text {
+            "file" => Some(Self::File),
+            "issue" => Some(Self::Issue),
+            "pane" => Some(Self::Pane),
             "pr" => Some(Self::Pr),
+            "repo" => Some(Self::Repo),
             "space" => Some(Self::Space),
             _ => None,
         }
@@ -170,20 +193,157 @@ impl ForEach {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::File => "file",
+            Self::Issue => "issue",
+            Self::Pane => "pane",
             Self::Pr => "pr",
+            Self::Repo => "repo",
             Self::Space => "space",
         }
     }
 }
 
-/// What someone started a `for_each` run for, which limits it to those.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum RunInput {
-    /// The pane of the chat whose pull request it runs on.
-    Pane(String),
-    /// The ids of the spaces (Herdr workspaces) it runs on, in order.
-    Spaces(Vec<String>),
+/// One typed reference passed to a manual automation run.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", tag = "kind")]
+pub enum ItemRef {
+    Space {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    Pane {
+        id: String,
+    },
+    Pr {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane: Option<String>,
+    },
+    Issue {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+        number: u64,
+    },
+    Repo {
+        path: String,
+    },
+    File {
+        path: String,
+    },
+}
+
+impl ItemRef {
+    pub fn kind(&self) -> InputKind {
+        match self {
+            Self::Space { .. } => InputKind::Space,
+            Self::Pane { .. } => InputKind::Pane,
+            Self::Pr { .. } => InputKind::Pr,
+            Self::Issue { .. } => InputKind::Issue,
+            Self::Repo { .. } => InputKind::Repo,
+            Self::File { .. } => InputKind::File,
+        }
+    }
+}
+
+/// What someone started an input-taking run for, limiting it to those items.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct RunInput {
+    pub kind: InputKind,
+    pub items: Vec<ItemRef>,
+}
+
+impl RunInput {
+    pub fn new(kind: InputKind, items: Vec<ItemRef>) -> Self {
+        Self { kind, items }
+    }
+
+    /// A single PR selected through the chat pane working on it (legacy `--pane` on a PR trigger).
+    pub fn pr_pane(pane: impl Into<String>) -> Self {
+        Self {
+            kind: InputKind::Pr,
+            items: vec![ItemRef::Pr {
+                repo: None,
+                number: None,
+                pane: Some(pane.into()),
+            }],
+        }
+    }
+
+    /// Spaces referenced by Herdr workspace ID.
+    pub fn spaces(ids: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            kind: InputKind::Space,
+            items: ids
+                .into_iter()
+                .map(|id| ItemRef::Space {
+                    id: Some(id),
+                    path: None,
+                    name: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// Panes referenced by pane/terminal ID.
+    pub fn panes(ids: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            kind: InputKind::Pane,
+            items: ids.into_iter().map(|id| ItemRef::Pane { id }).collect(),
+        }
+    }
+
+    /// When this input holds a single pane ID (from `--pane`), returns it so a
+    /// `--pane` flag can drive either a `pane` action or a legacy `pr` trigger.
+    pub fn single_pane_id(&self) -> Option<&str> {
+        match (self.kind, self.items.as_slice()) {
+            (InputKind::Pane, [ItemRef::Pane { id }]) => Some(id.as_str()),
+            (
+                InputKind::Pr,
+                [
+                    ItemRef::Pr {
+                        repo: None,
+                        number: None,
+                        pane: Some(pane),
+                    },
+                ],
+            ) => Some(pane.as_str()),
+            _ => None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for RunInput {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Current {
+                kind: InputKind,
+                items: Vec<ItemRef>,
+            },
+            LegacyPane {
+                pane: String,
+            },
+            LegacySpaces {
+                spaces: Vec<String>,
+            },
+        }
+        Ok(match Wire::deserialize(deserializer)? {
+            Wire::Current { kind, items } => Self { kind, items },
+            Wire::LegacyPane { pane } => Self::pr_pane(pane),
+            Wire::LegacySpaces { spaces } => Self::spaces(spaces),
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

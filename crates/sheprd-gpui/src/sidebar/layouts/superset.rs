@@ -11,7 +11,7 @@ use super::{
         line_height,
         row::{
             Elbow, RowIcon, RowKind, RowLift, RowTree, TokenLook, configured_status_style, guide,
-            leading_status, left_behind, removing_dot, token_column,
+            leading_status, removing_dot, token_column, workspace_name_color,
         },
         scaled,
         tokens::ResolvedToken,
@@ -240,12 +240,19 @@ impl RowLayout for Superset {
             badge,
             removing,
             closed,
+            dormant,
             lines,
+            progress,
             ..
         } = row;
         let theme = cx.theme;
         let m = Metrics::new(cx);
-        let slot_dot = dot(&lines, status, cx);
+        // A ring takes the dot's corner, so the dot stays only when the agent
+        // waits on the user, which no ring says.
+        let slot_dot = match dot(&lines, status, cx) {
+            (status, _) if progress.is_some() && status != AgentStatus::Blocked => (status, None),
+            dot => dot,
+        };
         let indent = cx.nest
             + if tree == RowTree::None {
                 0.
@@ -257,6 +264,7 @@ impl RowLayout for Superset {
         let dirty = badge.as_ref().is_some_and(|badge| badge.dirty);
         let teleported = badge.as_ref().is_some_and(|badge| badge.teleported);
         let muted = badge.as_ref().is_some_and(|badge| badge.muted);
+        let read_only = badge.as_ref().is_some_and(|badge| badge.read_only);
         let dirty_size = (line_height(cx.font) * 0.75).round();
         let size = m.icon * GLYPH;
         let icon_color = if state.selected {
@@ -271,8 +279,14 @@ impl RowLayout for Superset {
                 parts::icon("icons/git-branch.svg", size, icon_color).into_any_element()
             }
             (None, icon) => {
+                // A tile fills its slot, so inside a ring it steps down to
+                // the glyph's size to leave the ring in view.
                 let size = if matches!(icon, RowIcon::Repository { .. }) {
-                    scaled(cx.font, 16.).min(m.icon)
+                    scaled(cx.font, 16.).min(if progress.is_some() {
+                        size * 0.85
+                    } else {
+                        m.icon
+                    })
                 } else {
                     size
                 };
@@ -304,6 +318,13 @@ impl RowLayout for Superset {
         } else {
             slot(label, glyph, slot_dot, &m, cx)
         };
+        // The ring hugs the slot's edge, clear of the glyph at its centre.
+        let slot = match progress {
+            Some(progress) => {
+                super::super::progress::ringed(label, progress.state, m.icon, slot, theme)
+            }
+            None => slot,
+        };
         let counts = if state.selected {
             (theme.ink(theme.palette[2]), theme.ink(theme.palette[1]))
         } else {
@@ -314,13 +335,14 @@ impl RowLayout for Superset {
             line.fill(
                 div()
                     .debug_selector(|| format!("name-{label}"))
-                    .text_color(rgb(if teleported {
-                        left_behind(text_color(state, theme), theme)
-                    } else if closed {
-                        theme.muted
-                    } else {
-                        text_color(state, theme)
-                    })),
+                    .text_color(rgb(workspace_name_color(
+                        text_color(state, theme),
+                        state.selected,
+                        teleported,
+                        closed,
+                        dormant,
+                        theme,
+                    ))),
                 label,
             )
             // Configured rows show the counts only through `git_status`.
@@ -339,6 +361,7 @@ impl RowLayout for Superset {
                         focused: state.selected,
                         teleported,
                         closed,
+                        dormant,
                     },
                     width,
                     cx,
@@ -346,6 +369,9 @@ impl RowLayout for Superset {
             })
         };
         let line = line
+            .when(read_only, |line| {
+                line.fixed(dirty_size, parts::read_only(label, dirty_size, theme))
+            })
             .when(muted, |line| {
                 line.fixed(dirty_size, parts::muted(label, dirty_size, theme))
             })
@@ -357,7 +383,15 @@ impl RowLayout for Superset {
                 dirty && !changes.is_some_and(|changes| changes.local),
                 |line| line.fixed(dirty_size, parts::dirty(label, dirty_size, theme)),
             )
-            .when_some(changes, |line, changes| {
+            // The amount takes the change counts' place while work runs.
+            .when_some(progress, |line, progress| {
+                let size = (cx.font, m.small);
+                let width = super::super::progress::amount_width(progress.state, cx.font, m.small);
+                let amount =
+                    super::super::progress::amount_text(label, progress.state, size, theme);
+                line.fixed(width, amount)
+            })
+            .when_some(changes.filter(|_| progress.is_none()), |line, changes| {
                 if changes.local {
                     let (glyph, icon) = (m.glyph, (dirty_size * 0.8).round());
                     let chip = changes.chip(label, glyph, icon, counts, theme);
@@ -410,6 +444,7 @@ impl RowLayout for Superset {
                         focused: state.selected,
                         teleported: false,
                         closed: false,
+                        dormant: false,
                     },
                     width,
                     cx,

@@ -79,6 +79,9 @@ pub enum Command {
     /// Moves the focused terminal agent into a chat, in the same pane and
     /// conversation.
     ConvertToChat,
+    /// Lists the focused chat's earlier sessions of its project, as a typed
+    /// `/resume` does, to continue one as a chat.
+    ResumeChat,
     IncreaseFontSize,
     DecreaseFontSize,
     ResetFontSize,
@@ -690,6 +693,11 @@ pub const COMMANDS: &[CommandInfo] = &[
         command: Command::ConvertToChat,
         name: "convert_to_chat",
         message: "commands-convert-to-chat",
+    },
+    CommandInfo {
+        command: Command::ResumeChat,
+        name: "resume_chat",
+        message: "commands-resume-chat",
     },
     CommandInfo {
         command: Command::IncreaseFontSize,

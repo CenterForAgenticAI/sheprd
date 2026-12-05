@@ -30,6 +30,17 @@ status-bar-resize-keys = h j k l or arrows resize, Esc ends
 status-bar-theme = Theme
 status-bar-shortcuts = Shortcuts
 status-bar-report-issue = Report issue
+# The button holding the items a full bar had no room for, and its name for
+# a screen reader. The shelf it opens groups them under the four titles.
+status-bar-overflow = +{ $count }
+status-bar-overflow-label = { $count ->
+    [one] One more status bar item
+   *[other] { $count } more status bar items
+}
+status-bar-lens-agents = Agents
+status-bar-lens-system = System
+status-bar-lens-network = Network
+status-bar-lens-tools = Tools
 status-bar-update-available = Update available
 # A screen reader's name for the version button; $version is the app's.
 status-bar-version = Version { $version }
@@ -47,3 +58,11 @@ status-bar-awake-display-on = Keeping the display awake · Right-click: until ag
 status-bar-awake-system-on = Keeping the system awake · Right-click: until agents finish
 status-bar-awake-display-off = Keep the display awake · Right-click: until agents finish
 status-bar-awake-system-off = Keep the system awake · Right-click: until agents finish
+
+# The Devices item: how many of the other devices are connected, and the
+# list of those that are not.
+status-bar-hosts-summary = { $online } of { $total } devices connected
+status-bar-hosts-all-connected = Every device is connected.
+status-bar-hosts-overview = Devices overview
+# A paused device in the list: clicking resumes it.
+status-bar-hosts-resume = Paused · click to resume

@@ -46,6 +46,7 @@ fn mcp_fleet_update_announces_when_dialog_opens(cx: &mut gpui::TestAppContext) {
         grants: vec!["a1".into()],
         relays: Vec::new(),
         target: Some("me@r-studio.sheprd.invalid".into()),
+        ssh_host_keys: Vec::new(),
         rev: 1,
         held: false,
         flagged: false,

@@ -88,6 +88,7 @@ pub(super) struct Keep {
 
 /// The thread a chat continues or starts, with what is kept of it.
 pub(super) struct Opened {
+    pub has_earlier: bool,
     pub keep: Keep,
     /// The newest entry id the thread's file knows, which new entries
     /// must come after.
@@ -126,12 +127,11 @@ impl Keep {
             .filter(|segment| {
                 load.is_some() && segment.agent == agent && segment.session.as_deref() == load
             });
-        let mut recovery: Vec<_> = saved
-            .into_iter()
-            .filter(|entry| {
-                segment.is_some_and(|segment| segment.after.is_none_or(|after| entry.id > after))
-            })
-            .collect();
+        let in_segment = |entry: &Entry| {
+            segment.is_some_and(|segment| segment.after.is_none_or(|after| entry.id > after))
+        };
+        let has_earlier_segment = record.is_some() && saved.iter().any(|entry| !in_segment(entry));
+        let mut recovery: Vec<_> = saved.into_iter().filter(in_segment).collect();
         let mut recovered = BTreeMap::new();
         let mut next = last.map_or(0, |id| id.0);
         if record.is_some() {
@@ -144,6 +144,13 @@ impl Keep {
                 }
             }
         }
+        let min_recovered = recovered.values().map(|saved| saved.id).min();
+        let has_earlier = has_earlier_segment
+            || (record.is_some()
+                && !entries.is_empty()
+                && recovery
+                    .iter()
+                    .any(|saved| min_recovered.is_none_or(|min| saved.id < min)));
         let mut keep = Self {
             clipped: BTreeSet::new(),
             created_ms: None,
@@ -182,7 +189,12 @@ impl Keep {
                 Thread::new(id, agent)
             }
         };
-        Opened { keep, last, thread }
+        Opened {
+            has_earlier,
+            keep,
+            last,
+            thread,
+        }
     }
 
     /// Whether the record is on disk, or will be from now on.
@@ -260,7 +272,7 @@ impl Keep {
     /// in the transcript, read from the file only when there are some. A
     /// call matched in recovery is saved under the id it had there.
     fn whole_outputs(
-        &self,
+        &mut self,
         entries: &[&Entry],
     ) -> Result<BTreeMap<EntryId, Vec<ToolContent>>, thread::Error> {
         let clipped: BTreeMap<EntryId, EntryId> = entries
@@ -272,9 +284,9 @@ impl Keep {
         if clipped.is_empty() {
             return Ok(BTreeMap::new());
         }
-        let saved = file::Contents::read(self.writer.path())?;
+        let ids: Vec<EntryId> = clipped.keys().copied().collect();
+        let saved = self.writer.read_entries(&ids)?;
         Ok(saved
-            .entries
             .into_iter()
             .filter_map(|entry| match entry.kind {
                 EntryKind::Tool(tool) => Some((*clipped.get(&entry.id)?, tool.content)),
@@ -404,6 +416,7 @@ impl<R: FnMut(Update)> Session<R> {
             Change::Replace { entry } => entry,
             Change::Truncate { before } => {
                 keep.clipped = keep.clipped.split_off(before);
+                keep.recovered = keep.recovered.split_off(before);
                 return;
             }
             _ => return,
@@ -444,6 +457,67 @@ impl<R: FnMut(Update)> Session<R> {
         self.keep_entries();
         let keep = self.keep.as_ref().filter(|keep| keep.kept())?;
         file::Contents::read(keep.writer.path()).ok()
+    }
+
+    /// Serves one page of older entries strictly before `before` from the
+    /// kept thread file, directly to `conn`.
+    pub(super) fn load_history(
+        &mut self,
+        conn: super::ConnId,
+        id: sheprd_chat_protocol::CommandId,
+        before: EntryId,
+        limit: u32,
+    ) {
+        self.keep_entries();
+        let live_ids: BTreeSet<EntryId> = self
+            .transcript
+            .entries
+            .iter()
+            .map(|entry| entry.id)
+            .collect();
+        let page = match self.keep.as_mut().filter(|keep| keep.kept()) {
+            Some(keep) => {
+                let before_on_disk = keep
+                    .recovered
+                    .range(before..)
+                    .filter(|(display_id, _)| live_ids.contains(display_id))
+                    .map(|(_, saved)| saved.id)
+                    .min()
+                    .map_or(before, |saved_id| before.min(saved_id));
+                let mut exclude: BTreeSet<EntryId> = keep
+                    .recovered
+                    .iter()
+                    .filter(|(display_id, _)| live_ids.contains(display_id))
+                    .map(|(_, saved)| saved.id)
+                    .collect();
+                exclude.extend(live_ids.iter().copied());
+                match keep
+                    .writer
+                    .page_before(before_on_disk, limit as usize, &exclude)
+                {
+                    Ok(page) => page,
+                    Err(_) => thread::HistoryPage {
+                        entries: Vec::new(),
+                        has_more: false,
+                        trimmed: true,
+                    },
+                }
+            }
+            None => thread::HistoryPage {
+                entries: Vec::new(),
+                has_more: false,
+                trimmed: self.transcript.truncated,
+            },
+        };
+        self.send_to(
+            conn,
+            sheprd_chat_protocol::ServerMessage::History {
+                id,
+                entries: page.entries,
+                has_more: page.has_more,
+                trimmed: page.trimmed,
+            },
+        );
     }
 
     /// The first prompt, `shown`, reached the agent: the thread is kept from

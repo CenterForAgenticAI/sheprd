@@ -184,4 +184,8 @@ impl sheprd_backend::Terminal for CoreTerminal {
     fn history(&mut self, request: &History) -> Result<HistoryAnswer> {
         Ok(self.emulator.history(request)?)
     }
+
+    fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        Some(self.attachment.waker())
+    }
 }

@@ -185,6 +185,92 @@ impl FleetUpdateSummary {
     }
 }
 
+/// Running Sheprd version and update status for one fleet host, shown on its
+/// row in Settings > Fleet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FleetHostStatus {
+    pub(crate) current: Option<String>,
+    pub(crate) latest: Option<String>,
+    pub(crate) state: FleetHostUpdateState,
+}
+
+/// Update status of one fleet host's Sheprd.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FleetHostUpdateState {
+    UpdateAvailable,
+    Updating,
+    UpToDate,
+    Failed,
+    Unknown,
+}
+
+fn remote_host_status(host: &HostUpdate) -> Option<FleetHostStatus> {
+    let remote = host.remote();
+    if let Some(install) = &host.install {
+        let state = if install.failed.is_some() {
+            FleetHostUpdateState::Failed
+        } else {
+            FleetHostUpdateState::Updating
+        };
+        return Some(FleetHostStatus {
+            current: remote
+                .and_then(|r| r.current.clone())
+                .or_else(|| install.from.clone()),
+            latest: remote.and_then(|r| r.latest.clone()),
+            state,
+        });
+    }
+    let remote = remote?;
+    let state = match remote.phase {
+        Phase::Offered => FleetHostUpdateState::UpdateAvailable,
+        Phase::Working => FleetHostUpdateState::Updating,
+        Phase::Current => FleetHostUpdateState::UpToDate,
+        Phase::Failed => FleetHostUpdateState::Failed,
+        Phase::Off | Phase::Idle => FleetHostUpdateState::Unknown,
+    };
+    Some(FleetHostStatus {
+        current: remote.current.clone(),
+        latest: (state == FleetHostUpdateState::UpdateAvailable)
+            .then(|| remote.latest.clone())
+            .flatten(),
+        state,
+    })
+}
+
+fn local_host_status(state: &State, pending_local: bool) -> FleetHostStatus {
+    let (update_state, latest) = if pending_local {
+        (FleetHostUpdateState::Updating, None)
+    } else {
+        match state {
+            State::Available { version, .. }
+            | State::Ready { version }
+            | State::Homebrew { version, .. }
+            | State::Restart { version } => {
+                (FleetHostUpdateState::UpdateAvailable, Some(version.clone()))
+            }
+            State::Checking
+            | State::Downloading { .. }
+            | State::Installing
+            | State::Upgrading { .. }
+            | State::Restarting
+            | State::Cancelling => (FleetHostUpdateState::Updating, None),
+            State::Current => (FleetHostUpdateState::UpToDate, None),
+            State::Error(_) => (FleetHostUpdateState::Failed, None),
+            State::Idle | State::Disabled(_) => (FleetHostUpdateState::Unknown, None),
+        }
+    };
+    FleetHostStatus {
+        current: Some(APP_VERSION.to_owned()),
+        latest,
+        state: update_state,
+    }
+}
+
+fn is_local_fleet_host(view: &View, host: &HostView) -> bool {
+    (host.kind == HostKind::Member && host.added_by == view.me)
+        || view.hosted.as_deref() == Some(host.id.as_str())
+}
+
 enum RemoteVerdict {
     Eligible(BatchItem),
     Skipped(String),
@@ -301,18 +387,46 @@ fn is_remote_fleet_sheprd(view: &View, host: &HostView) -> bool {
 }
 
 /// Ranks two `HostUpdate` candidates that reach the same fleet host (e.g.
-/// direct SSH and relay SSH): prefer one with an offered release or a good
-/// read over an error or unread entry.
+/// direct SSH and relay SSH): prefer an active update (in-flight install or
+/// `Phase::Working`) over `Phase::Offered`, and any good read over an error
+/// or unread entry.
 fn candidate_rank(host: &HostUpdate) -> u8 {
-    if host.install.as_ref().is_some_and(|i| i.failed.is_none()) {
-        return 4;
+    if host.following() {
+        return 6;
     }
     match &host.read {
-        Some(Ok(remote)) if remote.phase == Phase::Offered => 5,
+        Some(Ok(remote)) if remote.phase == Phase::Working => 5,
+        Some(Ok(remote)) if remote.phase == Phase::Offered => 4,
         Some(Ok(remote)) if remote.phase != Phase::Off => 3,
         Some(Ok(_)) => 2,
         Some(Err(_)) => 1,
         None => 0,
+    }
+}
+
+/// Whether `candidate` should replace `prev` when two SSH routes reach the
+/// same fleet host. Active local installs always win; between a passive
+/// `Phase::Working` read and another good read (such as `Phase::Offered`
+/// after a release check completes), the fresher read wins when timestamps
+/// differ.
+fn prefer_candidate(candidate: &HostUpdate, prev: &HostUpdate) -> bool {
+    let cand_active = candidate.following();
+    let prev_active = prev.following();
+    if cand_active != prev_active {
+        return cand_active;
+    }
+    if !cand_active
+        && let (Some(Ok(c)), Some(Ok(p))) = (&candidate.read, &prev.read)
+        && (c.phase == Phase::Working) != (p.phase == Phase::Working)
+        && let (Some(c_at), Some(p_at)) = (candidate.read_at, prev.read_at)
+        && c_at != p_at
+    {
+        return c_at > p_at;
+    }
+    match candidate_rank(candidate).cmp(&candidate_rank(prev)) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => candidate.read_at > prev.read_at,
     }
 }
 
@@ -455,8 +569,7 @@ impl SheprdWindow {
                         match self.fleet_match(host, &fleet_hosts, cx) {
                             Some(Some(host_id)) => {
                                 let replace = by_host_id.get(host_id).is_none_or(|&prev| {
-                                    candidate_rank(host)
-                                        > candidate_rank(&self.remote_updates.hosts[prev])
+                                    prefer_candidate(host, &self.remote_updates.hosts[prev])
                                 });
                                 if replace {
                                     by_host_id.insert(host_id, index);
@@ -581,6 +694,46 @@ impl SheprdWindow {
             updating,
             failed,
         }
+    }
+
+    /// Running Sheprd version and update status per fleet host id in `view`,
+    /// covering this computer's own host and every reachable remote Sheprd
+    /// host in the fleet.
+    pub(crate) fn fleet_host_statuses(
+        &self,
+        view: &View,
+        cx: &App,
+    ) -> HashMap<String, FleetHostStatus> {
+        let mut statuses = HashMap::new();
+        let (local_state, _) = self.local_update_state(cx);
+        let local = local_host_status(&local_state, local_update_pending(cx));
+        for host in &view.hosts {
+            if is_local_fleet_host(view, host) {
+                statuses.insert(host.id.clone(), local.clone());
+            }
+        }
+        let fleet_hosts: Vec<&HostView> = view
+            .hosts
+            .iter()
+            .filter(|host| is_remote_fleet_sheprd(view, host))
+            .collect();
+        let mut by_host_id: HashMap<&str, usize> = HashMap::new();
+        for (index, host) in self.remote_updates.hosts.iter().enumerate() {
+            if let Some(Some(host_id)) = self.fleet_match(host, &fleet_hosts, cx) {
+                let replace = by_host_id
+                    .get(host_id)
+                    .is_none_or(|&prev| prefer_candidate(host, &self.remote_updates.hosts[prev]));
+                if replace {
+                    by_host_id.insert(host_id, index);
+                }
+            }
+        }
+        for (host_id, index) in by_host_id {
+            if let Some(status) = remote_host_status(&self.remote_updates.hosts[index]) {
+                statuses.insert(host_id.to_owned(), status);
+            }
+        }
+        statuses
     }
 
     /// Whether there is at least one connected remote machine running an

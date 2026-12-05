@@ -11,6 +11,13 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
             backend: Some(sheprd_backend::WorktreeBackend::TMUX),
             branch: Some("feature/remote".into()),
             base: Some("main".into()),
+            yes: false,
+        },
+        WorkOp::KeptCreate {
+            backend: None,
+            branch: None,
+            base: None,
+            yes: true,
         },
     ] {
         let encoded = serde_json::to_string(&op).unwrap();
@@ -22,4 +29,28 @@ fn kept_dialog_requests_cannot_smuggle_force_or_a_different_host() {
     ] {
         assert!(serde_json::from_str::<WorkOp>(value).is_err());
     }
+}
+
+#[test]
+fn a_create_request_without_yes_opens_the_dialog_as_older_clients_send_it() {
+    let older = r#"{"op":"kept_create","branch":"feature/a","base":"main"}"#;
+    assert_eq!(
+        serde_json::from_str::<WorkOp>(older).unwrap(),
+        WorkOp::KeptCreate {
+            branch: Some("feature/a".into()),
+            backend: None,
+            base: Some("main".into()),
+            yes: false,
+        }
+    );
+    let dialog = WorkOp::KeptCreate {
+        branch: None,
+        backend: None,
+        base: None,
+        yes: false,
+    };
+    assert_eq!(
+        serde_json::to_string(&dialog).unwrap(),
+        r#"{"op":"kept_create","branch":null}"#
+    );
 }

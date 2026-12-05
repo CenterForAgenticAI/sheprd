@@ -138,6 +138,31 @@ Mirror tabs only watch, so they show the terminal rather than a chat.
 A `sheprd-acp` started by hand in a Herdr 2 pane has no label, so it also
 keeps its terminal view.
 
+## Resuming an earlier session
+
+Type `/resume` in a chat's composer, or run **Resume a Chat in This Project…**
+from the palette with a chat focused, to list the earlier agent sessions of
+the chat's project: its folder's Git repository and every worktree of it.
+The list comes from this computer's traces index, newest first, with each
+session's title, agent, branch, message count, and age; type to filter it by
+title, branch, agent, folder, or id. Enter or a click continues the session
+in a new chat tab beside this one, running `sheprd-acp --resume` in the
+session's own folder, so the current chat keeps running.
+
+A session a chat already runs is marked **Open**, and picking it shows that
+chat, in this window or another, rather than starting a second one on the same
+session; a chat just started for a session holds it until it shows. Claude
+and Codex sessions are listed: the traces index reads only their histories
+(and Pi's, which a chat cannot show yet). The project's sessions are read
+from the whole index, however many newer sessions other projects have.
+Only sessions on this computer are listed, so a chat on an SSH host or
+another machine's Herdr 2 does not offer it.
+
+```sh
+sheprd chat resume [--pane ID] [--cwd PATH | --all]   # list
+sheprd chat resume [--pane ID] SESSION                # continue one
+```
+
 ## Moving a terminal agent into a chat
 
 An agent running in its own CLI can move into a chat without leaving its pane
@@ -757,7 +782,9 @@ All 214 tests pass.
   the terminals, tabs, or sidebar, and never take the pointer. A message plays its first; another
   arriving while one plays is dropped, not queued.
 - A line `::wizz` asks for the person's attention, as MSN Messenger's nudge
-  did: the chat shakes for a second and, on a phone, buzzes. A turn whose
+  did: the chat shakes for a second and, on a phone, buzzes. How far the
+  desktop chat shakes is `[chat] wizz_shake`, a percentage from 0 (still) to
+  100, 30 by default, also in **Settings > Chat > Wizz shake**. A turn whose
   last reply holds it sends a time-sensitive push that plays the same buzz,
   whatever the push privacy, so a locked phone buzzes too. The excerpt a
   push shows leaves every directive line out and reads as plain text,

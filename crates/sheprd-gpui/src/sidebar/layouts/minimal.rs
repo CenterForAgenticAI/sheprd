@@ -10,8 +10,8 @@ use super::{
         cell::{AgentRow, RowContext, RowLayout, RowState, WorkspaceRow},
         line_height,
         row::{
-            Elbow, RowKind, RowTree, TokenLook, guide, left_behind, row_text, token_column,
-            tree_gutter,
+            Elbow, RowKind, RowTree, TokenLook, guide, row_text, token_column, tree_gutter,
+            workspace_name_color,
         },
         scaled,
         tokens::ResolvedToken,
@@ -19,6 +19,7 @@ use super::{
     parts::{self, Line},
 };
 use crate::config::Theme;
+use crate::control::protocol::work::Progress;
 use crate::direction::Logical;
 use gpui::{prelude::*, *};
 
@@ -31,6 +32,7 @@ fn shell(
     state: RowState,
     indent: f32,
     (line, lines): (Line<'_>, Option<usize>),
+    progress: Option<&Progress>,
     cx: &RowContext<'_>,
 ) -> Div {
     let look = cx.look;
@@ -47,6 +49,12 @@ fn shell(
         .items_center()
         .cursor_pointer()
         .map(|row| look.mark(row, key, (state, cx.mark), cx.theme))
+        // Under the content, so the name reads over the filled part.
+        .children(
+            progress.map(|progress| {
+                super::super::progress::row_wash(key, progress.state, &look, cx.theme)
+            }),
+        )
         .child(
             line.into_div()
                 .when(lines.is_some(), |line| line.items_start()),
@@ -76,19 +84,21 @@ fn name(
     state: RowState,
     teleported: bool,
     closed: bool,
+    dormant: bool,
     theme: &Theme,
 ) -> Div {
     let (color, weight, _) = row_text(kind, state.selected, theme);
     div()
         .debug_selector(|| format!("name-{key}"))
         .font_weight(weight)
-        .text_color(rgb(if teleported {
-            left_behind(color, theme)
-        } else if closed {
-            theme.muted
-        } else {
-            color
-        }))
+        .text_color(rgb(workspace_name_color(
+            color,
+            state.selected,
+            teleported,
+            closed,
+            dormant,
+            theme,
+        )))
 }
 
 impl RowLayout for Minimal {
@@ -108,6 +118,7 @@ impl RowLayout for Minimal {
         // its own. The pull request's number is all that shows of its badge.
         let teleported = row.badge.as_ref().is_some_and(|badge| badge.teleported);
         let muted = row.badge.as_ref().is_some_and(|badge| badge.muted);
+        let read_only = row.badge.as_ref().is_some_and(|badge| badge.read_only);
         let pr = row.badge.as_ref().and_then(|badge| badge.pr.as_ref());
         let mark = (line_height(cx.font) * 0.75).round();
         let worktree = parts::worktree(row.label, &row.icon, mark);
@@ -126,6 +137,7 @@ impl RowLayout for Minimal {
                     state,
                     teleported,
                     row.closed,
+                    row.dormant,
                     theme,
                 ),
                 row.label,
@@ -141,6 +153,7 @@ impl RowLayout for Minimal {
                         focused: state.selected,
                         teleported,
                         closed: row.closed,
+                        dormant: row.dormant,
                     },
                     row.removing,
                     row.closed,
@@ -154,6 +167,12 @@ impl RowLayout for Minimal {
             )
         };
         let line = line
+            .when(read_only, |line| {
+                line.fixed(
+                    mark,
+                    parts::first_line(mark, parts::read_only(row.label, mark, theme), cx),
+                )
+            })
             .when(muted, |line| {
                 line.fixed(
                     mark,
@@ -166,9 +185,18 @@ impl RowLayout for Minimal {
                     parts::first_line(mark, parts::teleported(row.label, mark, theme), cx),
                 )
             })
+            // The amount takes the pull request's place while work runs.
+            .when_some(row.progress, |line, progress| {
+                let width =
+                    super::super::progress::amount_width(progress.state, cx.font, cx.font.size);
+                let size = (cx.font, cx.font.size);
+                let amount =
+                    super::super::progress::amount_text(row.label, progress.state, size, theme);
+                line.fixed(width, parts::first_line(width, amount, cx))
+            })
             // Kept, not shrunk: the name fills the line, and a long one must
             // ellipsize before the number gives way.
-            .when_some(pr, |line, pr| {
+            .when_some(pr.filter(|_| row.progress.is_none()), |line, pr| {
                 if row.closed
                     && let Some(url) = pr.url.clone()
                 {
@@ -222,7 +250,7 @@ impl RowLayout for Minimal {
         // The first line sits where Herdr's rows put it, so the tick does too.
         let look = cx.look;
         let elbow = Elbow::At(look.row_padding() + look.spacing() / 2. + line_height(cx.font) / 2.);
-        shell(row.label, state, indent, (line, lines), cx).children(guide(
+        shell(row.label, state, indent, (line, lines), row.progress, cx).children(guide(
             row.label,
             row.tree,
             tree_gutter(cx),
@@ -255,6 +283,7 @@ impl RowLayout for Minimal {
                         focused: state.selected,
                         teleported: false,
                         closed: false,
+                        dormant: false,
                     },
                     false,
                     false,
@@ -263,7 +292,7 @@ impl RowLayout for Minimal {
                 |line| line.fixed(size, icon),
                 cx,
             );
-            return shell(&agent.key, state, 0., (line, Some(lines)), cx);
+            return shell(&agent.key, state, 0., (line, Some(lines)), None, cx);
         }
         let line = line
             .fixed(
@@ -272,7 +301,7 @@ impl RowLayout for Minimal {
             )
             .fixed(size, parts::icon(agent.icon.path(), size, color))
             .lead(
-                name(&agent.key, kind, state, false, false, theme),
+                name(&agent.key, kind, state, false, false, false, theme),
                 agent.name,
                 parts::glyph_at(font, font.size),
                 0.4,
@@ -297,6 +326,6 @@ impl RowLayout for Minimal {
                     0.3,
                 )
             });
-        shell(&agent.key, state, 0., (line, None), cx)
+        shell(&agent.key, state, 0., (line, None), None, cx)
     }
 }

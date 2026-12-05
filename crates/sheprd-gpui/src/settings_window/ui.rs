@@ -31,7 +31,7 @@ pub(in crate::settings_window) enum Source {
     Sheprd,
 }
 
-pub(in crate::settings_window) fn source_color(theme: &Theme, source: Source) -> u32 {
+fn source_color(theme: &Theme, source: Source) -> u32 {
     match source {
         Source::Herdr => theme.ink(0x8fb8d9),
         Source::Sheprd => theme.ink(0xc9b26f),

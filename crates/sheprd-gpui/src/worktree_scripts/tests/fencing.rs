@@ -34,7 +34,12 @@ fn a_script_cannot_start_in_a_workspace_that_cannot_be_focused(cx: &mut gpui::Te
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             assert!(matches!(
-                view.start_in_kept_workspace("space-missing", sheprd_backend::Spawn::default(), cx),
+                view.start_in_kept_workspace(
+                    "space-missing",
+                    sheprd_backend::Spawn::default(),
+                    true,
+                    cx
+                ),
                 Err(crate::Error::StaleWorkspace)
             ));
         })

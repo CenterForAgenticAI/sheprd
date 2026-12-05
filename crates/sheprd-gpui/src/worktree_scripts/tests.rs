@@ -60,6 +60,7 @@ fn launch(view: &SheprdWindow, kind: ScriptKind, checkout: Option<&std::path::Pa
         }),
         force: false,
         requested: true,
+        focus: true,
     }
 }
 

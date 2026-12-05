@@ -3,10 +3,15 @@
 //! window's endpoints and selection with what the catalog says. SSH devices
 //! come from upstream's endpoint catalog; WSL distributions from this client's
 //! own list beside it, which upstream never reads.
-use super::{Endpoint, LOCAL, SAVED_PREFIX, WSL_PREFIX};
+use super::{
+    Endpoint, LOCAL, SAVED_PREFIX, WSL_PREFIX,
+    routes::{HostRoutes, MergedProfile, dedup::GroupedHost},
+};
 use crate::{Error, Result, SheprdWindow, storage_warning::StorageFailure};
 use gpui::Context;
-use sheprd_client::{ConnectTarget, SavedHost, WslHost};
+#[cfg(test)]
+use sheprd_client::SavedHost;
+use sheprd_client::{ConnectTarget, WslHost};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -25,10 +30,12 @@ pub(crate) struct Catalog {
     /// The storage failure last warned about. Loads retry every two seconds,
     /// so each distinct failure warns once until a load succeeds.
     last_failure: Option<StorageFailure>,
+    /// Foreground push-wake shared by every Herdr 1 connection in this window.
+    surface_wake: Option<crate::wake::WakeSender>,
 }
 
 pub(super) struct CatalogUpdate {
-    pub(super) hosts: Vec<SavedHost>,
+    pub(super) hosts: Vec<GroupedHost>,
     pub(super) wsl: Vec<WslHost>,
     /// The endpoint ID the stored selection names, read only at startup.
     selection: Option<Option<String>>,
@@ -39,15 +46,25 @@ pub(super) struct CatalogUpdate {
 
 impl CatalogUpdate {
     /// Whether `id` is an endpoint this catalog offers and the user may select.
+    #[cfg(test)]
     fn offers(&self, id: &str) -> bool {
+        self.canonical_offer(id).is_some()
+    }
+
+    /// Resolves `id` to the canonical endpoint ID this catalog offers, mapping
+    /// any merged duplicate profile ID to its canonical host ID.
+    fn canonical_offer(&self, id: &str) -> Option<String> {
         if let Some(profile) = id.strip_prefix(SAVED_PREFIX) {
-            return self
-                .hosts
-                .iter()
-                .any(|host| host.enabled && host.id == profile);
+            return self.hosts.iter().find_map(|group| {
+                let matches = group.canonical.id == profile
+                    || group.merged.iter().any(|merged| merged.id == profile);
+                (matches && group.canonical.enabled)
+                    .then(|| format!("{SAVED_PREFIX}{}", group.canonical.id))
+            });
         }
         id.strip_prefix(WSL_PREFIX)
-            .is_some_and(|distro| self.wsl.iter().any(|host| host.distro == distro))
+            .filter(|distro| self.wsl.iter().any(|host| host.distro == *distro))
+            .map(|_| id.to_owned())
     }
 }
 
@@ -82,15 +99,18 @@ fn load(development: bool, startup: bool) -> Result<CatalogUpdate> {
         Default::default()
     };
     if !startup {
+        let hosts =
+            super::routes::dedup::group_saved_hosts(sheprd_client::load_saved_hosts(development)?);
         return Ok(CatalogUpdate {
-            hosts: sheprd_client::load_saved_hosts(development)?,
+            hosts,
             wsl: wsl.hosts,
             selection: None,
             #[cfg(feature = "cloud")]
             cloud: cloud_devices(),
         });
     }
-    let (hosts, selected) = sheprd_client::load_saved_host_selection(development)?;
+    let (raw_hosts, selected) = sheprd_client::load_saved_host_selection(development)?;
+    let hosts = super::routes::dedup::group_saved_hosts(raw_hosts);
     let selection = match wsl.selected_host() {
         Some(host) => Some(format!("{WSL_PREFIX}{}", host.distro)),
         None => selected.map(|id| format!("{SAVED_PREFIX}{id}")),
@@ -130,7 +150,16 @@ impl Catalog {
             queued_write: None,
             writing: None,
             last_failure: None,
+            surface_wake: None,
         }
+    }
+
+    pub(crate) fn set_surface_wake(&mut self, wake: crate::wake::WakeSender) {
+        self.surface_wake = Some(wake);
+    }
+
+    pub(crate) fn surface_wake(&self) -> Option<crate::wake::WakeSender> {
+        self.surface_wake.clone()
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<CatalogUpdate>> {
@@ -186,15 +215,30 @@ impl Catalog {
         self.initialized
     }
 
+    /// Whether this catalog backs a live application window rather than an
+    /// explicit-socket test fixture.
+    pub(crate) fn is_live(&self) -> bool {
+        self.development.is_some()
+    }
+
     pub(super) fn accept(&mut self, update: &CatalogUpdate) {
         if !self.initialized {
             self.desired = update.selection.clone().flatten();
             self.restore_pending = self.desired.is_some();
             self.initialized = true;
         }
-        if self.desired.as_ref().is_some_and(|id| !update.offers(id)) {
-            self.desired = None;
-            self.restore_pending = false;
+        if let Some(id) = &self.desired {
+            match update.canonical_offer(id) {
+                Some(canonical) => {
+                    if canonical != *id {
+                        self.desired = Some(canonical);
+                    }
+                }
+                None => {
+                    self.desired = None;
+                    self.restore_pending = false;
+                }
+            }
         }
     }
 
@@ -264,10 +308,19 @@ impl SheprdWindow {
         wsl: Vec<WslHost>,
         cx: &mut Context<Self>,
     ) {
+        let grouped = hosts
+            .into_iter()
+            .map(|canonical| GroupedHost {
+                canonical,
+                ssh_user: None,
+                host_keys: Vec::new(),
+                merged: Vec::new(),
+            })
+            .collect();
         #[cfg(feature = "cloud")]
-        self.reconcile_devices(hosts, wsl, None, cx);
+        self.reconcile_devices(grouped, wsl, None, cx);
         #[cfg(not(feature = "cloud"))]
-        self.reconcile_devices(hosts, wsl, cx);
+        self.reconcile_devices(grouped, wsl, cx);
     }
 
     /// Replace the remote endpoints with every saved device. `None` keeps the
@@ -275,7 +328,7 @@ impl SheprdWindow {
     /// drops their connections.
     pub(super) fn reconcile_devices(
         &mut self,
-        hosts: Vec<SavedHost>,
+        hosts: Vec<GroupedHost>,
         wsl: Vec<WslHost>,
         #[cfg(feature = "cloud")] cloud: Option<Vec<crate::cloud::SavedDevice>>,
         cx: &mut Context<Self>,
@@ -288,6 +341,9 @@ impl SheprdWindow {
                 target: saved.target(),
                 label: saved.label,
                 enabled: saved.enabled,
+                ssh_user: None,
+                host_keys: Vec::new(),
+                merged: Vec::new(),
             })),
             None => devices.extend(
                 self.endpoints
@@ -303,6 +359,9 @@ impl SheprdWindow {
                             .clone()
                             .unwrap_or_else(|| endpoint.connection.target.clone()),
                         enabled: endpoint.enabled,
+                        ssh_user: None,
+                        host_keys: Vec::new(),
+                        merged: Vec::new(),
                     }),
             ),
         }
@@ -349,15 +408,19 @@ impl SheprdWindow {
             {
                 previous.remove(index)
             } else {
-                Endpoint::new(
+                let mut endpoint = Endpoint::new(
                     device.id,
                     device.label.clone(),
                     device.target.clone(),
                     device.enabled,
-                )
+                );
+                if let Some(wake) = self.catalog.surface_wake() {
+                    endpoint.connection.set_notifier(wake);
+                }
+                endpoint
             };
-            let changed =
-                endpoint.enabled != device.enabled || entry_changed(&endpoint, &device.target);
+            let target_changed = entry_changed(&endpoint, &device.target);
+            let changed = endpoint.enabled != device.enabled || target_changed;
             if changed {
                 endpoint.stop();
                 endpoint.attempts = 0;
@@ -365,6 +428,22 @@ impl SheprdWindow {
                 endpoint.enabled = device.enabled;
                 endpoint.detached = false;
                 endpoint.retry_at = Instant::now();
+                if let (ConnectTarget::Ssh { target, .. }, Some(routes)) =
+                    (&device.target, &mut endpoint.routes)
+                {
+                    if target_changed {
+                        routes.reset(target);
+                        self.route_prober.cancel(&endpoint.id);
+                    } else {
+                        routes.active = target.clone();
+                    }
+                }
+            }
+            if let ConnectTarget::Ssh { target, .. } = &device.target {
+                endpoint
+                    .routes
+                    .get_or_insert_with(|| HostRoutes::new(target))
+                    .sync_catalog(target, device.ssh_user, device.host_keys, device.merged);
             }
             endpoint.label = device.label;
             endpoint.saved = Some(device.target);
@@ -396,20 +475,26 @@ struct Device {
     label: String,
     target: ConnectTarget,
     enabled: bool,
+    ssh_user: Option<String>,
+    host_keys: Vec<String>,
+    merged: Vec<MergedProfile>,
 }
 
 /// Every saved device in sidebar order: SSH hosts as upstream lists them, then
 /// WSL distributions in the order they were added. A distribution has no
 /// disabled state; removing it is how it stops being dialled.
-fn devices(hosts: Vec<SavedHost>, wsl: Vec<WslHost>) -> Vec<Device> {
-    let ssh = hosts.into_iter().map(|host| Device {
-        id: format!("{SAVED_PREFIX}{}", host.id),
-        label: host.label,
+fn devices(hosts: Vec<GroupedHost>, wsl: Vec<WslHost>) -> Vec<Device> {
+    let ssh = hosts.into_iter().map(|group| Device {
+        id: format!("{SAVED_PREFIX}{}", group.canonical.id),
+        label: group.canonical.label,
         target: ConnectTarget::Ssh {
-            target: host.target,
-            session: host.session,
+            target: group.canonical.target,
+            session: group.canonical.session,
         },
-        enabled: host.enabled,
+        enabled: group.canonical.enabled,
+        ssh_user: group.ssh_user,
+        host_keys: group.host_keys,
+        merged: group.merged,
     });
     let wsl = wsl.into_iter().map(|host| Device {
         id: format!("{WSL_PREFIX}{}", host.distro),
@@ -419,6 +504,9 @@ fn devices(hosts: Vec<SavedHost>, wsl: Vec<WslHost>) -> Vec<Device> {
             session: host.session,
         },
         enabled: true,
+        ssh_user: None,
+        host_keys: Vec::new(),
+        merged: Vec::new(),
     });
     ssh.chain(wsl).collect()
 }

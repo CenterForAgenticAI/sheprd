@@ -356,7 +356,8 @@ impl SheprdWindow {
     ) {
         if self.menu.page.is_some() {
             // The palette and the devices rail read Ctrl-Tab themselves.
-            if command.is_recent_pane() {
+            if command.is_recent_pane() || command == Command::FocusNextRegion {
+                // The dialog also owns F6 when it offers a guarded confirmation.
                 cx.propagate();
             }
             return;
@@ -706,6 +707,7 @@ impl SheprdWindow {
                 self.convert_to_chat_or_flash(window, cx);
                 return;
             }
+            Command::ResumeChat => return self.resume_chat_or_flash(window, cx),
             // A focused page zooms instead of the terminal font, and keeps
             // the keyboard if it held it.
             Command::IncreaseFontSize | Command::DecreaseFontSize | Command::ResetFontSize

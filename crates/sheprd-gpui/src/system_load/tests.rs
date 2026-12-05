@@ -155,7 +155,7 @@ fn a_stopped_worker_wakes_at_once() {
 fn history_is_bounded_and_a_failure_keeps_the_last_sample() {
     let mut reading = Reading::default();
     for index in 0..HISTORY + 3 {
-        reading.apply(Ok(Sample {
+        reading.apply(&Ok(Sample {
             cpu: Some(index as f32),
             ..Sample::default()
         }));
@@ -163,7 +163,7 @@ fn history_is_bounded_and_a_failure_keeps_the_last_sample() {
     assert_eq!(reading.history().len(), HISTORY);
     assert_eq!(reading.history().next(), Some(3.));
     let shown = reading.latest().copied();
-    reading.apply(Err(Error::Remote(Box::new(
+    reading.apply(&Err(Error::Remote(Box::new(
         sheprd_usage::Error::Unreachable.into(),
     ))
     .into()));
@@ -178,7 +178,7 @@ fn history_is_bounded_and_a_failure_keeps_the_last_sample() {
         "{error}"
     );
     assert!(error.contains("SSH"), "the cause is kept: {error}");
-    reading.apply(Ok(Sample::default()));
+    reading.apply(&Ok(Sample::default()));
     assert_eq!(reading.error(), None);
 }
 
@@ -207,6 +207,24 @@ fn a_wanted_host_is_sampled_and_a_dropped_one_forgotten() {
     );
     assert!(load.get(&local).is_none());
     assert!(!load.poll(std::iter::empty(), false));
+}
+
+#[test]
+fn two_windows_sample_this_machine_with_one_worker() {
+    let (mut first, mut second) = (SystemLoad::default(), SystemLoad::default());
+    first.poll([Host::Local], false);
+    second.poll([Host::Local], false);
+    fn worker(load: &SystemLoad) -> &crate::host_feed::Reader<Sample> {
+        load.monitors[&Host::Local].worker.as_ref().unwrap()
+    }
+    assert!(worker(&first).shares(worker(&second)));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while second.get(&Host::Local).and_then(Reading::latest).is_none() {
+        assert!(Instant::now() < deadline, "the second window never heard");
+        first.poll([Host::Local], false);
+        second.poll([Host::Local], false);
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[test]
@@ -254,4 +272,5 @@ mod gpu_tool;
 mod hosted;
 mod hosted_disk;
 mod hosted_gpu;
+mod redraws;
 mod windows;

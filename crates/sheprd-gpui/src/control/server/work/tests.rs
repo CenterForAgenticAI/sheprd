@@ -14,6 +14,7 @@ mod list_budget;
 mod muting;
 #[cfg(unix)]
 mod remote;
+mod reporting;
 
 /// A caller in workspace `workspace` of the fixture window's daemon.
 fn caller(workspace: Option<&str>) -> Caller {

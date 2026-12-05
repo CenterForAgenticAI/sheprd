@@ -5,7 +5,7 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
     let dir = tempfile::tempdir().unwrap();
     write_scripts(dir.path(), "[scripts]\n");
     let mut peer = MockPeer::advertising(&["worktree.list", "tab.create"]);
-    let (view, cx) = cx.add_window_view(fixture_window);
+    let (view, cx) = crate::sidebar::layout_tests::status_bar_fixture(cx);
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             connect(view, &peer, cx);
@@ -23,6 +23,7 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
         view.update(cx, |view, cx| {
             let launch = Launch {
                 requested: false,
+                focus: true,
                 ..launch(view, ScriptKind::Setup, None)
             };
             view.start_worktree_script(launch, cx).unwrap();
@@ -37,7 +38,7 @@ fn a_new_worktree_shows_setup_status_until_its_setup_is_checked(cx: &mut gpui::T
         after_start > 0,
         "starting a worktree setup check must notify the window to redraw the status bar"
     );
-    assert!(cx.debug_bounds("tab-operation-status").is_some());
+    crate::sidebar::layout_tests::assert_operation_status_visible(&view, cx);
 
     let list = peer.request();
     assert_eq!(list["method"], "worktree.list");
@@ -140,10 +141,16 @@ fn a_run_script_is_located_reviewed_trusted_and_typed_into_a_new_tab(
             assert_eq!(view.menu.page, Some(Page::WorktreeScript));
             assert_eq!(step(view), "asking");
             view.arm_worktree_script();
-            view.trust_worktree_script(window, cx);
-            assert!(view.menu.page.is_none());
-            assert_eq!(step(view), "opening");
         })
+    });
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, _| assert_eq!(step(view), "asking"));
+    cx.simulate_keystrokes("f6");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.menu.page.is_none());
+        assert_eq!(step(view), "opening");
     });
     let tab = peer.request();
     assert_eq!(tab["method"], "tab.create");
@@ -247,6 +254,7 @@ fn missing_scripts_are_reported_only_when_asked_for(cx: &mut gpui::TestAppContex
             connect(view, &peer, cx);
             let quiet = Launch {
                 requested: false,
+                focus: true,
                 ..launch(view, ScriptKind::Setup, Some(dir.path()))
             };
             view.start_worktree_script(quiet, cx).unwrap();

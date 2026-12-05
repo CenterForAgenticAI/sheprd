@@ -1,6 +1,6 @@
 //! General: everyday interface defaults, clipboard feedback, merged worktrees,
 //! the browser skill, launch at login (Windows), and the update channel.
-//! Feature flags live in Labs (or Cloud & VMs for cloud providers).
+//! Feature flags live in Labs (or Cloud devices for cloud providers).
 // i18n: migrated
 use super::{
     CLIPBOARD_POSITIONS, SettingsWindow, on_off, on_off_choices, position_name, position_names, ui,

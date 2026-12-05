@@ -26,9 +26,17 @@ impl SheprdWindow {
                 .as_ref()
                 .is_some_and(|t| t.keeper == Keeper::App),
         };
-        if !keeps {
+        if keeps {
+            self.kept_worktree_backend()
+        } else {
             Backend::HERDR
-        } else if self.config.terminal_backend == TerminalBackend::Tmux {
+        }
+    }
+
+    /// The backend a new checkout of a workspace the app keeps gets when
+    /// none is chosen: the terminal backend the settings name.
+    pub(in crate::menu) fn kept_worktree_backend(&self) -> Backend {
+        if self.config.terminal_backend == TerminalBackend::Tmux {
             Backend::TMUX
         } else {
             Backend::CORE
@@ -251,7 +259,14 @@ impl SheprdWindow {
             self.request_checkout(&boot, method, params, pending.opens())
         })();
         match result {
-            Ok(id) => {
+            // Created in the background: the dialog closes on the next poll.
+            Ok(None) => {
+                self.menu.error = None;
+                self.local_error = None;
+                self.close_dialog_for_creation();
+                cx.notify();
+            }
+            Ok(Some(id)) => {
                 self.menu.creation = Some(id);
                 self.menu.error = None;
                 self.local_error = None;

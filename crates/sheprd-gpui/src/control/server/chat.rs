@@ -32,6 +32,11 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             ErrorCode::Failed,
             "A brief is answered once its file is written",
         ),
+        // Parked by `serve_parked` while Git lists the project.
+        ChatOp::Resume { .. } => Response::error(
+            ErrorCode::Failed,
+            "A resume is answered by the parked server",
+        ),
         ChatOp::Convert { pane } => {
             let pane = pane.or_else(|| callers_pane(&caller));
             in_window(&caller, cx, move |view, _, cx| {
@@ -299,6 +304,21 @@ pub(super) fn serve_parked(
     cx: &mut App,
 ) {
     let Call { caller, op } = call;
+    if let ChatOp::Resume {
+        cwd,
+        pane,
+        session,
+        all,
+    } = op
+    {
+        let asked = resume::Asked {
+            cwd,
+            pane,
+            session,
+            all,
+        };
+        return resume::serve(caller, asked, incoming, watches, cx);
+    }
     let ChatOp::New {
         agent,
         pane,
@@ -389,12 +409,15 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
     match error {
         StartError::AgentMissing(_)
         | StartError::BriefRemote
+        | StartError::ResumeRemote
         | StartError::Disabled
         | StartError::Line
         | StartError::NotLocal
         | StartError::ProgramMissing => ErrorCode::Unsupported,
         StartError::NoWorkspace => ErrorCode::NotFound,
-        StartError::SlotBusy | StartError::ProgramUnknown => ErrorCode::Busy,
+        StartError::SlotBusy | StartError::ProgramUnknown | StartError::ResumeStarting => {
+            ErrorCode::Busy
+        }
         StartError::NotConnected
         | StartError::Request(_)
         | StartError::Response
@@ -442,6 +465,8 @@ fn convert_code(error: &crate::chat::ConvertError) -> ErrorCode {
         | ConvertError::Worker(_) => ErrorCode::Failed,
     }
 }
+
+mod resume;
 
 mod info {
     use crate::{

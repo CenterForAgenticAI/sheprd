@@ -1,35 +1,36 @@
-//! Searching and filtering Settings: typing in the sidebar box or picking a
-//! scope filter (`Modified`, `Herdr`, `Sheprd`) swaps the body for a grouped
-//! card of matches with inline toggles and click-to-jump navigation.
+//! Searching and filtering Settings: typing in the sidebar box or picking
+//! `Modified` swaps the body for a grouped card of matches with inline toggles
+//! and click-to-jump navigation.
 // i18n: migrated
 use super::{SettingsWindow, catalog, ui};
 use crate::direction::Logical;
 use crate::{
-    config::ThemeName,
+    config::{Config, ThemeName},
     i18n::{self, fl},
 };
 use gpui::{prelude::*, *};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
 
-/// Scope filter pills under the sidebar search box.
+fn default_config() -> &'static Config {
+    static DEFAULT: OnceLock<Config> = OnceLock::new();
+    DEFAULT.get_or_init(Config::default)
+}
+
+/// Scope filter tabs under the sidebar search box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Filter {
     #[default]
     All,
     Modified,
-    Herdr,
-    Sheprd,
 }
 
 impl Filter {
-    pub(super) const ALL: [Self; 4] = [Self::All, Self::Modified, Self::Herdr, Self::Sheprd];
+    pub(super) const ALL: [Self; 2] = [Self::All, Self::Modified];
 
     pub(super) const fn slug(self) -> &'static str {
         match self {
             Self::All => "all",
             Self::Modified => "modified",
-            Self::Herdr => "herdr",
-            Self::Sheprd => "sheprd",
         }
     }
 
@@ -37,8 +38,6 @@ impl Filter {
         let id = match self {
             Self::All => "settings-filter-all",
             Self::Modified => "settings-filter-modified",
-            Self::Herdr => "settings-filter-herdr",
-            Self::Sheprd => "settings-filter-sheprd",
         };
         i18n::message(id, &[])
     }
@@ -104,9 +103,21 @@ impl SettingsWindow {
                 ThemeName::follows_system(self.drafted_theme())
             }
             catalog::Availability::Windows => cfg!(windows),
+            catalog::Availability::MessageEffects => self.config.chat.message_effects,
             #[cfg(feature = "cloud")]
             catalog::Availability::CloudProviders => !crate::cloud::enabled().is_empty(),
         }
+    }
+
+    /// Number of currently available catalog settings differing from default.
+    pub(super) fn modified_count(&self) -> usize {
+        let default = default_config();
+        catalog::CATALOG
+            .iter()
+            .filter(|entry| {
+                self.available(entry.availability) && self.is_modified_against(entry.id, default)
+            })
+            .count()
     }
 
     /// Matching catalog indices after availability and scope-filter checks.
@@ -116,6 +127,7 @@ impl SettingsWindow {
             None if self.search_filter != Filter::All => (0..catalog::CATALOG.len()).collect(),
             None => return Vec::new(),
         };
+        let default = (self.search_filter == Filter::Modified).then(default_config);
         candidates
             .into_iter()
             .filter(|index| {
@@ -123,9 +135,9 @@ impl SettingsWindow {
                     self.available(entry.availability)
                         && match self.search_filter {
                             Filter::All => true,
-                            Filter::Modified => self.is_modified(entry.id),
-                            Filter::Herdr => entry.source == ui::Source::Herdr,
-                            Filter::Sheprd => entry.source == ui::Source::Sheprd,
+                            Filter::Modified => {
+                                default.is_some_and(|d| self.is_modified_against(entry.id, d))
+                            }
                         }
                 })
             })

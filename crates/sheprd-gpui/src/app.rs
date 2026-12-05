@@ -192,6 +192,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     app_icon::install();
     #[cfg(target_os = "macos")]
     crate::accessibility::window_focus::install();
+    crate::motion::follow_system(cx);
     crate::caffeine::install(cx);
     let start_keep_awake = personal
         && cx
@@ -341,6 +342,8 @@ pub(crate) fn run() -> std::process::ExitCode {
         if args.is_empty() {
             crate::restart_manager::register();
         }
+        #[cfg(target_os = "macos")]
+        crate::metal_latency::install();
         return crate::luau_window::run();
     }
     // A control command asked for JSON gets its usage errors as JSON too.
@@ -492,6 +495,8 @@ pub(crate) fn run() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
+    #[cfg(target_os = "macos")]
+    crate::metal_latency::install();
     crate::composition::application(appearance.dark.config.backdrop.translucent())
         .with_assets(icons::Icons)
         .run(move |cx| {

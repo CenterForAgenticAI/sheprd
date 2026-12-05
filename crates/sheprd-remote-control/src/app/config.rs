@@ -38,6 +38,13 @@
 //!             pin = "base64url SHA-256 of its QUIC certificate" }]
 //! ```
 //!
+//! Settings that do not set `relays` have not decided: the daemon listens
+//! on none, and Sheprd asks before pairing the next device whether to use
+//! its own relays ([`sheprd_relays`]), then writes the answer here, those
+//! relays with their pins or `relays = []`. Even then the daemon connects to
+//! a relay only while a paired device can dial in through it
+//! (`crate::relay`).
+//!
 //! Secrets and device keys never go here: the daemon keeps them in its own
 //! private state directory.
 
@@ -87,8 +94,9 @@ pub struct RemoteConfig {
     /// a setting each.
     pub push_relay: bool,
     /// Relays the daemon listens on, so paired phones reach this computer
-    /// from any network (`docs/relay-plan.md`); none by default.
-    pub relays: Vec<Relay>,
+    /// from any network (`docs/relay-plan.md`); `None` until the user
+    /// decided, which listens on none ([`Self::relays`]).
+    pub relays: Option<Vec<Relay>>,
     // keep-sorted end
 }
 
@@ -108,13 +116,24 @@ impl Default for RemoteConfig {
             port: DEFAULT_PORT,
             presence: true,
             push_relay: true,
-            relays: Vec::new(),
+            relays: None,
             // keep-sorted end
         }
     }
 }
 
 impl RemoteConfig {
+    /// The relays to listen on: none until the user decided.
+    pub fn relays(&self) -> &[Relay] {
+        self.relays.as_deref().unwrap_or_default()
+    }
+
+    /// Whether the user has not said yet whether to use relays, so Sheprd
+    /// asks before pairing a device.
+    pub fn relays_undecided(&self) -> bool {
+        self.relays.is_none()
+    }
+
     /// Refuses values the daemon could not start with.
     pub fn check(&self) -> Result<(), Error> {
         if self.port == 0 {
@@ -130,7 +149,7 @@ impl RemoteConfig {
         {
             return Err(Error::GitHubHost { host: host.clone() });
         }
-        for relay in &self.relays {
+        for relay in self.relays() {
             sheprd_relay::Endpoint::parse(&relay.endpoint).map_err(|source| Error::Relay {
                 relay: relay.endpoint.clone(),
                 source,
@@ -149,6 +168,39 @@ impl RemoteConfig {
         }
         Ok(())
     }
+}
+
+/// Sheprd's relays as its signed list (`website/site/relays.json`) named
+/// them when this build was made: endpoint, name, and QUIC certificate pin.
+/// A test keeps the two the same.
+const SHEPRD_RELAYS: [(&str, &str, &str); 2] = [
+    (
+        "https://sfo3.relay.sheprd.org",
+        "San Francisco",
+        "CwavFJ088phCb422oqSczCoLrBYTe4rOm1L5pvaSmj4",
+    ),
+    (
+        "https://ams3.relay.sheprd.org",
+        "Amsterdam",
+        "EPheL3TQ_cfMtzIEHjaV1lPx2Ynm-ygKbPRJcyfoj5U",
+    ),
+];
+
+/// Sheprd's own relays, each with its name and pin: what `[remote] relays`
+/// becomes when the user agrees to relays while pairing a device. They are
+/// open, so they need no token.
+pub fn sheprd_relays() -> Vec<Relay> {
+    SHEPRD_RELAYS
+        .iter()
+        .map(|(endpoint, name, pin)| Relay {
+            endpoint: (*endpoint).to_owned(),
+            label: RelayLabel {
+                name: Some((*name).to_owned()),
+                ..RelayLabel::default()
+            },
+            pin: sheprd_relay::endpoint::decode_pin(pin),
+        })
+        .collect()
 }
 
 /// One relay in `[remote] relays`: its address, what the user calls it,
@@ -503,3 +555,7 @@ pub fn relay_address(text: &str) -> Result<String, Error> {
             source,
         })
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

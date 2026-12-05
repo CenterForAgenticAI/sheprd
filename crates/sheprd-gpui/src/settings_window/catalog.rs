@@ -27,6 +27,9 @@ pub(super) enum Availability {
     FollowingSystemTheme,
     /// Only on Windows, which has the only platform code for it.
     Windows,
+    /// Only while chats play message effects; Settings > Chat hides the
+    /// rows that tune them otherwise.
+    MessageEffects,
     /// Only while a cloud provider is turned on; Settings > Cloud devices
     /// shows nothing else otherwise.
     #[cfg(feature = "cloud")]
@@ -77,7 +80,7 @@ const fn entry(
     }
 }
 
-/// A `[features]` flag's row: cloud toggles live in Cloud & VMs, other flags
+/// A `[features]` flag's row: cloud toggles live in Cloud devices, other flags
 /// live in Labs.
 const fn feature(feature: Feature) -> Entry {
     let section = if feature.is_cloud() {
@@ -371,6 +374,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::StatusBar,
+        "status-hosts",
+        "settings-status-hosts",
+        "settings-status-hosts-description",
+    ),
+    entry(
+        Section::StatusBar,
         "status-keep-awake",
         "settings-status-keep-awake",
         "settings-status-keep-awake-description",
@@ -380,6 +389,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "status-keep-awake-on-launch",
         "settings-status-keep-awake-on-launch",
         "settings-status-keep-awake-on-launch-description",
+    ),
+    entry(
+        Section::StatusBar,
+        "status-overflow",
+        "settings-status-overflow",
+        "settings-status-overflow-description",
     ),
     entry(
         Section::StatusBar,
@@ -528,6 +543,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Tabs,
+        "tabs-backend-label",
+        "settings-tabs-backend-label",
+        "settings-tabs-backend-label-description",
+    ),
+    entry(
+        Section::Tabs,
         "tabs-hide-single",
         "settings-tabs-hide-single",
         "",
@@ -624,6 +645,13 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-chat-message-effects",
         "settings-chat-message-effects-description",
     ),
+    entry(
+        Section::Chat,
+        "chat-wizz-shake",
+        "settings-chat-wizz-shake",
+        "settings-chat-wizz-shake-description",
+    )
+    .only(Availability::MessageEffects),
     entry(
         Section::Chat,
         "chat-agent-modals",
@@ -893,6 +921,19 @@ pub(super) const CATALOG: &[Entry] = &[
         "config-reload",
         "settings-config-reload",
         "settings-config-reload-description",
+    ),
+    entry(
+        Section::Configuration,
+        "config-daemon-remote",
+        "settings-config-daemon-remote",
+        "settings-config-daemon-remote-description",
+    ),
+    #[cfg(not(feature = "mas"))]
+    entry(
+        Section::Configuration,
+        "config-daemon-core",
+        "settings-config-daemon-core",
+        "settings-config-daemon-core-description",
     ),
 ];
 

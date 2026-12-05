@@ -4,7 +4,9 @@
 
 use super::*;
 use crate::auth::links::{QUEUED_TTL_MS, TAKEN_TTL_MS};
-use crate::control::hosts::{Enroll, Enrolled, Host, HostId, HostOutcome, HostRevoke, HostState};
+use crate::control::hosts::{
+    Enroll, Enrolled, Host, HostId, HostOutcome, HostRevoke, HostState, MAX_HOSTS,
+};
 
 fn host(id: &str, name: &str) -> Host {
     Host {
@@ -49,7 +51,7 @@ pub(super) fn paired(dir: &Path, allowed: &[HostId]) -> (Auth, DeviceId) {
         )
         .unwrap();
     let device = match auth
-        .answer_with_hosts(&offer.id, true, &claim.code, allowed, true, T0)
+        .answer_with_hosts(&offer.id, true, &claim.code, allowed, &[], true, T0)
         .unwrap()
     {
         PairingState::Approved { device } => device,
@@ -90,6 +92,109 @@ fn allow_covers_the_ticked_hosts_and_offers_the_rest() {
     assert_eq!(
         state_of(&mut reloaded, &device, &devbox(), T0),
         HostState::Allowed
+    );
+}
+
+#[test]
+fn a_host_added_after_the_allow_is_allowed_without_asking() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut auth, device) = paired(dir.path(), &[devbox()]);
+    // The desktop adds a host the Allow never listed.
+    auth.set_hosts(vec![
+        host("ssh:devbox", "devbox"),
+        host("ssh:gpu", "gpu box"),
+        host("ssh:later", "later"),
+    ])
+    .unwrap();
+    let later = HostId("ssh:later".into());
+    assert_eq!(state_of(&mut auth, &device, &later, T0), HostState::Allowed);
+    // The host left unticked stays offered, across a restart too.
+    assert_eq!(state_of(&mut auth, &device, &gpu(), T0), HostState::Offered);
+    let key = public_key(&signing_key(2));
+    assert_eq!(
+        auth.ask_host(&device, &later, &key, T0).unwrap(),
+        HostState::Pending
+    );
+    assert!(!auth.take_host_pairings(T0)[0].confirm);
+    let mut reloaded = super::auth(dir.path());
+    reloaded
+        .set_hosts(vec![host("ssh:gpu", "gpu box"), host("ssh:later", "later")])
+        .unwrap();
+    assert_eq!(
+        state_of(&mut reloaded, &device, &gpu(), T0),
+        HostState::Offered
+    );
+}
+
+#[test]
+fn a_host_left_unticked_and_paused_before_allow_still_asks_when_it_returns() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut auth = auth(dir.path());
+    auth.set_hosts(vec![
+        host("ssh:devbox", "devbox"),
+        host("ssh:gpu", "gpu box"),
+    ])
+    .unwrap();
+    let offer = auth.mint(T0, &origins(), FINGERPRINT).unwrap();
+    let claim = auth
+        .claim(
+            IpAddr::from([192, 168, 1, 30]),
+            &token(&offer),
+            "iPhone",
+            &public_key(&signing_key(1)),
+            T0,
+        )
+        .unwrap();
+    // The dialog listed both; the user unticked the gpu box, then paused
+    // it in another window before choosing Allow.
+    auth.set_hosts(vec![host("ssh:devbox", "devbox")]).unwrap();
+    let PairingState::Approved { device } = auth
+        .answer_with_hosts(
+            &offer.id,
+            true,
+            &claim.code,
+            &[devbox()],
+            &[gpu()],
+            true,
+            T0,
+        )
+        .unwrap()
+    else {
+        panic!("not approved");
+    };
+    // Back again, it is not taken for a host added later.
+    auth.set_hosts(vec![
+        host("ssh:devbox", "devbox"),
+        host("ssh:gpu", "gpu box"),
+    ])
+    .unwrap();
+    assert_eq!(state_of(&mut auth, &device, &gpu(), T0), HostState::Offered);
+    let key = public_key(&signing_key(2));
+    assert_eq!(
+        auth.ask_host(&device, &gpu(), &key, T0).unwrap(),
+        HostState::Asking
+    );
+}
+
+#[test]
+fn a_phone_another_computer_enrolled_is_offered_this_ones_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut auth = auth(dir.path());
+    auth.set_hosts(vec![host("ssh:devbox", "devbox")]).unwrap();
+    let device = auth
+        .enroll(
+            &Enroll {
+                name: "iPhone".into(),
+                public_key: public_key(&signing_key(3)),
+                via: "MacBook Pro".into(),
+                replace: None,
+            },
+            T0,
+        )
+        .unwrap();
+    assert_eq!(
+        state_of(&mut auth, &device, &devbox(), T0),
+        HostState::Offered
     );
 }
 
@@ -372,6 +477,40 @@ fn a_device_list_from_before_hosts_still_loads() {
     let record = devices.get(&DeviceId("d1".into())).unwrap();
     assert_eq!(record.via, None);
     assert!(record.links.is_empty());
+    assert_eq!(record.declined, None);
+}
+
+#[test]
+fn a_phone_paired_before_unticked_hosts_were_kept_still_asks_for_the_others() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("devices.json"),
+        format!(
+            r#"{{"version":1,"devices":[{{"id":"d1","name":"iPhone","public_key":"{}","created_ms":1,"links":[{{"host":"ssh:devbox","name":"devbox"}}]}}]}}"#,
+            public_key(&signing_key(1))
+        ),
+    )
+    .unwrap();
+    let mut auth = auth(dir.path());
+    auth.set_hosts(vec![
+        host("ssh:devbox", "devbox"),
+        host("ssh:gpu", "gpu box"),
+    ])
+    .unwrap();
+    let device = DeviceId("d1".into());
+    // What its Allow ticked stays allowed; whether it unticked the rest is
+    // unknown, so those ask the desktop first, as before.
+    assert_eq!(
+        state_of(&mut auth, &device, &devbox(), T0),
+        HostState::Allowed
+    );
+    assert_eq!(state_of(&mut auth, &device, &gpu(), T0), HostState::Offered);
+    let key = public_key(&signing_key(2));
+    assert_eq!(
+        auth.ask_host(&device, &gpu(), &key, T0).unwrap(),
+        HostState::Asking
+    );
+    assert!(auth.take_host_pairings(T0)[0].confirm);
 }
 
 #[test]
@@ -426,4 +565,78 @@ fn a_host_that_answers_after_its_request_timed_out_is_owed_a_revocation() {
             .is_err()
     );
     assert_eq!(auth.host_revokes().len(), 1);
+}
+
+/// A phone claimed on an auth that lists `hosts`, ready for an answer.
+fn claimed_with(dir: &Path, hosts: Vec<Host>) -> (Auth, PairingId, String) {
+    let mut auth = auth(dir);
+    auth.set_hosts(hosts).unwrap();
+    let offer = auth.mint(T0, &origins(), FINGERPRINT).unwrap();
+    let claim = auth
+        .claim(
+            IpAddr::from([192, 168, 1, 30]),
+            &token(&offer),
+            "iPhone",
+            &public_key(&signing_key(1)),
+            T0,
+        )
+        .unwrap();
+    (auth, offer.id, claim.code)
+}
+
+fn many(prefix: &str) -> Vec<Host> {
+    (0..MAX_HOSTS)
+        .map(|n| host(&format!("ssh:{prefix}{n}"), &format!("{prefix}{n}")))
+        .collect()
+}
+
+#[test]
+fn every_decline_is_kept_however_the_host_list_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut auth, id, code) = claimed_with(dir.path(), many("new"));
+    // The dialog listed a full set of other hosts, all left unticked; the
+    // daemon lists a full, different set when Allow arrives.
+    let declined: Vec<HostId> = many("old").into_iter().map(|host| host.id).collect();
+    let PairingState::Approved { device } = auth
+        .answer_with_hosts(&id, true, &code, &[], &declined, true, T0)
+        .unwrap()
+    else {
+        panic!("not approved");
+    };
+    let record = auth
+        .devices()
+        .get(&device)
+        .unwrap()
+        .declined
+        .clone()
+        .unwrap();
+    assert_eq!(record.len(), 2 * MAX_HOSTS);
+    // A host from either set still asks once it is listed.
+    auth.set_hosts(vec![host("ssh:old0", "old0"), host("ssh:new0", "new0")])
+        .unwrap();
+    for host in ["ssh:old0", "ssh:new0"] {
+        assert_eq!(
+            state_of(&mut auth, &device, &HostId(host.into()), T0),
+            HostState::Offered
+        );
+    }
+}
+
+#[test]
+fn an_approval_declining_more_hosts_than_can_be_named_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut auth, id, code) = claimed_with(dir.path(), Vec::new());
+    let mut declined: Vec<HostId> = many("old").into_iter().map(|host| host.id).collect();
+    declined.push(HostId("ssh:one-more".into()));
+    assert!(matches!(
+        auth.answer_with_hosts(&id, true, &code, &[], &declined, true, T0),
+        Err(Error::Links(crate::auth::links::Error::InvalidHost))
+    ));
+    // A malformed id is refused too.
+    assert!(matches!(
+        auth.answer_with_hosts(&id, true, &code, &[], &[HostId(String::new())], true, T0),
+        Err(Error::Links(crate::auth::links::Error::InvalidHost))
+    ));
+    // Nothing was kept: the phone is not paired.
+    assert!(auth.devices().records().is_empty());
 }

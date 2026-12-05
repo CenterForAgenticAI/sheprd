@@ -15,8 +15,47 @@ use tokio::sync::watch;
 /// Reconnects wait this long at first, doubling to [`LONGEST`].
 const FIRST: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(60);
+/// Longest wait honored from a relay's ban duration.
+const MAX_BAN_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a listening relay's round trip is read again.
 const RTT_EVERY: Duration = Duration::from_secs(30);
+
+/// What the retry loop does after `session` returns an error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum NextAttempt {
+    /// Wait this long before trying again.
+    Wait(Duration),
+    /// Stop retrying until this listener is replaced (for example, when its
+    /// listen token is updated or the daemon restarts).
+    Stop,
+}
+
+/// Decides when (or whether) to retry after a failed listen attempt.
+///
+/// An authenticated `Status::Forbidden` from the pinned QUIC server stops
+/// retrying: the relay counts each refused listen token as a `BadProof` strike,
+/// so periodic retries would escalate to a 24-hour IP ban for every host on
+/// the same NAT. Updating the token replaces this listener and tries again.
+///
+/// [`client::Error::ListenTokenRequired`] comes from the unpinned HTTPS
+/// `/v1/info` pre-check before dialing QUIC; it stays retryable at [`LONGEST`]
+/// so a forged or transient `/v1/info` response cannot permanently stop a
+/// listener, while an honest private relay receives zero QUIC dials or strikes.
+pub(super) fn next_attempt(error: &Error, wait: Duration) -> NextAttempt {
+    match error {
+        Error::Client(client::Error::Refused(sheprd_relay::wire::Status::Forbidden)) => {
+            NextAttempt::Stop
+        }
+        Error::Client(client::Error::ListenTokenRequired | client::Error::Replaced) => {
+            NextAttempt::Wait(LONGEST)
+        }
+        Error::Client(client::Error::Banned(ban)) => {
+            let delay = ban.remaining.unwrap_or(LONGEST).clamp(FIRST, MAX_BAN_WAIT);
+            NextAttempt::Wait(delay)
+        }
+        _ => NextAttempt::Wait(wait),
+    }
+}
 
 /// Keeps listening on `endpoint` until `stopped`.
 pub(super) async fn run(
@@ -35,24 +74,29 @@ pub(super) async fn run(
             }
         };
         relays.set_rtt(&endpoint, None);
-        if let Err(error) = result {
-            // Another listener with this computer's key took the route: come
-            // back slowly, so the two do not take it from each other forever.
-            if matches!(error, Error::Client(client::Error::Replaced)) {
-                wait = LONGEST;
+        let delay = match result {
+            Ok(()) => wait,
+            Err(error) => {
+                tracing::warn!(relay = %endpoint, error = %error, "relay listening failed");
+                relays.set_status(
+                    &endpoint,
+                    Status::Failed {
+                        error: error.to_string(),
+                    },
+                );
+                match next_attempt(&error, wait) {
+                    NextAttempt::Stop => {
+                        let _ = stopped.wait_for(|stop| *stop).await;
+                        return;
+                    }
+                    NextAttempt::Wait(delay) => delay,
+                }
             }
-            tracing::warn!(relay = %endpoint, error = %error, "relay listening failed");
-            relays.set_status(
-                &endpoint,
-                Status::Failed {
-                    error: error.to_string(),
-                },
-            );
-        }
+        };
         // Jitter, so a relay restarting does not see every computer at once.
         let jitter = Duration::from_millis(u64::from(rand_byte()) * 4);
         tokio::select! {
-            () = tokio::time::sleep(wait + jitter) => {}
+            () = tokio::time::sleep(delay + jitter) => {}
             _ = stopped.wait_for(|stop| *stop) => return,
         }
         wait = (wait * 2).min(LONGEST);
@@ -77,7 +121,8 @@ async fn session(
     let token = token
         .as_ref()
         .map_or(&[][..], |token| token.expose().as_bytes());
-    let connection = client::reach_pinned(endpoint, relays.pin(endpoint)).await?;
+    let connection =
+        client::reach_listen(endpoint, relays.pin(endpoint), !token.is_empty()).await?;
     let mut listener = Listener::listen(connection, &relays.keys.route, token).await?;
     let mut changed = relays.changed.subscribe();
     let mut pairing = relays.pairing_changed.subscribe();
@@ -125,6 +170,23 @@ async fn add_pairing(relays: &Relays, listener: &mut Listener) {
     {
         tracing::warn!(error = %error, "a relay did not take the pairing key");
     }
+}
+
+/// Whether any paired device or fleet computer gave a dial key: only then
+/// can anyone dial in, so only then is a relay worth listening on.
+pub(super) fn any_dial_key(state: &Shared) -> bool {
+    let paired = state.auth().devices().records().iter().any(|record| {
+        record
+            .relay
+            .as_ref()
+            .and_then(|keys| keys.dial_key())
+            .is_some()
+    });
+    paired
+        || state
+            .fleet
+            .as_ref()
+            .is_some_and(|fleet| !crate::fleet::grants::dial_keys(fleet).is_empty())
 }
 
 /// The dial keys of every paired device that gave one, and of the

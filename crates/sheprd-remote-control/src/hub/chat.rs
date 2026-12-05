@@ -434,6 +434,7 @@ impl Chat {
         // A close that came while connecting is seen here.
         if self.closed.load(Ordering::SeqCst) {
             closer.close();
+            *lock(&self.closer) = None;
             return;
         }
         let (sender, queued) = mpsc::sync_channel(MAX_COMMANDS);
@@ -450,6 +451,7 @@ impl Chat {
             .is_err()
         {
             closer.close();
+            *lock(&self.closer) = None;
             return;
         }
         *lock(&self.writer) = Some(sender);
@@ -461,6 +463,7 @@ impl Chat {
         }
         *lock(&self.writer) = None;
         closer.close();
+        *lock(&self.closer) = None;
         // Commands in flight end with the connection.
         lock(&self.acks).clear();
     }
@@ -496,6 +499,7 @@ impl Chat {
                 self.publish(Event::Change { change, cursor }, all);
                 true
             }
+            ServerMessage::History { .. } => false,
             ServerMessage::Ack { id, rejected } => {
                 if let Some(sender) = lock(&self.acks).remove(&id) {
                     let _ = sender.send(rejected);

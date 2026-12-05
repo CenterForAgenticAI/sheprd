@@ -1,7 +1,7 @@
 //! Exercise GUI lifecycle transitions through real, isolated client transports.
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::controls::Command;
+use crate::{NavigationTarget, controls::Command};
 use gpui::{
     AppContext, ClipboardItem, Image, ImageFormat, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, point, px, size,
@@ -60,6 +60,7 @@ mod scrollbar_drag;
 mod shift_enter;
 mod shift_select_hint;
 mod shifted_keys;
+mod slow_worktree;
 mod smooth_scroll_off;
 mod sounds;
 mod split_drag;

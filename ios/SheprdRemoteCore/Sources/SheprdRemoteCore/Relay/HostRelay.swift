@@ -166,9 +166,14 @@ public struct HostRelayPlan: Sendable {
     /// before that near one is asked again.
     public static let retry: TimeInterval = 30 * 60
     /// How long a computer waits after an answer that settles it for now:
-    /// it keeps the keys but listens on no relay, or no computer online
-    /// connects to it. Each attempt has Sheprd try its machines over SSH.
+    /// no computer online connects to it. Each attempt has Sheprd try its
+    /// machines over SSH.
     public static let settled: TimeInterval = 24 * 60 * 60
+    /// How long a computer waits after it kept the keys while listening on
+    /// no relay. The computer that vouched for it shares its relays with it
+    /// as soon as it lists one, so a phone that waited a day would miss
+    /// them for that long.
+    public static let unlisted: TimeInterval = 10 * 60
 
     /// Far computer, then near computer, to when it was last asked.
     private var asked: [String: [String: Date]] = [:]
@@ -206,11 +211,14 @@ public struct HostRelayPlan: Sendable {
         return picks
     }
 
-    /// The attempt for `far` ended; `settled` when its answer holds for a
-    /// while (`Self.settled`).
-    public mutating func finished(_ far: String, settled: Bool = false, at now: Date) {
+    /// The attempt for `far` ended; `quiet` when its answer holds for that
+    /// long (`Self.settled`, `Self.unlisted`), which then decides when it is
+    /// due again, through any near computer.
+    public mutating func finished(_ far: String, quiet wait: TimeInterval? = nil, at now: Date) {
         running.remove(far)
-        if settled { quiet[far] = now + Self.settled }
+        guard let wait else { return }
+        quiet[far] = now + wait
+        asked[far] = nil
     }
 
     /// `far` was forgotten or reached: its attempts start over.

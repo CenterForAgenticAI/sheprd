@@ -18,10 +18,15 @@ fn a_listing_from_the_worker_is_shown_and_a_failure_keeps_it() {
     assert!(ports.poll(true, now));
     assert_eq!(ports.listing(), Some(&[listener(3000, 4242, 10)][..]));
     updates
-        .send(Update::Listing(Instant::now(), Err(Error::Tool.into())))
+        .send(Update::Listing(Instant::now(), Err(scan_failure())))
         .unwrap();
     assert!(ports.poll(true, now));
-    assert!(ports.english_error().unwrap().contains("lsof"));
+    assert!(
+        ports
+            .english_error()
+            .unwrap()
+            .contains("Operation not permitted")
+    );
     assert_eq!(ports.listing().map(<[Listener]>::len), Some(1));
 }
 
@@ -208,11 +213,11 @@ fn a_fresh_failed_scan_refuses_rather_than_using_old_rows() {
     ports.seed(vec![listener(3000, 4242, 10)]);
     let requested = Instant::now();
     updates
-        .send(Update::Listing(requested, Err(Error::Tool.into())))
+        .send(Update::Listing(requested, Err(scan_failure())))
         .unwrap();
     ports.poll(true, requested);
     let refused = ports.fresh_listing(requested).unwrap().unwrap_err();
-    assert!(refused.contains("lsof"), "{refused}");
+    assert!(refused.contains("Operation not permitted"), "{refused}");
 }
 
 // The worker runs only on Unix; Windows never polls one.

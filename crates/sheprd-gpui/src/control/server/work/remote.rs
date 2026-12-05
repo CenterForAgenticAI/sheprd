@@ -1,5 +1,5 @@
 //! The remote-label boundary never impersonates a local socket caller.
-use super::{Source, find, flows, mute, notes, worktrees};
+use super::{Source, find, flows, mute, notes, progress, worktrees};
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
@@ -156,6 +156,8 @@ impl SheprdWindow {
             ),
             WorkOp::MuteStatus => mute::status(self, source, cx),
             WorkOp::Mute { muted } => mute::set(self, source, muted, cx),
+            WorkOp::ProgressStatus => progress::status(self, source, cx),
+            WorkOp::SetProgress { progress } => progress::set(self, source, progress, cx),
             WorkOp::Restore { id } => flows::restore(self, source, id, window, cx),
             WorkOp::Script { kind } => flows::script(self, source, kind, cx),
             WorkOp::Teleport { host } => flows::teleport(self, source, &host, window, cx),
@@ -165,10 +167,16 @@ impl SheprdWindow {
                 "Project groups belong to the local desktop",
             ),
             WorkOp::KeptList {} => worktrees::list(self, source),
+            // Remote requests are answered here at once; a creation answers after Git.
+            WorkOp::KeptCreate { yes: true, .. } => Response::error(
+                ErrorCode::Unsupported,
+                "Creating without the dialog works from a terminal on this computer",
+            ),
             WorkOp::KeptCreate {
                 branch,
                 backend,
                 base,
+                yes: false,
             } => worktrees::dialog(
                 self,
                 source,

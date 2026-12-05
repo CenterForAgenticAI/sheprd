@@ -11,7 +11,7 @@ use crate::{
     config::{ClipboardToastPosition, Theme},
     motion::{self, ENTER, LEAVE},
 };
-use gpui::{Context, SharedString, div, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 use std::time::{Duration, Instant};
 
 /// How long a flash stays up, matching herdr's own clipboard feedback.
@@ -182,6 +182,36 @@ impl SheprdWindow {
                         .child(div().truncate().child(flash.text.clone())),
                 ),
         )
+    }
+
+    /// Whether `slot` is the group that carries the window's flash: the active
+    /// group in a split, or the sole group when no split layout exists yet.
+    pub(crate) fn flash_in_slot(&self, slot: crate::browser::Slot) -> bool {
+        self.active_group()
+            .map_or(slot.index == 0, |active| active == slot.id)
+    }
+
+    /// Overlays the active flash on a group's body when that group is in use
+    /// and does not render the flash inside its own chrome.
+    pub(super) fn with_flash(&self, body: AnyElement, slot: crate::browser::Slot) -> AnyElement {
+        let Some(flash) = self
+            .flash_in_slot(slot)
+            .then(|| self.render_flash())
+            .flatten()
+        else {
+            return body;
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .size_full()
+            .min_h_0()
+            .min_w_0()
+            .child(body)
+            .child(flash)
+            .into_any_element()
     }
 
     /// Whether the flash is still fading in or out.

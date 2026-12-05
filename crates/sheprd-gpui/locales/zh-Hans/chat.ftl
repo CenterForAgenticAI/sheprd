@@ -209,3 +209,7 @@ chat-viewer-next = 下一张
 
 chat-open-message-text = 将完整消息作为文本文件打开
 chat-message-file-error = 无法将消息保存为文本文件：{ $error }
+chat-message-lines = { $count } 行
+chat-message-show-more = 显示更多
+chat-message-show-less = 收起
+chat-message-more-lines = 文件中还有 { $count } 行

@@ -15,6 +15,19 @@ pub enum ChatCommand {
         /// A brief it starts with, as another agent's first prompt.
         brief: Option<BriefSource>,
     },
+    /// List the earlier sessions of a project a chat can continue, or
+    /// continue one, by its session id, in a new chat tab.
+    Resume {
+        /// The pane whose folder names the project and whose workspace the
+        /// chat opens in, else the caller's.
+        pane: Option<String>,
+        /// The project's folder, else the pane's, else the caller's own.
+        cwd: Option<String>,
+        /// The session to continue; none lists them.
+        session: Option<String>,
+        /// List every project's sessions.
+        all: bool,
+    },
     /// Move a pane's terminal agent into a chat there.
     Convert {
         /// The pane, else the caller's own.
@@ -99,6 +112,24 @@ pub(super) fn chat(args: &mut Args) -> Result<ChatCommand, CliError> {
                 .transpose()
                 .map_err(|_| CliError::InvalidValue("AGENT"))?;
             return Ok(ChatCommand::New { agent, pane, brief });
+        }
+        Some("resume") => {
+            let pane = args.text_option("--pane")?;
+            let cwd = args.text_option("--cwd")?;
+            let all = args.flag("--all");
+            let session = args.optional_text()?;
+            if all && (cwd.is_some() || session.is_some()) {
+                return Err(CliError::Conflicting(
+                    "--all",
+                    if cwd.is_some() { "--cwd" } else { "SESSION" },
+                ));
+            }
+            return Ok(ChatCommand::Resume {
+                pane,
+                cwd,
+                session,
+                all,
+            });
         }
         Some("favorite") => {
             let (switch, pane) = pane_switch(args, "chat favorite")?;

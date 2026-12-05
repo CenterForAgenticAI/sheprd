@@ -1,4 +1,4 @@
-//! `notes`, `worktree`, `checkpoint restore`, `scripts`, `teleport`, and
+//! `notes`, `progress`, `worktree`, `checkpoint restore`, `scripts`, `teleport`, and
 //! `fan-out`.
 //!
 //! Every command acts on the caller's checkout: the workspace of the caller's
@@ -10,6 +10,7 @@
 mod flows;
 mod mute;
 mod notes;
+mod progress;
 mod remote;
 #[cfg(test)]
 mod tests;
@@ -38,12 +39,25 @@ pub(super) fn serve(
         ));
         return;
     }
+    if let WorkOp::KeptCreate {
+        branch,
+        backend,
+        base,
+        yes: true,
+    } = op
+    {
+        let dialog = worktrees::Dialog::Create(branch, backend, base);
+        worktrees::create_now(caller, dialog, incoming, watches, cx);
+        return;
+    }
     if let WorkOp::CloseFinishedTabs { ids, dry_run } = op {
         super::tabs::finished::close_finished_local(caller, ids, dry_run, incoming, watches, cx);
         return;
     }
     let response = match op {
-        WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
+        WorkOp::Tabs {}
+        | WorkOp::CloseFinishedTabs { .. }
+        | WorkOp::KeptCreate { yes: true, .. } => unreachable!(),
         WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
             let found = match find(view, &caller) {
                 Ok(found) => found,
@@ -83,6 +97,7 @@ pub(super) fn serve(
             branch,
             backend,
             base,
+            yes: false,
         } => in_free_window(&caller, cx, |view, window, cx| {
             worktrees::dialog(
                 view,
@@ -104,6 +119,12 @@ pub(super) fn serve(
         WorkOp::MuteStatus => in_window(&caller, cx, |view, _, cx| mute::status(view, &caller, cx)),
         WorkOp::Mute { muted } => in_window(&caller, cx, |view, _, cx| {
             mute::set(view, &caller, muted, cx)
+        }),
+        WorkOp::ProgressStatus => in_window(&caller, cx, |view, _, cx| {
+            progress::status(view, &caller, cx)
+        }),
+        WorkOp::SetProgress { progress } => in_window(&caller, cx, |view, _, cx| {
+            progress::set(view, &caller, progress, cx)
         }),
         WorkOp::Restore { id } => in_free_window(&caller, cx, |view, window, cx| {
             flows::restore(view, &caller, id, window, cx)

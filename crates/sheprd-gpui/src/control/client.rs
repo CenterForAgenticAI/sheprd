@@ -13,12 +13,17 @@ mod local;
 mod locks;
 mod modal;
 mod mods;
+#[cfg(feature = "mockup")]
+mod notes;
 mod open;
 mod phone;
 mod remote;
 mod settings;
 mod tabs;
 mod work;
+
+#[cfg(feature = "mockup")]
+pub(crate) use notes::send_notes;
 
 use super::{
     ErrorCode,
@@ -336,28 +341,6 @@ pub(crate) fn unexpected(response: Response) -> crate::Error {
     crate::control::Error::NoResponse.into()
 }
 
-/// Sends the user's notes to the agent in this process's Herdr pane, through
-/// the running Sheprd. Blocking: call it off the UI thread.
-#[cfg(feature = "mockup")]
-pub(crate) fn send_notes(text: String) -> crate::Result<super::NotesTo> {
-    let mut caller = caller(None)?;
-    if caller.pane_id.is_none() {
-        return Err(crate::control::Error::Rejected {
-            code: ErrorCode::InvalidRequest,
-            message: "Not running in a Herdr pane".into(),
-        }
-        .into());
-    }
-    caller.daemon_socket = Some(notes_daemon()?);
-    match send(&Request::Notes(super::protocol::NotesRequest {
-        caller,
-        text,
-    }))? {
-        Response::NotesSent { to } => Ok(to),
-        response => Err(rejected(response)),
-    }
-}
-
 /// The exit status an error maps to.
 pub(crate) fn status(error: &crate::Error) -> u8 {
     match error {
@@ -592,6 +575,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),
         ControlCommand::Worktree(command) => work::worktree(command, context),
+        ControlCommand::Progress(command) => work::progress(command, context),
         ControlCommand::Feedback { wait } => browser::feedback(wait, context),
         ControlCommand::Checkpoint(command) => work::checkpoint(command, context),
         ControlCommand::Scripts { kind } => work::scripts(kind, context),

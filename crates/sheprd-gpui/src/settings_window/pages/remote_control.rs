@@ -340,6 +340,20 @@ impl SettingsWindow {
                 ui::button(theme, "remote-retry", fl!("settings-remote-retry"), !busy)
                     .on_click(cx.listener(|_, _, _, cx| Supervisor::retry(cx))),
             );
+        } else if enabled && matches!(health, Health::NotRunning(_)) {
+            switch_row = switch_row.control(
+                ui::button(
+                    theme,
+                    "remote-status-restart",
+                    fl!("settings-remote-restart-button"),
+                    !busy,
+                )
+                .when(!busy, |button| {
+                    button.on_click(cx.listener(|_, _, _, cx| {
+                        Supervisor::restart(cx);
+                    }))
+                }),
+            );
         }
         let files = self.remote.files || matches!(remote.certificate, Certificate::Files { .. });
         let certificate_note = match (files, status) {
@@ -562,14 +576,6 @@ impl SettingsWindow {
                 None,
             ))
             .child(devices_card)
-            .child(ui::section(theme, &fl!("settings-drill-fleet"), None))
-            .child(ui::card(theme).child(self.drill_row(
-                "remote-drill-fleet",
-                Section::Fleet,
-                None,
-                true,
-                cx,
-            )))
     }
 
     /// Pairing first, where it cannot be missed: what the page is for most

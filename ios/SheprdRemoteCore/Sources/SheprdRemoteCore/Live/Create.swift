@@ -247,3 +247,40 @@ public struct Created: Codable, Hashable, Sendable {
         started = try c.decodeIfPresent(Bool.self, forKey: .started)
     }
 }
+
+/// What a background creation (`POST /api/v2/creations`) is doing, or how
+/// it ended. A step a newer computer adds reads as `.working`.
+public enum CreationStep: String, Codable, Hashable, Sendable {
+    case fetching
+    case checkingOut = "checking_out"
+    case opening
+    case startingChat = "starting_chat"
+    case done
+    case failed
+    case working
+
+    public init(from decoder: Decoder) throws {
+        self = CreationStep(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .working
+    }
+}
+
+/// What `POST /api/v2/creations` answers, at once.
+public struct CreationAccepted: Codable, Hashable, Sendable {
+    public var id: String
+    public var step: CreationStep
+}
+
+/// What `GET /api/v2/creations/{id}` answers.
+public struct CreationStatus: Codable, Hashable, Sendable {
+    public var step: CreationStep
+    public var elapsedMs: UInt64
+    /// Once `.done`.
+    public var created: Created?
+    /// Once `.failed`: what the form would have shown.
+    public var error: String?
+
+    enum CodingKeys: String, CodingKey {
+        case step, created, error
+        case elapsedMs = "elapsed_ms"
+    }
+}

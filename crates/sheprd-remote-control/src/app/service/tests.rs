@@ -52,6 +52,26 @@ fn the_daemon_follows_the_herdr_this_app_resolved() {
     );
 }
 
+#[test]
+fn sheprds_relays_reach_the_daemon_with_their_pins_once_agreed_to() {
+    let mut agreed = plan();
+    agreed.config.relays = Some(crate::app::config::sheprd_relays());
+    let args = agreed.args();
+    let words = words(&args);
+    for relay in crate::app::config::sheprd_relays() {
+        let at = words
+            .iter()
+            .position(|word| *word == relay.endpoint)
+            .unwrap();
+        assert_eq!(words[at - 1], "--relay");
+        assert!(words[at..].contains(&"--relay-pin"));
+    }
+    // Undecided and declined both listen on none.
+    let mut declined = plan();
+    declined.config.relays = Some(Vec::new());
+    assert_eq!(declined.args(), plan().args());
+}
+
 fn words(args: &[OsString]) -> Vec<&str> {
     args.iter().map(|arg| arg.to_str().unwrap()).collect()
 }
@@ -92,7 +112,7 @@ fn the_daemon_runs_with_every_setting_as_an_argument() {
         // Sheprd's own: presence runs beside the daemon, not in its args.
         presence: true,
         push_relay: true,
-        relays: vec![
+        relays: Some(vec![
             "https://relay.example.org".into(),
             crate::app::config::Relay {
                 endpoint: "https://fra3.example.org".into(),
@@ -103,7 +123,7 @@ fn the_daemon_runs_with_every_setting_as_an_argument() {
                 },
                 pin: Some([7; 32]),
             },
-        ],
+        ]),
     };
     assert_eq!(
         words(&custom.args()),
@@ -157,6 +177,9 @@ fn the_launch_agent_starts_at_login_and_stays_down_after_a_clean_exit() {
     assert!(text.contains("<string>/a&amp;b/&lt;cert&gt;.pem</string>"));
     assert!(text.contains("<key>RunAtLoad</key>\n\t<true/>"));
     assert!(text.contains("<key>SuccessfulExit</key>\n\t\t<false/>"));
+    assert!(text.contains(
+        "<key>SoftResourceLimits</key>\n\t<dict>\n\t\t<key>NumberOfFiles</key>\n\t\t<integer>10240</integer>\n\t</dict>"
+    ));
     let log = plan.state_dir.join("daemon.log");
     assert!(text.contains(&format!("<string>{}</string>", log.display())));
     assert!(text.ends_with("</plist>\n"));
@@ -172,6 +195,7 @@ fn the_systemd_unit_quotes_every_word_and_restarts_only_on_failure() {
         "ExecStart=\"/home/me/my apps/herdr-remote-control\" \"serve\" \"--state-dir\" \
          \"/home/me/100%%/$$HOME/\\\"x\\\"\\\\y\" \"--port\" \"7443\""
     ));
+    assert!(text.contains("\nLimitNOFILE=10240\n"));
     assert!(text.contains("\nRestart=on-failure\n"));
     assert!(text.contains("\n[Install]\nWantedBy=default.target\n"));
 }
@@ -344,6 +368,7 @@ fn status(version: &str) -> Response {
         connected: 0,
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
         relays: Default::default(),
     })
 }

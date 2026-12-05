@@ -9,6 +9,8 @@ pub(super) fn check_status_bar(
     view.update(cx, |view, cx| {
         view.marked = "composition ".repeat(100);
         view.local_error = Some("long connection error ".repeat(100));
+        // Labels shrinking in place; the shelf has its own tests.
+        view.config.status_bar.overflow = crate::config::status_bar::Overflow::Shrink;
         cx.notify();
     });
     for width in [480., 800.] {

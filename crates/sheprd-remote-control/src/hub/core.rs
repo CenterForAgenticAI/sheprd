@@ -4,7 +4,7 @@
 mod arrange;
 pub(crate) use arrange::{Keeper, arrangeable};
 mod chats;
-mod checkouts;
+pub(super) mod checkouts;
 mod convert;
 mod create;
 #[cfg(feature = "tmux")]
@@ -16,7 +16,7 @@ mod hold;
 mod job;
 mod kept;
 #[cfg(feature = "tmux")]
-pub(super) use kept::tmux_placements;
+pub(super) use kept::tmux_tabs;
 mod lines;
 mod new_workspace;
 mod own;
@@ -27,6 +27,7 @@ pub(super) use projection::read as read_tabs;
 mod saved;
 mod screen;
 mod spaces;
+pub(crate) use spaces::herdr_app_space;
 mod wake;
 
 use super::Error as HubError;
@@ -84,9 +85,14 @@ pub(crate) fn project_spaces(boot: &str, spaces: Value, terminals: &[Terminal]) 
 /// Sheprd keeps one for it: named for its folder, so it keeps its id
 /// whichever of its panes close, and safe in a path.
 pub(super) fn new_workspace_id(cwd: &str) -> String {
+    folder_id(NEW_WORKSPACE, cwd)
+}
+
+/// `prefix` and a digest of `cwd`: the same folder, the same id.
+pub(super) fn folder_id(prefix: &str, cwd: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(cwd.as_bytes());
-    let mut id = String::from(NEW_WORKSPACE);
+    let mut id = String::from(prefix);
     for byte in &digest[..8] {
         use std::fmt::Write as _;
         let _ = write!(id, "{byte:02x}");
@@ -443,11 +449,35 @@ fn pane_id(boot: &str, address: &str) -> String {
 }
 
 pub(super) fn owns(params: &Value) -> bool {
-    super::sessions::ID_KEYS.iter().any(|key| {
-        params[key]
-            .as_str()
-            .is_some_and(|id| id.starts_with(PREFIX))
-    })
+    super::sessions::ID_KEYS
+        .iter()
+        .any(|key| params[key].as_str().is_some_and(owns_id))
+}
+
+fn owns_id(id: &str) -> bool {
+    id.starts_with(PREFIX)
+}
+
+/// The Herdr 2 and tmux tabs `workspace` lists, when it holds nothing of
+/// Herdr 1's: such a row, even one named for a Herdr 1 workspace that is
+/// gone, stays listed only for those tabs, so closing it closes them.
+/// `None` when any of it is Herdr 1's, or it lists nothing.
+pub(crate) fn backend_tabs(workspace: &Workspace) -> Option<Vec<String>> {
+    let mut tabs: Vec<String> = Vec::new();
+    let listed = workspace
+        .terminals
+        .iter()
+        .map(|terminal| &terminal.tab)
+        .chain(workspace.chats.iter().map(|chat| &chat.tab));
+    for tab in listed {
+        if !owns_id(tab) && !tab.starts_with("tmux:") {
+            return None;
+        }
+        if !tabs.contains(tab) {
+            tabs.push(tab.clone());
+        }
+    }
+    (!tabs.is_empty()).then_some(tabs)
 }
 
 fn merge(daemon: &Layout, core: &Layout) -> Layout {

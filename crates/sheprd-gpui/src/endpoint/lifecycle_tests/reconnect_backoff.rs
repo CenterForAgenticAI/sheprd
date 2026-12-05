@@ -8,7 +8,7 @@ fn retry_backoff_resets_only_after_sixty_seconds_of_healthy_connection() {
     endpoint.online_since = None;
     endpoint.poll(now);
     endpoint.poll(now + Duration::from_secs(59));
-    assert_eq!(endpoint.retry_delay(), Duration::from_secs(30));
+    assert_eq!(endpoint.base_retry_delay(), Duration::from_secs(30));
     endpoint.poll(now + Duration::from_secs(60));
     assert_eq!(endpoint.attempts, 0);
     assert_eq!(endpoint.retry_delay(), Duration::from_millis(500));
@@ -32,7 +32,7 @@ fn retry_backoff_doubles_from_half_a_second_to_thirty_seconds() {
     let delays: Vec<_> = (0..10)
         .map(|attempts| {
             endpoint.attempts = attempts;
-            endpoint.retry_delay().as_millis()
+            endpoint.base_retry_delay().as_millis()
         })
         .collect();
     assert_eq!(
@@ -42,7 +42,39 @@ fn retry_backoff_doubles_from_half_a_second_to_thirty_seconds() {
         ]
     );
     endpoint.attempts = u32::MAX;
-    assert_eq!(endpoint.retry_delay(), Duration::from_secs(30));
+    assert_eq!(endpoint.base_retry_delay(), Duration::from_secs(30));
+}
+
+#[test]
+fn hosts_that_dropped_together_retry_apart() {
+    let delays: Vec<Duration> = (0..14)
+        .map(|index| {
+            let mut endpoint = Endpoint::new(
+                format!("ssh:build-{index:02}"),
+                "build".into(),
+                ConnectTarget::Socket("/nonexistent".into()),
+                true,
+            );
+            endpoint.attempts = 0;
+            assert_eq!(
+                endpoint.retry_delay(),
+                Duration::from_millis(500),
+                "the first retry is quick"
+            );
+            endpoint.attempts = 5;
+            let delay = endpoint.retry_delay();
+            assert!(
+                delay <= endpoint.base_retry_delay() && delay >= Duration::from_secs(12),
+                "{delay:?}"
+            );
+            assert_eq!(delay, endpoint.retry_delay(), "a host keeps its turn");
+            delay
+        })
+        .collect();
+    let mut distinct = delays.clone();
+    distinct.sort();
+    distinct.dedup();
+    assert!(distinct.len() >= 10, "{delays:?}");
 }
 
 #[test]
@@ -57,7 +89,10 @@ fn brief_success_preserves_backoff_and_disconnect_restarts_stability_window() {
     endpoint.poll(now + Duration::from_secs(59));
     assert_eq!(endpoint.attempts, 8);
     assert!(endpoint.online_since.is_none());
-    assert_eq!(endpoint.retry_at, now + Duration::from_secs(59 + 30));
+    assert_eq!(
+        endpoint.retry_at,
+        now + Duration::from_secs(59) + endpoint.retry_delay()
+    );
     endpoint.connect(ConnectOptions::default(), false);
     assert_eq!(
         endpoint.attempts, 9,
@@ -103,6 +138,6 @@ fn changed_target_and_manual_reconnect_reset_retry_history(cx: &mut gpui::TestAp
             view.endpoints[0].attempts, 1,
             "manual reconnect starts a fresh first attempt"
         );
-        assert_eq!(view.endpoints[0].retry_delay(), Duration::from_secs(1));
+        assert_eq!(view.endpoints[0].base_retry_delay(), Duration::from_secs(1));
     });
 }

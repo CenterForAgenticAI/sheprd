@@ -17,6 +17,7 @@ mod known;
 mod picks;
 mod pictures;
 mod pull_requests;
+mod reset;
 mod sign_in;
 mod steer;
 mod thread;
@@ -360,6 +361,7 @@ impl<R: FnMut(Update)> Session<R> {
         let mut last = transcript.last_entry_id();
         let keep = opened.map(|opened| {
             transcript.thread = Some(opened.thread);
+            transcript.truncated |= opened.has_earlier;
             // The thread's file goes on from its newest entry, so ids never
             // repeat in it.
             last = last.max(opened.last);

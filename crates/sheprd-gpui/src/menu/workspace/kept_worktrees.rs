@@ -87,25 +87,30 @@ pub(crate) enum KeptDone {
 #[derive(Debug)]
 pub(crate) struct Landing {
     /// The name the dialog gave the workspace, else its folder's.
-    label: Option<String>,
+    pub(super) label: Option<String>,
     /// The landing chosen; `None` lands in a shell.
-    chosen: Option<crate::worktree_landing::Landing>,
-    backend: Option<crate::menu::worktree_backend::Backend>,
+    pub(super) chosen: Option<crate::worktree_landing::Landing>,
+    pub(super) backend: Option<crate::menu::worktree_backend::Backend>,
     /// The repository group the sidebar unfolds to show the checkout.
-    group: Option<String>,
+    pub(super) group: Option<String>,
     /// The repository, whose dispatch ranking learns this computer's pick.
-    repo: Option<String>,
+    pub(super) repo: Option<String>,
     /// The device the checkout was asked on, which that ranking names.
-    endpoint: String,
-    target: ConnectTarget,
+    pub(super) endpoint: String,
+    pub(super) target: ConnectTarget,
     /// The pull request or issue note the new checkout gets.
-    note: Option<crate::menu::worktree_source::Note>,
+    pub(super) note: Option<crate::menu::worktree_source::Note>,
     /// A reused checkout's pull result, shown once its workspace opens.
-    notice: Option<String>,
+    pub(super) notice: Option<String>,
     /// The setup script a new checkout runs once its workspace is kept, as
     /// Herdr 1 runs one in a new worktree's tab; its folder is set once Git
     /// made it.
-    setup: Option<Box<crate::worktree_scripts::Launch>>,
+    pub(super) setup: Option<Box<crate::worktree_scripts::Launch>>,
+    /// Whether its workspace comes to the front once kept. A creation from
+    /// the command line leaves the person's workspace in front.
+    pub(super) focus: bool,
+    /// Told how a creation from the command line ended.
+    pub(super) answer: Option<super::kept_request::Asked>,
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
@@ -124,6 +129,23 @@ impl Landing {
             note: None,
             notice: None,
             setup: None,
+            focus: true,
+            answer: None,
+        }
+    }
+
+    /// A command-line creation's landing in a herdr-core shell, kept in the
+    /// background, telling `answer` how it ended.
+    pub(crate) fn in_background(
+        target: ConnectTarget,
+        answer: super::kept_request::Answer,
+        branch: &str,
+    ) -> Self {
+        Self {
+            backend: Some(crate::menu::worktree_backend::Backend::CORE),
+            focus: false,
+            answer: Some(super::kept_request::Asked::new(answer, branch)),
+            ..Self::shell(None, target)
         }
     }
 
@@ -134,6 +156,17 @@ impl Landing {
             ..Self::shell(None, target)
         }
     }
+}
+
+/// A checkout to make or open in a kept workspace's repository, and where
+/// it lands once Git is done.
+pub(in crate::menu) struct CheckoutRequest {
+    /// The folder Git reads and branches the repository through.
+    pub(in crate::menu) checkout: String,
+    pub(in crate::menu) ask: Ask,
+    /// The remote and ref an existing checkout of the branch pulls from.
+    pub(in crate::menu) remote: Option<(String, String)>,
+    pub(in crate::menu) landing: Landing,
 }
 
 struct CarriedOut {
@@ -320,8 +353,15 @@ impl SheprdWindow {
         let request = format!("kept-{}", uuid::Uuid::new_v4().simple());
         self.menu.creation = Some(request.clone());
         self.menu.error = None;
-        // What lands it is read now: the dialog may close before Git is done.
-        let mut landing = Landing {
+        let checkout = self.dialog_checkout_request(checkout, ask, cx);
+        self.start_kept_checkout(request, checkout, cx);
+        cx.notify();
+    }
+
+    /// What the dialog asks of `checkout`, and where it lands. Read now: the
+    /// dialog may close before Git is done.
+    fn dialog_checkout_request(&self, checkout: String, ask: Ask, cx: &App) -> CheckoutRequest {
+        let landing = Landing {
             backend: matches!(ask, Ask::Create { .. }).then(|| self.worktree_backend()),
             label: match &ask {
                 Ask::Create { label, .. } => label.clone().or_else(|| self.worktree_name(cx)),
@@ -354,6 +394,8 @@ impl SheprdWindow {
                 .then(|| self.kept_setup_launch())
                 .flatten()
                 .map(Box::new),
+            focus: true,
+            answer: None,
         };
         let remote = super::reuse::pull_remote(
             self.menu
@@ -361,6 +403,28 @@ impl SheprdWindow {
                 .as_ref()
                 .and_then(|source| source.pending.as_ref()),
         );
+        CheckoutRequest {
+            checkout,
+            ask,
+            remote,
+            landing,
+        }
+    }
+
+    /// Runs Git for `checkout` off the UI thread, then queues the result
+    /// under `request` for [`Self::poll_kept_worktree`] to land.
+    pub(in crate::menu) fn start_kept_checkout(
+        &mut self,
+        request: String,
+        checkout: CheckoutRequest,
+        cx: &mut Context<Self>,
+    ) {
+        let CheckoutRequest {
+            checkout,
+            ask,
+            remote,
+            mut landing,
+        } = checkout;
         let target = landing.target.clone();
         let work = cx
             .background_executor()
@@ -383,7 +447,6 @@ impl SheprdWindow {
             });
         })
         .detach();
-        cx.notify();
     }
 
     /// Lands Git work a kept workspace's dialog finished off the UI thread.
@@ -397,12 +460,22 @@ impl SheprdWindow {
         match done {
             KeptDone::Checkout {
                 request,
-                landing,
+                mut landing,
                 result,
             } => {
                 let current = self.menu.creation.as_deref() == Some(request.as_str());
                 if current {
                     self.menu.creation = None;
+                }
+                // A command-line creation hears how it ended, and only it does.
+                if let Some(asked) = landing.answer.take() {
+                    let endpoint = landing.endpoint.clone();
+                    let made = result.map(|(ask, path)| {
+                        self.land_kept_checkout(&ask, *landing, path.clone(), false, window, cx);
+                        path
+                    });
+                    self.tell_cli_creation(asked, &endpoint, made, cx);
+                    return;
                 }
                 match result {
                     Ok((ask, path)) => {
@@ -473,11 +546,21 @@ impl SheprdWindow {
             return;
         }
         // An endpoint ID can be edited to point elsewhere while Git runs.
-        // Never land the old host's path or terminal on its replacement.
-        if !self.select_worktree_host(&landing.endpoint, &landing.target, cx) {
-            self.local_error = Some(crate::Error::StaleWorkspace.localize());
-            return;
-        }
+        // Never land the old host's path or terminal on its replacement. A
+        // landing in the background keeps whichever host is selected now.
+        let background = if landing.focus {
+            if !self.select_worktree_host(&landing.endpoint, &landing.target, cx) {
+                self.local_error = Some(crate::Error::StaleWorkspace.localize());
+                return;
+            }
+            None
+        } else {
+            let Some(scope) = self.worktree_host_scope(&landing.endpoint, &landing.target) else {
+                self.local_error = Some(crate::Error::StaleWorkspace.localize());
+                return;
+            };
+            Some(scope)
+        };
         if matches!(ask, Ask::Create { .. }) {
             if let Some(note) = landing.note {
                 self.write_note(Some(landing.endpoint.clone()), note, path.clone(), cx);
@@ -504,7 +587,15 @@ impl SheprdWindow {
             .then_some(landing.chosen)
             .flatten();
         if let Some(backend) = landing.backend {
-            self.land_worktree_backend(backend, chosen, landing.label, path.into(), window, cx);
+            self.land_worktree_backend(
+                backend,
+                chosen,
+                landing.label,
+                path.into(),
+                background,
+                window,
+                cx,
+            );
         } else {
             self.land_kept(chosen, landing.label, path.into(), window, cx);
         }
@@ -523,10 +614,23 @@ impl SheprdWindow {
         checkout: Option<String>,
     ) -> Option<crate::worktree_scripts::Launch> {
         let target = self.menu.target.as_ref()?;
+        self.kept_script_launch_for(target, self.menu.endpoint_target, kind, workspace, checkout)
+    }
+
+    /// [`Self::kept_script_launch`] for `target`, fenced to the shown host's
+    /// selection epoch and connection generation `endpoint`.
+    pub(in crate::menu) fn kept_script_launch_for(
+        &self,
+        target: &super::WorkspaceTarget,
+        endpoint: (u64, u64),
+        kind: crate::worktree_scripts::ScriptKind,
+        workspace: String,
+        checkout: Option<String>,
+    ) -> Option<crate::worktree_scripts::Launch> {
         let tree = target.worktree.as_ref()?;
         Some(crate::worktree_scripts::Launch {
             kind,
-            endpoint: self.menu.endpoint_target,
+            endpoint,
             endpoint_id: self.endpoints[self.selected_endpoint].id.clone(),
             boot: String::new(),
             workspace,
@@ -535,13 +639,27 @@ impl SheprdWindow {
             checkout: checkout.map(|path| crate::worktree_scripts::Checkout { path, root: None }),
             force: false,
             requested: true,
+            focus: true,
         })
     }
 
     /// The setup a new checkout of the menu's kept repository runs: quiet
     /// when the repository has none, as after Herdr 1 makes one.
     fn kept_setup_launch(&self) -> Option<crate::worktree_scripts::Launch> {
-        let mut launch = self.kept_script_launch(
+        let target = self.menu.target.as_ref()?;
+        self.kept_setup_launch_for(target, self.menu.endpoint_target)
+    }
+
+    /// [`Self::kept_setup_launch`] for `target`, fenced as
+    /// [`Self::kept_script_launch_for`] is.
+    pub(in crate::menu) fn kept_setup_launch_for(
+        &self,
+        target: &super::WorkspaceTarget,
+        endpoint: (u64, u64),
+    ) -> Option<crate::worktree_scripts::Launch> {
+        let mut launch = self.kept_script_launch_for(
+            target,
+            endpoint,
             crate::worktree_scripts::ScriptKind::Setup,
             String::new(),
             None,

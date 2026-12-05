@@ -70,3 +70,17 @@ fn closing_a_core_tab_settles_its_group_with_no_herdr_1(cx: &mut gpui::TestAppCo
         })
     });
 }
+
+#[gpui::test]
+fn new_tabs_and_workspaces_go_to_herdr_core_with_no_herdr_1(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    view.update(cx, |view, _| {
+        view.config.herdr_2_terminals = false;
+        view.config.terminal_backend = sheprd_backend::TerminalBackend::Herdr;
+        // The "+" and "new" buttons did nothing while they still asked an
+        // absent Herdr 1 (issue #1261).
+        without_herdr_1(view);
+        assert!(view.new_workspaces_use_core());
+        assert!(view.new_tabs_use_core());
+    });
+}

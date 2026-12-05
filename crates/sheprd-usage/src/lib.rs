@@ -567,6 +567,23 @@ fn read(
     Ok(())
 }
 
+/// Reads one provider on this machine as a background process may: only
+/// what needs no permission, so macOS never asks, as for a detected
+/// provider. Claude Code's and Codex's own sign-ins are read this way.
+/// `None` when this machine has no sign-in for it.
+pub fn read_quietly(provider: Provider, config: &UsageConfig) -> Option<Result<Report>> {
+    let mut exec = Exec::Local;
+    let mut cookies = CookieJar::default();
+    let mut probe = Probe::new(
+        &mut exec,
+        provider,
+        config.settings(provider),
+        &mut cookies,
+        Consent::Quiet,
+    );
+    provider.service().fetch(&mut probe)
+}
+
 /// Asks each provider through `exec`, the provider loop of [`read`].
 fn read_with(
     exec: &mut Exec,

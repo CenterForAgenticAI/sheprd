@@ -23,7 +23,8 @@ struct PublicRelaySheet: View {
                             HStack {
                                 RelayLabelView(relay: relay.endpoint, label: relay.name.map { .init(name: $0) })
                                 Spacer()
-                                if model.savedRelays.typed.contains(relay.endpoint) {
+                                // Any relay in Saved relays, typed or named by a computer.
+                                if model.savedRelays.relays.contains(relay.endpoint) {
                                     Label("Added", systemImage: "checkmark").font(.subheadline).foregroundStyle(.secondary)
                                 } else {
                                     Button("Add") { add(relay, from: directory) }

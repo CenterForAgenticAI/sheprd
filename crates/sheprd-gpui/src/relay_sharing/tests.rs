@@ -161,3 +161,56 @@ fn a_changed_token_offers_the_same_relays_again_at_once() {
     };
     assert!(!running.due(&list, now));
 }
+
+#[gpui::test]
+fn a_host_just_paired_is_offered_the_relays_this_computer_lists(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        // Before the settings were read, there is nothing to offer.
+        assert_eq!(Shared::current(cx), None);
+        cx.set_global(RelaySharing {
+            source: "studio".into(),
+            relays: Some(Vec::new()),
+            ..RelaySharing::default()
+        });
+        // Nor while the settings list no relay.
+        assert_eq!(Shared::current(cx), None);
+        cx.global_mut::<RelaySharing>().relays = Some(relays(&["https://relay.example.org"]));
+        assert_eq!(
+            Shared::current(cx),
+            Some(Shared {
+                source: "studio".into(),
+                relays: relays(&["https://relay.example.org"]),
+            })
+        );
+    });
+}
+
+#[gpui::test]
+fn a_host_a_pairing_job_offered_relays_hears_the_current_ones_again(cx: &mut gpui::TestAppContext) {
+    cx.update(|cx| {
+        let now = Instant::now();
+        let mut sharing = RelaySharing::default();
+        sharing
+            .windows
+            .insert(EntityId::from(1_u64), reached(&["ssh:a", "ssh:b"], now));
+        // Both took the list as it stands: nothing is due.
+        for id in ["ssh:a", "ssh:b"] {
+            sharing.links.insert(
+                id.into(),
+                Link {
+                    sent: Some(Vec::new()),
+                    last: Some(now),
+                    ..Link::default()
+                },
+            );
+        }
+        cx.set_global(sharing);
+        // The job for `ssh:a` offered what it read before the user removed
+        // the last relay: only that host hears the list again.
+        RelaySharing::reoffer(cx, &target("ssh:a"));
+        let sharing = cx.global::<RelaySharing>();
+        assert!(sharing.links["ssh:a"].resend);
+        assert!(sharing.links["ssh:a"].due(&[], now));
+        assert!(!sharing.links["ssh:b"].resend);
+    });
+}

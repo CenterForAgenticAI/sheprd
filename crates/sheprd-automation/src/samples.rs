@@ -139,6 +139,34 @@ end)
 "#,
     },
     Sample {
+        id: "spare-quota-issues",
+        name: "Spend spare Claude quota on issues",
+        filename: "spare-quota-issues.luau",
+        category: "Issues",
+        schedule: "every 2h",
+        summary: "When Claude's weekly limit is on pace to leave room unused, start a chat on the next issue.",
+        description: "Every two hours, reads this host's Claude plan usage. When the weekly window, at the rate used so far, would still have at least 20% left at its reset, and the 5-hour session window is not running out, takes the most important open issue nobody has started, and opens a new workspace with a native Claude chat to fix it and open a pull request.",
+        source: r#"sheprd.caps { agents_per_run = 1, tokens_per_day = 4_000_000, wall_time = "3h" }
+
+sheprd.every("2h", function()
+  if not usage_check("claude", { window = "weekly", spare = 20, check = false }).ok then
+    return
+  end
+  if not usage_check("claude", { window = "session", max_used = 80, check = false }).ok then
+    return
+  end
+  issue_agents {
+    harness = "claude",
+    mode = "chat",
+    sort = "importance",
+    limit = 1,
+    once_per = "issue",
+    prompt = "Fix issue #{issue_number}: {issue_title}\nURL: {issue_url}\nLabels: {issue_labels}\n\n{issue_body}\n\nInvestigate, implement the fix with regression tests, verify they pass, commit, push, and open a pull request with Closes #{issue_number}.",
+  }
+end)
+"#,
+    },
+    Sample {
         id: "nightly-ci",
         name: "Nightly main CI fixer",
         filename: "nightly-ci.luau",

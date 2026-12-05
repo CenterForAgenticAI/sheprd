@@ -509,9 +509,25 @@ phone never disturbs the desktop's layout.
       (`HostPaired`).
   - **Trust.** The phone pins that fingerprint because the computer it
     already pinned said so. Sheprd vouches with the user's own SSH access.
-  - **Machines added later.** The phone offers them with a Pair button.
-    Sheprd asks on the desktop before pairing one, and closing the
-    question declines.
+  - **Machines added later.** A machine Sheprd connects to only after the
+    phone was allowed is allowed too, and the phone pairs it the next time
+    it reaches this computer, without asking: the phone already runs
+    terminals here, which reach that machine. The machines the Allow step
+    left unticked are kept on the device (`declined`), as its dialog sent
+    them, so one paused before Allow still asks when it returns; the phone offers
+    those with a Pair button, Sheprd asks on the desktop before pairing
+    one, and closing the question declines. A phone another computer
+    enrolled here is never allowed on this computer's machines, so
+    pairings do not chain. Nor is one paired before `declined` was kept:
+    which machines it left unticked is unknown, so every machine its Allow
+    did not tick still asks.
+  - **Relays.** Once a machine holds the phone, Sheprd offers it this
+    computer's relays in the same job (`relay_sharing`), before the phone
+    hears it is paired, so a phone that cannot reach the machine directly
+    finds it on a relay at once instead of after the next offer. That
+    offer carries the relays as the job found them, so relay sharing
+    offers the machine the current ones again right after, and a relay
+    removed meanwhile is withdrawn there too.
   - **Revoking.** Revoking the phone here also revokes it on every machine
     it was paired with from here. Sheprd does that once each machine can
     be reached (`host-revokes.json`). An idle expiry here does not cascade:

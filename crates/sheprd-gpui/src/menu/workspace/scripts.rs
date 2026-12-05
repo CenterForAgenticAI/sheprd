@@ -37,6 +37,7 @@ impl SheprdWindow {
                 checkout: None,
                 force: false,
                 requested: true,
+                focus: true,
             }
         });
         let started = match launch {
@@ -238,10 +239,11 @@ impl SheprdWindow {
     /// it names the checkout and the repository's main checkout.
     pub(super) fn setup_launch(
         &self,
+        target: &WorkspaceTarget,
+        endpoint: (u64, u64),
         result: &serde_json::Value,
         workspace: &str,
     ) -> Option<crate::worktree_scripts::Launch> {
-        let target = self.menu.target.as_ref()?;
         let tree = &result["workspace"]["worktree"];
         let text = |value: &serde_json::Value| {
             value
@@ -253,7 +255,7 @@ impl SheprdWindow {
         let known = target.worktree.as_ref();
         Some(crate::worktree_scripts::Launch {
             kind: crate::worktree_scripts::ScriptKind::Setup,
-            endpoint: self.menu.endpoint_target,
+            endpoint,
             endpoint_id: self.endpoints[self.selected_endpoint].id.clone(),
             boot: target.boot_id.clone(),
             workspace: workspace.to_owned(),
@@ -270,6 +272,7 @@ impl SheprdWindow {
             }),
             force: false,
             requested: false,
+            focus: true,
         })
     }
 }

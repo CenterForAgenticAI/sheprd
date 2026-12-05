@@ -149,6 +149,12 @@ pub enum Request {
         /// with too (`hosts`).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         hosts: Vec<hosts::HostId>,
+        /// The hosts the dialog listed and the user left unticked, which
+        /// stay asking (`hosts`), even ones this daemon no longer lists.
+        /// An older Sheprd sends none; the hosts listed here and not
+        /// ticked are declined either way.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        declined: Vec<hosts::HostId>,
         /// Whether the phone may borrow this computer's GitHub sign-in
         /// (`github`), as the dialog's switch says. On unless an approval
         /// says otherwise, as an older Sheprd's never does.
@@ -388,13 +394,19 @@ pub enum Request {
     /// Active read-only session shares on this host, without any secrets.
     ShareList,
     /// Runs the exact host-side allowlist projection for `pane` under the
-    /// chosen history/tool policy, without creating a share or grant.
+    /// chosen history/tool policy, without creating a share or grant, and
+    /// draws the card its link would show.
     SharePreview {
         pane: String,
         #[serde(default)]
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default)]
+        card: sharing::ShareCard,
+        /// How long the link would last, for the card's expiry.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lifetime_secs: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         endpoint: Option<sheprd_chat_protocol::EndpointId>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -408,6 +420,11 @@ pub enum Request {
         history: sharing::ShareHistory,
         #[serde(default)]
         include_tools: bool,
+        #[serde(default)]
+        card: sharing::ShareCard,
+        /// The previewed card to publish ([`sharing::CardImage::token`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        card_token: Option<String>,
         lifetime_secs: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         relay: Option<String>,
@@ -604,6 +621,10 @@ pub struct Status {
     /// listens on none, or the daemon is older.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub relays: std::collections::BTreeMap<String, RelayStatus>,
+    /// Each pane this computer shares now, with how many guests read it;
+    /// absent when it shares none, or the daemon is older.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub shares: std::collections::BTreeMap<String, usize>,
 }
 
 /// One relay as `sheprd remote status` shows it: where it stands, and the
@@ -634,6 +655,9 @@ impl From<RelayState> for RelayStatus {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "state")]
 pub enum RelayState {
+    /// Configured, not connected: no paired device can dial in yet, so the
+    /// daemon connects once one gives its relay keys or a pairing opens.
+    Standby,
     Connecting,
     Listening {
         /// The round trip to the relay, in milliseconds, which tells how

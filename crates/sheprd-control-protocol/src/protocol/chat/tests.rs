@@ -124,6 +124,7 @@ fn chat_convert_has_a_stable_wire_form() {
 }
 
 mod brief;
+mod resume;
 mod shortcuts;
 
 #[test]

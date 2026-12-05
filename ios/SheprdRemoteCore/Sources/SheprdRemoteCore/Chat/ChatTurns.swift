@@ -33,12 +33,16 @@ public enum ChatTurns {
     /// One-line duration summary of how a turn ended.
     public static func turnLine(_ summary: TurnSummary) -> String {
         let seconds = Int(summary.durationMs / 1000)
-        let time = seconds >= 60 ? "\(seconds / 60)m \(seconds % 60)s" : "\(seconds)s"
+        let time = switch seconds {
+        case 3600...: "\(seconds / 3600)h \(seconds / 60 % 60)m"
+        case 60...: "\(seconds / 60)m \(seconds % 60)s"
+        default: "\(seconds)s"
+        }
         return summary.end == .done ? "Done in \(time)" : "Ended (\(summary.end.rawValue)) after \(time)"
     }
 
     /// When a turn's prompt was sent and its reply ended, as
-    /// `Dec 3 at 8:09 AM → 1:13 PM`; the end repeats the date when it fell on
+    /// `Dec 3, 8:09 AM → 1:13 PM`; the end repeats the date when it fell on
     /// another day. `nil` when the chat program did not record the end.
     public static func timesLine(
         _ summary: TurnSummary,
@@ -49,11 +53,25 @@ public enum ChatTurns {
         var calendar = Calendar(identifier: .gregorian)
         calendar.locale = locale
         calendar.timeZone = timeZone
-        let time = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone).hour().minute()
-        let dated = time.month(.abbreviated).day()
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: timeZone)
+        let time = style.hour().minute()
+        let day = style.month(.abbreviated).day()
+        let dated = { (date: Date) in "\(date.formatted(day)), \(date.formatted(time))" }
         let sameDay = calendar.isDate(interval.start, inSameDayAs: interval.end)
-        let end = interval.end.formatted(sameDay ? time : dated)
-        return "\(interval.start.formatted(dated)) → \(end)"
+        let end = sameDay ? interval.end.formatted(time) : dated(interval.end)
+        return "\(dated(interval.start)) → \(end)"
+    }
+
+    /// The line under a finished turn: when it ran, then how it ended, as
+    /// `Dec 3, 8:09 AM → 1:13 PM · Done in 5h 4m`.
+    public static func footerLine(
+        _ summary: TurnSummary,
+        locale: Locale = .autoupdatingCurrent,
+        timeZone: TimeZone = .autoupdatingCurrent
+    ) -> String {
+        let outcome = turnLine(summary)
+        guard let times = timesLine(summary, locale: locale, timeZone: timeZone) else { return outcome }
+        return "\(times) · \(outcome)"
     }
 
     /// Concise metadata shown under a prompt while its turn is collapsed in

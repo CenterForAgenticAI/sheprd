@@ -217,7 +217,7 @@ pub(crate) fn apply(state: &State, fleet: &Fleet, now_ms: u64) -> Result<bool> {
             },
             now_ms,
             Some(via.clone()),
-            Vec::new(),
+            crate::auth::links::HostGrant::default(),
             // Sharing GitHub starts off on hosts the phone did not pair
             // with directly.
             false,

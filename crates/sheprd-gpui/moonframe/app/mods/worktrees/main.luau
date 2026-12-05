@@ -30,7 +30,7 @@ local function section(group, members, rows, mains)
 			msg = { focus_workspace = row.id, endpoint = row.endpoint }, to = SHEPRD,
 			context = { menu = "workspace", workspace = row.id, endpoint = row.endpoint },
 			ui.icon { if row.linked then "git-branch" else "folder", size = "small" },
-			ui.text { row.label, weight = if row.focused then "bold" else nil, truncate = true },
+			ui.text { row.label, weight = if row.focused then "bold" else nil, truncate = true, tone = if row.dormant and not row.focused then "muted" else nil },
 		})
 	end
 end

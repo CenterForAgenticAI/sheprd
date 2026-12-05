@@ -29,6 +29,7 @@ mod failure;
 mod git_config;
 mod host_key;
 pub(crate) mod mux;
+pub mod route;
 mod unverified;
 pub use check::TailscaleCheck;
 pub use error::Error;
@@ -36,6 +37,10 @@ pub use failure::SshFailure;
 pub use host_key::{
     HostKeyFingerprint, HostKeyScan, NewHostKey, confirm_host_key, known_host_keys, scan_host_key,
     trust_host_key,
+};
+pub use route::{
+    RouteKind, RouteProbeOutcome, classify_host, classify_ssh_target, probe_ssh_route_rtt,
+    register_verified_route, relay_region, target_host_name, write_verified_route_known_hosts,
 };
 pub use unverified::{HostKeys, MAX_UNVERIFIED_HOSTS, set_host_keys, set_unverified_hosts};
 pub(crate) mod powershell;
@@ -256,11 +261,13 @@ fn noninteractive(target: &str, keys: HostKeys) -> Command {
     command
 }
 
-/// Options placed before [`POLICY`], which they override: a relay machine's
-/// proxy (`crate::relay_host`) first, so its own known hosts win, then the
-/// user's host key choice.
+/// Options placed before [`POLICY`], which they override: any verified route's
+/// private known hosts pin first (so a pinned Fleet relay route also enforces
+/// the saved host's trusted key), then a relay machine's proxy
+/// (`crate::relay_host`), then the user's host key choice.
 pub(crate) fn target_options(target: &str, keys: HostKeys) -> Vec<String> {
-    let mut options = crate::relay_host::options(target);
+    let mut options = route::options(target);
+    options.extend(crate::relay_host::options(target));
     options.extend(keys.options().iter().map(|&option| option.to_owned()));
     options
 }
@@ -427,10 +434,10 @@ pub(crate) fn shared_command(
     remote_command: &str,
     lane: mux::Lane,
 ) -> Result<(Command, Option<SshChannel>)> {
-    let wait = shared_wait(target);
-    shared_command_until(target, remote_command, lane, Instant::now() + wait, || {
-        false
-    })
+    validate_target(target)?;
+    let (command, channel) =
+        mux::command(target, remote_command, lane, mux::Wait::usual(), || false)?;
+    Ok((command, channel.map(SshChannel)))
 }
 
 pub(crate) fn shared_command_until(
@@ -469,13 +476,12 @@ pub(crate) fn shared_bridge_command(
     remote_command: &str,
     stop: &AtomicBool,
 ) -> Result<(Command, Option<mux::Channel>)> {
-    let deadline = Instant::now() + shared_wait(target);
     mux::command_with_keys(
         target,
         HostKeys::of(target),
         remote_command,
         mux::Lane::Stream,
-        deadline,
+        mux::Wait::usual(),
         || stop.load(Ordering::Acquire),
     )
 }
@@ -584,6 +590,11 @@ pub struct Bridge {
 }
 
 impl Bridge {
+    /// The stream to the child; the child lives as long as the bridge.
+    pub fn stream(&self) -> &Stream {
+        &self.stream
+    }
+
     /// The stream to the child; the child lives as long as the bridge.
     pub fn stream_mut(&mut self) -> &mut Stream {
         &mut self.stream
