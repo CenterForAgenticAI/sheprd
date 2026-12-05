@@ -38,6 +38,19 @@ export class Guest {
         return v1;
     }
     /**
+     * The epoch of the IDs shown. A new one replaces every entry shown.
+     * @returns {string | undefined}
+     */
+    epoch() {
+        const ret = wasm.guest_epoch(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
+    }
+    /**
      * @returns {bigint}
      */
     expiry() {
@@ -70,21 +83,42 @@ export class Guest {
         }
     }
     /**
+     * `sealed` is what the relay holds for a short link's fragment.
      * @param {string} landing
      * @param {string} fragment
+     * @param {Uint8Array | null} [sealed]
      */
-    constructor(landing, fragment) {
+    constructor(landing, fragment, sealed) {
         const ptr0 = passStringToWasm0(landing, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len0 = WASM_VECTOR_LEN;
         const ptr1 = passStringToWasm0(fragment, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len1 = WASM_VECTOR_LEN;
-        const ret = wasm.guest_new(ptr0, len0, ptr1, len1);
+        var ptr2 = isLikeNone(sealed) ? 0 : passArray8ToWasm0(sealed, wasm.__wbindgen_malloc);
+        var len2 = WASM_VECTOR_LEN;
+        const ret = wasm.guest_new(ptr0, len0, ptr1, len1, ptr2, len2);
         if (ret[2]) {
             throw takeFromExternrefTable0(ret[1]);
         }
         this.__wbg_ptr = ret[0];
         GuestFinalization.register(this, this.__wbg_ptr, this);
         return this;
+    }
+    /**
+     * A request for the entries before the oldest one shown, or nothing
+     * before the first view or when it holds no entries.
+     * @returns {Uint8Array | undefined}
+     */
+    older() {
+        const ret = wasm.guest_older(this.__wbg_ptr);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
+        return v1;
     }
     /**
      * @param {Uint8Array} bytes
@@ -111,6 +145,19 @@ export class Guest {
         }
         var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * `{"entries":[...],"more":bool}` for the last page received, once.
+     * @returns {string | undefined}
+     */
+    take_page() {
+        const ret = wasm.guest_take_page(this.__wbg_ptr);
+        let v1;
+        if (ret[0] !== 0) {
+            v1 = getStringFromWasm0(ret[0], ret[1]);
+            wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        }
         return v1;
     }
     /**
@@ -148,6 +195,25 @@ export class Guest {
     }
 }
 if (Symbol.dispose) Guest.prototype[Symbol.dispose] = Guest.prototype.free;
+
+/**
+ * The id to fetch a short link's sealed invitation by, from the relay's
+ * `/v1/invitation/{id}`, or nothing for a long link. The secret itself
+ * never leaves this worker.
+ * @param {string} fragment
+ * @returns {string | undefined}
+ */
+export function invitationId(fragment) {
+    const ptr0 = passStringToWasm0(fragment, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ret = wasm.invitationId(ptr0, len0);
+    let v2;
+    if (ret[0] !== 0) {
+        v2 = getStringFromWasm0(ret[0], ret[1]);
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    }
+    return v2;
+}
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -163,9 +229,6 @@ function __wbg_get_imports() {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
         __wbg_getRandomValues_436a51d0629d84e1: function() { return handleError(function (arg0, arg1) {
-            globalThis.crypto.getRandomValues(getArrayU8FromWasm0(arg0, arg1));
-        }, arguments); },
-        __wbg_getRandomValues_a608c4436c19407a: function() { return handleError(function (arg0, arg1) {
             globalThis.crypto.getRandomValues(getArrayU8FromWasm0(arg0, arg1));
         }, arguments); },
         __wbg_now_e7c6795a7f81e10f: function(arg0) {

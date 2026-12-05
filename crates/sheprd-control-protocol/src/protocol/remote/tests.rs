@@ -81,6 +81,7 @@ fn remote_replies_round_trip() {
                 connected: 1,
                 github_asks: 0,
                 voice_asks: 0,
+                shares: Default::default(),
                 relays: Default::default(),
             })),
             error: None,

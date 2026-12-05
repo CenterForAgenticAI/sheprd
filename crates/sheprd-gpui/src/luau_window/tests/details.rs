@@ -14,19 +14,30 @@ fn texts<'a>(node: &'a Node, found: &mut Vec<&'a str>) {
     }
 }
 
-fn shown(shared: Option<&str>) -> Vec<String> {
+fn shown() -> anyhow::Result<Vec<String>> {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let mut workspace = Workspace::open(Roots::new([root]), true);
-    let mut row = vec![
+    let fixture = tempfile::tempdir()?;
+    let components = fixture.path().join("components");
+    std::fs::create_dir_all(&components)?;
+    std::fs::write(
+        components.join("commit-graph.luau"),
+        r#"return component {
+            title = "Commit graph test fixture",
+            category = "Tests",
+            description = "Stub for the application-provided commit graph.",
+            build = function(_)
+                return ui.text { "Commit graph" }
+            end,
+        }"#,
+    )?;
+    let mut workspace = Workspace::open(Roots::new([root, fixture.path().to_path_buf()]), true);
+    let row = vec![
         ("id", "w9".into()),
         ("endpoint", "local".into()),
         ("label", "relay fix".into()),
         ("focused", true.into()),
         ("shared_with", "sheprd".into()),
     ];
-    if let Some(shared) = shared {
-        row.push(("shared_checkout", shared.into()));
-    }
     workspace.set_host(
         "sheprd",
         Data::map([
@@ -44,29 +55,16 @@ fn shown(shared: Option<&str>) -> Vec<String> {
         slot.view().unwrap_or_else(|| panic!("missing its view")),
         &mut found,
     );
-    found.into_iter().map(str::to_owned).collect()
+    Ok(found.into_iter().map(str::to_owned).collect())
 }
 
 #[test]
-fn a_shared_checkout_says_so_and_offers_a_worktree() {
-    for shared in ["checkout", "contended"] {
-        let shown = shown(Some(shared));
-        assert!(
-            shown.iter().any(|text| text == "Not a linked worktree"),
-            "{shown:?}"
-        );
-        assert!(
-            shown.iter().any(|text| text.contains("sheprd")),
-            "{shown:?}"
-        );
-        assert!(
-            shown.iter().any(|text| text == "New worktree…"),
-            "{shown:?}"
-        );
-    }
-    let plain = shown(None);
+fn a_focused_workspace_without_a_local_checkout_shows_the_empty_state() -> anyhow::Result<()> {
+    let plain = shown()?;
+    assert!(plain.iter().any(|text| text == "relay fix"), "{plain:?}");
     assert!(
-        !plain.iter().any(|text| text == "Not a linked worktree"),
+        plain.iter().any(|text| text == "No local checkout"),
         "{plain:?}"
     );
+    Ok(())
 }

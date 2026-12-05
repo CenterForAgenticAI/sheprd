@@ -38,6 +38,7 @@ fn status(restarted: bool) -> Status {
         relays,
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
     }
 }
 
@@ -114,7 +115,7 @@ fn enabling_saves_sheprds_relays_and_waits_for_the_daemon_to_run_with_them(
     let (view, cx) = undecided(cx);
     let report = |cx: &mut VisualTestContext, restarted| {
         cx.update(|_, cx| {
-            Supervisor::set_health(cx, Health::Running(status(restarted)), None);
+            Supervisor::set_health(cx, Health::Running(Box::new(status(restarted))), None);
         });
     };
     // Another computer already shared the same relays with this one, so

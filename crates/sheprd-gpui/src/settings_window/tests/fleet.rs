@@ -133,7 +133,11 @@ pub(super) fn page(cx: &mut TestAppContext, in_fleet: bool) -> &mut VisualTestCo
     };
     cx.update(|_, cx| {
         Supervisor::fixture(cx, config, daemon);
-        Supervisor::set_health(cx, Health::Running(remote_control::status()), None);
+        Supervisor::set_health(
+            cx,
+            Health::Running(Box::new(remote_control::status())),
+            None,
+        );
         Fleet::install(cx);
     });
     view.update_in(cx, |view, window, cx| {

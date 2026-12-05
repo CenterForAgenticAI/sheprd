@@ -217,6 +217,33 @@ impl Effects {
         true
     }
 
+    /// Records effects on historical entries loaded from disk without playing
+    /// them or disturbing any effect playing on live messages.
+    pub(crate) fn note_history(
+        &mut self,
+        bodies: impl Fn(EntryId) -> Option<Rc<Body>>,
+        keys: &[(EntryId, u64)],
+    ) {
+        for (entry, revision) in keys {
+            if self.revisions.insert(*entry, *revision) == Some(*revision) {
+                continue;
+            }
+            let Some(body) = bodies(*entry) else {
+                continue;
+            };
+            let (bubbles, screen) = found(&body);
+            if bubbles > 0 {
+                self.bubbles
+                    .entry(*entry)
+                    .and_modify(|met| *met = (*met).max(bubbles))
+                    .or_insert(bubbles);
+            }
+            if let Some(screen) = screen {
+                self.screens.entry(*entry).or_insert(screen);
+            }
+        }
+    }
+
     /// Meets the effects of the transcript's messages. `history` is a whole
     /// transcript loaded at once, whose effects are only noted; otherwise
     /// the effects new in the entries it changed play. With reduce motion on, the view

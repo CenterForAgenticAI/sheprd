@@ -37,6 +37,8 @@ fn destination_inventory_reconciles_selection_and_ignores_other_hosts(cx: &mut T
                 extra: field.clone(),
                 model: field,
                 picks: Some(Vec::new()),
+                offers: Vec::new(),
+                mode: None,
                 submit_on_picks: false,
                 host: Some("remote".into()),
                 problem: None,
@@ -88,6 +90,8 @@ fn an_empty_model_field_starts_the_agent_with_the_model_last_picked_here(cx: &mu
                 AgentKind::Pi,
                 "github-copilot/claude-opus-5.5".into(),
             )]),
+            offers: Vec::new(),
+            mode: None,
             submit_on_picks: false,
             host: None,
             problem: None,
@@ -153,6 +157,8 @@ fn a_chat_is_offered_only_for_this_machines_herdr_1(cx: &mut TestAppContext) {
                 extra: field.clone(),
                 model: field,
                 picks: Some(Vec::new()),
+                offers: Vec::new(),
+                mode: None,
                 submit_on_picks: false,
                 host: None,
                 problem: None,
@@ -161,7 +167,7 @@ fn a_chat_is_offered_only_for_this_machines_herdr_1(cx: &mut TestAppContext) {
             });
             // Without a chat program, the agent starts in its terminal.
             let dialog = view.dialog.as_ref().unwrap();
-            assert_eq!(view.dialog_chat(dialog), Ok(None));
+            assert_eq!(view.dialog_chat(dialog, cx), Ok(None));
             view.set_chats(
                 Some(Chats {
                     program: "/app/herdr-acp".into(),
@@ -176,24 +182,33 @@ fn a_chat_is_offered_only_for_this_machines_herdr_1(cx: &mut TestAppContext) {
             assert_eq!(dialog.kind, Some(AgentKind::Claude));
             assert!(!view.offers_agent(dialog, AgentKind::Pi));
             assert_eq!(
-                view.dialog_chat(dialog).unwrap().unwrap().argv,
+                view.dialog_chat(dialog, cx).unwrap().unwrap().argv,
                 ["/app/herdr-acp", "claude"]
             );
             // Another host, or Herdr 2 here, starts no chat.
             view.dialog.as_mut().unwrap().host = Some("remote".into());
-            assert_eq!(view.dialog_chat(view.dialog.as_ref().unwrap()), Ok(None));
+            assert_eq!(
+                view.dialog_chat(view.dialog.as_ref().unwrap(), cx),
+                Ok(None)
+            );
             view.dialog.as_mut().unwrap().host = None;
             view.set_terminals(vec![(
                 sheprd_client::ConnectTarget::Local,
                 Terminals::Herdr2,
             )]);
-            assert_eq!(view.dialog_chat(view.dialog.as_ref().unwrap()), Ok(None));
+            assert_eq!(
+                view.dialog_chat(view.dialog.as_ref().unwrap(), cx),
+                Ok(None)
+            );
             // Terminal chosen: the agent's own command line, whatever it is.
             view.set_terminals(Vec::new());
             let dialog = view.dialog.as_mut().unwrap();
             dialog.chat = false;
             dialog.kind = Some(AgentKind::Pi);
-            assert_eq!(view.dialog_chat(view.dialog.as_ref().unwrap()), Ok(None));
+            assert_eq!(
+                view.dialog_chat(view.dialog.as_ref().unwrap(), cx),
+                Ok(None)
+            );
             assert!(view.offers_agent(view.dialog.as_ref().unwrap(), AgentKind::Pi));
         })
     });

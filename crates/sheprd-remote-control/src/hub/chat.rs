@@ -496,6 +496,7 @@ impl Chat {
                 self.publish(Event::Change { change, cursor }, all);
                 true
             }
+            ServerMessage::History { .. } => false,
             ServerMessage::Ack { id, rejected } => {
                 if let Some(sender) = lock(&self.acks).remove(&id) {
                     let _ = sender.send(rejected);

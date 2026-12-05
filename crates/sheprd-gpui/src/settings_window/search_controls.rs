@@ -89,6 +89,7 @@ impl SettingsWindow {
                     || c.status_bar.disk_detail != d.status_bar.disk_detail
             }
             "status-network-quality" => c.show_network_quality != d.show_network_quality,
+            "status-hosts" => c.status_bar.hosts != d.status_bar.hosts,
             "status-keep-awake" => {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
@@ -283,6 +284,12 @@ impl SettingsWindow {
                     "status-network-quality" => (
                         c.show_network_quality,
                         Preference::ShowNetworkQuality(!c.show_network_quality),
+                    ),
+                    "status-hosts" => (
+                        c.status_bar.hosts,
+                        Preference::StatusBar(crate::config::status_bar::Edit::Hosts(
+                            !c.status_bar.hosts,
+                        )),
                     ),
                     "status-keep-awake" => (
                         c.status_bar.keep_awake,

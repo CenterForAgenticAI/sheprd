@@ -138,6 +138,10 @@ pub fn start_sidebar(handle: WindowHandle<SheprdWindow>, cx: &mut App) {
         .detach();
         return;
     }
+    if std::env::var_os("HERDR_TEST_SHARE_ONLY").is_some() {
+        crate::remote::share_native::start(handle, cx);
+        return;
+    }
     if std::env::var_os("HERDR_TEST_GITHUB_QUOTA_ONLY").is_some() {
         cx.spawn(async move |cx| match quota::run(handle, cx).await {
             Ok(()) => {

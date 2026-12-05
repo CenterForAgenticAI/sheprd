@@ -5,6 +5,7 @@ use crate::sharing::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use secrecy::{ExposeSecret, SecretBox, SecretString};
+use sheprd_chat_protocol::sharing::admission::{FRAGMENT_RUN, join_fragment};
 use sheprd_relay::{Endpoint, RouteId};
 use sheprd_tunnel::Keys;
 use uuid::Uuid;
@@ -22,7 +23,7 @@ fn fixture() -> (Endpoint, SecretString) {
         identity: Keys::generate().unwrap().identity(),
         bootstrap: SecretBox::new(Box::new([42; 32])),
     };
-    let link = encode(&relay, &invite, &offer).unwrap();
+    let link = encode(&relay, &invite, &offer, true).unwrap();
     (relay, link)
 }
 
@@ -54,7 +55,7 @@ fn only_the_exact_trusted_landing_page_accepts_the_fragment() {
     let local = Endpoint::parse("http://localhost").unwrap();
     let (invite, offer) = decode(link.expose_secret(), &relay, 0).unwrap();
     assert!(matches!(
-        encode(&local, &invite, &offer),
+        encode(&local, &invite, &offer, true),
         Err(Error::InvalidInvitation)
     ));
     assert!(matches!(
@@ -68,7 +69,7 @@ fn malformed_fields_and_future_versions_are_rejected_without_echoing_input() {
     let (relay, link) = fixture();
     let (page, fragment) = link.expose_secret().split_once('#').unwrap();
     let original: serde_json::Value =
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(fragment).unwrap()).unwrap();
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(join_fragment(fragment)).unwrap()).unwrap();
     for (field, value) in [
         ("identity", "x".to_owned()),
         ("route", "x".to_owned()),
@@ -92,4 +93,28 @@ fn malformed_fields_and_future_versions_are_rejected_without_echoing_input() {
         decode(&format!("{page}#{fragment}"), &relay, 0),
         Err(Error::Version)
     ));
+}
+
+#[test]
+fn fragments_break_into_runs_link_detectors_keep_and_old_links_still_open() {
+    let (relay, link) = fixture();
+    let (page, fragment) = link.expose_secret().split_once('#').unwrap();
+    let runs: Vec<_> = fragment.split('.').collect();
+    assert!(
+        runs.len() > 1,
+        "a tunnel identity alone is longer than one run"
+    );
+    assert!(
+        runs.iter()
+            .all(|run| !run.is_empty() && run.len() <= FRAGMENT_RUN)
+    );
+    let (invite, _) = decode(link.expose_secret(), &relay, 0).unwrap();
+    // A link written before the dots were added, as a relay whose viewer
+    // predates them still gets.
+    let undotted = format!("{page}#{}", join_fragment(fragment));
+    assert_eq!(decode(&undotted, &relay, 0).unwrap().0.grant, invite.grant);
+    let (invite, offer) = decode(&undotted, &relay, 0).unwrap();
+    let plain = encode(&relay, &invite, &offer, false).unwrap();
+    let (_, plain) = plain.expose_secret().split_once('#').unwrap();
+    assert!(!plain.contains('.'));
 }

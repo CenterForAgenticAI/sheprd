@@ -21,6 +21,7 @@ fn status(connected: usize) -> Status {
         relays: Default::default(),
         github_asks: 0,
         voice_asks: 0,
+        shares: Default::default(),
     }
 }
 
@@ -55,7 +56,11 @@ fn window(
     };
     cx.update(|_, cx| {
         Supervisor::fixture(cx, config.clone(), unreachable);
-        Supervisor::set_health(cx, Health::Running(status(connected)), Some(devices));
+        Supervisor::set_health(
+            cx,
+            Health::Running(Box::new(status(connected))),
+            Some(devices),
+        );
     });
     view.update(cx, |view, _| view.config.remote = config);
     draw(cx);

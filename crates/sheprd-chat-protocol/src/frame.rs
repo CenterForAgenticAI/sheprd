@@ -10,19 +10,41 @@ use crate::{Error, Result};
 pub const MAX_FRAME_SIZE: usize = 16 * 1024 * 1024;
 
 pub fn encode_frame<M: Serialize>(message: &M) -> Result<Vec<u8>> {
-    let mut bytes = vec![0; 4];
-    serde_json::to_writer(&mut bytes, message)?;
+    let mut bytes = Vec::with_capacity(256);
+    encode_frame_into(message, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Encodes `message` into `bytes`, reusing its allocation across frames.
+pub fn encode_frame_into<M: Serialize>(message: &M, bytes: &mut Vec<u8>) -> Result<()> {
+    bytes.clear();
+    bytes.extend_from_slice(&[0; 4]);
+    serde_json::to_writer(&mut *bytes, message)?;
     let len = bytes.len() - 4;
     if len > MAX_FRAME_SIZE {
+        bytes.clear();
         return Err(Error::FrameLimit { len });
     }
     let prefix = u32::try_from(len).map_err(|_| Error::FrameLimit { len })?;
     bytes[..4].copy_from_slice(&prefix.to_le_bytes());
-    Ok(bytes)
+    Ok(())
+}
+
+/// Writes one frame into `writer` without flushing, reusing `scratch` so
+/// callers can coalesce bursts of frames into a single flush syscall.
+pub fn write_frame_buffered<W: Write, M: Serialize>(
+    writer: &mut W,
+    message: &M,
+    scratch: &mut Vec<u8>,
+) -> Result<()> {
+    encode_frame_into(message, scratch)?;
+    writer.write_all(scratch)?;
+    Ok(())
 }
 
 pub fn write_frame<W: Write, M: Serialize>(writer: &mut W, message: &M) -> Result<()> {
-    writer.write_all(&encode_frame(message)?)?;
+    let mut scratch = Vec::with_capacity(256);
+    write_frame_buffered(writer, message, &mut scratch)?;
     Ok(writer.flush()?)
 }
 

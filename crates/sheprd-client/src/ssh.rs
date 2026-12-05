@@ -434,10 +434,10 @@ pub(crate) fn shared_command(
     remote_command: &str,
     lane: mux::Lane,
 ) -> Result<(Command, Option<SshChannel>)> {
-    let wait = shared_wait(target);
-    shared_command_until(target, remote_command, lane, Instant::now() + wait, || {
-        false
-    })
+    validate_target(target)?;
+    let (command, channel) =
+        mux::command(target, remote_command, lane, mux::Wait::usual(), || false)?;
+    Ok((command, channel.map(SshChannel)))
 }
 
 pub(crate) fn shared_command_until(
@@ -476,13 +476,12 @@ pub(crate) fn shared_bridge_command(
     remote_command: &str,
     stop: &AtomicBool,
 ) -> Result<(Command, Option<mux::Channel>)> {
-    let deadline = Instant::now() + shared_wait(target);
     mux::command_with_keys(
         target,
         HostKeys::of(target),
         remote_command,
         mux::Lane::Stream,
-        deadline,
+        mux::Wait::usual(),
         || stop.load(Ordering::Acquire),
     )
 }
@@ -591,6 +590,11 @@ pub struct Bridge {
 }
 
 impl Bridge {
+    /// The stream to the child; the child lives as long as the bridge.
+    pub fn stream(&self) -> &Stream {
+        &self.stream
+    }
+
     /// The stream to the child; the child lives as long as the bridge.
     pub fn stream_mut(&mut self) -> &mut Stream {
         &mut self.stream
