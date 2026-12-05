@@ -24,7 +24,7 @@ mod configured;
 pub(super) mod shared_mark;
 
 pub(crate) use badge::compact;
-pub(super) use badge::{Counts, PrBadge, RowBadge, Upstream, visible_chars};
+pub(super) use badge::{Counts, PrBadge, RowBadge, Upstream, read_only_mark, visible_chars};
 use configured::configured_lines;
 pub(crate) use configured::styled;
 pub(super) use configured::{

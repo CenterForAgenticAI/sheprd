@@ -114,6 +114,7 @@ fn catalog_has_all_native_commands_and_gpui_shortcuts() {
         (NewTmuxTerminal, &[]),
         (MirrorCorePane, &[]),
         (ConvertToChat, &[]),
+        (ResumeChat, &[]),
         (IncreaseFontSize, &["cmd-=", "cmd-+"]),
         (DecreaseFontSize, &["cmd--"]),
         (ResetFontSize, &["cmd-0"]),

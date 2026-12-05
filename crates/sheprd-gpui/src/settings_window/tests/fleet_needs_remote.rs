@@ -66,23 +66,10 @@ fn remote_control_points_to_fleet(cx: &mut TestAppContext) {
     let _serial = serial();
     let (view, cx, _) = remote_control::page(cx);
     cx.update(|_, cx| Fleet::install(cx));
-    click(cx, "remote-fleet-open");
-    assert_eq!(view.read_with(cx, |view, _| view.section), Section::Fleet);
-}
-
-#[gpui::test]
-fn remote_control_puts_fleet_drill_at_the_top(cx: &mut TestAppContext) {
-    let _serial = serial();
-    let (view, cx, _) = remote_control::page(cx);
-    cx.update(|_, cx| Fleet::install(cx));
-    let fleet = cx.debug_bounds("remote-drill-fleet").unwrap();
-    let pair = cx.debug_bounds("remote-pair-card").unwrap();
     assert!(
-        fleet.origin.y < pair.origin.y,
-        "expected Fleet drill row ({:?}) above pairing card ({:?})",
-        fleet.origin.y,
-        pair.origin.y
+        cx.debug_bounds("remote-drill-fleet").is_none(),
+        "Fleet has its own sidebar pane rather than a drill-down under Remote control"
     );
-    click(cx, "remote-drill-fleet");
+    click(cx, "remote-fleet-open");
     assert_eq!(view.read_with(cx, |view, _| view.section), Section::Fleet);
 }

@@ -688,7 +688,9 @@ impl Supervisor {
             supervisor.restart,
             supervisor.check_approval,
         );
-        cx.global_mut::<Self>().reconciling = true;
+        let supervisor = cx.global_mut::<Self>();
+        supervisor.reconciling = true;
+        supervisor.failure = None;
         let task = cx.background_executor().spawn(async move {
             let result = restart(&config);
             let approval = approval_after(&config, &result, check);

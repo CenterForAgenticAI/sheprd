@@ -467,6 +467,7 @@ pub(super) fn workspace_badge_with_saved_pr(
     (note, muted): (Option<&str>, bool),
     theme: &Theme,
 ) -> Option<RowBadge> {
+    let read_only = crate::browser::is_herdr_app(&workspace.id);
     let input = workspace_git_input(workspace);
     let tracked = git.0.and_then(|git| git.tracked());
     // The live status belongs to the tracked checkout. A row reads it only
@@ -515,13 +516,16 @@ pub(super) fn workspace_badge_with_saved_pr(
                 .filter(|status| status.additions > 0 || status.deletions > 0)
                 .map(|status| Counts::local(status.additions, status.deletions)),
         };
-        return RowBadge::new(
-            pr.map(|pr| PrBadge::new(&pr, theme)),
-            counts,
-            focused_dirty.or(cached_dirty).unwrap_or(false),
-            false,
-            false,
-            muted,
+        return RowBadge::with_read_only(
+            RowBadge::new(
+                pr.map(|pr| PrBadge::new(&pr, theme)),
+                counts,
+                focused_dirty.or(cached_dirty).unwrap_or(false),
+                false,
+                false,
+                muted,
+            ),
+            read_only,
         );
     };
     let ((marks, endpoint), (git, counts)) = (marks, git);
@@ -563,14 +567,17 @@ pub(super) fn workspace_badge_with_saved_pr(
             .filter(|status| status.additions > 0 || status.deletions > 0)
             .map(|status| Counts::local(status.additions, status.deletions)),
     };
-    RowBadge::new(
-        pr.map(|pr| PrBadge::new(&pr, theme))
-            .or_else(|| unopened.then(|| PrBadge::unopened(theme))),
-        counts,
-        focused_dirty.or(cached_dirty).unwrap_or(false),
-        marks.find(endpoint, key, branch).is_some(),
-        note.is_some(),
-        muted,
+    RowBadge::with_read_only(
+        RowBadge::new(
+            pr.map(|pr| PrBadge::new(&pr, theme))
+                .or_else(|| unopened.then(|| PrBadge::unopened(theme))),
+            counts,
+            focused_dirty.or(cached_dirty).unwrap_or(false),
+            marks.find(endpoint, key, branch).is_some(),
+            note.is_some(),
+            muted,
+        ),
+        read_only,
     )
 }
 

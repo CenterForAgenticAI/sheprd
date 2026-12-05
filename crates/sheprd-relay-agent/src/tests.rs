@@ -23,6 +23,7 @@ use tokio::{
 mod fleet;
 mod fleet_also;
 mod fleet_refused;
+mod listen;
 mod status;
 
 /// A relay serving QUIC and HTTP on loopback: its HTTP address, and its

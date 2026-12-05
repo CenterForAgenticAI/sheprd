@@ -360,7 +360,11 @@ fn native(
             args.extend(crate::codex::args());
             (args, crate::codex::reach(), given)
         }
-        Agent::Pi => (crate::pi::args(load), crate::pi::reach(), false),
+        Agent::Pi => {
+            let extension = crate::pi::extension();
+            let args = crate::pi::args(load, extension.as_deref());
+            (args, crate::pi::reach(), false)
+        }
         // `launch` reaches no other agent natively; Claude is the default.
         _ => {
             let session = load.map_or_else(|| uuid::Uuid::new_v4().to_string(), str::to_owned);

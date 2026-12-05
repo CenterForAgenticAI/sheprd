@@ -12,8 +12,13 @@ use gpui::{prelude::*, *};
 
 impl SettingsWindow {
     /// Whether the setting identified by `id` currently differs from default.
+    #[cfg(test)]
     pub(super) fn is_modified(&self, id: &str) -> bool {
-        let d = Config::default();
+        self.is_modified_against(id, &Config::default())
+    }
+
+    /// Whether the setting identified by `id` differs from `d`.
+    pub(super) fn is_modified_against(&self, id: &str, d: &Config) -> bool {
         let c = &self.config;
         let shared = self.shared.as_ref();
         if let Some(&feature) = Feature::ALL.iter().find(|f| f.setting_id() == id) {

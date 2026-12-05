@@ -431,27 +431,6 @@ impl SettingsWindow {
                 })
                 .child(card);
         }
-        #[cfg(target_os = "macos")]
-        {
-            let theme = &self.theme;
-            section = section.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(super::ui::section(
-                        theme,
-                        &fl!("settings-drill-local-vms"),
-                        None,
-                    ))
-                    .child(super::ui::card(theme).child(self.drill_row(
-                        "cloud-drill-machines",
-                        super::Section::Machines,
-                        None,
-                        true,
-                        cx,
-                    ))),
-            );
-        }
         section.child(self.cloud_feature_card(cx))
     }
 

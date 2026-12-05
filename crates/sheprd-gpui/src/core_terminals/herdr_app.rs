@@ -156,10 +156,19 @@ impl SheprdWindow {
     /// Moves each reached core's read along: takes a finished read into the
     /// store and sends the next one on a worker thread.
     pub(super) fn sync_herdr_app(&mut self, cx: &mut Context<Self>) {
-        // Herdr's spaces show before any Herdr 2 tab here: while this
-        // computer is shown, its core is joined when it runs, never started.
+        // Herdr's spaces show before any Herdr 2 tab here: while a host is
+        // shown, its core is joined (never started on this computer; skipped
+        // on another host known to lack one).
+        let endpoint = &self.endpoints[self.selected_endpoint];
         if self.core_host() == Some(self.selected_endpoint) {
             self.core_terminals.hub.connect(super::Start::Join);
+        } else if endpoint.connection.target.is_remote() && endpoint.active() {
+            let host = Host::Remote(crate::browser::scope(endpoint));
+            if !self.core_terminals.lacks_core(&host)
+                && let Some(hub) = self.core_hub(&host)
+            {
+                hub.connect(super::Start::Join);
+            }
         }
         let local = self
             .core_host()

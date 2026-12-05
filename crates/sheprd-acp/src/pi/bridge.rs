@@ -14,6 +14,7 @@ use super::tools;
 use crate::harness::{Out, Translator, out, steer as steering, streaming::Streams};
 use crate::rpc::Inbound;
 
+mod outcome;
 mod steer;
 
 const MODEL: &str = "model";
@@ -78,13 +79,15 @@ pub(super) struct Bridge {
     pending: HashMap<String, Pending>,
     prompt: Option<wire::RequestId>,
     session: String,
-    /// The messages of a run that ended while pi still queued steered
-    /// prompts, kept until the run that takes them ends.
-    held: Option<Value>,
+    /// A run ended while pi may go on with the prompt, retrying, compacting
+    /// or taking queued prompts, so the prompt waits for pi to settle.
+    held: bool,
     /// When a held run stops waiting for a pi not yet heard to settle.
     held_until: Option<Instant>,
-    /// pi says when it settles, so a run ending with steered prompts still
-    /// queued is followed by one that takes them.
+    /// What the prompt's runs came to so far.
+    outcome: outcome::Outcome,
+    /// pi says when it settles, so a prompt ends when pi has no more work
+    /// of its own rather than with each run.
     settles: bool,
     /// The `get_state` answer, kept until the models are in too.
     state: Option<Value>,
@@ -128,6 +131,7 @@ impl Translator for Bridge {
                 if self.prompt.is_none() {
                     return Vec::new();
                 }
+                self.outcome.cancel();
                 vec![self.command(json!({"type": "abort"}), Pending::Abort)]
             }
             Inbound::Response { id, result } => {
@@ -306,8 +310,13 @@ impl Bridge {
         self.calls.clear();
         self.finished.clear();
         self.tool_output.clear();
+        self.outcome = outcome::Outcome::default();
         self.prompt = Some(id);
-        let mut command = json!({"type": "prompt", "message": text});
+        // pi may still be busy with work of its own, such as recovering from
+        // an error after the last prompt ended: it then takes the prompt
+        // once that work is done rather than refusing it.
+        let mut command =
+            json!({"type": "prompt", "message": text, "streamingBehavior": "followUp"});
         if !images.is_empty() {
             command["images"] = Value::Array(images);
         }
@@ -376,8 +385,13 @@ impl Bridge {
                     vec![out::reply(id, Err(prompt_refused(&error)))]
                 }
                 (None, prompt) => {
-                    // Accepted: the turn ends with `agent_end`.
                     self.prompt = prompt;
+                    // An input handler or extension command took it, so no
+                    // run answers it.
+                    if data.get("disposition").and_then(Value::as_str) == Some("handled") {
+                        return self.finished();
+                    }
+                    // Accepted or queued: the turn ends with its run.
                     Vec::new()
                 }
                 (Some(_), None) => Vec::new(),
@@ -523,29 +537,23 @@ impl Bridge {
                     )),
                 )]
             }
-            "agent_end" => self.run_ended(message.get("messages")),
+            "agent_end" => self.run_ended(message),
             "agent_start" => self.run_started(),
             "agent_settled" => self.settled(),
             "queue_update" => self.queue_changed(message),
-            "compaction_end"
-                if message
-                    .get("result")
-                    .is_some_and(|result| !result.is_null()) =>
-            {
+            "compaction_start" => self.compacting(message),
+            "compaction_end" => self.compacted(message),
+            "auto_retry_start" => {
+                self.run_started();
                 vec![out::notice(
                     &session,
-                    wire::NoticeSeverity::Info,
-                    "pi compacted the conversation.",
+                    wire::NoticeSeverity::Warning,
+                    format!(
+                        "Retrying after an error: {}",
+                        text("errorMessage").unwrap_or("unknown")
+                    ),
                 )]
             }
-            "auto_retry_start" => vec![out::notice(
-                &session,
-                wire::NoticeSeverity::Warning,
-                format!(
-                    "Retrying after an error: {}",
-                    text("errorMessage").unwrap_or("unknown")
-                ),
-            )],
             "extension_error" => text("error")
                 .map(|error| out::notice(&session, wire::NoticeSeverity::Error, error))
                 .into_iter()
@@ -554,81 +562,80 @@ impl Bridge {
         }
     }
 
-    /// A run ended: the prompt ends with it, unless pi continues with
-    /// steered prompts it still queues.
-    fn run_ended(&mut self, messages: Option<&Value>) -> Vec<Out> {
+    /// A run ended: the prompt ends with it, unless pi may go on with it.
+    /// A pi heard to settle says when it has no more work of its own; one
+    /// not yet heard is waited for only when it may retry, recover or take
+    /// queued prompts.
+    fn run_ended(&mut self, event: &Value) -> Vec<Out> {
         if self.prompt.is_none() {
             return Vec::new();
         }
-        let aborted = messages
-            .and_then(Value::as_array)
-            .and_then(|messages| {
-                messages.iter().rfind(|message| {
-                    message.get("role").and_then(Value::as_str) == Some("assistant")
-                })
-            })
-            .and_then(|message| message.get("stopReason"))
-            .and_then(Value::as_str)
-            == Some("aborted");
-        let mut outs = self.give_back_unless_held(messages, aborted);
-        if self.held.is_none() {
-            outs.extend(self.finished(messages));
+        let stop = self.outcome.add(event.get("messages"));
+        let aborted = stop == Some("aborted");
+        let goes_on = self.settles
+            || matches!(stop, Some("error" | "length"))
+            || event.get("willRetry") == Some(&Value::Bool(true));
+        let mut outs = self.give_back_unless_held(aborted, goes_on);
+        if !self.held {
+            outs.extend(self.finished());
         }
         outs
     }
 
+    /// pi began compacting the conversation. One that no longer fits the
+    /// model is compacted to retry the prompt, which goes on.
+    fn compacting(&mut self, event: &Value) -> Vec<Out> {
+        if event.get("reason").and_then(Value::as_str) != Some("overflow") {
+            return Vec::new();
+        }
+        self.run_started();
+        let text = match self.outcome.error().filter(|_| self.prompt.is_some()) {
+            Some(error) => format!("pi is compacting the conversation to retry after: {error}"),
+            None => "pi is compacting the conversation to fit the model.".to_owned(),
+        };
+        vec![out::notice(
+            &self.session,
+            wire::NoticeSeverity::Warning,
+            text,
+        )]
+    }
+
+    /// pi finished compacting, retrying the prompt when the conversation
+    /// had overflowed.
+    fn compacted(&mut self, event: &Value) -> Vec<Out> {
+        let retries = event.get("willRetry") == Some(&Value::Bool(true));
+        if !retries {
+            self.may_stop();
+        }
+        let text = |key: &str| event.get(key).and_then(Value::as_str);
+        let (severity, note) = if event.get("result").is_some_and(|result| !result.is_null()) {
+            let note = if retries {
+                "pi compacted the conversation and is retrying."
+            } else {
+                "pi compacted the conversation."
+            };
+            (wire::NoticeSeverity::Info, note.to_owned())
+        } else if let Some(error) = text("errorMessage") {
+            (
+                wire::NoticeSeverity::Warning,
+                format!("pi could not compact the conversation: {error}"),
+            )
+        } else {
+            return Vec::new();
+        };
+        vec![out::notice(&self.session, severity, note)]
+    }
+
     /// Ends the prompt from how pi's last answer stopped, and asks for the
     /// session's usage.
-    fn finished(&mut self, messages: Option<&Value>) -> Vec<Out> {
+    fn finished(&mut self) -> Vec<Out> {
         let Some(id) = self.prompt.take() else {
             return Vec::new();
         };
         let mut outs = self.tick();
         self.calls.clear();
         self.tool_output.clear();
-        let assistant: Vec<&Value> = messages
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter(|message| message.get("role").and_then(Value::as_str) == Some("assistant"))
-            .collect();
-        let last = assistant.last();
-        let stop = last
-            .and_then(|message| message.get("stopReason"))
-            .and_then(Value::as_str);
-        let result = match stop {
-            Some("aborted") => Ok(wire::StopReason::Cancelled),
-            Some("length") => Ok(wire::StopReason::MaxTokens),
-            Some("error") => Err(last
-                .and_then(|message| message.get("errorMessage"))
-                .and_then(Value::as_str)
-                .unwrap_or("pi stopped with an error.")
-                .to_owned()),
-            _ => Ok(wire::StopReason::EndTurn),
-        };
-        let total = |key: &str| -> u64 {
-            assistant
-                .iter()
-                .filter_map(|message| {
-                    message
-                        .pointer(&format!("/usage/{key}"))
-                        .and_then(Value::as_u64)
-                })
-                .sum()
-        };
-        let tokens = json!({
-            "inputTokens": total("input") + total("cacheWrite"),
-            "cachedReadTokens": total("cacheRead"),
-            "outputTokens": total("output"),
-            "totalTokens": total("input") + total("cacheWrite") + total("cacheRead") + total("output"),
-        });
-        let reply = match result {
-            Ok(stop) => out::to_value(&wire::PromptResponse::new(stop)).map(|mut response| {
-                response["usage"] = tokens;
-                response
-            }),
-            Err(message) => Err(out::failure(message)),
-        };
+        let reply = std::mem::take(&mut self.outcome).reply();
         outs.push(out::reply(id, reply));
         outs.push(self.command(json!({"type": "get_session_stats"}), Pending::Stats));
         outs
