@@ -38,9 +38,11 @@ Right-click a linked worktree and choose **Teleport...** to move it to another c
 - the programs running in them, started again with their arguments,
 - agent sessions, resumed with their full history.
 
-Herdr 2 tabs in the worktree's workspace move too, after its Herdr tabs and with their splits. They run in the destination's Herdr 2 when it has `herdr-core`, and in its Herdr otherwise. With **Settings > Tabs > New terminals use Herdr 2** turned on, the Herdr tabs move into the destination's Herdr 2 as well, without their labels, and the workspace there keeps one Herdr shell tab. The review marks each tab that will run in Herdr 2. A tab of more than 16 panes stays in Herdr. Herdr 2 reports no agent session, so Sheprd reads Claude Code's own record of the running process (`~/.claude/sessions/<pid>.json`, checked against the process's start time) and resumes that session on the destination. Other agents in Herdr 2 write a handoff note and start again with it, rather than resuming.
+Herdr 2 and tmux tabs in the worktree's workspace move too, after its Herdr tabs and with their splits. Each keeps its own backend where the destination runs it: a Herdr 2 tab runs in the destination's Herdr 2 when it has `herdr-core`, and a tmux tab in its tmux when it has `tmux`. Otherwise a tab runs in the backend chosen in **Settings > Tabs** for new terminals, when that is Herdr 2 or tmux and the destination has it, and in the destination's Herdr after that. With Herdr 2 or tmux chosen, the Herdr tabs move into it as well, without their labels, and the workspace there keeps one Herdr shell tab. The review marks each tab that will run in Herdr 2 or tmux. A tab of more than 16 panes stays in Herdr.
 
-A Herdr 2 workspace on this computer, one Sheprd keeps with no Herdr workspace behind it, teleports the same way. Work coming to this computer lands in such a workspace when new workspaces here use Herdr 2 (that setting is on, or Herdr is not installed): Sheprd adds the worktree with Git under `~/.herdr/worktrees/<repository>/<branch>`, where Herdr would, and opens every tab in Herdr 2. A tab of more than 16 panes cannot open there, and the review says so. Herdr 2 workspaces on SSH hosts and cloud devices are not offered yet.
+Herdr 2 reports an agent's session through Sheprd's session reporter for that agent, installed on that host with `sheprd-acp session-install AGENT`; Claude Code needs none, since Sheprd reads its own record of the running process (`~/.claude/sessions/<pid>.json`, checked against the process's start time). tmux reports no agent state, so in a tmux tab only Claude Code's record can say which session runs and that it is idle. Other agents in a tmux tab write a handoff note and start again with it, and a session coming from elsewhere resumes in a destination tmux tab only for Claude Code: the others start with a handoff note there, since nothing could confirm their resume.
+
+A workspace Sheprd keeps for Herdr 2 or tmux, with no Herdr workspace behind it, teleports the same way, on this computer or on an SSH host or cloud device. Work lands in such a workspace on a host where new workspaces use Herdr 2 or tmux (that setting is on, or Herdr is not installed there): Sheprd adds the worktree with Git under `~/.herdr/worktrees/<repository>/<branch>`, where Herdr would, and opens every tab in Herdr 2 or tmux. A tab of more than 16 panes cannot open there, and the review says so.
 
 Ignored files such as `.env` and build output stay behind, and so do submodule contents, environment variables, shell history, background jobs, and unsaved editor buffers.
 
@@ -56,10 +58,13 @@ From the command line, `sheprd teleport --to HOST` opens the dialog for your lin
 
 ### Agent sessions
 
-The table below describes Herdr 1's session-transfer support. For a Herdr 2
-source, only Claude's process-bound record is currently discovered; the other
-agents use handoff and restart. A handoff is not conversation continuity, and
-queueing a destination launch does not prove that its session resumed.
+The table below lists the agents whose sessions move. Herdr reports each
+session itself; Herdr 2 needs the agent's session reporter on that host, except
+for Claude Code; tmux reports only Claude Code's (see above). An agent whose
+session is not reported hands off instead. A handoff is not conversation
+continuity: the source keeps running until the destination shows the very
+session resumed, and a session that does not resume there fails the move and
+leaves the source as it was, rather than starting the agent afresh.
 
 | Agent | Resumed with |
 | --- | --- |
@@ -78,7 +83,7 @@ When `origin` is on GitHub and the destination cannot reach it by itself, the re
 
 ### After the move, and back
 
-Once the destination is ready, the source workspace's programs stop: its tabs are replaced by one idle `teleported` shell tab, its Herdr 2 terminals end and their tabs close, and the checkout stays. The row gets a teleport icon, and its menu offers **Go to teleported copy** and **Clear teleported mark**. The copy on the destination offers **Teleport back**. Before work returns, the original checkout's current state is saved to `refs/herdr-teleport/backup/...`.
+Once the destination is ready, the source workspace's programs stop: its tabs are replaced by one idle `teleported` shell tab, its Herdr 2 and tmux terminals end and their tabs close, and the checkout stays. The row gets a teleport icon, and its menu offers **Go to teleported copy** and **Clear teleported mark**. The copy on the destination offers **Teleport back**. Before work returns, the original checkout's current state is saved to `refs/herdr-teleport/backup/...`.
 
 ## Smart Dispatch
 
