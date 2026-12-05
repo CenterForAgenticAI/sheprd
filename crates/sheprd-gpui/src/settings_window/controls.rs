@@ -32,9 +32,22 @@ pub(in crate::settings_window) const FACES: [(FontFace, &str); 4] = [
     (FontFace::Ui, face_message(FontFace::Ui)),
 ];
 
+/// In-flight state for restarting the local `herdr-core` daemon from Settings.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::settings_window) enum CoreRestart {
+    #[default]
+    Idle,
+    Restarting,
+    Failed(String),
+}
+
 pub(super) struct Controls {
     #[cfg(test)]
     pub(in crate::settings_window) preference_io: Option<preferences::PreferenceIo>,
+    #[cfg(test)]
+    pub(in crate::settings_window) core_restart_io:
+        Option<fn() -> Result<(), crate::core_terminals::Error>>,
+    pub(in crate::settings_window) core_restart: CoreRestart,
     search: Entity<SearchInput>,
     integration_search: Entity<SearchInput>,
     _integration_changed: Subscription,
@@ -89,6 +102,9 @@ impl Controls {
         Self {
             #[cfg(test)]
             preference_io: None,
+            #[cfg(test)]
+            core_restart_io: None,
+            core_restart: CoreRestart::Idle,
             integration_search,
             _integration_changed: integration_changed,
             search,

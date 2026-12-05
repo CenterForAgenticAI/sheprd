@@ -23,6 +23,7 @@ use std::collections::BTreeSet;
 
 mod banner;
 mod joins;
+mod restart;
 mod scrub;
 pub(in crate::settings_window) mod updates;
 
@@ -55,6 +56,14 @@ pub(in crate::settings_window) struct FleetPage {
     updating_all: bool,
     /// Hosts whose per-computer access switches are expanded.
     expanded_hosts: BTreeSet<String>,
+    #[cfg(test)]
+    pub(in crate::settings_window) restart_io: Option<
+        fn(
+            &sheprd_client::ConnectTarget,
+            crate::fleet::restart::Service,
+            &std::sync::atomic::AtomicBool,
+        ) -> Result<(), crate::fleet::Error>,
+    >,
 }
 
 /// What Settings > Fleet opens asking, from `sheprd fleet`.
@@ -147,11 +156,12 @@ impl SettingsWindow {
     /// started or restarted (`Unknown`, or the supervisor busy) still
     /// offers Create, and a fleet already read stays shown either way.
     fn fleet_needs_remote(&self, cx: &mut Context<Self>) -> Option<ui::Row> {
-        let description = match Supervisor::health(cx) {
+        let health = Supervisor::health(cx);
+        let description = match &health {
             Health::Off => fl!("settings-fleet-needs-remote-off"),
             Health::NotRunning(error) if !Supervisor::busy(cx) => fl!(
                 "settings-fleet-needs-remote-down",
-                error = crate::notifications::safe_text(&error, 300)
+                error = crate::notifications::safe_text(error, 300)
             ),
             Health::NotRunning(_) | Health::Unknown | Health::Running(_) => return None,
         };
@@ -165,16 +175,16 @@ impl SettingsWindow {
         .on_click(cx.listener(|this, _, window, cx| {
             this.select_section(Section::RemoteControl, window, cx);
         }));
-        Some(
-            // Where Create shows otherwise, so a search for it lands here.
-            ui::row(
-                theme,
-                "fleet-create-row",
-                fl!("settings-fleet-needs-remote"),
-            )
-            .description(description)
-            .control(open),
+        let mut row = ui::row(
+            theme,
+            "fleet-create-row",
+            fl!("settings-fleet-needs-remote"),
         )
+        .description(description);
+        if let Some(restart) = self.fleet_local_restart_button(&health, cx) {
+            row = row.control(restart);
+        }
+        Some(row.control(open))
     }
 
     pub(in crate::settings_window) fn render_fleet(&self, cx: &mut Context<Self>) -> Div {
@@ -652,7 +662,9 @@ impl SettingsWindow {
             .cloned()
             .collect();
         let mut rows = Vec::new();
-        for (index, (id, machine)) in machines.into_iter().enumerate() {
+        for (index, (id, machine)) in machines.iter().enumerate() {
+            let id = id.clone();
+            let machine = machine.clone();
             let standing = Fleet::standing(cx, &id);
             let acting = Fleet::acting(cx, &id);
             let line = match standing {
@@ -684,12 +696,18 @@ impl SettingsWindow {
                 continue;
             }
             let scrub = self.fleet_scrub_button(index, &id, acting, cx);
+            let restart =
+                self.fleet_machine_restart_button(index, &id, &machine, standing, acting, cx);
             if matches!(
                 standing,
                 Standing::Member | Standing::Agent | Standing::Elsewhere | Standing::Unchecked
             ) || acting
             {
-                rows.push(row.description(line).control(scrub));
+                let mut row = row.description(line);
+                if let Some(restart) = restart {
+                    row = row.control(restart);
+                }
+                rows.push(row.control(scrub));
                 continue;
             }
             if inviting {
@@ -859,9 +877,14 @@ impl SettingsWindow {
                         this.fleet.inviting = None;
                         cx.notify();
                     })),
-                )
-                .control(scrub);
-            rows.push(row);
+                );
+            if let Some(restart) = restart {
+                row = row.control(restart);
+            }
+            rows.push(row.control(scrub));
+        }
+        if let Some(all) = self.fleet_restart_all_row(&machines, cx) {
+            rows.push(all);
         }
         rows
     }

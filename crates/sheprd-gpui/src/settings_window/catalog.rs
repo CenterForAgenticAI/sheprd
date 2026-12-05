@@ -922,6 +922,18 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-config-reload",
         "settings-config-reload-description",
     ),
+    entry(
+        Section::Configuration,
+        "config-daemon-remote",
+        "settings-config-daemon-remote",
+        "settings-config-daemon-remote-description",
+    ),
+    entry(
+        Section::Configuration,
+        "config-daemon-core",
+        "settings-config-daemon-core",
+        "settings-config-daemon-core-description",
+    ),
 ];
 
 /// Indices into [`CATALOG`] of the entries whose title, description, page, or
