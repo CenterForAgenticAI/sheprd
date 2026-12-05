@@ -538,7 +538,7 @@ impl Render for MockupWindow {
                             .child(self.status.clone()),
                     ),
             );
-        crate::titlebar::frame(window, theme.active, root)
+        crate::titlebar::frame(window, theme.active, false, root)
     }
 }
 

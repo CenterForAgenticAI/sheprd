@@ -115,6 +115,8 @@ mod memory;
 mod menu;
 mod menus;
 mod merged_cleanup;
+#[cfg(target_os = "macos")]
+mod metal_latency;
 #[cfg(feature = "mockup")]
 mod mockup;
 mod mods;
@@ -166,6 +168,7 @@ mod sidebar;
 mod smooth_scroll;
 mod sound;
 mod space_origin;
+mod space_progress;
 mod state;
 mod state_file;
 mod storage_warning;
@@ -189,6 +192,7 @@ mod update_panel;
 mod upload_chips;
 mod usage;
 mod voice;
+mod wake;
 mod window;
 mod window_state;
 mod windows_host;

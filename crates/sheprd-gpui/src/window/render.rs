@@ -971,6 +971,6 @@ impl Render for SheprdWindow {
             crate::agent_guidance::banner(&self.agent_guidance, &self.theme, window, cx)
                 .map(IntoElement::into_any_element),
         );
-        crate::titlebar::frame(window, self.theme.active, root)
+        crate::titlebar::frame(window, self.theme.active, self.hosted, root)
     }
 }

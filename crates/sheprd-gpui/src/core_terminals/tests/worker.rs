@@ -266,5 +266,103 @@ fn an_ended_terminal_keeps_its_screen_and_history_until_its_view_goes() {
     until(|| (Arc::strong_count(&backend.received) == 1).then_some(()));
 }
 
+#[test]
+fn waker_backed_terminal_handles_input_without_waiting_for_idle_poll() {
+    use std::sync::Condvar;
+
+    #[derive(Clone, Default)]
+    struct Wakeable {
+        input_seen: Arc<Mutex<Vec<ClientPaneInputEvent>>>,
+        signal: Arc<(Mutex<bool>, Condvar)>,
+    }
+
+    struct WakeableTerminal(Wakeable);
+
+    impl Backend for Wakeable {
+        type Error = Failure;
+        type Terminal = WakeableTerminal;
+
+        fn terminals(&self) -> Result<Vec<TerminalInfo>, Failure> {
+            Ok(Vec::new())
+        }
+
+        fn spawn(&self, _: &Spawn) -> Result<TerminalInfo, Failure> {
+            Err(Failure)
+        }
+
+        fn attach(&self, _: &TerminalId, _: Size, _: Role) -> Result<WakeableTerminal, Failure> {
+            Ok(WakeableTerminal(self.clone()))
+        }
+
+        fn kill(&self, _: &TerminalId) -> Result<(), Failure> {
+            Ok(())
+        }
+    }
+
+    impl Terminal for WakeableTerminal {
+        type Error = Failure;
+
+        fn input(&mut self, input: &ClientPaneInputEvent) -> Result<(), Failure> {
+            self.0.input_seen.lock().unwrap().push(input.clone());
+            Ok(())
+        }
+
+        fn resize(&mut self, _: Size) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        fn cell_pixels(&mut self, _: u16, _: u16) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        fn focus(&mut self, _: bool) -> Result<(), Failure> {
+            Ok(())
+        }
+
+        fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>, Failure> {
+            let (lock, ready) = &*self.0.signal;
+            let mut woken = lock.lock().unwrap();
+            if !*woken {
+                let (guard, _) = ready.wait_timeout(woken, timeout).unwrap();
+                woken = guard;
+            }
+            *woken = false;
+            Ok(Vec::new())
+        }
+
+        fn history(&mut self, _: &History) -> Result<HistoryAnswer, Failure> {
+            Ok(HistoryAnswer::Done)
+        }
+
+        fn waker(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+            let signal = Arc::clone(&self.0.signal);
+            Some(Arc::new(move || {
+                let (lock, ready) = &*signal;
+                *lock.lock().unwrap() = true;
+                ready.notify_one();
+            }))
+        }
+    }
+
+    let backend = Wakeable::default();
+    let link = worker::spawn(
+        backend.clone(),
+        TerminalId::new("t1").unwrap(),
+        size(80, 24),
+        Role::Active,
+    )
+    .unwrap();
+    // Let the worker enter `next(IDLE_POLL)` (50ms).
+    std::thread::sleep(Duration::from_millis(15));
+    let started = Instant::now();
+    link.send(Command::Input(ClientPaneInputEvent::TextCommit("z".into())));
+    until(|| (!backend.input_seen.lock().unwrap().is_empty()).then_some(()));
+    assert!(
+        started.elapsed() < Duration::from_millis(30),
+        "input waited {:?} instead of waking immediately",
+        started.elapsed()
+    );
+}
+
 mod history;
 mod mailbox;

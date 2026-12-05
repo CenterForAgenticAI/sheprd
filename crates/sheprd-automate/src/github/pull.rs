@@ -24,6 +24,7 @@ macro_rules! pr_fields {
         title
         url
         headRefName
+        baseRefName
         headRefOid
         isCrossRepository
         headRepositoryOwner { login }
@@ -102,6 +103,7 @@ pub struct PullRequest {
     pub title: String,
     pub url: String,
     pub head_branch: String,
+    pub base_branch: String,
     pub head_sha: String,
     /// GitHub's `isCrossRepository`; `true` when unknown so parsing fails closed.
     pub cross_repository: bool,
@@ -218,6 +220,11 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
     let title = node.get("title")?.as_str()?.to_owned();
     let url = node.get("url")?.as_str()?.to_owned();
     let head_branch = node.get("headRefName")?.as_str()?.to_owned();
+    let base_branch = node
+        .get("baseRefName")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
     let head_sha = node.get("headRefOid")?.as_str()?.to_owned();
     let cross_repository = node
         .get("isCrossRepository")
@@ -369,6 +376,7 @@ fn parse_pr_node(node: &Value) -> Option<PullRequest> {
         title,
         url,
         head_branch,
+        base_branch,
         head_sha,
         cross_repository,
         head_owner,

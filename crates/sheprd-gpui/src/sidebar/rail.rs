@@ -305,6 +305,7 @@ impl SheprdWindow {
                 let muted = silenced
                     .get(&endpoint_index)
                     .is_some_and(|silenced| silenced.host() || silenced.workspace(&workspace.id));
+                let progress = super::progress::of(cx, &endpoint_id, &id).map(|p| p.state);
                 let marks = div()
                     .row()
                     .items_center()
@@ -350,7 +351,15 @@ impl SheprdWindow {
                         format!("rail-dot-{key}"),
                         columns.dot,
                         columns.height,
-                        indicator(workspace.status, font, indicators),
+                        // Reported progress rings the dot, reaching into the gap beside it.
+                        progress.map_or_else(
+                            || indicator(workspace.status, font, indicators),
+                            |state| {
+                                let ring = (columns.dot + columns.gap).min(columns.height);
+                                let dot = indicator(workspace.status, font, indicators);
+                                super::progress::ringed(&key, state, ring, dot, theme)
+                            },
+                        ),
                     ));
                 if position > 0 && !indented {
                     spaces = spaces.child(
@@ -383,7 +392,11 @@ impl SheprdWindow {
                             workspace_label(workspace, indented),
                             repository::name(workspace)
                                 .filter(|name| *name != workspace_label(workspace, indented)),
-                            muted_word(status_word(workspace.status), muted).as_deref(),
+                            super::progress::worded(
+                                muted_word(status_word(workspace.status), muted),
+                                progress,
+                            )
+                            .as_deref(),
                         )),
                     )
                     .on_mouse_down(

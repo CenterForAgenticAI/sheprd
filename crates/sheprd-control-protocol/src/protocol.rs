@@ -49,7 +49,9 @@ pub enum Placement {
 /// `tab close-finished` (local and remote Herdr 2).
 /// 25: path-scoped tab file locks (`lock` family, `ErrorCode::Deadlock`,
 /// `EventKind::Lock`).
-pub const PROTOCOL_VERSION: u32 = 25;
+/// 26: `host` `automation_run` (triggering approved automations with
+/// `--selection` or explicit typed inputs).
+pub const PROTOCOL_VERSION: u32 = 26;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

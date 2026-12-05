@@ -128,6 +128,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) _poll: Task<()>,
     pub(crate) _prefix_interceptor: Subscription,
     pub(crate) _sidebar_invalidation: Subscription,
+    /// Agents report progress on spaces from any window's panes.
+    pub(crate) _space_progress: Subscription,
     /// Clears `chrome_region` when the terminal takes focus back.
     pub(crate) _terminal_focus: Subscription,
     /// Lists again the tabs carried off to a window that closed.
@@ -567,6 +569,12 @@ impl SheprdWindow {
         cx.observe_global::<crate::notification_mutes::Mutes>(|_, cx| cx.notify())
     }
 
+    /// An agent reported progress on a space, or a report lapsed: redraw
+    /// the sidebar rows that show it.
+    pub(crate) fn observe_space_progress(cx: &mut Context<Self>) -> Subscription {
+        cx.observe_global::<crate::space_progress::SpaceProgress>(|_, cx| cx.notify())
+    }
+
     /// Theme and appearance changes all notify this view, so each one reaches
     /// the daemon without every place that sets a theme having to report it.
     pub(crate) fn observe_host_theme(cx: &mut Context<Self>) -> Subscription {
@@ -581,27 +589,6 @@ impl SheprdWindow {
             endpoint.connection.sync_host_theme(&endpoint.live, &theme);
         }
         self.sync_group_host_theme(&theme);
-    }
-
-    /// Runs every display frame while the window draws, so a new surface is
-    /// shown on the refresh it arrives for instead of on the next timer tick.
-    fn poll_on_frame(this: WeakEntity<Self>, window: &mut Window) {
-        window.on_next_frame(move |window, cx| {
-            let alive = this.update(cx, |view, cx| {
-                if view
-                    .endpoints
-                    .iter()
-                    .any(|endpoint| endpoint.connection.has_update())
-                    || view.group_terminals_updated()
-                    || view.core_terminals.updated(cx)
-                {
-                    view.tick(window, cx);
-                }
-            });
-            if alive.is_ok() {
-                Self::poll_on_frame(this, window);
-            }
-        });
     }
 
     /// Stored chrome yields to anything changed before it arrived. A stored

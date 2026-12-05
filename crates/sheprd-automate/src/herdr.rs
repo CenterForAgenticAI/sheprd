@@ -116,6 +116,7 @@ pub struct PaneAgent {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OpenPane {
     pub pane_id: String,
+    pub workspace_id: Option<String>,
     pub cwd: Option<String>,
     pub branch: Option<String>,
     pub agent: Option<String>,
@@ -493,6 +494,7 @@ impl Herdr {
             let chat_endpoint = extract_acp_endpoint(&pane);
             open.push(OpenPane {
                 pane_id,
+                workspace_id: (!ws_id.is_empty()).then(|| ws_id.to_owned()),
                 cwd,
                 branch,
                 agent,

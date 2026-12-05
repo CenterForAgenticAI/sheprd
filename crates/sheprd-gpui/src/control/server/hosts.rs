@@ -108,6 +108,24 @@ pub(super) fn serve(
         HostOp::AutomationApprove { path, host } => in_window(caller, cx, |view, window, cx| {
             automation::approve(view, caller, &path, host.as_deref(), window, cx)
         }),
+        HostOp::AutomationRun {
+            path,
+            trigger,
+            host,
+            selection,
+            input,
+        } => in_window(caller, cx, |view, _, cx| {
+            automation::run(
+                view,
+                caller,
+                &path,
+                trigger.as_deref(),
+                host.as_deref(),
+                selection,
+                input,
+                cx,
+            )
+        }),
         HostOp::Cloud => cloud(caller, cx),
         HostOp::CloudSetup { id } => {
             in_free_window(caller, cx, |view, _, cx| cloud_setup(view, &id, cx))

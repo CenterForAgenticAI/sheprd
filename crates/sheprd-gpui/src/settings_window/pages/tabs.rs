@@ -56,6 +56,20 @@ impl SettingsWindow {
             .child(
                 ui::row(
                     theme,
+                    "tabs-backend-label",
+                    fl!("settings-tabs-backend-label"),
+                )
+                .description(fl!("settings-tabs-backend-label-description"))
+                .switch(self.preference_toggle(
+                    "tabs-backend-label-toggle",
+                    self.config.tab_labels.backend,
+                    Preference::TabBackend(!self.config.tab_labels.backend),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
                     "tabs-terminal-backend",
                     fl!("settings-tabs-terminal-backend"),
                 )

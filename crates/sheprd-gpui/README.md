@@ -145,6 +145,12 @@ keeps its name, a tab without an agent or a title keeps its number, and the
 rename and close dialogs keep the daemon's label. The phone keeps the
 daemon's label too.
 
+A tab's or pane's right-click menu ends with its terminal backend, such as
+Herdr 1, Herdr 2, or tmux, or T3 Code for a T3 Code chat; a tab's names its
+focused pane's. To also draw it over the tab's lower-right corner, turn on
+**Show the backend in a tab's corner** in **Settings > Tabs & panes > Layout**,
+or run `sheprd config set tab_labels.backend true`.
+
 Normal launches restore the main windows left open at quit, including each
 window's size and screen position, using the current launch's connection options.
 Closing an individual window removes it from the saved set; closing the final
@@ -1125,7 +1131,8 @@ sidebar's own marks:
   ringed check when done.
 
 Working always moves, and moving marks turn in step on one shared clock. They
-hold still when the system asks to reduce motion. Drawn icons are about a line
+hold still when the system asks to reduce motion (on macOS, **Reduce motion**
+in System Settings > Accessibility > Display, followed live). Drawn icons are about a line
 tall and replace the dot wherever one shows, tabs and the collapsed sidebar
 included. Herdr's own rows and Orca's cards center them across all of a row's
 lines, and Superset badges its icon slot with them. The **Edge rail** switch at
@@ -1387,11 +1394,13 @@ Every five seconds each host runs `ss -ltnp` (Linux) or `lsof -iTCP
 -sTCP:LISTEN` (macOS) in its own shell, this machine's locally, a connected
 remote host's over SSH, and a WSL distribution's through `wsl.exe` (see
 [WSL distributions](#wsl-distributions)), listing only your own processes.
-Windows has neither tool: a Windows SSH host, and this machine on a Windows
-client, run `Get-NetTCPConnection` in a PowerShell kept open (over SSH for a
-host), and read each listening process's environment for its workspace
-through the process's memory, which Windows allows for your own processes
-only. A remote server
+Windows has neither tool: a Windows SSH host runs `Get-NetTCPConnection` in
+a PowerShell kept open over SSH, and this machine on a Windows client reads
+its TCP listener table and its processes inside Sheprd, starting no
+PowerShell, which endpoint protection such as Symantec SONAR blocks when an
+app starts it every few seconds. Either reads each listening process's
+environment for its workspace through the process's memory, which Windows
+allows for your own processes only. A remote server
 always opens at `http://127.0.0.1:<port>` through an SSH tunnel started on the
 first click, never at the address SSH reaches the host by (a Tailscale
 `HostName`, say): `ssh -N -L` from this machine's loopback, with the same

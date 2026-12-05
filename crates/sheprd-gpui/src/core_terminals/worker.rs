@@ -3,7 +3,10 @@
 //! and keeps the latest screen in a mailbox the window reads on its tick.
 //! Nothing here runs on the UI thread, and the UI never waits for it.
 
+use super::screen::Pending;
+#[cfg(test)]
 use super::screen::Screen;
+use crate::wake::WakeSender;
 use sheprd_backend::{
     Backend, ClientPaneInputEvent, History, HistoryAnswer, Role, Size, SurfaceUpdate, Terminal,
     TerminalId,
@@ -11,14 +14,18 @@ use sheprd_backend::{
 use std::{
     collections::VecDeque,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
 
-/// How long a wait for output lasts before queued commands are applied.
+/// How long a wait for output lasts before queued commands are applied when
+/// the backend has no waker.
 const POLL: Duration = Duration::from_millis(8);
+/// Fallback poll interval when the backend exposes a waker that ends waits on
+/// every queued command immediately.
+const IDLE_POLL: Duration = Duration::from_millis(50);
 /// Commands queued for one terminal; typing faster than this drops keys
 /// with a warning rather than growing without bound.
 const MAX_COMMANDS: usize = 256;
@@ -49,19 +56,41 @@ pub(crate) enum Command {
     Resize(Size),
 }
 
-/// The latest screen, and whether the window has seen it.
+/// Pending screen updates, and whether the window has seen them.
 #[derive(Default)]
 pub(crate) struct Mailbox {
     answers: Mutex<VecDeque<(u64, Answer)>>,
     changed: AtomicBool,
-    screen: Mutex<Screen>,
+    notify: Mutex<Option<WakeSender>>,
+    pending: Mutex<Pending>,
     stop: AtomicBool,
 }
 
 impl Mailbox {
-    pub(super) fn update(&self, change: impl FnOnce(&mut Screen)) {
-        change(&mut self.screen.lock().unwrap_or_else(PoisonError::into_inner));
+    /// Registers a foreground wakeup sender fired whenever new screen updates
+    /// or history answers land in the mailbox.
+    pub(crate) fn set_notifier(&self, sender: WakeSender) {
+        *self.notify.lock().unwrap_or_else(PoisonError::into_inner) = Some(sender);
+        if self.changed.load(Ordering::Acquire) {
+            self.wake_ui();
+        }
+    }
+
+    fn wake_ui(&self) {
+        if let Some(sender) = self
+            .notify
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+        {
+            sender.wake();
+        }
+    }
+
+    pub(super) fn update(&self, change: impl FnOnce(&mut Pending)) {
+        change(&mut self.pending.lock().unwrap_or_else(PoisonError::into_inner));
         self.changed.store(true, Ordering::Release);
+        self.wake_ui();
     }
 
     pub(super) fn answer(&self, id: u64, answer: Answer) {
@@ -72,26 +101,26 @@ impl Mailbox {
         answers.push_back((id, answer));
         drop(answers);
         self.changed.store(true, Ordering::Release);
+        self.wake_ui();
     }
 
-    /// The screen, when it changed since the last take, its bells and
-    /// clipboard write handed over once, and the history answers that
-    /// arrived since, oldest first. The answers are drained
-    /// while the screen is held: the worker shows each screen before it
-    /// answers anything after it, so none was made from a newer screen
-    /// than the one taken with it.
-    pub(crate) fn take_with_answers(&self) -> (Option<Screen>, Vec<(u64, Answer)>) {
+    /// Pending screen deltas since the last take, together with the history
+    /// answers that arrived since, oldest first. The answers are drained while
+    /// the pending lock is held: the worker records each screen before it
+    /// answers anything after it, so none was made from a newer screen than
+    /// the deltas taken with it.
+    pub(crate) fn take_with_answers(&self) -> (Option<Pending>, Vec<(u64, Answer)>) {
         if !self.changed.swap(false, Ordering::AcqRel) {
             return (None, Vec::new());
         }
-        let mut screen = self.screen.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         let answers = self
             .answers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .drain(..)
             .collect();
-        (Some(screen.take()), answers)
+        (Some(std::mem::take(&mut *pending)), answers)
     }
 
     /// The history answers that arrived since the last take, oldest first.
@@ -104,38 +133,63 @@ impl Mailbox {
             .collect()
     }
 
+    #[cfg(test)]
     pub(crate) fn changed(&self) -> bool {
         self.changed.load(Ordering::Acquire)
     }
 
-    /// The screen, when it changed since the last take. Its bells and
-    /// clipboard write are handed over once.
+    /// Applies any pending deltas onto `screen` and returns whether anything
+    /// changed.
+    #[cfg(test)]
+    pub(crate) fn take_into(&self, screen: &mut Screen) -> bool {
+        let Some(pending) = self.take_with_answers().0 else {
+            return false;
+        };
+        let (bells, clipboard) = screen.apply_pending(pending);
+        screen.bells = bells;
+        screen.clipboard = clipboard;
+        true
+    }
+
+    /// The screen built from pending deltas, when anything changed since the
+    /// last take.
     #[cfg(test)]
     pub(crate) fn take(&self) -> Option<Screen> {
-        self.changed.swap(false, Ordering::AcqRel).then(|| {
-            self.screen
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .take()
-        })
+        let mut screen = Screen::default();
+        self.take_into(&mut screen).then_some(screen)
     }
 }
 
-/// The view's end of a terminal's worker. Dropping it stops the worker on
-/// its next wait; nothing joins it.
+type TerminalWaker = Arc<dyn Fn() + Send + Sync>;
+
+/// The view's end of a terminal's worker. Dropping it stops the worker
+/// immediately when the backend has a waker, else on its next wait; nothing
+/// joins it.
 pub(crate) struct Link {
     commands: std::sync::mpsc::SyncSender<Command>,
     pub(crate) mailbox: Arc<Mailbox>,
+    waker: Arc<OnceLock<TerminalWaker>>,
 }
 
 impl Link {
+    fn wake(&self) {
+        if let Some(wake) = self.waker.get() {
+            wake();
+        }
+    }
+
     pub(super) fn queue_input(&self, input: ClientPaneInputEvent) -> bool {
-        self.commands.try_send(Command::Input(input)).is_ok()
+        let sent = self.commands.try_send(Command::Input(input)).is_ok();
+        if sent {
+            self.wake();
+        }
+        sent
     }
 
     pub(crate) fn send(&self, command: Command) {
-        if let Err(error) = self.commands.try_send(command) {
-            tracing::warn!(?error, "Dropped input for a herdr-core terminal");
+        match self.commands.try_send(command) {
+            Ok(()) => self.wake(),
+            Err(error) => tracing::warn!(?error, "Dropped input for a herdr-core terminal"),
         }
     }
 }
@@ -143,6 +197,7 @@ impl Link {
 impl Drop for Link {
     fn drop(&mut self) {
         self.mailbox.stop.store(true, Ordering::Release);
+        self.wake();
     }
 }
 
@@ -154,10 +209,16 @@ where
     let (commands, queue) = std::sync::mpsc::sync_channel(MAX_COMMANDS);
     let mailbox = Arc::new(Mailbox::default());
     let shared = Arc::clone(&mailbox);
+    let waker = Arc::new(OnceLock::new());
+    let worker_waker = Arc::clone(&waker);
     std::thread::Builder::new()
         .name("herdr-core-terminal".into())
-        .spawn(move || run(&backend, &id, size, role, &queue, &shared))?;
-    Ok(Link { commands, mailbox })
+        .spawn(move || run(&backend, &id, size, role, &queue, &shared, &worker_waker))?;
+    Ok(Link {
+        commands,
+        mailbox,
+        waker,
+    })
 }
 
 fn run<B: Backend>(
@@ -167,20 +228,28 @@ fn run<B: Backend>(
     role: Role,
     queue: &std::sync::mpsc::Receiver<Command>,
     mailbox: &Mailbox,
+    waker: &OnceLock<TerminalWaker>,
 ) {
     let fail = |error: &dyn std::error::Error| {
         tracing::info!(%error, terminal = %id, "herdr-core terminal stopped");
-        mailbox.update(|screen| screen.failure = Some(error.to_string()));
+        mailbox.update(|pending| pending.failure = Some(error.to_string()));
     };
     let mut terminal = match backend.attach(id, size, role) {
         Ok(terminal) => terminal,
         Err(error) => return fail(&error),
     };
+    let has_waker = if let Some(wake) = terminal.waker() {
+        let _ = waker.set(wake);
+        true
+    } else {
+        false
+    };
+    let poll_wait = if has_waker { IDLE_POLL } else { POLL };
     // Every scene passes through here in order, so image bytes sent once
     // are kept even when the window takes only the latest screen.
     let mut images = sheprd_client::ImageStore::default();
     while !mailbox.stop.load(Ordering::Acquire) {
-        let mut wait = POLL;
+        let mut wait = poll_wait;
         for command in queue.try_iter() {
             // A resize rewraps the text: its screen is shown before any
             // later request is answered, as an output's is, so an answer
@@ -218,10 +287,10 @@ fn run<B: Backend>(
                     }
                 }
                 let published = pictures.then(|| images.published());
-                mailbox.update(|screen| {
-                    updates.into_iter().for_each(|update| screen.apply(update));
+                mailbox.update(|pending| {
+                    updates.into_iter().for_each(|update| pending.apply(update));
                     if let Some(published) = published {
-                        screen.images = super::screen::Images(published);
+                        pending.images = Some(super::screen::Images(published));
                     }
                 });
                 // An ended terminal's last screen stays shown; its stream
@@ -272,9 +341,8 @@ fn after_end<T: Terminal>(
         }
         match terminal.next(Duration::ZERO) {
             Ok(updates) if updates.is_empty() => {}
-            Ok(updates) => {
-                mailbox.update(|screen| updates.into_iter().for_each(|update| screen.apply(update)))
-            }
+            Ok(updates) => mailbox
+                .update(|pending| updates.into_iter().for_each(|update| pending.apply(update))),
             Err(error) => tracing::debug!(%error, "An ended herdr-core terminal did not redraw"),
         }
     }

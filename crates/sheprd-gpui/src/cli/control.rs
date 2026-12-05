@@ -51,7 +51,9 @@ pub use settings::{
 };
 use std::ffi::OsString;
 pub use tabs::{CodeCommand, FileAt, Items, MachineCommand, OrchestratorCommand, TabCommand};
-pub use work::{CheckpointCommand, FanOut, NotesCommand, WaitFor, WorktreeCommand};
+pub use work::{
+    CheckpointCommand, FanOut, NotesCommand, ProgressCommand, WaitFor, WorktreeCommand,
+};
 
 /// What to do, and how the answer is printed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +98,8 @@ pub enum ControlCommand {
     #[cfg(feature = "mcp")]
     Mcp(McpCommand),
     Worktree(WorktreeCommand),
+    /// Progress shown on the caller's space in the sidebar.
+    Progress(ProgressCommand),
     /// Every kind of note the user sent this pane: page, review, terminal.
     Feedback {
         wait: u64,
@@ -236,6 +240,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     (
         "worktree",
         "List app-kept worktrees, open their dialogs, or mute notifications",
+    ),
+    (
+        "progress",
+        "Show how far your work has come on your space in the sidebar",
     ),
     (
         "feedback",
@@ -437,6 +445,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),
+        "progress" => ControlCommand::Progress(work::progress(args)?),
         "feedback" => ControlCommand::Feedback {
             wait: wait_option(args, "--wait")?,
         },

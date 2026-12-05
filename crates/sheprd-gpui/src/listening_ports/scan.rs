@@ -114,14 +114,20 @@ impl Bind {
         if host == "*" {
             return Some(Self::Any);
         }
-        let address: IpAddr = host.parse().ok()?;
-        Some(if address.is_unspecified() {
+        Some(Self::of(host.parse().ok()?))
+    }
+
+    /// The bind of a socket listening on `address`; an IPv4-mapped IPv6
+    /// address counts as its IPv4 one.
+    pub(crate) fn of(address: IpAddr) -> Self {
+        let address = address.to_canonical();
+        if address.is_unspecified() {
             Self::Any
         } else if address.is_loopback() {
             Self::Loopback
         } else {
             Self::Address(address)
-        })
+        }
     }
 
     /// Which of two sockets on one port to keep: the one reachable from more
@@ -400,7 +406,7 @@ pub(crate) fn sorted(list: &mut Vec<Port>) {
 }
 
 /// `127.0.0.1:3000`, `[::1]:3000`, `*:3000`, `0.0.0.0:3000`.
-pub(crate) fn listener(address: &str, process: Option<&str>) -> Option<Port> {
+fn listener(address: &str, process: Option<&str>) -> Option<Port> {
     let (host, number) = address.rsplit_once(':')?;
     let number: u16 = number.parse().ok().filter(|number| *number > 0)?;
     Some(Port {

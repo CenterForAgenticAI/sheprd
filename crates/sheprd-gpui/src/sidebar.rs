@@ -19,6 +19,7 @@ mod metrics;
 mod note_line;
 mod order;
 mod origin_line;
+mod progress;
 mod rail;
 mod render;
 mod reorder;
@@ -46,7 +47,9 @@ pub(crate) mod native_tests;
 
 pub(crate) use {
     activity::{Activity, ActivityPanel, BAR_WIDTH, BUTTON as BAR_BUTTON, ICON as BAR_ICON},
-    agents::{Indicators, agent_name, pane_name, state_label, status_indicator, status_text},
+    agents::{
+        Indicators, agent_icon, agent_name, pane_name, state_label, status_indicator, status_text,
+    },
     device_drag::DeviceDrag,
     host_drop::{DropRowKey, HostDrops},
     hover::{HoverMenu, HoverRest},

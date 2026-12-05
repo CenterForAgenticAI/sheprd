@@ -253,3 +253,22 @@ automations-update-confirm = Update on { $host }
 # After installing. $message is what sheprd-automate said, kept as it is.
 automations-enabled = Automations are on for { $host }.
 automations-enabled-said = { $host }: { $message }
+
+# Cross-host personal sync, multi-host approval, and droplets.
+automations-sync-to-hosts = Sync to hosts
+automations-sync-done = Synced { $name } to { $count ->
+    [one] 1 remote host
+   *[other] { $count } remote hosts
+}.
+automations-sync-partial = Synced { $name } to { $ok } host(s); { $failed } failed.
+automations-sync-none = No connected remote host has sheprd-automate ready.
+automations-approve-also-on = Also approve identical script on:
+automations-pin-droplet = Pin droplet
+automations-unpin-droplet = Pinned
+automations-droplets-heading = Droplets
+automations-droplets-drop-hint = Drop to run
+automations-droplets-click-hint = Click or drop
+automations-droplets-drawer-title = Drop onto an automation
+automations-droplets-none-compatible = No approved automation accepts these items.
+automations-palette-prefix = Automation: { $name }
+automations-menu-section = Automations
