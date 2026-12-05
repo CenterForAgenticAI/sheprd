@@ -172,7 +172,7 @@ impl SheprdWindow {
         let Ok(url) = crate::browser::WebUrl::try_from(url) else {
             return;
         };
-        if crate::browser::EMBEDDED {
+        if crate::browser::embedded() {
             // The tab opens in the window, which a mod app would cover.
             self.leave_mod_app(window, cx);
             self.open_browser_tab(Some(url), window, cx);

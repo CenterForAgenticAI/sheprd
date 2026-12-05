@@ -38,6 +38,10 @@ pub(crate) struct Page {
     shown: Cell<bool>,
     /// The zoom the view last took, which starts at the page's own size.
     zoom: Cell<Zoom>,
+    /// Last bounds applied to the child window, avoiding redundant X11/Win32
+    /// resize calls on idle frames.
+    #[cfg(not(target_os = "macos"))]
+    last_bounds: Cell<Option<Bounds<Pixels>>>,
     /// Hands mouse events between the page and the window's view above it.
     #[cfg(target_os = "macos")]
     router: objc2::rc::Retained<crate::browser::stacking::Router>,
@@ -54,17 +58,27 @@ impl Page {
                 objc2::rc::Retained::into_super(objc2::rc::Retained::into_super(view.webview()));
             crate::browser::stacking::stack(web, window)?
         };
-        // Nothing until the window lays it out.
+        // Nothing until the window lays it out. Keep at least 1x1 on Linux so
+        // X11/GDK never rejects a 0x0 child resize.
         #[cfg(not(target_os = "macos"))]
         {
             let _ = window;
-            let _ = view.set_bounds(wry::Rect::default());
+            #[cfg(target_os = "linux")]
+            let initial = wry::Rect {
+                size: wry::dpi::Size::Logical(wry::dpi::LogicalSize::new(1., 1.)),
+                position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(0., 0.)),
+            };
+            #[cfg(not(target_os = "linux"))]
+            let initial = wry::Rect::default();
+            let _ = view.set_bounds(initial);
         }
         // Shown only once the window presents it.
         Ok(Self {
             view: Surface::Web(view),
             shown: Cell::new(false),
             zoom: Cell::new(Zoom::default()),
+            #[cfg(not(target_os = "macos"))]
+            last_bounds: Cell::new(None),
             #[cfg(target_os = "macos")]
             router,
         })
@@ -137,8 +151,11 @@ impl Page {
             self.router.set_shown(false);
         }
         #[cfg(not(target_os = "macos"))]
-        if was_shown && let Some(view) = self.web() {
-            let _ = view.focus_parent();
+        {
+            self.last_bounds.set(None);
+            if was_shown && let Some(view) = self.web() {
+                let _ = view.focus_parent();
+            }
         }
         self.set_visible(false);
     }
@@ -176,7 +193,9 @@ impl Page {
                 tracing::debug!(%error, "Could not set a page's color scheme");
             }
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
+        #[cfg(target_os = "linux")]
+        super::linux::set_gtk_dark(!light);
+        #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
         let _ = light;
     }
 
@@ -242,12 +261,14 @@ impl Page {
         #[cfg(target_os = "macos")]
         self.router.place(bounds);
         #[cfg(not(target_os = "macos"))]
-        if let Some(view) = self.web() {
+        if self.last_bounds.get() != Some(bounds)
+            && let Some(view) = self.web()
+        {
+            self.last_bounds.set(Some(bounds));
+            let width = f64::from(bounds.size.width).max(1.);
+            let height = f64::from(bounds.size.height).max(1.);
             let _ = view.set_bounds(wry::Rect {
-                size: wry::dpi::Size::Logical(wry::dpi::LogicalSize::new(
-                    bounds.size.width.into(),
-                    bounds.size.height.into(),
-                )),
+                size: wry::dpi::Size::Logical(wry::dpi::LogicalSize::new(width, height)),
                 position: wry::dpi::Position::Logical(wry::dpi::LogicalPosition::new(
                     bounds.origin.x.into(),
                     bounds.origin.y.into(),
