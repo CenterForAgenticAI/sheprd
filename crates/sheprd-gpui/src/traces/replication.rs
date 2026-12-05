@@ -143,7 +143,7 @@ impl Replication {
                 mailbox.changed();
             }
         }
-        for peer in self.peers.values_mut() {
+        for (key, peer) in &mut self.peers {
             let Some(job) = &peer.job else { continue };
             let result = match job.result.try_recv() {
                 Ok(result) => result,
@@ -153,7 +153,12 @@ impl Replication {
             peer.job = None;
             match result {
                 Ok(outcome) => {
-                    peer.next = now + if outcome.more { CATCH_UP } else { INTERVAL };
+                    peer.next = now
+                        + if outcome.more {
+                            CATCH_UP
+                        } else {
+                            crate::stagger::period(key, INTERVAL)
+                        };
                     peer.phase = if outcome.more {
                         Phase::Syncing
                     } else {

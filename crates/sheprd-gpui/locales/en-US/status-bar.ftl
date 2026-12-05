@@ -58,3 +58,11 @@ status-bar-awake-display-on = Keeping the display awake · Right-click: until ag
 status-bar-awake-system-on = Keeping the system awake · Right-click: until agents finish
 status-bar-awake-display-off = Keep the display awake · Right-click: until agents finish
 status-bar-awake-system-off = Keep the system awake · Right-click: until agents finish
+
+# The Devices item: how many of the other devices are connected, and the
+# list of those that are not.
+status-bar-hosts-summary = { $online } of { $total } devices connected
+status-bar-hosts-all-connected = Every device is connected.
+status-bar-hosts-overview = Devices overview
+# A paused device in the list: clicking resumes it.
+status-bar-hosts-resume = Paused · click to resume

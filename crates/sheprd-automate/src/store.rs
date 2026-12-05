@@ -427,6 +427,13 @@ impl Store {
             .execute("DELETE FROM scripts WHERE seen_at < ?1", params![seen_at])?)
     }
 
+    pub fn delete_script(&self, path: &str) -> Result<bool> {
+        Ok(self
+            .connection
+            .execute("DELETE FROM scripts WHERE path = ?1", params![path])?
+            > 0)
+    }
+
     pub fn scripts(&self) -> Result<Vec<ScriptRow>> {
         let mut statement = self.connection.prepare(
             "SELECT path, name, repo, hash, error, plan, triggers, caps, seen_at FROM scripts ORDER BY path",

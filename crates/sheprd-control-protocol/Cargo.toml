@@ -10,6 +10,7 @@ version.workspace      = true
 workspace = true
 
 [dependencies]
+sheprd-automation.workspace = true
 sheprd-backend.workspace = true
 sheprd-client.workspace = true
 sheprd-github.workspace = true

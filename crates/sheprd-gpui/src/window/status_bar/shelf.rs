@@ -34,6 +34,9 @@ impl SheprdWindow {
             Item::Network => self
                 .render_network_quality(cx)
                 .map(IntoElement::into_any_element),
+            Item::Hosts => self
+                .render_hosts_status(cx)
+                .map(IntoElement::into_any_element),
             Item::Machines => self.machines_status(cx).map(IntoElement::into_any_element),
             Item::KeepAwake => self
                 .caffeine_button(items.keep_awake, cx)

@@ -5,7 +5,6 @@
 //! New output is never slid: only a move through unchanged text is.
 
 use super::CoreTerminalView;
-use crate::core_terminals::screen::Screen;
 use sheprd_backend::FrameData;
 use std::{
     sync::Arc,
@@ -36,19 +35,24 @@ pub(crate) struct Sliding {
 }
 
 impl CoreTerminalView {
-    /// Starts a slide from `before` to the screen now shown, when only its
-    /// place in the history changed.
-    pub(super) fn slide_from(&mut self, before: &Screen) {
-        if !self.look.smooth_scroll {
+    /// Starts a slide from the previous frame to the screen now shown, when
+    /// only its place in the history changed.
+    pub(super) fn slide_from(
+        &mut self,
+        before_offset: usize,
+        before_revision: u64,
+        before_frame: Option<Arc<FrameData>>,
+    ) {
+        if !self.look.smooth_scroll || before_revision != self.screen.revision {
             self.slide = None;
             return;
         }
-        let (Some(behind), Some(frame)) = (&before.frame, &self.screen.frame) else {
+        let (Some(behind), Some(frame)) = (before_frame, &self.screen.frame) else {
             return;
         };
         let moved = i64::try_from(self.screen.history.offset).unwrap_or(i64::MAX)
-            - i64::try_from(before.history.offset).unwrap_or(i64::MAX);
-        let same_text = before.revision == self.screen.revision
+            - i64::try_from(before_offset).unwrap_or(i64::MAX);
+        let same_text = before_revision == self.screen.revision
             && (behind.width, behind.height) == (frame.width, frame.height);
         if moved == 0 || !same_text || moved.unsigned_abs() >= u64::from(frame.height) {
             // Output or a jump too far to slide: draw it where it is.
@@ -64,7 +68,7 @@ impl CoreTerminalView {
         let left = self.sliding(now).map_or(0., |sliding| sliding.lift);
         let moved = moved as f32;
         self.slide = Some(Slide {
-            behind: behind.clone(),
+            behind,
             moved,
             from: (moved + left).clamp(moved.min(0.), moved.max(0.)),
             since: now,

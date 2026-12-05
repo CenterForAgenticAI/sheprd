@@ -24,6 +24,7 @@ pub(crate) enum Item {
     Gpu,
     Disk,
     Network,
+    Hosts,
     Machines,
     KeepAwake,
     Theme,
@@ -31,7 +32,7 @@ pub(crate) enum Item {
     ReportIssue,
 }
 
-const COUNT: usize = 12;
+const COUNT: usize = 13;
 
 impl Item {
     /// Every item in the bar's own order, left to right.
@@ -43,6 +44,7 @@ impl Item {
         Self::Gpu,
         Self::Disk,
         Self::Network,
+        Self::Hosts,
         Self::Machines,
         Self::KeepAwake,
         Self::Theme,
@@ -58,6 +60,7 @@ impl Item {
         Self::Mods,
         Self::KeepAwake,
         Self::Network,
+        Self::Hosts,
         Self::Ports,
         Self::Gpu,
         Self::Machines,
@@ -75,7 +78,7 @@ impl Item {
         match self {
             Self::DeviceTags | Self::Mods | Self::Machines => Lens::Agents,
             Self::SystemLoad | Self::Gpu | Self::Disk | Self::KeepAwake => Lens::System,
-            Self::Network | Self::Ports => Lens::Network,
+            Self::Network | Self::Hosts | Self::Ports => Lens::Network,
             Self::Theme | Self::Shortcuts | Self::ReportIssue => Lens::Tools,
         }
     }

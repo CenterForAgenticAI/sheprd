@@ -4,16 +4,22 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Shared session · Sheprd</title>
+  <meta name="description" content="A live, read-only, end-to-end encrypted agent conversation shared with Sheprd.">
+  <meta property="og:site_name" content="Sheprd">
+  <meta property="og:title" content="Shared session · Sheprd">
+  <meta property="og:description" content="A live, read-only, end-to-end encrypted agent conversation shared with Sheprd.">
+  <meta property="og:type" content="website">
+  <meta name="twitter:card" content="summary">
   <script src="viewer.js"></script>
   <link rel="stylesheet" href="viewer.css">
 </head>
 <body hidden class="h-full overflow-x-hidden bg-canvas text-ink flex flex-col text-[14.5px] leading-relaxed">
   <header class="h-12 shrink-0 bg-surface border-b border-hairline px-3 sm:px-4 flex items-center justify-between gap-2 z-20">
     <div class="flex items-center gap-2 min-w-0">
-      <div class="flex items-center gap-1.5 shrink-0 select-none">
+      <a href="https://sheprd.org" target="_blank" rel="noopener noreferrer" title="Sheprd: sheprd.org" class="flex items-center gap-1.5 shrink-0 select-none">
         <span class="text-accent font-bold text-base leading-none" aria-hidden="true">✳</span>
         <strong class="font-semibold text-[14.5px] tracking-tight text-ink">sheprd</strong>
-      </div>
+      </a>
       <span class="text-muted/50 select-none text-sm" aria-hidden="true">/</span>
       <div id="header-session" class="flex items-center gap-2 min-w-0">
         <span id="header-agent-icon" class="w-4 h-4 shrink-0 text-muted hidden items-center justify-center" aria-hidden="true"></span>
@@ -93,6 +99,7 @@
           <div id="history-wrap" hidden class="flex items-center gap-3 mb-4">
             <div class="h-px flex-1 bg-hairline"></div>
             <p id="history" class="text-[12px] text-muted font-medium px-2.5 py-0.5 rounded-full bg-surface border border-hairline"></p>
+            <button id="history-more" type="button" hidden class="text-[12px] text-muted hover:text-ink font-medium px-2.5 py-0.5 rounded-full bg-surface hover:bg-elevated border border-hairline transition-colors cursor-pointer disabled:opacity-40">Load earlier messages</button>
             <div class="h-px flex-1 bg-hairline"></div>
           </div>
           <div id="conversation" class="flex flex-col"></div>
@@ -169,6 +176,7 @@
 
       <div class="mt-auto pt-4 border-t border-hairline text-[11.5px] text-muted leading-relaxed">
         Encrypted end-to-end in your browser with Noise &amp; ML-KEM. The relay forwards ciphertext only and cannot read messages.
+        <a href="https://sheprd.org" target="_blank" rel="noopener noreferrer" class="block mt-2 font-medium text-muted hover:text-ink transition-colors">Shared with Sheprd · sheprd.org</a>
       </div>
     </aside>
   </main>

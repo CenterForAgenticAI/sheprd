@@ -7,7 +7,10 @@
 use crate::{
     RouteId,
     pin::{self, Pin, SERVER_NAME, client_transport},
-    wire::{self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, KEY_LEN, Key, Message, Request, Status},
+    wire::{
+        self, EXPORTER_LABEL, EXPORTER_LEN, INCOMING, InvitationId, KEY_LEN, Key, Message, Request,
+        Status,
+    },
 };
 use p256::ecdsa::{Signature, SigningKey, signature::Signer as _};
 use quinn::{ClientConfig, Connection, Endpoint, RecvStream, SendStream};
@@ -269,6 +272,31 @@ impl Listener {
     /// Allows `key` one dial within `seconds`, for pairing.
     pub async fn add_pairing_key(&mut self, key: Key, seconds: u16) -> Result<()> {
         self.message(Message::PairingKey { key, seconds }).await
+    }
+
+    /// Asks the relay to hold `sealed` under `id` for `seconds`, while this
+    /// listener listens, for a shared session's short link. Only a relay
+    /// whose `/v1/info` says `invitations` understands it.
+    pub async fn add_invitation(
+        &mut self,
+        id: InvitationId,
+        seconds: u16,
+        sealed: Vec<u8>,
+    ) -> Result<()> {
+        self.message(Message::Invitation {
+            id,
+            seconds,
+            sealed,
+        })
+        .await
+    }
+
+    /// Asks the relay to hold a link-preview `png` under `id` for `seconds`,
+    /// while this listener listens, and name it to link previewers. Public:
+    /// anyone with the id can fetch it. Only a relay whose `/v1/info` says
+    /// `cards` understands it.
+    pub async fn add_card(&mut self, id: InvitationId, seconds: u16, png: Vec<u8>) -> Result<()> {
+        self.message(Message::Card { id, seconds, png }).await
     }
 
     /// The next dial: a stream the relay opened on this connection, its

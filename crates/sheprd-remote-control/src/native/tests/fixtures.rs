@@ -81,7 +81,7 @@ fn transcript() -> Transcript {
     transcript
 }
 
-fn home() -> Home {
+pub(super) fn home() -> Home {
     let mut layout = layout(EndpointId::random());
     layout.name_session("default");
     // A named session the daemon follows beside the default one.
@@ -293,6 +293,7 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            changes: false,
             view: View::Home,
             since: None,
             size: None,
@@ -303,6 +304,7 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: true,
+            changes: false,
             view: View::Chat { pane: "p1".into() },
             since: Some(cursor(41)),
             size: None,
@@ -313,6 +315,7 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,
             size: None,
@@ -323,6 +326,7 @@ fn client_messages_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            changes: false,
             view: View::Term { pane: "p2".into() },
             since: None,
             size: Some(TermSize { cols: 46, rows: 30 }),
@@ -351,6 +355,7 @@ fn every_fixture_reads_back_as_what_wrote_it() {
     }
     for name in [
         "home",
+        "home_changes",
         "chat_snapshot",
         "chat_resumed",
         "chat_changes",
@@ -368,6 +373,7 @@ fn every_fixture_reads_back_as_what_wrote_it() {
     }
     for name in [
         "subscribe_home",
+        "subscribe_home_changes",
         "subscribe_chat",
         "subscribe_term",
         "subscribe_term_sized",

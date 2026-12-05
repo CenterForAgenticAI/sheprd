@@ -23,6 +23,7 @@ pub(crate) use hosted::host_load;
 
 use crate::{
     Result,
+    host_feed::{self, Feed, Reader},
     usage::{Host, Shell},
     windows_host::Session as WindowsSession,
 };
@@ -44,8 +45,8 @@ use sample::{Os, Ticks};
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
-        Arc, Condvar, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        Condvar, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
         mpsc,
     },
     thread,
@@ -59,8 +60,9 @@ const RETRY: Duration = Duration::from_secs(30);
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
 /// CPU samples kept for the sparklines.
 pub(crate) const HISTORY: usize = 16;
-/// Hosts are few; an unbounded endpoint list still cannot start more workers.
-const HOST_LIMIT: usize = 16;
+/// Each host takes a thread and a shell kept open. A fleet of dozens of
+/// hosts all get one; an unbounded endpoint list still cannot start more.
+const HOST_LIMIT: usize = 64;
 
 /// Where samples come from.
 enum Source {
@@ -281,6 +283,10 @@ impl Stop {
         self.changed.notify_all();
     }
 
+    pub(crate) fn stopped(&self) -> bool {
+        *self.stopped.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Waits until `due`; false once stopped.
     pub(crate) fn wait(&self, due: Instant) -> bool {
         let mut stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
@@ -301,46 +307,50 @@ impl Stop {
     }
 }
 
-struct Worker {
-    stop: Arc<Stop>,
-    results: mpsc::Receiver<Result<Sample>>,
+/// Every host's sampler, shared by the windows that show it.
+static FEEDS: std::sync::LazyLock<host_feed::Pool<Host, Sample>> =
+    std::sync::LazyLock::new(host_feed::Pool::default);
+
+/// Whether each window's samplers should probe GPUs, by window, read before
+/// each sample so turning `show_gpu_load` on or off needs no new worker. A
+/// worker probes while any window asks: a window whose settings have not
+/// caught up yet (a reload waits while it shows Themes) cannot turn the GPU
+/// off for the others.
+static GPU: std::sync::LazyLock<Mutex<HashMap<u64, bool>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+fn gpu_wanted() -> bool {
+    GPU.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .values()
+        .any(|wanted| *wanted)
 }
 
-impl Drop for Worker {
-    /// The thread ends after its current sample; nothing waits for it here.
-    fn drop(&mut self) {
-        self.stop.stop();
-    }
-}
-
-fn spawn(host: Host, gpu: Arc<AtomicBool>) -> Option<Worker> {
-    let stop = Arc::new(Stop::default());
-    let (sender, results) = mpsc::sync_channel(4);
-    let shared = stop.clone();
-    let spawned = thread::Builder::new()
-        .name("herdr-system-load".into())
-        .spawn(move || run(&host, &gpu, &shared, &sender));
-    match spawned {
-        Ok(_) => Some(Worker { stop, results }),
-        Err(error) => {
+fn spawn(host: Host) -> Option<Reader<Sample>> {
+    FEEDS.read(&host.clone(), 4, move |feed| {
+        let spawned = thread::Builder::new()
+            .name("herdr-system-load".into())
+            .spawn(move || run(&host, &feed));
+        if let Err(error) = &spawned {
             tracing::warn!(category = "system-load", %error, "could not start a CPU and memory worker");
-            None
         }
-    }
+        spawned.is_ok()
+    })
 }
 
-fn run(host: &Host, gpu: &AtomicBool, stop: &Stop, results: &mpsc::SyncSender<Result<Sample>>) {
+fn run(host: &Host, feed: &Feed<Sample>) {
     let mut source: Option<Source> = None;
     // Once a host answers through PowerShell it stays a Windows host.
     let mut windows = false;
     loop {
+        let gpu = gpu_wanted();
         let opened = match source.take() {
             Some(source) => Ok(source),
-            None => Source::open(host, windows, gpu.load(Ordering::Relaxed)),
+            None => Source::open(host, windows, gpu),
         };
         let result = opened.and_then(|mut opened| {
             windows |= matches!(opened, Source::Windows { .. });
-            let sample = opened.sample(gpu.load(Ordering::Relaxed));
+            let sample = opened.sample(gpu);
             // A failed remote step leaves the shell unusable; reconnect.
             if sample.is_ok() || matches!(opened, Source::Local { .. }) {
                 source = Some(opened);
@@ -348,12 +358,7 @@ fn run(host: &Host, gpu: &AtomicBool, stop: &Stop, results: &mpsc::SyncSender<Re
             sample
         });
         let due = Instant::now() + if result.is_ok() { INTERVAL } else { RETRY };
-        match results.try_send(result) {
-            // The UI is behind; it will take the next one.
-            Ok(()) | Err(mpsc::TrySendError::Full(_)) => {}
-            Err(mpsc::TrySendError::Disconnected(_)) => return,
-        }
-        if !stop.wait(due) {
+        if !feed.publish(result) || !feed.wait(due) {
             return;
         }
     }
@@ -389,9 +394,15 @@ impl Reading {
         self.error.as_deref()
     }
 
-    fn apply(&mut self, result: Result<Sample>) {
+    /// Takes a worker's answer. True when it changes what a host shows at
+    /// a glance: its first sample, or a failure starting or ending; a newer
+    /// sample of a host already shown is not.
+    fn apply(&mut self, result: &Result<Sample>) -> bool {
+        let first = self.latest.is_none();
+        let failed = self.error.is_some();
         match result {
             Ok(sample) => {
+                let sample = *sample;
                 push(&mut self.history, sample.cpu);
                 match sample.gpu {
                     Some(gpu) => push(&mut self.gpu_history, gpu.busy),
@@ -403,9 +414,10 @@ impl Reading {
             }
             Err(error) => {
                 // The display boundary: the cause says what went wrong remotely.
-                self.error = Some(crate::i18n::errors::with_causes(&error));
+                self.error = Some(crate::i18n::errors::with_causes(error));
             }
         }
+        (first && self.latest.is_some()) || failed != self.error.is_some()
     }
 }
 
@@ -422,18 +434,40 @@ fn push(history: &mut VecDeque<f32>, value: Option<f32>) {
 
 #[derive(Default)]
 struct Monitor {
-    /// None once its thread could not start or has ended.
-    worker: Option<Worker>,
+    /// None once its thread could not start.
+    worker: Option<Reader<Sample>>,
     reading: Reading,
 }
 
 /// Every sampled host's reading, keyed by host.
-#[derive(Default)]
 pub(crate) struct SystemLoad {
+    /// Which window's wish [`GPU`] holds.
+    id: u64,
     monitors: HashMap<Host, Monitor>,
-    /// Whether workers probe GPUs, read before each sample, so turning
-    /// `show_gpu_load` on or off needs no new worker.
-    gpu: Arc<AtomicBool>,
+    /// Newer samples taken since [`Self::poll`] last reported a change.
+    pending: bool,
+    /// When [`Self::poll`] last reported newer samples.
+    reported: Option<Instant>,
+}
+
+impl Default for SystemLoad {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            monitors: HashMap::new(),
+            pending: false,
+            reported: None,
+        }
+    }
+}
+
+impl Drop for SystemLoad {
+    fn drop(&mut self) {
+        GPU.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.id);
+    }
 }
 
 impl SystemLoad {
@@ -449,15 +483,27 @@ impl SystemLoad {
             .entry(host)
             .or_default()
             .reading
-            .apply(Ok(sample));
+            .apply(&Ok(sample));
     }
 
     /// Samples exactly `hosts` (at most [`HOST_LIMIT`]): starts workers for
     /// new ones, stops and forgets the rest, and takes finished samples.
     /// `gpu` has them probe GPUs from their next sample on. Returns whether
-    /// anything shown changed.
+    /// the window should draw again.
+    ///
+    /// Every host samples on its own clock, so with many hosts a sample
+    /// lands every few frames. Newer samples of hosts already shown are
+    /// therefore reported at most once per [`INTERVAL`], drawing them all
+    /// together; a host added, dropped, answering for the first time, or
+    /// starting or ending a failure is reported at once.
     pub fn poll(&mut self, hosts: impl IntoIterator<Item = Host>, gpu: bool) -> bool {
-        self.gpu.store(gpu, Ordering::Relaxed);
+        self.poll_at(hosts, gpu, Instant::now())
+    }
+
+    fn poll_at(&mut self, hosts: impl IntoIterator<Item = Host>, gpu: bool, now: Instant) -> bool {
+        GPU.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(self.id, gpu);
         let wanted: Vec<Host> = hosts.into_iter().take(HOST_LIMIT).collect();
         let before = self.monitors.len();
         self.monitors.retain(|host, _| wanted.contains(host));
@@ -466,21 +512,29 @@ impl SystemLoad {
             self.monitors
                 .entry(host)
                 .or_insert_with_key(|host| Monitor {
-                    worker: spawn(host.clone(), self.gpu.clone()),
+                    worker: spawn(host.clone()),
                     reading: Reading::default(),
                 });
         }
         for monitor in self.monitors.values_mut() {
             while let Some(worker) = &monitor.worker {
-                match worker.results.try_recv() {
+                match worker.try_recv() {
                     Ok(result) => {
-                        monitor.reading.apply(result);
-                        changed = true;
+                        changed |= monitor.reading.apply(&result);
+                        self.pending = true;
                     }
                     Err(mpsc::TryRecvError::Empty) => break,
                     Err(mpsc::TryRecvError::Disconnected) => monitor.worker = None,
                 }
             }
+        }
+        let due = self
+            .reported
+            .is_none_or(|at| now.saturating_duration_since(at) >= INTERVAL);
+        if self.pending && (changed || due) {
+            self.pending = false;
+            self.reported = Some(now);
+            changed = true;
         }
         changed
     }

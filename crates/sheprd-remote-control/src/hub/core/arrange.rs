@@ -216,6 +216,7 @@ impl Source {
                 edit_owned_file(path, |bytes| {
                     edit::rename_workspace(bytes, scope, workspace, name.trim())
                 })?;
+                lock(&self.poller).invalidate_saved();
                 return Ok(None);
             }
             // Its terminals end and its checkout goes with Sheprd's own
@@ -263,6 +264,7 @@ impl Source {
                 self.end(&new.address);
                 return Err(error.into());
             }
+            lock(&self.poller).invalidate_saved();
             return Ok(Some(new.address));
         }
         let change = match op {
@@ -287,6 +289,7 @@ impl Source {
         edit_owned_file(path, |bytes| {
             edit::edit_tab(&remapped(bytes)?, scope, tab, change)
         })?;
+        lock(&self.poller).invalidate_saved();
         Ok(None)
     }
 

@@ -1,6 +1,8 @@
 use super::*;
 
 #[cfg(unix)]
+mod actions;
+#[cfg(unix)]
 mod for_each;
 mod pr_and_issues;
 mod prompt;

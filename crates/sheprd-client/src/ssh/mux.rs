@@ -72,6 +72,36 @@ const MAX_RELAY_BACKOFF: Duration = Duration::from_secs(60);
 #[cfg(unix)]
 const IDLE: Duration = Duration::from_secs(600);
 
+/// How long a command waits for its host's shared master.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Wait {
+    pub(crate) until: Instant,
+    /// Time the host's login spends waiting for its turn to sign in does
+    /// not count: with many hosts starting together, a command waiting the
+    /// usual time would otherwise run out while its login has not begun.
+    pub(crate) turns_excused: bool,
+}
+
+impl Wait {
+    /// The usual wait from now, its login's turn excused.
+    pub(crate) fn usual() -> Self {
+        Self {
+            until: Instant::now() + SHARED_WAIT,
+            turns_excused: true,
+        }
+    }
+}
+
+/// An explicit budget: everything counts against it.
+impl From<Instant> for Wait {
+    fn from(until: Instant) -> Self {
+        Self {
+            until,
+            turns_excused: false,
+        }
+    }
+}
+
 /// `remote_command` on `target` over the host's shared master (using `target`'s
 /// saved [`HostKeys`] choice), with the channel that must stay alive until the
 /// child is reaped; or a direct connection only when riding the user's own
@@ -80,7 +110,7 @@ pub(crate) fn command(
     target: &str,
     remote_command: &str,
     lane: Lane,
-    deadline: Instant,
+    deadline: impl Into<Wait>,
     cancelled: impl Fn() -> bool,
 ) -> crate::Result<(std::process::Command, Option<Channel>)> {
     command_with_keys(
@@ -99,7 +129,7 @@ pub(crate) fn command_with_keys(
     host_keys: HostKeys,
     remote_command: &str,
     lane: Lane,
-    deadline: Instant,
+    deadline: impl Into<Wait>,
     cancelled: impl Fn() -> bool,
 ) -> crate::Result<(std::process::Command, Option<Channel>)> {
     #[cfg(unix)]

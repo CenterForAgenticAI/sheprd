@@ -89,6 +89,7 @@ impl SettingsWindow {
                     || c.status_bar.disk_detail != d.status_bar.disk_detail
             }
             "status-network-quality" => c.show_network_quality != d.show_network_quality,
+            "status-hosts" => c.status_bar.hosts != d.status_bar.hosts,
             "status-keep-awake" => {
                 c.status_bar.keep_awake != d.status_bar.keep_awake
                     || c.status_bar.keep_awake_scope != d.status_bar.keep_awake_scope
@@ -114,6 +115,7 @@ impl SettingsWindow {
                 shared.is_some_and(|s| s.tab_bar_position != TabBarPosition::default())
             }
             "tabs-agent-title" => c.tab_labels.agent_title != d.tab_labels.agent_title,
+            "tabs-backend-label" => c.tab_labels.backend != d.tab_labels.backend,
             "tabs-hide-single" => shared.is_some_and(|s| s.hide_tab_bar_when_single_tab),
             "tabs-confirm-tab" => c.confirm_close_tab != d.confirm_close_tab,
             "tabs-confirm-pane" => c.confirm_close_pane != d.confirm_close_pane,
@@ -129,6 +131,7 @@ impl SettingsWindow {
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
+            "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,
             "chat-agent-modals" => c.chat.agent_modals != d.chat.agent_modals,
             "chat-global-modals" => c.chat.global_modals != d.chat.global_modals,
             "chat-progress-pill" => c.chat.progress_pill != d.chat.progress_pill,
@@ -282,6 +285,12 @@ impl SettingsWindow {
                         c.show_network_quality,
                         Preference::ShowNetworkQuality(!c.show_network_quality),
                     ),
+                    "status-hosts" => (
+                        c.status_bar.hosts,
+                        Preference::StatusBar(crate::config::status_bar::Edit::Hosts(
+                            !c.status_bar.hosts,
+                        )),
+                    ),
                     "status-keep-awake" => (
                         c.status_bar.keep_awake,
                         Preference::StatusBar(crate::config::status_bar::Edit::KeepAwake(
@@ -297,6 +306,10 @@ impl SettingsWindow {
                     "tabs-agent-title" => (
                         c.tab_labels.agent_title,
                         Preference::TabAgentTitle(!c.tab_labels.agent_title),
+                    ),
+                    "tabs-backend-label" => (
+                        c.tab_labels.backend,
+                        Preference::TabBackend(!c.tab_labels.backend),
                     ),
                     "tabs-confirm-tab" => (
                         c.confirm_close_tab,

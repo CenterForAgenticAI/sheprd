@@ -55,10 +55,21 @@ async fn browser_share_fixture() {
         .unwrap()
         .unwrap();
     fs::write(dir.join("http"), addr.port().to_string()).unwrap();
-    for scenario in ["revocation", "ended", "expiry"] {
+    for scenario in ["revocation", "ended", "history", "expiry"] {
         let endpoint = EndpointId::random();
         let mut cursor = Cursor::new_epoch();
         let mut transcript = sample_transcript();
+        if scenario == "history" {
+            // Several pages of history before the live window.
+            transcript.entries = (0..700)
+                .map(|n| Entry {
+                    id: EntryId(10 + n),
+                    kind: EntryKind::Agent {
+                        text: format!("History message {n}"),
+                    },
+                })
+                .collect();
+        }
         let snapshot = |cursor, transcript| {
             Some(Snapshot {
                 endpoint: endpoint.clone(),
@@ -74,9 +85,29 @@ async fn browser_share_fixture() {
                 tokio::spawn(std::future::pending()),
                 &relay,
                 client::connect(quic, pin).await.unwrap(),
+                // One long link keeps the fallback and its format covered.
+                Support {
+                    invitations: scenario != "ended",
+                    cards: scenario != "ended",
+                },
                 &[],
-                ShareHistory::All,
-                true,
+                Policy {
+                    history: ShareHistory::All,
+                    include_tools: true,
+                    card: if scenario == "history" {
+                        ShareCard::Transcript
+                    } else {
+                        ShareCard::None
+                    },
+                },
+                // The image the owner approved in the preview.
+                (scenario == "history")
+                    .then(|| {
+                        card::png(&transcript, ShareCard::Transcript, None)
+                            .ok()
+                            .flatten()
+                    })
+                    .flatten(),
                 Duration::from_secs(if scenario == "expiry" { 6 } else { 120 }),
             )
             .await

@@ -271,6 +271,7 @@ not take it either.
 | `security` | Private vulnerability reports in triage (titles and metadata only, never their descriptions) and open Dependabot alerts of the github.com repositories the window's workspaces hold, most severe first, as the Security section last read them. Exits 4 when there are none |
 | `security open REPOSITORY ALERT\|GHSA` | Show alert `ALERT` (its number) or private report `GHSA` (its GHSA ID) of `REPOSITORY` (`owner/name`) in the Security section, beside its list: the fix, the advisory, and the dependency for an alert; the report, its advisory draft, and its conversation for a report. Only items the section lists open; nothing on GitHub changes |
 | `automation approve FILE [--host ID]` | Open the approval of the automation script `FILE` in the app: its plan, caps, and content hash, for the user to approve or cancel. The command approves nothing. `FILE` is the script's path on the host as `sheprd-automate status` lists it, resolved here when it exists; `--host` names the host by ID or label (default: your workspace's host). Exits 5 when the host does not list the script, 6 while a dialog is open or the host was not read yet |
+| `automation run FILE\|NAME [--trigger T] [--host ID] [--selection \| --space ... \| --pane ... \| --pr ... \| --issue ... \| --repo ... \| --file ...]` | Start an already-approved automation script on its host (by script path or unique script name). Never approves a script. `--selection` passes the window's active selection (multi-selected spaces, open Orchestrator PR/issue, focused chat, or focused space); explicit input flags are repeatable within one kind |
 | `cloud [list]` | Saved cloud machines (no app needed) |
 | `cloud add` | Open the settings that add one |
 | `cloud images [list]` | Sandbox images built from projects' recipes (no app needed) |
@@ -504,8 +505,8 @@ sheprd machine key test-1 cmd+s
 | `remote relays token ENDPOINT [--clear]` | Keep this computer's listen token for a private relay, read from standard input (at most 1 KiB, trimmed; 16 to 255 printable characters without spaces), or with `--clear` forget it. The token is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. ENDPOINT is a relay address such as `relay.example.org`. Works whether or not the relay is in `[remote] relays` and whether remote control is on; a running daemon reconnects with it, and Sheprd offers it again to your other machines. Exits 2 for a bad address or token, or empty standard input |
 | `remote restart` | Restart the daemon from the binary beside the app, as after a rebuild or update; phones reconnect on their own. Exits 6 while the service is already changing |
 | `remote revoke DEVICE` | Ask in the window to revoke a paired device, named by its ID from `remote devices` or its name (a name two devices share is refused); the user confirms there |
-| `remote shares` | Active read-only shared sessions on this computer (share ID, pane, history scope, tool flag, active grants count, and relay; never link secrets). Exits 4 when there are none |
-| `remote share [--pane ID]` | Open the **Share this session** dialog in Sheprd for `ID` (default: the caller's or open chat pane), where the owner previews guest-visible content and confirms creating or stopping a read-only link |
+| `remote shares` | Active read-only shared sessions on this computer (share ID, pane, history scope, tool flag, link-preview card, active grants count, guests watching now, and relay; never link secrets). Exits 4 when there are none |
+| `remote share [--pane ID]` | Open the **Share this session** dialog in Sheprd for `ID` (default: the caller's or open chat pane), where the owner previews guest-visible content, picks the link-preview card (none, activity, or transcript), and confirms creating or stopping a read-only link |
 
 Remote control is turned on in Settings > Remote control, or with
 `config set remote.enabled true`; the app then installs the `sheprd-remote-control`
@@ -955,6 +956,10 @@ Set the reading width with `sheprd config set chat.max_width 1200`, or use
 pixels; the default is 800. Settings > Chat offers the same width slider and
 **Full-width chat** switch. Turn off desktop message effects with
 `sheprd config set chat.message_effects false` or **Settings > Chat > Message effects**.
+Set how far a chat shakes when an agent asks for attention with `::wizz` with
+`sheprd config set chat.wizz_shake 30`, a percentage of the widest shake from
+0 to 100 (default 30), or **Settings > Chat > Wizz shake**; `0` keeps the chat
+still. With the system's reduce motion on, it never shakes.
 
 A chat on an SSH host shows in the native chat view like a local one. Sheprd
 runs `sheprd-acp connect ID` on the host over the same SSH connection it uses

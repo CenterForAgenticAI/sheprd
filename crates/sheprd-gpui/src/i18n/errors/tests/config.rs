@@ -43,6 +43,7 @@ fn every_config_variant_has_a_message() {
         Error::InvalidThemePath,
         Error::InvalidUndoCloseSeconds,
         Error::InvalidUsageTable,
+        Error::InvalidWizzShake,
         Error::InvalidZenFontSize,
         Error::InvalidZenWidth,
         Error::KeyNotTable {

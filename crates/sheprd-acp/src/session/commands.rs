@@ -47,6 +47,14 @@ impl<R: FnMut(Update)> Session<R> {
                 },
             );
         }
+        if let Command::LoadHistory { before, limit } = command {
+            self.load_history(conn, id, before, limit);
+            self.send_to(
+                conn,
+                sheprd_chat_protocol::ServerMessage::Ack { id, rejected: None },
+            );
+            return;
+        }
         if let Some((_, rejected)) = self.handled.iter().find(|(handled, _)| *handled == id) {
             let rejected = *rejected;
             return self.send_to(
@@ -84,8 +92,8 @@ impl<R: FnMut(Update)> Session<R> {
             Command::SetAgent { agent } => self.set_agent(agent),
             Command::AddPullRequest { url } => self.add_pull_request(&url),
             Command::SetDraft { text, editor } => self.set_draft(text, editor),
-            // Taken by `guest_command` above.
-            Command::GuestPrompt { .. } => Err(Rejection::Other),
+            // Taken by `LoadHistory` or `guest_command` above.
+            Command::LoadHistory { .. } | Command::GuestPrompt { .. } => Err(Rejection::Other),
         }
         .err();
         self.ack(conn, id, rejected);

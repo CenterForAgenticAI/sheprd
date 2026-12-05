@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 // Named imports, not `super::*`: the parent glob-imports gpui, whose `test`
 // attribute would then shadow the built-in one that `#[gpui::test]` expands to.
-use super::{Buttons, framed, render_controls, selector};
+use super::{Buttons, drawn, framed, render_controls, selector};
 use gpui::{
     Bounds, Context, Decorations, InteractiveElement, IntoElement, Modifiers, ParentElement,
     Pixels, Render, ResizeEdge, Styled, TestAppContext, Tiling, VisualTestContext, Window, div,
@@ -87,6 +87,19 @@ fn full() -> Bounds<Pixels> {
 #[gpui::test]
 fn server_decorations_add_no_frame(cx: &mut TestAppContext) {
     let (_, cx) = open(cx, Decorations::Server, ALL);
+    assert!(cx.debug_bounds("window-frame").is_none());
+    for edge in EDGES {
+        assert!(cx.debug_bounds(selector(edge)).is_none(), "{edge:?}");
+    }
+    assert_eq!(cx.debug_bounds("fixture-body").unwrap(), full());
+}
+
+#[gpui::test]
+fn hosted_view_leaves_the_frame_to_its_host(cx: &mut TestAppContext) {
+    // The host's window is client-decorated, but it draws the frame and owns
+    // the inset; a second inset made X11 windows resize without end (#1595).
+    assert_eq!(drawn(false, FLOATING), FLOATING);
+    let (_, cx) = open(cx, drawn(true, FLOATING), ALL);
     assert!(cx.debug_bounds("window-frame").is_none());
     for edge in EDGES {
         assert!(cx.debug_bounds(selector(edge)).is_none(), "{edge:?}");

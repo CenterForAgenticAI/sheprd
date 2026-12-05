@@ -2,6 +2,7 @@
 use super::*;
 
 mod ja;
+mod ko;
 mod leak;
 mod locale;
 mod macros;

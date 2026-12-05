@@ -2,6 +2,8 @@
 //! its items show and how compactly, so a crowded bar can give room back.
 // i18n: migrated
 
+mod hosts;
+
 use super::SheprdWindow;
 use crate::direction::Logical;
 use crate::i18n::{Localize, fl};

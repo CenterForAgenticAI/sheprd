@@ -65,7 +65,7 @@ transcript reducer. A gap, incompatible cursor or structural change gets a compl
 filtered snapshot. Hidden changes do not advance the public cursor.
 
 Initial limits are intentionally below the Phase 0 ceilings: 8 shares, 16 grants
-and 16 viewers per share, at most one hour, 1 KiB read requests and 256 KiB encoded
+and 16 viewers per share, at most 12 hours, 1 KiB read requests and 256 KiB encoded
 responses. Projections retain at most 256 entries and 128 KiB of encoded entry
 content; individual text blocks are capped at 16 KiB on UTF-8 boundaries. Older
 content is marked truncated. Revoked grants count toward the grant limit until
