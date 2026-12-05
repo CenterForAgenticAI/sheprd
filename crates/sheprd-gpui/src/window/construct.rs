@@ -260,7 +260,7 @@ impl SheprdWindow {
             kept_worktree_done: Vec::new(),
             key_layout: prefix::current_layout,
             key_press: function_keys::current_press,
-            landing_launch: None,
+            creations: Default::default(),
             last_input: None,
             last_pointer: None,
             last_queued_options: None,

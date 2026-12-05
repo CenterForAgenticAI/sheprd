@@ -2,4 +2,7 @@
 # Git LFS keeps the videos (.gitattributes). Its own hooks fail without
 # git-lfs installed; these do nothing then, so other work is unaffected.
 command -v git-lfs >/dev/null 2>&1 || exit 0
+# Git LFS runs this hook only to make `lockable` files read-only. None is
+# marked, and starting git-lfs costs seconds on a busy machine (each new worktree).
+git grep -qw lockable -- .gitattributes '*/.gitattributes' 2>/dev/null || exit 0
 exec git lfs post-commit "$@"

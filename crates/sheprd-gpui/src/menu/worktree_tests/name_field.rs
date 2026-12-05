@@ -163,9 +163,14 @@ fn a_typed_name_labels_the_created_worktree(cx: &mut gpui::TestAppContext) {
         let branch = cx.update(|window, cx| {
             view.update(cx, |view, cx| {
                 view.menu.creation = None;
+                // The dialog closes once the creation is asked for.
+                let branch = view.menu.input.as_ref().unwrap().text.clone();
                 view.submit_workspace_dialog(window, cx);
                 assert!(view.menu.error.is_none(), "{:?}", view.menu.error);
-                view.menu.input.as_ref().unwrap().text.clone()
+                // Answered on the wire below, never polled: forget it so the
+                // next creation is not refused as a second one at a time.
+                view.creations = Default::default();
+                branch
             })
         });
         if name.trim().is_empty() {
@@ -199,7 +204,7 @@ fn a_typed_name_labels_the_created_worktree(cx: &mut gpui::TestAppContext) {
                 break request;
             }
         };
-        let mut params = json!({"workspace_id": "w3", "base": "HEAD", "focus": true,
+        let mut params = json!({"workspace_id": "w3", "base": "HEAD", "focus": false,
             "trust_repository": false, "branch": branch});
         if !name.trim().is_empty() {
             params["label"] = json!("Login work");

@@ -12,6 +12,20 @@ use gpui::{ClipboardItem, Context};
 use sheprd_client::{ConnectTarget, RemoteHost};
 use std::time::Instant;
 
+/// Whether a correlated request, such as a worktree being created or
+/// removed, still waits on the daemon's answer.
+pub(super) fn awaits_answer(live: &crate::state::LiveState) -> bool {
+    [
+        &live.dialog_response,
+        &live.script_response,
+        &live.editor_response,
+        &live.cleanup_response,
+        &live.creation_response,
+    ]
+    .into_iter()
+    .any(|slot| slot.as_ref().is_some_and(|(_, answer)| answer.is_none()))
+}
+
 impl SheprdWindow {
     /// `request`'s answer in `answer`'s slot once it has arrived, cleared
     /// from the selected connection's mailbox too so later updates do not
@@ -256,7 +270,13 @@ impl SheprdWindow {
         // The handle stops before the disconnect state reaches the inbox, so
         // `live` can still hold the lost connection's snapshot for a poll; the
         // outage is recorded as soon as the stop is seen.
-        if (self.live.snapshot.is_none() || endpoint.outage().is_some())
+        // Herdr 1 grants one API command per connection, so an activation
+        // queued behind `worktree.create` or `worktree.remove` cannot be
+        // answered until Git finishes. Its clock starts once nothing correlated
+        // is ahead; the client still ends a request unanswered for a minute.
+        if (self.live.snapshot.is_none()
+            || endpoint.outage().is_some()
+            || awaits_answer(&self.live))
             && let Some(deadline) = &mut self.activation_deadline
         {
             *deadline = Instant::now() + ACTIVATION_TIMEOUT;
@@ -319,6 +339,12 @@ impl SheprdWindow {
             || self.live.activation.as_ref().is_some_and(|a| a.failed)
         {
             let device = self.endpoints[self.selected_endpoint].label.clone();
+            tracing::warn!(
+                category = "surface_activation",
+                local = self.selected_endpoint == 0,
+                failed = self.live.activation.as_ref().is_some_and(|a| a.failed),
+                "Surface activation unanswered; reconnecting"
+            );
             let error = match &self.live.error {
                 Some(reason) => fl!(
                     "endpoint-activation-failed-because",

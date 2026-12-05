@@ -55,6 +55,7 @@ impl Localize for Error {
             Self::ConnectionBusy => fl!("error-connection-busy"),
             Self::ConnectionNotReady => fl!("error-connection-not-ready"),
             Self::Control(error) => error.localize(),
+            Self::CreationBusy => fl!("error-creation-busy"),
             Self::Credentials(error) => error.localize(),
             Self::Daemon(error) => error.localize(),
             Self::DeletionLookup => fl!("error-deletion-lookup"),

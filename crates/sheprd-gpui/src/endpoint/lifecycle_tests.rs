@@ -60,6 +60,7 @@ mod scrollbar_drag;
 mod shift_enter;
 mod shift_select_hint;
 mod shifted_keys;
+mod slow_worktree;
 mod smooth_scroll_off;
 mod sounds;
 mod split_drag;
