@@ -79,11 +79,16 @@ impl Hub {
             // is: a workspace's folder follows its shell elsewhere.
             let layout = self.layout();
             let owner = self.core.clone();
+            // The primary's own rows: a merged row Herdr 1 does not list,
+            // as one of tmux's or the core's, is not Herdr 1's to grow.
+            let primary = self.primary.borrow().clone();
             let session = session.map(str::to_owned);
             let repository = on_core(move || {
                 Ok(Checkout::of(&cwd).and_then(|checkout| {
                     herdr_1_repository(&layout, &checkout, session.as_deref(), |id| {
                         owner.as_ref().is_some_and(|core| core.keeps_workspace(id))
+                            || (sessions::split_id(id).0.is_none()
+                                && primary.workspace(id).is_none())
                     })
                 }))
             })
@@ -117,8 +122,14 @@ impl Hub {
             },
             None => new,
         };
+        // tmux keeps no Herdr 1 session: work asked for in a named one stays
+        // there.
         #[cfg(feature = "tmux")]
-        if self.wants_tmux(None).await {
+        if !new
+            .session
+            .is_some_and(|name| self.sessions.get(name).is_some())
+            && self.wants_tmux(None).await
+        {
             return self.tmux_workspace(new, &landing).await;
         }
         if let Some(core) = core {
@@ -401,9 +412,10 @@ fn canonical_path(path: &Path) -> PathBuf {
 /// linked worktree its branch, as the desktop's new worktree does: Herdr 1
 /// refuses a linked checkout as the source.
 ///
-/// `None` when Herdr 1 shows no such checkout, and the core makes it as
-/// before. Workspaces Sheprd keeps for Herdr 2, a core's new workspaces,
-/// and WSL's are not Herdr 1's to grow here.
+/// `None` when Herdr 1 shows no such checkout, and tmux or the core makes
+/// it as before. Workspaces Sheprd keeps for Herdr 2 or tmux (`kept`),
+/// tmux's and a core's new workspaces, and WSL's are not Herdr 1's to grow
+/// here.
 pub(super) fn herdr_1_repository(
     layout: &Layout,
     checkout: &Checkout,
@@ -420,6 +432,8 @@ pub(super) fn herdr_1_repository(
             && !sessions::in_wsl(&workspace.id)
             && !core::is_new_workspace(&workspace.id)
             && workspace.id != core::UNLISTED
+            // tmux's own rows: its group and a phone's new workspaces.
+            && !workspace.id.starts_with("tmux:")
             && !kept(&workspace.id)
     });
     let workspace = eligible
