@@ -44,6 +44,9 @@ pub struct TmuxTerminal {
     role: Role,
     ended: bool,
     pending_exit: Option<sheprd_backend::Exit>,
+    /// The server and session this client attached, asked whether the
+    /// session ended when the client closes; none in tests.
+    session: Option<(Tmux, TerminalId)>,
 }
 
 pub(super) enum Command {
@@ -103,9 +106,27 @@ impl TmuxTerminal {
         if role == Role::Observer {
             cmd.args(["-f", "ignore-size,read-only"]);
         }
-        tmux.with_command(cmd, true, |cmd| {
+        let mut terminal = tmux.with_command(cmd, true, |cmd| {
             Self::control(cmd, pane, emulator, history_limit, size, role)
-        })
+        })?;
+        terminal.session = Some((tmux.clone(), id.clone()));
+        Ok(terminal)
+    }
+
+    /// Whether the session this client attached has ended, rather than its
+    /// server having stopped under it. Only a server that answers that it
+    /// has no such session proves the end: a stopped server is a loss that
+    /// a new attach may recover, and so is any doubt.
+    fn session_ended(&self) -> bool {
+        let Some((tmux, id)) = &self.session else {
+            return true;
+        };
+        let Ok(target) = Tmux::target(id) else {
+            return false;
+        };
+        let mut cmd = tmux.command();
+        cmd.args(["has-session", "-t", &target]);
+        tmux.run(cmd).is_err_and(|error| super::no_session(&error))
     }
 
     pub(super) fn control(
@@ -198,6 +219,7 @@ impl TmuxTerminal {
             role,
             ended: false,
             pending_exit: None,
+            session: None,
         };
         sheprd_backend::Terminal::resize(&mut terminal, size)?;
         Ok(terminal)
@@ -219,6 +241,7 @@ impl TmuxTerminal {
             role: Role::Active,
             ended: false,
             pending_exit: None,
+            session: None,
         }
     }
 
@@ -232,8 +255,17 @@ impl TmuxTerminal {
                 Ok(Message::Bytes(bytes)) => self.emulator.feed(&bytes),
                 Ok(Message::Resize(size)) => self.emulator.resize(size),
                 Ok(Message::Exit(exit)) => {
-                    self.pending_exit = Some(exit);
-                    self.ended = true;
+                    self.end(exit);
+                    break;
+                }
+                Ok(Message::Closed { server_gone }) => {
+                    let ended = !server_gone && self.session_ended();
+                    // A stopping server waits for every client to leave.
+                    self._client = None;
+                    if !ended {
+                        return Err(Error::ServerStopped);
+                    }
+                    self.end(sheprd_backend::Exit::default());
                     break;
                 }
                 Ok(Message::Failed(error)) => return Err(error),
@@ -251,6 +283,15 @@ impl TmuxTerminal {
             };
         }
         Ok(())
+    }
+
+    /// Reports `exit` and lets the client go: an ended view reads no more,
+    /// and a client left attached would keep a stopping server alive, so
+    /// it could not be started again for a recovery.
+    fn end(&mut self, exit: sheprd_backend::Exit) {
+        self.pending_exit = Some(exit);
+        self.ended = true;
+        self._client = None;
     }
 
     fn command(&mut self, mut cmd: Command) -> Result<()> {

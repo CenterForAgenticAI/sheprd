@@ -127,15 +127,28 @@ Limits:
 
 ## Chats after a reboot
 
-When Herdr restores its panes after a reboot or a server restart, a pane that ran a chat comes back as a shell in the chat's folder. Sheprd continues those chats itself: it types `sheprd-acp --resume <session> <agent>` into the restored shell, once, when that shell sits idle at its prompt in the chat's folder, and the chat view attaches with its earlier messages.
+A chat continues its agent's session after a reboot or after the program that ran it was lost, on every terminal backend. The chat comes back in its pane with its earlier messages. A chat you closed or quit stays closed, and Sheprd never starts a second agent on a session whose agent still runs.
+
+| | Herdr 1 | Herdr 2 | tmux |
+| --- | --- | --- | --- |
+| After a reboot | Yes | Yes | Yes |
+| After its server or core stopped | Yes | Yes | Yes |
+| After only the chat program was lost | No | Yes | No |
+| Hosts | This machine, macOS and Linux | Wherever Sheprd connects to Herdr 2 | This machine and SSH hosts |
+| With the desktop closed | No | Yes, for this machine, through the phone service | Yes, for this machine, through the phone service |
+
+**Herdr 1.** When Herdr restores its panes, a pane that ran a chat comes back as a shell in the chat's folder. Sheprd types `sheprd-acp --resume <session> <agent>` into that shell, once, when it sits idle at its prompt in the chat's folder.
+
+**Herdr 2.** Herdr 2 keeps a lost chat's terminal and starts a shell in it. Sheprd starts the chat again in a new terminal in the same place in the tab, with the same folder, agent arguments, and launch environment. It does so only once the old agent and the tools it started have ended. The old shell keeps running, outside the tab. To continue a chat yourself in that shell, run `sheprd-acp restore "$HERDR_ACP_ENDPOINT"` there.
+
+**tmux.** Opening a chat's pane again after a reboot, or after Sheprd's tmux server stopped, starts the chat again in its pane. While Sheprd runs, an open pane does this within a few seconds. Sheprd waits up to 10 seconds for the old agent and its tools to end, and leaves the chat closed if they still run. A chat that fails to continue is not tried again until the next reboot or server stop. Shells reopen in the folder they were last in.
 
 Limits:
 
-- Only Herdr 1 on this machine, on macOS and Linux. Windows, SSH hosts, WSL, cloud machines, and a daemon behind a custom socket are not continued.
-- Herdr 2 chats are not continued yet.
-- Only the built-in agents started without extra agent arguments. Custom commands, and a chat that kept Claude's flags, are not continued.
-- A chat Sheprd never saw live, or one started with `--cwd` in another folder, is not continued.
-- `[chat.env]` variables are not set again, since typing them would show them on screen.
+- Only the built-in agents. Custom commands are not continued.
+- Herdr 1: SSH hosts, Windows, WSL, cloud machines, and a daemon behind a custom socket are not continued. Neither is a chat that kept Claude's flags or other agent arguments, a chat Sheprd never saw live, or one started with `--cwd` in another folder.
+- Herdr 1 and tmux: `[chat.env]` variables are not set again.
+- Herdr 2: a chat converted from a terminal agent is not continued while the terminal's own shell still runs. On Windows, a tool that the old agent started may still run beside the new one.
 
 ## Reading a chat
 

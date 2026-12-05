@@ -16,12 +16,14 @@ and pane process ID. A Sheprd chat publishes its status, title and endpoint
 through the session environment, including while its view is detached. The
 tmux server owns the programs and their scrollback. Stopping that server or
 rebooting the host ends those processes. When an owning view reopens after a new
-host boot, the adapter recreates its managed shell or ACP chat with the same
-pane ID. A shell reopens in the folder it was last in: the desktop's inventory
+host boot, or after the server that ran it stopped within the same boot, the
+adapter recreates its managed shell or ACP chat with the same pane ID. A
+reopened chat helper first proves the previous helper and the agent it
+started gone. A shell reopens in the folder it was last in: the desktop's inventory
 saves a running shell's new folder to its recovery record when tmux reports
 that it moved. Tabs the desktop saved in a Herdr 1 workspace keep that backend,
 so the desktop starts Herdr 1 for them at launch even with tmux selected. The ACP helper records the endpoint, built-in agent, session ID and
-provider history directories and workspace labels on the machine that runs the chat. A tmux-enabled remote service also reopens recorded chats on startup after a host reboot, even with the desktop closed. It requires
+provider history directories and workspace labels on the machine that runs the chat. A tmux-enabled remote service also reopens recorded chats after a host reboot or a stopped server, at startup and every 30 seconds, even with the desktop closed. It requires
 the provider to load that exact session. Shell screen contents and arbitrary
 programs have no comparable continuation protocol.
 
@@ -46,7 +48,7 @@ turn and approvals can be implemented against the T3 server. The existing
 | Scheduled automations | `sheprd-automate/src/drive.rs` selects Herdr or herdr-core independently of the desktop preference | Extend the automation drive with the same owned-agent operations and persist the selected backend in each run. |
 | Converting an existing CLI agent into a chat | `sheprd-core-client/src/convert.rs` verifies the current process and its recorded conversation | Supply tmux process-bound session evidence before interrupting an agent or sending its resume command. |
 | Agent notes and remote browser requests | The desktop delivers notes and acknowledges remote requests through herdr-core | Route replies through the owning backend and verify that the same agent still owns the receiving pane. |
-| Recovery after stopping tmux within the same host boot | Automatic chat recovery is scoped to host reboots and saved owning panes | A same-boot restore needs proof that the old agent has exited. |
+| Recovery after only a tmux chat's helper is lost | A pane whose helper exits while its server runs shows as ended; recovery covers reboots and stopped servers | Treat a nonzero helper exit in a live server as loss, as herdr-core's kept terminals do, with the same guard against a running agent. |
 | Personal tmux servers | The desktop lists Sheprd's dedicated server | Moonmux demonstrates read-only discovery on other sockets. External pane identities need the host, server lifetime and pane ID, and explicit ownership before a destructive operation. |
 
 ## Where it stands

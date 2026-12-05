@@ -268,12 +268,25 @@ change. It is off by default.
 
 ## Chats after a reboot
 
-On a tmux-enabled build, opening a saved driving pane after its host reboots
-restarts the chat helper under the original terminal ID and endpoint. The
+On a tmux-enabled build, opening a saved driving pane after its host reboots,
+or after the tmux server that ran it stopped, restarts the chat helper under
+the original terminal ID and endpoint. Each recovery record's first line
+stamps the host boot and, when written inside the pane, that tmux server's
+PID: on the same boot, a record reopens only once that PID is no longer this
+user's process. Sheprd's server keeps running with no sessions
+(`exit-empty off`), so a view whose control client reports a bare `%exit`
+asks the server: a missing session ended the chat, while a missing server is
+a loss the view's next attach recovers. Claiming a record stamps the boot
+alone, so a helper that fails to resume is not started again until the chat
+reopens its session. The reopened helper holds `restore/tmux/<pane>.lock`,
+which the previous helper held for its whole life, and waits up to 10 s for
+the agent recorded in `<pane>.agent` (PID and OS birth token) and its process
+group to end; otherwise it refuses and starts no agent. A chat whose agent
+could not be recorded keeps no record. The
 helper asks the provider to load the exact recorded conversation. Native
 Codex and Claude read history from their session logs. ACP adapters can replay
 history through `session/load`. A provider that cannot load the saved session
-reports the failure. Closing a chat clears its continuation record. If the tmux-enabled remote service starts before the desktop, it resumes the recorded chats so paired clients can reconnect. Other shells wait for an owning desktop view.
+reports the failure. Closing a chat clears its continuation record. The tmux-enabled remote service resumes the recorded chats when it starts and every 30 seconds after, so paired clients can reconnect with the desktop closed. Other shells wait for an owning desktop view.
 
 For managed chats, Sheprd also keeps a private conversation checkpoint in
 `conversations` beside the restore directory. When a provider successfully
