@@ -9,7 +9,12 @@ use crate::{
     i18n::{self, fl},
 };
 use gpui::{prelude::*, *};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::OnceLock};
+
+fn default_config() -> &'static Config {
+    static DEFAULT: OnceLock<Config> = OnceLock::new();
+    DEFAULT.get_or_init(Config::default)
+}
 
 /// Scope filter tabs under the sidebar search box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -106,11 +111,11 @@ impl SettingsWindow {
 
     /// Number of currently available catalog settings differing from default.
     pub(super) fn modified_count(&self) -> usize {
-        let default = Config::default();
+        let default = default_config();
         catalog::CATALOG
             .iter()
             .filter(|entry| {
-                self.available(entry.availability) && self.is_modified_against(entry.id, &default)
+                self.available(entry.availability) && self.is_modified_against(entry.id, default)
             })
             .count()
     }
@@ -122,7 +127,7 @@ impl SettingsWindow {
             None if self.search_filter != Filter::All => (0..catalog::CATALOG.len()).collect(),
             None => return Vec::new(),
         };
-        let default = (self.search_filter == Filter::Modified).then(Config::default);
+        let default = (self.search_filter == Filter::Modified).then(default_config);
         candidates
             .into_iter()
             .filter(|index| {
@@ -130,9 +135,9 @@ impl SettingsWindow {
                     self.available(entry.availability)
                         && match self.search_filter {
                             Filter::All => true,
-                            Filter::Modified => default
-                                .as_ref()
-                                .is_some_and(|d| self.is_modified_against(entry.id, d)),
+                            Filter::Modified => {
+                                default.is_some_and(|d| self.is_modified_against(entry.id, d))
+                            }
                         }
                 })
             })

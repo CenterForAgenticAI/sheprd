@@ -100,8 +100,10 @@ impl SettingsWindow {
             .w_full()
             .min_w_0()
             .row()
+            .flex_wrap()
             .items_center()
-            .gap(px(10.))
+            .gap_x(px(10.))
+            .gap_y(px(2.))
             .px(px(2.))
             .mt(px(2.))
             .mb(px(4.))
@@ -112,6 +114,7 @@ impl SettingsWindow {
                 let accented = active && filter == Filter::Modified;
                 let id = format!("settings-filter-{}", filter.slug());
                 let selector = id.clone();
+                let label_selector = format!("{id}-label");
                 let count =
                     (filter == Filter::Modified && modified_count > 0).then_some(modified_count);
                 let indicator = if active {
@@ -161,7 +164,12 @@ impl SettingsWindow {
                     .when(!active, |tab| {
                         tab.hover(|tab| tab.text_color(rgb(theme.foreground)))
                     })
-                    .child(div().min_w_0().child(filter.label()))
+                    .child(
+                        div()
+                            .debug_selector(move || label_selector.clone())
+                            .min_w_0()
+                            .child(filter.label()),
+                    )
                     .children(count.map(|count| {
                         div()
                             .debug_selector(|| "settings-filter-modified-count".into())
