@@ -758,9 +758,10 @@ impl Render for SheprdWindow {
                 {
                     (self.render_app_tab(slot, &tab, cx), false)
                 }
-                (Shown::Page(_), Some(tab)) => {
-                    (self.render_browser(slot, &tab, owns_keyboard, cx), true)
-                }
+                (Shown::Page(_), Some(tab)) => (
+                    self.render_browser(slot, &tab, owns_keyboard, cx),
+                    !tab.place.is_editor(),
+                ),
                 (Shown::Elsewhere(tab), _) => match self.live_frame_of(tab, window_frame.clone()) {
                     Some(frame) => (
                         self.render_terminal_mirror(

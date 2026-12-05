@@ -30,3 +30,32 @@ fn a_flash_fades_in_takes_new_text_in_place_and_fades_out(cx: &mut TestAppContex
         assert!(view.flash_motion.leaving.is_none());
     });
 }
+
+#[gpui::test]
+fn an_editor_tab_draws_the_flash_overlay_without_a_browser_toolbar(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    cx.simulate_resize(gpui::size(px(1000.), px(640.)));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.live.snapshot = None;
+            view.live.missing_installation = true;
+            let (scope, workspace) = view.browser_key().expect("focused workspace");
+            let tab = crate::browser::Store::update(cx, |store| {
+                store.open_editor_tab(scope, &workspace, crate::browser::Editor::VsCode, None)
+            })
+            .expect("editor tab");
+            view.show_browser_tab(tab, window, cx);
+            view.show_flash(Flash::warning("cannot mirror"), cx);
+        });
+    });
+    cx.update(|window, cx| {
+        window.refresh();
+        let _ = cx.update_window(window.window_handle(), |_, window, cx| {
+            let _ = window.draw(cx);
+        });
+    });
+    assert!(
+        cx.debug_bounds("flash").is_some(),
+        "flash must paint over embedded editor tabs"
+    );
+}
