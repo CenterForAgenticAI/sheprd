@@ -513,6 +513,55 @@ impl Render for SidebarFixture {
     }
 }
 
+/// Render the actual status bar without the unrelated terminal canvas.
+#[cfg(test)]
+struct StatusBarFixture(Entity<SheprdWindow>);
+
+#[cfg(test)]
+impl Render for StatusBarFixture {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0.update(cx, |view, cx| view.render_status_bar(cx))
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn status_bar_fixture(
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<SheprdWindow>, &mut gpui::VisualTestContext) {
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| fixture_window(window, cx));
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        StatusBarFixture(view)
+    });
+    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    (view, cx)
+}
+
+#[cfg(test)]
+pub(crate) fn assert_operation_status_visible(
+    view: &Entity<SheprdWindow>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    if cx.debug_bounds("tab-operation-status").is_some() {
+        return;
+    }
+    let connection_status_drawn = cx.debug_bounds("connection-status").is_some();
+    let detail = cx.update(|_, cx| {
+        let view = view.read(cx);
+        format!(
+            "local_error={:?}, connection_message={:?}, script_slot_status={:?}, live_status={:?}, live_error={:?}, status_bar_visible={}, zen_layout={}, connection_status_drawn={connection_status_drawn}",
+            view.local_error,
+            view.connection_message(),
+            view.script_slot_status(),
+            view.live.status,
+            view.live.error,
+            view.status_bar_visible,
+            view.zen_layout(),
+        )
+    });
+    panic!("tab-operation-status missing: {detail}");
+}
+
 pub(crate) const REPO_KEY: &str = if cfg!(windows) {
     "C:/fixture/agent-launcher/.git"
 } else {
