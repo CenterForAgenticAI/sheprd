@@ -277,6 +277,10 @@ pub struct Config {
     /// reason.
     pub(crate) pane_keys: PaneKeys,
     pub(crate) px0: crate::px0::Config,
+    /// Keep every connected host's CPU and memory sampled, for the 90 days of
+    /// history the Devices overview's Capacity panel shows, even with
+    /// `show_system_load` off. On by default.
+    pub record_capacity: bool,
     /// Remote control from a phone, through the `herdr-remote-control` daemon.
     pub remote: RemoteConfig,
     /// Whether a linked worktree whose pull request is merged is removed, and
@@ -508,6 +512,7 @@ impl Default for Config {
             palette: crate::palette::PaletteConfig::default(),
             pane_keys: PaneKeys::new(),
             px0: crate::px0::Config::default(),
+            record_capacity: true,
             remote: RemoteConfig::default(),
             remove_merged_worktrees: false,
             show_agents: true,
@@ -855,6 +860,7 @@ impl Config {
         config.confirm_close_tab = settings.confirm_close_tab.unwrap_or(true);
         config.confirm_close_workspace = settings.confirm_close_workspace.unwrap_or(true);
         config.focus_follows_mouse = settings.focus_follows_mouse.unwrap_or(true);
+        config.record_capacity = settings.record_capacity.unwrap_or(true);
         config.remove_merged_worktrees = settings.remove_merged_worktrees.unwrap_or(false);
         config.show_agents = settings.show_agents.unwrap_or(true);
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);

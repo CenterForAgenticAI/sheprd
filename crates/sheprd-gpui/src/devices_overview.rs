@@ -9,6 +9,7 @@
 //! reads that prepared state only.
 // i18n: migrated
 
+mod capacity;
 mod chart;
 pub(crate) mod history;
 mod model;
@@ -18,6 +19,7 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use capacity::prepare;
 pub(crate) use chart::{padded, sparkline};
 pub(crate) use model::{Device, Link, Tally, online_tally};
 pub(crate) use view::Look;
@@ -56,6 +58,8 @@ pub(crate) struct TreeSearch {
 #[derive(Default)]
 pub(crate) struct Overview {
     pub(crate) history: history::History,
+    /// The Capacity panel's rows, read while a tab is open.
+    pub(crate) capacity: capacity::Prepared,
     pub(crate) pages: HashMap<TabId, Page>,
     pub(crate) tree_search: Option<TreeSearch>,
 }
@@ -181,6 +185,9 @@ impl SheprdWindow {
             .collect();
         for id in missing {
             self.ensure_overview_page(id, cx);
+        }
+        if !self.devices_overview.pages.is_empty() {
+            self.poll_capacity(false);
         }
         // Search fields follow a theme or font change.
         for page in self.devices_overview.pages.values() {

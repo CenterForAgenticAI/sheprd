@@ -37,10 +37,11 @@ impl SheprdWindow {
     }
 
     /// CPU, memory, GPU and disk space are sampled for every enabled host,
-    /// while they are shown, a Devices overview is open, or a host picker
-    /// ranks hosts by them.
+    /// while they are shown, recorded for the capacity history, a Devices
+    /// overview is open, or a host picker ranks hosts by them.
     pub(super) fn update_system_load(&mut self) -> bool {
         if !self.config.show_system_load
+            && !self.config.record_capacity
             && !self.config.gpu_sampled()
             && !self.config.disk_shown()
             && !self.devices_overview_open()

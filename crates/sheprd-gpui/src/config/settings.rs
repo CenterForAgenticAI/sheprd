@@ -55,6 +55,7 @@ pub(super) struct Settings {
     pub(super) palette: crate::palette::PaletteConfig,
     pub(super) pane_keys: PaneKeys,
     pub(super) px0: crate::px0::Config,
+    pub(super) record_capacity: Option<bool>,
     pub(super) remote: RemoteConfig,
     pub(super) remove_merged_worktrees: Option<bool>,
     pub(super) show_agents: Option<bool>,

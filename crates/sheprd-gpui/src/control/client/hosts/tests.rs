@@ -2,6 +2,7 @@
 use super::text;
 
 mod automation;
+mod capacity;
 mod gpu;
 mod local_ports;
 mod pr_create;

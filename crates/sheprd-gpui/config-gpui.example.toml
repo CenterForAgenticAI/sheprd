@@ -112,6 +112,11 @@ show_device_icons = true
 # on its sidebar row. Connected remote hosts are read over SSH every couple of
 # seconds; false stops all sampling. Also under Settings > Status bar.
 show_system_load = true
+# Keep each connected host's CPU and memory sampled while Sheprd runs, even
+# with show_system_load off, and keep 90 days of half-hourly busy peaks for
+# the Capacity panel of the Devices overview (state directory, capacity.json).
+# false stops recording; what is already recorded stays.
+record_capacity = true
 # GPU and video memory, from nvidia-smi, the amdgpu driver, or ioreg on a Mac.
 # show_gpu_load shows the selected host's in the status bar (Settings > Status
 # bar); show_sidebar_gpu_load shows each host's on a sidebar line under its

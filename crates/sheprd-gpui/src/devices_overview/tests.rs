@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 mod add_device;
+mod capacity;
 mod clock;
 mod en_xa;
 mod history;
