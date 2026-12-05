@@ -180,6 +180,8 @@ fn run_bytes(checkout: &Checkout, body: &str, limits: ScriptLimits) -> Result<Ve
         Host::Wsl(distro) => ScriptHost::Wsl(distro),
         #[cfg(feature = "azure")]
         Host::Azure { .. } => return Err(crate::Error::CloudHostUnsupported),
+        // The demo's hosts run no Git; `host_for` never names one.
+        Host::Demo => return Err(crate::Error::DemoHost),
     };
     let mut output = Vec::new();
     run_script(

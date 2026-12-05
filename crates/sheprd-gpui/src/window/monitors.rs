@@ -18,9 +18,7 @@ impl SheprdWindow {
             .show
             .then(|| self.endpoints.get(self.selected_endpoint))
             .flatten()
-            .and_then(|endpoint| crate::usage::Host::of(&endpoint.connection.target))
-            // The demo's sign-ins are made up; it reads none of the person's.
-            .filter(|_| !crate::demo::active());
+            .and_then(|endpoint| crate::usage::Host::of(&endpoint.connection.target));
         let granted = crate::usage::KeychainGrants::granted(cx);
         let changed = self.usage.poll(
             host,

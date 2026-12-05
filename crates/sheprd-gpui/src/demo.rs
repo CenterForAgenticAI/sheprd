@@ -48,6 +48,14 @@ pub(crate) fn current() -> Option<&'static Profile> {
     ACTIVE.get().map(|active| &active.profile)
 }
 
+/// Records in the demo's journal what an action of the app's own would
+/// have done, such as stopping a process; nothing outside the demo.
+pub(crate) fn record(effect: sheprd_demo::Effect, detail: String) {
+    if let Some((scene, server)) = ACTIVE.get().and_then(|active| active.servers.first()) {
+        server.journal().record(effect, scene.host(), None, detail);
+    }
+}
+
 /// The demo's other hosts, by name, in the order the device list shows
 /// them; none outside the demo.
 pub(crate) fn remote_hosts() -> Vec<&'static str> {
@@ -131,6 +139,7 @@ fn start(profile: Profile) -> Result<(), Error> {
     }
     sheprd_client::login_env::isolate();
     sheprd_credentials::seal_keyring();
+    sheprd_usage::demo_only();
     crate::app_icon::set_host(ICON_PNG, ICON_ICNS);
     let journal = sheprd_demo::Journal::to_file(&profile.journal())?;
     let mut servers = Vec::new();

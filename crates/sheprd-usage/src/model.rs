@@ -27,6 +27,8 @@ pub enum Host {
         account: String,
         id: String,
     },
+    /// Sheprd's demo: made-up reports, read from no sign-in.
+    Demo,
 }
 
 impl Host {
@@ -40,7 +42,7 @@ impl Host {
             #[cfg(feature = "cloud")]
             ConnectTarget::Cloud { .. } => None,
             // A demo host's sign-ins are made up; none of this machine's.
-            ConnectTarget::Demo { .. } => None,
+            ConnectTarget::Demo { .. } => Some(Self::Demo),
             ConnectTarget::Local | ConnectTarget::Session { .. } | ConnectTarget::Socket(_) => {
                 Some(Self::Local)
             }

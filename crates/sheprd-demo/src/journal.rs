@@ -38,6 +38,8 @@ pub enum Effect {
     Cancel,
     /// A chat's setting changed: its mode, model, or auto-accept.
     Setting,
+    /// A process signalled: stopped, paused, or resumed.
+    Signal,
 }
 
 /// One recorded effect.

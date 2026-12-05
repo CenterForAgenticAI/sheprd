@@ -21,6 +21,15 @@ Status, 2026-12-05:
   Prompts, answers, cancels, and settings are journaled, and a prompt gets a
   scripted reply. Chats on the other demo hosts would need a demo route for
   `Route::Remote`; those agents stay in their terminals for now.
+- Phase 4 is under way. Done so far:
+  - **Usage.** `sheprd_usage::demo_only()` answers every read with
+    made-up reports for Claude, Codex (near its limit), Cursor (with
+    on-demand spend), Copilot, and Gemini.
+  - **Load.** System load samples a made-up busy machine.
+  - **Ports.** Six made-up servers with pids no system hands out. Stop,
+    pause, and resume are journaled, never signalled.
+  - Still to do: pull requests, issues, and security (GitHub), Beads
+    tasks, traces, memory, and automations.
 
 ## Goal
 

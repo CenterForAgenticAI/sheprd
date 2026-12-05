@@ -224,7 +224,7 @@ impl Origin {
     pub(crate) fn new(host: &Host) -> Self {
         match host {
             // WSL forwards a distribution's localhost ports to this machine.
-            Host::Local | Host::Wsl(_) => Self::Local,
+            Host::Local | Host::Wsl(_) | Host::Demo => Self::Local,
             // Never scanned: `open` refuses it.
             #[cfg(feature = "azure")]
             Host::Azure { .. } => Self::Local,

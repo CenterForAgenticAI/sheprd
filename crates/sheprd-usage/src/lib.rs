@@ -9,6 +9,7 @@
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
 mod cookies;
+mod demo;
 mod error;
 pub mod model;
 pub mod pick;
@@ -543,6 +544,19 @@ fn spawn() -> Option<Worker> {
     }
 }
 
+static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Answers every read in this process with the demo's made-up reports,
+/// whatever host it names: Sheprd's demo turns it on before anything reads,
+/// so no sign-in, cookie, or network is ever touched there.
+pub fn demo_only() {
+    DEMO.store(true, std::sync::atomic::Ordering::Release);
+}
+
+fn demo() -> bool {
+    DEMO.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// Reads every provider on `host`, reporting each through `report` as it
 /// answers. A provider the config lists but the host has no sign-in for
 /// answers with what to set up, or that it waits on Keychain access. A
@@ -553,9 +567,25 @@ fn read(
     granted: &HashSet<Provider>,
     held: &HashSet<Provider>,
     cookies: &mut CookieJar,
-    report: impl FnMut(Provider, Result<Report>) -> bool,
+    mut report: impl FnMut(Provider, Result<Report>) -> bool,
 ) -> Result<()> {
     let mut exec = match host {
+        _ if demo() => {
+            for (provider, answer) in demo::reports(SystemTime::now()) {
+                if !report(provider, answer) {
+                    break;
+                }
+            }
+            return Ok(());
+        }
+        Host::Demo => {
+            for (provider, answer) in demo::reports(SystemTime::now()) {
+                if !report(provider, answer) {
+                    break;
+                }
+            }
+            return Ok(());
+        }
         Host::Local => Exec::Local,
         Host::Ssh(target) => Exec::Remote(Shell::connect(target)?),
         // A distribution is read as a Linux host, its sign-ins its own.
@@ -572,6 +602,12 @@ fn read(
 /// provider. Claude Code's and Codex's own sign-ins are read this way.
 /// `None` when this machine has no sign-in for it.
 pub fn read_quietly(provider: Provider, config: &UsageConfig) -> Option<Result<Report>> {
+    if demo() {
+        return demo::reports(SystemTime::now())
+            .into_iter()
+            .find(|(found, _)| *found == provider)
+            .map(|(_, report)| report);
+    }
     let mut exec = Exec::Local;
     let mut cookies = CookieJar::default();
     let mut probe = Probe::new(

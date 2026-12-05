@@ -165,6 +165,7 @@ enum Scanner {
 fn open(host: &Host, windows: bool) -> Result<Scanner> {
     match host {
         Host::Local if crate::demo::active() => Ok(Scanner::Demo),
+        Host::Demo => Ok(Scanner::Demo),
         Host::Local => local(),
         Host::Ssh(target) if windows => windows_scanner(target),
         // A Windows host's `cmd.exe` or PowerShell cannot start `/bin/sh`;
