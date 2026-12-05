@@ -145,16 +145,16 @@ a private `/tmp/sheprd-demo-<uid>` when its socket paths would not fit there
 what the demo app printed. It
 joins a made-up herdr-core, runs no program, reads none of your sign-ins,
 settings, or ports, and leaves your own sessions alone. The app menu's **Try
-the Demo…** and `sheprd --demo` open one too; in the demo, the menu and the
+the Demo** submenu and `sheprd --demo [--preset NAME]` open one too; in the demo, the menu and the
 violet strip at the window's foot offer **Start Over** and **Exit Demo**.
 These commands run here, whether or not your own Sheprd runs.
 
 | Command | What it does |
 | --- | --- |
 | `demo [status]` | Every demo profile, newest first: whether a demo runs in it, its process, and how many journal entries it holds |
-| `demo start` | Open a demo in a new profile; profiles no demo runs in are removed after two minutes |
+| `demo start [--preset starter\|team\|warrior]` | Open a demo in a new profile: `starter` is one computer with two projects, an agent in a chat (ACP) and one in its terminal (CLI); `team` (the default) is three hosts with agents of eight kinds; `warrior` is eight hosts and dozens of agents. Profiles no demo runs in are removed after two minutes |
 | `demo stop` | Ask every running demo to quit. Exits 4 when none runs |
-| `demo reset` | Stop running demos and open a fresh one |
+| `demo reset [--preset NAME]` | Stop running demos and open a fresh one, of the newest demo's preset unless another is named |
 | `demo journal [--lines N]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved (default 50 entries). Exits 4 when there is no demo |
 
 To drive a running demo, run any other command in its profile's environment:

@@ -105,6 +105,14 @@ impl Profile {
         ]
     }
 
+    /// The preset the demo was started with; the team when none is saved.
+    pub(crate) fn preset(&self) -> sheprd_demo::Preset {
+        std::fs::read_to_string(self.root.join("preset"))
+            .ok()
+            .and_then(|name| sheprd_demo::Preset::parse(name.trim()))
+            .unwrap_or_default()
+    }
+
     /// Makes the folders and the settings a demo opens with: herdr-core for
     /// every terminal.
     pub(super) fn create(&self) -> Result<(), Error> {
@@ -231,13 +239,14 @@ fn clean(home: &Path) {
 /// clearing away old profiles no demo runs in. Blocking: run it off the UI
 /// thread.
 #[cfg(unix)]
-pub(crate) fn launch(home: &Path) -> Result<Profile, Error> {
+pub(crate) fn launch(home: &Path, preset: sheprd_demo::Preset) -> Result<Profile, Error> {
     clean(home);
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
     let profile = Profile::new(home.join(format!("{stamp:x}-{:x}", std::process::id())));
     profile.create()?;
+    std::fs::write(profile.root.join("preset"), preset.name())?;
     let mut command = sheprd_client::new_command(std::env::current_exe()?);
     command.arg(FLAG).env_clear();
     for name in KEPT {
@@ -263,6 +272,6 @@ pub(crate) fn launch(home: &Path) -> Result<Profile, Error> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn launch(_home: &Path) -> Result<Profile, Error> {
+pub(crate) fn launch(_home: &Path, _preset: sheprd_demo::Preset) -> Result<Profile, Error> {
     Err(Error::Unsupported)
 }

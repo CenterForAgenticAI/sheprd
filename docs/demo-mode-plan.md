@@ -30,6 +30,23 @@ Status, 2026-12-05:
     pause, and resume are journaled, never signalled.
   - Still to do: pull requests, issues, and security (GitHub), Beads
     tasks, traces, memory, and automations.
+- **Presets** (the owner's ask, 2026-12-05): starter, team, and warrior. Every
+  preset shows agents in chats (ACP) and agents in their terminals (CLI).
+  - **starter:** one computer, two projects, Claude in a chat and OpenCode
+    in its terminal.
+  - **team:** the three hosts above.
+  - **warrior:** eight hosts and about fifty agents. Its extra projects come
+    from pools in `scenario/generated.rs`, and half the agents on its own
+    computer are chats from `chat/tasks.rs`.
+  - Chosen from the Try the Demo submenu, `sheprd demo start|reset
+    --preset`, or `sheprd --demo --preset`, and saved in the profile's
+    `preset` file. The banner names it.
+- **Performance finding from warrior** (debug build): the app sits near 100%
+  CPU while idle. Each attached herdr-core terminal's worker waits in
+  `sheprd_core_client::stream::Route::take` through crossbeam's
+  `recv_timeout`, which spins and yields (`Backoff::snooze`, `swtch_pri`)
+  before it parks. A few dozen terminals keep every core busy. This still
+  needs measuring in a release build, and is worth a fix in the client.
 
 ## Goal
 

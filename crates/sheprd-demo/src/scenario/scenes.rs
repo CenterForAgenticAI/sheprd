@@ -10,6 +10,34 @@ use sheprd_session::panes::Axis;
 
 type Result = std::result::Result<(), crate::Error>;
 
+/// The first look: one computer, two projects, and an agent of each way of
+/// running one: Claude in a chat (ACP), OpenCode in its own terminal (CLI).
+pub(super) fn starter(b: &mut Builder<'_>) -> Result {
+    let (api, cwd) = b.workspace("acme-api")?;
+    let claude = b.chat(&cwd, "claude", Story::RateLimits, true)?;
+    let tests = b.shell(&cwd, "cargo test", &TEST_RUN)?;
+    b.tab(&api, "Rate limits", claude, Some((Axis::Row, tests)))?;
+    let (web, cwd) = b.workspace("acme-web")?;
+    let opencode = b.agent(
+        &cwd,
+        "opencode",
+        Agent::new(
+            "opencode",
+            "OpenCode",
+            "sonnet",
+            "Fix the checkout button on mobile",
+            &[
+                "Read app/checkout/Button.tsx",
+                "Edit app/checkout/Button.tsx (+9 −4)",
+                "Run pnpm test checkout",
+            ],
+            Ending::Permission,
+        )
+        .at(1, 8),
+    )?;
+    b.tab(&web, "Checkout", opencode, None)
+}
+
 /// The demo's own computer: agents of four kinds across a web product.
 pub(super) fn studio(b: &mut Builder<'_>) -> Result {
     let (api, cwd) = b.workspace("acme-api")?;
@@ -189,7 +217,7 @@ pub(super) fn sprite(b: &mut Builder<'_>) -> Result {
     b.tab(&docs, "Webhooks", qwen, Some((Axis::Row, serve)))
 }
 
-const TEST_RUN: [&str; 14] = [
+pub(super) const TEST_RUN: [&str; 14] = [
     "   Compiling acme-api v0.4.2",
     "    Finished `test` profile in 3.84s",
     "     Running unittests src/lib.rs",
@@ -206,7 +234,7 @@ const TEST_RUN: [&str; 14] = [
     "test result: ok. 9 passed; 0 failed; finished in 0.21s",
 ];
 
-const LOG_TAIL: [&str; 10] = [
+pub(super) const LOG_TAIL: [&str; 10] = [
     "12:04:01 INFO  api  GET /health 200 1ms",
     "12:04:02 INFO  api  POST /login 200 38ms",
     "12:04:02 INFO  api  GET /v1/invoices 200 12ms",
@@ -219,7 +247,7 @@ const LOG_TAIL: [&str; 10] = [
     "12:04:09 INFO  api  GET /v1/invoices 200 11ms",
 ];
 
-const TRAINING: [&str; 10] = [
+pub(super) const TRAINING: [&str; 10] = [
     "epoch  1/40  loss 2.314  acc 0.112  lr 3.0e-4  41s",
     "epoch  2/40  loss 1.902  acc 0.287  lr 3.0e-4  40s",
     "epoch  3/40  loss 1.511  acc 0.441  lr 3.0e-4  40s",
@@ -232,7 +260,7 @@ const TRAINING: [&str; 10] = [
     "epoch  9/40  loss 0.668  acc 0.779  lr 2.6e-4  40s",
 ];
 
-const PYTEST_FAIL: [&str; 9] = [
+pub(super) const PYTEST_FAIL: [&str; 9] = [
     "============ test session starts ============",
     "collected 42 items",
     "tests/test_loader.py ........F",
@@ -244,7 +272,7 @@ const PYTEST_FAIL: [&str; 9] = [
     "========= 1 FAILED, 8 passed in 2.31s =========",
 ];
 
-const DOCS_SERVER: [&str; 6] = [
+pub(super) const DOCS_SERVER: [&str; 6] = [
     "> docs@1.8.0 docs:dev",
     "  VitePress dev server running at:",
     "  ➜  Local:   http://localhost:5173/",

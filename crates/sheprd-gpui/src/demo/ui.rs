@@ -38,12 +38,10 @@ pub(crate) fn banner() -> Option<Div> {
             .bg(rgb(0x5b4bdb))
             .text_color(rgb(0xffffff))
             .text_size(px(12.))
-            .child(
-                div()
-                    .flex_none()
-                    .font_weight(FontWeight::BOLD)
-                    .child(fl!("demo-banner-title")),
-            )
+            .child(div().flex_none().font_weight(FontWeight::BOLD).child(fl!(
+                "demo-banner-title",
+                preset = preset_name(super::preset().unwrap_or_default())
+            )))
             .child(
                 div()
                     .flex_1()
@@ -79,15 +77,36 @@ fn button(
     )
 }
 
-/// The app menu's demo items, under About.
+/// The app menu's demo items, under About: in the demo, starting over and
+/// leaving; elsewhere, Try the Demo with a preset to pick.
 pub(crate) fn menu_items() -> Vec<MenuItem> {
     if super::active() {
-        vec![
+        return vec![
             MenuItem::action(fl!("demo-reset"), crate::actions::ResetDemo),
             MenuItem::action(fl!("demo-exit"), crate::actions::ExitDemo),
-        ]
-    } else {
-        vec![MenuItem::action(fl!("demo-try"), crate::actions::TryDemo)]
+        ];
+    }
+    let presets = sheprd_demo::Preset::ALL
+        .into_iter()
+        .map(|preset| MenuItem::action(preset_label(preset), crate::actions::TryDemo { preset }));
+    vec![MenuItem::submenu(Menu::new(fl!("demo-try")).items(presets))]
+}
+
+/// A preset's name, as the banner shows it.
+pub(crate) fn preset_name(preset: sheprd_demo::Preset) -> String {
+    match preset {
+        sheprd_demo::Preset::Starter => fl!("demo-preset-starter"),
+        sheprd_demo::Preset::Team => fl!("demo-preset-team"),
+        sheprd_demo::Preset::Warrior => fl!("demo-preset-warrior"),
+    }
+}
+
+/// A preset's menu item: its name and what it shows.
+fn preset_label(preset: sheprd_demo::Preset) -> String {
+    match preset {
+        sheprd_demo::Preset::Starter => fl!("demo-preset-starter-item"),
+        sheprd_demo::Preset::Team => fl!("demo-preset-team-item"),
+        sheprd_demo::Preset::Warrior => fl!("demo-preset-warrior-item"),
     }
 }
 
@@ -101,10 +120,12 @@ fn flash_all(flash: &Flash, cx: &mut App) {
 
 /// Starts a demo beside this app: says so at once, then reports whether it
 /// started.
-pub(crate) fn try_demo(cx: &mut App) {
+pub(crate) fn try_demo(preset: sheprd_demo::Preset, cx: &mut App) {
     flash_all(&Flash::hint(fl!("demo-starting")), cx);
     let started =
-        cx.background_spawn(async { super::home().and_then(|home| super::launch(&home)) });
+        cx.background_spawn(
+            async move { super::home().and_then(|home| super::launch(&home, preset)) },
+        );
     cx.spawn(async move |cx| {
         let result = started.await;
         cx.update(|cx| match result {
@@ -125,8 +146,11 @@ pub(crate) fn reset(cx: &mut App) {
         return;
     }
     cx.refresh_windows();
+    let preset = super::preset().unwrap_or_default();
     let started =
-        cx.background_spawn(async { super::home().and_then(|home| super::launch(&home)) });
+        cx.background_spawn(
+            async move { super::home().and_then(|home| super::launch(&home, preset)) },
+        );
     cx.spawn(async move |cx| {
         let result = started.await;
         cx.update(|cx| match result {

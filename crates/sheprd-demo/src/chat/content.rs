@@ -2,7 +2,10 @@
 //! turn each one is in, and the replies a prompt gets. Every name and file
 //! is invented.
 
-use super::Step;
+use super::{
+    Step,
+    tasks::{TASKS, Task},
+};
 use sheprd_chat_protocol::{PlanStatus, ToolContent, ToolKind};
 
 /// One chat's conversation.
@@ -12,6 +15,8 @@ pub(crate) enum Story {
     RateLimits,
     /// Codex migrating billing tables, asking before it touches the database.
     Billing,
+    /// A generated project's chat: [`super::tasks::TASKS`]'s row, wrapping.
+    Task(u8),
 }
 
 impl Story {
@@ -19,6 +24,7 @@ impl Story {
         match self {
             Self::RateLimits => "Claude",
             Self::Billing => "Codex",
+            Self::Task(index) => task(index).agent,
         }
     }
 
@@ -27,6 +33,7 @@ impl Story {
         match self {
             Self::RateLimits => "claude",
             Self::Billing => "codex",
+            Self::Task(index) => task(index).app,
         }
     }
 
@@ -34,6 +41,7 @@ impl Story {
         match self {
             Self::RateLimits => "Add rate limiting to the login endpoint",
             Self::Billing => "Migrate the billing tables",
+            Self::Task(index) => task(index).title,
         }
     }
 
@@ -70,6 +78,7 @@ impl Story {
                     ),
                 ],
             )],
+            Self::Task(index) => task(index).history(),
         }
     }
 
@@ -84,6 +93,7 @@ impl Story {
                 "Move billing amounts to integer cents and round half to even everywhere.",
                 billing(),
             ),
+            Self::Task(index) => (task(index).title, task(index).opening()),
         }
     }
 
@@ -93,6 +103,7 @@ impl Story {
         let path = match self {
             Self::RateLimits => "src/auth/limits.rs",
             Self::Billing => "src/billing/round.rs",
+            Self::Task(_) => "src/lib.rs",
         };
         vec![
             Step::Think("Let me look at what that touches before changing anything."),
@@ -216,4 +227,9 @@ fn diff(path: &str, old: Option<&str>, new: &str) -> ToolContent {
         old: old.map(str::to_owned),
         path: path.to_owned(),
     }
+}
+
+/// The generated chat `index` names, wrapping round the table.
+fn task(index: u8) -> &'static Task {
+    &TASKS[usize::from(index) % TASKS.len()]
 }

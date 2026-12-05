@@ -7,6 +7,7 @@
 //! have done goes to the journal.
 
 mod content;
+pub(crate) mod tasks;
 
 use crate::{
     journal::{Effect, Journal},

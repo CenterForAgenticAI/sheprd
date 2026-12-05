@@ -9,6 +9,7 @@ use serde::Serialize;
 #[derive(Serialize)]
 struct Shown {
     profile: String,
+    preset: &'static str,
     running: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
@@ -19,6 +20,7 @@ struct Shown {
 fn shown(profile: &demo::Profile) -> Shown {
     Shown {
         profile: profile.root().display().to_string(),
+        preset: profile.preset().name(),
         running: profile.running(),
         pid: profile.pid(),
         journal: profile.journal().display().to_string(),
@@ -29,7 +31,7 @@ fn shown(profile: &demo::Profile) -> Shown {
 pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Output> {
     let home = demo::home()?;
     match command {
-        DemoCommand::Start => started(&demo::launch(&home)?),
+        DemoCommand::Start { preset } => started(&demo::launch(&home, preset)?),
         DemoCommand::Status => {
             let all: Vec<Shown> = demo::profiles(&home).iter().map(shown).collect();
             let text = if all.is_empty() {
@@ -44,8 +46,8 @@ pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Ou
                             "stopped"
                         };
                         format!(
-                            "{state:<8} {} ({} journal entries)",
-                            profile.profile, profile.entries
+                            "{state:<8} {:<8} {} ({} journal entries)",
+                            profile.preset, profile.profile, profile.entries
                         )
                     })
                     .collect::<Vec<_>>()
@@ -61,13 +63,16 @@ pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Ou
                 &stopped,
             )
         }
-        DemoCommand::Reset => {
+        DemoCommand::Reset { preset } => {
+            let preset = preset
+                .or_else(|| demo::profiles(&home).first().map(demo::Profile::preset))
+                .unwrap_or_default();
             // Nothing running is fine: reset then just starts one.
             match stop(&home) {
                 Ok(_) | Err(crate::Error::Demo(demo::Error::NotRunning)) => {}
                 Err(error) => return Err(error),
             }
-            started(&demo::launch(&home)?)
+            started(&demo::launch(&home, preset)?)
         }
         DemoCommand::Journal { lines } => journal(&home, lines),
     }

@@ -33,10 +33,16 @@ const ICON_ICNS: &[u8] = &[];
 /// each scene, the first this computer's.
 struct Active {
     profile: Profile,
+    preset: sheprd_demo::Preset,
     servers: Vec<(sheprd_demo::Scene, sheprd_demo::Server)>,
 }
 
 static ACTIVE: OnceLock<Active> = OnceLock::new();
+
+/// The preset the demo app opened with; `None` outside the demo.
+pub(crate) fn preset() -> Option<sheprd_demo::Preset> {
+    ACTIVE.get().map(|active| active.preset)
+}
 
 /// Whether this process is the demo app.
 pub(crate) fn active() -> bool {
@@ -111,12 +117,22 @@ pub(crate) fn enter(args: &mut Vec<OsString>) -> Option<ExitCode> {
         return None;
     }
     args.remove(0);
-    let result = match std::env::var_os(profile::VARIABLE) {
-        None => home().and_then(|home| launch(&home)).map(|profile| {
+    let preset = match preset_option(args) {
+        Ok(preset) => preset,
+        Err(name) => {
             // i18n: data
-            println!("Started the Sheprd demo in {}", profile.root().display());
-            Some(ExitCode::SUCCESS)
-        }),
+            eprintln!("sheprd --demo: unknown preset {name:?}; use starter, team, or warrior");
+            return Some(ExitCode::from(2));
+        }
+    };
+    let result = match std::env::var_os(profile::VARIABLE) {
+        None => home()
+            .and_then(|home| launch(&home, preset))
+            .map(|profile| {
+                // i18n: data
+                println!("Started the Sheprd demo in {}", profile.root().display());
+                Some(ExitCode::SUCCESS)
+            }),
         Some(root) => start(Profile::new(PathBuf::from(root))).map(|()| None),
     };
     result.unwrap_or_else(|error| {
@@ -124,6 +140,21 @@ pub(crate) fn enter(args: &mut Vec<OsString>) -> Option<ExitCode> {
         eprintln!("sheprd --demo: {error}");
         Some(ExitCode::FAILURE)
     })
+}
+
+/// `--preset NAME` at the head of `args`, taken from them; the team when
+/// none is given, and the name when it is none of the presets.
+fn preset_option(args: &mut Vec<OsString>) -> Result<sheprd_demo::Preset, String> {
+    if args.first().is_none_or(|arg| arg != "--preset") {
+        return Ok(sheprd_demo::Preset::default());
+    }
+    args.remove(0);
+    let name = if args.is_empty() {
+        String::new()
+    } else {
+        args.remove(0).to_string_lossy().into_owned()
+    };
+    sheprd_demo::Preset::parse(&name).ok_or(name)
 }
 
 /// Inside the demo app: seals it off and starts its core.
@@ -142,8 +173,9 @@ fn start(profile: Profile) -> Result<(), Error> {
     sheprd_usage::demo_only();
     crate::app_icon::set_host(ICON_PNG, ICON_ICNS);
     let journal = sheprd_demo::Journal::to_file(&profile.journal())?;
+    let preset = profile.preset();
     let mut servers = Vec::new();
-    for scene in sheprd_demo::Scene::ALL {
+    for scene in preset.scenes() {
         // Chats listen where the app looks for this computer's; another
         // host's agents stay in their terminals.
         let chats = servers
@@ -166,7 +198,11 @@ fn start(profile: Profile) -> Result<(), Error> {
     // Tells `sheprd demo status` and the opt-in demo check which process
     // to look at.
     std::fs::write(profile.root().join("pid"), std::process::id().to_string())?;
-    let _ = ACTIVE.set(Active { profile, servers });
+    let _ = ACTIVE.set(Active {
+        profile,
+        preset,
+        servers,
+    });
     Ok(())
 }
 

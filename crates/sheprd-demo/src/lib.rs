@@ -12,7 +12,7 @@ mod world;
 mod tests;
 
 pub use journal::{Effect, Entry, Journal};
-pub use scenario::Scene;
+pub use scenario::{Preset, Scene};
 
 use std::{
     path::{Path, PathBuf},

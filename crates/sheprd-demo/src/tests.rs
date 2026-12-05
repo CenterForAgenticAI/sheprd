@@ -205,7 +205,8 @@ fn wait_for(done: impl Fn() -> bool) {
 #[test]
 fn every_scene_serves_over_a_socket_pair_with_agents_and_workspaces() {
     let dir = tempfile::tempdir().unwrap();
-    for scene in Scene::ALL {
+    let scenes = Preset::ALL.into_iter().flat_map(Preset::scenes);
+    for scene in scenes {
         let host = Host {
             name: scene.host().into(),
             scene,
@@ -301,4 +302,45 @@ fn a_chat_serves_its_transcript_and_records_prompts_and_answers() {
     assert!(demo.server.journal().deliveries().iter().any(|entry| {
         entry.effect == Effect::Send && entry.detail.contains("Also log blocked tries")
     }));
+}
+
+/// Each preset's agents, counted as terminal (CLI) agents and chats (ACP).
+#[cfg(unix)]
+fn census(preset: Preset) -> (usize, usize) {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut cli, mut acp) = (0, 0);
+    for (index, scene) in preset.scenes().into_iter().enumerate() {
+        let host = Host {
+            name: scene.host().into(),
+            scene,
+            projects: dir.path().join(scene.host()),
+            chats: (index == 0).then(|| dir.path().join("acp")),
+        };
+        let server = Server::new(&host, Journal::default()).unwrap();
+        let core = Core::over_stream(server.connect().unwrap()).unwrap();
+        for terminal in core.list(false).unwrap().terminals {
+            if terminal.labels.contains_key(sheprd_chat_protocol::TOKEN) {
+                acp += 1;
+            } else if terminal.status.is_some() {
+                cli += 1;
+            }
+        }
+    }
+    (cli, acp)
+}
+
+#[cfg(unix)]
+#[test]
+fn every_preset_shows_both_terminal_agents_and_chats_and_grows() {
+    let starter = census(Preset::Starter);
+    assert_eq!(starter, (1, 1), "a first look: one of each");
+    let team = census(Preset::Team);
+    let warrior = census(Preset::Warrior);
+    assert!(team.0 > starter.0 && team.1 > starter.1, "{team:?}");
+    assert!(warrior.0 + warrior.1 >= 40, "{warrior:?}");
+    assert!(warrior.1 > team.1, "{warrior:?}");
+    assert_eq!(Preset::Warrior.scenes().len(), 8);
+    for preset in Preset::ALL {
+        assert_eq!(Preset::parse(preset.name()), Some(preset));
+    }
 }

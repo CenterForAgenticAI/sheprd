@@ -2,6 +2,7 @@
 //! and the agents and shells at work in them, one scene for each demo host.
 //! Every name is invented.
 
+mod generated;
 mod scenes;
 
 use crate::{
@@ -15,37 +16,92 @@ use sheprd_session::{
 };
 use std::{collections::BTreeMap, path::Path};
 
+/// How much a demo shows: from a first look to a crowd.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Preset {
+    /// One computer, two projects, an agent in a chat and one in a terminal.
+    Starter,
+    /// Three hosts and seven projects, chats and terminal agents of eight
+    /// kinds.
+    #[default]
+    Team,
+    /// Eight hosts, dozens of projects and agents.
+    Warrior,
+}
+
+impl Preset {
+    pub const ALL: [Self; 3] = [Self::Starter, Self::Team, Self::Warrior];
+
+    /// Its name on the command line.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Starter => "starter",
+            Self::Team => "team",
+            Self::Warrior => "warrior",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|preset| preset.name() == name)
+    }
+
+    /// Its hosts' scenes, the demo's own computer first.
+    pub fn scenes(self) -> Vec<Scene> {
+        match self {
+            Self::Starter => vec![Scene::Starter],
+            Self::Team => vec![Scene::Studio, Scene::BuildBox, Scene::Sprite],
+            Self::Warrior => [Scene::Command, Scene::BuildBox, Scene::Sprite]
+                .into_iter()
+                .chain((0..generated::FLEET.len()).map(|host| Scene::Fleet(host as u8)))
+                .collect(),
+        }
+    }
+}
+
 /// What a demo host opens with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
+    /// The starter's computer: two projects and two agents.
+    Starter,
     /// The demo's own computer: a web product's API, front end, and
     /// infrastructure.
     Studio,
+    /// The warrior's own computer: the studio and many more projects.
+    Command,
     /// A Linux build machine: a training pipeline and its data jobs.
     BuildBox,
     /// A cloud sandbox: a landing page and the docs site.
     Sprite,
+    /// One of the warrior's other hosts, by its index.
+    Fleet(u8),
 }
 
 impl Scene {
-    /// Every scene, the demo's own computer first.
-    pub const ALL: [Self; 3] = [Self::Studio, Self::BuildBox, Self::Sprite];
-
     /// The projects it shows, as folders under the host's `projects`.
-    pub fn projects(self) -> &'static [&'static str] {
+    pub fn projects(self) -> Vec<String> {
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         match self {
-            Self::Studio => &["acme-api", "acme-web", "infra"],
-            Self::BuildBox => &["ml-pipeline", "data-etl"],
-            Self::Sprite => &["landing-page", "docs-site"],
+            Self::Starter => names(&["acme-api", "acme-web"]),
+            Self::Studio => names(&["acme-api", "acme-web", "infra"]),
+            Self::Command => {
+                let mut all: Vec<String> = names(&["acme-api", "acme-web", "infra"]);
+                all.extend(generated::local_names());
+                all
+            }
+            Self::BuildBox => names(&["ml-pipeline", "data-etl"]),
+            Self::Sprite => names(&["landing-page", "docs-site"]),
+            Self::Fleet(host) => generated::fleet_names(host),
         }
     }
 
     /// The host's name.
     pub fn host(self) -> &'static str {
         match self {
-            Self::Studio => "demo-studio",
+            Self::Starter | Self::Studio | Self::Command => "demo-studio",
             Self::BuildBox => "build-box",
             Self::Sprite => "gpu-sprite",
+            Self::Fleet(host) => generated::FLEET[usize::from(host) % generated::FLEET.len()],
         }
     }
 }
@@ -66,9 +122,12 @@ pub(crate) fn populate(
         tabs: 0,
     };
     match scene {
+        Scene::Starter => scenes::starter(&mut builder)?,
         Scene::Studio => scenes::studio(&mut builder)?,
+        Scene::Command => generated::command(&mut builder)?,
         Scene::BuildBox => scenes::build_box(&mut builder)?,
         Scene::Sprite => scenes::sprite(&mut builder)?,
+        Scene::Fleet(host) => generated::fleet(&mut builder, host)?,
     }
     let value = builder.spaces.to_value()?;
     builder.world.set_doc(DOC, value);
