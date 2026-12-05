@@ -12,6 +12,14 @@ use gpui::{ClipboardItem, Context};
 use sheprd_client::{ConnectTarget, RemoteHost};
 use std::time::Instant;
 
+impl super::Endpoint {
+    /// Whether this endpoint is allowed to connect: enabled, not detached by
+    /// the user, and not suspended.
+    pub(crate) fn active(&self) -> bool {
+        self.enabled && !self.detached && !self.suspended()
+    }
+}
+
 impl SheprdWindow {
     /// `request`'s answer in `answer`'s slot once it has arrived, cleared
     /// from the selected connection's mailbox too so later updates do not

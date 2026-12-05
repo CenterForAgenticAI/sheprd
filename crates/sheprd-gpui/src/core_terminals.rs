@@ -690,6 +690,7 @@ impl SheprdWindow {
             choice,
             cx,
         );
+        self.flash_herdr_app_refused(cx);
     }
 
     /// Starts `spawn` in herdr-core for `purpose`, once the hub of its

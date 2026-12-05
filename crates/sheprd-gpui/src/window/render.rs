@@ -687,7 +687,11 @@ impl Render for SheprdWindow {
                         .when_some(find_bar, |terminal, bar| terminal.child(bar))
                         .when_some(terminal_note, |terminal, note| terminal.child(note))
                         .when_some(copy_badge, |terminal, badge| terminal.child(badge))
-                        .children(self.render_flash()),
+                        .children(
+                            terminal_slot
+                                .filter(|slot| self.flash_in_slot(*slot))
+                                .and_then(|_| self.render_flash()),
+                        ),
                 )
             });
         // A focus handle belongs to one element: the terminal when drawn,
@@ -715,21 +719,28 @@ impl Render for SheprdWindow {
                     .cloned(),
                 _ => None,
             };
-            let body = match (&shown, tab) {
+            let (body, carries_flash) = match (&shown, tab) {
                 // No Herdr 1 is installed: herdr-core's shell stands in.
                 (Shown::Terminal, _)
                     if terminal_slot == Some(slot) && self.core_fallback_view().is_some() =>
                 {
-                    self.draw_core_fallback()
-                        .unwrap_or_else(|| div().into_any_element())
+                    (
+                        self.draw_core_fallback()
+                            .unwrap_or_else(|| div().into_any_element()),
+                        false,
+                    )
                 }
-                (Shown::Terminal, _) if terminal_slot == Some(slot) => terminal
-                    .take()
-                    .map(IntoElement::into_any_element)
-                    .unwrap_or_else(|| div().into_any_element()),
-                (Shown::Terminal, _) if self.shows_parked_terminal(slot.id, cx) => {
-                    self.render_parked_terminal(slot, parked_font.clone(), cell_height, cx)
-                }
+                (Shown::Terminal, _) if terminal_slot == Some(slot) => (
+                    terminal
+                        .take()
+                        .map(IntoElement::into_any_element)
+                        .unwrap_or_else(|| div().into_any_element()),
+                    true,
+                ),
+                (Shown::Terminal, _) if self.shows_parked_terminal(slot.id, cx) => (
+                    self.render_parked_terminal(slot, parked_font.clone(), cell_height, cx),
+                    false,
+                ),
                 // Orchestrator tabs are dropped on load and never opened.
                 (Shown::Page(_), Some(tab))
                     if matches!(
@@ -737,7 +748,7 @@ impl Render for SheprdWindow {
                         Some(crate::browser::Location::Orchestrator { .. })
                     ) =>
                 {
-                    div().into_any_element()
+                    (div().into_any_element(), false)
                 }
                 (Shown::Page(_), Some(tab))
                     if tab
@@ -745,22 +756,33 @@ impl Render for SheprdWindow {
                         .as_ref()
                         .is_some_and(|location| !location.is_page()) =>
                 {
-                    self.render_app_tab(slot, &tab, cx)
+                    (self.render_app_tab(slot, &tab, cx), false)
                 }
-                (Shown::Page(_), Some(tab)) => self.render_browser(slot, &tab, owns_keyboard, cx),
+                (Shown::Page(_), Some(tab)) => (
+                    self.render_browser(slot, &tab, owns_keyboard, cx),
+                    !tab.place.is_editor(),
+                ),
                 (Shown::Elsewhere(tab), _) => match self.live_frame_of(tab, window_frame.clone()) {
-                    Some(frame) => self.render_terminal_mirror(
-                        slot,
-                        Some(frame),
-                        parked_font.clone(),
-                        cell_height,
-                        cx,
+                    Some(frame) => (
+                        self.render_terminal_mirror(
+                            slot,
+                            Some(frame),
+                            parked_font.clone(),
+                            cell_height,
+                            cx,
+                        ),
+                        false,
                     ),
-                    None => self.render_stand_in(slot, &shown, owns_keyboard, cx),
+                    None => (self.render_stand_in(slot, &shown, owns_keyboard, cx), true),
                 },
-                _ => self.render_stand_in(slot, &shown, owns_keyboard, cx),
+                _ => (self.render_stand_in(slot, &shown, owns_keyboard, cx), true),
             };
             let body = self.with_backend_label(body, &shown, slot, terminal_slot == Some(slot), cx);
+            let body = if carries_flash {
+                body
+            } else {
+                self.with_flash(body, slot)
+            };
             let ends = merged.then(|| crate::titlebar::Ends::of(slot.index, count));
             let reach = Reach::of(&pages, slot.index);
             groups.push(self.render_group(slot, body, ends, reach, window, cx));
