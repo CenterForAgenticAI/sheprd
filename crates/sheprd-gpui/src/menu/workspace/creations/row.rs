@@ -3,12 +3,13 @@
 //! bar; or why it failed, with Retry and Dismiss.
 
 use super::{Creation, Phase};
+use crate::control::protocol::work::ProgressState;
 use crate::{
     SheprdWindow,
     config::{FontConfig, Theme, corners},
     direction::Logical,
     i18n::fl,
-    progress::{self, Progress},
+    sidebar::progress,
 };
 use gpui::{prelude::*, *};
 
@@ -144,7 +145,6 @@ impl SheprdWindow {
                 })
             })
             .child(state.clone());
-        let bar_name: &'static str = "worktree-creations-progress";
         div()
             .id(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
@@ -166,16 +166,15 @@ impl SheprdWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(head)
             .child(detail)
+            // Git reports nothing until it is done, so the bar shows only
+            // that the work goes on, as `sheprd progress busy` does.
             .when(failed.is_none(), |row| {
-                row.child(
-                    progress::bar(
-                        bar_name,
-                        Progress::Busy,
-                        rgb(theme.primary()).into(),
-                        rgb(theme.active).into(),
-                    )
-                    .h(px(3.)),
-                )
+                row.child(progress::bar(
+                    &format!("creation-{key}"),
+                    ProgressState::Busy,
+                    3.,
+                    theme,
+                ))
             })
     }
 }

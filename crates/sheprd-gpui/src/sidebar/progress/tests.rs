@@ -38,3 +38,26 @@ fn a_tooltip_names_the_amount_after_the_status() {
     assert_eq!(worded(Some("Idle".into()), None).as_deref(), Some("Idle"));
     assert_eq!(worded(None, None), None);
 }
+
+/// Busy work's segment sweeps the whole track and back without leaving it,
+/// and rests, as under Reduce Motion, where a still busy bar draws it.
+#[test]
+fn a_busy_segment_sweeps_the_track_from_where_it_rests() {
+    let (rest, share) = span(ProgressState::Busy);
+    assert!((sweep(0.) - rest).abs() < f32::EPSILON);
+    let starts: Vec<f32> = (0..=100).map(|step| sweep(step as f32 / 100.)).collect();
+    assert!(
+        starts
+            .iter()
+            .all(|start| *start >= -1e-4 && start + share <= 1. + 1e-4)
+    );
+    let least = starts.iter().copied().fold(f32::MAX, f32::min);
+    let most = starts.iter().copied().fold(f32::MIN, f32::max);
+    assert!(least < 0.01 && most + share > 0.99, "{least}..{most}");
+}
+
+#[test]
+fn a_busy_ring_turns_within_one_round() {
+    let turn = turned();
+    assert!((0. ..1.).contains(&turn));
+}

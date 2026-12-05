@@ -1,14 +1,23 @@
 //! Progress an agent reported on a space with `sheprd progress`, in the
 //! pieces each layout draws it with: the amount as text, a bar or meter, a
 //! wash behind the row, and a ring around a mark. Every piece takes the
-//! room it is given and none changes a row's height.
+//! room it is given and none changes a row's height. Work with no known end
+//! keeps moving, so it never looks stalled; under Reduce Motion it rests
+//! where its segment starts.
 
 use super::{glyph_width, label_text};
 use crate::config::{FontConfig, Theme};
 use crate::control::protocol::work::{Progress, ProgressState};
 use crate::direction::Logical;
 use gpui::{prelude::*, *};
-use std::time::Instant;
+use std::{
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
+
+/// How long busy work's segment takes to sweep the track and come back, or
+/// its arc to turn once round a ring.
+const SWEEP: Duration = Duration::from_millis(1600);
 
 /// What `workspace` on host `host` (its endpoint ID) shows now.
 pub(super) fn of<'a>(cx: &'a App, host: &str, workspace: &str) -> Option<&'a Progress> {
@@ -23,6 +32,32 @@ fn span(state: ProgressState) -> (f32, f32) {
         ProgressState::Done => (0., 1.),
         other => (0., f32::from(other.percent().unwrap_or(0).min(100)) / 100.),
     }
+}
+
+/// Where busy work's segment starts at `turn` of its sweep: from the start
+/// of the track to its end and back, at rest where [`span`] places it.
+fn sweep(turn: f32) -> f32 {
+    let (rest, share) = span(ProgressState::Busy);
+    let reach = (1. - share) / 2.;
+    rest + reach * (turn * std::f32::consts::TAU).sin()
+}
+
+/// A busy segment as `fill`, moved along its track.
+fn swept(key: &str, piece: &str, fill: Div) -> AnyElement {
+    fill.with_animation(
+        ElementId::Name(format!("progress-{piece}-busy-{key}").into()),
+        Animation::new(crate::motion::duration(SWEEP)).repeat(),
+        |fill, turn| fill.inset_s(relative(sweep(turn))),
+    )
+    .into_any_element()
+}
+
+/// How far round a ring busy work's arc has turned, from one clock every
+/// ring shares, so rings drawn together turn together.
+fn turned() -> f32 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let elapsed = START.get_or_init(Instant::now).elapsed();
+    (elapsed.as_secs_f32() / SWEEP.as_secs_f32()).fract()
 }
 
 /// The hue of the filled part and the amount: the accent while running,
@@ -84,8 +119,16 @@ fn translucent(color: u32, alpha: u8) -> Rgba {
 
 /// A rounded track as wide as its parent, `height` tall, filled as far as
 /// the work has come.
-pub(super) fn bar(key: &str, state: ProgressState, height: f32, theme: &Theme) -> Div {
+pub(crate) fn bar(key: &str, state: ProgressState, height: f32, theme: &Theme) -> Div {
     let (start, share) = span(state);
+    let fill = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .inset_s(relative(start))
+        .w(relative(share.max(0.02)))
+        .rounded_full()
+        .bg(rgb(color(state, theme)));
     div()
         .debug_selector(|| format!("progress-bar-{key}"))
         .relative()
@@ -93,32 +136,34 @@ pub(super) fn bar(key: &str, state: ProgressState, height: f32, theme: &Theme) -
         .h(px(height))
         .flex_none()
         .rounded_full()
+        .overflow_hidden()
         .bg(track(theme))
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .inset_s(relative(start))
-                .w(relative(share.max(0.02)))
-                .rounded_full()
-                .bg(rgb(color(state, theme))),
-        )
+        .child(match state {
+            ProgressState::Busy => swept(key, "bar", fill),
+            _ => fill.into_any_element(),
+        })
 }
 
 /// A translucent fill behind a row's content, from its start as far as the
 /// work has come. The caller places it first, so text draws over it.
 pub(super) fn wash(key: &str, state: ProgressState, radius: f32, theme: &Theme) -> Div {
     let (start, share) = span(state);
-    div()
-        .debug_selector(|| format!("progress-wash-{key}"))
+    let fill = div()
         .absolute()
         .top_0()
         .bottom_0()
         .inset_s(relative(start))
         .w(relative(share))
         .rounded(px(radius))
-        .bg(translucent(color(state, theme), 0x30))
+        .bg(translucent(color(state, theme), 0x30));
+    let wash = div()
+        .debug_selector(|| format!("progress-wash-{key}"))
+        .absolute()
+        .inset_0();
+    match state {
+        ProgressState::Busy => wash.child(swept(key, "wash", fill)),
+        _ => wash.child(fill),
+    }
 }
 
 /// [`wash`] within a row's highlight: inset from the row's edges as the
@@ -151,6 +196,7 @@ pub(super) fn ring(
     let fill = Hsla::from(rgb(color(state, theme)));
     let back = Hsla::from(track(theme));
     let (start, share) = span(state);
+    let busy = state == ProgressState::Busy;
     div()
         .debug_selector(|| format!("progress-ring-{key}"))
         .flex_none()
@@ -158,7 +204,15 @@ pub(super) fn ring(
         .child(
             canvas(
                 |_, _, _| {},
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
+                    // A busy arc turns on its own clock, asking for the next
+                    // frame only while motion is allowed.
+                    let start = if busy && !cx.reduce_motion() {
+                        window.request_animation_frame();
+                        turned()
+                    } else {
+                        start
+                    };
                     let center = bounds.center();
                     let radius = (diameter - stroke) / 2.;
                     let arc = |from: f32, turn: f32| {

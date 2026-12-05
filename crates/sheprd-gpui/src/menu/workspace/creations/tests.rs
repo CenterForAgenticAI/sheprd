@@ -127,6 +127,14 @@ fn submitting_closes_the_dialog_and_the_sidebar_follows_the_creation(
             view.poll_creations(window, cx);
             assert!(phases(view).is_empty());
         });
+        // The checkout's own row shows the creation done for a few seconds.
+        let shown = crate::space_progress::SpaceProgress::of(cx)
+            .and_then(|all| all.get(LOCAL, "w6", std::time::Instant::now()))
+            .map(|progress| progress.state);
+        assert_eq!(
+            shown,
+            Some(crate::control::protocol::work::ProgressState::Done)
+        );
     });
 }
 

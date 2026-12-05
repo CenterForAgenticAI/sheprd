@@ -8,6 +8,10 @@ use crate::{
     menu::{WorkspaceAction, endpoint_error, worktree_open},
     state::{Answer, DialogResponse},
 };
+use crate::{
+    control::protocol::work::{Progress, ProgressState},
+    space_progress::SpaceProgress,
+};
 use gpui::Context;
 use sheprd_client::Method;
 use sheprd_remote::{teleport::Host, work};
@@ -40,6 +44,23 @@ impl SheprdWindow {
                     .any(|listed| listed.workspace_id == *workspace)
             });
             if listed || since.elapsed() >= LISTING_GRACE {
+                // The checkout's own row marks it done for a few seconds, in
+                // whichever way its layout draws progress.
+                if listed {
+                    let (host, workspace) = (item.endpoint_id.clone(), workspace.clone());
+                    SpaceProgress::update(cx, |all| {
+                        all.set(
+                            &host,
+                            &workspace,
+                            Some(Progress {
+                                state: ProgressState::Done,
+                                label: None,
+                            }),
+                            Instant::now(),
+                        )
+                    });
+                    crate::space_progress::schedule(cx);
+                }
                 self.creations.remove(key);
                 cx.notify();
             }
