@@ -125,6 +125,10 @@ impl SheprdWindow {
             self.share_session_key(event, window, cx);
             return;
         }
+        if self.menu.page == Some(Page::DeviceRoute) {
+            self.device_route_key(event, window, cx);
+            return;
+        }
         if self.menu.page == Some(Page::DeviceTheme) {
             self.device_theme_key(event, window, cx);
             return;

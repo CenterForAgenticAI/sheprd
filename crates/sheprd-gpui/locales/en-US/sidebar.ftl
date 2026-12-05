@@ -74,6 +74,7 @@ sidebar-rail-collapsed = { $host } (collapsed)
 sidebar-origin-local = This machine
 sidebar-origin-ssh = SSH host
 sidebar-origin-tailscale = Tailscale host over SSH
+sidebar-origin-relay = Relay host over SSH
 sidebar-origin-wsl = WSL distribution
 sidebar-origin-cloud = { $provider } { $noun ->
         [VM] VM

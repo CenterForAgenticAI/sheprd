@@ -46,10 +46,19 @@ fn selection_writes_are_serialized_and_failure_keeps_the_ui_choice() {
     assert!(!catalog.restore_pending);
 }
 
+fn grouped(id: &str, enabled: bool) -> GroupedHost {
+    GroupedHost {
+        canonical: host(id, enabled),
+        ssh_user: None,
+        host_keys: Vec::new(),
+        merged: Vec::new(),
+    }
+}
+
 #[test]
 fn desired_selection_is_client_local_and_catalog_changes_cancel_stale_restore() {
     let update = |enabled, selection| CatalogUpdate {
-        hosts: vec![host("a", enabled)],
+        hosts: vec![grouped("a", enabled)],
         wsl: Vec::new(),
         selection,
         #[cfg(feature = "cloud")]
@@ -109,7 +118,7 @@ fn cloud_devices_follow_ssh_hosts_and_survive_an_unreadable_list(cx: &mut gpui::
                 .collect::<Vec<_>>()
         };
         view.reconcile_devices(
-            vec![host("a", false)],
+            vec![grouped("a", false)],
             Vec::new(),
             Some(vec![workspace("w1", false), workspace("w2", false)]),
             cx,

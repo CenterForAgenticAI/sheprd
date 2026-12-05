@@ -3,7 +3,8 @@ use super::*;
 use crate::NavigationTarget;
 use core::prelude::v1::test;
 use gpui::TestAppContext;
-use sheprd_client::protocol::ClientShellCommand;
+use serde_json::json;
+use sheprd_client::{protocol::ClientShellCommand, scrollback::SelectionReadParams};
 
 mod agent_filter;
 mod background_ranking;
