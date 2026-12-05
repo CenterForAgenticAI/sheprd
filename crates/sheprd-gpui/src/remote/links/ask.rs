@@ -80,7 +80,12 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    fn answer_host_ask(&mut self, allow: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn answer_host_ask(
+        &mut self,
+        allow: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let job = self
             .menu
             .remote_host_ask

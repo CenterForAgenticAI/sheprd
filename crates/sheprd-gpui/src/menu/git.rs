@@ -243,7 +243,6 @@ impl SheprdWindow {
         if self.menu.page != Some(Page::Git) {
             return false;
         }
-        self.menu.asked_by_command = true;
         self.menu.git_create_target = Some(CreateTarget { input, pane });
         cx.notify();
         true
@@ -438,7 +437,6 @@ impl SheprdWindow {
                 self.menu.git_selected = Some(rows[index].0);
                 cx.notify();
             }
-            "enter" if self.menu.asked_by_command => {}
             "enter" => {
                 if let Some(row) = self
                     .menu
@@ -448,8 +446,10 @@ impl SheprdWindow {
                     self.activate_git_row(row, window, cx);
                 }
             }
-            _ => {}
+            _ => return,
         }
+        cx.stop_propagation();
+        window.prevent_default();
     }
 
     fn render_git_summary(&self) -> Div {

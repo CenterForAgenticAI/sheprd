@@ -195,7 +195,7 @@ fn share_dialog_uses_d5_defaults_previews_creates_and_stops(cx: &mut TestAppCont
     });
 
     // Creating a link populates the one-time link and marks the pane shared.
-    view.update(cx, |view, cx| view.create_share_link(cx));
+    cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     let share_id = view.read_with(cx, |view, cx| {
         let dialog = view.menu.remote_share.as_ref().unwrap();

@@ -187,11 +187,7 @@ impl SheprdWindow {
                             .on_click(cx.listener(
                                 |this, _, window, cx| {
                                     cx.stop_propagation();
-                                    this.dismiss_menu(window, cx);
-                                    crate::settings_window::open_remote(
-                                        cx.entity().downgrade(),
-                                        cx,
-                                    );
+                                    this.open_remote_dialog_settings(window, cx);
                                 },
                             )),
                         ),
@@ -199,14 +195,7 @@ impl SheprdWindow {
         }
 
         let small = px((self.config.ui.size - 1.).max(10.));
-        let busy = dialog.busy != BusyState::Idle;
-        let can_create = !busy
-            && dialog.card_ready()
-            && !dialog.relays.is_empty()
-            && !matches!(
-                dialog.backend,
-                ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. }
-            );
+        let can_create = dialog.can_create();
 
         div()
             .debug_selector(|| "remote-share-dialog".into())

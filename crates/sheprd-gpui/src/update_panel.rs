@@ -258,12 +258,52 @@ impl SheprdWindow {
         });
     }
 
-    pub(super) fn render_app_update(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let font = &self.config.ui;
-        let theme = &self.theme;
-        let accent = crate::menu::accent(theme);
+    pub(crate) fn app_update_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.update_preview.as_ref().unwrap_or(self.updater.state());
-        let (message, action) = match state {
+        if let Some(action) = self.update_message_action(state).1 {
+            self.apply_update_action(action, window, cx);
+        } else {
+            self.dismiss_menu(window, cx);
+        }
+    }
+
+    fn apply_update_action(
+        &mut self,
+        action: UpdateAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Preview actions must never reach the service, including cancellation.
+        if let Some(state) = self.update_preview.take() {
+            match state {
+                State::Available { version, .. } | State::Homebrew { version, .. } => {
+                    self.update_preview = Some(State::Ready { version });
+                }
+                State::Ready { .. } => self.dismiss_menu(window, cx),
+                _ => self.update_preview = Some(State::Idle),
+            }
+        } else {
+            // A mailbox transition cannot turn a stale Download click into approval.
+            match (action, self.updater.state()) {
+                (UpdateAction::Check, State::Idle | State::Current | State::Error(_)) => {
+                    self.updater.check()
+                }
+                (UpdateAction::Download, State::Available { .. }) => self.updater.download(),
+                (UpdateAction::Install, State::Ready { .. }) => self.updater.install(),
+                (UpdateAction::Upgrade, State::Homebrew { .. }) => self.updater.upgrade(),
+                (UpdateAction::Restart, State::Restart { .. }) => self.updater.restart(),
+                (
+                    UpdateAction::Cancel,
+                    State::Checking | State::Downloading { .. } | State::Installing,
+                ) => self.updater.cancel(),
+                _ => {}
+            }
+        }
+        cx.notify();
+    }
+
+    fn update_message_action(&self, state: &State) -> (String, Option<UpdateAction>) {
+        match state {
             State::Disabled(reason) => (
                 fl!("update-panel-disabled", reason = reason.localize()),
                 None,
@@ -310,7 +350,15 @@ impl SheprdWindow {
                 fl!("update-panel-failed", error = error.localize()),
                 Some(UpdateAction::Check),
             ),
-        };
+        }
+    }
+
+    pub(super) fn render_app_update(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let font = &self.config.ui;
+        let theme = &self.theme;
+        let accent = crate::menu::accent(theme);
+        let state = self.update_preview.as_ref().unwrap_or(self.updater.state());
+        let (message, action) = self.update_message_action(state);
         let latest = match state {
             State::Available { version, .. }
             | State::Ready { version }
@@ -605,43 +653,7 @@ impl SheprdWindow {
                     .child(label)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
-                        // Preview actions must never reach the service, including cancellation.
-                        if let Some(state) = this.update_preview.take() {
-                            match state {
-                                State::Available { version, .. }
-                                | State::Homebrew { version, .. } => {
-                                    this.update_preview = Some(State::Ready { version });
-                                }
-                                State::Ready { .. } => this.dismiss_menu(window, cx),
-                                _ => this.update_preview = Some(State::Idle),
-                            }
-                        } else {
-                            // A mailbox transition cannot turn a stale Download click into approval.
-                            match (action, this.updater.state()) {
-                                (
-                                    UpdateAction::Check,
-                                    State::Idle | State::Current | State::Error(_),
-                                ) => this.updater.check(),
-                                (UpdateAction::Download, State::Available { .. }) => {
-                                    this.updater.download()
-                                }
-                                (UpdateAction::Install, State::Ready { .. }) => {
-                                    this.updater.install()
-                                }
-                                (UpdateAction::Upgrade, State::Homebrew { .. }) => {
-                                    this.updater.upgrade()
-                                }
-                                (UpdateAction::Restart, State::Restart { .. }) => {
-                                    this.updater.restart()
-                                }
-                                (
-                                    UpdateAction::Cancel,
-                                    State::Checking | State::Downloading { .. } | State::Installing,
-                                ) => this.updater.cancel(),
-                                _ => {}
-                            }
-                        }
-                        cx.notify();
+                        this.apply_update_action(action, window, cx);
                     })),
             );
         }

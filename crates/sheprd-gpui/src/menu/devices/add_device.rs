@@ -310,6 +310,17 @@ impl SheprdWindow {
                 window.focus(&form.fields[next].read(cx).focus.clone(), cx);
             }
             "enter" => self.submit_device_setup(cx),
+            "escape"
+                if matches!(
+                    form.step,
+                    Step::Confirm(..)
+                        | Step::TrustKey(..)
+                        | Step::Installing { .. }
+                        | Step::AwaitingLocalNetwork(_)
+                ) =>
+            {
+                self.cancel_device_step(cx)
+            }
             "escape" => self.dismiss_menu(window, cx),
             _ => return false,
         }
@@ -504,7 +515,6 @@ impl SheprdWindow {
             Step::AwaitingLocalNetwork(_) => footer
                 .children(self.local_network_settings_button("device-setup-settings", cx))
                 .child(cancel),
-            // Enter does not trust a key: only this button does.
             Step::TrustKey(..) => footer.child(cancel).child(
                 button(
                     "device-setup-trust",
@@ -566,6 +576,7 @@ impl SheprdWindow {
             // Windows offers no terminal setup; the question says what to run.
             Step::Confirm(_, offer) if cfg!(windows) && !offer.installs_core() => return,
             Step::Confirm(..) => return self.start_device_setup(cx),
+            Step::TrustKey(..) => return self.trust_host_key(cx),
             _ => return,
         }
         let request = setup::Request::new(

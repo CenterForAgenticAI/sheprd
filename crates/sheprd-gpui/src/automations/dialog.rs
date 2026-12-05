@@ -225,6 +225,18 @@ impl SheprdWindow {
         }
     }
 
+    pub(crate) fn automation_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.automations.dialog {
+            Some(Dialog::Approve(approve)) if approve.plan.is_some() => {
+                self.confirm_automation_approval(window, cx)
+            }
+            Some(Dialog::Enable(enable)) if matches!(enable.stage, Stage::Ready(_)) => {
+                self.confirm_automation_enable(cx)
+            }
+            _ => self.dismiss_menu(window, cx),
+        }
+    }
+
     fn confirm_automation_approval(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Dialog::Approve(approve)) = self.automations.dialog.take() else {
             return;

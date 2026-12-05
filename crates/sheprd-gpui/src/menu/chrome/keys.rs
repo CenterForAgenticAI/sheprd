@@ -97,6 +97,14 @@ impl SheprdWindow {
                 return;
             }
         }
+        // A key held across a page or button change cannot confirm the next action.
+        if event.keystroke.key == "enter"
+            && (event.is_held || event.keystroke.modifiers != Modifiers::default())
+        {
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
         if self.menu.page == Some(Page::Git) {
             self.git_key(event, window, cx);
             return;
@@ -267,7 +275,7 @@ impl SheprdWindow {
                 .is_some_and(|search| search.read(cx).is_composing())
                 || !matches!(
                     event.keystroke.key.as_str(),
-                    "escape" | "up" | "down" | "pageup" | "pagedown"
+                    "enter" | "escape" | "up" | "down" | "pageup" | "pagedown"
                 ))
         {
             // Printable input and IME commands must reach the native text handler.
@@ -296,34 +304,12 @@ impl SheprdWindow {
                     cx.notify();
                 }
             }
-            // A held key can outlive a dirty-worktree refusal and the switch
-            // to Force remove. Destructive consent requires a fresh press.
-            "enter"
-                if event.is_held
-                    && matches!(
-                        self.menu.page,
-                        Some(Page::Dialog(
-                            WorkspaceAction::Close | WorkspaceAction::DeleteWorktree
-                        ))
-                    ) => {}
             "enter" if matches!(self.menu.page, Some(Page::Dialog(_))) => {
                 self.submit_workspace_dialog(window, cx)
             }
-            // Rewriting history, merging, and queueing also take a fresh
-            // press: the one that opened the dialog may still be held.
-            "enter"
-                if event.is_held
-                    && matches!(
-                        self.menu.page,
-                        Some(Page::GitRestack | Page::PrMerge | Page::PrQueue)
-                    ) => {}
             "enter" if self.menu.page == Some(Page::GitCommit) => self.submit_git_commit(cx),
             "enter" if self.menu.page == Some(Page::GitRestack) => self.submit_git_restack(cx),
             "enter" if self.menu.page == Some(Page::PrComment) => self.submit_pr_comment(cx),
-            // A dialog a command opened confirms only by a click.
-            "enter"
-                if matches!(self.menu.page, Some(Page::PrMerge | Page::PrQueue))
-                    && self.menu.asked_by_command => {}
             "enter" if self.menu.page == Some(Page::PrMerge) => self.submit_pr_merge(cx),
             "enter" if self.menu.page == Some(Page::PrQueue) => self.submit_pr_queue(cx),
             "enter" if self.menu.page == Some(Page::OverviewReply) => {
@@ -424,7 +410,31 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::Install) => {
                 cx.open_url(crate::about::WEBSITE);
             }
-            "enter" if self.menu.page == Some(Page::About) => {
+            "enter"
+                if self.menu.page == Some(Page::Keybinds)
+                    && self.menu.shortcut_editor.is_none() =>
+            {
+                self.dismiss_menu(window, cx)
+            }
+            "enter" if self.menu.page == Some(Page::RevokeDevice) => {
+                self.confirm_revoke(window, cx)
+            }
+            "enter" if self.menu.page == Some(Page::RemoteHostAsk) => {
+                self.answer_host_ask(true, window, cx)
+            }
+            "enter" if self.menu.page == Some(Page::WorktreeScript) => {
+                self.trust_worktree_script(window, cx)
+            }
+            "enter" if self.menu.page == Some(Page::Automation) => {
+                self.automation_enter(window, cx)
+            }
+            "enter" if self.menu.page == Some(Page::AppUpdate) => self.app_update_enter(window, cx),
+            "enter"
+                if matches!(
+                    self.menu.page,
+                    Some(Page::About | Page::Update | Page::LockInspect)
+                ) =>
+            {
                 self.dismiss_menu(window, cx);
             }
             "enter" if self.menu.page == Some(Page::Menu) => {

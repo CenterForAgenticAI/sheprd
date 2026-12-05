@@ -9,7 +9,7 @@
 //!    `SHA256:...` fingerprint from `ssh-keygen -lf` out of band without
 //!    revealing the peer-reported fingerprint for blind click-through.
 //! 2. **Confirmed enrollment ([`enroll_confirmed_via_peer`]):** runs only
-//!    after the user's pasted fingerprint matches Phase 1 and the user clicks
+//!    after the user's pasted fingerprint matches Phase 1 and the user confirms
 //!    **Trust and add**. Enrolls this desktop without sending private relay
 //!    listen tokens, verifies exact Phase 1 -> Phase 2 host-key and user
 //!    binding, unconditionally verifies the target's P-256 route-key
@@ -507,7 +507,7 @@ pub(in crate::menu::devices::nearby) fn inspect_via_peer(
 }
 
 /// Phase 2: runs only after the user enters a matching out-of-band `SHA256`
-/// host key fingerprint and explicitly clicks **Trust and add**. Enrolls this
+/// host key fingerprint and confirms **Trust and add**. Enrolls this
 /// desktop through the peer without sending private relay listen tokens,
 /// validates the route-key-attested answer against the confirmed fingerprint,
 /// and writes the pinned relay record locally. Blocking.

@@ -714,8 +714,6 @@ impl SheprdWindow {
             .filter_map(|other| Some((other, config.scripts.get(other)?)))
             .collect();
         let host = &self.endpoints[self.selected_endpoint].label;
-        // No key confirms: this page can open by itself while the user is
-        // typing, and a stray Enter must not grant trust. Only a click does.
         div()
             .debug_selector(|| "worktree-script-trust".into())
             .child(

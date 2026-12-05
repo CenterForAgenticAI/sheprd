@@ -362,7 +362,7 @@ fn confirm_host_key_step_requires_explicit_click_and_cancels_on_escape(cx: &mut 
         assert!(matches!(setup(view).step, Step::ConfirmHostKey(_)));
         assert!(setup(view).error.is_some());
 
-        // Pressing Enter must never trust a peer-reported host key.
+        // Enter also requires the matching out-of-band fingerprint.
         let enter = gpui::KeyDownEvent {
             keystroke: gpui::Keystroke {
                 modifiers: gpui::Modifiers::default(),

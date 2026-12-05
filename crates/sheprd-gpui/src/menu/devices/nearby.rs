@@ -409,7 +409,7 @@ impl SheprdWindow {
     }
 
     /// Phase 2: runs only after the user pastes a matching out-of-band
-    /// `SHA256:...` host key fingerprint and explicitly clicks **Trust and
+    /// `SHA256:...` host key fingerprint and confirms **Trust and
     /// add**. Enrolls this desktop without sending private relay tokens,
     /// validates the route-key-attested answer against the confirmed
     /// fingerprint, saves the pinned relay record, and probes over relays.
@@ -824,6 +824,15 @@ impl SheprdWindow {
             return;
         }
         match event.keystroke.key.as_str() {
+            "enter"
+                if self
+                    .menu
+                    .nearby_setup
+                    .as_ref()
+                    .is_some_and(|setup| matches!(setup.step, Step::ConfirmHostKey(_))) =>
+            {
+                self.confirm_remote_host(window, cx)
+            }
             "enter" => self.pair_from_link(cx),
             "escape" => {
                 let pairing = self

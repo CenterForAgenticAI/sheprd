@@ -130,6 +130,17 @@ pub(crate) struct ShareDialog {
 }
 
 impl ShareDialog {
+    fn can_create(&self) -> bool {
+        self.enabled
+            && self.busy == BusyState::Idle
+            && self.card_ready()
+            && !self.relays.is_empty()
+            && !matches!(
+                self.backend,
+                ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. }
+            )
+    }
+
     pub(super) fn selected_relay(&self) -> Option<&str> {
         self.relays.get(self.selected_relay).map(String::as_str)
     }
@@ -427,10 +438,25 @@ impl SheprdWindow {
     ) {
         cx.stop_propagation();
         window.prevent_default();
-        if event.keystroke.modifiers == Modifiers::default()
-            && event.keystroke.key.as_str() == "escape"
-        {
-            self.dismiss_menu(window, cx);
+        if event.keystroke.modifiers != Modifiers::default() {
+            return;
+        }
+        let Some(dialog) = &self.menu.remote_share else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            "escape" => self.dismiss_menu(window, cx),
+            "enter"
+                if matches!(
+                    dialog.backend,
+                    ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. }
+                ) =>
+            {
+                self.dismiss_menu(window, cx)
+            }
+            "enter" if !dialog.enabled => self.open_remote_dialog_settings(window, cx),
+            "enter" => self.create_share_link(cx),
+            _ => {}
         }
     }
 
@@ -655,7 +681,7 @@ impl SheprdWindow {
         let Some(dialog) = self.menu.remote_share.as_mut() else {
             return;
         };
-        if dialog.busy != BusyState::Idle || !dialog.card_ready() {
+        if !dialog.can_create() {
             return;
         }
         let share_key = dialog.share_key.clone();

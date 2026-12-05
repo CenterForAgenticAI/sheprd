@@ -286,10 +286,7 @@ impl SheprdWindow {
         )
     }
 
-    /// Enter in the dialog: confirms a single-host update when startable, or
-    /// closes an informational dialog. Batch confirmations (`Dialog::All`)
-    /// ignore Enter so a stray keypress after an agent opens the dialog cannot
-    /// trigger updates across the fleet or restart this computer.
+    /// Activate the available update or close the informational dialog.
     pub(crate) fn remote_update_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match &self.remote_updates.dialog {
             Some(Dialog::One(machine)) => {
@@ -304,7 +301,7 @@ impl SheprdWindow {
                     self.dismiss_menu(window, cx);
                 }
             }
-            Some(Dialog::All(batch)) if !batch.is_empty() => {}
+            Some(Dialog::All(batch)) if !batch.is_empty() => self.confirm_remote_update(window, cx),
             Some(Dialog::All(_)) | None => {
                 self.remote_updates.dialog = None;
                 self.dismiss_menu(window, cx);

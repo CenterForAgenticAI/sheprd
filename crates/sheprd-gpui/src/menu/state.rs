@@ -147,9 +147,6 @@ pub(crate) struct MenuState {
     pub(super) merge_target: Option<crate::pr_actions::Target>,
     /// What the merge queue confirmation adds or takes out.
     pub(super) queue_change: Option<sheprd_control_protocol::protocol::hosts::QueueOp>,
-    /// A command opened the Git popup or merge/queue dialog, which confirms only
-    /// by a click: an Enter typed for a terminal must not land on it.
-    pub(super) asked_by_command: bool,
     /// The checkout and restack the restack dialog was opened for: a focus
     /// or lookup that moved since must be reviewed again.
     pub(super) restack: Option<(crate::pull_request::Input, super::git_restack::Restack)>,
@@ -449,7 +446,6 @@ impl MenuState {
             merge_method: None,
             merge_target: None,
             queue_change: None,
-            asked_by_command: false,
             restack: None,
             target: None,
             input: None,
@@ -587,7 +583,6 @@ impl MenuState {
         self.merge_method = None;
         self.merge_target = None;
         self.queue_change = None;
-        self.asked_by_command = false;
         self.restack = None;
         self.target = None;
         self.input = None;

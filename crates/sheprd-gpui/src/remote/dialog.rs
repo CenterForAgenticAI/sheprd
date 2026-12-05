@@ -271,14 +271,31 @@ impl SheprdWindow {
         let Some(dialog) = &self.menu.remote_pairing else {
             return;
         };
-        let Phase::Showing { offer, .. } = dialog.pairing.phase() else {
-            return;
-        };
-        // The dialog has no focus stops, so the app link has its own key.
         if key == "enter" {
-            cx.open_url(IPHONE_APP);
+            match dialog.relays {
+                relays::RelayAsk::Asking => self.answer_relays(true, cx),
+                relays::RelayAsk::Enabling => {}
+                relays::RelayAsk::Settled => match dialog.pairing.phase() {
+                    Phase::Off => self.open_remote_dialog_settings(window, cx),
+                    Phase::Claimed { answer: None, .. } => self.answer_pairing(true, cx),
+                    Phase::Approved { .. } | Phase::Denied => self.dismiss_menu(window, cx),
+                    Phase::Expired { .. } | Phase::Failed { .. } => self.restart_pairing(cx),
+                    Phase::Showing {
+                        nearby_code: None, ..
+                    } => cx.open_url(IPHONE_APP),
+                    _ => {}
+                },
+            }
             return;
         }
+        let Phase::Showing {
+            offer,
+            nearby_code: None,
+            ..
+        } = dialog.pairing.phase()
+        else {
+            return;
+        };
         let count = offer.addresses.len();
         if count == 0 {
             return;
@@ -301,6 +318,15 @@ impl SheprdWindow {
         };
         let address = offer.addresses[index].clone();
         self.select_pairing_address(&address, cx);
+    }
+
+    pub(super) fn open_remote_dialog_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_menu(window, cx);
+        crate::settings_window::open_remote(cx.entity().downgrade(), cx);
     }
 
     fn select_pairing_address(&mut self, address: &str, cx: &mut Context<Self>) {
@@ -761,13 +787,7 @@ impl SheprdWindow {
                             match action {
                                 Action::Close => this.dismiss_menu(window, cx),
                                 Action::Restart => this.restart_pairing(cx),
-                                Action::Settings => {
-                                    this.dismiss_menu(window, cx);
-                                    crate::settings_window::open_remote(
-                                        cx.entity().downgrade(),
-                                        cx,
-                                    );
-                                }
+                                Action::Settings => this.open_remote_dialog_settings(window, cx),
                             }
                         },
                     )),
