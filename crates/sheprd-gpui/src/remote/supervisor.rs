@@ -16,6 +16,7 @@ use sheprd_remote_control::control::{self, Device, DeviceId, Request, Response, 
 mod browser_tabs;
 mod changes;
 mod github;
+mod heal;
 mod links;
 mod pull_requests;
 mod push_status;
@@ -112,6 +113,8 @@ pub(crate) struct Supervisor {
     failure: Option<Arc<crate::Error>>,
     /// Lending the main GitHub account to phones.
     github: github::Lending,
+    /// Self-healing watcher that restarts an unresponsive daemon with backoff.
+    heal: heal::Watcher,
     health: Health,
     /// Linked hosts' push status, for Settings.
     host_push: push_status::HostPushes,
@@ -165,6 +168,7 @@ impl Default for Supervisor {
             devices: None,
             failure: None,
             github: github::Lending::default(),
+            heal: heal::Watcher::default(),
             health: Health::Off,
             host_push: push_status::HostPushes::default(),
             indicators: None,
@@ -272,6 +276,7 @@ impl Supervisor {
         cx.on_app_quit(|cx| {
             let supervisor = cx.global_mut::<Self>();
             supervisor.quitting = true;
+            supervisor.heal.note_off();
             let stop = supervisor.config.enabled && !supervisor.config.keep_running;
             let (address, send) = (supervisor.address.clone(), supervisor.send);
             cx.background_executor().spawn(async move {
@@ -299,6 +304,7 @@ impl Supervisor {
         }
         supervisor.loaded = true;
         supervisor.config = config;
+        supervisor.heal.reset();
         Self::tick(cx);
         cx.refresh_windows();
     }
@@ -350,7 +356,12 @@ impl Supervisor {
             cx.spawn(async move |cx| {
                 let (config, result, approval) = task.await;
                 cx.update(|cx| {
-                    cx.global_mut::<Self>().reconciled(config, result, approval);
+                    cx.global_mut::<Self>().reconciled(
+                        config,
+                        result,
+                        approval,
+                        heal::ReconcileKind::Config,
+                    );
                     cx.refresh_windows();
                 });
             })
@@ -358,6 +369,7 @@ impl Supervisor {
         }
         let supervisor = cx.global_mut::<Self>();
         if !supervisor.config.enabled {
+            supervisor.heal.note_off();
             if supervisor.health != Health::Off || supervisor.devices.is_some() {
                 supervisor.health = Health::Off;
                 supervisor.devices = None;
@@ -368,6 +380,14 @@ impl Supervisor {
         }
         if supervisor.health == Health::Off {
             supervisor.health = Health::Unknown;
+        }
+        if !supervisor.reconciling
+            && !supervisor.polling
+            && supervisor.synced.as_ref() == Some(&supervisor.config)
+            && supervisor.heal.should_heal(Instant::now())
+        {
+            Self::start_restart(cx, true);
+            return;
         }
         Self::poll_changes(cx);
         Self::poll_github_leases(cx);
@@ -512,10 +532,18 @@ impl Supervisor {
         config: RemoteConfig,
         result: crate::Result<Outcome>,
         approval: Approval,
+        kind: heal::ReconcileKind,
     ) {
         self.reconciling = false;
         self.approval = approval;
         self.poke = true;
+        let program_missing = matches!(
+            &result,
+            Err(crate::Error::RemoteControl(
+                crate::remote::Error::ProgramMissing
+            ))
+        );
+        let ok = result.is_ok();
         match result {
             Ok(outcome) => {
                 tracing::info!(?outcome, enabled = config.enabled, "Remote control service");
@@ -528,8 +556,14 @@ impl Supervisor {
                 self.failure = Some(Arc::new(error));
             }
         }
-        // A failure is not retried on its own; changing a setting, or Retry
-        // in Settings, tries again.
+        if config.enabled {
+            self.heal
+                .note_reconciled(ok, kind, program_missing, Instant::now());
+        } else {
+            self.heal.note_off();
+        }
+        // A settings failure is not retried on its own; changing a setting, or
+        // Retry in Settings, tries again.
         self.synced = Some(config);
     }
 
@@ -548,6 +582,11 @@ impl Supervisor {
             Ok(_) => Health::NotRunning(super::Error::Unexpected.localize()),
             Err(error) => Health::NotRunning(error.localize()),
         };
+        match &health {
+            Health::Running(_) => self.heal.note_healthy(),
+            Health::NotRunning(_) => self.heal.note_miss(Instant::now()),
+            Health::Off | Health::Unknown => {}
+        }
         let devices = match devices {
             Some(Ok(Response::Devices { devices })) => Some(devices),
             // Not asked: the last list stands while the daemon runs.
@@ -671,12 +710,17 @@ impl Supervisor {
         let supervisor = cx.global_mut::<Self>();
         supervisor.synced = None;
         supervisor.failure = None;
+        supervisor.heal.reset();
         Self::tick(cx);
     }
 
     /// Restarts the daemon from the binary beside the app, as after a
     /// rebuild or update. Returns false when it is off or already changing.
     pub(crate) fn restart(cx: &mut App) -> bool {
+        Self::start_restart(cx, false)
+    }
+
+    fn start_restart(cx: &mut App, automatic: bool) -> bool {
         let Some(supervisor) = cx.try_global::<Self>() else {
             return false;
         };
@@ -688,9 +732,23 @@ impl Supervisor {
             supervisor.restart,
             supervisor.check_approval,
         );
+        let kind = if automatic {
+            heal::ReconcileKind::AutoHeal
+        } else {
+            heal::ReconcileKind::ManualRestart
+        };
         let supervisor = cx.global_mut::<Self>();
         supervisor.reconciling = true;
         supervisor.failure = None;
+        if automatic {
+            let attempt = supervisor.heal.begin_heal(Instant::now());
+            tracing::warn!(
+                attempt,
+                "Remote control daemon is not answering; restarting automatically"
+            );
+        } else {
+            supervisor.heal.reset();
+        }
         let task = cx.background_executor().spawn(async move {
             let result = restart(&config);
             let approval = approval_after(&config, &result, check);
@@ -699,7 +757,8 @@ impl Supervisor {
         cx.spawn(async move |cx| {
             let (result, config, approval) = task.await;
             cx.update(|cx| {
-                cx.global_mut::<Self>().reconciled(config, result, approval);
+                cx.global_mut::<Self>()
+                    .reconciled(config, result, approval, kind);
                 cx.refresh_windows();
             });
         })

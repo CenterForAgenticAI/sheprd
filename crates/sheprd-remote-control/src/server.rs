@@ -11,6 +11,7 @@ pub(crate) mod live;
 mod notifier;
 pub(crate) use notifier::forget;
 mod options;
+pub(crate) mod watchdog;
 
 pub use crate::push::Privacy;
 pub use options::{Certificate, FleetAction, Invocation, Options, ParseError, Relay, USAGE, parse};
@@ -42,6 +43,11 @@ const PUSH_SUBJECT: &str = "https://github.com/sheprd-labs/sheprd";
 /// How long shutdown waits for open connections, such as phones' live
 /// streams, before the daemon exits anyway.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+/// How often startup rechecks an existing control socket before deciding
+/// another daemon is staying up rather than finishing its shutdown grace.
+const DUPLICATE_POLL: Duration = Duration::from_millis(250);
+/// Number of startup overlap checks (~3s, past [`SHUTDOWN_GRACE`]).
+const DUPLICATE_ATTEMPTS: u32 = 12;
 
 /// The control endpoint's answer, for other modules' tests.
 #[cfg(test)]
@@ -112,7 +118,7 @@ fn target_nofile(current: Option<u64>, maximum: Option<u64>, desired: u64) -> Op
 /// it restarts or updates the daemon.
 pub async fn run(options: Options) -> Result<()> {
     std::fs::create_dir_all(&options.state_dir)?;
-    if control::serving(&options.state_dir) {
+    if wait_while_serving(&options.state_dir).await {
         tracing::warn!(
             state_dir = %options.state_dir.display(),
             "Another remote control daemon serves this state directory; exiting"
@@ -263,7 +269,7 @@ pub async fn run(options: Options) -> Result<()> {
         "Remote control started"
     );
     let (stop, stopped) = watch::channel(false);
-    control::serve(&options.state_dir, state.clone(), stop.clone())?;
+    let control_alive = control::serve(&options.state_dir, state.clone(), stop.clone())?;
     // Only once this daemon owns the port and the control socket: a second
     // copy started on the same state must not delete the first one's
     // pictures.
@@ -318,17 +324,73 @@ pub async fn run(options: Options) -> Result<()> {
     }
     let app = router.into_make_service_with_connect_info::<web::Peer>();
     let mut shutdown = stopped.clone();
-    let serve = axum::serve(listener::TlsListener::new(tcp, config, resolver), app)
+    let https_listener = listener::TlsListener::new(tcp, config, resolver);
+    let https_alive = https_listener.alive();
+    let watchdog = watchdog::start(
+        &options.state_dir,
+        tokio::runtime::Handle::current(),
+        https_alive,
+        control_alive,
+        stop.clone(),
+        stopped.clone(),
+    )?;
+    let serve = axum::serve(https_listener, app)
         .with_graceful_shutdown(async move {
             let _ = shutdown.wait_for(|stop| *stop).await;
         })
         .into_future();
-    until_stopped(serve, stopped, SHUTDOWN_GRACE).await?;
+    let served = until_stopped(serve, stopped, SHUTDOWN_GRACE).await;
     if let Some(sharing) = &state.sharing {
         sharing.shutdown_routes();
     }
     crate::control::release(&options.state_dir);
+    let failure = watchdog.failure();
+    drop(watchdog);
+    served?;
+    if let Some(failure) = failure {
+        return Err(failure.into());
+    }
     Ok(())
+}
+
+/// Checks whether another daemon stays up on `state_dir`. If a previous
+/// instance is finishing [`SHUTDOWN_GRACE`] during a restart, waiting briefly
+/// lets this replacement take over instead of exiting 0 and leaving no daemon
+/// running.
+async fn wait_while_serving(state_dir: &std::path::Path) -> bool {
+    let dir = state_dir.to_owned();
+    wait_for_other_daemon(
+        DUPLICATE_ATTEMPTS,
+        || {
+            let dir = dir.clone();
+            async move {
+                tokio::task::spawn_blocking(move || control::serving(&dir))
+                    .await
+                    .unwrap_or(false)
+            }
+        },
+        || tokio::time::sleep(DUPLICATE_POLL),
+    )
+    .await
+}
+
+async fn wait_for_other_daemon<S, SFut, W, WFut>(attempts: u32, mut serving: S, mut wait: W) -> bool
+where
+    S: FnMut() -> SFut,
+    SFut: Future<Output = bool>,
+    W: FnMut() -> WFut,
+    WFut: Future<Output = ()>,
+{
+    let attempts = attempts.max(1);
+    for attempt in 0..attempts {
+        if !serving().await {
+            return false;
+        }
+        if attempt + 1 < attempts {
+            wait().await;
+        }
+    }
+    true
 }
 
 /// Runs `serve` until it ends, or until `grace` after a stop. A phone's
