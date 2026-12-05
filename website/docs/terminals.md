@@ -143,7 +143,11 @@ In a Herdr 1 pane, paste an image into an agent with Cmd-V. Sheprd sends it thro
 
 On Linux, pasting needs `wl-paste` (from `wl-clipboard`) on Wayland or `xclip` on X11.
 
-Programs that show images with the kitty graphics protocol, such as `kitten icat`, show them in Herdr 1 and Herdr 2 panes alike. In a Herdr 2 pane only images sent in the output itself are shown, never a file or shared memory a program names, and an image scrolls and clears with the text around it. A Herdr 2 pane opened after an image was drawn, such as after restarting Sheprd, shows the text but not the image.
+Programs that show images with the kitty graphics protocol, such as `kitten icat`, show them in Herdr 1 panes. Herdr 2 and tmux panes show the images programs send in their output, and an image scrolls and clears with the text around it. They never read a file or shared memory a program names: a Herdr 2 pane answers a program's support check (`a=q`) so it sends the image in its output instead. Some programs still decline to draw there:
+
+- `kitten icat` reads the pane's size in pixels from the terminal device, which herdr-core leaves at zero, so it stops with "Terminal does not support reporting screen sizes in pixels". Programs that ask the terminal for its cell size instead are answered.
+- In a tmux pane, tmux answers the program's terminal queries and has no kitty graphics of its own, so a program that checks for them first finds none. Output that draws without checking still shows.
+- A Herdr 2 or tmux pane opened after an image was drawn, such as after restarting Sheprd, shows the text but not the image: neither herdr-core nor tmux keeps images to show again.
 
 ## File drops
 

@@ -51,9 +51,15 @@ impl CoreTerminal {
                 Size::new(attachment.terminal.cols, attachment.terminal.rows).unwrap_or(size)
             }
         };
+        // The driving view answers the program's image questions, which
+        // the core hands to it; an observer's answer would be a duplicate.
+        let emulator = match role {
+            Role::Active => Emulator::new(emulated, scrollback).answering_graphics(),
+            Role::Observer => Emulator::new(emulated, scrollback),
+        };
         Ok(Self {
             attachment,
-            emulator: Emulator::new(emulated, scrollback),
+            emulator,
             end: None,
             surface: Surface::default(),
             role,
@@ -161,6 +167,14 @@ impl sheprd_backend::Terminal for CoreTerminal {
         self.follow_size();
         let chunk = self.attachment.read(timeout)?;
         self.emulator.feed(&chunk.bytes);
+        let replies = self.emulator.take_replies();
+        // A lost connection shows on the next read; what arrived still shows.
+        if !replies.is_empty()
+            && chunk.end.is_none()
+            && let Err(error) = self.attachment.write(&replies)
+        {
+            tracing::debug!(%error, "herdr-core image answer unsent");
+        }
         let mut updates = self
             .surface
             .updates(&mut self.emulator, chunk.end.is_some());

@@ -47,6 +47,7 @@ turn and approvals can be implemented against the T3 server. The existing
 | Converting an existing CLI agent into a chat | `sheprd-core-client/src/convert.rs` verifies the current process and its recorded conversation | Supply tmux process-bound session evidence before interrupting an agent or sending its resume command. |
 | Agent notes and remote browser requests | The desktop delivers notes and acknowledges remote requests through herdr-core | Route replies through the owning backend and verify that the same agent still owns the receiving pane. |
 | Recovery after stopping tmux within the same host boot | Automatic chat recovery is scoped to host reboots and saved owning panes | A same-boot restore needs proof that the old agent has exited. |
+| Inline images in Herdr 2 and tmux panes | The driving Herdr 2 view answers kitty `a=q` checks that herdr-core hands it. herdr-core leaves the pty's pixel size at zero and repaints no images on attach; tmux answers terminal queries itself | The core sets the pty's pixel size from the viewer's cell size and repaints kept images to a new viewer. tmux has no route for a viewer's answers, so detection there stays unsupported. |
 | Personal tmux servers | The desktop lists Sheprd's dedicated server | Moonmux demonstrates read-only discovery on other sockets. External pane identities need the host, server lifetime and pane ID, and explicit ownership before a destructive operation. |
 
 ## Where it stands
