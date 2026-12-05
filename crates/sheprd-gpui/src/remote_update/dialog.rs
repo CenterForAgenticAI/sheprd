@@ -110,10 +110,9 @@ impl SheprdWindow {
                     .when(startable, |row| {
                         row.child(
                             dialog_button(theme, "remote-update-yes", confirm_label, true)
-                                .when(
-                                    self.menu.command_page == Some(crate::menu::Page::RemoteUpdate),
-                                    |button| self.explicit_confirmation(button),
-                                )
+                                .when(self.menu.opened_by_command(), |button| {
+                                    self.explicit_confirmation(button)
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.confirm_remote_update(window, cx);
@@ -302,7 +301,7 @@ impl SheprdWindow {
                 if !startable {
                     self.remote_updates.dialog = None;
                     self.dismiss_menu(window, cx);
-                } else if self.menu.command_page != Some(crate::menu::Page::RemoteUpdate) {
+                } else if !self.menu.opened_by_command() {
                     self.confirm_remote_update(window, cx);
                 }
             }

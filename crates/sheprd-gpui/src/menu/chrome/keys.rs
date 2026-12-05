@@ -10,11 +10,20 @@ use gpui::{prelude::*, *};
 
 impl SheprdWindow {
     /// A prompt that can appear while someone is typing must receive a deliberate
-    /// Tab before its affirmative button can be activated from the keyboard.
+    /// F6 before its affirmative button can be activated from the keyboard.
     pub(crate) fn explicit_confirmation(&self, button: Stateful<Div>) -> Stateful<Div> {
         let menu = self.menu.focus.clone();
         let ring = rgb(self.theme.primary());
         button
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_color(rgb(self.theme.muted))
+                    .child(crate::i18n::fl!("menu-chrome-confirm-shortcut")),
+            )
+            .aria_keyshortcuts("F6")
             .track_focus(&self.menu.confirm_focus)
             .capture_key_down(|event, window, cx| {
                 if matches!(event.keystroke.key.as_str(), "enter" | "space")
@@ -140,17 +149,12 @@ impl SheprdWindow {
         }
         let confirm = &self.menu.confirm_focus;
         let modifiers = event.keystroke.modifiers;
-        if event.keystroke.key == "tab"
-            && (modifiers == Modifiers::default() || modifiers == Modifiers::shift())
+        if event.keystroke.key == "f6"
+            && modifiers == Modifiers::default()
             && self.menu.focus.contains(confirm, window)
         {
-            let next = if confirm.is_focused(window) {
-                &self.menu.focus
-            } else {
-                confirm
-            };
             if !event.is_held {
-                window.focus(next, cx);
+                window.focus(confirm, cx);
             }
             cx.stop_propagation();
             window.prevent_default();
@@ -364,7 +368,7 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::PrComment) => self.submit_pr_comment(cx),
             "enter"
                 if matches!(self.menu.page, Some(Page::PrQueue | Page::PrMerge))
-                    && self.menu.command_page == self.menu.page => {}
+                    && self.menu.opened_by_command() => {}
             "enter" if self.menu.page == Some(Page::PrMerge) => self.submit_pr_merge(cx),
             "enter" if self.menu.page == Some(Page::PrQueue) => self.submit_pr_queue(cx),
             "enter" if self.menu.page == Some(Page::OverviewReply) => {
@@ -471,7 +475,9 @@ impl SheprdWindow {
             {
                 self.dismiss_menu(window, cx)
             }
-            "enter" if self.menu.page == Some(Page::RevokeDevice) => {
+            "enter"
+                if self.menu.page == Some(Page::RevokeDevice) && !self.menu.opened_by_command() =>
+            {
                 self.confirm_revoke(window, cx)
             }
             "enter"

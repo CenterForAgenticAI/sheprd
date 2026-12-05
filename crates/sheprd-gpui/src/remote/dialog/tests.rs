@@ -189,7 +189,14 @@ fn a_phone_scans_claims_and_is_allowed(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("remote-pair-app").is_some());
     assert!(cx.debug_bounds("remote-pair-qr").is_none());
     assert!(cx.debug_bounds("remote-pair-allow").is_some());
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("tab enter");
+    assert!(matches!(
+        phase(&view, cx),
+        Phase::Claimed { answer: None, .. }
+    ));
+    cx.simulate_keystrokes("f6");
+    draw(cx);
+    crate::sidebar::layout_tests::press_enter(cx);
     wait(cx);
     wait(cx);
     assert!(matches!(phase(&view, cx), Phase::Approved { .. }));

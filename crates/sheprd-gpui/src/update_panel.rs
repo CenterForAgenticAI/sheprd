@@ -261,7 +261,9 @@ impl SheprdWindow {
     pub(crate) fn app_update_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.update_preview.as_ref().unwrap_or(self.updater.state());
         if let Some(action) = self.update_message_action(state).1 {
-            self.apply_update_action(action, window, cx);
+            if !self.menu.opened_by_command() {
+                self.apply_update_action(action, window, cx);
+            }
         } else {
             self.dismiss_menu(window, cx);
         }
@@ -651,6 +653,9 @@ impl SheprdWindow {
                     .bg(rgb(self.theme.active))
                     .cursor_pointer()
                     .child(label)
+                    .when(self.menu.opened_by_command(), |button| {
+                        self.explicit_confirmation(button)
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.apply_update_action(action, window, cx);

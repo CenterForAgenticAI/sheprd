@@ -273,11 +273,9 @@ impl SheprdWindow {
         };
         if key == "enter" {
             match dialog.relays {
-                relays::RelayAsk::Asking => self.answer_relays(true, cx),
-                relays::RelayAsk::Enabling => {}
+                relays::RelayAsk::Asking | relays::RelayAsk::Enabling => {}
                 relays::RelayAsk::Settled => match dialog.pairing.phase() {
                     Phase::Off => self.open_remote_dialog_settings(window, cx),
-                    Phase::Claimed { answer: None, .. } => self.answer_pairing(true, cx),
                     Phase::Approved { .. } | Phase::Denied => self.dismiss_menu(window, cx),
                     Phase::Expired { .. } | Phase::Failed { .. } => self.restart_pairing(cx),
                     Phase::Showing {
@@ -721,10 +719,12 @@ impl SheprdWindow {
                             !waiting,
                         )
                         .when(!waiting, |button| {
-                            button.on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.answer_pairing(true, cx);
-                            }))
+                            self.explicit_confirmation(button).on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.answer_pairing(true, cx);
+                                },
+                            ))
                         }),
                     ),
             )

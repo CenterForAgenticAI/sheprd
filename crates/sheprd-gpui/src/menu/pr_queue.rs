@@ -154,10 +154,9 @@ impl SheprdWindow {
             .child(
                 self.pr_footer().child(self.pr_back_button(cx)).child(
                     self.pr_button("pr-queue-confirm", verb, armed)
-                        .when(
-                            armed && self.menu.command_page == Some(Page::PrQueue),
-                            |button| self.explicit_confirmation(button),
-                        )
+                        .when(armed && self.menu.opened_by_command(), |button| {
+                            self.explicit_confirmation(button)
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.submit_pr_queue(cx);

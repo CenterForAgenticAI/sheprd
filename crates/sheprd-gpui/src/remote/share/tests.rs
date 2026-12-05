@@ -194,8 +194,20 @@ fn share_dialog_uses_d5_defaults_previews_creates_and_stops(cx: &mut TestAppCont
         }
     });
 
-    // Creating a link populates the one-time link and marks the pane shared.
-    cx.simulate_keystrokes("enter");
+    // A command may have opened this dialog while its owner was typing.
+    view.update(cx, |view, cx| {
+        view.menu.command_page = Some(Page::ShareSession);
+        cx.notify();
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    cx.simulate_keystrokes("tab enter");
+    view.read_with(cx, |view, cx| {
+        assert!(!Supervisor::is_pane_shared("w1:p1", cx));
+        assert!(view.menu.remote_share.as_ref().unwrap().created.is_none());
+    });
+    cx.simulate_keystrokes("f6");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
     cx.run_until_parked();
     let share_id = view.read_with(cx, |view, cx| {
         let dialog = view.menu.remote_share.as_ref().unwrap();

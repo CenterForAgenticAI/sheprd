@@ -145,7 +145,7 @@ fn a_run_script_is_located_reviewed_trusted_and_typed_into_a_new_tab(
     });
     crate::sidebar::layout_tests::press_enter(cx);
     view.read_with(cx, |view, _| assert_eq!(step(view), "asking"));
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("f6");
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     crate::sidebar::layout_tests::press_enter(cx);
     view.read_with(cx, |view, _| {

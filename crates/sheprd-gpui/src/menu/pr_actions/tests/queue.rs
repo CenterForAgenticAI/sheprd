@@ -72,7 +72,7 @@ fn enter_confirms_a_command_opened_merge(cx: &mut TestAppContext) {
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     crate::sidebar::layout_tests::press_enter(cx);
     view.read_with(cx, |view, _| assert!(view.pr_actions.running().is_none()));
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("f6");
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     crate::sidebar::layout_tests::press_enter(cx);
     cx.update(|_, cx| {

@@ -356,7 +356,8 @@ impl SheprdWindow {
     ) {
         if self.menu.page.is_some() {
             // The palette and the devices rail read Ctrl-Tab themselves.
-            if command.is_recent_pane() {
+            if command.is_recent_pane() || command == Command::FocusNextRegion {
+                // The dialog also owns F6 when it offers a guarded confirmation.
                 cx.propagate();
             }
             return;

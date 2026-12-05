@@ -119,6 +119,9 @@ impl SheprdWindow {
                             .bg(rgb(theme.active))
                             .cursor_pointer()
                             .child(fl!("devices-nearby-link-pair"))
+                            .when(self.menu.opened_by_command(), |button| {
+                                self.explicit_confirmation(button)
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.pair_from_link(cx);

@@ -137,7 +137,7 @@ pub(crate) struct MenuState {
     /// Ignore repeated right presses until the opening gesture is released.
     pub(crate) opening_right_click: bool,
     pub focus: FocusHandle,
-    /// Tab moves here when the visible confirmation needs explicit focus.
+    /// F6 moves here when the visible confirmation needs explicit focus.
     pub(super) confirm_focus: FocusHandle,
     /// The active page a pane command requested, until the user navigates away.
     pub(crate) command_page: Option<Page>,
@@ -319,6 +319,10 @@ impl Submission {
 }
 
 impl MenuState {
+    pub(crate) fn opened_by_command(&self) -> bool {
+        self.page.is_some() && self.command_page == self.page
+    }
+
     /// Whether a menu or dialog is open on `workspace`.
     pub(crate) fn open_on(&self, workspace: &str) -> bool {
         self.page.is_some()

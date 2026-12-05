@@ -455,7 +455,7 @@ impl SheprdWindow {
                 self.dismiss_menu(window, cx)
             }
             "enter" if !dialog.enabled => self.open_remote_dialog_settings(window, cx),
-            "enter" => self.create_share_link(cx),
+            "enter" if !self.menu.opened_by_command() => self.create_share_link(cx),
             _ => {}
         }
     }

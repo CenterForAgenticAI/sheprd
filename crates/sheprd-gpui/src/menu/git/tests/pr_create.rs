@@ -31,7 +31,12 @@ fn enter_starts_creation_for_the_command_opened_checkout(cx: &mut TestAppContext
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     crate::sidebar::layout_tests::press_enter(cx);
     view.read_with(cx, |view, _| assert!(view.git.running().is_none()));
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("up tab enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.git_selected, Some(Row::Push));
+        assert!(view.git.running().is_none());
+    });
+    cx.simulate_keystrokes("down f6");
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     crate::sidebar::layout_tests::press_enter(cx);
     view.read_with(cx, |view, _| {

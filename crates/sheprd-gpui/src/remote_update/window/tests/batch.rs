@@ -439,7 +439,7 @@ fn enter_confirms_non_empty_batch_dialog_and_closes_empty_one(cx: &mut gpui::Tes
         assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
         assert!(!local_update_pending(cx));
     });
-    cx.simulate_keystrokes("tab");
+    cx.simulate_keystrokes("f6");
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     crate::sidebar::layout_tests::press_enter(cx);
     view.update_in(cx, |view, window, cx| {
