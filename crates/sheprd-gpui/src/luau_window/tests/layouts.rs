@@ -597,3 +597,86 @@ fn reset_targets_suffixed_duplicate_custom_layout_id() {
         "expected Reset to clear custom:ops-deck-2 tree, got: {texts_after:?}"
     );
 }
+
+#[test]
+fn section_false_preserves_modern_sidebar_overview_and_drag_while_section_true_collapses() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let mut workspace = Workspace::open(Roots::new([root]), true);
+
+    // Rust always publishes `section` as a boolean (`false` in normal windows).
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("section", false.into()),
+            ("sidebar_visible", true.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.flush();
+
+    let normal_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing normal shell view"));
+    let mut normal_mounts = Vec::new();
+    mounts(normal_view, &mut normal_mounts);
+    assert!(
+        normal_mounts.contains(&"settled_agents"),
+        "expected section=false to keep settled_agents mounted, got: {normal_mounts:?}"
+    );
+    let mut normal_regions = Vec::new();
+    regions(normal_view, &mut normal_regions);
+    assert!(
+        normal_regions.contains(&"body"),
+        "expected section=false to keep body mounted, got: {normal_regions:?}"
+    );
+
+    // Full-canvas overview layout stays on its overview when `section == false`.
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "war_room".into())]),
+    );
+    workspace.flush();
+    let overview_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing war_room overview view"));
+    let mut overview_mounts = Vec::new();
+    mounts(overview_view, &mut overview_mounts);
+    assert!(
+        overview_mounts.contains(&"war_room"),
+        "expected section=false to keep war_room mounted, got: {overview_mounts:?}"
+    );
+
+    // Entering a host section (`section == true`) collapses to `body`.
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("section", true.into()),
+            ("sidebar_visible", true.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.flush();
+    let section_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing section shell view"));
+    let mut section_mounts = Vec::new();
+    mounts(section_view, &mut section_mounts);
+    assert!(
+        !section_mounts.contains(&"war_room"),
+        "expected section=true to zoom to body and hide war_room, got: {section_mounts:?}"
+    );
+    let mut section_regions = Vec::new();
+    regions(section_view, &mut section_regions);
+    assert!(
+        section_regions.contains(&"body"),
+        "expected section=true to keep body mounted, got: {section_regions:?}"
+    );
+}

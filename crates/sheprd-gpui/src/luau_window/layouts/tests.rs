@@ -1,6 +1,6 @@
-use super::{Data, Layouts};
+use super::{Data, Layouts, is_reserved_mod_name, slugify};
 use serde_json::Value;
-use std::fs;
+use std::{fs, path::Path};
 use tempfile::{TempDir, tempdir};
 
 fn make_tempdir() -> TempDir {
@@ -239,4 +239,65 @@ fn saves_and_reloads_rearranged_split_tree_layouts() {
             .as_str()
             .is_some_and(|text| text.contains("three_pane"))
     );
+}
+
+#[test]
+fn scaffold_rejects_builtin_and_bundled_mod_names() {
+    let dir = make_tempdir();
+    let mut provider = Layouts::in_dir(dir.path().to_path_buf());
+
+    for reserved in [
+        "Body",
+        "Agents",
+        "Worktrees",
+        "Header",
+        "Move Cue",
+        "Status",
+    ] {
+        provider.handle_message(&Data::map([(
+            "create",
+            Data::map([("name", reserved.into()), ("scaffold_mod", true.into())]),
+        )]));
+        let snap = provider.snapshot();
+        assert!(
+            snap["errors"][0]
+                .as_str()
+                .is_some_and(|text| text.contains("reserved")),
+            "expected reserved error for `{reserved}`, got: {:?}",
+            snap["errors"]
+        );
+        let slug = slugify(reserved);
+        let mod_name = slug.replace('-', "_");
+        assert!(
+            !dir.path()
+                .join("mods")
+                .join(&mod_name)
+                .join("main.luau")
+                .exists(),
+            "scaffold must not create override for `{mod_name}`"
+        );
+        assert!(
+            !dir.path()
+                .join("layouts")
+                .join(format!("{slug}.json"))
+                .exists(),
+            "failed scaffold must not write layout `{slug}.json`"
+        );
+    }
+
+    // Every bundled mod directory in moonframe/app/mods must be reserved against shadowing.
+    let bundled_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app/mods");
+    let entries = fs::read_dir(&bundled_dir).unwrap_or_else(|e| panic!("read_dir failed: {e}"));
+    for entry in entries.flatten() {
+        if entry.path().is_dir() {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            assert!(
+                is_reserved_mod_name(name),
+                "bundled mod `{name}` must be listed in BUILTIN_MODS or RESERVED_MOD_NAMES"
+            );
+        }
+    }
 }

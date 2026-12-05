@@ -50,6 +50,26 @@ const BUILTIN_MODS: &[&str] = &[
     "agent_arena",
 ];
 
+/// Bundled shell/chrome mods and reserved identifiers that user mods must never shadow.
+const RESERVED_MOD_NAMES: &[&str] = &[
+    "actions",
+    "activity",
+    "build",
+    "devices",
+    "full_header",
+    "header",
+    "host",
+    "move_cue",
+    "shell",
+    "sidebar",
+    "status",
+    "turns",
+];
+
+fn is_reserved_mod_name(name: &str) -> bool {
+    BUILTIN_MODS.contains(&name) || RESERVED_MOD_NAMES.contains(&name)
+}
+
 /// Verified vector icon names supported by Moonframe's icon bundle.
 const VALID_ICONS: &[&str] = &[
     "sparkles",
@@ -362,7 +382,7 @@ fn discover_user_mods(mods_dir: &Path) -> BTreeSet<String> {
     for entry in entries.flatten().take(MAX_MODS * 2) {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if !is_valid_mod_name(name) || BUILTIN_MODS.contains(&name) {
+        if !is_valid_mod_name(name) || is_reserved_mod_name(name) {
             continue;
         }
         if entry.path().join("main.luau").is_file() {
@@ -737,6 +757,11 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 fn scaffold_user_mod(mods_dir: &Path, mod_name: &str, title: &str) -> Result<(), String> {
     if !is_valid_mod_name(mod_name) {
         return Err("Invalid custom mod name".into());
+    }
+    if is_reserved_mod_name(mod_name) {
+        return Err(format!(
+            "Cannot scaffold custom mod `{mod_name}`: name is reserved by a built-in panel"
+        ));
     }
     let mod_dir = mods_dir.join(mod_name);
     let main_path = mod_dir.join("main.luau");

@@ -830,8 +830,11 @@ return mod {
 			-- sections (`sheprd.section`), and compact/nested `region "sidebar"`.
 			local root = current_root
 			local created_seq = (app and app.sheprd_layouts and app.sheprd_layouts.created_seq) or 0
-			local host_sidebar_region = state.sidebar_region == true and not sheprd.section and not overview
-			local sidebar_collapsed = sheprd.section ~= nil or (not overview and sheprd.sidebar_visible == false)
+			local host_sidebar_region = state.sidebar_region == true
+				and not sheprd.section
+				and not overview
+				and sheprd.sidebar_visible ~= false
+			local sidebar_collapsed = sheprd.section == true or (not overview and sheprd.sidebar_visible == false)
 			local zoomed = if sidebar_collapsed then "body"
 				elseif overview and not overview_split_open then overview.mod
 				else nil
