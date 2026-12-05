@@ -429,7 +429,7 @@ fn virtual_macs_and_fleet_open_directly_from_sidebar_as_root_panes(cx: &mut Test
 
     let fleet_row = cx
         .debug_bounds(leak(Pane::Fleet.selector()))
-        .expect("Fleet pane in sidebar")
+        .unwrap_or_else(|| panic!("Fleet pane in sidebar"))
         .center();
     cx.simulate_click(fleet_row, Default::default());
     cx.run_until_parked();
@@ -444,7 +444,7 @@ fn virtual_macs_and_fleet_open_directly_from_sidebar_as_root_panes(cx: &mut Test
     {
         let machines_row = cx
             .debug_bounds(leak(Pane::Machines.selector()))
-            .expect("Virtual Macs pane in sidebar")
+            .unwrap_or_else(|| panic!("Virtual Macs pane in sidebar"))
             .center();
         cx.simulate_click(machines_row, Default::default());
         cx.run_until_parked();
