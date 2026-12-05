@@ -466,6 +466,9 @@ pub(crate) struct SheprdWindow {
     /// Starts as `config.status_bar.show`; Toggle Status Bar flips it for the
     /// session, and a reload that changes the setting applies it again.
     pub(crate) status_bar_visible: bool,
+    /// Which status bar items left a full bar for its shelf, and whether the
+    /// shelf is open.
+    pub(crate) status_overflow: status_bar::overflow::Overflow,
     /// Whether the leftmost strip gave Back and Forward their full width
     /// when it was last laid out; see `SheprdWindow::strip_leading`.
     pub(crate) strip_navigation_fits: bool,

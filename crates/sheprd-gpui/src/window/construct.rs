@@ -353,6 +353,7 @@ impl SheprdWindow {
             split_cursor: None,
             split_drag: None,
             status_bar_visible,
+            status_overflow: Default::default(),
             strip_navigation_fits: true,
             surface_signal,
             system_load: Default::default(),

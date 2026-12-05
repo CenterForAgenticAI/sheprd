@@ -183,7 +183,7 @@ impl SheprdWindow {
                 .into_any_element(),
             Region::StatusBar if self.status_bar_visible => self
                 .region_root()
-                .child(self.render_status_bar(cx))
+                .child(self.render_status_bar(window, cx))
                 .into_any_element(),
             Region::TitleBar => self.render_titlebar_region(window, cx),
             _ => Empty.into_any_element(),

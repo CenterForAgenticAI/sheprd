@@ -169,11 +169,15 @@ impl SheprdWindow {
 
     /// The status bar outside zen mode's layout, sliding down out of its
     /// room on the way in and back up into it on the way out.
-    pub(super) fn zen_status_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn zen_status_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.status_bar_visible || self.zen_layout() {
             return None;
         }
-        let bar = self.render_status_bar(cx);
+        let bar = self.render_status_bar(window, cx);
         Some(match self.chrome_slide() {
             Some(shown) => slide_down(bar, self.status_bar_height(), shown.bar).into_any_element(),
             None => bar.into_any_element(),

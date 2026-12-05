@@ -53,6 +53,8 @@ fn the_footer_fits_more_than_two_and_follows_resize_in_both_directions(cx: &mut 
         let mut view = fixture_window(window, cx);
         view.live.status = crate::state::ConnectionStatus::Connected;
         view.config.usage.show = true;
+        // The buttons stay in the bar, so usage alone gives way.
+        view.config.status_bar.overflow = crate::config::status_bar::Overflow::Shrink;
         view.usage = super::super::Usage::showing(super::super::Host::Local, readings());
         view
     });

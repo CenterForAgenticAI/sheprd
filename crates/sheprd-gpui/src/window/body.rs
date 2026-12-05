@@ -77,7 +77,7 @@ impl SheprdWindow {
                     )
                     .children(self.render_notices(cx))
                     .when(!self.hosted, |column| {
-                        column.children(self.zen_status_bar(cx))
+                        column.children(self.zen_status_bar(window, cx))
                     }),
             )
             // Paint the collapsed-rail pop-out drop drawer above the terminal
