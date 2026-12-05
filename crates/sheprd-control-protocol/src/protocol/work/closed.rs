@@ -3,6 +3,11 @@
 //! that reopen entry; no folder, branch, or terminal is touched.
 use serde::{Deserialize, Serialize};
 
+/// How long the app may take to check the closed spaces' folders before it
+/// answers that it timed out: a folder on a hung network volume can block
+/// its check. Callers wait this long beyond the usual answer bound.
+pub const CHECK_WAIT_SECONDS: u64 = 15;
+
 /// Which closed spaces to forget. Named IDs forget exactly those; otherwise
 /// every closed space matching all the given filters, and with none given,
 /// only `all` forgets everything.

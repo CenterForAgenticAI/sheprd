@@ -26,7 +26,7 @@ fn closed_spaces_print_one_tab_separated_line_each() {
         info("closed-project-2", None, false),
     ];
     assert_eq!(
-        describe(&spaces, false, false),
+        describe(&spaces, false, false, 0),
         "closed-project-1\tgone\t#328 merged\tnotes\tPR 328 notes\t/work/trees/notes\n\
          closed-project-2\tunknown\t-\tnotes\tPR 328 notes\t/work/trees/notes"
     );
@@ -35,7 +35,13 @@ fn closed_spaces_print_one_tab_separated_line_each() {
 #[test]
 fn forgets_say_what_they_did_or_would_do() {
     let spaces = [info("closed-project-1", Some(true), false)];
-    assert!(describe(&spaces, false, true).starts_with("Would forget 1 closed space:\n"));
-    assert!(describe(&spaces, true, false).starts_with("Forgot 1 closed space; their folders"));
-    assert_eq!(describe(&[], true, false), "No closed spaces matched");
+    assert!(describe(&spaces, false, true, 0).starts_with("Would forget 1 closed space:\n"));
+    assert!(describe(&spaces, true, false, 0).starts_with("Forgot 1 closed space; their folders"));
+    assert_eq!(describe(&[], true, false, 0), "No closed spaces matched");
+    let cut = describe(&spaces, true, false, 2);
+    assert!(cut.starts_with("Forgot 3 closed spaces;"), "{cut}");
+    assert!(
+        cut.ends_with("... and 2 more not shown; narrow with --repo"),
+        "{cut}"
+    );
 }

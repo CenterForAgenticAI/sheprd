@@ -84,6 +84,22 @@ fn filters_narrow_together() {
         }),
         ["closed-project-1"]
     );
+    assert_eq!(
+        pick(ClosedFilter {
+            repo: Some("/trees/kept".into()),
+            ..ClosedFilter::default()
+        }),
+        ["closed-project-1", "closed-project-2"],
+        "a space's folder stands for its whole repository"
+    );
+    assert_eq!(
+        pick(ClosedFilter {
+            repo: Some("/remote/unknown".into()),
+            ..ClosedFilter::default()
+        }),
+        ["closed-project-4"],
+        "a folder outside Git names only its own space"
+    );
     let all = ClosedForget {
         all: true,
         ..ClosedForget::default()
@@ -165,6 +181,32 @@ fn listed_spaces_carry_their_folder_state_and_pull_request() {
 }
 
 #[test]
+fn long_answers_keep_the_spaces_that_fit_and_count_the_rest() {
+    let rows = rows();
+    let size = |row: &Row| serde_json::to_vec(&info(row)).unwrap().len() + 1;
+    let budget = size(&rows[0]) + size(&rows[1]);
+    let (kept, omitted) = fitting(rows.iter().map(info), budget);
+    let kept: Vec<_> = kept.into_iter().map(|space| space.id).collect();
+    assert_eq!(kept, ["closed-project-1", "closed-project-2"]);
+    assert_eq!(omitted, 2);
+    let (all, none) = fitting(rows.iter().map(info), REPLY_BUDGET);
+    assert_eq!((all.len(), none), (4, 0));
+    // The largest a kept space can be still leaves room for many.
+    let mut huge = project(5, &format!("/{}", "a".repeat(4000)), None, true);
+    huge.worktree = project(6, "/x", Some(&format!("/{}", "k".repeat(8000))), false).worktree;
+    let huge = Row::new(rows[0].scope.clone(), huge, Some(true));
+    assert!(size(&huge) * 20 < REPLY_BUDGET);
+}
+
+#[test]
+fn closed_space_requests_wait_for_the_folder_check() {
+    let op = crate::control::protocol::work::WorkOp::ClosedList {
+        filter: ClosedFilter::default(),
+    };
+    assert_eq!(op.wait_seconds(), CHECK_WAIT_SECONDS);
+}
+
+#[test]
 fn folder_state_is_read_from_disk() {
     let dir = std::env::temp_dir();
     assert_eq!(folder_exists(dir.to_str().unwrap()), Some(true));
@@ -241,6 +283,7 @@ mod served {
                     spaces,
                     forgotten,
                     dry_run,
+                    ..
                 },
         } = response
         else {

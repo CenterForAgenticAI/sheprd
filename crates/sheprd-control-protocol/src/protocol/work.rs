@@ -93,6 +93,10 @@ pub enum WorkOp {
     },
 }
 
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Script {
@@ -169,6 +173,10 @@ pub enum Reply {
         forgotten: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dry_run: bool,
+        /// Selected spaces left out so the answer fits one message; a
+        /// forget forgot them too.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        omitted: usize,
     },
 }
 
@@ -195,6 +203,7 @@ impl WorkOp {
     pub fn wait_seconds(&self) -> u64 {
         match self {
             Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,
+            Self::ClosedList { .. } | Self::ClosedForget(_) => closed::CHECK_WAIT_SECONDS,
             _ => 0,
         }
     }

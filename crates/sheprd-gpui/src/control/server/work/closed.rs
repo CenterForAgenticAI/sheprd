@@ -7,8 +7,11 @@ use super::super::{Watches, main_windows, socket, window_for};
 use crate::{
     browser::{ClosedProject, Scope, Store},
     control::protocol::{
-        Caller, ErrorCode, Response,
-        work::{ClosedFilter, ClosedForget, ClosedSpaceInfo, ClosedSpacePr, Reply},
+        Caller, ErrorCode, MAX_MESSAGE, Response,
+        work::{
+            ClosedFilter, ClosedForget, ClosedSpaceInfo, ClosedSpacePr, Reply,
+            closed::CHECK_WAIT_SECONDS,
+        },
     },
 };
 use gpui::App;
@@ -20,9 +23,9 @@ use std::{
     time::Duration,
 };
 
-/// How long checking the folders may take before the caller is told so: a
-/// folder on a hung network volume can block its check.
-const CHECK_WAIT_SECONDS: u64 = 15;
+/// What the listed spaces of one answer may take, leaving room for the
+/// rest of the message.
+const REPLY_BUDGET: usize = MAX_MESSAGE - 4096;
 
 pub(super) enum Ask {
     List(ClosedFilter),
@@ -141,11 +144,7 @@ fn folder_exists(folder: &str) -> Option<bool> {
 
 fn answer(rows: &[Row], ask: Ask, cx: &mut App) -> Response {
     let (selected, forget, dry_run) = match &ask {
-        Ask::List(filter) => (
-            rows.iter().filter(|row| matches(row, filter)).collect(),
-            false,
-            false,
-        ),
+        Ask::List(filter) => (filtered(rows, filter), false, false),
         Ask::Forget(forget) => match select(rows, forget) {
             Ok(selected) => (selected, true, forget.dry_run),
             Err(response) => return response,
@@ -162,13 +161,34 @@ fn answer(rows: &[Row], ask: Ask, cx: &mut App) -> Response {
             let _ = handle.update(cx, |_, _, cx| cx.notify());
         }
     }
+    let (spaces, omitted) = fitting(selected.into_iter().map(info), REPLY_BUDGET);
     Response::Work {
         reply: Reply::ClosedSpaces {
-            spaces: selected.into_iter().map(info).collect(),
+            spaces,
             forgotten: forget && !dry_run,
             dry_run,
+            omitted,
         },
     }
+}
+
+/// The leading spaces whose JSON fits `budget` bytes, and how many more were
+/// left out, so a long answer still fits one message.
+pub(super) fn fitting(
+    spaces: impl Iterator<Item = ClosedSpaceInfo>,
+    budget: usize,
+) -> (Vec<ClosedSpaceInfo>, usize) {
+    let (mut kept, mut omitted, mut used) = (Vec::new(), 0, 0_usize);
+    for space in spaces {
+        let size = serde_json::to_vec(&space).map_or(usize::MAX, |json| json.len() + 1);
+        if omitted == 0 && used.saturating_add(size) <= budget {
+            used += size;
+            kept.push(space);
+        } else {
+            omitted += 1;
+        }
+    }
+    (kept, omitted)
 }
 
 /// Refuses a request naming nothing to forget, or both IDs and filters.
@@ -205,10 +225,7 @@ pub(super) fn validate(ask: &Ask) -> Result<(), Response> {
 /// those matching its filters (all of them with `all`).
 pub(super) fn select<'a>(rows: &'a [Row], forget: &ClosedForget) -> Result<Vec<&'a Row>, Response> {
     if forget.ids.is_empty() {
-        return Ok(rows
-            .iter()
-            .filter(|row| matches(row, &forget.filter))
-            .collect());
+        return Ok(filtered(rows, &forget.filter));
     }
     let unknown: Vec<&str> = forget
         .ids
@@ -231,7 +248,30 @@ pub(super) fn select<'a>(rows: &'a [Row], forget: &ClosedForget) -> Result<Vec<&
         .collect())
 }
 
-pub(super) fn matches(row: &Row, filter: &ClosedFilter) -> bool {
+/// The rows matching `filter`. A `--repo` naming one closed space's folder
+/// stands for that space's whole repository, so its siblings match too.
+pub(super) fn filtered<'a>(rows: &'a [Row], filter: &ClosedFilter) -> Vec<&'a Row> {
+    let sibling = filter.repo.as_deref().and_then(|repo| {
+        let named = rows
+            .iter()
+            .find(|row| Path::new(&row.project.cwd) == Path::new(repo))?;
+        let key = named.project.worktree.as_ref()?.key.clone();
+        Some(ClosedFilter {
+            repo: Some(key),
+            ..filter.clone()
+        })
+    });
+    rows.iter()
+        .filter(|row| {
+            matches(row, filter)
+                || sibling
+                    .as_ref()
+                    .is_some_and(|sibling| matches(row, sibling))
+        })
+        .collect()
+}
+
+fn matches(row: &Row, filter: &ClosedFilter) -> bool {
     filter
         .repo
         .as_deref()

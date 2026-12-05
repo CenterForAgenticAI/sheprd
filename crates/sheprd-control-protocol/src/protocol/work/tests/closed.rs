@@ -75,9 +75,11 @@ fn closed_space_replies_round_trip() {
             }],
             forgotten: true,
             dry_run: false,
+            omitted: 0,
         },
     };
     let text = serde_json::to_string(&response).unwrap();
     assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), response);
     assert!(!text.contains("dry_run"), "{text}");
+    assert!(!text.contains("omitted"), "{text}");
 }
