@@ -105,3 +105,63 @@ fn a_reset_of_another_session_is_ignored() {
     assert_eq!(harness.notices().len(), before);
     assert_eq!(*harness.opened.borrow(), ["s1"]);
 }
+
+/// A chat keeping its history in `dir`, started over `load` when given.
+fn kept(dir: &std::path::Path, load: Option<&str>) -> Harness {
+    let mut harness = harness_with(Config {
+        load: load.map(str::to_owned),
+        require_load: load.is_some(),
+        prompts: Prompts::with_instructions("Be brief."),
+        ..config()
+    });
+    harness.session.keep_history(dir.to_owned());
+    harness.session.start();
+    let id = harness.last_request("initialize")["id"].as_i64().unwrap();
+    harness.respond(
+        id,
+        json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}}),
+    );
+    harness
+}
+
+#[test]
+fn a_cleared_chat_reopens_in_the_new_session_with_its_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut harness = kept(dir.path(), None);
+    let id = harness.last_request("session/new")["id"].as_i64().unwrap();
+    harness.respond(id, json!({"sessionId": "s1"}));
+    let turn = prompt(&mut harness, 0, "remember 42");
+    harness.agent_says("noted");
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    let turn = prompt(&mut harness, 0, "/clear");
+    reset(&mut harness, "s1", Some(CLEARED));
+    harness.respond(turn, json!({"stopReason": "end_turn"}));
+    assert_eq!(*harness.opened.borrow(), ["s1", CLEARED]);
+    // Writes what is pending.
+    drop(harness);
+
+    let mut harness = kept(dir.path(), Some(CLEARED));
+    let load = harness.last_request("session/load");
+    assert_eq!(load["params"]["sessionId"], CLEARED);
+    harness.respond(load["id"].as_i64().unwrap(), json!({}));
+    assert_eq!(*harness.opened.borrow(), [CLEARED]);
+    assert_eq!(harness.transcript().session.as_ref().unwrap().id, CLEARED);
+    let count = |text: &str| {
+        harness
+            .transcript()
+            .entries
+            .iter()
+            .filter(|entry| entry.kind.text() == Some(text))
+            .count()
+    };
+    assert_eq!((count("remember 42"), count("noted")), (1, 1));
+    let cleared = harness
+        .notices()
+        .iter()
+        .filter(|(_, text)| text.starts_with("Context cleared"))
+        .count();
+    assert_eq!(cleared, 1);
+    // The new session never heard the notes sent before the clear.
+    prompt(&mut harness, 0, "what did I ask?");
+    assert!(last_note(&harness).contains("Be brief."));
+}
