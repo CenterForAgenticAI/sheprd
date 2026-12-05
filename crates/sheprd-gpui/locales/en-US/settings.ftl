@@ -368,6 +368,14 @@ settings-config-shared = Herdr configuration
 settings-config-shared-description = Herdr's configuration file, which its terminal client reads too.
 settings-config-reload = Reload configuration
 settings-config-reload-description = Re-reads both files. Does not restart the daemon.
+settings-configuration-section-daemons = Daemons
+settings-config-daemon-remote = Remote control daemon
+settings-config-daemon-remote-description = Serves chats and Fleet sync to paired phones and computers. Phones reconnect on their own.
+settings-config-daemon-core = Terminal core (herdr-core)
+settings-config-daemon-core-description = Restarts herdr-core from the binary beside Sheprd. Running terminals keep running.
+settings-config-daemon-core-restarting = Restarting herdr-core…
+settings-config-daemon-core-failed = Could not restart herdr-core: { $error }
+settings-config-daemon-restart = Restart
 
 settings-agent-guide-dismiss = Dismiss agent guidance
 
