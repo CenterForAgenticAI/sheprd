@@ -16,9 +16,11 @@ use crate::{
     process::Meter,
     runner::{now, start_of_day},
     store::{AgentRow, Store},
+    tmux::TmuxDrive,
     usage,
 };
 use sheprd_automation::report::Terminals;
+use sheprd_backend::TerminalInfo;
 use sheprd_core_client::wire::{StatusState, Terminal, TerminalState};
 use std::{
     collections::HashMap,
@@ -95,6 +97,17 @@ impl Sampler {
             }
             _ => None,
         };
+        // tmux lists its sessions in one call too.
+        let sessions = match drive {
+            Drive::Tmux(tmux)
+                if agents
+                    .iter()
+                    .any(|agent| agent.terminals == Terminals::Tmux) =>
+            {
+                tmux.terminals().ok()
+            }
+            _ => None,
+        };
         for mut agent in agents {
             let key = (agent.run, agent.position);
             let look = match (agent.terminals, drive) {
@@ -103,9 +116,14 @@ impl Sampler {
                     .as_deref()
                     .map(|terminals| look_core(terminals, &agent.pane))
                     .unwrap_or_default(),
-                // The host moved to another Herdr since the agent started:
+                (Terminals::Tmux, Drive::Tmux(tmux)) => sessions
+                    .as_deref()
+                    .map(|sessions| look_tmux(tmux, sessions, &agent.pane))
+                    .unwrap_or_default(),
+                // The host moved to another backend since the agent started:
                 // nothing here can see it, so only the day's limit ends it.
-                (Terminals::Herdr, Drive::HerdrCore(_)) => Look::default(),
+                (Terminals::Herdr, Drive::HerdrCore(_) | Drive::Tmux(_))
+                | (Terminals::Tmux, Drive::Herdr(_) | Drive::HerdrCore(_)) => Look::default(),
             };
             let since = if agent.existing {
                 usage::existing_window(agent.started_at)
@@ -201,6 +219,24 @@ fn look_core(terminals: &[Terminal], address: &str) -> Look {
             .as_ref()
             .is_some_and(|status| matches!(status.state, StatusState::Idle | StatusState::Done)),
         root: terminal.pid.and_then(|pid| u32::try_from(pid).ok()),
+        session: None,
+    }
+}
+
+/// A tmux session: gone from the server, or its program ended, is gone.
+/// Its chat reports idle and done; tokens come from the agent's files.
+fn look_tmux(tmux: &TmuxDrive, sessions: &[TerminalInfo], id: &str) -> Look {
+    let Some(session) = sessions.iter().find(|session| session.id.as_str() == id) else {
+        return Look {
+            gone: true,
+            ..Look::default()
+        };
+    };
+    let gone = !crate::tmux::live(session);
+    Look {
+        gone,
+        quiet: crate::tmux::quiet(session),
+        root: (!gone).then(|| tmux.root_pid(id)).flatten(),
         session: None,
     }
 }
