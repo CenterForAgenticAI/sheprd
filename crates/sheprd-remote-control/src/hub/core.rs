@@ -85,9 +85,14 @@ pub(crate) fn project_spaces(boot: &str, spaces: Value, terminals: &[Terminal]) 
 /// Sheprd keeps one for it: named for its folder, so it keeps its id
 /// whichever of its panes close, and safe in a path.
 pub(super) fn new_workspace_id(cwd: &str) -> String {
+    folder_id(NEW_WORKSPACE, cwd)
+}
+
+/// `prefix` and a digest of `cwd`: the same folder, the same id.
+pub(super) fn folder_id(prefix: &str, cwd: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(cwd.as_bytes());
-    let mut id = String::from(NEW_WORKSPACE);
+    let mut id = String::from(prefix);
     for byte in &digest[..8] {
         use std::fmt::Write as _;
         let _ = write!(id, "{byte:02x}");

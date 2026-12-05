@@ -1,6 +1,7 @@
 //! What a phone lists of the managed tmux terminals: each chat where it
 //! runs, and every other terminal in the desktop's saved tab, or else in
-//! the workspace its labels name, as Herdr 2's are.
+//! the workspace its labels name, a phone's new one until Sheprd keeps it
+//! included, as Herdr 2's are.
 
 use super::UNLISTED;
 use crate::hub::{
@@ -111,11 +112,25 @@ pub(super) fn project(
     layout
 }
 
-/// The workspace a terminal's labels name, else the tmux group.
+/// The workspace a terminal's labels name, a phone's new one included,
+/// else the tmux group.
 fn labelled(info: &TerminalInfo) -> String {
+    if let Some(cwd) = sheprd_session::new_workspace(&info.labels) {
+        return super::create::new_workspace_id(cwd);
+    }
     sheprd_session::labelled_workspace(&info.labels)
         .map(|w| sessions::join_id(w.session, w.id))
         .unwrap_or_else(|| UNLISTED.to_owned())
+}
+
+/// What a phone's new workspace, which `info` was started for, is named
+/// until Sheprd keeps it: the name the person gave, else its folder's.
+fn new_workspace(info: &TerminalInfo) -> Option<(String, String)> {
+    let cwd = sheprd_session::new_workspace(&info.labels)?;
+    let label = sheprd_session::new_workspace_title(&info.labels)
+        .or_else(|| std::path::Path::new(cwd).file_name()?.to_str())
+        .unwrap_or(cwd);
+    Some((label.to_owned(), cwd.to_owned()))
 }
 
 /// The row for `workspace`, added with its saved name and folder, else
@@ -129,13 +144,14 @@ fn row<'a>(
     if let Some(index) = layout.workspaces.iter().position(|w| w.id == workspace) {
         return &mut layout.workspaces[index];
     }
-    let kept = saved.and_then(|(tabs, scope)| tabs.workspaces(scope).find(|w| w.id == workspace));
+    let kept = saved
+        .and_then(|(tabs, scope)| tabs.workspaces(scope).find(|w| w.id == workspace))
+        .map(|w| (w.label.clone(), w.cwd.clone()))
+        .or_else(|| new_workspace(info).filter(|_| super::is_new_workspace(workspace)));
+    let (label, folder) = kept.unzip();
     layout.workspaces.push_mut(Workspace {
-        label: kept.map_or_else(|| "tmux".to_owned(), |w| w.label.clone()),
-        cwd: kept
-            .map(|w| w.cwd.clone())
-            .or_else(|| cwd(info))
-            .unwrap_or_default(),
+        label: label.unwrap_or_else(|| "tmux".to_owned()),
+        cwd: folder.or_else(|| cwd(info)).unwrap_or_default(),
         id: workspace.to_owned(),
         branch: None,
         worktree: None,

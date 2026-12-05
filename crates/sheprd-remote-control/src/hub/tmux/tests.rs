@@ -167,6 +167,45 @@ fn a_terminal_no_tab_holds_lists_where_its_labels_say_in_a_tab_of_its_own() {
 }
 
 #[test]
+fn a_phones_new_workspace_lists_apart_named_as_asked_until_sheprd_keeps_it() {
+    let mut info = shell(1);
+    info.labels.extend([
+        (
+            sheprd_session::NEW_WORKSPACE_LABEL.to_owned(),
+            "/repo/feature".to_owned(),
+        ),
+        (
+            sheprd_session::NEW_WORKSPACE_TITLE_LABEL.to_owned(),
+            "Feature".to_owned(),
+        ),
+    ]);
+    let mut untitled = shell(2);
+    untitled.labels.insert(
+        sheprd_session::NEW_WORKSPACE_LABEL.to_owned(),
+        "/repo/other".to_owned(),
+    );
+    let layout = project(vec![info, untitled], None, &Default::default());
+    let id = create::new_workspace_id("/repo/feature");
+    // In tmux's namespace, so no request for it reaches the core.
+    assert!(is_new_workspace(&id) && !core::is_new_workspace(&id));
+    let row = layout.workspace(&id).unwrap();
+    assert_eq!((&*row.label, &*row.cwd), ("Feature", "/repo/feature"));
+    assert_eq!(row.terminals.len(), 1);
+    let other = layout
+        .workspace(&create::new_workspace_id("/repo/other"))
+        .unwrap();
+    assert_eq!(other.label, "other");
+    // More work there joins it, labelled for the same folder.
+    assert!(matches!(
+        crate::hub::place(&id, "/repo/feature"),
+        core::Place::New {
+            cwd: "/repo/feature",
+            title: None
+        }
+    ));
+}
+
+#[test]
 fn the_terminals_listed_are_bounded() {
     let layout = project((0..400).map(shell).collect(), None, &Default::default());
     assert_eq!(layout.workspaces[0].terminals.len(), project::MAX_TERMINALS);

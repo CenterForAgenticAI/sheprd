@@ -7,8 +7,8 @@
 //! joins the repository's group in every client. Its chat starts in the
 //! shell Herdr 1 opens there, as the desktop's does, so the workspace holds
 //! the chat alone and no idle shell beside it. Any other new workspace goes
-//! to the core, which Sheprd keeps a workspace for, or to Herdr 1 when no
-//! core answers.
+//! to tmux on a host using it, else to the core, which Sheprd keeps a
+//! workspace for either way, or to Herdr 1 when no core answers.
 
 use super::{
     ApiMethod, CreatedWorkspace, Error, Hub, Launcher, Layout, Result, command_line, core,
@@ -117,6 +117,10 @@ impl Hub {
             },
             None => new,
         };
+        #[cfg(feature = "tmux")]
+        if self.wants_tmux(None).await {
+            return self.tmux_workspace(new, &landing).await;
+        }
         if let Some(core) = core {
             return self.core_workspace(core, new, &landing).await;
         }

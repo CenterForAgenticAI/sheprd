@@ -1,6 +1,8 @@
 //! Managed local tmux terminals: chats expose the same private ACP
 //! endpoints as Herdr chats, and other terminals list as tabs a phone
 //! opens. Inventory discovery never attaches to a pane or revives a process.
+mod create;
+pub(super) use create::{is_new_workspace, open_chat};
 mod hold;
 pub(crate) use hold::Hold;
 mod pane;
@@ -25,45 +27,6 @@ fn scrollback() -> usize {
     super::wake::settings_path().map_or(super::wake::DEFAULT_SCROLLBACK, |p| {
         super::wake::scrollback(&p)
     })
-}
-
-impl super::Hub {
-    pub(super) async fn wants_tmux_chat(&self, workspace: &str) -> bool {
-        self.search_program
-            && (workspace == UNLISTED
-                || tokio::task::spawn_blocking(preferred)
-                    .await
-                    .unwrap_or(false))
-    }
-}
-
-pub(super) fn open_chat(
-    agent: sheprd_chat_protocol::Agent,
-    launcher: &super::Launcher,
-    workspace: &str,
-    cwd: &str,
-    folder: &str,
-) -> super::Result<String> {
-    let workspace = if workspace == UNLISTED {
-        sheprd_session::DEFAULT_WORKSPACE
-    } else {
-        workspace
-    };
-    let endpoint = sheprd_chat_protocol::EndpointId::random().to_string();
-    let mut labels = core::place_labels(Some(super::place(workspace, folder)))
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    labels.insert(sheprd_chat_protocol::TOKEN.to_owned(), endpoint.clone());
-    let spawn = sheprd_backend::Spawn {
-        argv: launcher.argv(agent),
-        cwd: (!cwd.is_empty()).then(|| cwd.into()),
-        env: vec![(sheprd_chat_protocol::ENDPOINT_ENV.to_owned(), endpoint)],
-        labels,
-        ..Default::default()
-    };
-    let info = sheprd_tmux::Tmux::new(scrollback()).spawn(&spawn)?;
-    Ok(crate::control::favorites::tmux_pane(info.id.as_str()))
 }
 
 pub(super) fn with_chats(
