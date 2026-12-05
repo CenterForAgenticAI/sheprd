@@ -1,0 +1,200 @@
+//! The demo core against the app's own herdr-core client: whatever the app
+//! asks of a real core, it must be able to ask of this one.
+
+use super::*;
+use sheprd_backend::{AgentStatus, Backend};
+use sheprd_core_client::{Core, CoreBackend, Endpoint, event::Notice, wire};
+use std::time::{Duration, Instant};
+
+struct Demo {
+    _dir: tempfile::TempDir,
+    server: Server,
+    endpoint: Endpoint,
+}
+
+#[cfg(unix)]
+fn demo() -> Demo {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("core.sock");
+    let host = Host {
+        name: "demo-studio".into(),
+        projects: dir.path().join("projects"),
+    };
+    let server = Server::start(&host, &socket, Journal::default()).unwrap();
+    Demo {
+        _dir: dir,
+        server,
+        endpoint: Endpoint {
+            socket,
+            session: "demo".into(),
+        },
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_client_accepts_the_hello_and_lists_agents_of_several_kinds() {
+    let demo = demo();
+    let core = Core::connect(&demo.endpoint).unwrap();
+    assert_eq!(core.hello().core.name, "demo-studio");
+    let backend = CoreBackend::new(core, 100);
+    let terminals = backend.terminals().unwrap();
+    let kinds: Vec<_> = terminals
+        .iter()
+        .filter_map(sheprd_core_client::agent_kind)
+        .map(|kind| kind.name())
+        .collect();
+    for expected in ["claude", "codex", "opencode", "cursor", "pi"] {
+        assert!(
+            kinds.contains(&expected),
+            "{expected} missing from {kinds:?}"
+        );
+    }
+    let statuses: Vec<_> = terminals.iter().map(|info| info.agent).collect();
+    assert!(statuses.contains(&AgentStatus::Working));
+    assert!(statuses.contains(&AgentStatus::Done));
+    assert!(statuses.contains(&AgentStatus::Blocked));
+}
+
+#[cfg(unix)]
+#[test]
+fn the_shared_workspaces_name_every_project_and_only_known_terminals() {
+    let demo = demo();
+    let core = Core::connect(&demo.endpoint).unwrap();
+    let (spaces, version) = sheprd_core_client::spaces::read(&core).unwrap();
+    assert!(version > 0);
+    let labels: Vec<_> = spaces
+        .workspaces()
+        .iter()
+        .map(|w| w.label.as_str())
+        .collect();
+    assert_eq!(labels, PROJECTS);
+    let listed: Vec<String> = core
+        .list(false)
+        .unwrap()
+        .terminals
+        .into_iter()
+        .map(|terminal| terminal.address)
+        .collect();
+    for tab in spaces.tabs() {
+        for terminal in tab.panes.terminals() {
+            assert!(listed.contains(&terminal.as_str().to_owned()));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_attached_terminal_paints_its_screen_and_keys_reach_the_journal() {
+    let demo = demo();
+    let core = Core::connect(&demo.endpoint).unwrap();
+    let attachment = core
+        .attach(&wire::Attach {
+            cols: 80,
+            rows: 24,
+            terminal: "t2",
+            ..wire::Attach::default()
+        })
+        .unwrap();
+    let chunk = read_until(
+        |bytes| contains(bytes, b"cargo test"),
+        || attachment.read(Duration::from_millis(200)).unwrap().bytes,
+    );
+    assert!(contains(&chunk, b"cargo test"));
+    attachment.write(b"ls\r").unwrap();
+    wait_for(|| {
+        demo.server
+            .journal()
+            .deliveries()
+            .iter()
+            .any(|entry| entry.effect == Effect::Keys && entry.detail.contains("ls"))
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_prompt_and_a_run_are_recorded_not_done() {
+    let demo = demo();
+    let core = Core::connect(&demo.endpoint).unwrap();
+    let mut events = core.subscribe().unwrap();
+    core.send(&wire::SendText {
+        terminal: "t1",
+        text: "Also add a test",
+        ..wire::SendText::default()
+    })
+    .unwrap();
+    let argv = vec!["claude".to_owned()];
+    let started = core
+        .run(&wire::Run {
+            argv: &argv,
+            cwd: Some("/demo/acme-api"),
+            ..wire::Run::default()
+        })
+        .unwrap();
+    let effects: Vec<_> = demo
+        .server
+        .journal()
+        .deliveries()
+        .into_iter()
+        .map(|entry| (entry.effect, entry.detail))
+        .collect();
+    assert!(
+        effects
+            .iter()
+            .any(|(effect, detail)| *effect == Effect::Send && detail.contains("Also add a test"))
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|(effect, detail)| *effect == Effect::Run && detail.contains("`claude`"))
+    );
+    let mut created = false;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !created && Instant::now() < deadline {
+        created = events.next(Duration::from_millis(200)).unwrap().iter().any(
+            |notice| matches!(notice, Notice::Event(event) if event.terminal == started.address),
+        );
+    }
+    assert!(created, "no created event for {}", started.address);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stale_layout_write_is_refused_as_a_conflict() {
+    let demo = demo();
+    let core = Core::connect(&demo.endpoint).unwrap();
+    let doc = core.doc_get(sheprd_session::spaces::DOC).unwrap();
+    let stale = doc.version - 1;
+    let refused = core
+        .doc_set(sheprd_session::spaces::DOC, &doc.value, stale)
+        .unwrap_err();
+    assert!(
+        matches!(&refused, sheprd_core_client::Error::Refused { kind: Some(kind), .. } if kind == "conflict"),
+        "{refused:?}"
+    );
+    core.doc_set(sheprd_session::spaces::DOC, &doc.value, doc.version)
+        .unwrap();
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack
+        .windows(needle.len())
+        .any(|window| window == needle)
+}
+
+fn read_until(done: impl Fn(&[u8]) -> bool, mut read: impl FnMut() -> Vec<u8>) -> Vec<u8> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut all = Vec::new();
+    while !done(&all) && Instant::now() < deadline {
+        all.extend(read());
+    }
+    all
+}
+
+fn wait_for(done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}

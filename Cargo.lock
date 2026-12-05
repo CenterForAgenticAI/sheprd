@@ -11632,6 +11632,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-demo"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sheprd-backend",
+ "sheprd-core-client",
+ "sheprd-session",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "sheprd-diagnostics"
 version = "0.1.0"
 dependencies = [
@@ -11748,6 +11762,7 @@ dependencies = [
  "sheprd-control-protocol",
  "sheprd-core-client",
  "sheprd-credentials",
+ "sheprd-demo",
  "sheprd-diagnostics",
  "sheprd-github",
  "sheprd-i18n",

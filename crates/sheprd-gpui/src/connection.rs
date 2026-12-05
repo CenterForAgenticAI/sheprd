@@ -211,7 +211,8 @@ impl ConnectionBridge {
         let target = self.target.clone();
         let startup_inbox = self.inbox.clone();
         let local_daemon_pid = self.local_daemon_pid.clone();
-        let start_local = self.start_local_herdr;
+        // The demo never starts Herdr 1, so its absence is final there.
+        let start_local = self.start_local_herdr && !crate::demo::active();
         let result =
             connect_with_connector(target, options, surface_active, move |target, stop| {
                 #[cfg(feature = "cloud")]

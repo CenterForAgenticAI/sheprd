@@ -263,8 +263,10 @@ fn join(start: Start) -> Result<CoreBackend, Error> {
     };
     // The App Store build only joins: a core it started would inherit its
     // sandbox, and with it every shell and agent in its terminals.
+    // Nor does the demo, whose core is made up.
     if start == Start::Join
         || cfg!(feature = "mas")
+        || crate::demo::active()
         || !matches!(first, sheprd_core_client::Error::Connect { .. })
     {
         return Err(first.into());
@@ -288,7 +290,8 @@ pub(super) fn restarts() -> u64 {
 pub(super) fn repair(seen: u64) -> Result<CoreBackend, Error> {
     let _restart = restart_lock();
     let endpoint = Endpoint::resolve(sheprd_client::login_env::var)?;
-    if restarts_now(seen, RESTARTS.load(Ordering::Acquire)) {
+    // The demo's core is made up: there is no executable to restart.
+    if !crate::demo::active() && restarts_now(seen, RESTARTS.load(Ordering::Acquire)) {
         let binary = crate::bundled::locate(PROGRAM).ok_or(Error::NotBundled)?;
         sheprd_core_client::restart(&binary, sheprd_client::login_env::apply, START_TIMEOUT)?;
         RESTARTS.fetch_add(1, Ordering::Release);
