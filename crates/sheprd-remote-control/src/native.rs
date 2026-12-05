@@ -22,6 +22,7 @@ mod title;
 mod wire;
 
 pub(crate) use convert::convert;
+pub(crate) use create::creations::{Creations, start as start_creation, status as creation};
 pub(crate) use create::{
     SourceError, create_workspace, new_options, new_sources, new_terminal, start_chat,
 };

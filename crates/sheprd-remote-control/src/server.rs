@@ -173,6 +173,7 @@ pub async fn run(options: Options) -> Result<()> {
         auth: Mutex::new(auth),
         authority,
         changes: Default::default(),
+        creations: Default::default(),
         computer: options::computer_name(),
         connected: Mutex::new(HashMap::new()),
         drivers: Default::default(),

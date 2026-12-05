@@ -100,6 +100,7 @@ pub(crate) fn state_lending(
         apps: auth.apps(),
         auth: Mutex::new(auth),
         changes: Default::default(),
+        creations: Default::default(),
         computer: "Studio".into(),
         connected: Mutex::new(HashMap::new()),
         drivers: Default::default(),

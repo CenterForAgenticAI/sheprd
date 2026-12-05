@@ -93,6 +93,8 @@ pub(crate) struct State {
     pub(crate) authority: Option<Authority>,
     /// Phones' questions about workspaces, waiting for Sheprd.
     pub(crate) changes: crate::native::changes::Mailbox,
+    /// New workspaces phones asked for in the background.
+    pub(crate) creations: crate::native::Creations,
     pub(crate) computer: String,
     /// Streams open per device.
     pub(crate) connected: Mutex<HashMap<DeviceId, usize>>,
@@ -322,6 +324,8 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/hosts/{host}/pair", post(hosts::pair))
         .route("/api/v2/favorites", post(favorites::post))
         .route("/api/v2/read", post(read::post))
+        .route("/api/v2/creations", post(crate::native::start_creation))
+        .route("/api/v2/creations/{id}", get(crate::native::creation))
         .route("/api/v2/live", get(crate::native::live))
         .route("/api/v2/new", get(crate::native::new_options))
         .route("/api/v2/new/sources", get(crate::native::new_sources))
