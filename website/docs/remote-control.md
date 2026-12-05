@@ -104,7 +104,7 @@ A machine is reachable from the phone only at a local network, Tailscale, or `.l
 
 > **TestFlight beta.** The native app for iPhone and iPad needs iOS 26 and is in beta. Builds can change or break between updates.
 
-The app shows which agent needs you, lets you answer it, read its chat, and open its terminal. It pairs with Sheprd on your computer; nothing runs on the phone itself.
+The app shows which agent needs you, lets you answer it, read its chat, and open its terminal. It pairs with Sheprd on your computer; nothing runs on the phone itself. While the app is open on a chat or terminal, that agent's notifications only update the badge, without a banner or sound.
 
 1. Install Apple's TestFlight app from the App Store.
 2. Open [sheprd.org/testflight](https://sheprd.org/testflight/) on the device, tap **Join the TestFlight beta**, then **Accept** and **Install** in TestFlight.
