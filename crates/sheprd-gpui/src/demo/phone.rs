@@ -146,9 +146,10 @@ fn free_port() -> std::io::Result<u16> {
 }
 
 /// A pairing link for `target`, and the claim answered once a phone makes
-/// it within `wait`. A simulator or emulator reaches only this computer's
-/// loopback, so its claim is approved as the pairing dialog would. A
-/// device on the network could be anyone's: `confirm` is shown its name
+/// it within `wait`. A daemon on loopback is reached only from this
+/// computer, so its claim is approved as the pairing dialog would. One on
+/// the network (`--lan`) could be claimed by anyone's phone, whatever
+/// `target` the link was written for: `confirm` is shown the claim's name
 /// and code and must say they match the phone. `link` is called with the
 /// link as soon as it is known. Blocking.
 pub(crate) fn pair(
@@ -183,7 +184,10 @@ pub(crate) fn pair(
             device_name, code, ..
         }) = state
         {
-            let allow = target != Target::Device || confirm(&device_name, &code);
+            // What the daemon listens on decides, not the link's host: a
+            // daemon on the network takes any address's claim.
+            let loopback = profile.phone() == Some(Reach::ThisComputer);
+            let allow = loopback || confirm(&device_name, &code);
             let approve = Request::Approve {
                 id: offer.id.clone(),
                 allow,
