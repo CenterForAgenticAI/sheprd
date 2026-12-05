@@ -12,9 +12,12 @@ use crate::{cloud_setup::Agent, teleport::Host};
 use sheprd_client::ConnectTarget;
 use std::{
     path::{Component, Path, PathBuf},
-    process::Stdio,
     sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
 };
+
+/// A local Git query answers within this, or its folder is skipped.
+const GIT_IDLE: Duration = Duration::from_secs(10);
 
 /// The agents this computer has, and the repositories behind `roots` that
 /// sit under `home`. Blocks.
@@ -44,7 +47,7 @@ pub(super) fn survey(
         if survey.found.len() >= MAX_REPOS {
             break;
         }
-        if let Some(repo) = repo_of(home, Path::new(root))
+        if let Some(repo) = repo_of(&local, home, Path::new(root), cancelled)
             && !survey.found.contains(&repo)
         {
             survey.found.push(repo);
@@ -55,8 +58,15 @@ pub(super) fn survey(
 
 /// The repository behind `folder`: its main checkout, so every linked
 /// worktree names the same one, by its folder under `home` and its
-/// `origin`. `None` outside `home`, or without an `origin`.
-pub(super) fn repo_of(home: &Path, folder: &Path) -> Option<Repo> {
+/// `origin`. `None` outside `home`, or without an `origin`. Git is the
+/// one `local` finds, on the login shell's `PATH` as agents are.
+pub(super) fn repo_of(
+    local: &Host,
+    home: &Path,
+    folder: &Path,
+    cancelled: &AtomicBool,
+) -> Option<Repo> {
+    let git = |dir: &Path, args: &[&str]| git(local, dir, args, cancelled);
     let common = git(
         folder,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
@@ -85,17 +95,13 @@ pub(super) fn repo_of(home: &Path, folder: &Path) -> Option<Repo> {
     })
 }
 
-/// What `git -C dir ARGS` prints, trimmed, when it succeeds.
-fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let output = sheprd_client::new_command("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-        .ok()?;
-    let text = String::from_utf8(output.stdout).ok()?;
+/// What `git -C dir ARGS` prints, trimmed, when it succeeds within the
+/// query bounds.
+fn git(local: &Host, dir: &Path, args: &[&str], cancelled: &AtomicBool) -> Option<String> {
+    let mut command = local.local_command("git");
+    command.arg("-C").arg(dir).args(args);
+    let output = Host::capture_command(command, GIT_IDLE, cancelled).ok()?;
+    let text = String::from_utf8(output).ok()?;
     let text = text.trim();
-    (output.status.success() && !text.chars().any(char::is_control)).then(|| text.to_owned())
+    (!text.chars().any(char::is_control)).then(|| text.to_owned())
 }

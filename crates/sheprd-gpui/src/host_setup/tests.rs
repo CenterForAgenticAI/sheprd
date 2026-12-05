@@ -372,14 +372,16 @@ fn the_survey_script_runs_in_a_shell() {
 #[test]
 fn this_computer_finds_the_repository_behind_a_worktree() {
     let (_dir, home) = home_with_a_repository();
-    let found = super::local::repo_of(&home, &home.join("trees/app-feature"));
+    let local = Host::new(&ConnectTarget::Local).unwrap();
+    let stop = AtomicBool::new(false);
+    let repo_of = |home: &std::path::Path, folder: &std::path::Path| {
+        super::local::repo_of(&local, home, folder, &stop)
+    };
+    let found = repo_of(&home, &home.join("trees/app-feature"));
     assert_eq!(found, Some(repo("code/app", "git@github.com:o/app.git")));
-    assert_eq!(super::local::repo_of(&home, &home.join("code/taken")), None);
+    assert_eq!(repo_of(&home, &home.join("code/taken")), None);
     let other_home = tempfile::tempdir().unwrap();
-    assert_eq!(
-        super::local::repo_of(other_home.path(), &home.join("code/app")),
-        None
-    );
+    assert_eq!(repo_of(other_home.path(), &home.join("code/app")), None);
 }
 
 #[test]
