@@ -104,7 +104,7 @@ fn a_remote_launch_finds_the_hosts_program_and_preserves_endpoint_ownership() {
         (PANE_ENV.into(), "w1:p99".into()),
         ("GH_HOST".into(), "company.test".into()),
     ]);
-    let request = remote_spawn(Agent::Codex, &endpoint, &extra);
+    let request = remote_spawn(Agent::Codex, None, &endpoint, &extra);
     assert_eq!(&request.argv[..2], ["/bin/sh", "-c"]);
     assert_eq!(
         request.argv[2],
@@ -119,4 +119,38 @@ fn a_remote_launch_finds_the_hosts_program_and_preserves_endpoint_ownership() {
             .contains(&("GH_HOST".into(), "company.test".into()))
     );
     assert!(request.cwd.is_none());
+}
+
+/// A remote Herdr 2 or tmux chat with a brief hands the host's program the
+/// copy its spawn's environment names, before the agent's name, so the
+/// script stays free of the copy's path.
+#[test]
+fn a_remote_launch_hands_the_hosts_program_its_brief_copy() {
+    let endpoint: EndpointId = A.parse().unwrap();
+    let brief = crate::chat::brief::Brief {
+        endpoint: endpoint.clone(),
+        parent: None,
+        file: std::path::PathBuf::from("/tmp/sheprd-brief-1.md"),
+        from: Some(Agent::Claude),
+        copy: Some(crate::chat::brief::Copy {
+            target: sheprd_client::ConnectTarget::Ssh {
+                target: "host".into(),
+                session: "default".into(),
+            },
+            path: "/tmp/herdr-upload.abcdefabcdef/sheprd-brief-1.md".into(),
+        }),
+    };
+    let extra = BTreeMap::from([(crate::chat::brief::FILE_ENV.into(), brief.program_file())]);
+    let request = remote_spawn(Agent::Codex, Some(&brief), &endpoint, &extra);
+    assert_eq!(
+        request.argv[2],
+        super::super::super::remote_program_script(
+            r#"--brief-file "$SHEPRD_BRIEF_FILE" --brief-from claude codex"#
+        )
+    );
+    assert!(!request.argv[2].contains("sheprd-brief-1"));
+    assert!(request.env.contains(&(
+        crate::chat::brief::FILE_ENV.into(),
+        "/tmp/herdr-upload.abcdefabcdef/sheprd-brief-1.md".into()
+    )));
 }

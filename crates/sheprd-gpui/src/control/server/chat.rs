@@ -9,8 +9,9 @@ use crate::control::protocol::{
 use gpui::App;
 use std::time::Duration;
 
-/// How long writing a brief's file may take before `chat new` gives up.
-const WRITE_WAIT: Duration = Duration::from_secs(10);
+/// How long writing a brief's file, and copying it to the chat's host when
+/// the chat runs on another one, may take before `chat new` gives up.
+const BRIEF_WAIT: Duration = Duration::from_secs(90);
 
 pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
     let Call { caller, op } = call;
@@ -24,7 +25,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
             agent,
             pane,
             prompt: None,
-        } => start_new(&caller, agent, pane, None, cx),
+        } => start_new(&caller, agent, pane, None, cx).answer(cx),
         // Parked by `serve_parked` until its file is written.
         ChatOp::New {
             prompt: Some(_), ..
@@ -199,33 +200,59 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
     }
 }
 
+/// What `chat new` made of a request.
+#[derive(Debug)]
+enum Started {
+    Answered(Response),
+    /// The chat runs on another host, which must first get a copy of the
+    /// brief; it starts once it has one.
+    Copy(Brief, sheprd_client::ConnectTarget),
+}
+
+impl Started {
+    /// The answer, for a start that cannot copy its brief anywhere: one
+    /// that would need a copy is refused, and its brief deleted.
+    fn answer(self, cx: &App) -> Response {
+        match self {
+            Self::Answered(response) => response,
+            Self::Copy(brief, target) => {
+                discard(Some(brief), cx);
+                let error = crate::chat::StartError::BriefHost(target);
+                Response::error(start_code(&error), error.to_string())
+            }
+        }
+    }
+}
+
 /// `chat new`: a tab running a chat, started with `brief` when it has one.
-/// A brief that does not reach a program is deleted.
+/// A brief that does not reach a program is deleted, except one that must
+/// first be copied to the chat's host, which is handed back for that.
 fn start_new(
     caller: &Caller,
     agent: Option<String>,
     pane: Option<String>,
     mut brief: Option<Brief>,
     cx: &mut App,
-) -> Response {
+) -> Started {
     let named = match agent.map(|agent| agent.parse::<sheprd_chat_protocol::Agent>()) {
         None => None,
         Some(Ok(agent)) => Some(agent),
         Some(Err(_)) => {
             discard(brief, cx);
-            return Response::error(
+            return Started::Answered(Response::error(
                 ErrorCode::InvalidRequest,
                 format!(
                     "Unknown agent; known agents are {}",
                     sheprd_chat_protocol::Agent::names()
                 ),
-            );
+            ));
         }
     };
     let own = callers_pane(caller);
     let beside = pane.or_else(|| own.clone());
     let kept = brief.clone();
-    let response = in_window(caller, cx, move |view, _, cx| {
+    let mut copy_to = None;
+    let response = in_window(caller, cx, |view, _, cx| {
         // A chat's agent asking for another chat gets one like its
         // own: the same agent, unless it names another, and then
         // the same settings too.
@@ -277,13 +304,27 @@ fn start_new(
                     },
                 }
             }
+            // Copied once, to the host it names, and only from here.
+            Err(crate::chat::StartError::BriefHost(target))
+                if kept.as_ref().is_some_and(|brief| brief.copy.is_none())
+                    && target.is_remote() =>
+            {
+                copy_to = Some(target);
+                Response::error(
+                    ErrorCode::Busy,
+                    "The brief is copied to the chat's host first",
+                )
+            }
             Err(error) => Response::error(start_code(&error), error.to_string()),
         }
     });
+    if let Some((brief, target)) = kept.clone().zip(copy_to) {
+        return Started::Copy(brief, target);
+    }
     if matches!(response, Response::Error { .. }) {
         discard(kept, cx);
     }
-    response
+    Started::Answered(response)
 }
 
 /// Deletes, off the UI thread, a brief no chat will read.
@@ -353,44 +394,56 @@ pub(super) fn serve_parked(
             .ok()
             .flatten()
     });
-    let written = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let slot = written.clone();
-    let task = cx.background_executor().spawn(async move {
-        // The program found here is the one the chat runs; an older
-        // one would refuse the brief's option and start nothing.
-        if crate::chat::start_program().is_some_and(|program| !crate::chat::takes_briefs(&program))
-        {
-            return Err(crate::chat::brief::Error::Unsupported);
-        }
-        let mut brief = Brief::write(&prompt, None)?;
-        brief.parent = parent;
-        if let Some(owner) = &brief.parent {
-            let task = sheprd_chat_protocol::brief::DelegatedTask::new(owner.clone(), &prompt);
-            brief.report_launch(Some(task.label));
-        }
-        Ok(brief)
-    });
-    cx.spawn(async move |cx| {
-        let result = task.await;
-        cx.update(|_| *slot.borrow_mut() = Some(result));
-    })
-    .detach();
+    let written = brief_copy::Slot::default();
+    written.fill(
+        async move {
+            // The program found here is the one the chat runs; an older
+            // one would refuse the brief's option and start nothing.
+            if crate::chat::start_program()
+                .is_some_and(|program| !crate::chat::takes_briefs(&program))
+            {
+                return Err(crate::chat::brief::Error::Unsupported);
+            }
+            let mut brief = Brief::write(&prompt, None)?;
+            brief.parent = parent;
+            if let Some(owner) = &brief.parent {
+                let task = sheprd_chat_protocol::brief::DelegatedTask::new(owner.clone(), &prompt);
+                brief.report_launch(Some(task.label));
+            }
+            Ok(brief)
+        },
+        cx,
+    );
     let mut request = Some((caller, agent, pane));
+    let mut copied: Option<brief_copy::Slot> = None;
+    // Stops a copy under way once the request is answered or given up.
+    let abandon = brief_copy::Abandon::default();
     watches.add(
         incoming,
-        WRITE_WAIT,
+        BRIEF_WAIT,
         move |cx| {
-            let result = written.borrow_mut().take()?;
+            let result = match &copied {
+                Some(slot) => slot.take()?,
+                None => written.take()?,
+            };
             let (caller, agent, pane) = request.take()?;
-            Some(match result {
-                Ok(brief) => start_new(&caller, agent, pane, Some(brief), cx),
-                Err(error @ crate::chat::brief::Error::Unsupported) => {
-                    Response::error(ErrorCode::Unsupported, error.to_string())
+            let brief = match result {
+                Ok(brief) => brief,
+                Err(error) => return Some(brief_copy::refusal(&error)),
+            };
+            match start_new(&caller, agent.clone(), pane.clone(), Some(brief), cx) {
+                Started::Copy(brief, target) if copied.is_none() => {
+                    copied = Some(brief_copy::copy(brief, target, abandon.flag(), cx));
+                    request = Some((caller, agent, pane));
+                    None
                 }
-                Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
-            })
+                started => Some(started.answer(cx)),
+            }
         },
-        Response::error(ErrorCode::Timeout, "The brief was not written in time"),
+        Response::error(
+            ErrorCode::Timeout,
+            "The brief did not reach its chat in time",
+        ),
         cx,
     );
 }
@@ -408,7 +461,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
     use crate::chat::StartError;
     match error {
         StartError::AgentMissing(_)
-        | StartError::BriefRemote
+        | StartError::BriefHost(_)
         | StartError::ResumeRemote
         | StartError::Disabled
         | StartError::Line
@@ -466,6 +519,7 @@ fn convert_code(error: &crate::chat::ConvertError) -> ErrorCode {
     }
 }
 
+mod brief_copy;
 mod resume;
 
 mod info {

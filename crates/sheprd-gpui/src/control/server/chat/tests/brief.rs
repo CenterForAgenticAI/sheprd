@@ -16,6 +16,7 @@ fn a_brief_no_chat_takes_is_deleted(cx: &mut gpui::TestAppContext) {
             Some(brief),
             cx,
         )
+        .answer(cx)
     });
     assert!(matches!(response, Response::Error { .. }), "{response:?}");
     cx.run_until_parked();
@@ -37,6 +38,7 @@ fn a_brief_with_an_unknown_agent_is_deleted(cx: &mut gpui::TestAppContext) {
             Some(brief),
             cx,
         )
+        .answer(cx)
     });
     assert_eq!(code(&response), Some(ErrorCode::InvalidRequest));
     cx.run_until_parked();
@@ -62,7 +64,48 @@ fn a_brief_is_only_answered_once_written(cx: &mut gpui::TestAppContext) {
 #[test]
 fn a_refused_brief_start_exits_as_unsupported() {
     assert_eq!(
-        start_code(&crate::chat::StartError::BriefRemote),
+        start_code(&crate::chat::StartError::BriefHost(
+            sheprd_client::ConnectTarget::Local
+        )),
         ErrorCode::Unsupported
     );
+}
+
+/// A start that would need its brief copied to another host, asked where
+/// no copy can be made, is refused as unsupported and its brief deleted.
+#[gpui::test]
+fn a_brief_that_needs_a_copy_is_refused_where_none_is_made(cx: &mut gpui::TestAppContext) {
+    let brief = Brief::write("Fix the relay", None).unwrap();
+    let file = brief.file.clone();
+    let host = sheprd_client::ConnectTarget::Ssh {
+        target: "host".into(),
+        session: "default".into(),
+    };
+    let response = cx.update(|cx| Started::Copy(brief, host).answer(cx));
+    assert_eq!(code(&response), Some(ErrorCode::Unsupported));
+    cx.run_until_parked();
+    assert!(!file.exists());
+}
+
+/// A brief written, or copied, after its request was answered or gave up
+/// is deleted rather than left for no chat.
+#[gpui::test]
+fn a_brief_no_request_waits_for_is_deleted(cx: &mut gpui::TestAppContext) {
+    let brief = Brief::write("Fix the relay", None).unwrap();
+    let file = brief.file.clone();
+    cx.update(|cx| {
+        let slot = brief_copy::Slot::default();
+        slot.fill(async move { Ok(brief) }, cx);
+    });
+    cx.run_until_parked();
+    assert!(!file.exists());
+    // One still waited for is kept for its request.
+    let brief = Brief::write("Fix the relay", None).unwrap();
+    let file = brief.file.clone();
+    let slot = brief_copy::Slot::default();
+    cx.update(|cx| slot.fill(async move { Ok(brief) }, cx));
+    cx.run_until_parked();
+    let kept = slot.take().unwrap().unwrap();
+    assert!(file.exists());
+    kept.discard();
 }

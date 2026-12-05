@@ -1011,9 +1011,17 @@ privacy permits. Give each brief a distinct task name on its first line.
 Tapping the card opens the chat or terminal it shows. A pending question
 takes priority on a shared card.
 
-A brief is not yet sent to a chat on an SSH host or another machine's
-Herdr 2: the file is on this machine, so `chat new` refuses with exit 8
-rather than starting the chat without it.
+A chat on an SSH, cloud, or WSL host, whether in Herdr 1, Herdr 2, or tmux,
+reads a copy of the brief on that host. Before the chat starts, `chat new`
+asks the host's `sheprd-acp` whether it takes briefs, then copies the file
+into a private temporary folder there, the way files dropped on a remote chat
+are copied. A WSL distribution reads this machine's file directly. The tab's
+`SHEPRD_BRIEF_FILE`, or the Herdr 2 or tmux terminal's environment, names the copy,
+and the host's program deletes it once read; the local file goes as soon as
+the copy arrives. When the host's program predates briefs, or the copy fails,
+`chat new` exits 8 and starts nothing. A copy no chat reads, because the
+start failed or the request gave up, is removed. The empty private folder the copy
+leaves stays in the host's temporary folder until the OS clears it.
 
 ## Existing CLI sessions
 

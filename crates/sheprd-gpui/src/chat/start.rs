@@ -52,8 +52,9 @@ pub enum Error {
     // keep-sorted start
     #[error("{} is not installed on this host", .0.display_name())]
     AgentMissing(Agent),
-    #[error("a brief can only start a chat on this machine")]
-    BriefRemote,
+    /// The brief must first be copied to this host, where the chat runs.
+    #[error("the brief is not on the chat's host")]
+    BriefHost(sheprd_client::ConnectTarget),
     #[error("ACP chats are off in Settings")]
     Disabled,
     #[error("the chat's command cannot be typed into a shell")]
@@ -186,10 +187,15 @@ pub(crate) fn shell_words(
 /// The line typed into a new tab on an SSH host: the first `herdr-acp`
 /// found there, `~/.herdr/bin` before the rest, else a message saying where
 /// to install it, which stays on screen.
-pub(crate) fn remote_command_line(agent: Agent) -> String {
+/// With `brief`, the program there reads the copy its tab's environment names.
+pub(crate) fn remote_command_line(agent: Agent, brief: Option<&super::brief::Brief>) -> String {
+    let args = format!(
+        "{}{agent}",
+        brief.map_or_else(String::new, super::brief::Brief::remote_words)
+    );
     format!(
         " sh -c {}",
-        sheprd_client::shell_quote(&super::remote_program_script(&agent.to_string()))
+        sheprd_client::shell_quote(&super::remote_program_script(&args))
     )
 }
 
@@ -334,7 +340,7 @@ impl SheprdWindow {
             return Err(Error::AgentMissing(agent));
         }
         match self.chat_route().ok_or(Error::NotLocal)? {
-            super::Route::Ssh(_) | super::Route::Remote(_) => Ok(remote_command_line(agent)),
+            super::Route::Ssh(_) | super::Route::Remote(_) => Ok(remote_command_line(agent, None)),
             super::Route::Local => shell_line(
                 agent,
                 self.chats.program.found()?,
@@ -367,10 +373,7 @@ impl SheprdWindow {
                     value,
                 );
             }
-            env.insert(
-                super::brief::FILE_ENV.to_owned(),
-                brief.file.to_string_lossy().into_owned(),
-            );
+            env.insert(super::brief::FILE_ENV.to_owned(), brief.program_file());
         }
         match carry.map(Settings::encode).transpose() {
             Ok(Some(text)) => {
@@ -431,10 +434,21 @@ impl SheprdWindow {
         if self.chat_agent_missing(agent) {
             return Err(Error::AgentMissing(agent));
         }
-        let program = match self.chat_route().ok_or(Error::NotLocal)? {
-            super::Route::Ssh(_) | super::Route::Remote(_) if self.chats.brief.is_some() => {
-                return Err(Error::BriefRemote);
-            }
+        let route = self.chat_route().ok_or(Error::NotLocal)?;
+        let target = match route {
+            super::Route::Local => sheprd_client::ConnectTarget::Local,
+            super::Route::Ssh(_) | super::Route::Remote(_) => self
+                .endpoints
+                .get(self.selected_endpoint)
+                .map(|endpoint| endpoint.connection.target.clone())
+                .ok_or(Error::NotConnected)?,
+        };
+        if let Some(brief) = &self.chats.brief
+            && !brief.readable_on(&target)
+        {
+            return Err(Error::BriefHost(target));
+        }
+        let program = match route {
             super::Route::Ssh(_) | super::Route::Remote(_) if self.chats.resume.is_some() => {
                 return Err(Error::ResumeRemote);
             }
@@ -610,7 +624,7 @@ impl SheprdWindow {
             }
         };
         let line = if starting.remote {
-            remote_command_line(starting.agent)
+            remote_command_line(starting.agent, starting.brief.as_ref())
         } else {
             command_line(
                 starting.agent,

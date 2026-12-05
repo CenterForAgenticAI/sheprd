@@ -28,7 +28,7 @@ error-chat-version = the chat program speaks protocol version { $version }
 
 # $agent is an agent's name, such as Claude Code.
 error-chat-start-agent-missing = { $agent } is not installed on this host
-error-chat-start-brief-remote = a brief can only start a chat on this machine
+error-chat-start-brief-host = the brief is not on the chat's host
 error-chat-start-resume-remote = a session can only be resumed on this machine
 error-chat-start-resume-starting = a chat for this session is still starting
 error-chat-start-disabled = ACP chats are off in Settings

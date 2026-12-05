@@ -1,6 +1,6 @@
 //! A chat started with a brief (`sheprd chat new --prompt`): the program
-//! is told its file through the tab's environment, and only a chat on this
-//! machine takes one.
+//! is told its file through the tab's environment, and a chat on another
+//! host reads a copy made there first.
 
 use super::*;
 use crate::{
@@ -18,6 +18,7 @@ fn brief() -> Brief {
     Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
+        copy: None,
         file: PathBuf::from("/tmp/sheprd-brief-1.md"),
         from: Some(Agent::Claude),
     }
@@ -87,28 +88,102 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
     }
 }
 
+/// A chat on an SSH host reads a copy of the brief there: until it has one
+/// the start asks for it, naming the host, and starts nothing; with one, the
+/// tab names the copy and the line hands it to the host's program.
 #[gpui::test]
-fn a_brief_does_not_start_a_chat_on_an_ssh_host(cx: &mut gpui::TestAppContext) {
-    let peer = MockPeer::advertising(&["tab.create"]);
+fn a_brief_starts_a_chat_on_an_ssh_host_from_its_copy(cx: &mut gpui::TestAppContext) {
+    let mut peer = MockPeer::advertising(&["tab.create"]);
     let (view, cx) = cx.add_window_view(fixture_window);
+    let host = sheprd_client::ConnectTarget::Ssh {
+        target: "host".into(),
+        session: "default".into(),
+    };
+    let copied = Brief {
+        copy: Some(brief::Copy {
+            target: host.clone(),
+            path: "/tmp/herdr-upload.abcdefabcdef/sheprd-brief-1.md".into(),
+        }),
+        ..brief()
+    };
     cx.update(|_, cx| {
         view.update(cx, |view, cx| {
             super::start::local_window(view, &peer, cx);
-            view.endpoints[0].connection.target = sheprd_client::ConnectTarget::Ssh {
-                target: "host".into(),
-                session: "default".into(),
-            };
+            view.endpoints[0].connection.target = host.clone();
             view.chats.brief = Some(brief());
             assert!(matches!(
                 view.start_chat(Agent::Claude, None, None),
-                Err(start::Error::BriefRemote)
+                Err(start::Error::BriefHost(target)) if target == host
             ));
             assert!(!view.chat_starting());
-            // Without one it starts there as before.
-            view.chats.brief = None;
+            // A copy on another host is no better.
+            view.chats.brief = Some(Brief {
+                copy: Some(brief::Copy {
+                    target: sheprd_client::ConnectTarget::Ssh {
+                        target: "elsewhere".into(),
+                        session: "default".into(),
+                    },
+                    path: "/tmp/x.md".into(),
+                }),
+                ..brief()
+            });
+            assert!(matches!(
+                view.start_chat(Agent::Claude, None, None),
+                Err(start::Error::BriefHost(_))
+            ));
+            view.chats.brief = Some(copied.clone());
             view.start_chat(Agent::Claude, None, None).unwrap();
+            view.chats.brief = None;
         })
     });
+    let tab = peer.request();
+    assert_eq!(
+        tab["params"]["env"][FILE_ENV],
+        "/tmp/herdr-upload.abcdefabcdef/sheprd-brief-1.md"
+    );
+    // The host's program is found there, never this machine's.
+    assert!(tab["params"]["env"].get("HERDR_ACP").is_none());
+    let line = start::remote_command_line(Agent::Claude, Some(&copied));
+    assert!(
+        line.contains(r#"exec "$p" --brief-file "$SHEPRD_BRIEF_FILE" --brief-from claude claude;"#),
+        "{line}"
+    );
+    assert!(!line.contains("sheprd-brief-1"), "{line}");
+}
+
+/// A brief on this machine is not one a chat elsewhere can read, and a copy
+/// elsewhere is not one a chat here can.
+#[test]
+fn a_brief_is_readable_where_its_file_is() {
+    let host = sheprd_client::ConnectTarget::Ssh {
+        target: "host".into(),
+        session: "default".into(),
+    };
+    assert!(brief().readable_on(&sheprd_client::ConnectTarget::Local));
+    assert!(!brief().readable_on(&host));
+    let copied = Brief {
+        copy: Some(brief::Copy {
+            target: host.clone(),
+            path: "/tmp/herdr-upload.abcdefabcdef/b.md".into(),
+        }),
+        ..brief()
+    };
+    assert!(copied.readable_on(&host));
+    assert!(!copied.readable_on(&sheprd_client::ConnectTarget::Local));
+    assert_eq!(
+        copied.args(),
+        [
+            "--brief-file",
+            "/tmp/herdr-upload.abcdefabcdef/b.md",
+            "--brief-from",
+            "claude"
+        ]
+    );
+    // A host's shell reads the variable POSIX-style, whatever this machine runs.
+    assert_eq!(
+        copied.remote_words(),
+        r#"--brief-file "$SHEPRD_BRIEF_FILE" --brief-from claude "#
+    );
 }
 
 #[test]

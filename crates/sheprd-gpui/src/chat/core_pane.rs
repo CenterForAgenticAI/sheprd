@@ -147,7 +147,14 @@ pub(super) fn spawn(
     }
 }
 
-fn remote_spawn(agent: Agent, endpoint: &EndpointId, extra: &BTreeMap<String, String>) -> Spawn {
+/// A chat the host's own `sheprd-acp` runs. With `brief`, it reads the copy
+/// the spawn's environment names ([`super::brief::FILE_ENV`]).
+fn remote_spawn(
+    agent: Agent,
+    brief: Option<&super::brief::Brief>,
+    endpoint: &EndpointId,
+    extra: &BTreeMap<String, String>,
+) -> Spawn {
     // The host's `sheprd-acp` may predate `--choose`, so a remote chat keeps
     // the agent it starts with.
     let mut request = spawn(
@@ -159,7 +166,10 @@ fn remote_spawn(agent: Agent, endpoint: &EndpointId, extra: &BTreeMap<String, St
     request.argv = vec![
         "/bin/sh".into(),
         "-c".into(),
-        super::remote_program_script(&agent.to_string()),
+        super::remote_program_script(&format!(
+            "{}{agent}",
+            brief.map_or_else(String::new, super::brief::Brief::remote_words)
+        )),
     ];
     request
 }
@@ -399,10 +409,18 @@ impl SheprdWindow {
         let route = self
             .core_chat_route(host)
             .ok_or(super::StartError::NotLocal)?;
+        if let Some(brief) = &self.chats.brief {
+            let target = match host {
+                crate::core_terminals::Host::Local => Some(sheprd_client::ConnectTarget::Local),
+                crate::core_terminals::Host::Remote(scope) => self.saved_target(scope).cloned(),
+            }
+            .ok_or(super::StartError::NotConnected)?;
+            if !brief.readable_on(&target) {
+                return Err(super::StartError::BriefHost(target));
+            }
+        }
         let program = if route == Route::Local {
             Some(self.chats.program.found()?.to_owned())
-        } else if self.chats.brief.is_some() {
-            return Err(super::StartError::BriefRemote);
         } else if self.chats.resume.is_some() {
             return Err(super::StartError::ResumeRemote);
         } else {
@@ -414,13 +432,17 @@ impl SheprdWindow {
             .as_ref()
             .map_or_else(EndpointId::random, |brief| brief.endpoint.clone());
         let env = self.chat_env(carry);
+        let brief = self.chats.brief.as_ref();
         let mut spawn = match program.as_deref() {
-            Some(program) => spawn((agent, self.chats.program_choice), program, &endpoint, &env),
-            None => remote_spawn(agent, &endpoint, &env),
+            Some(program) => {
+                let mut spawn = spawn((agent, self.chats.program_choice), program, &endpoint, &env);
+                if let Some(brief) = brief {
+                    brief.insert_into(&mut spawn.argv);
+                }
+                spawn
+            }
+            None => remote_spawn(agent, brief, &endpoint, &env),
         };
-        if let Some(brief) = &self.chats.brief {
-            brief.insert_into(&mut spawn.argv);
-        }
         if let Some(resume) = &self.chats.resume {
             resume.insert_into(&mut spawn.argv);
             spawn.cwd = Some(resume.cwd.clone());
