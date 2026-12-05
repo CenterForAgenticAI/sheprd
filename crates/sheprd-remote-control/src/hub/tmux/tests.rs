@@ -166,13 +166,25 @@ fn a_terminal_no_tab_holds_lists_where_its_labels_say_in_a_tab_of_its_own() {
     );
 }
 
+/// An absolute folder `name` on this platform: `/repo/name`, or
+/// `C:\\repo\\name` on Windows, where a path without a drive is not absolute
+/// and so no folder a phone's new workspace may ask for.
+fn repo_folder(name: &str) -> String {
+    if cfg!(windows) {
+        format!(r"C:\repo\{name}")
+    } else {
+        format!("/repo/{name}")
+    }
+}
+
 #[test]
 fn a_phones_new_workspace_lists_apart_named_as_asked_until_sheprd_keeps_it() {
+    let (feature, other) = (repo_folder("feature"), repo_folder("other"));
     let mut info = shell(1);
     info.labels.extend([
         (
             sheprd_session::NEW_WORKSPACE_LABEL.to_owned(),
-            "/repo/feature".to_owned(),
+            feature.clone(),
         ),
         (
             sheprd_session::NEW_WORKSPACE_TITLE_LABEL.to_owned(),
@@ -182,26 +194,21 @@ fn a_phones_new_workspace_lists_apart_named_as_asked_until_sheprd_keeps_it() {
     let mut untitled = shell(2);
     untitled.labels.insert(
         sheprd_session::NEW_WORKSPACE_LABEL.to_owned(),
-        "/repo/other".to_owned(),
+        other.clone(),
     );
     let layout = project(vec![info, untitled], None, &Default::default());
-    let id = create::new_workspace_id("/repo/feature");
+    let id = create::new_workspace_id(&feature);
     // In tmux's namespace, so no request for it reaches the core.
     assert!(is_new_workspace(&id) && !core::is_new_workspace(&id));
     let row = layout.workspace(&id).unwrap();
-    assert_eq!((&*row.label, &*row.cwd), ("Feature", "/repo/feature"));
+    assert_eq!((&*row.label, &*row.cwd), ("Feature", feature.as_str()));
     assert_eq!(row.terminals.len(), 1);
-    let other = layout
-        .workspace(&create::new_workspace_id("/repo/other"))
-        .unwrap();
-    assert_eq!(other.label, "other");
+    let listed = layout.workspace(&create::new_workspace_id(&other)).unwrap();
+    assert_eq!(listed.label, "other");
     // More work there joins it, labelled for the same folder.
     assert!(matches!(
-        crate::hub::place(&id, "/repo/feature"),
-        core::Place::New {
-            cwd: "/repo/feature",
-            title: None
-        }
+        crate::hub::place(&id, &feature),
+        core::Place::New { cwd, title: None } if cwd == feature
     ));
 }
 
