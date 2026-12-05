@@ -81,3 +81,35 @@ fn enter_confirms_a_command_opened_merge(cx: &mut TestAppContext) {
         assert!(view.pr_actions.running().is_some());
     });
 }
+
+#[gpui::test]
+fn back_keeps_command_opened_git_actions_guarded(cx: &mut TestAppContext) {
+    use crate::sidebar::layout_tests::{full_draw, press_enter};
+
+    let (view, cx) = open(cx, crate::pull_request::fixture().unwrap());
+    for change in [PrChange::Merge, PrChange::Queue(QueueOp::Add)] {
+        assert!(ask(&view, cx, change));
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+        cx.simulate_keystrokes("f6");
+        let back = cx.debug_bounds("pr-dialog-back").unwrap();
+        cx.simulate_click(back.center(), Default::default());
+        cx.simulate_keystrokes("up");
+        press_enter(cx);
+        press_enter(cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.menu.git_selected, Some(crate::menu::git::Row::Merge));
+            assert_eq!(view.menu.page, Some(Page::Git));
+            assert!(view.pr_actions.running().is_none());
+        });
+
+        cx.simulate_keystrokes("f6");
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+        press_enter(cx);
+        cx.update(|window, cx| full_draw(window, cx).clear(cx));
+        press_enter(cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.menu.page, Some(Page::PrMerge));
+            assert!(view.pr_actions.running().is_none());
+        });
+    }
+}

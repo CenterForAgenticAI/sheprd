@@ -196,7 +196,7 @@ fn share_dialog_uses_d5_defaults_previews_creates_and_stops(cx: &mut TestAppCont
 
     // A command may have opened this dialog while its owner was typing.
     view.update(cx, |view, cx| {
-        view.menu.unsolicited_page = Some(Page::ShareSession);
+        view.menu.opened_without_user_gesture = true;
         cx.notify();
     });
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));

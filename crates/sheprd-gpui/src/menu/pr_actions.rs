@@ -66,7 +66,6 @@ impl SheprdWindow {
             .git_open_pull_request()
             .map(|pr| pr.merge_methods.clone())
             .unwrap_or_default();
-        self.menu.unsolicited_page = None;
         self.menu.page = Some(Page::PrMerge);
         self.menu.error = None;
         self.menu.merge_method = methods.first().copied();
@@ -308,8 +307,9 @@ impl SheprdWindow {
 
     pub(super) fn pr_back_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         self.pr_button("pr-dialog-back", fl!("pr-actions-back"), false)
-            .on_click(cx.listener(|this, _, _, cx| {
+            .on_click(cx.listener(|this, _, window, cx| {
                 cx.stop_propagation();
+                window.focus(&this.menu.focus, cx);
                 this.menu.error = None;
                 this.menu.input = None;
                 this.menu.merge_target = None;
@@ -596,7 +596,7 @@ impl SheprdWindow {
             .child(
                 self.pr_footer().child(self.pr_back_button(cx)).child(
                     self.pr_button("pr-merge-confirm", label, armed)
-                        .when(armed && self.menu.opened_without_user_gesture(), |button| {
+                        .when(armed && self.menu.opened_without_user_gesture, |button| {
                             self.explicit_confirmation(button)
                         })
                         .on_click(cx.listener(|this, _, _, cx| {

@@ -110,7 +110,7 @@ impl SheprdWindow {
                     .when(startable, |row| {
                         row.child(
                             dialog_button(theme, "remote-update-yes", confirm_label, true)
-                                .when(self.menu.opened_without_user_gesture(), |button| {
+                                .when(self.menu.opened_without_user_gesture, |button| {
                                     self.explicit_confirmation(button)
                                 })
                                 .on_click(cx.listener(|this, _, window, cx| {
@@ -301,7 +301,7 @@ impl SheprdWindow {
                 if !startable {
                     self.remote_updates.dialog = None;
                     self.dismiss_menu(window, cx);
-                } else if !self.menu.opened_without_user_gesture() {
+                } else if !self.menu.opened_without_user_gesture {
                     self.confirm_remote_update(window, cx);
                 }
             }

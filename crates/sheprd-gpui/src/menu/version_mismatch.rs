@@ -80,7 +80,7 @@ impl SheprdWindow {
             self.version_notice_shown = true;
             self.show_version_mismatch(window, cx);
             if self.menu.page == Some(Page::VersionMismatch) {
-                self.menu.unsolicited_page = self.menu.page;
+                self.menu.opened_without_user_gesture = true;
             }
         }
     }
@@ -118,10 +118,10 @@ impl SheprdWindow {
                 self.dismiss_menu(window, cx);
             }
             VersionMismatch::ClientOutdated { .. } => {
-                let unsolicited = self.menu.opened_without_user_gesture();
+                let unsolicited = self.menu.opened_without_user_gesture;
                 self.open_app_update(false, window, cx);
                 if unsolicited && self.menu.page == Some(Page::AppUpdate) {
-                    self.menu.unsolicited_page = self.menu.page;
+                    self.menu.opened_without_user_gesture = true;
                 }
             }
         }
@@ -187,7 +187,7 @@ impl SheprdWindow {
                             },
                             true,
                         )
-                        .when(self.menu.opened_without_user_gesture(), |button| {
+                        .when(self.menu.opened_without_user_gesture, |button| {
                             self.explicit_confirmation(button)
                         })
                         .on_click(cx.listener(|this, _, window, cx| {

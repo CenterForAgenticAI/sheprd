@@ -123,7 +123,7 @@ impl SheprdWindow {
                             Tone::Danger,
                             true,
                         )
-                        .when(self.menu.opened_without_user_gesture(), |button| {
+                        .when(self.menu.opened_without_user_gesture, |button| {
                             self.explicit_confirmation(button)
                         })
                         .on_click(cx.listener(|this, _, window, cx| {

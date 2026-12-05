@@ -243,7 +243,7 @@ impl SheprdWindow {
         if self.menu.page != Some(Page::Git) {
             return false;
         }
-        self.menu.unsolicited_page = Some(Page::Git);
+        self.menu.opened_without_user_gesture = true;
         self.menu.git_create_target = Some(CreateTarget { input, pane });
         cx.notify();
         true
@@ -362,6 +362,7 @@ impl SheprdWindow {
         if self.git.running().is_some() || self.pr_actions.running().is_some() {
             return;
         }
+        window.focus(&self.menu.focus, cx);
         match row {
             Row::Commit => {
                 self.menu.page = Some(Page::GitCommit);
@@ -435,13 +436,13 @@ impl SheprdWindow {
                     (Some(index), "up") => (index + rows.len() - 1) % rows.len(),
                     (Some(index), _) => (index + 1) % rows.len(),
                 };
-                if self.menu.opened_without_user_gesture() {
+                if self.menu.opened_without_user_gesture {
                     window.focus(&self.menu.focus, cx);
                 }
                 self.menu.git_selected = Some(rows[index].0);
                 cx.notify();
             }
-            "enter" if self.menu.opened_without_user_gesture() => {}
+            "enter" if self.menu.opened_without_user_gesture => {}
             "enter" => {
                 if let Some(row) = self
                     .menu
@@ -690,14 +691,14 @@ impl SheprdWindow {
                     .gap(px(8.))
                     .rounded(px(crate::config::corners::CONTROL))
                     .when(
-                        !running && self.menu.opened_without_user_gesture() && selected,
+                        !running && self.menu.opened_without_user_gesture && selected,
                         |item| self.explicit_confirmation(item),
                     )
                     .when(!running, |item| item.cursor_pointer())
                     .when(running, |item| item.text_color(rgb(theme.muted)))
                     .when(selected && !running, |item| item.bg(rgb(theme.active)))
                     .on_hover(cx.listener(move |this, hovered, _, cx| {
-                        if this.menu.unsolicited_page == Some(Page::Git) {
+                        if this.menu.opened_without_user_gesture {
                             // Keep the marked action stable under a resting pointer.
                             // A click still activates the row under the pointer.
                             return;
