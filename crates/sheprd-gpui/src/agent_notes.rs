@@ -1,9 +1,10 @@
 //! Delivering notes the user wrote to the agent they are about, whether they
 //! annotate a page the agent showed or review the changes it made. A batch
 //! goes one way only: to the agent when it waits in `browser feedback
-//! --wait`, to a Sheprd chat as its next prompt, otherwise pasted into its
-//! pane once it is idle and in view, and kept for `browser feedback` when
-//! its pane is gone or must not be typed into. Until a pane or `browser
+//! --wait`, to a Sheprd chat as its next prompt, typed into a herdr-core
+//! agent through its core, otherwise pasted into its pane once it is idle
+//! and in view, and kept for `browser feedback` when its pane is gone or
+//! must not be typed into. Until a pane or `browser
 //! feedback` takes a tab's batch, the tab can withdraw it. Nothing joins a
 //! running turn: a chat queues the prompt behind it, and the daemon offers
 //! this client no method to prompt a terminal agent mid-run, only the pane
@@ -393,6 +394,21 @@ impl SheprdWindow {
         } else if self.prompt_chat(&target, &text) {
             drop(pending);
             (Flash::success(fl!("agent-notes-sent")), Delivered::Agent)
+        } else if let Some((agent, backend)) = self.core_agent(&target).and_then(|agent| {
+            let backend = self.core_backend(&agent)?;
+            Some((agent, backend))
+        }) {
+            self.type_core_notes(
+                backend,
+                agent,
+                crate::browser::Batch { target, text },
+                pending,
+                cx,
+            );
+            (
+                Flash::success(fl!("agent-notes-will-send")),
+                Delivered::Agent,
+            )
         } else if let Some((snapshot, found)) =
             shown.and_then(|snapshot| Some((snapshot, agent(snapshot, &target.pane_id)?)))
         {
@@ -582,6 +598,12 @@ impl SheprdWindow {
         let queued = deliveries.len();
         let mut copied = Vec::new();
         let mut stale = false;
+        // One pane is brought into view at a time: the window keeps one
+        // reveal, so a second would replace the first.
+        let mut revealing = deliveries
+            .iter()
+            .find(|delivery| delivery.revealed.is_some_and(|at| now < at + reveal::WAIT))
+            .map(|delivery| delivery.target.pane_id.clone());
         for delivery in deliveries {
             // Feedback is keyed by daemon, not session: once the session the
             // batch was written in is gone, its pane ID may name another
@@ -643,15 +665,23 @@ impl SheprdWindow {
             // reveal after it would show the pane: the next Send would work.
             // The pane comes into view first, and the paste waits for it.
             if present.is_some_and(|snapshot| !views(snapshot, &delivery.target.pane_id)) {
+                let pane = &delivery.target.pane_id;
+                let turn = revealing.as_ref().is_none_or(|revealed| revealed == pane);
                 match delivery.revealed {
-                    None => {
-                        self.request_reveal(delivery.origin.clone(), &delivery.target.pane_id);
+                    // Another pane is coming into view: this one waits its
+                    // turn, as long as it would wait for a busy agent.
+                    None if !turn && now < delivery.until => self.deliveries.queue.push(delivery),
+                    None if turn => {
+                        if revealing.is_none() {
+                            self.request_reveal(delivery.origin.clone(), pane);
+                            revealing = Some(pane.clone());
+                        }
                         let mut delivery = delivery;
                         delivery.revealed = Some(now);
                         self.deliveries.queue.push(delivery);
                     }
                     Some(at) if now < at + reveal::WAIT => self.deliveries.queue.push(delivery),
-                    Some(_) => {
+                    None | Some(_) => {
                         let (flash, delivered) = keep_for_feedback(
                             crate::browser::Batch {
                                 target: delivery.target,
@@ -746,6 +776,7 @@ impl SheprdWindow {
     }
 }
 
+mod core;
 mod reveal;
 #[cfg(test)]
 mod tests;

@@ -65,13 +65,16 @@ style details.
    - **In a Sheprd chat** (`SHEPRD_CHAT_ENDPOINT` is set): Send gives them
      to your chat as the user's next prompt, directly, with or without the
      app. A running turn queues them, so end your turn rather than wait.
-   - **In a Herdr pane, or a herdr-core or tmux terminal** (`HERDR_PANE_ID`,
-     `HC_TERMINAL_ID`, or `SHEPRD_TERMINAL_ID` is set) with Sheprd running:
-     Send hands them to Sheprd, which types them into your pane as your next
-     prompt once you are idle, the way browser page notes arrive. It brings
-     your pane into view first, since Herdr drops input for a pane it does
+   - **In a Herdr pane or a herdr-core terminal** (`HERDR_PANE_ID` or
+     `HC_TERMINAL_ID` is set) with Sheprd running: Send hands them to
+     Sheprd, which types them into your pane as your next prompt once you
+     are idle, the way browser page notes arrive. For a Herdr pane it brings
+     the pane into view first, since Herdr drops input for a pane it does
      not show. If no agent is detected there, the app keeps them for
      `browser feedback` and reports that.
+   - **In a tmux terminal** (`SHEPRD_TERMINAL_ID` is set): Sheprd cannot
+     type into it, so it keeps them for `browser feedback`; block on them
+     with `wait.sh` below.
    - **Otherwise**, or when neither the chat nor the app can take them
      (including an older app), the mockup writes `$dir/feedback.md`, and the
      status line says why, for example

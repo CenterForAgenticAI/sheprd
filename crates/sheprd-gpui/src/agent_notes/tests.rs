@@ -3,6 +3,7 @@ use super::*;
 mod chat_prompt;
 mod copies;
 mod core_origin;
+mod core_terminal;
 mod en_xa;
 mod pending_send;
 mod remote_origin;

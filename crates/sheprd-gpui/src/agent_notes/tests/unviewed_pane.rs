@@ -101,3 +101,62 @@ fn notes_for_an_agent_in_another_tab_wait_for_it_to_be_viewed(cx: &mut TestAppCo
         assert!(cx.global::<Feedback>().has(&target));
     });
 }
+
+/// Agents in `w0:p1` (tab `t1`) and `w0:p2` (tab `t2`), the client
+/// viewing `focused`.
+fn two_hidden(focused: &str) -> ClientShellSnapshot {
+    let mut shown = serde_json::to_value(snapshot("t1", Some(focused), false)).unwrap();
+    let mut pane = shown["panes"][1].clone();
+    pane["pane_id"] = serde_json::json!("w0:p2");
+    pane["tab_id"] = serde_json::json!("t2");
+    shown["panes"].as_array_mut().unwrap().push(pane);
+    let mut agent = shown["agents"][0].clone();
+    agent["pane_id"] = serde_json::json!("w0:p2");
+    agent["tab_id"] = serde_json::json!("t2");
+    shown["agents"].as_array_mut().unwrap().push(agent);
+    serde_json::from_value(shown).unwrap()
+}
+
+fn revealing(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |view, _| {
+        view.deliveries
+            .reveal
+            .as_ref()
+            .map(|reveal| reveal.pane_id().to_owned())
+    })
+}
+
+/// Agents in two hidden tabs each get their notes: their panes come into
+/// view one after the other, rather than the second reveal replacing the
+/// first and leaving its notes to time out.
+#[gpui::test]
+fn hidden_agents_are_brought_into_view_in_turn(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    set_snapshot(&view, cx, two_hidden("t0"));
+    view.update(cx, |view, cx| {
+        let scope = crate::browser::scope(&view.endpoints[view.selected_endpoint]);
+        for pane in ["w0:p1", "w0:p2"] {
+            let target = FeedbackKey {
+                scope: scope.clone(),
+                pane_id: pane.into(),
+            };
+            let delivered = view.deliver_notes(Some(target), format!("for {pane}"), None, None, cx);
+            assert_eq!(delivered, Delivered::Agent);
+        }
+        view.poll_deliveries(cx);
+    });
+    assert_eq!(revealing(&view, cx).as_deref(), Some("w0:p1"));
+    view.read_with(cx, |view, _| assert_eq!(view.deliveries.len(), 2));
+
+    // The first is in view and pasted; the second's turn comes after.
+    view.update(cx, |view, _| view.deliveries.reveal = None);
+    set_snapshot(&view, cx, two_hidden("t1"));
+    view.update(cx, |view, cx| view.poll_deliveries(cx));
+    view.read_with(cx, |view, _| assert_eq!(view.deliveries.len(), 1));
+    view.update(cx, |view, cx| view.poll_deliveries(cx));
+    assert_eq!(revealing(&view, cx).as_deref(), Some("w0:p2"));
+
+    set_snapshot(&view, cx, two_hidden("t2"));
+    view.update(cx, |view, cx| view.poll_deliveries(cx));
+    view.read_with(cx, |view, _| assert_eq!(view.deliveries.len(), 0));
+}
