@@ -20,7 +20,9 @@ mod fetch;
 mod tests;
 mod window;
 
-pub(crate) use batch::{Batch, BatchItem, FleetUpdateSummary, Scope};
+pub(crate) use batch::{
+    Batch, BatchItem, FleetHostStatus, FleetHostUpdateState, FleetUpdateSummary, Scope,
+};
 pub use error::Error;
 /// The script that runs another machine's Sheprd command line.
 pub(crate) use fetch::script;

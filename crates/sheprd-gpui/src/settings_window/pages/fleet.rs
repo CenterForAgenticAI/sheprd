@@ -53,6 +53,8 @@ pub(in crate::settings_window) struct FleetPage {
     join_through: Option<String>,
     /// Waiting for confirmation to update Sheprd across the fleet.
     updating_all: bool,
+    /// Hosts whose per-computer access switches are expanded.
+    expanded_hosts: BTreeSet<String>,
 }
 
 /// What Settings > Fleet opens asking, from `sheprd fleet`.
@@ -286,10 +288,14 @@ impl SettingsWindow {
                 .child(ui::section(theme, &fl!("settings-fleet-joins"), None))
                 .child(ui::rows_card(theme, joins));
         }
-        let hosts = self.fleet_hosts(&view, cx);
+        let statuses = self.fleet_host_statuses(&view, cx);
+        let hosts = self.fleet_hosts(&view, &statuses, cx);
         page = page
             .child(ui::section(theme, &fl!("settings-fleet-members"), None))
-            .child(ui::rows_card(theme, self.fleet_members(&view, cx)))
+            .child(ui::rows_card(
+                theme,
+                self.fleet_members(&view, &statuses, cx),
+            ))
             .child(ui::section(theme, &fl!("settings-fleet-hosts"), None))
             .when(!hosts.is_empty(), |page| {
                 page.child(ui::rows_card(theme, hosts))
@@ -347,7 +353,12 @@ impl SettingsWindow {
         rows
     }
 
-    fn fleet_members(&self, view: &View, cx: &mut Context<Self>) -> Vec<ui::Row> {
+    fn fleet_members(
+        &self,
+        view: &View,
+        statuses: &std::collections::HashMap<String, crate::remote_update::FleetHostStatus>,
+        cx: &mut Context<Self>,
+    ) -> Vec<ui::Row> {
         let theme = &self.theme;
         view.members
             .iter()
@@ -362,10 +373,23 @@ impl SettingsWindow {
                     Some(by) => fl!("settings-fleet-admitted-by", member = member_name(view, by)),
                     None => fl!("settings-fleet-founder"),
                 };
+                let status = (member.kind == Kind::Computer)
+                    .then(|| {
+                        view.hosts
+                            .iter()
+                            .find(|host| {
+                                host.kind == HostKind::Member && host.added_by == member.id
+                            })
+                            .and_then(|host| statuses.get(&host.id))
+                    })
+                    .flatten();
                 let mut description = format!("{kind} \u{b7} {by}");
                 if me {
                     description
                         .push_str(&format!(" \u{b7} {}", fl!("settings-fleet-this-computer")));
+                }
+                if let Some(note) = status.and_then(updates::fleet_host_version_note) {
+                    description.push_str(&format!(" \u{b7} {note}"));
                 }
                 let asking = self
                     .fleet
@@ -383,6 +407,17 @@ impl SettingsWindow {
                     Some(Some(reason)) => removal_line(view, &member.id, reason),
                     None => description,
                 });
+                if let Some(status) = status {
+                    match status.state {
+                        crate::remote_update::FleetHostUpdateState::UpdateAvailable => {
+                            row = row.dot(theme.primary());
+                        }
+                        crate::remote_update::FleetHostUpdateState::Failed => {
+                            row = row.dot(theme.ink(theme.palette[1]));
+                        }
+                        _ => {}
+                    }
+                }
                 let id = member.id.clone();
                 match asking {
                     None => {
@@ -454,7 +489,12 @@ impl SettingsWindow {
             .collect()
     }
 
-    fn fleet_hosts(&self, view: &View, cx: &mut Context<Self>) -> Vec<ui::Row> {
+    fn fleet_hosts(
+        &self,
+        view: &View,
+        statuses: &std::collections::HashMap<String, crate::remote_update::FleetHostStatus>,
+        cx: &mut Context<Self>,
+    ) -> Vec<ui::Row> {
         let theme = &self.theme;
         let computers: Vec<_> = view
             .members
@@ -464,6 +504,7 @@ impl SettingsWindow {
         let mut rows = Vec::new();
         for (index, host) in view.hosts.iter().enumerate() {
             let own = host.kind == HostKind::Member;
+            let status = statuses.get(&host.id);
             let mut description = fl!(
                 "settings-fleet-host-line",
                 member = member_name(view, &host.added_by),
@@ -471,6 +512,8 @@ impl SettingsWindow {
             );
             if host.held {
                 description = fl!("settings-fleet-host-held");
+            } else if let Some(note) = status.and_then(updates::fleet_host_version_note) {
+                description.push_str(&format!(" \u{b7} {note}"));
             }
             let asking = self.fleet.removing_host.as_ref() == Some(&host.id);
             let mut row = ui::row(
@@ -483,8 +526,40 @@ impl SettingsWindow {
             } else {
                 description
             });
-            if host.held {
+            if host.held
+                || status
+                    .is_some_and(|s| s.state == crate::remote_update::FleetHostUpdateState::Failed)
+            {
                 row = row.dot(theme.ink(theme.palette[1]));
+            } else if status.is_some_and(|s| {
+                s.state == crate::remote_update::FleetHostUpdateState::UpdateAvailable
+            }) {
+                row = row.dot(theme.primary());
+            }
+            let has_peers = computers
+                .iter()
+                .any(|member| !(host.added_by == member.id && own));
+            let expanded = self.fleet.expanded_hosts.contains(&host.id);
+            if has_peers {
+                let id = host.id.clone();
+                row = row.control(
+                    ui::button(
+                        theme,
+                        format!("fleet-host-{index}-access"),
+                        if expanded {
+                            fl!("settings-fleet-host-access-hide")
+                        } else {
+                            fl!("settings-fleet-host-access")
+                        },
+                        true,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.fleet.expanded_hosts.remove(&id) {
+                            this.fleet.expanded_hosts.insert(id.clone());
+                        }
+                        cx.notify();
+                    })),
+                );
             }
             // A computer's own host goes with it, from Members.
             if !own {
@@ -514,6 +589,9 @@ impl SettingsWindow {
                 );
             }
             rows.push(row);
+            if !expanded {
+                continue;
+            }
             // Each computer that may reach it, but the host itself.
             for (slot, member) in computers.iter().enumerate() {
                 if host.added_by == member.id && own {

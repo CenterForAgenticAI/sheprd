@@ -5,12 +5,24 @@
 // i18n: migrated
 
 use super::{banner, *};
-use crate::remote_update::{Batch, FleetUpdateSummary};
+use crate::remote_update::{Batch, FleetHostStatus, FleetHostUpdateState, FleetUpdateSummary};
+use std::collections::HashMap;
 
 impl SettingsWindow {
     fn fleet_update_summary(&self, view: &View, cx: &App) -> Option<FleetUpdateSummary> {
         let source = self.source.upgrade()?;
         Some(source.read(cx).fleet_update_summary(view, cx))
+    }
+
+    pub(super) fn fleet_host_statuses(
+        &self,
+        view: &View,
+        cx: &App,
+    ) -> HashMap<String, FleetHostStatus> {
+        let Some(source) = self.source.upgrade() else {
+            return HashMap::new();
+        };
+        source.read(cx).fleet_host_statuses(view, cx)
     }
 
     fn start_fleet_update(&mut self, batch: Batch, cx: &mut Context<Self>) {
@@ -119,6 +131,35 @@ impl SettingsWindow {
         }
         Some(ui::card(theme).mt(px(8.)).child(row))
     }
+}
+
+pub(in crate::settings_window) fn fleet_host_version_note(
+    status: &FleetHostStatus,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(current) = status.current.as_deref() {
+        parts.push(fl!(
+            "settings-fleet-host-version",
+            version = crate::notifications::safe_text(current, 40)
+        ));
+    }
+    let state = match status.state {
+        FleetHostUpdateState::UpdateAvailable => Some(match status.latest.as_deref() {
+            Some(latest) => fl!(
+                "settings-fleet-host-update-to",
+                latest = crate::notifications::safe_text(latest, 40)
+            ),
+            None => fl!("settings-fleet-host-update-available"),
+        }),
+        FleetHostUpdateState::Updating => Some(fl!("settings-fleet-host-updating")),
+        FleetHostUpdateState::UpToDate => Some(fl!("settings-fleet-host-up-to-date")),
+        FleetHostUpdateState::Failed => Some(fl!("settings-fleet-host-update-failed")),
+        FleetHostUpdateState::Unknown => None,
+    };
+    if let Some(state) = state {
+        parts.push(state);
+    }
+    (!parts.is_empty()).then(|| parts.join(" \u{b7} "))
 }
 
 pub(in crate::settings_window) fn fleet_update_card_title(
