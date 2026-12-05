@@ -176,6 +176,11 @@ final class Fleet {
         machines = DemoFleet.machines()
     }
 
+    #if DEBUG
+    /// `-demoChurn YES`: the demo's computers report again, as live ones do with each agent's status.
+    func demoChurn() { if demo { machines = DemoFleet.machines() } }
+    #endif
+
     /// Hides the demo's computers, and forgets the chats followed on them.
     func endDemo() {
         guard demo else { return }

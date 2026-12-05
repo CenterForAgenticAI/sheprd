@@ -270,6 +270,18 @@ impl SheprdWindow {
         let response = match (prompt, confirmation) {
             (Prompt::Confirm, Some(true)) => "yes",
             (Prompt::Confirm, Some(false)) => "no",
+            (Prompt::Confirm, None) => {
+                if progress
+                    .output
+                    .lines()
+                    .last()
+                    .is_some_and(|line| line.contains("[Y/n]"))
+                {
+                    "yes"
+                } else {
+                    "no"
+                }
+            }
             (Prompt::Response, None) => progress.response.read(cx).text(),
             _ => return,
         };

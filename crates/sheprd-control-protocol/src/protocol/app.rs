@@ -234,6 +234,40 @@ pub struct HostInfo {
     /// asks to install: `"newer"` when it does not say which.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub update: Option<String>,
+    /// The transport currently used for a remote SSH host, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<HostRouteInfo>,
+    /// All known routes for this host, ordered by latency / preference.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<RouteCandidateInfo>,
+}
+
+/// The active SSH transport for a host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostRouteInfo {
+    /// `"lan"`, `"tailscale"`, `"ssh"`, or `"relay"`.
+    pub kind: String,
+    pub target: String,
+    pub auto: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtt_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// One candidate SSH route discovered or saved for a host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteCandidateInfo {
+    /// `"lan"`, `"tailscale"`, `"ssh"`, or `"relay"`.
+    pub kind: String,
+    pub target: String,
+    pub active: bool,
+    /// `"reachable"`, `"unreachable"`, `"probing"`, or `"unknown"`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rtt_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// An alert a window kept, shown or held back. The text is the agent's.

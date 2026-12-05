@@ -86,7 +86,7 @@ fn changed<T: PartialEq>(old: &Option<T>, new: &Option<T>) -> bool {
 
 impl WorkspaceTarget {
     /// A target for a workspace the app keeps.
-    fn kept(workspace: &sheprd_session::Workspace) -> Self {
+    pub(super) fn kept(workspace: &sheprd_session::Workspace) -> Self {
         Self {
             boot_id: String::new(),
             id: workspace.id.clone(),

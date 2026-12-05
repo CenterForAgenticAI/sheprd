@@ -73,11 +73,9 @@ fn pr_check_is_refused_outside_a_for_each_trigger() {
 
 #[test]
 fn unknown_for_each_and_requirement_are_refused() {
-    let unknown = load(r#"sheprd.manual({ for_each = "issue" }, function() end)"#);
+    let unknown = load(r#"sheprd.manual({ for_each = "widget" }, function() end)"#);
     assert!(
-        refusal(unknown)
-            .to_string()
-            .contains("`for_each` must be `pr` or `space`"),
+        refusal(unknown).to_string().contains("`for_each` must be"),
         "for_each"
     );
     let body = r#"sheprd.manual({ for_each = "pr" }, function() pr_check("green") end)"#;
@@ -101,10 +99,8 @@ fn pr_tokens_fill_in_and_reach_a_shell_only_through_the_environment() {
     let values = Values {
         date: "2026-12-03",
         time: "09:00",
-        log_tails: &[],
-        run_ids: &[],
         pr: Some(&pr),
-        space: None,
+        ..Values::default()
     };
     assert_eq!(values.fill("#{pr_number} on {pr_agent}"), "#1862 on w1-p3");
     let (command, env) = values.fill_shell("echo {pr_title}");
@@ -163,14 +159,13 @@ fn for_each_space_opens_an_agent_in_a_tab_of_each_space() {
         name: "moonframe".to_owned(),
         path: "/code/moonframe".to_owned(),
         branch: "main".to_owned(),
+        ..SpaceValues::default()
     };
     let filled = calls[0].resolve(&Values {
         date: "2026-12-03",
         time: "09:00",
-        log_tails: &[],
-        run_ids: &[],
-        pr: None,
         space: Some(&values),
+        ..Values::default()
     });
     let Step::Agent { space, prompt, .. } = filled.call.step else {
         panic!("still an agent");

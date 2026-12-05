@@ -1,0 +1,138 @@
+//! Isolated native host-menu & connection-route picker screenshots, without a
+//! running daemon or real network probes.
+use super::*;
+use crate::{
+    endpoint::{
+        Endpoint,
+        routes::{ProbeResult, RouteProbe, RouteSource},
+    },
+    state::ConnectionStatus,
+};
+use sheprd_client::{ConnectTarget, RouteKind};
+
+const HOST_A: &str = "ssh:0123456789abcdef0123456789abcdef";
+const HOST_B: &str = "ssh:1123456789abcdef0123456789abcdef";
+const HOST_C: &str = "ssh:2123456789abcdef0123456789abcdef";
+
+fn seed_hosts(view: &mut SheprdWindow) {
+    view.endpoints.truncate(1);
+    view.endpoints[0].connection.target = ConnectTarget::Local;
+    view.endpoints[0].collapsed = true;
+    view.endpoints[0].live.status = ConnectionStatus::Connected;
+
+    let now = Instant::now();
+
+    // Host 1: deduplicated multi-route host, currently using Local (LAN, 1 ms).
+    let mut studio = Endpoint::new(
+        HOST_A.into(),
+        "studio-1".into(),
+        ConnectTarget::Ssh {
+            target: "dev@studio-1.local".into(),
+            session: "default".into(),
+        },
+        true,
+    );
+    studio.live.status = ConnectionStatus::Connected;
+    if let Some(routes) = studio.routes.as_mut() {
+        routes.add_discovered(
+            "studio-1.tail1234.ts.net".into(),
+            RouteKind::Tailscale,
+            RouteSource::TailscaleDiscovery,
+        );
+        routes.add_discovered(
+            "dev@r-73d6e8be8c302847.sheprd.invalid".into(),
+            RouteKind::Relay,
+            RouteSource::Fleet,
+        );
+        routes.apply_probe(
+            vec![
+                ProbeResult {
+                    target: "dev@studio-1.local".into(),
+                    probe: RouteProbe::Reachable { rtt_ms: 1 },
+                    detail: None,
+                },
+                ProbeResult {
+                    target: "studio-1.tail1234.ts.net".into(),
+                    probe: RouteProbe::Reachable { rtt_ms: 8 },
+                    detail: None,
+                },
+                ProbeResult {
+                    target: "dev@r-73d6e8be8c302847.sheprd.invalid".into(),
+                    probe: RouteProbe::Reachable { rtt_ms: 45 },
+                    detail: Some("fra1".into()),
+                },
+            ],
+            now,
+        );
+    }
+
+    // Host 2: Tailscale-active host.
+    let mut mini = Endpoint::new(
+        HOST_B.into(),
+        "studio-2".into(),
+        ConnectTarget::Ssh {
+            target: "studio-2.tail1234.ts.net".into(),
+            session: "default".into(),
+        },
+        true,
+    );
+    mini.live.status = ConnectionStatus::Connected;
+
+    // Host 3: Relay-active host (shows globe icon in sidebar).
+    let mut build = Endpoint::new(
+        HOST_C.into(),
+        "build-01".into(),
+        ConnectTarget::Ssh {
+            target: "dev@r-6daa517b70c09470.sheprd.invalid".into(),
+            session: "default".into(),
+        },
+        true,
+    );
+    build.live.status = ConnectionStatus::Connected;
+
+    view.endpoints.extend([studio, mini, build]);
+}
+
+pub(super) async fn run(handle: WindowHandle<SheprdWindow>, cx: &mut AsyncApp) -> Result<()> {
+    for (theme, label) in [("Catppuccin Mocha", "dark"), ("Catppuccin Latte", "light")] {
+        for (mode, open_picker) in [("host-menu", false), ("route-picker", true)] {
+            handle.update(cx, |view, window, cx| -> Result<()> {
+                view.config.theme = theme.into();
+                view.theme = view.config.theme(label == "light")?;
+                seed_hosts(view);
+                window.resize(size(px(760.), px(560.)));
+                view.menu.reset();
+                view.open_host_menu(HOST_A, point(px(210.), px(120.)), window, cx);
+                if open_picker {
+                    view.open_device_routes(cx);
+                }
+                cx.notify();
+                Ok(())
+            })??;
+            cx.background_executor()
+                .timer(Duration::from_millis(650))
+                .await;
+            AnyWindowHandle::from(handle).update(cx, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })?;
+            #[cfg(feature = "mockup")]
+            if let Some(dir) = std::env::var_os("HERDR_TEST_HOST_ROUTES_CAPTURE") {
+                let path = std::path::PathBuf::from(dir).join(format!("{mode}-{label}.png"));
+                if !path.is_absolute() {
+                    bail!("capture destination must be absolute");
+                }
+                let image = AnyWindowHandle::from(handle)
+                    .update(cx, |_, window, _| window.render_to_image())??;
+                cx.background_executor()
+                    .spawn(async move {
+                        if let Some(parent) = path.parent() {
+                            std::fs::create_dir_all(parent)?;
+                        }
+                        image.save(&path).context("save native host routes capture")
+                    })
+                    .await?;
+            }
+        }
+    }
+    Ok(())
+}

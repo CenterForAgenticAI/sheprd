@@ -128,7 +128,13 @@ fn azure_cloud_device_origin_and_icon() {
 #[test]
 fn every_mark_is_an_embedded_icon() {
     use gpui::AssetSource;
-    for origin in [Origin::Local, Origin::Ssh, Origin::Tailscale, Origin::Wsl] {
+    for origin in [
+        Origin::Local,
+        Origin::Ssh,
+        Origin::Tailscale,
+        Origin::Relay,
+        Origin::Wsl,
+    ] {
         assert!(
             crate::icons::Icons
                 .load(origin.icon())

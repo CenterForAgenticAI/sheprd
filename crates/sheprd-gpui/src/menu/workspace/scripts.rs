@@ -37,6 +37,7 @@ impl SheprdWindow {
                 checkout: None,
                 force: false,
                 requested: true,
+                focus: true,
             }
         });
         let started = match launch {
@@ -270,6 +271,7 @@ impl SheprdWindow {
             }),
             force: false,
             requested: false,
+            focus: true,
         })
     }
 }

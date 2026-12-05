@@ -82,6 +82,8 @@ pub(super) struct WorkspaceRow<'a> {
     pub(super) removing: bool,
     /// A retained folder whose last terminal tab closed; clicking reopens it.
     pub(super) closed: bool,
+    /// A local checkout untouched for a week with no active sessions on it.
+    pub(super) dormant: bool,
     /// Status the row shows. A collapsed group's head takes its most urgent member.
     pub(super) status: AgentStatus,
     /// Daemon token rows, painted in the layout's own frame. Empty keeps its native lines.

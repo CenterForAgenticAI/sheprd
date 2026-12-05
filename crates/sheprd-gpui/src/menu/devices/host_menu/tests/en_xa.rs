@@ -33,7 +33,7 @@ fn the_host_menu_and_its_pages_show_only_messages_under_en_xa() {
         recorder.take();
         // The header truncates the device's name and target, so their
         // characters are measured one at a time.
-        let names = ["m5max-ms", "penso@box · default"];
+        let names = ["m5max-ms", "penso@box", "penso@box · default"];
         let device: Vec<String> = names
             .iter()
             .map(|name| (*name).to_owned())
@@ -45,6 +45,9 @@ fn the_host_menu_and_its_pages_show_only_messages_under_en_xa() {
 
         open(&view, cx, Some(Action::Rename));
         assert_translated("Host menu > Rename", &recorder.take(), &device);
+
+        open(&view, cx, Some(Action::Route));
+        assert_translated("Host menu > Connection", &recorder.take(), &device);
 
         open(&view, cx, Some(Action::Remove));
         assert_translated("Host menu > Remove", &recorder.take(), &device);

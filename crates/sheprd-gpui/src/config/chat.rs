@@ -13,6 +13,7 @@
 //! code_stripes = false
 //! render_html = "default" # "always", "never", or "default"
 //! wrap_code = false
+//! wizz_shake = 30 # percent; 0 holds the chat still when an agent asks for attention
 //! long_paste_as_file = true
 //! long_paste_chars = 800
 //! long_paste_lines = 11
@@ -44,6 +45,10 @@
 //! `default` as a card that loads the page on a click, `always` with the
 //! page loaded, `never` as code.
 //!
+//! `wizz_shake` sets how far a chat shakes when an agent's reply asks for
+//! attention with `::wizz`, as a percentage of the widest shake. Zero keeps
+//! the chat still; its dimming, and a paired phone's buzz, still come.
+//!
 //! The long-text keys each set a [`LongText`] rule, which a text meets with
 //! at least its characters or at least its lines. `long_paste_*` attaches
 //! such a paste into the composer as a `.txt` file; `long_message_*` shows
@@ -72,6 +77,10 @@ pub(crate) const MAX_WIDTH_RANGE: std::ops::RangeInclusive<u16> = 320..=4_000;
 /// The characters and lines a [`LongText`] rule may ask for.
 pub(crate) const LONG_TEXT_CHARS: std::ops::RangeInclusive<u32> = 1..=99_999;
 pub(crate) const LONG_TEXT_LINES: std::ops::RangeInclusive<u32> = 1..=999;
+/// The strongest wizz shake, in percent; a larger value is refused.
+pub(crate) const MAX_WIZZ_SHAKE: u8 = 100;
+/// A nudge that reads at a glance without throwing the text around.
+pub(crate) const DEFAULT_WIZZ_SHAKE: u8 = 30;
 /// Names the app sets itself, which the table may not replace.
 const RESERVED: [&str; 1] = [crate::chat::PROGRAM_ENV];
 
@@ -114,6 +123,9 @@ pub struct ChatConfig {
     pub render_html: HtmlRender,
     /// Code blocks wrap long lines unless a block's own button says otherwise.
     pub wrap_code: bool,
+    /// How far a `::wizz` shakes the chat, in percent of the widest shake.
+    #[serde(deserialize_with = "deserialize_wizz_shake")]
+    pub wizz_shake: u8,
     /// A long paste attaches as a `.txt` file; see [`Self::long_paste`].
     pub long_paste_as_file: bool,
     #[serde(deserialize_with = "deserialize_long_chars")]
@@ -168,6 +180,7 @@ impl Default for ChatConfig {
             render_existing: false,
             render_html: HtmlRender::default(),
             wrap_code: false,
+            wizz_shake: DEFAULT_WIZZ_SHAKE,
             long_paste_as_file: true,
             long_paste_chars: 800,
             long_paste_lines: 11,
@@ -248,6 +261,22 @@ pub(super) fn check_max_width(width: u16) -> crate::Result<()> {
         Ok(())
     } else {
         Err(super::Error::InvalidChatWidth.into())
+    }
+}
+
+fn deserialize_wizz_shake<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u8, D::Error> {
+    let shake = u8::try_from(u64::deserialize(deserializer)?).unwrap_or(u8::MAX);
+    check_wizz_shake(shake).map_err(serde::de::Error::custom)?;
+    Ok(shake)
+}
+
+pub(super) fn check_wizz_shake(shake: u8) -> crate::Result<()> {
+    if shake <= MAX_WIZZ_SHAKE {
+        Ok(())
+    } else {
+        Err(super::Error::InvalidWizzShake.into())
     }
 }
 

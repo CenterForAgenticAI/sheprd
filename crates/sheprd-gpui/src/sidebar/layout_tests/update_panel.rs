@@ -148,8 +148,8 @@ fn qa_update_progress_actions_are_isolated_and_dismissible(cx: &mut gpui::TestAp
             cx.simulate_click(close.center(), Default::default());
         } else {
             // Even Cancel belongs to the preview, never to the real worker.
-            let cancel = cx.debug_bounds("app-update-action").unwrap();
-            cx.simulate_click(cancel.center(), Default::default());
+            assert!(cx.debug_bounds("app-update-action").is_some());
+            cx.simulate_keystrokes("enter");
             assert_eq!(
                 view.read_with(cx, |view, _| view.update_preview.clone()),
                 Some(State::Idle)

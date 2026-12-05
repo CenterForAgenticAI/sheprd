@@ -84,6 +84,8 @@ fn comments_and_hosts_read_one_per_entry() {
             muted: false,
             tags: Vec::new(),
             update: None,
+            route: None,
+            routes: Vec::new(),
         },
         HostInfo {
             id: "ssh:devbox".into(),
@@ -93,11 +95,19 @@ fn comments_and_hosts_read_one_per_entry() {
             muted: true,
             tags: vec!["work".into(), "lab".into()],
             update: Some("20261109.1".into()),
+            route: Some(sheprd_control_protocol::protocol::app::HostRouteInfo {
+                kind: "tailscale".into(),
+                target: "devbox.tail1.ts.net".into(),
+                auto: true,
+                rtt_ms: Some(8),
+                detail: None,
+            }),
+            routes: Vec::new(),
         },
     ];
     assert_eq!(
         text::hosts(&hosts),
-        "> Local (local): online\n  Devbox (ssh:devbox): offline, muted [work, lab], Sheprd 20261109.1 available"
+        "> Local (local): online\n  Devbox (ssh:devbox): offline, via tailscale (8 ms), muted [work, lab], Sheprd 20261109.1 available"
     );
 }
 

@@ -60,6 +60,17 @@ pub(crate) enum Pick {
     Page(TabId),
 }
 
+impl Pick {
+    /// Whether both are Herdr tabs or both pages. A drag reorders a tab only
+    /// among its own kind, since Herdr tabs always lead.
+    pub(crate) fn same_kind(&self, other: &Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Herdr(_), Self::Herdr(_)) | (Self::Page(_), Self::Page(_))
+        )
+    }
+}
+
 /// What a group draws.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Shown {

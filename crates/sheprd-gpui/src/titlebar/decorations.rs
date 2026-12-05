@@ -15,13 +15,32 @@ use gpui::{prelude::*, *};
 pub(crate) const INSET: f32 = 10.;
 
 /// Draws the frame around `content`: the shadow band, a hairline border, and
-/// resize handles on every edge the compositor has not tiled.
-pub(crate) fn frame(window: &mut Window, border: u32, content: impl IntoElement) -> Div {
-    let decorations = window.window_decorations();
+/// resize handles on every edge the compositor has not tiled. A `hosted`
+/// view draws none, see [`drawn`].
+pub(crate) fn frame(
+    window: &mut Window,
+    border: u32,
+    hosted: bool,
+    content: impl IntoElement,
+) -> Div {
+    let decorations = drawn(hosted, window.window_decorations());
     if matches!(decorations, Decorations::Client { .. }) {
         window.set_client_inset(px(INSET));
     }
     framed(decorations, border, content)
+}
+
+/// The decorations a view draws itself. A hosted view sits inside another
+/// app's window, which draws the frame and sets the client inset. A second
+/// frame would set its own inset on the same window each frame: on X11 the
+/// two alternate in `_GTK_FRAME_EXTENTS`, and the window manager resizes the
+/// window back and forth without end.
+fn drawn(hosted: bool, decorations: Decorations) -> Decorations {
+    if hosted {
+        Decorations::Server
+    } else {
+        decorations
+    }
 }
 
 fn framed(decorations: Decorations, border: u32, content: impl IntoElement) -> Div {

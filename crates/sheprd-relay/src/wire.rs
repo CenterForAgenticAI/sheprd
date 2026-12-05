@@ -21,11 +21,18 @@
 //! | --- | --- |
 //! | Dial keys | `0x20`, count (1, at most [`MAX_DIAL_KEYS`]), keys (33 each) |
 //! | Pairing key | `0x21`, key (33), lifetime in seconds (2, big-endian, at most [`MAX_PAIRING_SECS`]) |
+//! | Invitation | `0x22`, id (16), lifetime in seconds (2, big-endian, at most [`MAX_INVITATION_SECS`]), length (2, big-endian, 1 to [`MAX_INVITATION`]), sealed bytes |
+//! | Card | `0x23`, id (16), lifetime in seconds (2, big-endian, at most [`MAX_INVITATION_SECS`]), length (4, big-endian, 1 to [`MAX_CARD`]), PNG bytes |
 //!
 //! Dial keys replace the whole set; sessions of a key no longer in it end
-//! at once. A pairing key works for one dial before it expires. The relay
-//! answers each message with a status byte. Closing the stream stops
-//! listening.
+//! at once. A pairing key works for one dial before it expires. An
+//! invitation is a shared session's link, sealed so the relay cannot read
+//! it; anyone may fetch it by its id from `GET /v1/invitation/{id}` while
+//! the listener listens and it has not expired. A card is a shared
+//! session's link-preview image, public by design: `GET /share/{id}` names
+//! it to link previewers and `GET /v1/card/{id}` serves it, on the same
+//! terms. The relay answers each message with a status byte. Closing the
+//! stream stops listening.
 //!
 //! A dial signed by a key the listener did not name answers
 //! [`Status::Offline`], exactly as if no one listened, so a stranger who
@@ -60,6 +67,15 @@ pub const INCOMING: u8 = 0x10;
 pub const MAX_DIAL_KEYS: usize = 64;
 /// The longest a pairing key may live.
 pub const MAX_PAIRING_SECS: u16 = 600;
+/// The longest an invitation may be held: a shared session's longest life.
+pub const MAX_INVITATION_SECS: u16 = 12 * 60 * 60;
+/// The most sealed bytes one invitation may hold.
+pub const MAX_INVITATION: usize = 4096;
+/// The most bytes one link-preview card may hold.
+pub const MAX_CARD: usize = 384 * 1024;
+/// An invitation's public id.
+pub type InvitationId = [u8; INVITATION_ID_LEN];
+pub const INVITATION_ID_LEN: usize = 16;
 
 /// A SEC1 compressed P-256 public key.
 pub type Key = [u8; KEY_LEN];
@@ -70,13 +86,21 @@ const LISTEN: u8 = 0x01;
 const DIAL: u8 = 0x02;
 const DIAL_KEYS: u8 = 0x20;
 const PAIRING_KEY: u8 = 0x21;
+const INVITATION: u8 = 0x22;
+const INVITATION_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 2;
+const CARD: u8 = 0x23;
+const CARD_HEADER: usize = 1 + INVITATION_ID_LEN + 2 + 4;
 pub const KEY_LEN: usize = 33;
 pub const SIGNATURE_LEN: usize = 64;
 const DIAL_LEN: usize = 1 + 32 + KEY_LEN + SIGNATURE_LEN;
 /// The longest request: a listen with a 255-byte token.
 pub const MAX_REQUEST: usize = 1 + KEY_LEN + SIGNATURE_LEN + 1 + 255;
-/// The longest listener message: a full set of dial keys.
-pub const MAX_MESSAGE: usize = 2 + KEY_LEN * MAX_DIAL_KEYS;
+/// The longest listener message: a card of the longest length.
+pub const MAX_MESSAGE: usize = CARD_HEADER + MAX_CARD;
+/// The longest listener message other than a card. Past it, a relay holds
+/// a message only within a budget it shares among all listeners.
+pub const MAX_SMALL_MESSAGE: usize = INVITATION_HEADER + MAX_INVITATION;
+const _: () = assert!(MAX_SMALL_MESSAGE >= 2 + KEY_LEN * MAX_DIAL_KEYS);
 
 /// What a peer asks for on a new stream.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -102,6 +126,20 @@ pub enum Message {
     DialKeys(Vec<Key>),
     /// A key allowed one dial within `seconds`, for pairing a new device.
     PairingKey { key: Key, seconds: u16 },
+    /// Sealed bytes anyone may fetch by `id` for `seconds`, while this
+    /// listener listens.
+    Invitation {
+        id: InvitationId,
+        seconds: u16,
+        sealed: Vec<u8>,
+    },
+    /// A link-preview PNG anyone may fetch by `id` for `seconds`, while
+    /// this listener listens.
+    Card {
+        id: InvitationId,
+        seconds: u16,
+        png: Vec<u8>,
+    },
 }
 
 /// Why bytes are not a request or message.
@@ -111,8 +149,12 @@ pub enum Malformed {
     Kind(u8),
     /// More dial keys than [`MAX_DIAL_KEYS`].
     Keys,
-    /// A pairing key's lifetime is zero or over [`MAX_PAIRING_SECS`].
+    /// A pairing key's or invitation's lifetime is zero or over its most.
     Lifetime,
+    /// An invitation is empty or longer than [`MAX_INVITATION`].
+    Invitation,
+    /// A card is empty or longer than [`MAX_CARD`].
+    Card,
     /// A token longer than 255 bytes cannot be encoded.
     Token,
 }
@@ -234,6 +276,42 @@ impl Message {
                 bytes.extend_from_slice(&seconds.to_be_bytes());
                 Ok(bytes)
             }
+            Self::Invitation {
+                id,
+                seconds,
+                sealed,
+            } => {
+                if *seconds == 0 || *seconds > MAX_INVITATION_SECS {
+                    return Err(Malformed::Lifetime);
+                }
+                if sealed.is_empty() || sealed.len() > MAX_INVITATION {
+                    return Err(Malformed::Invitation);
+                }
+                let length = u16::try_from(sealed.len()).map_err(|_| Malformed::Invitation)?;
+                let mut bytes = Vec::with_capacity(INVITATION_HEADER + sealed.len());
+                bytes.push(INVITATION);
+                bytes.extend_from_slice(id);
+                bytes.extend_from_slice(&seconds.to_be_bytes());
+                bytes.extend_from_slice(&length.to_be_bytes());
+                bytes.extend_from_slice(sealed);
+                Ok(bytes)
+            }
+            Self::Card { id, seconds, png } => {
+                if *seconds == 0 || *seconds > MAX_INVITATION_SECS {
+                    return Err(Malformed::Lifetime);
+                }
+                if png.is_empty() || png.len() > MAX_CARD {
+                    return Err(Malformed::Card);
+                }
+                let length = u32::try_from(png.len()).map_err(|_| Malformed::Card)?;
+                let mut bytes = Vec::with_capacity(CARD_HEADER + png.len());
+                bytes.push(CARD);
+                bytes.extend_from_slice(id);
+                bytes.extend_from_slice(&seconds.to_be_bytes());
+                bytes.extend_from_slice(&length.to_be_bytes());
+                bytes.extend_from_slice(png);
+                Ok(bytes)
+            }
         }
     }
 
@@ -272,6 +350,59 @@ impl Message {
                     Self::PairingKey {
                         key: array(&fields[..KEY_LEN]),
                         seconds,
+                    },
+                    total,
+                ))
+            }
+            INVITATION => {
+                let Some(header) = bytes.get(..INVITATION_HEADER) else {
+                    return Ok(Parse::Need(INVITATION_HEADER));
+                };
+                let at = 1 + INVITATION_ID_LEN;
+                let seconds = u16::from_be_bytes([header[at], header[at + 1]]);
+                if seconds == 0 || seconds > MAX_INVITATION_SECS {
+                    return Err(Malformed::Lifetime);
+                }
+                let length = usize::from(u16::from_be_bytes([header[at + 2], header[at + 3]]));
+                if length == 0 || length > MAX_INVITATION {
+                    return Err(Malformed::Invitation);
+                }
+                let total = INVITATION_HEADER + length;
+                let Some(sealed) = bytes.get(INVITATION_HEADER..total) else {
+                    return Ok(Parse::Need(total));
+                };
+                Ok(Parse::Done(
+                    Self::Invitation {
+                        id: array(&header[1..at]),
+                        seconds,
+                        sealed: sealed.to_vec(),
+                    },
+                    total,
+                ))
+            }
+            CARD => {
+                let Some(header) = bytes.get(..CARD_HEADER) else {
+                    return Ok(Parse::Need(CARD_HEADER));
+                };
+                let at = 1 + INVITATION_ID_LEN;
+                let seconds = u16::from_be_bytes([header[at], header[at + 1]]);
+                if seconds == 0 || seconds > MAX_INVITATION_SECS {
+                    return Err(Malformed::Lifetime);
+                }
+                let length = u32::from_be_bytes(array(&header[at + 2..CARD_HEADER]));
+                let length = usize::try_from(length).map_err(|_| Malformed::Card)?;
+                if length == 0 || length > MAX_CARD {
+                    return Err(Malformed::Card);
+                }
+                let total = CARD_HEADER + length;
+                let Some(png) = bytes.get(CARD_HEADER..total) else {
+                    return Ok(Parse::Need(total));
+                };
+                Ok(Parse::Done(
+                    Self::Card {
+                        id: array(&header[1..at]),
+                        seconds,
+                        png: png.to_vec(),
                     },
                     total,
                 ))

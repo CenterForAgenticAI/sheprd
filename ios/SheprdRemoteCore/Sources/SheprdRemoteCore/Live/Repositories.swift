@@ -51,18 +51,23 @@ extension Home {
     public var repositories: [Repository] { Self.repositories(of: workspaces) }
 
     /// The workspaces by Herdr session, each by repository, when they are in
-    /// more than one named session: those in none first, then each session
-    /// where its first workspace is. A computer running one session is one
+    /// more than one named session: each session where its first workspace
+    /// is. Those in none, Herdr 2's and tmux's, join the first, the primary
+    /// session the computer lists first, as the desktop's sidebar lists them
+    /// with its Herdr 1 session: a repository's checkouts stay together
+    /// whichever backend keeps each. A computer running one session is one
     /// unnamed group, listed as before sessions were named.
     public var sessionGroups: [SessionGroup] {
         var names: [String] = []
         for name in workspaces.compactMap(\.session) where !names.contains(name) {
             names.append(name)
         }
-        guard names.count > 1 else { return [SessionGroup(name: nil, repositories: repositories)] }
-        return ([nil] + names).compactMap { name in
-            let members = workspaces.filter { $0.session == name }
-            return members.isEmpty ? nil : SessionGroup(name: name, repositories: Self.repositories(of: members))
+        guard let primary = names.first, names.count > 1 else {
+            return [SessionGroup(name: nil, repositories: repositories)]
+        }
+        return names.map { name in
+            let members = workspaces.filter { ($0.session ?? primary) == name }
+            return SessionGroup(name: name, repositories: Self.repositories(of: members))
         }
     }
 

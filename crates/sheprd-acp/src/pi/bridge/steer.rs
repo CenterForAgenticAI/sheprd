@@ -124,34 +124,38 @@ impl Bridge {
         outs
     }
 
-    /// A run ended with `messages`. Prompts pi still queues are taken by
-    /// the run it continues with, so the run's messages are held until that
-    /// one ends, or until pi settles without it. A pi not yet heard to
-    /// settle may be too old to: it gets [`SETTLE_WAIT`] to continue. A
-    /// cancelled run does not continue, and what it queues is given back.
-    pub(super) fn give_back_unless_held(
-        &mut self,
-        messages: Option<&Value>,
-        aborted: bool,
-    ) -> Vec<Out> {
+    /// A run ended. Prompts pi still queues are taken by the run it
+    /// continues with, and pi may also go on to retry or recover, so the
+    /// prompt is held until pi settles. A pi not yet heard to settle may be
+    /// too old to: it gets [`SETTLE_WAIT`] to continue. A cancelled run
+    /// does not continue, and what it queues is given back.
+    pub(super) fn give_back_unless_held(&mut self, aborted: bool, goes_on: bool) -> Vec<Out> {
         let mut outs = self.taken();
         let waiting = self.steers.iter().any(|steer| steer.queued);
-        if waiting && !aborted {
-            self.held = Some(messages.cloned().unwrap_or(Value::Null));
+        if (waiting || goes_on) && !aborted {
+            self.held = true;
             self.held_until = (!self.settles).then(|| Instant::now() + SETTLE_WAIT);
             return outs;
         }
-        self.held = None;
+        self.held = false;
         self.held_until = None;
         outs.extend(self.give_back());
         outs
     }
 
-    /// pi started a run, which takes what it queues: a held prompt waits
-    /// for it to end however long it runs.
+    /// pi started a run, a retry or a compaction, which goes on with the
+    /// prompt: a held prompt waits for it however long it takes.
     pub(super) fn run_started(&mut self) -> Vec<Out> {
         self.held_until = None;
         Vec::new()
+    }
+
+    /// pi's work for a held prompt ended without a run, as a compaction
+    /// that failed: a pi not yet heard to settle gets [`SETTLE_WAIT`] again.
+    pub(super) fn may_stop(&mut self) {
+        if self.held && !self.settles {
+            self.held_until = Some(Instant::now() + SETTLE_WAIT);
+        }
     }
 
     /// A pi not heard to settle neither continued nor settled in time: it
@@ -162,11 +166,11 @@ impl Bridge {
             return Vec::new();
         }
         self.held_until = None;
-        let Some(messages) = self.held.take() else {
+        if !std::mem::take(&mut self.held) {
             return Vec::new();
-        };
+        }
         let mut outs = self.give_back();
-        outs.extend(self.finished(Some(&messages)));
+        outs.extend(self.finished());
         outs
     }
 
@@ -194,11 +198,11 @@ impl Bridge {
     pub(super) fn settled(&mut self) -> Vec<Out> {
         self.settles = true;
         self.held_until = None;
-        let Some(messages) = self.held.take() else {
+        if !std::mem::take(&mut self.held) {
             return Vec::new();
-        };
+        }
         let mut outs = self.give_back();
-        outs.extend(self.finished(Some(&messages)));
+        outs.extend(self.finished());
         outs
     }
 }

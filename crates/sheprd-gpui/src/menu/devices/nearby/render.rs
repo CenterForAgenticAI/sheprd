@@ -125,7 +125,6 @@ impl SheprdWindow {
                 )
             })
             .when(confirming, |footer| {
-                // Enter never trusts a peer-reported host key: only an explicit click does.
                 footer.child(
                     div()
                         .id("nearby-setup-trust")

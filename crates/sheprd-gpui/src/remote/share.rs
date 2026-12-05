@@ -10,7 +10,11 @@
 //! cannot host it. All daemon and SSH calls run on the background executor.
 // i18n: migrated
 
+mod card;
+mod expiry;
 pub(crate) mod host;
+#[cfg(feature = "integration-test")]
+pub(crate) mod native;
 mod render;
 
 pub(crate) use host::pane_key;
@@ -28,8 +32,8 @@ use sheprd_client::ConnectTarget;
 use sheprd_remote_control::control::{
     Request, Response,
     sharing::{
-        HostRequest, HostResponse, ShareCreated, ShareHistory, SharePreview, ShareSource,
-        ShareSummary, listening_relays as status_relays,
+        HostRequest, HostResponse, ShareCard, ShareCreated, ShareHistory, SharePreview,
+        ShareSource, ShareSummary, listening_relays as status_relays,
     },
 };
 use std::{
@@ -40,12 +44,6 @@ use std::{
     },
 };
 use uuid::Uuid;
-
-pub(super) const LIFETIMES: &[(u64, &str)] = &[
-    (15 * 60, "remote-share-expiry-15m"),
-    (30 * 60, "remote-share-expiry-30m"),
-    (60 * 60, "remote-share-expiry-1h"),
-];
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum PreviewState {
@@ -102,7 +100,15 @@ pub(crate) struct ShareDialog {
     pub(super) enabled: bool,
     pub(super) history: ShareHistory,
     pub(super) include_tools: bool,
+    /// The link-preview card the owner picked; none by default.
+    pub(super) card: ShareCard,
+    /// The current preview's card, decoded once off the UI thread.
+    pub(super) card_image: Option<Arc<gpui::Image>>,
+    /// The card asked for when the shown link was created.
+    pub(super) created_card: ShareCard,
     pub(super) lifetime_secs: u64,
+    /// Whether the owner chose to set the length with the stepper.
+    pub(super) custom_lifetime: bool,
     pub(super) relays: Vec<String>,
     pub(super) selected_relay: usize,
     pub(super) preview: PreviewState,
@@ -124,6 +130,17 @@ pub(crate) struct ShareDialog {
 }
 
 impl ShareDialog {
+    fn can_create(&self) -> bool {
+        self.enabled
+            && self.busy == BusyState::Idle
+            && self.card_ready()
+            && !self.relays.is_empty()
+            && !matches!(
+                self.backend,
+                ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. }
+            )
+    }
+
     pub(super) fn selected_relay(&self) -> Option<&str> {
         self.relays.get(self.selected_relay).map(String::as_str)
     }
@@ -270,7 +287,11 @@ impl SheprdWindow {
             // D5 deliberate defaults: FromNow, tool text excluded, 1 hour.
             history: ShareHistory::FromNow,
             include_tools: false,
+            card: ShareCard::None,
+            card_image: None,
+            created_card: ShareCard::None,
             lifetime_secs: 60 * 60,
+            custom_lifetime: false,
             relays,
             selected_relay: 0,
             preview: PreviewState::Loading,
@@ -374,6 +395,7 @@ impl SheprdWindow {
                         }
                         let shared = !dialog.active.is_empty();
                         dialog.preview = preview;
+                        dialog.card_image = None;
                         Supervisor::set_pane_shared(cx, &remote.share_key, shared);
                     }
                     Delegation::Fallback => match remote.fallback {
@@ -416,10 +438,25 @@ impl SheprdWindow {
     ) {
         cx.stop_propagation();
         window.prevent_default();
-        if event.keystroke.modifiers == Modifiers::default()
-            && event.keystroke.key.as_str() == "escape"
-        {
-            self.dismiss_menu(window, cx);
+        if event.keystroke.modifiers != Modifiers::default() {
+            return;
+        }
+        let Some(dialog) = &self.menu.remote_share else {
+            return;
+        };
+        match event.keystroke.key.as_str() {
+            "escape" => self.dismiss_menu(window, cx),
+            "enter"
+                if matches!(
+                    dialog.backend,
+                    ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. }
+                ) =>
+            {
+                self.dismiss_menu(window, cx)
+            }
+            "enter" if !dialog.enabled => self.open_remote_dialog_settings(window, cx),
+            "enter" if !self.menu.opened_without_user_gesture => self.create_share_link(cx),
+            _ => {}
         }
     }
 
@@ -446,14 +483,6 @@ impl SheprdWindow {
         dialog.include_tools = include_tools;
         dialog.error = None;
         self.refresh_share_preview(cx);
-        cx.notify();
-    }
-
-    pub(super) fn set_share_lifetime(&mut self, lifetime_secs: u64, cx: &mut Context<Self>) {
-        let Some(dialog) = self.menu.remote_share.as_mut() else {
-            return;
-        };
-        dialog.lifetime_secs = lifetime_secs;
         cx.notify();
     }
 
@@ -521,6 +550,11 @@ impl SheprdWindow {
         let share_key = dialog.share_key.clone();
         let history = dialog.history;
         let include_tools = dialog.include_tools;
+        let card = dialog.card;
+        // A card says when the link expires; only then does the lifetime
+        // change the preview.
+        let lifetime_secs = (card != ShareCard::None).then_some(dialog.lifetime_secs);
+        let executor = cx.background_executor().clone();
         match &dialog.backend {
             ShareBackend::Probing { .. } | ShareBackend::Unsupported { .. } => return,
             ShareBackend::Delegated {
@@ -537,12 +571,21 @@ impl SheprdWindow {
                     endpoint: Some(endpoint.clone()),
                     history,
                     include_tools,
+                    card,
+                    lifetime_secs,
                 };
-                let executor = cx.background_executor().clone();
                 dialog.preview = PreviewState::Loading;
+                dialog.card_image = None;
                 dialog._preview_task = Some(cx.spawn(async move |this, cx| {
-                    let result = executor
-                        .spawn(async move { host_run(&connect, &request, &cancelled) })
+                    let (result, image) = executor
+                        .spawn(async move {
+                            let result = host_run(&connect, &request, &cancelled);
+                            let image = match &result {
+                                Ok(Some(HostResponse::Preview(preview))) => card::decode(preview),
+                                _ => None,
+                            };
+                            (result, image)
+                        })
                         .await;
                     let _ = this.update(cx, |view, cx| {
                         let Some(dialog) = view.menu.remote_share.as_mut() else {
@@ -551,9 +594,13 @@ impl SheprdWindow {
                         if dialog.share_key != share_key
                             || dialog.history != history
                             || dialog.include_tools != include_tools
+                            || dialog.card != card
+                            || (card != ShareCard::None
+                                && Some(dialog.lifetime_secs) != lifetime_secs)
                         {
                             return;
                         }
+                        dialog.card_image = image;
                         dialog.preview = match result {
                             Ok(Some(HostResponse::Preview(preview))) => {
                                 PreviewState::Ready(preview)
@@ -585,14 +632,26 @@ impl SheprdWindow {
             _ => None,
         };
         dialog.preview = PreviewState::Loading;
+        dialog.card_image = None;
         dialog._preview_task = Some(cx.spawn(async move |this, cx| {
             let result = client
                 .request(Request::SharePreview {
                     pane: share_key.clone(),
                     history,
                     include_tools,
+                    card,
+                    lifetime_secs,
                     endpoint: None,
                     source,
+                })
+                .await;
+            let (result, image) = executor
+                .spawn(async move {
+                    let image = match &result {
+                        Ok(Response::SharePreview(preview)) => card::decode(preview),
+                        _ => None,
+                    };
+                    (result, image)
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -602,9 +661,12 @@ impl SheprdWindow {
                 if dialog.share_key != share_key
                     || dialog.history != history
                     || dialog.include_tools != include_tools
+                    || dialog.card != card
+                    || (card != ShareCard::None && Some(dialog.lifetime_secs) != lifetime_secs)
                 {
                     return;
                 }
+                dialog.card_image = image;
                 dialog.preview = match result {
                     Ok(Response::SharePreview(preview)) => PreviewState::Ready(preview),
                     Ok(_) => PreviewState::Failed(crate::remote::Error::Unexpected.to_string()),
@@ -619,12 +681,28 @@ impl SheprdWindow {
         let Some(dialog) = self.menu.remote_share.as_mut() else {
             return;
         };
-        if dialog.busy != BusyState::Idle {
+        if !dialog.can_create() {
             return;
         }
         let share_key = dialog.share_key.clone();
         let history = dialog.history;
         let include_tools = dialog.include_tools;
+        let card = dialog.card;
+        // The host publishes exactly the card it previewed, named here.
+        let card_token = match &dialog.preview {
+            PreviewState::Ready(preview) => preview
+                .card
+                .as_ref()
+                .map(|card| card.token.clone())
+                .filter(|token| !token.is_empty()),
+            _ => None,
+        };
+        // What was asked of the host: a card only with its previewed image.
+        let sent_card = if card_token.is_some() {
+            card
+        } else {
+            ShareCard::None
+        };
         let lifetime_secs = dialog.lifetime_secs;
         let relay = dialog.selected_relay().map(str::to_owned);
         match &dialog.backend {
@@ -643,6 +721,8 @@ impl SheprdWindow {
                     endpoint: Some(endpoint.clone()),
                     history,
                     include_tools,
+                    card,
+                    card_token,
                     lifetime_secs,
                     relay,
                 };
@@ -669,6 +749,7 @@ impl SheprdWindow {
                                     .insert(created.share.share, ShareOwner::Delegated);
                                 dialog.active.push(created.share.clone());
                                 dialog.created = Some(created);
+                                dialog.created_card = sent_card;
                                 Supervisor::set_pane_shared(cx, &share_key, true);
                             }
                             Ok(Some(HostResponse::Error(error))) => {
@@ -710,6 +791,8 @@ impl SheprdWindow {
                     pane: share_key.clone(),
                     history,
                     include_tools,
+                    card,
+                    card_token,
                     lifetime_secs,
                     relay,
                     endpoint: None,
@@ -731,6 +814,7 @@ impl SheprdWindow {
                             .insert(created.share.share, ShareOwner::Local);
                         dialog.active.push(created.share.clone());
                         dialog.created = Some(created);
+                        dialog.created_card = sent_card;
                         Supervisor::set_pane_shared(cx, &share_key, true);
                     }
                     Ok(_) => {

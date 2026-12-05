@@ -58,6 +58,19 @@ final class ChatStore {
         stale = false
         effects.onScreen = true
         effects.history(sample)
+        #if DEBUG
+        // `-demoChurn YES`: the chat changes every 0.3 s, as one streaming
+        // does (`MenuScrollTests`), until it is closed.
+        guard UserDefaults.standard.bool(forKey: "demoChurn") else { return }
+        Task { [weak self] in
+            while true {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard let self else { return }
+                let clients: UInt32 = transcript?.clients == 0 ? 1 : 0
+                transcript?.clients = clients
+            }
+        }
+        #endif
     }
 
     /// A screen shows the chat, or stopped showing it. Shown, the effects

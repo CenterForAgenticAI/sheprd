@@ -3,6 +3,7 @@
 //! now, so a frame never depends on the one before it, and a view keeps
 //! drawing frames only while something is still moving.
 mod slow;
+mod system;
 
 use gpui::{
     AnimationElement, AnimationExt, Div, ElementId, IntoElement, ParentElement, Pixels, Styled,
@@ -15,6 +16,7 @@ use std::{
 };
 
 pub(crate) use slow::{duration, is_slow, now, set_slow};
+pub(crate) use system::follow as follow_system;
 
 /// How long something takes to grow in.
 pub(crate) const ENTER: Duration = Duration::from_millis(180);
@@ -86,7 +88,11 @@ pub(crate) fn unfold(
         .with_animation(
             id,
             gpui::Animation::new(duration(ENTER)),
-            move |element, _| match progress(since, now(), duration(ENTER)).filter(|_| !cfg!(test))
+            // GPUI's own `k` reaching 1 means it asks for no more frames, so
+            // the motion has to be over by then: under Reduce Motion that is
+            // at once.
+            move |element, k| match progress(since, now(), duration(ENTER))
+                .filter(|_| !cfg!(test) && k < 1.)
             {
                 Some(k) => {
                     let shown = from + (1. - from) * k;
@@ -118,8 +124,12 @@ pub(crate) fn fold(
         .with_animation(
             id,
             gpui::Animation::new(duration(LEAVE)),
-            move |element, _| {
-                let shown = 1. - progress(since, now(), duration(LEAVE)).unwrap_or(1.);
+            // As in `unfold`, over once GPUI's `k` reaches 1.
+            move |element, k| {
+                let shown = 1.
+                    - progress(since, now(), duration(LEAVE))
+                        .filter(|_| k < 1.)
+                        .unwrap_or(1.);
                 element.h(height * shown).opacity(shown)
             },
         )
@@ -180,6 +190,47 @@ impl Toggle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::InteractiveElement as _;
+
+    struct Folding {
+        since: Instant,
+    }
+
+    impl gpui::Render for Folding {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            // The host takes the fold's height, not the window's.
+            div().flex().flex_col().items_start().child(
+                div().debug_selector(|| "fold-host".into()).child(fold(
+                    div().h(px(40.)),
+                    "fold",
+                    px(40.),
+                    self.since,
+                )),
+            )
+        }
+    }
+
+    /// Under Reduce Motion GPUI draws a fold once and asks for no more
+    /// frames, so that one frame must show it closed, not just begun.
+    #[gpui::test]
+    fn a_fold_is_closed_at_once_under_reduced_motion(cx: &mut gpui::TestAppContext) {
+        for reduced in [false, true] {
+            cx.update(|cx| cx.set_reduce_motion(reduced));
+            let since = now();
+            let (_, cx) = cx.add_window_view(|_, _| Folding { since });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let drawn = cx
+                .debug_bounds("fold-host")
+                .map(|bounds| f32::from(bounds.size.height));
+            // Without it, the fold has only begun to close.
+            let closed = drawn.is_some_and(|height| height == 0.);
+            assert_eq!(closed, reduced, "{drawn:?}");
+        }
+    }
 
     #[test]
     fn progress_eases_out_and_ends() {

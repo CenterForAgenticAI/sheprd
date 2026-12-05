@@ -90,14 +90,19 @@ class RemoteClient(
         )
     }
 
+    /**
+     * The live socket, its lists compressed: [listener] reads every message
+     * as text, the lists inflated from the daemon's binary frames. A daemon
+     * that predates compression ignores the query and sends text.
+     */
     fun openLiveSocket(bearer: String, listener: WebSocketListener): WebSocket {
-        val wsUrl = origin.replaceFirst("https://", "wss://") + "/api/v2/live"
+        val wsUrl = origin.replaceFirst("https://", "wss://") + "/api/v2/live?compress=deflate"
         val wsClient = client.newBuilder().readTimeout(0, TimeUnit.SECONDS).build()
         val req = Request.Builder()
             .url(wsUrl)
             .header("Authorization", "Bearer $bearer")
             .build()
-        return wsClient.newWebSocket(req, listener)
+        return wsClient.newWebSocket(req, InflatingListener(listener))
     }
 
     suspend fun getHome(bearer: String): Home = send("GET", "/api/v2/home", bearer = bearer)

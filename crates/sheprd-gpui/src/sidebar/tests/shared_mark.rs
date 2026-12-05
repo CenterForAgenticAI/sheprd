@@ -32,3 +32,19 @@ fn the_mark_takes_one_mark_on_the_first_line() {
     let both = shared(noted);
     assert_eq!(both.first_width(&font, &layout), mark * 2.);
 }
+
+#[test]
+fn the_read_only_mark_takes_one_mark_on_the_first_line() {
+    let font = crate::config::Config::default().sidebar;
+    let layout = SidebarMetrics::for_mode(crate::config::LayoutMode::default());
+    let mark = line_height(&font) + glyph_width(&font);
+    let alone = RowBadge::with_read_only(None, true).unwrap();
+    for details in [false, true] {
+        assert_eq!(alone.width(&font, &layout, details), mark);
+        assert_eq!(alone.lines(&layout, details), 1);
+    }
+    assert!(!alone.checkout_marks());
+    let muted = RowBadge::new(None, None, false, false, false, true);
+    let both = RowBadge::with_read_only(muted, true).unwrap();
+    assert_eq!(both.first_width(&font, &layout), mark * 2.);
+}

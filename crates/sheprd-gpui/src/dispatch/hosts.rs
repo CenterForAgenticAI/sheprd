@@ -512,6 +512,7 @@ impl SheprdWindow {
                         }),
                         force: false,
                         requested: false,
+                        focus: true,
                     });
                 }
             }
@@ -597,7 +598,7 @@ impl SheprdWindow {
                 .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
         });
         if let Some(backend) = backend {
-            return self.land_worktree_backend(backend, None, Some(label), path, window, cx);
+            return self.land_worktree_backend(backend, None, Some(label), path, None, window, cx);
         }
         match self.kept_workspace_at(&path) {
             Some(id) => {

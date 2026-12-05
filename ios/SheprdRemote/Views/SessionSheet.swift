@@ -10,7 +10,8 @@ struct SessionSheet: View {
     /// The chat's name as the lists show it.
     let name: String
     /// The terminal backend the chat runs on, such as `Herdr 2`; `nil`
-    /// from older computers.
+    /// from older computers. Shown with the service owning the
+    /// conversation, such as T3 Code, when there is one.
     let backend: String?
     /// The chat's pane is gone; the chat screen leaves with the sheet.
     let onClosed: () -> Void
@@ -110,8 +111,8 @@ struct SessionSheet: View {
                 if let host = model.shownComputers.displayName(forDevice: key.device) {
                     Label(host, systemImage: "desktopcomputer").font(.subheadline).foregroundStyle(.secondary)
                 }
-                if let backend {
-                    Label(backend, systemImage: "terminal").font(.subheadline).foregroundStyle(.secondary)
+                if let runsOn = transcript.runsOn(backend: backend) {
+                    Label(runsOn, systemImage: "terminal").font(.subheadline).foregroundStyle(.secondary)
                 }
             }
             Spacer(minLength: 0)

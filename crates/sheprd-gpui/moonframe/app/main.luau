@@ -436,6 +436,7 @@ return mod {
 			drop = nil,
 			enabled_layouts = previous and previous.enabled_layouts or default_enabled(),
 			header = 34,
+			header_top = 0,
 			height = 780,
 			layout_create = false,
 			layout_customize = false,
@@ -459,6 +460,7 @@ return mod {
 			state.build = msg.build
 			state.devices = msg.devices or 0
 			state.header = msg.header
+			state.header_top = msg.header_top or 0
 			state.full_header = msg.full_header
 			state.height = msg.height or state.height
 			state.left = msg.left
@@ -746,7 +748,7 @@ return mod {
 				ui.mount "turns",
 			} else false,
 			if not state.full_header and not state.zen then ui.row {
-				float = { top = 0, right = 0 },
+				float = { top = state.header_top, right = 0 },
 				width = math.max(state.titlebar, 1),
 				height = state.header,
 				gap = "none",
@@ -757,9 +759,9 @@ return mod {
 		local body_with_details = if details then ui.hsplit {
 			id = "body",
 			divider = false,
-			if sheprd.details_left then ui.pane { size = 300, min = 200, ui.mount "details" } else false,
+			if sheprd.details_left then ui.pane { size = 300, min = 200, fixed = true, ui.mount "details" } else false,
 			ui.pane { min = 240, body_core },
-			if not sheprd.details_left then ui.pane { size = 300, min = 200, ui.mount "details" } else false,
+			if not sheprd.details_left then ui.pane { size = 300, min = 200, fixed = true, ui.mount "details" } else false,
 		} else body_core
 
 		local show_activity = if is_custom then (meta.show_activity_bar ~= false) else true

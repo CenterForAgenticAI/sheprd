@@ -1,23 +1,21 @@
 // i18n: migrated
 use crate::{
     OwnedNavigationTarget, Result, SheprdWindow,
-    controls::{COMMANDS, Command},
+    controls::Command,
     i18n::fl,
-    keymap::Reach,
     menu::Page,
     search_input::{Changed, SearchInput},
 };
 use gpui::{prelude::*, *};
-use serde_json::{Value, json};
-use sheprd_client::{
-    protocol::{ClientShellCommandAction, ClientShellSnapshot},
-    scrollback::SelectionReadParams,
-};
+use sheprd_client::protocol::{ClientShellCommandAction, ClientShellSnapshot};
 use std::sync::Arc;
 
 mod activate;
 mod agent_filter;
 mod canonical;
+mod deck;
+mod deck_render;
+mod entries;
 mod error;
 mod frecency;
 pub(crate) use frecency::{Frecency, now as unix_now};
@@ -38,9 +36,11 @@ mod render;
 mod resume;
 pub(crate) use resume::Resume;
 mod search;
+mod target;
 
 use agent_filter::AgentFilter;
-use go_to::{destination_exists, go_to_entries, kept_go_to_entries, note_entries};
+use go_to::destination_exists;
+use target::Target;
 
 #[derive(Clone, Debug, serde::Deserialize, PartialEq, Eq)]
 #[serde(default)]
@@ -116,9 +116,10 @@ impl Filter {
         self == Self::All
             || self
                 == match action {
-                    Action::Native(_) | Action::Configured(..) | Action::Mod { .. } => {
-                        Self::Commands
-                    }
+                    Action::Native(_)
+                    | Action::Configured(..)
+                    | Action::Mod { .. }
+                    | Action::Automation { .. } => Self::Commands,
                     Action::Go { .. } | Action::Core { .. } => Self::Navigation,
                     Action::Project(_) | Action::NewProject(_) => Self::Projects,
                     Action::Note { .. } => Self::Notes,
@@ -156,6 +157,11 @@ enum Action {
         name: String,
         id: String,
     },
+    /// An approved automation matching the active selection or focused item.
+    Automation {
+        machine: crate::automations::Machine,
+        matched: crate::automations::MatchedAutomation,
+    },
 }
 
 #[derive(Clone)]
@@ -173,6 +179,8 @@ struct Entry {
     frecency: Option<frecency::Key>,
     /// Ranking points from how often and recently the row was chosen.
     boost: u32,
+    /// Prepared Command Deck metadata (icons, project, host, PR, inline prompts).
+    deck: deck::RowMeta,
     fields: search::Fields,
 }
 
@@ -212,6 +220,7 @@ impl Entry {
             status: None,
             frecency: None,
             boost: 0,
+            deck: deck::RowMeta::default(),
             fields,
         }
     }
@@ -227,9 +236,39 @@ enum Identity {
     Note(String, String),
     Core(crate::browser::TabId, Option<sheprd_backend::TerminalId>),
     Mod(String, String),
+    Automation(String, String),
 }
 
 impl SheprdWindow {
+    /// One row per approved automation matching the window's active context.
+    fn automation_palette_entries(&self, cx: &App) -> Vec<Entry> {
+        let Some((machine, items)) = self.active_automation_context(cx) else {
+            return Vec::new();
+        };
+        let Some(status) = self.automations.host(&machine).and_then(|h| h.status()) else {
+            return Vec::new();
+        };
+        crate::automations::match_automations(status, &items)
+            .into_iter()
+            .filter(|matched| !matched.running)
+            .map(|matched| {
+                let label = fl!("automations-palette-prefix", name = matched.title.as_str());
+                let detail = matched.target_summary.clone();
+                let keywords = format!("automation {} {}", matched.script_name, matched.schedule);
+                Entry::with_keywords(
+                    label,
+                    detail,
+                    fl!("automations-title"),
+                    Action::Automation {
+                        machine: machine.clone(),
+                        matched,
+                    },
+                    None,
+                    &keywords,
+                )
+            })
+            .collect()
+    }
     /// One row per command each running mod declares, named `mod: title`.
     fn mod_palette_entries(&self) -> Vec<Entry> {
         self.mods
@@ -270,103 +309,10 @@ impl Action {
             } => Identity::Note(endpoint.clone(), workspace.clone()),
             Self::Core { tab, terminal } => Identity::Core(*tab, terminal.clone()),
             Self::Mod { name, id } => Identity::Mod(name.clone(), id.clone()),
-        }
-    }
-}
-
-#[derive(Clone)]
-struct Target {
-    boot: String,
-    workspace: Option<String>,
-    tab: Option<String>,
-    pane: Option<String>,
-    /// The focused pane's highlight when the target was captured, which a
-    /// plugin action receives as its selected text.
-    selection: Option<SelectionReadParams>,
-}
-
-impl Target {
-    fn capture(snapshot: &ClientShellSnapshot, selection: Option<SelectionReadParams>) -> Self {
-        Self {
-            boot: snapshot.boot_id.clone(),
-            workspace: snapshot.focused_workspace_id.clone(),
-            tab: snapshot.focused_tab_id.clone(),
-            pane: snapshot.focused_pane_id.clone(),
-            selection,
-        }
-    }
-
-    fn validate_boot(&self, snapshot: &ClientShellSnapshot) -> Result<()> {
-        if self.boot.is_empty() || self.boot != snapshot.boot_id {
-            return Err(Error::SessionChanged.into());
-        }
-        Ok(())
-    }
-
-    fn workspace_exists(&self, snapshot: &ClientShellSnapshot, id: &str) -> Result<()> {
-        self.validate_boot(snapshot)?;
-        if !snapshot.workspaces.iter().any(|w| w.workspace_id == id) {
-            return Err(Error::WorkspaceRemoved.into());
-        }
-        Ok(())
-    }
-
-    fn invocation(
-        &self,
-        snapshot: &ClientShellSnapshot,
-        id: &str,
-        action: ClientShellCommandAction,
-    ) -> Result<Value> {
-        self.validate_boot(snapshot)?;
-        if action == ClientShellCommandAction::Unknown {
-            return Err(crate::Error::UnsupportedCommand);
-        }
-        if !snapshot
-            .commands
-            .iter()
-            .any(|c| c.command_id == id && c.action == action)
-        {
-            return Err(Error::CommandChanged.into());
-        }
-        if let Some(id) = &self.workspace {
-            self.workspace_exists(snapshot, id)?;
-        }
-        if let Some(id) = &self.tab
-            && !snapshot
-                .tabs
-                .iter()
-                .any(|t| t.tab_id == *id && self.workspace.as_ref() == Some(&t.workspace_id))
-        {
-            return Err(Error::TabRemoved.into());
-        }
-        if let Some(id) = &self.pane
-            && !snapshot.panes.iter().any(|p| {
-                p.pane_id == *id
-                    && self.workspace.as_ref() == Some(&p.workspace_id)
-                    && self.tab.as_ref() == Some(&p.tab_id)
-            })
-        {
-            return Err(Error::PaneRemoved.into());
-        }
-        let mut params = json!({"command_id": id});
-        for (key, value) in [
-            ("workspace_id", &self.workspace),
-            ("tab_id", &self.tab),
-            ("pane_id", &self.pane),
-        ] {
-            if let Some(value) = value {
-                params[key] = json!(value);
+            Self::Automation { matched, .. } => {
+                Identity::Automation(matched.path.clone(), matched.trigger.clone())
             }
         }
-        // Herdr reads the selection only for plugin actions, and only from
-        // the pane the command targets.
-        if action == ClientShellCommandAction::PluginAction
-            && let Some(selection) = &self.selection
-            && self.pane.as_ref() == Some(&selection.pane_id)
-        {
-            params["selection"] = serde_json::to_value(selection)?;
-        }
-        Ok(params)
     }
 }
 
@@ -396,6 +342,16 @@ pub(super) struct Palette {
     pub(super) filter: Filter,
     /// Narrows Go To to agents in one status; other filters ignore it.
     agent_filter: AgentFilter,
+    /// Quick-filter chip active in the Command Deck strip.
+    quick_filter: deck::QuickFilter,
+    /// Active project/repo chips derived from prepared entries.
+    project_chips: Vec<deck::ProjectChip>,
+    /// Inline permissions already answered while this palette stayed open.
+    answered: std::collections::HashSet<(String, sheprd_chat_protocol::PermissionId)>,
+    /// Chat transcript revisions when entries were prepared.
+    chat_revisions: Vec<(String, u64, u64)>,
+    /// Last Unix second a live row timer triggered a palette redraw.
+    last_time_tick_secs: u64,
     query: String,
     error: Option<String>,
     projects: projects::Collection,
@@ -496,8 +452,8 @@ impl Palette {
     }
 }
 
-/// Ranks the `filter`'s rows. The flat project list has no order of its own
-/// to keep, so with no query its most frecent projects come first.
+/// Ranks the `filter`'s rows. In `All` with no query, blocked and active agents
+/// rise first; in `Projects` with no query, the most frecent projects come first.
 fn rank_rows(
     filter: Filter,
     status: AgentFilter,
@@ -507,8 +463,14 @@ fn rank_rows(
     matcher: &mut nucleo_matcher::Matcher,
 ) -> Vec<search::Hit> {
     let mut hits = status.rank(entries, candidates, query, matcher);
-    if filter == Filter::Projects && query.is_empty() {
-        hits.sort_by_key(|hit| std::cmp::Reverse(entries[hit.index].boost));
+    if query.is_empty() {
+        match filter {
+            Filter::All => deck::attention_sort(entries, &mut hits),
+            Filter::Projects => {
+                hits.sort_by_key(|hit| std::cmp::Reverse(entries[hit.index].boost));
+            }
+            _ => {}
+        }
     }
     hits
 }
@@ -551,10 +513,22 @@ impl SheprdWindow {
             Filter::Navigation => palette.agent_filter,
             _ => AgentFilter::All,
         };
+        let quick = match filter {
+            Filter::All => palette.quick_filter.clone(),
+            Filter::Navigation => match &palette.quick_filter {
+                deck::QuickFilter::Project(project) => deck::QuickFilter::Project(project.clone()),
+                _ => deck::QuickFilter::All,
+            },
+            _ => deck::QuickFilter::All,
+        };
         let candidates: Vec<_> = entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| filter.accepts(&entry.action) && status.accepts(entry.status))
+            .filter(|(_, entry)| {
+                filter.accepts(&entry.action)
+                    && status.accepts(entry.status)
+                    && quick.accepts(entry)
+            })
             .map(|(index, _)| index)
             .collect();
         let query = search::Query::parse(&palette.query);
@@ -661,6 +635,11 @@ impl SheprdWindow {
             target,
             filter,
             agent_filter: AgentFilter::All,
+            quick_filter: deck::QuickFilter::All,
+            project_chips: Vec::new(),
+            answered: Default::default(),
+            chat_revisions: Vec::new(),
+            last_time_tick_secs: crate::chat::now_ms() / 1000,
             query: String::new(),
             error: None,
             projects: projects::Collection::default(),
@@ -688,243 +667,6 @@ impl SheprdWindow {
         self.rank_palette(Selection::Keep, cx);
         self.load_palette_projects(window, cx);
         cx.notify();
-    }
-
-    fn palette_sources(&self) -> Vec<Source> {
-        std::iter::once(self.selected_endpoint)
-            .chain((0..self.endpoints.len()).filter(|index| *index != self.selected_endpoint))
-            .map(|index| {
-                let endpoint = &self.endpoints[index];
-                let live = if index == self.selected_endpoint {
-                    &self.live
-                } else {
-                    &endpoint.live
-                };
-                Source {
-                    endpoint: endpoint.id.clone(),
-                    generation: endpoint.generation,
-                    enabled: endpoint.enabled && live.status.is_connected(),
-                    snapshot: live.snapshot.clone(),
-                }
-            })
-            .collect()
-    }
-
-    /// Rebuilds the entries; the caller ranks them once the palette is back
-    /// in the menu.
-    fn prepare_palette_entries(
-        &self,
-        palette: &mut Palette,
-        notes: Option<&crate::worktree_notes::Notes>,
-        cx: &App,
-    ) {
-        let mut entries = Vec::new();
-        let sources = self.palette_sources();
-        if let Some(notes) = notes {
-            note_entries(notes, &sources, &self.endpoints, &mut entries);
-        }
-        for source in &sources {
-            let Some(snapshot) = source.snapshot.as_ref().filter(|_| source.enabled) else {
-                continue;
-            };
-            let host = self
-                .endpoints
-                .iter()
-                .find(|endpoint| endpoint.id == source.endpoint)
-                .map(|endpoint| endpoint.label.as_str());
-            go_to_entries(&source.endpoint, host, snapshot, &mut entries);
-        }
-        // The kept workspaces of this computer and of each saved host,
-        // whichever host is shown.
-        let remote = self
-            .endpoints
-            .iter()
-            .enumerate()
-            .filter(|(_, endpoint)| endpoint.connection.target.is_remote())
-            .map(|(index, _)| index);
-        for index in self.core_host().into_iter().chain(remote) {
-            let Some(core) = self.sessions(index).core else {
-                continue;
-            };
-            let endpoint = &self.endpoints[index];
-            let host = (self.endpoints.len() > 1).then_some(endpoint.label.as_str());
-            kept_go_to_entries(&endpoint.id, host, &core, &mut entries);
-        }
-        // Their rows nest under rows of their own: counted from here.
-        let core = self.core_palette_entries(cx);
-        let core_rows = go_to::core_rows(&core);
-        let base = entries.len();
-        entries.extend(core.into_iter().map(|mut entry| {
-            entry.parent = entry.parent.map(|parent| parent + base);
-            entry
-        }));
-        entries.extend(
-            COMMANDS
-                .iter()
-                .filter(|info| !matches!(info.command, Command::Palette | Command::ResumePalette))
-                .filter(|info| match info.command {
-                    Command::ClearPane => {
-                        self.live.supports_pane_clear || palette.core_view.is_some()
-                    }
-                    Command::EditScrollback => {
-                        self.live.supports_edit_scrollback || palette.core_view.is_some()
-                    }
-                    Command::ToggleMenuBar => crate::menus::IN_WINDOW,
-                    Command::OpenMachine | Command::NewMachine => cfg!(target_os = "macos"),
-                    _ => true,
-                })
-                .map(|info| {
-                    // A translated name still answers to its English one.
-                    let label = crate::i18n::command(info);
-                    let english = crate::i18n::command_english(info);
-                    Entry::with_keywords(
-                        label.clone(),
-                        self.keymap().primary(info.command).into(),
-                        fl!("palette-badge-command"),
-                        Action::Native(info.command),
-                        None,
-                        if english == label { "" } else { &english },
-                    )
-                }),
-        );
-        if let Some(snapshot) = self
-            .live
-            .snapshot
-            .as_ref()
-            .filter(|_| self.live.status.is_connected())
-        {
-            let bindings = self.keymap().custom_bindings(&snapshot.commands);
-            entries.extend(
-                snapshot
-                    .commands
-                    .iter()
-                    .zip(bindings)
-                    .map(|(command, bindings)| {
-                        let bindings: Vec<_> = bindings
-                            .into_iter()
-                            .filter(|binding| binding.reach == Reach::Runs)
-                            .map(|binding| binding.label)
-                            .collect();
-                        let host = &self.endpoints[self.selected_endpoint].label;
-                        let workspace = palette
-                            .target
-                            .as_ref()
-                            .and_then(|target| target.workspace.as_deref())
-                            .and_then(|id| {
-                                snapshot
-                                    .workspaces
-                                    .iter()
-                                    .find(|workspace| workspace.workspace_id == id)
-                            })
-                            .map(|workspace| workspace.label.as_str());
-                        let context = [Some(host.as_str()), workspace]
-                            .into_iter()
-                            .flatten()
-                            .collect::<Vec<_>>()
-                            .join("  ");
-                        let detail = if bindings.is_empty() {
-                            context
-                        } else {
-                            format!("{context}  {}", bindings.join(", "))
-                        };
-                        Entry::new(
-                            command
-                                .description
-                                .as_ref()
-                                .filter(|text| !text.trim().is_empty())
-                                .unwrap_or(&command.command_id)
-                                .clone(),
-                            detail,
-                            fl!("palette-badge-herdr-command"),
-                            Action::Configured(command.command_id.clone(), command.action),
-                            None,
-                        )
-                    }),
-            );
-        }
-        entries.extend(self.mod_palette_entries());
-        entries.extend(palette.projects.projects.iter().map(|project| {
-            let mut entry = Entry::new(
-                project.label.clone(),
-                fl!(
-                    "palette-projects-local",
-                    path = project.path.display().to_string()
-                ),
-                fl!("palette-badge-project"),
-                Action::Project(project.clone()),
-                None,
-            );
-            entry.frecency = Some(frecency::Key::Project {
-                path: project.path.clone(),
-            });
-            entry
-        }));
-        for entry in &mut entries {
-            entry.boost = palette.boosts.of(entry.frecency.as_ref());
-        }
-        palette.base = entries.clone().into();
-        palette.rebuild_pending(&self.config.palette.project_roots);
-        palette.sources = sources;
-        palette.keymap = self.keymap().clone();
-        palette.supports_clear = self.live.supports_pane_clear;
-        palette.supports_edit_scrollback = self.live.supports_edit_scrollback;
-        palette.core_rows = core_rows;
-        palette.notes_revision = notes.map(crate::worktree_notes::Notes::revision);
-    }
-
-    pub(crate) fn refresh_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.update_palette_project(window, cx);
-        let Some(palette) = self.menu.palette.as_ref() else {
-            return;
-        };
-        if palette.configuration != self.config.palette {
-            if let Some(mut palette) = self.menu.palette.take() {
-                palette.project_task = None;
-                if matches!(
-                    palette.project_operation,
-                    ProjectOperation::Validating { .. }
-                ) {
-                    palette.project_operation = ProjectOperation::Idle;
-                }
-                palette._scan = projects::Cancellation::default();
-                palette.configuration = self.config.palette.clone();
-                palette.projects = projects::Collection::default();
-                palette.loading_projects = !self.config.palette.project_roots.is_empty();
-                self.prepare_palette_entries(
-                    &mut palette,
-                    crate::worktree_notes::Notes::of(cx),
-                    cx,
-                );
-                self.menu.palette = Some(palette);
-                self.rank_palette(Selection::Keep, cx);
-                self.load_palette_projects(window, cx);
-                cx.notify();
-            }
-            return;
-        }
-        let sources = self.palette_sources();
-        let notes = crate::worktree_notes::Notes::of(cx);
-        let changed = palette.notes_revision != notes.map(crate::worktree_notes::Notes::revision)
-            || palette.keymap != *self.keymap()
-            || palette.supports_clear != self.live.supports_pane_clear
-            || palette.supports_edit_scrollback != self.live.supports_edit_scrollback
-            || go_to::core_rows(&self.core_palette_entries(cx)) != palette.core_rows
-            || sources.len() != palette.sources.len()
-            || sources.iter().zip(&palette.sources).any(|(a, b)| {
-                a.endpoint != b.endpoint
-                    || a.generation != b.generation
-                    || a.enabled != b.enabled
-                    || match (&a.snapshot, &b.snapshot) {
-                        (Some(a), Some(b)) => !Arc::ptr_eq(a, b),
-                        (None, None) => false,
-                        _ => true,
-                    }
-            });
-        if changed && let Some(mut palette) = self.menu.palette.take() {
-            self.prepare_palette_entries(&mut palette, notes, cx);
-            self.menu.palette = Some(palette);
-            self.rank_palette(Selection::Keep, cx);
-        }
     }
 }
 

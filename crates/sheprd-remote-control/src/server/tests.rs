@@ -52,6 +52,16 @@ fn serve_takes_its_defaults() {
 }
 
 #[test]
+fn target_nofile_raises_low_soft_limits_without_lowering_higher_ones() {
+    assert_eq!(target_nofile(Some(256), None, 10_240), Some(10_240));
+    assert_eq!(target_nofile(Some(256), Some(4_096), 10_240), Some(4_096));
+    assert_eq!(target_nofile(Some(10_240), None, 10_240), None);
+    assert_eq!(target_nofile(Some(65_536), None, 10_240), None);
+    assert_eq!(target_nofile(None, None, 10_240), None);
+    assert_eq!(target_nofile(Some(4_096), Some(4_096), 10_240), None);
+}
+
+#[test]
 fn every_option_is_read() {
     let options = serve(&[
         "serve",

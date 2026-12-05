@@ -4,6 +4,8 @@ use super::tags::Mode;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     Rename,
+    /// Shows and picks which transport route connects to this SSH device.
+    Route,
     /// Toggles the device's mute, which silences everything on it.
     Mute,
     /// Toggles whether the device is paused: listed, but not connected.
@@ -31,6 +33,7 @@ pub(super) enum Action {
 /// Each row's action and the message naming it.
 pub(super) const SSH_ACTIONS: &[(Action, &str)] = &[
     (Action::Rename, "host-menu-rename"),
+    (Action::Route, "host-menu-route"),
     (Action::Tags(Mode::MoveTo), "device-tags-move-to"),
     (Action::Tags(Mode::AlsoTagged), "device-tags-also-tagged"),
     (Action::Mute, "host-menu-mute"),

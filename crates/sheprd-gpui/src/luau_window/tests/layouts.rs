@@ -149,10 +149,30 @@ fn user_created_layout_appears_in_switcher_and_auto_activates_with_body_intact()
     }
 }
 
+fn open_test_workspace() -> (Workspace, tempfile::TempDir) {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
+    let fixture = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir failed: {e}"));
+    let components = fixture.path().join("components");
+    std::fs::create_dir_all(&components).unwrap_or_else(|e| panic!("create_dir_all failed: {e}"));
+    std::fs::write(
+        components.join("commit-graph.luau"),
+        r#"return component {
+            title = "Commit graph test fixture",
+            category = "Tests",
+            description = "Stub for the application-provided commit graph.",
+            build = function(_)
+                return ui.text { "Commit graph" }
+            end,
+        }"#,
+    )
+    .unwrap_or_else(|e| panic!("write commit-graph stub failed: {e}"));
+    let workspace = Workspace::open(Roots::new([root, fixture.path().to_path_buf()]), true);
+    (workspace, fixture)
+}
+
 #[test]
 fn cmd_drag_pane_drop_rearranges_split_tree_and_exposes_save_and_reset() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("moonframe/app");
-    let mut workspace = Workspace::open(Roots::new([root]), true);
+    let (mut workspace, _fixture) = open_test_workspace();
     workspace.set_host(
         "sheprd",
         Data::map([

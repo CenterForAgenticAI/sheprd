@@ -10,7 +10,9 @@ use super::{
         cell::{AgentRow, RowContext, RowLayout, RowState, WorkspaceRow},
         line_height,
         repository::Tile,
-        row::{Elbow, RowBadge, RowKind, RowTree, TokenLook, guide, left_behind, token_column},
+        row::{
+            Elbow, RowBadge, RowKind, RowTree, TokenLook, guide, token_column, workspace_name_color,
+        },
         scaled,
         tokens::ResolvedToken,
         wash::HostMark,
@@ -165,6 +167,7 @@ impl RowLayout for Orca {
             badge,
             removing,
             closed,
+            dormant,
             lines,
             ..
         } = row;
@@ -185,6 +188,7 @@ impl RowLayout for Orca {
         let dirty = badge.as_ref().is_some_and(|badge| badge.dirty);
         let teleported = badge.as_ref().is_some_and(|badge| badge.teleported);
         let muted = badge.as_ref().is_some_and(|badge| badge.muted);
+        let read_only = badge.as_ref().is_some_and(|badge| badge.read_only);
         let dirty_size = (line * 0.7).round();
         let worktree = parts::worktree(label, &icon, dirty_size);
         let meta = branch.is_some()
@@ -220,10 +224,15 @@ impl RowLayout for Orca {
                             focused: state.selected,
                             teleported,
                             closed,
+                            dormant,
                         },
                         width,
                         cx,
                     )
+                })
+                .when(read_only, |text| {
+                    let mark = parts::read_only(label, dirty_size, theme);
+                    text.fixed(dirty_size, parts::first_line(dirty_size, mark, cx))
                 })
                 .when(muted, |text| {
                     let mark = parts::muted(label, dirty_size, theme);
@@ -264,13 +273,14 @@ impl RowLayout for Orca {
                 div()
                     .debug_selector(|| format!("name-{label}"))
                     .h(px(line))
-                    .text_color(rgb(if teleported {
-                        left_behind(theme.foreground, theme)
-                    } else if closed {
-                        theme.muted
-                    } else {
-                        theme.foreground
-                    }))
+                    .text_color(rgb(workspace_name_color(
+                        theme.foreground,
+                        state.selected,
+                        teleported,
+                        closed,
+                        dormant,
+                        theme,
+                    )))
                     .when(state.selected, |title| {
                         title.font_weight(FontWeight::SEMIBOLD)
                     }),
@@ -278,6 +288,9 @@ impl RowLayout for Orca {
             )
             .when_some(repository.filter(|_| !meta), |title, name| {
                 title.shrink(line * 1.4, Tile::new(name, theme).chip(label, line))
+            })
+            .when(read_only, |line| {
+                line.fixed(dirty_size, parts::read_only(label, dirty_size, theme))
             })
             .when(muted, |line| {
                 line.fixed(dirty_size, parts::muted(label, dirty_size, theme))
@@ -378,6 +391,7 @@ impl RowLayout for Orca {
                     focused: state.selected,
                     teleported: false,
                     closed: false,
+                    dormant: false,
                 },
                 inner(cx, 0.) - icon - GAP + room,
                 cx,

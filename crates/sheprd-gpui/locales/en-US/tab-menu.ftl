@@ -16,6 +16,10 @@ tab-menu-unmute-workspace = Unmute Workspace
 # The tab's whole device is muted; the row unmutes the device.
 tab-menu-unmute-device = Unmute Device
 tab-menu-close = Close Tab
+# A muted line under the rows naming the terminal backend of the tab's or
+# pane's focused pane, such as "Herdr 2", "tmux", or "T3 Code" for a T3 Code
+# chat. Same words as worktree-popover-backend.
+tab-menu-backend = Backend · { $backend }
 
 tab-menu-rename-placeholder = Tab name
 tab-menu-rename-title = Rename tab

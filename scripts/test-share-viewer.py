@@ -31,12 +31,16 @@ async def exercise(page, ctx, dir, proc, origin, shots):
         # Avoid Playwright call logs containing the synthetic bearer on failure.
         await page.goto(url)
         await state("join")
-        assert page.url == origin + "/share/"
+        # The fragment is gone; a link with a card keeps its id in the path.
+        assert page.url == url.split("#")[0], page.url
 
     async def join():
         await page.get_by_role("button", name="Join session").click()
 
     link = await wait_file(dir / "revocation", proc)
+    # A relay that holds invitations gets a short link: only a 32-byte secret.
+    secret = link.split("#")[1]
+    assert len(secret) == 43 and len(link) < 100, link
     requests = []
     ctx.on("request", lambda req: requests.append(req.url))
     await visit(link)
@@ -67,6 +71,8 @@ async def exercise(page, ctx, dir, proc, origin, shots):
     await page.get_by_text("Regression test passes.", exact=True).wait_for()
     assert await page.locator("article img, article a").count() == 0
     assert all(url.startswith(origin + "/") for url in requests)
+    assert any("/v1/invitation/" in url for url in requests)
+    assert all(secret not in url for url in requests)
     (dir / "finish-revocation").touch()
     await state("reconnecting")
     await state("withdrawn")
@@ -81,12 +87,53 @@ async def exercise(page, ctx, dir, proc, origin, shots):
     (dir / "end-session").touch()
     await state("ended")
     (dir / "finish-ended").touch()
+    history = await wait_file(dir / "history", proc)
+    # This share publishes a card: its link names it, and link previewers
+    # (no fragment, another site) get its tags and the image.
+    landing = history.split("#")[0]
+    card = landing.rsplit("/", 1)[1]
+    if card:
+        preview = await ctx.request.get(landing, headers={"user-agent": "Twitterbot/1.0"})
+        html = await preview.text()
+        image = f"{origin}/v1/card/{card}"
+        assert 'content="summary_large_image"' in html and f'content="{image}"' in html, html[:400]
+        png = await ctx.request.get(image)
+        assert png.ok and png.headers["content-type"] == "image/png"
+        if shots:
+            (shots / "card.png").write_bytes(await png.body())
+    await visit(history)
+    await join()
+    await state("live")
+    articles = page.locator("#conversation > article")
+    live = await articles.count()
+    assert 0 < live < 700 and "History message 0" not in await page.locator("body").inner_text()
+    more = page.get_by_role("button", name="Load earlier messages")
+    if shots:
+        await page.evaluate("document.getElementById('scroller').scrollTop = 0")
+        await page.screenshot(path=shots / "history-more.png")
+    while await more.count() and await more.is_visible():
+        await more.click()
+        await page.wait_for_function(
+            "() => !document.getElementById('history-more').disabled", timeout=15000)
+    await page.get_by_text("No earlier shared messages", exact=True).wait_for()
+    assert await articles.count() == 700
+    assert await articles.first.inner_text() and "History message 0" in await articles.first.inner_text()
+    if shots:
+        await page.screenshot(path=shots / "history.png")
+        await page.evaluate("document.getElementById('scroller').scrollTop = 0")
+        await page.screenshot(path=shots / "history-start.png")
+    (dir / "finish-history").touch()
+    await state("reconnecting")
+    await state("withdrawn")
     expiry = await wait_file(dir / "expiry", proc)
     await visit(expiry)
     await join()
     await state("live")
     await state("expired")
-    envelope = json.loads(base64.urlsafe_b64decode(link.split("#")[1] + "==="))
+    # The long link, for a relay without invitations, as older viewers read it.
+    encoded = ended.split("#")[1]
+    assert len(encoded) > 1000 and "." not in encoded
+    envelope = json.loads(base64.urlsafe_b64decode(encoded.replace(".", "") + "==="))
     envelope["version"] += 1
     fragment = base64.urlsafe_b64encode(json.dumps(envelope).encode()).rstrip(b"=").decode()
     await visit(origin + "/share/#" + fragment)
@@ -136,7 +183,8 @@ async def run(dir, shots):
         finally:
             if proc.returncode is None:
                 # Release any pending fixture coordination before waiting for the child.
-                for name in ["update","end-session","finish-revocation","finish-ended","finish-expiry"]:
+                for name in ["update","end-session","finish-revocation","finish-ended",
+                             "finish-history","finish-expiry"]:
                     (dir / name).touch()
                 await proc.wait()
 

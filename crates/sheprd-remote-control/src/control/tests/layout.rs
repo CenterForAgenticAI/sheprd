@@ -2,7 +2,7 @@
 
 use crate::control::{
     changes::AskId,
-    layout::{Ask, MAX_NAME, Op},
+    layout::{Ask, HerdrCloseTarget, MAX_NAME, MAX_TERMINAL, Op},
 };
 
 fn ask(tab: u64, terminal: &str, op: Op) -> Ask {
@@ -54,4 +54,52 @@ fn renames_read_on_the_wire_as_named() {
         serde_json::json!({"rename_workspace": {"workspace": "space-2", "name": "api"}})
     );
     assert_eq!(serde_json::to_value(Op::Zoom).unwrap(), "zoom");
+}
+
+#[test]
+fn a_show_names_a_saved_tab_pane_or_a_herdr_pane_with_its_daemon() {
+    assert!(ask(4, "t1", Op::Show).valid());
+    assert!(
+        !ask(0, "t1", Op::Show).valid(),
+        "a Herdr 2 pane is in a tab"
+    );
+    assert!(!ask(4, "", Op::Show).valid());
+    let herdr = |pane: &str, scope: &str| {
+        ask(
+            0,
+            "",
+            Op::ShowHerdrPane {
+                pane: pane.into(),
+                target: HerdrCloseTarget::Local {
+                    scope: scope.into(),
+                },
+            },
+        )
+    };
+    assert!(herdr("w1-p3", "local:/tmp/herdr.sock").valid());
+    assert!(!herdr("", "local:/tmp/herdr.sock").valid());
+    assert!(!herdr(&"p".repeat(MAX_TERMINAL + 1), "local:/tmp/herdr.sock").valid());
+    assert!(
+        !herdr("w1-p3", "/tmp/herdr.sock").valid(),
+        "a scope says local"
+    );
+}
+
+#[test]
+fn shows_read_on_the_wire_as_named() {
+    assert_eq!(serde_json::to_value(Op::Show).unwrap(), "show");
+    let wire = serde_json::to_value(Op::ShowHerdrPane {
+        pane: "w1-p3".into(),
+        target: HerdrCloseTarget::Local {
+            scope: "local:/tmp/herdr.sock".into(),
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        wire,
+        serde_json::json!({"show_herdr_pane": {
+            "pane": "w1-p3",
+            "target": {"kind": "local", "scope": "local:/tmp/herdr.sock"},
+        }})
+    );
 }

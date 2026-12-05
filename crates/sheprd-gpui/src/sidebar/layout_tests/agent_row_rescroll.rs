@@ -1,6 +1,7 @@
 //! Re-clicking an agents-list row scrolls its pane to the live bottom
 //! instead of focusing it again: the classifier's decision, the guards
-//! that keep navigation, and the wire the second click produces.
+//! that keep navigation, and the wire the second click produces. A phone's
+//! show of a pane opens it the same way, answered once it is on screen.
 
 use super::*;
 use crate::{
@@ -9,6 +10,7 @@ use crate::{
     window::MockPeer,
 };
 use sheprd_backend::AgentStatus as CoreAgentStatus;
+use sheprd_remote_control::control::{changes::AskId, layout};
 use sheprd_session::{Keeper, Session, Workspace as CoreWorkspace};
 use std::sync::Arc;
 
@@ -222,4 +224,86 @@ fn an_unfocused_row_still_navigates(cx: &mut gpui::TestAppContext) {
     view.read_with(cx, |view, _| {
         assert_eq!(view.selected_endpoint, 1, "the row's host is selected");
     });
+}
+
+/// A phone's show of `pane` on this window's local Herdr 1 daemon.
+fn phone_show(
+    view: &Entity<SheprdWindow>,
+    pane: &str,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<Option<layout::Answer>> {
+    // The daemon names its Herdr 1 by the client socket this window uses.
+    let socket = std::path::PathBuf::from("/tmp/herdr-phone-show.sock");
+    view.update(cx, |view, _| {
+        view.endpoints[0].connection.target = ConnectTarget::Socket(socket.clone());
+    });
+    let ask = layout::Ask {
+        id: AskId(7),
+        tab: 0,
+        terminal: String::new(),
+        op: layout::Op::ShowHerdrPane {
+            pane: pane.into(),
+            target: layout::HerdrCloseTarget::Local {
+                scope: format!("local:{}", socket.display()),
+            },
+        },
+    };
+    cx.update(|window, cx| view.update(cx, |view, cx| view.phone_layout(&ask, window, cx)))
+}
+
+#[gpui::test]
+fn a_phone_show_of_the_pane_on_screen_is_done_at_once(cx: &mut gpui::TestAppContext) {
+    let (view, _peer, cx) = rescroll_fixture(cx);
+    assert_eq!(
+        phone_show(&view, PANE, cx),
+        Some(Some(layout::Answer::Done))
+    );
+    view.read_with(cx, |view, _| assert!(!view.phone_show_waiting()));
+}
+
+#[gpui::test]
+fn a_phone_show_waits_for_its_navigation_and_fails_once_late(cx: &mut gpui::TestAppContext) {
+    let (view, _peer, cx) = rescroll_fixture(cx);
+    // Another pane: the navigation is sent, and the pane is not shown yet.
+    assert_eq!(phone_show(&view, "p1", cx), Some(None));
+    let late = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.answer_phone_show_at(std::time::Instant::now(), window, cx);
+            assert!(
+                view.phone_show_waiting(),
+                "it waits while the pane may land"
+            );
+            view.answer_phone_show_at(late, window, cx);
+            assert!(!view.phone_show_waiting(), "a late show is answered");
+        })
+    });
+    // Once the daemon focuses the pane, the wait ends with it.
+    assert_eq!(phone_show(&view, "p1", cx), Some(None));
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            Arc::make_mut(view.live.snapshot.as_mut().unwrap()).focused_pane_id = Some("p1".into());
+            view.answer_phone_show_at(std::time::Instant::now(), window, cx);
+            assert!(!view.phone_show_waiting());
+        })
+    });
+}
+
+#[gpui::test]
+fn a_phone_show_for_another_daemon_is_not_this_windows(cx: &mut gpui::TestAppContext) {
+    let (view, _peer, cx) = rescroll_fixture(cx);
+    let ask = layout::Ask {
+        id: AskId(8),
+        tab: 0,
+        terminal: String::new(),
+        op: layout::Op::ShowHerdrPane {
+            pane: PANE.into(),
+            target: layout::HerdrCloseTarget::Local {
+                scope: "local:/nonexistent/herdr.sock".into(),
+            },
+        },
+    };
+    let made =
+        cx.update(|window, cx| view.update(cx, |view, cx| view.phone_layout(&ask, window, cx)));
+    assert_eq!(made, None);
 }

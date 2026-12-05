@@ -196,6 +196,15 @@ impl Context {
         self.told.heard(note);
     }
 
+    /// The agent dropped its conversation, notes included: the next prompt
+    /// tells it everything again, recalled memory too.
+    pub(crate) fn forgot(&mut self) {
+        self.told = Told::default();
+        if let Some(recall) = &mut self.recall {
+            recall.forget();
+        }
+    }
+
     /// The chat switched to another agent, which the texts name from now.
     pub(crate) fn switched(&mut self, agent: &str) {
         agent.clone_into(&mut self.facts.agent);

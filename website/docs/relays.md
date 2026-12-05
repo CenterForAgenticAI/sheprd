@@ -9,19 +9,21 @@ platforms: macOS, Linux, Windows
 
 A relay joins your phone, or another Sheprd, to your computer when they have no direct path: different networks, no Tailscale, a hotel Wi-Fi in between. Everything that crosses it is end-to-end encrypted, so a relay sees only ciphertext, timing, and sizes; it can never read your chats or terminals, and it keeps nothing on disk.
 
-Relays are optional. Without one, phones keep reaching your computer [directly or over Tailscale](remote-control.md).
+Phones also keep reaching your computer [directly or over Tailscale](remote-control.md); a relay is only the path they take when that fails.
 
 ## Sheprd's relays and yours
 
-Sheprd lists its own relays at [sheprd.org/relays.json](https://sheprd.org/relays.json). That list is empty for now: **no Sheprd relays are available for now**, so to use a relay, run your own. One small instance serves all your computers and phones, and you can run as many as you like, in different regions.
+Sheprd runs its own relays, listed at [sheprd.org/relays.json](https://sheprd.org/relays.json): San Francisco and Amsterdam. The first time you pair a device, Sheprd asks **Enable relays?** before showing the code. **Enable relays** adds Sheprd's relays to your settings; **Only this network** keeps devices to your network and Tailscale. Your answer is saved, so you are asked once; change it any time in **Settings > Remote control > Relays**.
 
-Your computers will then use the relays you name, and only those: with a private relay, Sheprd's relays are never contacted.
+Even with relays enabled, your computer connects to them only while a paired phone, or another Sheprd, can reach it through them. Until then each one shows **Standing by** in Settings, and nothing leaves your computer for it. Sheprd also shares them with the SSH and cloud machines it connects to, so a phone paired with those reaches them from anywhere too, even while your computer sleeps.
+
+To use your own relays instead, run one: one small instance serves all your computers and phones, and you can run as many as you like, in different regions. Adding yours keeps any relay already in the list, Sheprd's included: to use only your own, also choose **Remove** on Sheprd's relays in **Settings > Remote control > Relays**, and they are no longer contacted. To use no relay at all, remove every relay in Settings, or set `relays = []` under `[remote]`.
 
 ## Use your relay
 
-In Sheprd, open **Settings > Remote control > Relays**, type your relay's address, such as `https://relay.example.org`, and choose **Add**. If the relay is private, Settings asks for its listen token: paste it there. The daemon restarts and each relay's row shows a dot and a line for how it stands: green while it is listening, red with the reason when it failed. `sheprd remote status` reports the same.
+In Sheprd, open **Settings > Remote control > Relays**, type your relay's address, such as `https://relay.example.org`, and choose **Add**. If the relay is private, Settings asks for its listen token: paste it there. The daemon restarts and each relay's row shows a dot and a line for how it stands: green while it is listening, red with the reason when it failed, and grey while it stands by because no paired phone uses it yet. `sheprd remote status` reports the same.
 
-The same section lists Sheprd's own relays once there are some, each with an **Add** button. Sheprd takes that list only when it is signed, and says who validated it.
+The same section lists Sheprd's own relays, each with an **Add** button. Sheprd takes that list only when it is signed, and says who validated it.
 
 A relay deployed from [sheprd.org/relay](https://sheprd.org/relay/) or `create-droplet.sh` also comes with an **Add to Sheprd** link, `sheprd://relay?endpoint=…&token=…`. Opening it on your computer opens the same section with the relay and its token filled in; choose **Add** to keep them. From a script, `sheprd remote relays token ENDPOINT` saves a relay's token, read from standard input.
 

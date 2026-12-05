@@ -150,39 +150,83 @@ pub(in crate::window) fn current_layout(code: u16) -> Option<KeyChars> {
     use objc2_app_kit::{NSEvent, NSEventModifierFlags as Flags, NSEventType};
     use objc2_core_foundation::CGPoint;
     use objc2_foundation::NSString;
+    use std::{cell::RefCell, collections::HashMap};
 
     /// The A key, by which GPUI tells a layout named from its Command layout.
     const A: u16 = 0;
-    let empty = NSString::new();
-    let event = |code| {
-        NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-            NSEventType::KeyDown,
-            CGPoint::new(0., 0.),
-            Flags::empty(),
-            0.,
-            0,
-            None,
-            &empty,
-            &empty,
-            false,
-            code,
-        )
+
+    let read = |code: u16| -> Option<KeyChars> {
+        let empty = NSString::new();
+        let event = |code| {
+            NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                NSEventType::KeyDown,
+                CGPoint::new(0., 0.),
+                Flags::empty(),
+                0.,
+                0,
+                None,
+                &empty,
+                &empty,
+                false,
+                code,
+            )
+        };
+        let typed = |event: &NSEvent, flags| {
+            event
+                .charactersByApplyingModifiers(flags)
+                .map(|chars| chars.to_string())
+                .unwrap_or_default()
+        };
+        let key = event(code)?;
+        let a = event(A)?;
+        Some(KeyChars {
+            plain: typed(&key, Flags::empty()),
+            shift: typed(&key, Flags::Shift),
+            cmd: typed(&key, Flags::Command),
+            cmd_shift: typed(&key, Flags::Command | Flags::Shift),
+            cmd_layout: !typed(&a, Flags::empty()).is_ascii()
+                && typed(&a, Flags::Command).is_ascii(),
+        })
     };
-    let typed = |event: &NSEvent, flags| {
-        event
-            .charactersByApplyingModifiers(flags)
-            .map(|chars| chars.to_string())
-            .unwrap_or_default()
-    };
-    let key = event(code)?;
-    let a = event(A)?;
-    Some(KeyChars {
-        plain: typed(&key, Flags::empty()),
-        shift: typed(&key, Flags::Shift),
-        cmd: typed(&key, Flags::Command),
-        cmd_shift: typed(&key, Flags::Command | Flags::Shift),
-        cmd_layout: !typed(&a, Flags::empty()).is_ascii() && typed(&a, Flags::Command).is_ascii(),
-    })
+
+    // Cached per active layout ID on the main thread so shifted symbols like
+    // `!`, `:`, `(` do not construct synthetic NSEvents on every keypress.
+    thread_local! {
+        static CACHE: RefCell<(String, HashMap<u16, KeyChars>)> =
+            RefCell::new((String::new(), HashMap::new()));
+    }
+    let layout_id = active_layout_id();
+    if let Some(layout_id) = layout_id {
+        if let Some(cached) = CACHE.with(|cache| {
+            let cache = cache.borrow();
+            (cache.0 == layout_id)
+                .then(|| cache.1.get(&code).cloned())
+                .flatten()
+        }) {
+            return Some(cached);
+        }
+        let chars = read(code)?;
+        CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.0 != layout_id {
+                cache.0 = layout_id;
+                cache.1.clear();
+            }
+            if cache.1.len() < 128 {
+                cache.1.insert(code, chars.clone());
+            }
+        });
+        return Some(chars);
+    }
+    read(code)
+}
+
+#[cfg(target_os = "macos")]
+fn active_layout_id() -> Option<String> {
+    use objc2_app_kit::NSTextInputContext;
+    let mtm = objc2::MainThreadMarker::new()?;
+    let context = NSTextInputContext::currentInputContext(mtm)?;
+    Some(context.selectedKeyboardInputSource()?.to_string())
 }
 
 /// Only GPUI's macOS naming is followed; elsewhere nothing is restored.

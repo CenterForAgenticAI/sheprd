@@ -11,6 +11,15 @@ use std::collections::HashSet;
 
 pub(super) use names::{Names, repository_name};
 
+/// How a Herdr app space's id reads in the layout.
+const SPACE: &str = "core:space:";
+
+/// Whether `workspace` is a space of the Herdr app, which owns it: Sheprd
+/// never changes one, so a phone closes it in that app.
+pub(crate) fn herdr_app_space(workspace: &str) -> bool {
+    workspace.starts_with(SPACE)
+}
+
 /// The desktop's document, as [`herdr_app`] reads it.
 pub(super) struct Spaces(herdr_app::Spaces);
 
@@ -64,7 +73,7 @@ impl Spaces {
                 branch: None,
                 chats: Vec::new(),
                 cwd: space.folder().to_owned(),
-                id: format!("core:space:{}", id(space.id())),
+                id: format!("{SPACE}{}", id(space.id())),
                 label: space.name().to_owned(),
                 session: None,
                 terminals: Vec::new(),
@@ -101,7 +110,13 @@ impl Spaces {
                 }
             }
             if workspace.label.is_empty() {
-                workspace.label = names.name(place.as_deref().unwrap_or(space.folder()));
+                // Named for the folder its first terminal is in, so it is
+                // there too: listed under that folder's checkout, if any,
+                // and a new worktree or tab from a phone starts from it.
+                if let Some(place) = place {
+                    workspace.cwd = place;
+                }
+                workspace.label = names.name(&workspace.cwd);
             }
             layout.workspaces.push(workspace);
         }

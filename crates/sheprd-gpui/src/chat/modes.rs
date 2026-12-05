@@ -106,6 +106,13 @@ impl Remembered {
         self.modes.get(agent).map(String::as_str)
     }
 
+    /// The mode last chosen in any chat with `agent`, by its display name,
+    /// for a chat started with its first prompt already given, which
+    /// [`settle`] leaves alone, such as one the orchestrator dispatches.
+    pub(crate) fn of(agent: &str, cx: &App) -> Option<String> {
+        cx.try_global::<Self>()?.mode(agent).map(str::to_owned)
+    }
+
     /// Remembers `mode` for `agent`'s next chats.
     fn set(&mut self, agent: &str, mode: &str) {
         if !valid(agent, mode)

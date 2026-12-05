@@ -22,6 +22,7 @@ fn requests_and_responses_keep_their_wire_names() {
             allow: true,
             code: "428913".into(),
             hosts: Vec::new(),
+            declined: Vec::new(),
             share_github: true,
             fleet: None,
         })

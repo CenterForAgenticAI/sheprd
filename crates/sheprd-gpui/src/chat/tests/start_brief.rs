@@ -69,7 +69,7 @@ fn a_brief_rides_in_the_tab_and_its_line(cx: &mut gpui::TestAppContext) {
         })
     });
     cx.run_until_parked();
-    let line = command_line(Agent::Codex, AgentChoice::Fixed, Some(&brief()));
+    let line = command_line(Agent::Codex, AgentChoice::Fixed, Some(&brief()), None);
     let requests = requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
     assert_eq!(requests[0]["method"], "pane.send_input");
@@ -115,7 +115,7 @@ fn a_brief_does_not_start_a_chat_on_an_ssh_host(cx: &mut gpui::TestAppContext) {
 fn without_a_brief_the_line_is_unchanged() {
     if cfg!(unix) {
         assert_eq!(
-            command_line(Agent::Codex, AgentChoice::Open, None),
+            command_line(Agent::Codex, AgentChoice::Open, None, None),
             r#" sh -c 'exec "$HERDR_ACP" --choose codex'"#
         );
     }
@@ -123,7 +123,7 @@ fn without_a_brief_the_line_is_unchanged() {
 
 #[test]
 fn a_brief_keeps_agent_switching_when_open() {
-    let line = command_line(Agent::Codex, AgentChoice::Open, Some(&brief()));
+    let line = command_line(Agent::Codex, AgentChoice::Open, Some(&brief()), None);
     if cfg!(unix) {
         assert_eq!(
             line,

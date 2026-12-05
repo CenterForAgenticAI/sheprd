@@ -1,14 +1,15 @@
 //! App-kept worktree commands use the same host-scoped dialogs as the menu.
-use super::{Source, find, flows::bring_forward, selected_workspace};
+use super::{Source, Watches, find, flows::bring_forward, in_window, selected_workspace, socket};
 use crate::{
     SheprdWindow,
     control::protocol::{
-        ErrorCode, Response,
-        work::{Reply, WorktreeInfo},
+        Caller, ErrorCode, Response,
+        work::{CREATE_WAIT_SECONDS, Reply, WorktreeInfo},
     },
-    menu::{Page, WorkspaceAction},
+    menu::{KeptAnswer, KeptCreated, KeptNotMade, Page, WorkspaceAction},
 };
-use gpui::{Context, Point, Window};
+use gpui::{App, Context, Point, Window};
+use std::time::Duration;
 
 pub(super) enum Dialog {
     /// The branch, the backend, and the base to start from.
@@ -56,39 +57,46 @@ pub(super) fn list<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>) -> Re
     }
 }
 
-pub(super) fn dialog<'a>(
-    view: &mut SheprdWindow,
+/// The caller's kept workspace `dialog` may act on, refusing the request
+/// as the dialog itself would: a Herdr 1 workspace, an invalid branch or
+/// base, a disabled backend, or a folder outside Git.
+fn checked<'a>(
+    view: &SheprdWindow,
     caller: impl Into<Source<'a>>,
-    dialog: Dialog,
-    window: &mut Window,
-    cx: &mut Context<SheprdWindow>,
-) -> Response {
-    let id = match selected_workspace(view, caller) {
-        Ok(id) => id,
-        Err(error) => return error,
-    };
+    dialog: &Dialog,
+) -> Result<String, Response> {
+    let id = selected_workspace(view, caller)?;
     if !view.is_kept_workspace(&id) {
-        return Response::error(
+        return Err(Response::error(
             ErrorCode::Unsupported,
             "Use Herdr's worktree command for a Herdr 1 workspace",
-        );
+        ));
     }
-    if let Dialog::Create(Some(branch), _, _) = &dialog
+    if let Dialog::Create(Some(branch), _, _) = dialog
         && let Err(error) = crate::worktree::validate_branch(branch)
     {
-        return Response::error(ErrorCode::InvalidRequest, error.to_string());
+        return Err(Response::error(
+            ErrorCode::InvalidRequest,
+            error.to_string(),
+        ));
     }
-    if let Dialog::Create(_, _, Some(base)) = &dialog
+    if let Dialog::Create(_, _, Some(base)) = dialog
         && base != "HEAD"
         && let Err(error) = crate::worktree::validate_branch(base)
     {
-        return Response::error(ErrorCode::InvalidRequest, error.to_string());
+        return Err(Response::error(
+            ErrorCode::InvalidRequest,
+            error.to_string(),
+        ));
     }
-    if let Dialog::Create(_, Some(backend), _) = &dialog
+    if let Dialog::Create(_, Some(backend), _) = dialog
         && ((*backend == sheprd_backend::WorktreeBackend::TMUX && !cfg!(feature = "tmux"))
             || (*backend == sheprd_backend::WorktreeBackend::T3 && !view.config.features.acp_chats))
     {
-        return Response::error(ErrorCode::Unsupported, "This worktree backend is disabled");
+        return Err(Response::error(
+            ErrorCode::Unsupported,
+            "This worktree backend is disabled",
+        ));
     }
     let sessions = view.sessions(view.selected_endpoint);
     let tree = sessions
@@ -98,11 +106,107 @@ pub(super) fn dialog<'a>(
         .and_then(|workspace| workspace.worktree.as_ref());
     let delete = matches!(dialog, Dialog::Delete);
     if tree.is_none() || (delete && tree.is_none_or(|tree| !tree.linked)) {
-        return Response::error(
+        return Err(Response::error(
             ErrorCode::InvalidRequest,
             "This operation needs a Git checkout; deletion requires a linked worktree",
-        );
+        ));
     }
+    Ok(id)
+}
+
+/// Creates a worktree of the caller's kept workspace at once, without the
+/// dialog, answering once its workspace is kept, or with Git's refusal.
+pub(super) fn create_now(
+    caller: Caller,
+    dialog: Dialog,
+    incoming: socket::Incoming,
+    watches: &mut Watches,
+    cx: &mut App,
+) {
+    let answer = KeptAnswer::default();
+    let told = answer.clone();
+    let started = in_window(&caller, cx, |view, _, cx| {
+        let id = match checked(view, &caller, &dialog) {
+            Ok(id) => id,
+            Err(error) => return error,
+        };
+        let Dialog::Create(branch, backend, base) = dialog else {
+            return Response::error(ErrorCode::InvalidRequest, "Only a creation runs at once");
+        };
+        if let Err(refused) = at_once(backend) {
+            return refused;
+        }
+        match view.create_kept_worktree_now(&id, branch, base.as_deref(), backend, told, cx) {
+            Ok(()) => Response::done("Creating the worktree"),
+            Err(error @ crate::Error::InvalidBranchName) => {
+                Response::error(ErrorCode::InvalidRequest, error.to_string())
+            }
+            Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+        }
+    });
+    if matches!(started, Response::Error { .. }) {
+        incoming.respond(started);
+        return;
+    }
+    watches.add(
+        incoming,
+        Duration::from_secs(CREATE_WAIT_SECONDS),
+        move |_| answer.take().map(created),
+        Response::error(
+            ErrorCode::Timeout,
+            "The worktree was not made in time; Sheprd shows what happened",
+        ),
+        cx,
+    );
+}
+
+/// Refuses a backend a creation without the dialog cannot land on: a Herdr 1
+/// worktree is made by Herdr 1's daemon, which only the dialog asks.
+pub(super) fn at_once(backend: Option<sheprd_backend::WorktreeBackend>) -> Result<(), Response> {
+    if backend == Some(sheprd_backend::WorktreeBackend::HERDR) {
+        return Err(Response::error(
+            ErrorCode::Unsupported,
+            "--yes cannot create a Herdr 1 worktree; leave out --yes to use the dialog",
+        ));
+    }
+    Ok(())
+}
+
+/// How a creation without the dialog ended, for its caller.
+fn created(result: Result<KeptCreated, KeptNotMade>) -> Response {
+    match result {
+        Ok(created) => Response::Work {
+            reply: Reply::Worktrees {
+                worktrees: vec![WorktreeInfo {
+                    host: created.host,
+                    workspace: created.workspace,
+                    path: created.path,
+                    branch: Some(created.branch),
+                    linked: true,
+                    shared_checkout: None,
+                }],
+            },
+        },
+        Err(KeptNotMade::Refused(message)) => Response::error(ErrorCode::Failed, message),
+        Err(KeptNotMade::Unkept { path }) => Response::error(
+            ErrorCode::Failed,
+            format!("Made {path}, but could not keep a workspace for it"),
+        ),
+    }
+}
+
+pub(super) fn dialog<'a>(
+    view: &mut SheprdWindow,
+    caller: impl Into<Source<'a>>,
+    dialog: Dialog,
+    window: &mut Window,
+    cx: &mut Context<SheprdWindow>,
+) -> Response {
+    let id = match checked(view, caller, &dialog) {
+        Ok(id) => id,
+        Err(error) => return error,
+    };
+    let delete = matches!(dialog, Dialog::Delete);
     let action = if delete {
         WorkspaceAction::DeleteWorktree
     } else {

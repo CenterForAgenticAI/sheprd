@@ -1,0 +1,21 @@
+[
+  {
+    "step": "checking_out",
+    "elapsed_ms": 4200
+  },
+  {
+    "step": "done",
+    "elapsed_ms": 9100,
+    "created": {
+      "pane": "p7",
+      "prompted": true,
+      "started": true,
+      "workspace": "w3"
+    }
+  },
+  {
+    "step": "failed",
+    "elapsed_ms": 1300,
+    "error": "that branch is checked out elsewhere"
+  }
+]

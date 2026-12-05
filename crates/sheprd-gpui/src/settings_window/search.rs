@@ -104,6 +104,7 @@ impl SettingsWindow {
                 ThemeName::follows_system(self.drafted_theme())
             }
             catalog::Availability::Windows => cfg!(windows),
+            catalog::Availability::MessageEffects => self.config.chat.message_effects,
             #[cfg(feature = "cloud")]
             catalog::Availability::CloudProviders => !crate::cloud::enabled().is_empty(),
         }

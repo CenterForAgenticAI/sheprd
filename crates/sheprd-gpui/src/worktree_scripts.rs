@@ -93,6 +93,9 @@ pub(crate) struct Launch {
     /// Asked for by the user, so a repository without this script says so.
     /// A setup that follows a creation stays quiet instead.
     pub(crate) requested: bool,
+    /// Whether its tab, and the workspace holding it, come to the front. A
+    /// creation from the command line leaves the person's workspace there.
+    pub(crate) focus: bool,
 }
 
 impl Launch {
@@ -711,8 +714,6 @@ impl SheprdWindow {
             .filter_map(|other| Some((other, config.scripts.get(other)?)))
             .collect();
         let host = &self.endpoints[self.selected_endpoint].label;
-        // No key confirms: this page can open by itself while the user is
-        // typing, and a stray Enter must not grant trust. Only a click does.
         div()
             .debug_selector(|| "worktree-script-trust".into())
             .child(
@@ -757,6 +758,7 @@ impl SheprdWindow {
                             fl!("worktree-scripts-trust-run"),
                             true,
                         )
+                        .map(|button| self.explicit_confirmation(button))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.trust_worktree_script(window, cx);

@@ -1,5 +1,6 @@
 //! The registry of this process's shared masters (see the parent module).
 mod launch;
+mod signin;
 pub(super) use launch::channel_command;
 use launch::{Process, StartError, elapsed_ms, launch_timed, socket_alive, user_master_alive};
 #[cfg(test)]
@@ -88,6 +89,8 @@ struct Host {
     targets: HashSet<String>,
     /// At most one non-retired master; retired ones only drain.
     masters: Vec<Master>,
+    /// Its master is waiting for a turn to sign in (see [`signin`]).
+    queued: bool,
 }
 
 #[derive(Debug)]
@@ -155,6 +158,8 @@ pub(crate) struct Registry {
     idle: Duration,
     /// Whether the thread that stops idle masters is running.
     janitor: AtomicBool,
+    /// Turns for masters to sign in; see [`signin`].
+    sign_ins: signin::Gate,
     next: AtomicU64,
     /// `ssh`, or a stand-in under test.
     program: OsString,
@@ -234,6 +239,15 @@ impl Drop for ForwardLease {
 
 impl Registry {
     pub(crate) fn new(program: impl Into<OsString>, idle: Duration) -> Arc<Self> {
+        Self::with_sign_ins(program, idle, signin::SIGN_INS)
+    }
+
+    /// A registry letting `sign_ins` masters sign in at once.
+    pub(crate) fn with_sign_ins(
+        program: impl Into<OsString>,
+        idle: Duration,
+        sign_ins: usize,
+    ) -> Arc<Self> {
         Arc::new(Self {
             hosts: Mutex::default(),
             identities: identity::Cache::default(),
@@ -241,6 +255,7 @@ impl Registry {
             changed: Condvar::new(),
             idle,
             janitor: AtomicBool::new(false),
+            sign_ins: signin::Gate::new(sign_ins),
             next: AtomicU64::new(1),
             program: program.into(),
         })
@@ -281,9 +296,14 @@ impl Registry {
         target: &str,
         host_keys: HostKeys,
         lane: Lane,
-        deadline: Instant,
+        wait: impl Into<super::Wait>,
         cancelled: impl Fn() -> bool,
     ) -> Open {
+        let wait = wait.into();
+        let mut deadline = wait.until;
+        // Since when the host's login has been waiting for a turn, while it
+        // is and that does not count.
+        let mut queued_since: Option<Instant> = None;
         let asked = Instant::now();
         let mut waited = false;
         if cancelled() {
@@ -315,6 +335,16 @@ impl Registry {
             sweep(&mut hosts, now, self.idle);
             let host = hosts.entry(key.clone()).or_default();
             host.targets.insert(target.to_owned());
+            if wait.turns_excused {
+                match (host.queued, queued_since) {
+                    (true, None) => queued_since = Some(now),
+                    (false, Some(since)) => {
+                        deadline += now.saturating_duration_since(since);
+                        queued_since = None;
+                    }
+                    _ => {}
+                }
+            }
             let live = host.masters.iter().filter(|m| !m.retired).count();
             if let Some(master) = host.masters.iter_mut().find(|m| {
                 !m.retired
@@ -411,7 +441,8 @@ impl Registry {
                 );
                 return Open::Cancelled;
             }
-            let Some(left) = deadline.checked_duration_since(now) else {
+            let until = deadline + queued_since.map_or(Duration::ZERO, |since| now - since);
+            let Some(left) = until.checked_duration_since(now) else {
                 tracing::info!(
                     category = "ssh_mux",
                     ?lane,
@@ -600,6 +631,22 @@ impl Registry {
         self.changed.notify_all();
     }
 
+    /// Waits for `key`'s turn to sign in, marking the host queued meanwhile
+    /// so commands excused from it wait on.
+    fn take_turn(&self, key: &Key) -> signin::Turn<'_> {
+        self.set_queued(key, true);
+        let turn = self.sign_ins.enter();
+        self.set_queued(key, false);
+        turn
+    }
+
+    fn set_queued(&self, key: &Key, queued: bool) {
+        if let Some(host) = self.lock().get_mut(key) {
+            host.queued = queued;
+        }
+        self.changed.notify_all();
+    }
+
     /// Starts `key`'s master on a thread of its own, so a waiting command can
     /// give up at its own deadline. False when no thread could be started.
     /// The master is dropped when the host was retired since `generation`.
@@ -616,8 +663,11 @@ impl Registry {
         thread::Builder::new()
             .name("herdr-ssh-mux".into())
             .spawn(move || {
+                let turn = (!crate::relay_host::is_relay_target(&target))
+                    .then(|| registry.take_turn(&key));
                 let (started, timing) =
                     launch_timed(&registry.program, &target, host_keys, check_user_master, id);
+                drop(turn);
                 let mut hosts = registry.lock();
                 let host = hosts.entry(key.clone()).or_default();
                 host.targets.insert(target.clone());

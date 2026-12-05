@@ -53,6 +53,8 @@ mod devices_layout;
 #[cfg(test)]
 mod disk_line;
 #[cfg(test)]
+mod dormant_rows;
+#[cfg(test)]
 mod drafted_agents;
 #[cfg(test)]
 mod favorite_agents;
@@ -90,6 +92,8 @@ mod mutes;
 mod nested_agent_tab_names;
 #[cfg(test)]
 mod nested_agents;
+#[cfg(test)]
+mod nested_tab_reorder;
 #[cfg(test)]
 mod other_device_prs;
 #[cfg(test)]
@@ -509,6 +513,56 @@ impl Render for SidebarFixture {
     }
 }
 
+/// Render the actual status bar without the unrelated terminal canvas.
+#[cfg(test)]
+struct StatusBarFixture(Entity<SheprdWindow>);
+
+#[cfg(test)]
+impl Render for StatusBarFixture {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.0
+            .update(cx, |view, cx| view.render_status_bar(window, cx))
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn status_bar_fixture(
+    cx: &mut gpui::TestAppContext,
+) -> (Entity<SheprdWindow>, &mut gpui::VisualTestContext) {
+    let (fixture, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| fixture_window(window, cx));
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        StatusBarFixture(view)
+    });
+    let view = cx.update(|_, cx| fixture.read(cx).0.clone());
+    (view, cx)
+}
+
+#[cfg(test)]
+pub(crate) fn assert_operation_status_visible(
+    view: &Entity<SheprdWindow>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    if cx.debug_bounds("tab-operation-status").is_some() {
+        return;
+    }
+    let connection_status_drawn = cx.debug_bounds("connection-status").is_some();
+    let detail = cx.update(|_, cx| {
+        let view = view.read(cx);
+        format!(
+            "local_error={:?}, connection_message={:?}, script_slot_status={:?}, live_status={:?}, live_error={:?}, status_bar_visible={}, zen_layout={}, connection_status_drawn={connection_status_drawn}",
+            view.local_error,
+            view.connection_message(),
+            view.script_slot_status(),
+            view.live.status,
+            view.live.error,
+            view.status_bar_visible,
+            view.zen_layout(),
+        )
+    });
+    panic!("tab-operation-status missing: {detail}");
+}
+
 pub(crate) const REPO_KEY: &str = if cfg!(windows) {
     "C:/fixture/agent-launcher/.git"
 } else {
@@ -604,6 +658,19 @@ pub(crate) fn full_draw(window: &mut Window, cx: &mut App) -> ArenaClearNeeded {
     window.draw(cx)
 }
 
+/// Send both halves of Enter. GPUI activates a focused button on release,
+/// whereas simulate_keystrokes sends only the key-down event.
+#[cfg(test)]
+pub(crate) fn press_enter(cx: &mut gpui::VisualTestContext) {
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+}
+
 /// Lets `frames` display frames pass, `step` apart: each advances the clock,
 /// runs the frame callbacks a moving mark waits on, and draws what they
 /// invalidated, as the platform would.
@@ -653,6 +720,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         chrome_region: None,
         hosted: false,
         hosted_full_header: None,
+        hosts_popover: false,
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
         chat_turns: Default::default(),
@@ -835,8 +903,10 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         painter: Default::default(),
         backdrop: Default::default(),
         device_themes: Default::default(),
+        project_activity: Default::default(),
         recent_panes: Default::default(),
         regions: Vec::new(),
+        status_overflow: Default::default(),
         mark_layer,
         marked: String::new(),
         marked_selection: None,
@@ -855,6 +925,8 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         collapsed_repos: Default::default(),
         wheel: WheelAccumulator::default(),
         sidebar_width: None,
+        route_prober: Default::default(),
+        sidebar_cull: Default::default(),
         sidebar_drag: None,
         workspace_drag: None,
         device_drag: None,
@@ -876,6 +948,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         sidebar_revealed: Default::default(),
         sidebar_pin_reveal: Default::default(),
         sidebar_nested_reveal: Default::default(),
+        sidebar_nested_tab_reorder: Default::default(),
         sidebar_folded: Default::default(),
         sidebar_search: crate::sidebar::SidebarSearch::new(cx),
         sidebar_slide: Default::default(),

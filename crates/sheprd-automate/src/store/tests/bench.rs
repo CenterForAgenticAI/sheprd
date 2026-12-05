@@ -93,6 +93,7 @@ fn seed_realistic_db(path: &Path) -> (Vec<i64>, Vec<(i64, String)>) {
                     zone: "UTC".to_owned(),
                     next: Some(DAY + 3_600),
                     for_each: None,
+                    ..TriggerStatus::default()
                 }],
                 caps: Some(ScriptCaps {
                     agents_per_run: 2,

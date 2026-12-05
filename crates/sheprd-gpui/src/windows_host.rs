@@ -137,8 +137,10 @@ impl Session {
         Self::start(command.stderr(Stdio::null()))
     }
 
-    /// `script` on this Windows machine.
-    #[cfg(windows)]
+    /// `script` on this Windows machine, for tests only: the app never
+    /// starts an encoded PowerShell here, which endpoint protection blocks
+    /// (#1830); this machine's ports are read in process instead.
+    #[cfg(all(windows, test))]
     pub fn local(script: &str) -> Result<Self> {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();

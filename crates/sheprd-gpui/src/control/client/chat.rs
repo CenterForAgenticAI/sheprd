@@ -5,7 +5,7 @@ use crate::{
     cli::control::{ChatCommand, ChatPrCommand},
     control::protocol::{
         Request, Response,
-        chat::{ChatInfo, ChatOp, Reply, ShortcutInfo},
+        chat::{ChatInfo, ChatOp, Reply, ResumableInfo, ShortcutInfo},
     },
 };
 use std::fmt::Write as _;
@@ -48,6 +48,17 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             prompt: brief.map(crate::control::brief::read).transpose()?,
         },
         ChatCommand::Convert { pane } => ChatOp::Convert { pane },
+        ChatCommand::Resume {
+            pane,
+            cwd,
+            session,
+            all,
+        } => ChatOp::Resume {
+            cwd: resume_folder(cwd, pane.is_none() && session.is_none() && !all),
+            pane,
+            session,
+            all,
+        },
         ChatCommand::View { switch, pane } => ChatOp::View { switch, pane },
         ChatCommand::Shortcuts => ChatOp::Shortcuts,
         ChatCommand::Favorite { switch, pane } => ChatOp::Favorite { switch, pane },
@@ -114,6 +125,30 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             &serde_json::json!({ "agent": agent, "started": true }),
         ),
         Response::Chat {
+            reply: Reply::Resumable { sessions },
+        } => {
+            let json = serde_json::json!({ "sessions": sessions });
+            if sessions.is_empty() {
+                return Ok(Output::data("No earlier sessions to resume", &json)?.nothing());
+            }
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |elapsed| {
+                    i64::try_from(elapsed.as_secs()).unwrap_or(i64::MAX)
+                });
+            let text: Vec<String> = sessions
+                .iter()
+                .map(|row| describe_resumable(row, now))
+                .collect();
+            Output::data(text.join("\n"), &json)
+        }
+        Response::Chat {
+            reply: Reply::AlreadyOpen { agent, pane_id },
+        } => Output::data(
+            format!("The {agent} session already runs in the chat over {pane_id}"),
+            &serde_json::json!({ "agent": agent, "pane_id": pane_id, "started": false }),
+        ),
+        Response::Chat {
             reply: Reply::Converting { agent, pane_id },
         } => Output::data(
             format!("Moving {agent} in {pane_id} into a chat"),
@@ -139,6 +174,46 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
         }
         response => Err(unexpected(response)),
     }
+}
+
+/// The folder `chat resume` lists the project of: `cwd` made absolute, or
+/// with none, this process's own when `own` (no pane or session named).
+fn resume_folder(cwd: Option<String>, own: bool) -> Option<String> {
+    let here = std::env::current_dir().ok();
+    match cwd {
+        Some(cwd) => Some(match &here {
+            Some(here) if std::path::Path::new(&cwd).is_relative() => {
+                here.join(&cwd).to_string_lossy().into_owned()
+            }
+            _ => cwd,
+        }),
+        None if own => here.map(|here| here.to_string_lossy().into_owned()),
+        None => None,
+    }
+}
+
+/// One session a line: its id, agent, branch, size, age, and title, and
+/// the chat already running it. `now` is in Unix seconds.
+pub(super) fn describe_resumable(row: &ResumableInfo, now: i64) -> String {
+    let mut line = format!("{}  {}", row.session_id, row.agent);
+    if let Some(branch) = &row.branch {
+        let _ = write!(line, "  {branch}");
+    }
+    let _ = write!(line, "  {} messages", row.messages);
+    if let Some(updated) = row.updated_ms {
+        let _ = write!(
+            line,
+            "  {}",
+            crate::ago::english(crate::ago::since(updated / 1000, now))
+        );
+    }
+    if let Some(title) = &row.title {
+        let _ = write!(line, "  {}", crate::notifications::safe_text(title, 120));
+    }
+    if let Some(pane) = &row.open_in {
+        let _ = write!(line, "  (open in {pane})");
+    }
+    line
 }
 
 /// The shortcuts as text: each label, then its text indented beneath it.

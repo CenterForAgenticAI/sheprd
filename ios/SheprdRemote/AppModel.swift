@@ -116,6 +116,12 @@ final class AppModel {
     /// Something to tell the person once, such as a first prompt that
     /// did not go; the root view shows it and clears it.
     var notice: String?
+    /// New workspaces computers are making in the background.
+    var creations: [PendingCreation] = []
+    /// Counts every move between screens, so a workspace made in the
+    /// background knows whether the person moved since asking. Nothing
+    /// draws it.
+    @ObservationIgnored var navigations = 0
     /// The alert's title for `notice`, when it is not a send that failed.
     var noticeTitle: String?
     /// What each chat's composer held when the person left it, kept
@@ -264,6 +270,9 @@ final class AppModel {
     let bluetooth = NearbyBluetooth()
     /// Bluetooth presence with the computers that have it on.
     let presence = PresenceCentral()
+    /// What each chat did during the phone's stay near its computer
+    /// (`OpenNearbyModel`), kept beyond any one chat screen.
+    var openNearby = NearbyVisits<Fingerprint, PaneKey>()
     private let spotlight = SpotlightChats()
     /// Nearby computers the person closed the card for, this launch.
     var dismissedNearby: Set<String> = []

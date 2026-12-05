@@ -65,6 +65,9 @@ font-kit             = { package = "zed-font-kit", version = "=0.14.1-zed" }
 libc                 = "0.2"
 # Safe macOS process birth/parent queries; second-resolution ps stamps can collide.
 libproc              = "0.15.0"
+# The Ports section's TCP listeners, read in process (libproc on macOS,
+# /proc on Linux) rather than by starting `lsof` or `ss` for every scan.
+listeners            = "0.6.1"
 # Fluent messages (docs/i18n.md): `sheprd-i18n` loads them through
 # i18n-embed's loader and negotiates the locale; `sheprd-gpui`'s build script
 # parses them to check `fl!` calls. i18n-embed 0.16 does not build without
@@ -159,8 +162,8 @@ objc                 = "0.2"
 # The Secret Service client GPUI's Linux platform links, with its async-io backend.
 oo7                  = { default-features = false, features = ["async-std", "native_crypto"], version = "0.6" }
 objc2                = "0.6.4"
-objc2-app-kit        = { default-features = false, features = ["NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSDragging", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "block2", "objc2-core-foundation", "std"], version = "0.3.2" }
-objc2-foundation     = { default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSBundle", "NSData", "NSError", "NSProcessInfo", "NSString", "NSURL", "std"], version = "0.3.2" }
+objc2-app-kit        = { default-features = false, features = ["NSAccessibility", "NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSDragging", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSPasteboardItem", "NSResponder", "NSTextInputContext", "NSTrackingArea", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation", "std"], version = "0.3.2" }
+objc2-foundation     = { default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSArray", "NSBundle", "NSData", "NSError", "NSNotification", "NSOperation", "NSProcessInfo", "NSString", "NSURL", "block2", "std"], version = "0.3.2" }
 # The WebKit snapshot behind page annotation screenshots and the popups pages
 # open, at the versions wry uses.
 block2               = "0.6.2"
@@ -202,6 +205,12 @@ sha1                 = "0.11.0"
 # jwt-simple and a second crypto stack; not ring, whose ECDH cannot take the
 # fixed key RFC 8291's test vector uses.
 aes-gcm              = { default-features = false, features = ["aes", "alloc"], version = "0.11" }
+# sheprd-tunnel: seals share invitations a relay holds but cannot read; the
+# same version snow already builds for Noise.
+chacha20poly1305     = { default-features = false, features = ["alloc"], version = "0.11" }
+# sheprd-remote-control: draws shared sessions' link-preview cards (SVG to
+# PNG) with the system's fonts; the version GPUI already builds.
+resvg                = { default-features = false, features = ["system-fonts", "text"], version = "0.46" }
 hkdf                 = "0.13"
 hmac                 = "0.13"
 ml-kem               = { default-features = false, version = "0.3.4" }

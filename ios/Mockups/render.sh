@@ -69,6 +69,8 @@ case "$round" in
      ipad="" ;;
   queue) phone="queue-Now-0 queue-Now-1 queue-A-0 queue-A-1 queue-B-0 queue-B-1 queue-C-0 queue-C-1 queue-D-0 queue-D-1"
      ipad="" ;;
+  nearby) phone="nearby-Now-0 nearby-A-0 nearby-A-1 nearby-B-0 nearby-B-1 nearby-C-0 nearby-C-1 nearby-D-0 nearby-D-1"
+     ipad="" ;;
   *) echo "unknown round $round" >&2; exit 2 ;;
 esac
 

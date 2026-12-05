@@ -11,7 +11,7 @@ use super::{
         line_height,
         row::{
             Elbow, RowIcon, RowKind, RowLift, RowTree, TokenLook, configured_status_style, guide,
-            leading_status, left_behind, removing_dot, token_column,
+            leading_status, removing_dot, token_column, workspace_name_color,
         },
         scaled,
         tokens::ResolvedToken,
@@ -240,6 +240,7 @@ impl RowLayout for Superset {
             badge,
             removing,
             closed,
+            dormant,
             lines,
             ..
         } = row;
@@ -257,6 +258,7 @@ impl RowLayout for Superset {
         let dirty = badge.as_ref().is_some_and(|badge| badge.dirty);
         let teleported = badge.as_ref().is_some_and(|badge| badge.teleported);
         let muted = badge.as_ref().is_some_and(|badge| badge.muted);
+        let read_only = badge.as_ref().is_some_and(|badge| badge.read_only);
         let dirty_size = (line_height(cx.font) * 0.75).round();
         let size = m.icon * GLYPH;
         let icon_color = if state.selected {
@@ -314,13 +316,14 @@ impl RowLayout for Superset {
             line.fill(
                 div()
                     .debug_selector(|| format!("name-{label}"))
-                    .text_color(rgb(if teleported {
-                        left_behind(text_color(state, theme), theme)
-                    } else if closed {
-                        theme.muted
-                    } else {
-                        text_color(state, theme)
-                    })),
+                    .text_color(rgb(workspace_name_color(
+                        text_color(state, theme),
+                        state.selected,
+                        teleported,
+                        closed,
+                        dormant,
+                        theme,
+                    ))),
                 label,
             )
             // Configured rows show the counts only through `git_status`.
@@ -339,6 +342,7 @@ impl RowLayout for Superset {
                         focused: state.selected,
                         teleported,
                         closed,
+                        dormant,
                     },
                     width,
                     cx,
@@ -346,6 +350,9 @@ impl RowLayout for Superset {
             })
         };
         let line = line
+            .when(read_only, |line| {
+                line.fixed(dirty_size, parts::read_only(label, dirty_size, theme))
+            })
             .when(muted, |line| {
                 line.fixed(dirty_size, parts::muted(label, dirty_size, theme))
             })
@@ -410,6 +417,7 @@ impl RowLayout for Superset {
                         focused: state.selected,
                         teleported: false,
                         closed: false,
+                        dormant: false,
                     },
                     width,
                     cx,

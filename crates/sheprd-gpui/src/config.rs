@@ -11,6 +11,7 @@ use crate::{
 mod accent;
 mod agent_skill;
 mod agents_placement;
+mod automations;
 mod azure;
 pub(crate) mod backdrop;
 mod bitmap_fonts;
@@ -79,6 +80,7 @@ mod zen;
 pub use accent::Accent;
 pub use agent_skill::{AgentSkillConfig, SkillInstall};
 pub use agents_placement::AgentsPlacement;
+pub use automations::AutomationsConfig;
 pub use backdrop::{Backdrop, Material};
 pub use chat::{ChatAgents, ChatLauncher, ChatLayoutMode, HtmlRender};
 pub use cloud::CloudConfig;
@@ -183,6 +185,8 @@ pub struct Config {
     pub agent_skill: AgentSkillConfig,
     /// Where the sidebar lists agents while `show_agents` is on.
     pub agents_placement: AgentsPlacement,
+    /// Cross-host personal script sync and pinned sidebar droplets.
+    pub automations: AutomationsConfig,
     /// What shows behind the main window's terminals and chrome.
     pub azure: AzureConfig,
     /// Where Azure DevOps tokens pasted in the account menu are saved.
@@ -452,6 +456,7 @@ impl Default for Config {
             agent_checkpoints: true,
             agent_skill: AgentSkillConfig::default(),
             agents_placement: AgentsPlacement::default(),
+            automations: AutomationsConfig::default(),
             azure: AzureConfig::default(),
             azure_devops: AzureDevOpsConfig::default(),
             backdrop: Backdrop::default(),
@@ -823,6 +828,7 @@ impl Config {
         config.layout = settings.layout;
         config.language = settings.language.unwrap_or_default();
         config.sidebar_style = settings.sidebar.style()?;
+        config.automations = settings.automations;
         config.keybindings =
             Keymap::with_overrides(&settings.keybindings, &settings.pane_keys, &base.keys)?;
         config.keybinding_overrides = settings.keybindings;
