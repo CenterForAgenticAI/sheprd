@@ -192,8 +192,22 @@ restart the agent. Without it the move is refused and the agent keeps running.
 
 Sheprd Remote on a phone offers the same move as **Move Agent into Chat** in a
 terminal tab's menu, for agents on the computer it is paired with, and opens
-the chat once it is up. In a Herdr 2 terminal it moves Claude Code, through
-the same herdr-core path as the desktop (`sheprd_core_client::convert`).
+the chat once it is up. In a Herdr 2 terminal it moves the same agents
+through the same herdr-core path as the desktop (`sheprd_core_client::convert`),
+and in a tmux terminal it moves Claude Code through `sheprd_tmux::Tmux::convert`.
+
+Herdr 2 and tmux need proof of the session that this agent process runs; Sheprd
+never takes the newest session. Herdr 2 reads what Sheprd's session integration
+records (`sheprd-acp session-install codex`, `copilot`, or `opencode`; see
+[agent session evidence](agent-session-evidence.md)), or, for Claude, Claude's
+own `~/.claude/sessions/<pid>.json`, checked against the process's start time.
+tmux reports no agent status or session, so its move requires three things:
+the agent must be the job in front of the pane's own shell, keep the same PID
+and start time throughout, and have a Claude record that names its session and
+says `idle`. Codex, Copilot and OpenCode keep no turn status a tmux pane can
+read, so they are refused there before anything is touched. On an SSH, cloud,
+or WSL host, the host's own `sheprd-acp session-convert TERMINAL AGENT` makes
+the move there.
 
 The tab's menu offers the row for an agent that can move, on a host chats reach,
 and shows a refusal in the menu. In a tab with several such agents it moves the
@@ -210,8 +224,10 @@ no more keys are sent.
 
 Limitations:
 
-- Herdr 1 panes only, on this machine or an SSH host, and not on Windows. A
-  Herdr 2 pane reports no agent session.
+- Not on Windows. Herdr 1 panes move on this machine or an SSH host. Herdr 2
+  and tmux panes also move on saved cloud and WSL hosts. In tmux, only Claude
+  Code moves. **Open new agents as chats** reacts to Herdr 1's agent reports
+  only.
 - Permissions follow the chat's own settings. Claude's flags, including
   `--dangerously-skip-permissions`, carry over; other agents start with their
   default model and permissions, which the composer can change.

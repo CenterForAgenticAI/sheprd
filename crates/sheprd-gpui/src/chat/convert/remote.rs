@@ -16,28 +16,35 @@ pub use error::Error;
 
 #[derive(Clone, Debug)]
 pub(super) struct Owner {
-    core: String,
+    /// The connected core's ID, which the helper checks before it touches
+    /// anything; `None` for a pane of the host's tmux server.
+    core: Option<String>,
     host: Host,
     target: ConnectTarget,
 }
 
-fn script(core: &str, terminal: &TerminalId, agent: Agent) -> String {
+fn script(core: Option<&str>, terminal: &TerminalId, agent: Agent) -> String {
     let program = crate::chat::remote_program_script(&format!(
         "session-convert {} {agent}",
         shell_quote(terminal.as_str()),
     ));
-    format!(
-        // Keep the owning host's login-selected socket/session, exactly as
-        // its core bridge does. Only terminal attribution is inherited noise.
-        "unset HC_TERMINAL_ID HC_TERMINAL_SOCKET; export SHEPRD_EXPECT_CORE={}; {program}",
-        shell_quote(core),
-    )
+    // Keep the owning host's login-selected socket/session, exactly as
+    // its core bridge does. Only terminal attribution is inherited noise.
+    match core {
+        Some(core) => format!(
+            "unset HC_TERMINAL_ID HC_TERMINAL_SOCKET; export SHEPRD_EXPECT_CORE={}; {program}",
+            shell_quote(core),
+        ),
+        // A tmux pane is the host's `tmux -L sheprd` server's; no core
+        // takes part.
+        None => format!("unset HC_TERMINAL_ID HC_TERMINAL_SOCKET SHEPRD_EXPECT_CORE; {program}"),
+    }
 }
 
 fn run(owner: &Owner, terminal: &TerminalId, agent: Agent, stop: &AtomicBool) -> Result<(), Error> {
     crate::chat::remote_route::with_command(
         &owner.target,
-        &script(&owner.core, terminal, agent),
+        &script(owner.core.as_deref(), terminal, agent),
         stop,
         |command| {
             sheprd_client::run_script_command(
@@ -62,10 +69,11 @@ impl SheprdWindow {
             return false;
         };
         self.saved_target(scope) == Some(&owner.target)
-            && self
-                .core_terminals
-                .host_backend(&owner.host)
-                .is_some_and(|backend| backend.core().hello().core.id == owner.core)
+            && owner.core.as_ref().is_none_or(|core| {
+                self.core_terminals
+                    .host_backend(&owner.host)
+                    .is_some_and(|backend| backend.core().hello().core.id == *core)
+            })
     }
 
     pub(super) fn convert_remote_core_to_chat(
@@ -91,16 +99,22 @@ impl SheprdWindow {
         if self.core_terminals.remote_target(scope) != Some(&target) {
             return Err(super::Error::Stale);
         }
-        let core = self
-            .core_terminals
-            .host_backend(host)
-            .ok_or(super::Error::NotConnected)?
-            .core()
-            .hello()
-            .core
-            .id
-            .clone();
-        let agent = sheprd_core_client::convert::check(info)?;
+        // tmux reports no agent status: the host's helper reads whether the
+        // agent is idle from its own record.
+        let (core, agent) = if info.id.is_tmux() {
+            (None, sheprd_core_client::convert::movable(info)?)
+        } else {
+            let core = self
+                .core_terminals
+                .host_backend(host)
+                .ok_or(super::Error::NotConnected)?
+                .core()
+                .hello()
+                .core
+                .id
+                .clone();
+            (Some(core), sheprd_core_client::convert::check(info)?)
+        };
         let terminal = info.id.clone();
         let owner = Owner {
             core,
@@ -122,6 +136,7 @@ impl SheprdWindow {
             cancelled,
             result,
             remote: Some(owner),
+            tmux: false,
         });
         Ok((key.to_owned(), agent))
     }
