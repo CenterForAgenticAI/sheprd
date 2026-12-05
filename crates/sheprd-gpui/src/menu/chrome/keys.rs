@@ -97,6 +97,11 @@ impl SheprdWindow {
                 return;
             }
         }
+        // The palette owns its Enter shortcuts, including Shift+Enter for a split.
+        if self.menu.page == Some(Page::Palette) {
+            self.palette_key(event, window, cx);
+            return;
+        }
         // A key held across a page or button change cannot confirm the next action.
         if event.keystroke.key == "enter"
             && (event.is_held || event.keystroke.modifiers != Modifiers::default())
@@ -237,10 +242,6 @@ impl SheprdWindow {
                 cx.stop_propagation();
                 window.prevent_default();
             }
-            return;
-        }
-        if self.menu.page == Some(Page::Palette) {
-            self.palette_key(event, window, cx);
             return;
         }
         if self.menu.page == Some(Page::CodeSearch) {
