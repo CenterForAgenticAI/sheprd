@@ -140,7 +140,7 @@ mirrored. Bearer auth as today (`Authorization: Bearer TOKEN`).
   "fingerprint": "64 uppercase hex",
   "connected": true,
   "waiting": 1,
-  "load": {"cores": 10, "cpu": 47, "load5_tenths": 42, "memory": 67},
+  "load": {"cores": 10, "cpu": 47, "load5_tenths": 42, "memory": 67, "memory_bytes": 34359738368},
   "working": 2,
   "version": "20261106.1",
   "workspaces": [{

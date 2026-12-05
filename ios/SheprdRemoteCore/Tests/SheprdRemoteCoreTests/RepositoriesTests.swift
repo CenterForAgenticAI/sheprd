@@ -7,7 +7,9 @@ import Testing
 struct RepositoriesTests {
     @Test func decodesLoadAndWorktrees() throws {
         guard case let .home(home) = try WireTests.event("home") else { Issue.record("not home"); return }
-        #expect(home.load == Home.Load(cores: 10, cpu: 47, load5Tenths: 42, memory: 67))
+        #expect(home.load == Home.Load(cores: 10, cpu: 47, load5Tenths: 42, memory: 67, memoryBytes: 34_359_738_368))
+        #expect(home.load?.memoryTotal?.hasPrefix("32") == true)
+        #expect(Home.Load(cpu: 1, memory: 1).memoryTotal == nil)
         #expect(home.working == 2)
         let agents = home.workspaces.flatMap(\.terminals).compactMap(\.agent)
         #expect(agents.contains { $0.changedMs == 1_770_000_000_000 })

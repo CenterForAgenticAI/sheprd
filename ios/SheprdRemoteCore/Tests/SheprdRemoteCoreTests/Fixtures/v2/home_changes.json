@@ -10,7 +10,8 @@
       "cores": 10,
       "cpu": 47,
       "load5_tenths": 42,
-      "memory": 67
+      "memory": 67,
+      "memory_bytes": 34359738368
     },
     "working": 2,
     "version": "20261106.1",

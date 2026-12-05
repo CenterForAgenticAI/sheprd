@@ -3,7 +3,8 @@
 //! publishes whole percentages and a load average in tenths, so a home goes
 //! out again only when a figure moves by a step, and at most once per
 //! [`INTERVAL`]. The core count and load average let a phone rank computers
-//! by spare cores, as the desktop's dispatch does.
+//! by spare cores, as the desktop's dispatch does, and with the memory
+//! total they show on the computer's page.
 
 use serde::{Deserialize, Serialize};
 use std::{thread, time::Duration};
@@ -24,6 +25,9 @@ pub(crate) struct Load {
     pub(crate) load5_tenths: Option<u16>,
     /// Share of memory in use, 0..=100.
     pub(crate) memory: u8,
+    /// Total memory in bytes; older daemons leave it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) memory_bytes: Option<u64>,
 }
 
 impl Load {
@@ -41,6 +45,7 @@ impl Load {
             cpu: whole(f64::from(cpu)),
             load5_tenths: load5.map(tenths),
             memory: whole(used as f64 / total as f64 * 100.),
+            memory_bytes: Some(total),
         })
     }
 }
