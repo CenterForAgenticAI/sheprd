@@ -257,6 +257,29 @@ object DemoData {
         return (event as? LiveEvent.TermScreenEvent)?.toScreen()
     }
 
+    /** A demo workspace's changed files. */
+    val changes = ChangeList(
+        total = 2,
+        base = "main",
+        files = listOf(
+            ChangedFile(path = "app/src/main/kotlin/NeedsYouWidget.kt", status = "modified", added = 48, removed = 12),
+            ChangedFile(path = "app/src/test/kotlin/WidgetTest.kt", status = "added", added = 44, removed = 2),
+        ),
+    )
+
+    /** The demo diff shown for any changed file at [path]. */
+    fun fileDiff(path: String) = FileDiff(
+        path = path,
+        lines = listOf(
+            DiffLine(DiffLine.Kind.HUNK, text = "@@ -12,6 +12,10 @@ class NeedsYouWidget : GlanceAppWidget() {"),
+            DiffLine(DiffLine.Kind.CONTEXT, old = 12, new = 12, text = "    override suspend fun provideGlance(context: Context, id: GlanceId) {"),
+            DiffLine(DiffLine.Kind.REMOVED, old = 13, text = "        val count = 0"),
+            DiffLine(DiffLine.Kind.ADDED, new = 13, text = "        val state = SheprdApp.from(context).fleet.state.value"),
+            DiffLine(DiffLine.Kind.ADDED, new = 14, text = "        val count = state.waitingCount"),
+            DiffLine(DiffLine.Kind.CONTEXT, old = 14, new = 15, text = "        provideContent { WidgetBody(count) }"),
+        ),
+    )
+
     private const val QUESTION_JSON = """{"call_id":"call-push","id":7,"title":"Run `git push origin fix/widget-refresh`?","options":[{"id":"allow","kind":"allow_once","name":"Allow once"},{"id":"always","kind":"allow_always","name":"Always allow"},{"id":"reject","kind":"reject_once","name":"Deny"}]}"""
 
     private fun studioHomeJson(nowMs: Long): String {

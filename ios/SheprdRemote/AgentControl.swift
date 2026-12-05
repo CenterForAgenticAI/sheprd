@@ -92,6 +92,19 @@ final class AgentControl {
             answer(.done(state(for: computer, model: model)))
         case .unknown:
             answer(.refused(.other))
+        // Retrying shows nothing, so it is allowed behind the lock too.
+        case let .retry(name):
+            var device: String?
+            if let name {
+                guard let named = Self.device(named: name, model: model) else { return answer(.refused(.notFound)) }
+                device = named
+            }
+            model.fleet.retry(only: device)
+            log.notice("an agent on \(computer.name, privacy: .public) asked to retry links")
+            if !locked {
+                banner = Banner(computer: model.displayName(computer), text: "Reconnecting, asked by an agent on \(model.displayName(computer))", note: false)
+            }
+            answer(.done(state(for: computer, model: model)))
         case _ where locked:
             answer(.refused(.locked))
         case .clearGuide:
@@ -142,6 +155,10 @@ final class AgentControl {
             #else
             answer(.refused(.other))
             #endif
+        case let .links(name):
+            guard let links = Self.links(name, model: model) else { return answer(.refused(.notFound)) }
+            log.notice("an agent on \(computer.name, privacy: .public) read the links")
+            answer(.links(links))
         case let .open(screen):
             guard open(screen, on: computer.device, model: model) else { return answer(.refused(.notFound)) }
             log.notice("an agent on \(computer.name, privacy: .public) opened \(String(describing: screen), privacy: .public)")
@@ -223,6 +240,10 @@ final class AgentControl {
             guard Self.lists(workspace, on: device, fleet: model.fleet) else { return false }
             model.pendingTab = .home
             model.pendingWorkspace = WorkspaceKey(device: device, workspace: workspace)
+        case let .computer(name):
+            guard let shown = Self.device(named: name, model: model) else { return false }
+            model.pendingTab = .workspaces
+            model.pendingComputer = shown
         }
         return true
     }
@@ -244,7 +265,7 @@ final class AgentControl {
             lists(workspace, on: device, fleet: fleet) ? .workspace(WorkspaceKey(device: device, workspace: workspace)) : nil
         case let .changes(workspace):
             lists(workspace, on: device, fleet: fleet) ? .changes(WorkspaceKey(device: device, workspace: workspace)) : nil
-        case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace: nil
+        case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace, .computer: nil
         }
     }
 
@@ -304,7 +325,8 @@ final class AgentControl {
 
     static func showsOnly(_ screen: AgentScreen?, device: String, paired: [String]) -> Bool {
         switch screen {
-        case nil: false
+        // A computer's page may be another's.
+        case nil, .computer: false
         case .chat, .term, .workspace, .changes: true
         case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace:
             paired.allSatisfy { $0 == device }

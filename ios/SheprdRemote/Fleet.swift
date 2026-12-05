@@ -37,6 +37,11 @@ final class Fleet {
     }
 
     private(set) var machines: [Machine] = []
+    /// How each computer's addresses fared in its link's latest race, apart
+    /// from `machines` so a retry redraws only the computer's page.
+    private(set) var attempts: [String: AddressAttempts] = [:]
+    /// Each computer's latest link events, for an agent's `sheprd phone links`.
+    @ObservationIgnored private(set) var linkLogs: [String: LinkLog] = [:]
     /// The demo's computers are shown (`DemoFleet`), as none is paired.
     private(set) var demo = false
     private var drafts = DraftMarks<PaneKey>()
@@ -826,6 +831,15 @@ final class Fleet {
         }
     }
 
+    /// Retries `device`'s link now, or every link not online.
+    func retry(only device: String?) {
+        for machine in machines where device.map({ $0 == machine.id }) ?? !Self.isOnline(machine.status) {
+            if let link = links[machine.id] { Task { await link.networkChanged() } }
+        }
+    }
+
+    static func isOnline(_ status: LinkStatus) -> Bool { if case .online = status { true } else { false } }
+
     /// Tells `device` whether its agents may drive the app.
     func setAgentControl(_ allowed: Bool, device: String) {
         Task { await links[device]?.setAgentControl(allowed) }
@@ -839,6 +853,7 @@ final class Fleet {
     private func stopLink(_ device: String) {
         stopRelay(device)
         clients[device] = nil
+        attempts[device] = nil
         readers.removeValue(forKey: device)?.cancel()
         if let link = links.removeValue(forKey: device) { Task { await link.stop() } }
         for store in chats.values where store.key.device == device { store.markStale() }
@@ -849,6 +864,7 @@ final class Fleet {
         switch update {
         case let .status(status):
             log.notice("\(self.machines[index].computer.name, privacy: .public) is \(String(describing: status), privacy: .public)")
+            if status != .connecting, status != machines[index].status { linkLogs[device, default: LinkLog()].add(String(describing: status)) }
             machines[index].status = status
             if status != .connecting, machines[index].lastKnownStatus != status {
                 machines[index].lastKnownStatus = status
@@ -865,6 +881,7 @@ final class Fleet {
             }
             if case .revoked = status { stopLink(device) }
             if case .online = status {
+                if attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }
                 onOnline?(machines[index].computer)
                 reportFailures(of: device)
             }
@@ -876,12 +893,15 @@ final class Fleet {
             }
             // A computer out of reach may be reached through another.
             carrier?.check(machines.map { ($0.computer, $0.status) })
+        case let .attempt(origin, attempt):
+            if attempts[device]?[origin] != attempt { attempts[device, default: AddressAttempts()].record(attempt, for: origin) }
         case let .unreachable(failures):
             // Kept for the computer's log, which shows only silence for
             // this: nothing here reached it.
             let line = "offline from \(Date.now.ISO8601Format()): " + failures.prefix(Self.failuresReported).joined(separator: "; ")
             log.error("\(self.machines[index].computer.name, privacy: .public) \(line, privacy: .public)")
             unreported[device, default: UnreportedFailures()].add(line)
+            for failure in failures.prefix(Self.failuresReported) { linkLogs[device, default: LinkLog()].add(failure) }
         case let .event(.home(home)):
             if let tags = home.tags { onTags?(tags, machines[index].computer) }
             if case let .online(origin) = machines[index].status,

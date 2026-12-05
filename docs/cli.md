@@ -564,6 +564,9 @@ pairs, approves, or changes a setting from here. Remote control must be on.
 | `phone luau DIR [--screen NAME] [--watch]` | Lay a Luau screen's `.luau` files (a folder named as the app's, such as `ios/Luau/pull-requests`) over the ones the app bundles; it reloads keeping its state, and the answer lists what loading found: problems (exits 1), warnings, the last logs. `--watch` pushes again on every save until stopped, prints each answer (one JSON object a line with `--json`), and pushes again every 3 seconds a save the phone did not take, as while it is locked. A debug build of the app only; a TestFlight or App Store build refuses |
 | `phone luau DIR --reset` | Back to the bundled Luau of that screen |
 | `phone share FILE` | Publish a private copy on this computer and print its seven-day iOS chat link. With `--json`, read the `url` field |
+| `phone links [COMPUTER]` | How the phone reaches each paired computer: status, why it is offline, the address in use, and when it was last seen. With COMPUTER (its name on the phone or device id there), also each address's last try (trying, answered, or failed and why) in the order the phone tries them, then the relay, and the phone's recent link log. Refused while the app is locked |
+| `phone retry [COMPUTER]` | The phone retries every link not online at once, or COMPUTER's. Works while the app is locked |
+| `phone open computer COMPUTER` | Show a paired computer's page, with its addresses and their last tries |
 | `phone snapshot [--out FILE]` | A JPEG of what the app shows, written to FILE or printed as a path; the person sees a note that it was taken. Refused while it shows another computer's chat or terminal, or a tab while another computer is paired. A debug build only |
 
 For a screencast, run `sheprd phone share walkthrough.mp4` on the paired
@@ -613,6 +616,8 @@ sheprd phone show "Tests pass; the PR is ready for review"
 sheprd phone luau ios/Luau/pull-requests --watch
 sheprd phone snapshot --out /tmp/phone.jpg
 sheprd phone state --json
+sheprd phone links m4max
+sheprd phone retry m4max
 ```
 
 ### Fleet
