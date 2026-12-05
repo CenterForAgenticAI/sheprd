@@ -1,0 +1,207 @@
+//! Showing the demo on a phone: the remote control daemon, run by the demo
+//! app for its profile alone, and pairing the iOS or Android app, on a
+//! simulator or a device, to it. The daemon reads the demo's made-up core
+//! and chats and nothing else: its environment is the profile's, it sends
+//! no push through the relay, and unless asked for the local network it
+//! listens on this computer only. It starts only when a demo is started
+//! with `--phone`; without it the demo starts no process at all.
+
+use super::{Error, Profile};
+use sheprd_remote_control::control::{self, PairingState, Request, Response};
+use std::{
+    path::PathBuf,
+    process::Child,
+    sync::{Mutex, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// Where the phone reaches the demo's daemon from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reach {
+    /// Simulators and emulators on this computer: loopback only.
+    ThisComputer,
+    /// Phones on the local network as well.
+    Network,
+}
+
+/// What a pairing link is rewritten for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// An iOS simulator, which reaches this computer at `127.0.0.1`.
+    Simulator,
+    /// An Android emulator, which reaches it at `10.0.2.2`.
+    Emulator,
+    /// A phone on the local network, at the address the daemon offers.
+    Device,
+}
+
+/// The daemon the demo app runs, stopped when the app quits.
+static DAEMON: Mutex<Option<Child>> = Mutex::new(None);
+
+/// How long `pair` waits for the phone to claim the link.
+pub(crate) const CLAIM_WAIT: Duration = Duration::from_secs(180);
+
+impl Profile {
+    /// The daemon's state folder: its keys, devices, and control socket.
+    pub(crate) fn remote_dir(&self) -> PathBuf {
+        self.root().join("remote")
+    }
+
+    /// How a phone reaches this demo, when it was started with `--phone`.
+    pub(crate) fn phone(&self) -> Option<Reach> {
+        match std::fs::read_to_string(self.root().join("phone"))
+            .ok()?
+            .trim()
+        {
+            "network" => Some(Reach::Network),
+            _ => Some(Reach::ThisComputer),
+        }
+    }
+
+    pub(super) fn set_phone(&self, reach: Reach) -> std::io::Result<()> {
+        let word = match reach {
+            Reach::ThisComputer => "this_computer",
+            Reach::Network => "network",
+        };
+        std::fs::write(self.root().join("phone"), word)
+    }
+
+    /// The HTTPS port the demo's daemon listens on, once it started.
+    pub(crate) fn phone_port(&self) -> Option<u16> {
+        std::fs::read_to_string(self.root().join("phone-port"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    }
+}
+
+/// In the demo app: starts the remote control daemon for `profile`, when
+/// it asks for one. Its output goes to `remote.log`.
+pub(super) fn start(profile: &Profile) -> Result<(), Error> {
+    let Some(reach) = profile.phone() else {
+        return Ok(());
+    };
+    let binary = crate::bundled::locate("sheprd-remote-control").ok_or(Error::NoDaemon)?;
+    let port = free_port()?;
+    let root = profile.root();
+    let chats = sheprd_chat_protocol::endpoint_dir().ok_or(Error::NoState)?;
+    let mut command = sheprd_client::new_command(binary);
+    command
+        .arg("serve")
+        .arg("--state-dir")
+        .arg(profile.remote_dir())
+        .args(["--port", &port.to_string()])
+        .args([
+            "--bind",
+            match reach {
+                Reach::ThisComputer => "127.0.0.1",
+                Reach::Network => "all",
+            },
+        ])
+        .arg("--herdr-socket")
+        .arg(root.join("herdr-absent.sock"))
+        .arg("--core-socket")
+        .arg(profile.core_socket())
+        .args(["--core-session", "demo", "--no-push-relay"])
+        // Phones show the demo's computer, never this one's host name.
+        .args([
+            "--name",
+            profile
+                .preset()
+                .scenes()
+                .first()
+                .map_or("demo-studio", |scene| scene.host()),
+        ])
+        .arg("--chat-dir")
+        .arg(chats);
+    if reach == Reach::ThisComputer {
+        command.arg("--no-bonjour");
+    }
+    // This process already runs in the profile's environment.
+    let log = std::fs::File::create(root.join("remote.log"))?;
+    command
+        .stdin(std::process::Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log);
+    let child = command.spawn()?;
+    std::fs::write(root.join("phone-port"), port.to_string())?;
+    *DAEMON.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+    Ok(())
+}
+
+/// Stops the daemon the demo app started, if any.
+pub(crate) fn stop() {
+    if let Some(mut child) = DAEMON.lock().unwrap_or_else(PoisonError::into_inner).take() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+/// A port nothing listens on now, picked by the system.
+fn free_port() -> std::io::Result<u16> {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+    Ok(listener.local_addr()?.port())
+}
+
+/// A pairing link for `target`, and the claim answered once a phone makes
+/// it: approves the first phone that claims within `wait`, as the pairing
+/// dialog would. `link` is called with the link as soon as it is known.
+/// Blocking.
+pub(crate) fn pair(
+    profile: &Profile,
+    target: Target,
+    wait: Duration,
+    mut link: impl FnMut(&str),
+) -> Result<String, Error> {
+    let port = profile.phone_port().ok_or(Error::NoPhone)?;
+    let address = control::address(&profile.remote_dir());
+    let offer = match control::request(&address, &Request::Pair).map_err(Error::Pair)? {
+        Response::Offer(offer) => offer,
+        _ => return Err(Error::NoPhone),
+    };
+    let url = match target {
+        Target::Simulator => rehost(&offer.url, &format!("127.0.0.1:{port}")),
+        Target::Emulator => rehost(&offer.url, &format!("10.0.2.2:{port}")),
+        Target::Device => offer.url.clone(),
+    };
+    link(&url);
+    let deadline = Instant::now() + wait;
+    while Instant::now() < deadline {
+        let state = control::request(
+            &address,
+            &Request::Pairing {
+                id: offer.id.clone(),
+            },
+        )
+        .map_err(Error::Pair)?;
+        if let Response::Pairing(PairingState::Claimed {
+            device_name, code, ..
+        }) = state
+        {
+            let approve = Request::Approve {
+                id: offer.id.clone(),
+                allow: true,
+                code,
+                hosts: Vec::new(),
+                declined: Vec::new(),
+                share_github: false,
+                fleet: None,
+            };
+            control::request(&address, &approve).map_err(Error::Pair)?;
+            return Ok(device_name);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(Error::NotClaimed)
+}
+
+/// `url` with its `host:port` replaced by `host`.
+pub(super) fn rehost(url: &str, host: &str) -> String {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return url.to_owned();
+    };
+    let path = rest.find('/').map_or("", |at| &rest[at..]);
+    format!("https://{host}{path}")
+}

@@ -9,10 +9,18 @@ pub enum Error {
     Core(#[from] sheprd_demo::Error),
     #[error("Could not set up the demo profile: {0}")]
     Io(#[from] std::io::Error),
+    #[error("The remote control daemon is not beside Sheprd, so no phone can see the demo")]
+    NoDaemon,
+    #[error("No running demo shows on phones; start one with sheprd demo start --phone")]
+    NoPhone,
     #[error("No state directory: set HOME or XDG_STATE_HOME")]
     NoState,
+    #[error("No phone claimed the pairing link in time")]
+    NotClaimed,
     #[error("No demo is running")]
     NotRunning,
+    #[error("The demo's phone daemon refused: {0}")]
+    Pair(#[source] sheprd_remote_control::control::Error),
     #[error("{} is not a demo profile Sheprd made", .0.display())]
     Profile(PathBuf),
     #[error("The demo could not be asked to quit: {0}")]

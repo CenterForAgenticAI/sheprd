@@ -17,24 +17,30 @@ fn demo_shows_status_by_default_and_takes_each_verb() {
     assert_eq!(
         demo(&["start"]).unwrap(),
         command(DemoCommand::Start {
-            preset: sheprd_demo::Preset::Team
+            preset: sheprd_demo::Preset::Team,
+            phone: None,
         })
     );
     assert_eq!(
         demo(&["start", "--preset", "starter"]).unwrap(),
         command(DemoCommand::Start {
-            preset: sheprd_demo::Preset::Starter
+            preset: sheprd_demo::Preset::Starter,
+            phone: None,
         })
     );
     assert_eq!(demo(&["stop"]).unwrap(), command(DemoCommand::Stop));
     assert_eq!(
         demo(&["reset"]).unwrap(),
-        command(DemoCommand::Reset { preset: None })
+        command(DemoCommand::Reset {
+            preset: None,
+            phone: None,
+        })
     );
     assert_eq!(
         demo(&["reset", "--preset", "warrior"]).unwrap(),
         command(DemoCommand::Reset {
-            preset: Some(sheprd_demo::Preset::Warrior)
+            preset: Some(sheprd_demo::Preset::Warrior),
+            phone: None,
         })
     );
     assert_eq!(
@@ -54,4 +60,39 @@ fn demo_refuses_unknown_verbs_and_misplaced_options() {
     assert!(demo(&["start", "--lines", "5"]).is_err());
     assert!(demo(&["start", "--preset", "huge"]).is_err());
     assert!(demo(&["stop", "--preset", "team"]).is_err());
+}
+
+#[test]
+fn demo_start_takes_a_phone_and_pair_takes_a_target() {
+    use crate::demo::phone::{Reach, Target};
+    let command = |command| ControlCommand::Demo(command);
+    assert_eq!(
+        demo(&["start", "--phone"]).unwrap(),
+        command(DemoCommand::Start {
+            preset: sheprd_demo::Preset::Team,
+            phone: Some(Reach::ThisComputer),
+        })
+    );
+    assert_eq!(
+        demo(&["start", "--phone", "--lan"]).unwrap(),
+        command(DemoCommand::Start {
+            preset: sheprd_demo::Preset::Team,
+            phone: Some(Reach::Network),
+        })
+    );
+    assert_eq!(
+        demo(&["pair"]).unwrap(),
+        command(DemoCommand::Pair {
+            target: Target::Simulator
+        })
+    );
+    assert_eq!(
+        demo(&["pair", "--emulator"]).unwrap(),
+        command(DemoCommand::Pair {
+            target: Target::Emulator
+        })
+    );
+    assert!(demo(&["pair", "--emulator", "--device"]).is_err());
+    assert!(demo(&["pair", "--phone"]).is_err());
+    assert!(demo(&["start", "--device"]).is_err());
 }

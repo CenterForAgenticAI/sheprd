@@ -9,8 +9,12 @@ impl Localize for Error {
             // keep-sorted start
             Self::Core(error) => fl!("error-demo-core", error = error.to_string()),
             Self::Io(error) => fl!("error-demo-io", error = error.to_string()),
+            Self::NoDaemon => fl!("error-demo-no-daemon"),
+            Self::NoPhone => fl!("error-demo-no-phone"),
             Self::NoState => fl!("error-demo-no-state"),
+            Self::NotClaimed => fl!("error-demo-not-claimed"),
             Self::NotRunning => fl!("error-demo-not-running"),
+            Self::Pair(error) => fl!("error-demo-pair", error = error.to_string()),
             Self::Profile(path) => fl!("error-demo-profile", path = path.display().to_string()),
             Self::Quit(error) => fl!("error-demo-quit", error = error.to_string()),
             Self::Unsupported => fl!("error-demo-unsupported"),

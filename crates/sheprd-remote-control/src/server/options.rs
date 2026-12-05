@@ -45,6 +45,9 @@ pub struct Options {
     /// environment may lack the shell's `XDG_CONFIG_HOME`.
     pub herdr_socket: Option<PathBuf>,
     pub live_activities: ActivityDetail,
+    /// The name paired phones show for this computer; its host name when
+    /// none is given.
+    pub name: Option<String>,
     pub port: u16,
     pub privacy: Privacy,
     /// Whether APNs pushes go through the Sheprd push relay, the only way
@@ -273,6 +276,8 @@ starts it when Remote control is on.
 Options:
   --state-dir DIR          Where keys, devices, and certificates live (required)
   --port N                 HTTPS port (default 7443)
+  --name NAME              The name paired phones show for this computer
+                           (default: its host name)
   --bind all|ADDRESS       Listen on every interface (default) or one address
   --cert FILE --key FILE   Use this certificate chain and key instead of the
                            daemon's own certificate authority
@@ -470,6 +475,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
     let mut github_hosts = Vec::new();
     let mut push_relay = true;
     let mut relays = Vec::new();
+    let mut computer = None;
     while let Some(arg) = args.next() {
         let name = arg.to_str().unwrap_or_default().to_owned();
         let mut value = |option: &'static str| args.next().ok_or(ParseError::Missing(option));
@@ -480,6 +486,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         };
         match name.as_str() {
             "--state-dir" => state_dir = Some(PathBuf::from(value("--state-dir")?)),
+            "--name" => computer = Some(text(value("--name")?, "--name")?),
             "--port" => {
                 port = text(value("--port")?, "--port")?
                     .parse()
@@ -618,6 +625,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Invocation, Par
         github_hosts,
         herdr_socket,
         live_activities,
+        name: computer,
         port,
         privacy,
         push_relay,

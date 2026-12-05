@@ -226,6 +226,14 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     });
     cx.on_action(|_: &crate::actions::ResetDemo, cx| crate::demo::ui::reset(cx));
     cx.on_action(|_: &crate::actions::ExitDemo, cx| cx.quit());
+    // The demo's phone daemon is the demo app's own child: it ends with it.
+    if crate::demo::active() {
+        cx.on_app_quit(|_| {
+            crate::demo::phone::stop();
+            async {}
+        })
+        .detach();
+    }
     cx.on_action(|action: &crate::actions::TogglePseudoLocale, cx| {
         crate::i18n::toggle_pseudo(action.pseudo, cx);
     });

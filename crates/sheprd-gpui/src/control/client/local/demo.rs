@@ -10,6 +10,11 @@ use serde::Serialize;
 struct Shown {
     profile: String,
     preset: &'static str,
+    /// How a phone reaches it, when it shows on phones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phone: Option<demo::phone::Reach>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    phone_port: Option<u16>,
     running: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pid: Option<u32>,
@@ -21,6 +26,8 @@ fn shown(profile: &demo::Profile) -> Shown {
     Shown {
         profile: profile.root().display().to_string(),
         preset: profile.preset().name(),
+        phone: profile.phone(),
+        phone_port: profile.phone_port(),
         running: profile.running(),
         pid: profile.pid(),
         journal: profile.journal().display().to_string(),
@@ -31,7 +38,7 @@ fn shown(profile: &demo::Profile) -> Shown {
 pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Output> {
     let home = demo::home()?;
     match command {
-        DemoCommand::Start { preset } => started(&demo::launch(&home, preset)?),
+        DemoCommand::Start { preset, phone } => started(&demo::launch(&home, preset, phone)?),
         DemoCommand::Status => {
             let all: Vec<Shown> = demo::profiles(&home).iter().map(shown).collect();
             let text = if all.is_empty() {
@@ -63,18 +70,21 @@ pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Ou
                 &stopped,
             )
         }
-        DemoCommand::Reset { preset } => {
+        DemoCommand::Reset { preset, phone } => {
+            let newest = demo::profiles(&home).into_iter().next();
             let preset = preset
-                .or_else(|| demo::profiles(&home).first().map(demo::Profile::preset))
+                .or_else(|| newest.as_ref().map(demo::Profile::preset))
                 .unwrap_or_default();
+            let phone = phone.or_else(|| newest.as_ref().and_then(demo::Profile::phone));
             // Nothing running is fine: reset then just starts one.
             match stop(&home) {
                 Ok(_) | Err(crate::Error::Demo(demo::Error::NotRunning)) => {}
                 Err(error) => return Err(error),
             }
-            started(&demo::launch(&home, preset)?)
+            started(&demo::launch(&home, preset, phone)?)
         }
         DemoCommand::Journal { lines } => journal(&home, lines),
+        DemoCommand::Pair { target } => pair(&home, target),
     }
 }
 
@@ -132,4 +142,23 @@ fn journal(home: &std::path::Path, lines: usize) -> crate::Result<Output> {
         .collect::<Vec<_>>()
         .join("\n");
     Output::data(shown, &entries)
+}
+
+/// Prints a pairing link for the newest running demo that shows on phones
+/// as soon as there is one, then approves the phone that claims it.
+fn pair(home: &std::path::Path, target: demo::phone::Target) -> crate::Result<Output> {
+    let profile = demo::profiles(home)
+        .into_iter()
+        .find(|profile| profile.phone().is_some() && profile.running())
+        .ok_or(demo::Error::NoPhone)?;
+    let device = demo::phone::pair(&profile, target, demo::phone::CLAIM_WAIT, |link| {
+        // The phone needs the link before this command can answer.
+        // i18n: data
+        eprintln!("Open this pairing link on the phone; it is approved once claimed:\n{link}");
+    })?;
+    Output::data(
+        // i18n: data
+        format!("Paired {device} with the demo"),
+        &serde_json::json!({ "device": device }),
+    )
 }

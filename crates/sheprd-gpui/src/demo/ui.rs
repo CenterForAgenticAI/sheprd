@@ -122,10 +122,9 @@ fn flash_all(flash: &Flash, cx: &mut App) {
 /// started.
 pub(crate) fn try_demo(preset: sheprd_demo::Preset, cx: &mut App) {
     flash_all(&Flash::hint(fl!("demo-starting")), cx);
-    let started =
-        cx.background_spawn(
-            async move { super::home().and_then(|home| super::launch(&home, preset)) },
-        );
+    let started = cx.background_spawn(async move {
+        super::home().and_then(|home| super::launch(&home, preset, None))
+    });
     cx.spawn(async move |cx| {
         let result = started.await;
         cx.update(|cx| match result {
@@ -147,10 +146,11 @@ pub(crate) fn reset(cx: &mut App) {
     }
     cx.refresh_windows();
     let preset = super::preset().unwrap_or_default();
-    let started =
-        cx.background_spawn(
-            async move { super::home().and_then(|home| super::launch(&home, preset)) },
-        );
+    // A fresh demo shows on phones as this one did.
+    let phone = super::current().and_then(super::Profile::phone);
+    let started = cx.background_spawn(async move {
+        super::home().and_then(|home| super::launch(&home, preset, phone))
+    });
     cx.spawn(async move |cx| {
         let result = started.await;
         cx.update(|cx| match result {

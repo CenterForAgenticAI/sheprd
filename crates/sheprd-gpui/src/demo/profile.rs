@@ -239,7 +239,11 @@ fn clean(home: &Path) {
 /// clearing away old profiles no demo runs in. Blocking: run it off the UI
 /// thread.
 #[cfg(unix)]
-pub(crate) fn launch(home: &Path, preset: sheprd_demo::Preset) -> Result<Profile, Error> {
+pub(crate) fn launch(
+    home: &Path,
+    preset: sheprd_demo::Preset,
+    phone: Option<super::phone::Reach>,
+) -> Result<Profile, Error> {
     clean(home);
     let stamp = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -247,6 +251,9 @@ pub(crate) fn launch(home: &Path, preset: sheprd_demo::Preset) -> Result<Profile
     let profile = Profile::new(home.join(format!("{stamp:x}-{:x}", std::process::id())));
     profile.create()?;
     std::fs::write(profile.root.join("preset"), preset.name())?;
+    if let Some(reach) = phone {
+        profile.set_phone(reach)?;
+    }
     let mut command = sheprd_client::new_command(std::env::current_exe()?);
     command.arg(FLAG).env_clear();
     for name in KEPT {
@@ -272,6 +279,10 @@ pub(crate) fn launch(home: &Path, preset: sheprd_demo::Preset) -> Result<Profile
 }
 
 #[cfg(not(unix))]
-pub(crate) fn launch(_home: &Path, _preset: sheprd_demo::Preset) -> Result<Profile, Error> {
+pub(crate) fn launch(
+    _home: &Path,
+    _preset: sheprd_demo::Preset,
+    _phone: Option<super::phone::Reach>,
+) -> Result<Profile, Error> {
     Err(Error::Unsupported)
 }

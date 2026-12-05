@@ -11,6 +11,7 @@
 // i18n: migrated
 
 mod error;
+pub(crate) mod phone;
 mod profile;
 pub(crate) mod ui;
 mod window;
@@ -117,17 +118,19 @@ pub(crate) fn enter(args: &mut Vec<OsString>) -> Option<ExitCode> {
         return None;
     }
     args.remove(0);
-    let preset = match preset_option(args) {
-        Ok(preset) => preset,
-        Err(name) => {
-            // i18n: data
-            eprintln!("sheprd --demo: unknown preset {name:?}; use starter, team, or warrior");
+    let (preset, phone) = match options(args) {
+        Ok(options) => options,
+        Err(word) => {
+            eprintln!(
+                // i18n: data
+                "sheprd --demo: {word:?} is not --preset starter|team|warrior, --phone, or --lan"
+            );
             return Some(ExitCode::from(2));
         }
     };
     let result = match std::env::var_os(profile::VARIABLE) {
         None => home()
-            .and_then(|home| launch(&home, preset))
+            .and_then(|home| launch(&home, preset, phone))
             .map(|profile| {
                 // i18n: data
                 println!("Started the Sheprd demo in {}", profile.root().display());
@@ -142,19 +145,43 @@ pub(crate) fn enter(args: &mut Vec<OsString>) -> Option<ExitCode> {
     })
 }
 
-/// `--preset NAME` at the head of `args`, taken from them; the team when
-/// none is given, and the name when it is none of the presets.
-fn preset_option(args: &mut Vec<OsString>) -> Result<sheprd_demo::Preset, String> {
-    if args.first().is_none_or(|arg| arg != "--preset") {
-        return Ok(sheprd_demo::Preset::default());
+/// The launcher's options at the head of `args`, taken from them:
+/// `--preset NAME` (the team when none), and `--phone`, with `--lan` for
+/// phones on the local network too. The first word that is none of them,
+/// or a preset no demo has, is the error.
+fn options(
+    args: &mut Vec<OsString>,
+) -> Result<(sheprd_demo::Preset, Option<phone::Reach>), String> {
+    let mut preset = sheprd_demo::Preset::default();
+    let (mut phone, mut lan) = (false, false);
+    while let Some(word) = args.first().map(|arg| arg.to_string_lossy().into_owned()) {
+        match word.as_str() {
+            "--preset" => {
+                args.remove(0);
+                let name = if args.is_empty() {
+                    String::new()
+                } else {
+                    args.remove(0).to_string_lossy().into_owned()
+                };
+                preset = sheprd_demo::Preset::parse(&name).ok_or(name)?;
+            }
+            "--phone" => {
+                args.remove(0);
+                phone = true;
+            }
+            "--lan" => {
+                args.remove(0);
+                lan = true;
+            }
+            _ => break,
+        }
     }
-    args.remove(0);
-    let name = if args.is_empty() {
-        String::new()
-    } else {
-        args.remove(0).to_string_lossy().into_owned()
+    let reach = match (phone || lan, lan) {
+        (false, _) => None,
+        (true, false) => Some(phone::Reach::ThisComputer),
+        (true, true) => Some(phone::Reach::Network),
     };
-    sheprd_demo::Preset::parse(&name).ok_or(name)
+    Ok((preset, reach))
 }
 
 /// Inside the demo app: seals it off and starts its core.
@@ -198,6 +225,7 @@ fn start(profile: Profile) -> Result<(), Error> {
     // Tells `sheprd demo status` and the opt-in demo check which process
     // to look at.
     std::fs::write(profile.root().join("pid"), std::process::id().to_string())?;
+    phone::start(&profile)?;
     let _ = ACTIVE.set(Active {
         profile,
         preset,

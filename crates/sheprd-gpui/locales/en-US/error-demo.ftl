@@ -4,7 +4,12 @@
 error-demo-core = Could not run the demo's made-up core: { $error }
 # $error is the system's text.
 error-demo-io = Could not set up the demo profile: { $error }
+error-demo-no-daemon = The remote control daemon is not beside Sheprd, so no phone can see the demo
+error-demo-no-phone = No running demo shows on phones; start one with sheprd demo start --phone
 error-demo-no-state = No state directory: set HOME or XDG_STATE_HOME
+error-demo-not-claimed = No phone claimed the pairing link in time
+# $error is the daemon's or the system's text.
+error-demo-pair = The demo's phone daemon refused: { $error }
 error-demo-not-running = No demo is running
 # $path is a folder.
 error-demo-profile = { $path } is not a demo profile Sheprd made

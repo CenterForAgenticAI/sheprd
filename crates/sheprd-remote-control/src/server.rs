@@ -216,7 +216,7 @@ pub async fn run(options: Options) -> Result<()> {
         authority,
         changes: Default::default(),
         creations: Default::default(),
-        computer: options::computer_name(),
+        computer: options.name.clone().unwrap_or_else(options::computer_name),
         connected: Mutex::new(HashMap::new()),
         drivers: Default::default(),
         labels: web::labels::Labels::load(&options.state_dir),

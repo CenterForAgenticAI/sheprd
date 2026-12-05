@@ -41,6 +41,19 @@ Status, 2026-12-05:
   - Chosen from the Try the Demo submenu, `sheprd demo start|reset
     --preset`, or `sheprd --demo --preset`, and saved in the profile's
     `preset` file. The banner names it.
+- **Phones** (the owner's ask, 2026-12-05): `sheprd demo start --phone
+  [--lan]` has the demo app run `sheprd-remote-control serve` as its own
+  child. It runs in the profile's environment with its state in
+  `remote/`, the demo's core and chats, `--name` of the demo's computer,
+  `--no-push-relay`, and on loopback with `--no-bonjour` unless `--lan`.
+  The daemon stops when the demo quits. `sheprd demo pair
+  --simulator|--emulator|--device` prints the link, rehosted for the
+  target, and approves the claim as the pairing dialog would.
+  - **Verified:** the iOS app on a fresh iPhone 17 Pro simulator (iOS 26.5)
+    pairs and shows the demo's needs-you, done, working, and idle rows.
+  - **Not verified:** Android, because there is no Android SDK on the
+    development Mac.
+  - Without `--phone`, the demo still starts no process.
 - **Performance finding from warrior** (debug build): the app sits near 100%
   CPU while idle. Each attached herdr-core terminal's worker waits in
   `sheprd_core_client::stream::Route::take` through crossbeam's
