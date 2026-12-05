@@ -33,6 +33,10 @@ fn every_step_has_its_sentence() {
                     step,
                     source: json(),
                 },
+                Error::Tmux {
+                    step,
+                    source: "server exited".into(),
+                },
             ]
         })
         .collect();
@@ -70,6 +74,7 @@ fn every_variant_has_a_message() {
             panes: 17,
             most: 16,
         },
+        Error::TmuxMissing { host: host() },
         Error::SessionWorkspaceLeftBehind {
             workspace_id: "w-12".into(),
             cause: Box::new(Error::PaneGone),

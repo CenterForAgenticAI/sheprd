@@ -104,7 +104,7 @@ fn pane_trees_become_split_trees() {
 /// answers for `t1` only, `kill` does not know `t9`, `run` starts `t5`, and
 /// `--version` fails once `$HOME/broken` exists.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn fake_core() -> (tempfile::TempDir, Host) {
+pub(in crate::teleport) fn fake_core() -> (tempfile::TempDir, Host) {
     use std::os::unix::fs::PermissionsExt;
     let home = tempfile::tempdir().unwrap();
     let bin = home.path().join(".local/bin");

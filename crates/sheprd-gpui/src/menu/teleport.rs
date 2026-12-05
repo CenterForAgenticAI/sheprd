@@ -175,7 +175,8 @@ impl SheprdWindow {
                 .collect();
             (Keeping::Herdr1, label, tab_labels)
         };
-        // The workspace's Herdr 2 tabs, whose terminals the host's core runs.
+        // The workspace's Herdr 2 and tmux tabs, whose terminals the host's
+        // core or tmux server runs.
         let moving = core_tabs(cx, &crate::browser::scope(selected), &target.id);
         let source = Source {
             place: Place {
@@ -191,7 +192,7 @@ impl SheprdWindow {
             branch: target.branch.clone(),
             tab_labels,
             core_tabs: moving.iter().map(|(_, panes)| panes.clone()).collect(),
-            core_preferred: self.config.herdr_2_terminals,
+            terminals: self.config.terminal_backend,
         };
         // Every enabled host, connected or not: Teleport reaches each over its
         // own SSH. A connected host's snapshot saves a round trip; the others

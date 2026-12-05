@@ -11,8 +11,9 @@ use crate::teleport::{
     provision::Arrival,
     remote::MatchReason,
     snapshot::{HostSnapshot, ProcessInfo, ProcessInfoResult, SnapshotResult},
+    terminals::{self, tab_backend},
 };
-use sheprd_backend::Generation;
+use sheprd_backend::TerminalBackend;
 use sheprd_client::shell_quote;
 use sheprd_session::{Keeper, panes::MAX_PANES};
 use std::{collections::HashMap, sync::atomic::AtomicBool};
@@ -47,11 +48,11 @@ pub struct PanePlan {
 
 #[derive(Debug, Clone)]
 pub struct TabPlan {
-    /// Which Herdr runs the source tab's terminals, and so how its agents
+    /// Which backend runs the source tab's terminals, and so how its agents
     /// are asked for notes and its programs stopped.
-    pub generation: Generation,
-    /// Which Herdr runs it on the destination; see `destination_generation`.
-    pub into: Generation,
+    pub generation: TerminalBackend,
+    /// Which backend runs it on the destination; see `destination_backend`.
+    pub into: TerminalBackend,
     pub label: Option<String>,
     pub tree: Node,
     pub panes: Vec<PanePlan>,
@@ -216,13 +217,14 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
             Some((id.clone(), Work::classify(pane, &process), cwd))
         })
         .collect();
-    // The app's Herdr 2 tabs in the workspace, read from the host's core.
-    let core_terminals = core::terminals(host, &core::ids(&source.core_tabs), cancelled)?;
+    // The app's Herdr 2 and tmux tabs in the workspace, read from the
+    // backend that runs each.
+    let app_ids = core::ids(&source.core_tabs);
     // Explicitly absent evidence permits handoff. Malformed or stale evidence,
     // transport failures and unmapped configuration must not masquerade as it.
-    let sessions = core::sessions(host, &core_terminals, cancelled)?;
-    works.extend(core::ids(&source.core_tabs).into_iter().map(|id| {
-        let terminal = core_terminals.get(&id).cloned().unwrap_or_default();
+    let (app_terminals, sessions) = terminals::read(host, &app_ids, cancelled)?;
+    works.extend(app_ids.into_iter().map(|id| {
+        let terminal = app_terminals.get(&id).cloned().unwrap_or_default();
         let (work, cwd) = (
             core::work(&terminal, sessions.sessions.get(&id)),
             terminal.cwd(),
@@ -253,36 +255,46 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
         _ => GitHubAccess::Direct,
     };
 
-    // Where the app keeps the workspaces, every tab moves into Herdr 2.
+    // Where the app keeps the workspaces, every tab moves into a backend
+    // the app runs: Herdr 1 has no workspace there.
     let kept = destination.lands_in == Keeper::App;
-    let wants_core = kept || source.core_preferred || !source.core_tabs.is_empty();
-    let core_there = wants_core && core::available(&destination.place.host, cancelled)?;
-    if kept && !core_there {
-        return Err(Error::CoreMissing {
-            host: destination.place.label.clone(),
-        });
-    }
-    let preferred = kept || source.core_preferred;
-    let into = |generation| destination_generation(generation, core_there, preferred);
+    let sources: Vec<TerminalBackend> = std::iter::repeat_n(TerminalBackend::Herdr, tabs.len())
+        .chain(source.core_tabs.iter().map(tab_backend))
+        .collect();
+    let there = Backends::probe(
+        &destination.place.host,
+        &wanted(&sources, source.terminals, kept),
+        cancelled,
+    )?;
+    let into = |backend| {
+        destination_backend(backend, source.terminals, kept, |b| there.has(b)).ok_or_else(|| {
+            let host = destination.place.label.clone();
+            match source.terminals {
+                TerminalBackend::Tmux => Error::TmuxMissing { host },
+                _ => Error::CoreMissing { host },
+            }
+        })
+    };
     let mut notes = 0;
     let mut planned: Vec<TabPlan> = tabs
         .iter()
         .map(|tab| {
             let node = tab_tree(&snapshot, tab);
             let label = source.tab_labels.get(&tab.tab_id).cloned();
-            let moves = (Generation::Herdr1, into(Generation::Herdr1));
+            let moves = (TerminalBackend::Herdr, into(TerminalBackend::Herdr)?);
             plan_tree(moves, kept, label, node, &works, &installed, &mut notes)
         })
         .collect::<Result<_>>()?;
     for panes in &source.core_tabs {
-        let moves = (Generation::Herdr2, into(Generation::Herdr2));
+        let from = tab_backend(panes);
+        let moves = (from, into(from)?);
         let tree = core::tree(panes);
         planned.push(plan_tree(
             moves, kept, None, tree, &works, &installed, &mut notes,
         )?);
     }
     for tab in &mut planned {
-        if tab.generation == Generation::Herdr2 {
+        if tab.generation != TerminalBackend::Herdr {
             for pane in &mut tab.panes {
                 pane.binding = sessions.bindings.get(&pane.pane_id).cloned();
             }
@@ -301,15 +313,70 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
     })
 }
 
-/// Which Herdr a tab run by `generation` here runs in on the destination.
-/// A Herdr 2 tab stays in Herdr 2, and with Herdr 2 `preferred` for new
-/// tabs every tab moves into it, wherever the destination runs a core;
-/// without one, every tab goes to its Herdr 1.
-fn destination_generation(generation: Generation, core_there: bool, preferred: bool) -> Generation {
-    if core_there && (preferred || generation == Generation::Herdr2) {
-        Generation::Herdr2
+/// Where a tab run by `backend` here runs on the destination: in its own
+/// backend when that is Herdr 2 or tmux and the destination has it, else in
+/// the one new terminals use (`preferred`) when that is Herdr 2 or tmux and
+/// there, else in Herdr 1. A workspace the app keeps holds no Herdr 1 tab, so
+/// there any backend the app runs will do. `None` when none is there.
+fn destination_backend(
+    backend: TerminalBackend,
+    preferred: TerminalBackend,
+    kept: bool,
+    has: impl Fn(TerminalBackend) -> bool,
+) -> Option<TerminalBackend> {
+    candidates(backend, preferred, kept).find(|candidate| has(*candidate))
+}
+
+fn candidates(
+    backend: TerminalBackend,
+    preferred: TerminalBackend,
+    kept: bool,
+) -> impl Iterator<Item = TerminalBackend> {
+    let app = |b: TerminalBackend| (b != TerminalBackend::Herdr).then_some(b);
+    let rest: &[TerminalBackend] = if kept {
+        &[TerminalBackend::Core, TerminalBackend::Tmux]
     } else {
-        Generation::Herdr1
+        &[TerminalBackend::Herdr]
+    };
+    app(backend)
+        .into_iter()
+        .chain(app(preferred))
+        .chain(rest.iter().copied())
+}
+
+/// The backends a review may place tabs in, so only those are probed.
+fn wanted(
+    sources: &[TerminalBackend],
+    preferred: TerminalBackend,
+    kept: bool,
+) -> Vec<TerminalBackend> {
+    let mut wanted: Vec<TerminalBackend> = Vec::new();
+    for source in sources {
+        for candidate in candidates(*source, preferred, kept) {
+            if !wanted.contains(&candidate) {
+                wanted.push(candidate);
+            }
+        }
+    }
+    wanted
+}
+
+/// Which backends a destination runs, probed once per review.
+struct Backends(Vec<TerminalBackend>);
+
+impl Backends {
+    fn probe(host: &Host, wanted: &[TerminalBackend], cancelled: &AtomicBool) -> Result<Self> {
+        let mut found = Vec::new();
+        for backend in wanted {
+            if terminals::available(host, *backend, cancelled)? {
+                found.push(*backend);
+            }
+        }
+        Ok(Self(found))
+    }
+
+    fn has(&self, backend: TerminalBackend) -> bool {
+        self.0.contains(&backend)
     }
 }
 
@@ -330,12 +397,12 @@ fn tab_tree(snapshot: &HostSnapshot, tab: &crate::teleport::snapshot::Tab) -> No
 }
 
 /// What each pane of one source tab, laid out as `node`, becomes, as it
-/// moves `from` one Herdr `into` one on the destination. A tab with more
-/// panes than a Herdr 2 tab holds stays in Herdr 1, unless it lands in a
-/// workspace the app `kept`, which holds only Herdr 2 tabs: there the move
-/// is refused before anything changes.
+/// moves from one backend `into` one on the destination. A tab with more
+/// panes than an app tab holds stays in Herdr 1, unless it lands in a
+/// workspace the app `kept`, which holds only app tabs: there the move is
+/// refused before anything changes.
 fn plan_tree(
-    (generation, into): (Generation, Generation),
+    (generation, into): (TerminalBackend, TerminalBackend),
     kept: bool,
     label: Option<String>,
     node: Node,
@@ -351,7 +418,7 @@ fn plan_tree(
         });
     }
     let into = if slots.len() > MAX_PANES {
-        Generation::Herdr1
+        TerminalBackend::Herdr
     } else {
         into
     };
@@ -359,11 +426,20 @@ fn plan_tree(
         .into_iter()
         .filter_map(|id| {
             let (_, work, cwd) = works.iter().find(|(pane, ..)| *pane == id)?;
-            let action = plan_action(work, installed, || {
+            let mut note = || {
                 let path = handoff_path(*notes);
                 *notes += 1;
                 path
-            });
+            };
+            let action = match plan_action(work, installed, &mut note) {
+                // A resume that could never be confirmed there would only
+                // fail the move once the agent started: hand off instead.
+                Action::Resume(agent) if !confirms_resume(into, agent) => Action::Handoff {
+                    note: note(),
+                    to: agent,
+                },
+                action => action,
+            };
             Some(PanePlan {
                 binding: None,
                 pane_id: id,
@@ -380,6 +456,13 @@ fn plan_tree(
         tree: node,
         panes,
     })
+}
+
+/// Whether a destination terminal in `backend` can show that `agent` resumed
+/// the session it was given. tmux reports no agent's session; only Claude
+/// Code records its own, which Teleport reads.
+fn confirms_resume(backend: TerminalBackend, agent: AgentKind) -> bool {
+    backend != TerminalBackend::Tmux || agent == AgentKind::Claude
 }
 
 #[cfg(test)]

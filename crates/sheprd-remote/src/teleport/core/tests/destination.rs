@@ -28,20 +28,6 @@ fn a_destination_core_starts_shells_and_types_their_programs() {
 }
 
 #[test]
-fn terminals_of_an_unfinished_move_end_and_kept_ones_stay() {
-    let (home, host) = fake_core();
-    let mut spawned = Spawned::new(&host);
-    spawned.push("t5".into());
-    spawned.push("t6".into());
-    drop(spawned);
-    assert_eq!(calls(&home), ["kill --json t5", "kill --json t6"]);
-    let mut spawned = Spawned::new(&host);
-    spawned.push("t7".into());
-    spawned.keep();
-    assert_eq!(calls(&home).len(), 2);
-}
-
-#[test]
 fn split_trees_become_the_destinations_panes() {
     let mut panes = Panes::single(id("a"));
     panes.split(&id("a"), Axis::Row, id("b")).unwrap();
