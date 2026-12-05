@@ -123,6 +123,10 @@ impl PendingSend {
             .queue
             .iter()
             .any(|delivery| carries(delivery.pending.as_ref(), &self.live))
+            || deliveries
+                .typing
+                .iter()
+                .any(|typing| typing.carries(&self.live))
         {
             Some(Queued::UntilIdle)
         } else if feedback.is_some_and(|feedback| feedback.holds(&self.live)) {
@@ -229,6 +233,9 @@ struct Delivery {
 pub(crate) struct Deliveries {
     queue: Vec<Delivery>,
     reveal: Option<reveal::Reveal>,
+    /// Batches on their way into herdr-core agents.
+    typing: Vec<core::Typing>,
+    next_typing: u64,
 }
 
 impl Deliveries {
@@ -590,6 +597,7 @@ impl SheprdWindow {
 
     /// Pastes held notes into agents that became idle. Runs every tick.
     pub(crate) fn poll_deliveries(&mut self, cx: &mut Context<Self>) {
+        self.poll_typing(cx);
         if self.deliveries.queue.is_empty() {
             return;
         }
