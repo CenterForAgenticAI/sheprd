@@ -17,6 +17,7 @@ agent-notes-copied-no-agent = No agent to send to, so the notes were copied
 agent-notes-sent-waiting = Notes sent to the waiting agent
 agent-notes-will-send = Notes will go to the agent once it is idle
 agent-notes-sent = Notes sent to the agent
+agent-notes-unconfirmed = The agent may already have the notes; check before sending them again
 agent-notes-session-not-shown = The agent's session is not shown here; notes copied
 agent-notes-daemon-not-selected = The original daemon is not selected; pending notes copied
 # Notes no agent took, kept for the agent to fetch: $reason says why.

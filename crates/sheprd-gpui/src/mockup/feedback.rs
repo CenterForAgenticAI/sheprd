@@ -1,6 +1,7 @@
 //! What "Send to agent" hands back: the user's picks and notes as Markdown.
-//! They go to the agent's pane through the running Sheprd, as page notes
-//! do, or else to a file written whole so a waiting agent never reads half.
+//! They go to the agent's chat as its next prompt, or to its pane or
+//! terminal through the running Sheprd, as page notes do, or else to a file
+//! written whole so a waiting agent never reads half.
 use crate::control::NotesTo;
 use std::{
     io::Write,
@@ -73,13 +74,14 @@ impl Report<'_> {
     }
 }
 
-/// Hands notes to the agent in this process's Herdr pane.
+/// Hands notes to the agent that started this process.
 pub(super) type SendNotes = fn(String) -> crate::Result<NotesTo>;
 
 /// Where "Send to agent" put the notes.
 #[derive(Debug)]
 pub(super) enum Sent {
-    /// To the agent, through the window showing its pane.
+    /// To the agent: its chat's next prompt, or through the window
+    /// showing its pane or terminal.
     Agent,
     /// Held by Sheprd for `browser feedback` rather than queued to an agent.
     Kept,
@@ -130,6 +132,7 @@ pub(super) fn deliver(
         crate::Error::Control(crate::control::Error::Rejected { code, .. }) => {
             *code != crate::control::ErrorCode::Timeout
         }
+        crate::Error::ChatPullRequests(error) => error.undelivered(),
         _ => false,
     };
     if !rejected {
