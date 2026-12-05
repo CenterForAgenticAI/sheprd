@@ -33,7 +33,8 @@ fn every_topic_reaches_the_view() {
          return herdr.mod {{ watch = {{ {watch} }}, view = function(_, app)\n\
            return ui.text(app.hosts[1].name .. app.workspaces[1].tabs[1].name\n\
              .. app.agents.idle[1].name .. app.focus.host .. app.usage[1].used\n\
-             .. app.pull_request.number)\n\
+             .. app.pull_request.number .. app.workspaces[1].keeper\n\
+             .. app.workspaces[1].tabs[1].backend .. app.agents.idle[1].backend)\n\
          end }}"
     );
     let state = State {
@@ -47,10 +48,12 @@ fn every_topic_reaches_the_view() {
             host: "h".to_owned(),
             name: "W".to_owned(),
             focused: true,
+            keeper: Keeper::Sheprd,
             tabs: vec![Tab {
                 id: "t".to_owned(),
                 name: "T".to_owned(),
                 focused: true,
+                backend: Backend::Tmux,
             }],
         }],
         agents: vec![Agent {
@@ -59,6 +62,7 @@ fn every_topic_reaches_the_view() {
             workspace: "w".to_owned(),
             name: "A".to_owned(),
             status: AgentStatus::Idle,
+            backend: Backend::Core,
         }],
         focus: Some(Focus {
             host: "F".to_owned(),
@@ -85,5 +89,6 @@ fn every_topic_reaches_the_view() {
         .unwrap()
         .view(&state, SystemTime::UNIX_EPOCH)
         .unwrap();
-    assert_eq!(node, Some(text("HTAF0.57")));
+    // Who keeps the workspace, and what runs its tab and its agent.
+    assert_eq!(node, Some(text("HTAF0.57sheprdtmuxcore")));
 }

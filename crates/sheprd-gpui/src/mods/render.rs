@@ -159,6 +159,16 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         self.leave_mod_app(window, cx);
+        // A workspace Sheprd keeps has no Herdr 1 panes: a pane command with
+        // none of its own panes to act on would do nothing, so say so.
+        if self.kept_in_front().is_some()
+            && crate::core_terminals::acts_on_panes(command)
+            && self.core_command_pane(window, cx).is_none()
+        {
+            let message = crate::i18n::fl!("error-mods-command-unavailable");
+            self.show_flash(crate::window::Flash::warning(message), cx);
+            return;
+        }
         self.command(command, window, cx);
     }
 

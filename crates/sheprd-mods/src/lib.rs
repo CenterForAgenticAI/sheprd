@@ -50,7 +50,8 @@ pub use pace::Pace;
 pub use runtime::{Limits, LogLine, Mod};
 pub use source::{MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, Sources, Stamp};
 pub use state::{
-    Agent, AgentStatus, Focus, Host, PullRequest, State, Tab, Topic, Usage, Workspace,
+    Agent, AgentStatus, Backend, Focus, Host, Keeper, PullRequest, State, Tab, Topic, Usage,
+    Workspace,
 };
 
 #[cfg(test)]

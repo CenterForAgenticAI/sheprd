@@ -32,3 +32,14 @@ fn another_hosts_workspace_keeps_the_focus_its_herdr_reports(cx: &mut gpui::Test
         })
     });
 }
+
+#[test]
+fn an_agent_names_the_backend_running_its_pane() {
+    use super::super::state::pane_backend;
+    use sheprd_mods::Backend;
+    use sheprd_session::Keeper;
+    assert_eq!(pane_backend(Keeper::Herdr1, "w1-p2"), Backend::Herdr);
+    assert_eq!(pane_backend(Keeper::App, "t3"), Backend::Core);
+    let tmux = "tmux-00000000-0000-4000-8000-000000000001";
+    assert_eq!(pane_backend(Keeper::App, tmux), Backend::Tmux);
+}
