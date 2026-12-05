@@ -16,7 +16,6 @@ remote-share-tools-on = 도구가 출력한 텍스트 포함
 remote-share-tools-note = 파일 경로, 변경 내역(diff), 이미지, 터미널 핸들은 항상 제외합니다.
 remote-share-expiry-label = 링크 만료까지
 remote-share-expiry-15m = 15분
-remote-share-expiry-30m = 30분
 remote-share-expiry-1h = 1시간
 remote-share-relay-label = 릴레이
 remote-share-relay-none = 수신 대기 중인 릴레이가 없습니다. 링크를 만들려면 설정 > 원격 제어에서 릴레이를 구성하세요.
