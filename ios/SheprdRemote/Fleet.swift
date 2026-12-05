@@ -50,6 +50,9 @@ final class Fleet {
     /// the same one, and only the last to close stops watching it.
     @ObservationIgnored private var chatViewers: [PaneKey: Int] = [:]
     @ObservationIgnored private var termViewers: [PaneKey: Int] = [:]
+    /// The screens showing each chat or terminal in a window in front:
+    /// one left open in a background iPad window does not count.
+    @ObservationIgnored private var reading: [PaneKey: Set<UUID>] = [:]
     /// Chats followed with no screen showing them, so they open current.
     @ObservationIgnored private var warmth = WarmChats<PaneKey>()
     /// The chats followed with no screen showing them, so the computer
@@ -522,9 +525,19 @@ final class Fleet {
         Task { await links[store.key.device]?.unwatch(.term(pane: store.key.pane)) }
     }
 
-    /// Whether a screen shows `key`, as a chat or as a terminal.
+    /// Whether a screen in a window in front shows `key`, as a chat or as
+    /// a terminal.
     func shows(_ key: PaneKey) -> Bool {
-        chatViewers[key] != nil || termViewers[key] != nil
+        reading[key]?.isEmpty == false
+    }
+
+    /// The screen `id` shows `key` in a window in front, or stopped (`ReadsPane`).
+    func reading(_ key: PaneKey, by id: UUID, _ shown: Bool) {
+        if shown {
+            reading[key, default: []].insert(id)
+        } else if reading[key]?.remove(id) != nil, reading[key]?.isEmpty == true {
+            reading[key] = nil
+        }
     }
 
     /// One view of `key` closed; whether it was the last.
