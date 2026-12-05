@@ -432,7 +432,17 @@ fn enter_confirms_non_empty_batch_dialog_and_closes_empty_one(cx: &mut gpui::Tes
             skipped: Vec::new(),
         };
         assert!(view.open_remote_update_batch(batch, window, cx));
-        view.remote_update_enter(window, cx);
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, cx| {
+        assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
+        assert!(!local_update_pending(cx));
+    });
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.update_in(cx, |view, window, cx| {
         assert!(view.menu.page.is_none());
         assert!(local_update_pending(cx));
 

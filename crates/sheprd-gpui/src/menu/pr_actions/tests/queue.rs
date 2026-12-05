@@ -69,7 +69,12 @@ fn enter_confirms_a_command_opened_merge(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, pr);
     assert!(ask(&view, cx, PrChange::Merge));
     draw(cx);
-    cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, _| assert!(view.pr_actions.running().is_none()));
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
     cx.update(|_, cx| {
         let view = view.read(cx);
         assert_eq!(view.menu.page, Some(Page::Git));

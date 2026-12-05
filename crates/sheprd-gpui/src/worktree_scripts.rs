@@ -758,6 +758,7 @@ impl SheprdWindow {
                             fl!("worktree-scripts-trust-run"),
                             true,
                         )
+                        .map(|button| self.explicit_confirmation(button))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.trust_worktree_script(window, cx);

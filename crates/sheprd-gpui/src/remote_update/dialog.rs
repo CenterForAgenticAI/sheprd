@@ -110,6 +110,10 @@ impl SheprdWindow {
                     .when(startable, |row| {
                         row.child(
                             dialog_button(theme, "remote-update-yes", confirm_label, true)
+                                .when(
+                                    self.menu.command_page == Some(crate::menu::Page::RemoteUpdate),
+                                    |button| self.explicit_confirmation(button),
+                                )
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     cx.stop_propagation();
                                     this.confirm_remote_update(window, cx);
@@ -260,6 +264,7 @@ impl SheprdWindow {
                             fl!("remote-update-all-confirm", count = batch.items.len()),
                             true,
                         )
+                        .map(|button| self.explicit_confirmation(button))
                         .on_click(cx.listener(|this, _, window, cx| {
                             cx.stop_propagation();
                             this.confirm_remote_update(window, cx);
@@ -294,14 +299,14 @@ impl SheprdWindow {
                     .remote_updates
                     .host(machine)
                     .is_some_and(|host| host.startable() && host.pill().is_some());
-                if startable {
-                    self.confirm_remote_update(window, cx);
-                } else {
+                if !startable {
                     self.remote_updates.dialog = None;
                     self.dismiss_menu(window, cx);
+                } else if self.menu.command_page != Some(crate::menu::Page::RemoteUpdate) {
+                    self.confirm_remote_update(window, cx);
                 }
             }
-            Some(Dialog::All(batch)) if !batch.is_empty() => self.confirm_remote_update(window, cx),
+            Some(Dialog::All(batch)) if !batch.is_empty() => {}
             Some(Dialog::All(_)) | None => {
                 self.remote_updates.dialog = None;
                 self.dismiss_menu(window, cx);

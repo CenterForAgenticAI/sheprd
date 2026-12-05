@@ -48,11 +48,13 @@ impl SheprdWindow {
             PrChange::Merge => self.open_pr_merge(),
             PrChange::Queue(change) => self.open_pr_queue(change),
         }
+        self.menu.command_page = self.menu.page;
         cx.notify();
         true
     }
 
     pub(super) fn open_pr_queue(&mut self, change: QueueOp) {
+        self.menu.command_page = None;
         self.menu.page = Some(Page::PrQueue);
         self.menu.error = None;
         self.menu.queue_change = Some(change);
@@ -152,6 +154,10 @@ impl SheprdWindow {
             .child(
                 self.pr_footer().child(self.pr_back_button(cx)).child(
                     self.pr_button("pr-queue-confirm", verb, armed)
+                        .when(
+                            armed && self.menu.command_page == Some(Page::PrQueue),
+                            |button| self.explicit_confirmation(button),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             this.submit_pr_queue(cx);

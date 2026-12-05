@@ -137,6 +137,10 @@ pub(crate) struct MenuState {
     /// Ignore repeated right presses until the opening gesture is released.
     pub(crate) opening_right_click: bool,
     pub focus: FocusHandle,
+    /// Tab moves here when the visible confirmation needs explicit focus.
+    pub(super) confirm_focus: FocusHandle,
+    /// The active page a pane command requested, until the user navigates away.
+    pub(crate) command_page: Option<Page>,
     pub(super) selected: Option<usize>,
     pub(super) workspace_selected: Option<WorkspaceMenuAction>,
     pub(super) git_selected: Option<git::Row>,
@@ -439,6 +443,8 @@ impl MenuState {
             anchor: Point::default(),
             opening_right_click: false,
             focus: cx.focus_handle(),
+            confirm_focus: cx.focus_handle(),
+            command_page: None,
             selected: None,
             workspace_selected: None,
             git_selected: None,
@@ -580,6 +586,7 @@ impl MenuState {
         self.workspace_selected = None;
         self.git_selected = None;
         self.git_create_target = None;
+        self.command_page = None;
         self.merge_method = None;
         self.merge_target = None;
         self.queue_change = None;

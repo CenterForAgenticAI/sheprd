@@ -141,10 +141,16 @@ fn a_run_script_is_located_reviewed_trusted_and_typed_into_a_new_tab(
             assert_eq!(view.menu.page, Some(Page::WorktreeScript));
             assert_eq!(step(view), "asking");
             view.arm_worktree_script();
-            view.trust_worktree_script(window, cx);
-            assert!(view.menu.page.is_none());
-            assert_eq!(step(view), "opening");
         })
+    });
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, _| assert_eq!(step(view), "asking"));
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.menu.page.is_none());
+        assert_eq!(step(view), "opening");
     });
     let tab = peer.request();
     assert_eq!(tab["method"], "tab.create");

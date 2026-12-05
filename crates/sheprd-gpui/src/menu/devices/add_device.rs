@@ -521,6 +521,7 @@ impl SheprdWindow {
                     fl!("add-device-trust-key").into(),
                     true,
                 )
+                .map(|button| self.explicit_confirmation(button))
                 .on_click(cx.listener(|this, _, _, cx| this.trust_host_key(cx))),
             ),
             step => {
@@ -576,7 +577,6 @@ impl SheprdWindow {
             // Windows offers no terminal setup; the question says what to run.
             Step::Confirm(_, offer) if cfg!(windows) && !offer.installs_core() => return,
             Step::Confirm(..) => return self.start_device_setup(cx),
-            Step::TrustKey(..) => return self.trust_host_key(cx),
             _ => return,
         }
         let request = setup::Request::new(

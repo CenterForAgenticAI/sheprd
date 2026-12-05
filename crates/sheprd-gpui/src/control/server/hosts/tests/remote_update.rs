@@ -88,6 +88,8 @@ fn an_offered_release_opens_the_confirmation_and_nothing_runs(cx: &mut TestAppCo
         (host.as_str(), latest.as_deref()),
         ("Studio", Some("20261109.2"))
     );
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
     view.read_with(cx, |view, _| {
         assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
         let machine = Machine::Ssh("studio".into());

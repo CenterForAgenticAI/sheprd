@@ -6,9 +6,37 @@ use crate::{
     SheprdWindow, actions,
     menu::{Page, WorkspaceAction},
 };
-use gpui::*;
+use gpui::{prelude::*, *};
 
 impl SheprdWindow {
+    /// A prompt that can appear while someone is typing must receive a deliberate
+    /// Tab before its affirmative button can be activated from the keyboard.
+    pub(crate) fn explicit_confirmation(&self, button: Stateful<Div>) -> Stateful<Div> {
+        let menu = self.menu.focus.clone();
+        let ring = rgb(self.theme.primary());
+        button
+            .track_focus(&self.menu.confirm_focus)
+            .capture_key_down(|event, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    && (event.is_held || event.keystroke.modifiers != Modifiers::default())
+                {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            })
+            .focus_visible(move |style| {
+                style.shadow(vec![BoxShadow {
+                    color: ring.into(),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(2.),
+                    inset: true,
+                }])
+            })
+            // Return focus before the action replaces or removes this button.
+            .on_click(move |_, window, cx| window.focus(&menu, cx))
+    }
+
     /// An Edit menu item while a menu page holds focus. Only the targets the
     /// overlay's key handler gives these shortcuts to are reached: a dialog's
     /// text draft, and the GitHub page's device code for Copy. Search fields
@@ -108,6 +136,29 @@ impl SheprdWindow {
         {
             cx.stop_propagation();
             window.prevent_default();
+            return;
+        }
+        let confirm = &self.menu.confirm_focus;
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key == "tab"
+            && (modifiers == Modifiers::default() || modifiers == Modifiers::shift())
+            && self.menu.focus.contains(confirm, window)
+        {
+            let next = if confirm.is_focused(window) {
+                &self.menu.focus
+            } else {
+                confirm
+            };
+            if !event.is_held {
+                window.focus(next, cx);
+            }
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        if confirm.is_focused(window) && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+            // The focused button owns activation on release.
+            cx.stop_propagation();
             return;
         }
         if self.menu.page == Some(Page::Git) {
@@ -311,6 +362,9 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::GitCommit) => self.submit_git_commit(cx),
             "enter" if self.menu.page == Some(Page::GitRestack) => self.submit_git_restack(cx),
             "enter" if self.menu.page == Some(Page::PrComment) => self.submit_pr_comment(cx),
+            "enter"
+                if matches!(self.menu.page, Some(Page::PrQueue | Page::PrMerge))
+                    && self.menu.command_page == self.menu.page => {}
             "enter" if self.menu.page == Some(Page::PrMerge) => self.submit_pr_merge(cx),
             "enter" if self.menu.page == Some(Page::PrQueue) => self.submit_pr_queue(cx),
             "enter" if self.menu.page == Some(Page::OverviewReply) => {
@@ -420,14 +474,11 @@ impl SheprdWindow {
             "enter" if self.menu.page == Some(Page::RevokeDevice) => {
                 self.confirm_revoke(window, cx)
             }
-            "enter" if self.menu.page == Some(Page::RemoteHostAsk) => {
-                self.answer_host_ask(true, window, cx)
-            }
-            "enter" if self.menu.page == Some(Page::WorktreeScript) => {
-                self.trust_worktree_script(window, cx)
-            }
-            "enter" if self.menu.page == Some(Page::Automation) => {
-                self.automation_enter(window, cx)
+            "enter"
+                if self.menu.page == Some(Page::Automation)
+                    && !self.automation_has_confirmation() =>
+            {
+                self.dismiss_menu(window, cx);
             }
             "enter" if self.menu.page == Some(Page::AppUpdate) => self.app_update_enter(window, cx),
             "enter"

@@ -28,7 +28,12 @@ fn enter_starts_creation_for_the_command_opened_checkout(cx: &mut TestAppContext
             assert!(view.git.running().is_none());
         });
     });
-    cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, _| assert!(view.git.running().is_none()));
+    cx.simulate_keystrokes("tab");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
     view.read_with(cx, |view, _| {
         assert_eq!(view.git.running(), Some(&Action::CreatePullRequest));
     });
