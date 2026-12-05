@@ -19,6 +19,8 @@ pub(crate) const SLASH_SHORTCUTS: usize = 8;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Completion<'a> {
     Shortcut(&'a TextShortcut),
+    /// Sheprd's own `/resume`, which opens its picker.
+    Resume,
     Command(&'a SlashCommand),
 }
 
@@ -28,6 +30,8 @@ pub(crate) enum Completion<'a> {
 pub(crate) enum Chosen {
     /// A shortcut's text.
     Shortcut(String),
+    /// The `/resume` picker.
+    Resume,
     /// A command's name.
     Command(String),
 }
@@ -36,6 +40,7 @@ impl Completion<'_> {
     pub(crate) fn chosen(&self) -> Chosen {
         match self {
             Self::Shortcut(shortcut) => Chosen::Shortcut(shortcut.text.clone()),
+            Self::Resume => Chosen::Resume,
             Self::Command(command) => Chosen::Command(command.name.clone()),
         }
     }
@@ -43,11 +48,14 @@ impl Completion<'_> {
 
 /// What the slash list offers for `text`: the person's shortcuts whose
 /// label or text holds what follows the slash, then the agent's commands
-/// that name completes to.
+/// that name completes to, less any `/resume` of its own, then `/resume`
+/// when this window can `resume` a session and its name completes. It comes
+/// last so Tab still completes the agent's own command, as before it.
 pub(crate) fn completions<'a>(
     shortcuts: &'a [TextShortcut],
     transcript: &'a Transcript,
     text: &str,
+    resume: bool,
 ) -> Vec<Completion<'a>> {
     let typed = text
         .strip_prefix('/')
@@ -55,6 +63,7 @@ pub(crate) fn completions<'a>(
     let Some(typed) = typed else {
         return Vec::new();
     };
+    let resume = resume && super::resume::offered(text);
     shortcuts
         .iter()
         .filter(|shortcut| text_shortcuts::matches(shortcut, typed))
@@ -63,8 +72,10 @@ pub(crate) fn completions<'a>(
         .chain(
             assist::completions(transcript, text)
                 .into_iter()
+                .filter(move |command| !resume || command.name != super::resume::COMMAND)
                 .map(Completion::Command),
         )
+        .chain(resume.then_some(Completion::Resume))
         .collect()
 }
 

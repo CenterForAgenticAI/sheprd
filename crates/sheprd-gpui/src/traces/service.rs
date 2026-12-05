@@ -160,7 +160,7 @@ impl Service {
         self.replication.reports()
     }
 
-    pub(super) fn read_pool(&self) -> Option<StoreReadPool> {
+    pub(crate) fn read_pool(&self) -> Option<StoreReadPool> {
         self.readers.clone()
     }
 
@@ -171,8 +171,8 @@ impl Service {
             .clone()
     }
 
-    #[cfg(test)]
-    pub(super) fn fixture(
+    #[cfg(any(test, feature = "integration-test"))]
+    pub(crate) fn fixture(
         path: std::path::PathBuf,
         snapshot: Snapshot,
     ) -> (Self, impl Fn(Snapshot)) {

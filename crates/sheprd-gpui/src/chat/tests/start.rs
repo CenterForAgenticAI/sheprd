@@ -73,27 +73,27 @@ fn a_file_that_cannot_run_is_not_the_program() {
 #[test]
 fn the_typed_line_names_only_the_agent() {
     for agent in Agent::ALL {
-        let line = command_line(*agent, AgentChoice::Open, None);
+        let line = command_line(*agent, AgentChoice::Open, None, None);
         assert!(line.contains(PROGRAM_ENV));
         assert!(line.ends_with(&format!("{agent}'")) || line.ends_with(agent.name()));
         assert!(!line.contains('/'), "{line}");
     }
     if cfg!(unix) {
         assert_eq!(
-            command_line(Agent::Claude, AgentChoice::Open, None),
+            command_line(Agent::Claude, AgentChoice::Open, None, None),
             r#" sh -c 'exec "$HERDR_ACP" --choose claude'"#
         );
         assert_eq!(
-            command_line(Agent::Antigravity, AgentChoice::Open, None),
+            command_line(Agent::Antigravity, AgentChoice::Open, None, None),
             r#" sh -c 'exec "$HERDR_ACP" --choose antigravity'"#
         );
     } else {
         assert_eq!(
-            command_line(Agent::Claude, AgentChoice::Open, None),
+            command_line(Agent::Claude, AgentChoice::Open, None, None),
             "& $env:HERDR_ACP --choose claude"
         );
         assert_eq!(
-            command_line(Agent::Antigravity, AgentChoice::Open, None),
+            command_line(Agent::Antigravity, AgentChoice::Open, None, None),
             "& $env:HERDR_ACP --choose antigravity"
         );
     }
@@ -249,6 +249,7 @@ fn a_new_chat_opens_a_tab_and_types_the_fixed_line(cx: &mut gpui::TestAppContext
                 ClientPaneInputEvent::TextCommit(command_line(
                     Agent::Claude,
                     AgentChoice::Fixed,
+                    None,
                     None
                 )),
                 crate::menu::enter_key(),
@@ -395,7 +396,7 @@ fn an_agent_the_host_lacks_does_not_start(cx: &mut gpui::TestAppContext) {
 fn a_fixed_choice_starts_the_agent_alone() {
     if cfg!(unix) {
         assert_eq!(
-            command_line(Agent::Codex, AgentChoice::Fixed, None),
+            command_line(Agent::Codex, AgentChoice::Fixed, None, None),
             r#" sh -c 'exec "$HERDR_ACP" codex'"#
         );
     }
