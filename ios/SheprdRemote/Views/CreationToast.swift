@@ -43,7 +43,7 @@ private struct CreationCapsule: View {
                     .buttonStyle(.glass).controlSize(.small)
             case let .failed(error):
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                lines("\(item.name) was not created", detail: { Text(error) })
+                lines(item.name, detail: { Text("Not created: \(error)") })
                 Spacer(minLength: 8)
                 Button("Retry") { model.act(on: item.id) }
                     .buttonStyle(.glass).controlSize(.small)
