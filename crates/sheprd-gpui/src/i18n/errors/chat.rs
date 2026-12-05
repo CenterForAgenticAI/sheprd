@@ -69,6 +69,8 @@ impl Localize for ConvertError {
             Self::Program(error) => error.localize(),
             Self::Remote(error) => fl!("error-chat-convert-core", error = error.to_string()),
             Self::Stale => fl!("error-chat-convert-stale"),
+            #[cfg(feature = "tmux")]
+            Self::Tmux(error) => fl!("error-chat-convert-tmux", error = error.to_string()),
             Self::Type(error) => error.localize(),
             Self::Worker(_) => fl!("error-chat-convert-worker"),
             // keep-sorted end

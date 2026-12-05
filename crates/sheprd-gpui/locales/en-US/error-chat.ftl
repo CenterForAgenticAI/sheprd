@@ -58,6 +58,7 @@ error-chat-convert-no-agent = the pane runs no agent
 error-chat-convert-no-core-session = No verified session is available for { $agent }; install its Sheprd session integration and restart the agent
 error-chat-convert-no-home = no home folder to find the agent's session in
 error-chat-convert-core = herdr-core: { $error }
+error-chat-convert-tmux = tmux: { $error }
 # $command is the agent's name as the `herdr` command takes it, such as claude.
 error-chat-convert-no-session = Herdr reports no session for { $agent } in this pane; run `herdr integration install { $command }`, then restart the agent
 error-chat-convert-no-shell = { $agent } is the terminal's own program, with no shell to start its chat in

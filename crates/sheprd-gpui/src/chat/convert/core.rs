@@ -21,6 +21,8 @@ pub(crate) struct Job {
     pub(super) cancelled: Arc<AtomicBool>,
     pub(super) result: mpsc::Receiver<Result<(), Error>>,
     pub(super) remote: Option<super::remote::Owner>,
+    /// A pane of this computer's tmux server, which needs no core.
+    pub(super) tmux: bool,
 }
 
 impl Job {
@@ -35,6 +37,7 @@ impl Job {
             cancelled: cancelled.clone(),
             result,
             remote: None,
+            tmux: false,
         };
         (job, cancelled)
     }
@@ -50,6 +53,15 @@ impl Drop for Job {
 pub(crate) fn terminal(key: &str) -> Option<TerminalId> {
     key.strip_prefix("core:")
         .and_then(|terminal| TerminalId::new(terminal).ok())
+}
+
+/// tmux's own errors, with a refusal of the shared policy kept as one.
+#[cfg(feature = "tmux")]
+fn from_tmux(error: sheprd_tmux::Error) -> Error {
+    match error {
+        sheprd_tmux::Error::Convert(error) => Error::Convert(error),
+        error => Error::Tmux(Arc::new(error)),
+    }
 }
 
 /// The core's own errors, with a refusal of the shared policy kept as one.
@@ -70,6 +82,9 @@ impl SheprdWindow {
         // `sheprd-acp` and the typed `sh` line are Unix, as for Herdr 1.
         if cfg!(windows) || terminal.as_str().contains('/') {
             return Err(Error::NotReachable);
+        }
+        if terminal.is_tmux() {
+            return self.convert_tmux_to_chat(terminal);
         }
         let backend = self
             .core_terminals
@@ -110,8 +125,52 @@ impl SheprdWindow {
             cancelled,
             result,
             remote: None,
+            tmux: false,
         });
         Ok((core_pane::key(&terminal), agent))
+    }
+
+    /// Starts moving the agent in this computer's tmux pane `terminal` into
+    /// a chat (`sheprd_tmux::Tmux::convert`), and says which pane, by its
+    /// chat key, and agent. tmux reports no agent status, so whether the
+    /// agent is idle is the worker's to read from the agent's own record.
+    #[cfg(feature = "tmux")]
+    fn convert_tmux_to_chat(&mut self, terminal: TerminalId) -> Result<(String, Agent), Error> {
+        let info = self
+            .core_terminals
+            .chat_terminals()
+            .find(|info| info.id == terminal)
+            .ok_or(convert::Error::NoAgent)?;
+        let agent = sheprd_core_client::convert::movable(info)?;
+        let program = self.chats.program.found()?.to_owned();
+        let home = sheprd_client::local_path::home_dir().ok_or(Error::NoHome)?;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let flag = cancelled.clone();
+        let (sender, result) = mpsc::sync_channel(1);
+        let moved = terminal.clone();
+        std::thread::Builder::new()
+            .name("tmux-chat-convert".into())
+            .spawn(move || {
+                let outcome = sheprd_tmux::Tmux::new(0)
+                    .convert(&moved, agent, &program, &home, &flag)
+                    // The chat publishes its endpoint in the pane's session.
+                    .map(drop)
+                    .map_err(from_tmux);
+                let _ = sender.send(outcome);
+            })
+            .map_err(Error::Worker)?;
+        self.chats.converting_core = Some(Job {
+            cancelled,
+            result,
+            remote: None,
+            tmux: true,
+        });
+        Ok((core_pane::key(&terminal), agent))
+    }
+
+    #[cfg(not(feature = "tmux"))]
+    fn convert_tmux_to_chat(&mut self, _terminal: TerminalId) -> Result<(String, Agent), Error> {
+        Err(Error::NotReachable)
     }
 
     /// The outcome of a herdr-core move, once its worker is done. Turning
@@ -121,10 +180,12 @@ impl SheprdWindow {
         let job = self.chats.converting_core.as_ref()?;
         let result = if !self.config.features.acp_chats {
             Err(Error::Disabled)
-        } else if job.remote.as_ref().map_or_else(
-            || self.core_terminals.hub.backend().is_none(),
-            |owner| !self.remote_core_conversion_current(owner),
-        ) {
+        } else if !job.tmux
+            && job.remote.as_ref().map_or_else(
+                || self.core_terminals.hub.backend().is_none(),
+                |owner| !self.remote_core_conversion_current(owner),
+            )
+        {
             Err(convert::Error::Stopped.into())
         } else {
             match job.result.try_recv() {

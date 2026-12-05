@@ -114,6 +114,13 @@ fn agent_is_program(record: &Terminal, agent: Agent) -> bool {
         .is_some_and(|(pid, front)| front.pid == pid && front_runs(front, agent))
 }
 
+/// The flags a chat keeps of `kind`'s CLI command line `argv`: Claude's own,
+/// and the server flags others' CLI flags map to. A flag no chat can carry
+/// refuses the move before anything is touched.
+pub fn chat_flags(kind: AgentKind, argv: &[String]) -> Result<Vec<String>, convert::Error> {
+    flags::chat(kind, argv)
+}
+
 /// The line that starts `program` on `resume`'s session at `endpoint` in a
 /// Unix shell, through `env`, so the variables reach it whatever the shell.
 pub fn chat_line(

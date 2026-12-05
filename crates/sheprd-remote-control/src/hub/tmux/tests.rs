@@ -131,7 +131,12 @@ fn terminals_list_in_their_saved_tab_with_its_split_names_and_focus() {
         (AgentStatus::Blocked, Some("claude"))
     );
     assert_eq!(found.pane, pane(&agent));
-    assert_eq!(agent_tab.convert, None);
+    // A CLI agent is offered to move into a chat; a shell is not.
+    assert_eq!(
+        agent_tab.convert,
+        Some((pane(&agent), sheprd_chat_protocol::Agent::Claude))
+    );
+    assert_eq!(servers.convert, None);
 }
 
 #[test]
