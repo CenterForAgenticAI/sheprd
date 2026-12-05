@@ -108,7 +108,20 @@ mod pebble;
 /// A relay on loopback offering web shares under [`ZONE`], with its web
 /// share port and the zone's DNS: its HTTP, web port, and DNS addresses.
 async fn web_relay() -> (SocketAddr, SocketAddr, SocketAddr) {
+    let (http, web, dns, _) = web_relay_with_limits(sheprd_relay::Limits::default()).await;
+    (http, web, dns)
+}
+
+async fn web_relay_with_limits(
+    limits: sheprd_relay::Limits,
+) -> (
+    SocketAddr,
+    SocketAddr,
+    SocketAddr,
+    Arc<sheprd_relay::hub::Hub>,
+) {
     let options = RelayOptions {
+        limits,
         metrics: None,
         web_zone: Zone::parse(ZONE),
         ..RelayOptions::default()
@@ -143,12 +156,12 @@ async fn web_relay() -> (SocketAddr, SocketAddr, SocketAddr) {
     ));
     tokio::spawn(sheprd_relay::web_share::dns::serve_tcp(dns_tcp, authority));
     let edge = edge::Edge {
-        hub,
+        hub: Arc::clone(&hub),
         zone: Zone::parse(ZONE).unwrap(),
         fallback: None,
     };
     tokio::spawn(edge::run(web, Arc::new(edge)));
-    (http, web_address, dns_address)
+    (http, web_address, dns_address, hub)
 }
 
 async fn ready(web: &WebShare) -> String {
@@ -279,6 +292,63 @@ async fn a_relay_without_a_zone_says_so_and_still_carries_phones() {
     relays.start(served(dir.path(), &state(dir.path())).0, stopped);
     crate::relay::tests::listening(&relays).await;
     assert_eq!(web.status(), WebShareState::NoZone { relay: address });
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_relay_keeps_carrying_phones_when_web_shares_are_refused() {
+    let (http, _, _, hub) = web_relay_with_limits(sheprd_relay::Limits {
+        max_web_hosts: 1,
+        ..sheprd_relay::Limits::default()
+    })
+    .await;
+    // Occupy the relay's only web-host slot with another listener.
+    let other_dir = tempfile::tempdir().unwrap();
+    let other = Relays::load(other_dir.path(), Vec::new()).unwrap();
+    let holder = hub
+        .register(other.route(), "127.0.0.1".parse().unwrap())
+        .unwrap();
+    assert_eq!(holder.set_web(true), sheprd_relay::wire::Status::Ok);
+
+    let dir = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::parse(&format!("http://{http}")).unwrap();
+    let address = endpoint.to_string();
+    let web = Arc::new(WebShare::load(dir.path(), unreachable_ca()).unwrap());
+    let relays = Arc::new(
+        Relays::load(dir.path(), vec![endpoint.into()])
+            .unwrap()
+            .with_web_share(Some(Arc::clone(&web))),
+    );
+    let (stop, stopped) = watch::channel(false);
+    relays.start(served(dir.path(), &state(dir.path())).0, stopped);
+    crate::relay::tests::listening(&relays).await;
+
+    // Web-share refusal is reported on the web share without dropping the
+    // paired-device listener.
+    for _ in 0..200 {
+        if matches!(web.status(), WebShareState::Failed { url: Some(_), .. }) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(
+        matches!(web.status(), WebShareState::Failed { url: Some(_), .. }),
+        "expected Failed web-share state, got {:?}",
+        web.status()
+    );
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(
+        matches!(
+            relays.status().get(&address).map(|entry| &entry.state),
+            Some(crate::relay::Status::Listening { .. })
+        ),
+        "device listener must stay up when web_share is refused: {:?}",
+        relays.status()
+    );
+
+    // Stopping the listener clears the failure back to Waiting.
+    let _ = stop.send(true);
+    waits_for(&web, &WebShareState::Waiting).await;
+    drop(holder);
 }
 
 /// Shares `endpoints` as another computer would, replacing what it shared.

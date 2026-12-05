@@ -301,6 +301,28 @@ fn web_enabled_hosts_are_capped_per_relay() {
 }
 
 #[test]
+fn replacing_a_web_enabled_listener_frees_its_web_host_slot() {
+    let hub = hub(Limits {
+        max_web_hosts: 1,
+        ..Limits::default()
+    });
+    let first_route = numbered_route(15);
+    let other_route = numbered_route(16);
+    let first = hub.register(first_route, LISTENER).unwrap();
+    assert_eq!(first.set_web(true), Status::Ok);
+
+    // Replacing a web-enabled listener starts with web shares off and frees
+    // its host slot rather than stranding it at `max_web_hosts`.
+    let replacement = hub.register(first_route, LISTENER).unwrap();
+    let other = hub.register(other_route, LISTENER).unwrap();
+    assert_eq!(other.set_web(true), Status::Ok);
+    assert_eq!(replacement.set_web(true), Status::Busy);
+    assert_eq!(other.set_web(false), Status::Ok);
+    assert_eq!(replacement.set_web(true), Status::Ok);
+    drop(first);
+}
+
+#[test]
 fn acme_challenges_are_capped_per_relay_even_across_listener_churn() {
     use crate::hub::{ACME_HOST_WINDOW, AcmeHosts};
     use std::time::{Duration, Instant};

@@ -550,8 +550,12 @@ impl Hub {
         }
         let replacing = replaced.is_some();
         // The new listener starts with web shares off, so the old one's
-        // browsers, invitations, and cards go with it.
+        // web-host slot, browsers, invitations, and cards go with it.
         if replacing {
+            let host = HostLabel::of(&route);
+            if state.web_hosts.get(&host) == Some(&route) {
+                state.web_hosts.remove(&host);
+            }
             state.end_web_sessions(&route);
         }
         state.invitations.remove_route(&route);

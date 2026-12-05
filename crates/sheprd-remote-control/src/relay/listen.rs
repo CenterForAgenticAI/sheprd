@@ -21,6 +21,9 @@ const FIRST: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(60);
 /// How often a listening relay's round trip is read again.
 const RTT_EVERY: Duration = Duration::from_secs(30);
+/// How often to retry `set_web(true)` when a relay refused web shares (e.g.
+/// `Busy` at `max_web_hosts`) while keeping paired devices connected.
+const WEB_RETRY: Duration = Duration::from_secs(60);
 
 /// Keeps listening on `endpoint` until `stopped`.
 pub(super) async fn run(
@@ -95,12 +98,18 @@ async fn session(
     // Listening worked: the next failure starts the backoff over.
     *wait = FIRST;
     let (acme, mut acme_calls) = mpsc::channel::<AcmeCall>(1);
-    let maintaining = start_web_share(relays, endpoint, &info, &mut listener, acme).await?;
-    // Browsers are taken only where this session turned web shares on: a
-    // relay sending them anywhere else is not followed.
-    let takes_browsers = maintaining.is_some();
+    let mut web_state =
+        start_web_share(relays, endpoint, &info, &mut listener, acme.clone()).await?;
+    let mut web_retry = tokio::time::interval(WEB_RETRY);
+    web_retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // The first tick is immediate; wait a full interval before retrying.
+    web_retry.tick().await;
     let mut measure = tokio::time::interval(RTT_EVERY);
     loop {
+        // Browsers are taken only while this session has web shares enabled: a
+        // relay sending them otherwise is not followed.
+        let takes_browsers = matches!(web_state, WebAttempt::Serving { .. });
+        let retrying_web = matches!(web_state, WebAttempt::Refused { .. });
         tokio::select! {
             // Only taking the stream waits here, which is cancel-safe: its
             // header is read in its own task, so another event (the round
@@ -131,6 +140,12 @@ async fn session(
             Some((value, reply)) = acme_calls.recv() => {
                 let _ = reply.send(listener.set_acme(value).await);
             }
+            _ = web_retry.tick(), if retrying_web => {
+                // Drop any prior `WebFailure` only after replacing it so `begin`
+                // advances the generation first and `Drop` does not flash `Waiting`.
+                let next = start_web_share(relays, endpoint, &info, &mut listener, acme.clone()).await?;
+                web_state = next;
+            }
             _ = changed.changed() => listener.set_dial_keys(dial_keys(state)).await?,
             _ = pairing.changed() => add_pairing(relays, &mut listener).await,
             _ = revoked.changed() => listener.set_dial_keys(dial_keys(state)).await?,
@@ -138,6 +153,18 @@ async fn session(
             error = listener.closed() => return Err(Error::Client(error)),
         }
     }
+}
+
+/// Result of attempting to enable web shares on the active relay listener.
+enum WebAttempt {
+    /// Web shares are disabled, this is not the primary relay, or the relay
+    /// advertises no web zone.
+    Off,
+    /// Web shares are enabled on the relay and the certificate task is running.
+    Serving { _guard: Serving },
+    /// The relay refused `set_web(true)` (e.g. `Busy` at `max_web_hosts`).
+    /// Paired-device listening continues and `set_web(true)` is retried later.
+    Refused { _guard: WebFailure },
 }
 
 /// Turns web shares on when this relay serves them and offers a zone, and
@@ -151,29 +178,64 @@ async fn start_web_share(
     info: &Info,
     listener: &mut Listener,
     acme: mpsc::Sender<AcmeCall>,
-) -> Result<Option<Serving>> {
+) -> Result<WebAttempt> {
     let Some(web) = relays
         .web_share()
         .filter(|_| relays.serves_web_share(endpoint))
     else {
-        return Ok(None);
+        return Ok(WebAttempt::Off);
     };
     let Some(zone) = info.web.as_ref().and_then(|web| Zone::parse(&web.zone)) else {
         web.begin(WebShareState::NoZone {
             relay: endpoint.to_string(),
         });
-        return Ok(None);
+        return Ok(WebAttempt::Off);
     };
-    listener.set_web(true).await?;
     let host = HostLabel::of(&listener.route());
+    if let Err(error) = listener.set_web(true).await {
+        let client::Error::Refused(_) = error else {
+            return Err(Error::Client(error));
+        };
+        let url = format!("https://{}/", web.name(&zone, &host));
+        tracing::warn!(
+            relay = %endpoint,
+            error = %error,
+            "relay refused web shares; keeping device listener running"
+        );
+        let generation = web.begin(WebShareState::Failed {
+            url: Some(url),
+            error: error.to_string(),
+        });
+        return Ok(WebAttempt::Refused {
+            _guard: WebFailure {
+                web: Arc::clone(web),
+                generation,
+            },
+        });
+    }
     tracing::info!(relay = %endpoint, "serving the web share through a relay");
     let generation = web.begin(WebShareState::Waiting);
     let task = tokio::spawn(Arc::clone(web).maintain(generation, zone, host, acme));
-    Ok(Some(Serving {
-        task,
-        web: Arc::clone(web),
-        generation,
-    }))
+    Ok(WebAttempt::Serving {
+        _guard: Serving {
+            task,
+            web: Arc::clone(web),
+            generation,
+        },
+    })
+}
+
+/// Clears a `Failed` web-share status reported for this listener if the
+/// session ends before a retry succeeds.
+struct WebFailure {
+    web: Arc<crate::web_share::WebShare>,
+    generation: u64,
+}
+
+impl Drop for WebFailure {
+    fn drop(&mut self) {
+        self.web.stop(self.generation);
+    }
 }
 
 /// The web share served through this session: when the session ends, its
