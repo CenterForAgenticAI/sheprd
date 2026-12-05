@@ -508,14 +508,20 @@ fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui
         );
 
         // Even without a local `Install`, a newer `Phase::Working` read on one
-        // route beats an older `Phase::Offered` read on the other route.
+        // route beats an older `Phase::Offered` read on the other route — even
+        // when the older route has started a refresh (advancing `last` without
+        // landing a new answer yet).
         let now = Instant::now();
         let older = now - Duration::from_secs(60);
+        let refresh_started = now + Duration::from_secs(5);
         let relay = Machine::Ssh("me@r-studio.sheprd.invalid".into());
-        view.remote_updates.host_mut(&relay).unwrap().last = Some(older);
+        let relay_host = view.remote_updates.host_mut(&relay).unwrap();
+        relay_host.read_at = Some(older);
+        relay_host.last = Some(refresh_started);
         let host = view.remote_updates.host_mut(&direct).unwrap();
         host.install = None;
         host.last = Some(now);
+        host.read_at = Some(now);
         host.read = Some(Ok(Remote {
             phase: Phase::Working,
             latest: Some("20261109.2".into()),
@@ -529,10 +535,10 @@ fn two_routes_prefer_active_install_and_working_over_stale_offered(cx: &mut gpui
         let studio = statuses.get(&studio_host_id).unwrap();
         assert_eq!(studio.state, FleetHostUpdateState::Updating);
 
-        // Conversely, a newer `Phase::Offered` read on the relay route beats an
-        // older passive `Phase::Working` read on the direct route.
-        view.remote_updates.host_mut(&direct).unwrap().last = Some(older);
-        view.remote_updates.host_mut(&relay).unwrap().last = Some(now);
+        // Conversely, a newer `Phase::Offered` answer on the relay route beats
+        // an older passive `Phase::Working` answer on the direct route.
+        view.remote_updates.host_mut(&direct).unwrap().read_at = Some(older);
+        view.remote_updates.host_mut(&relay).unwrap().read_at = Some(now);
         let statuses = view.fleet_host_statuses(&fleet, cx);
         let studio = statuses.get(&studio_host_id).unwrap();
         assert_eq!(studio.state, FleetHostUpdateState::UpdateAvailable);

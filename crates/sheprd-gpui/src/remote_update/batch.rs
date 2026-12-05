@@ -418,7 +418,7 @@ fn prefer_candidate(candidate: &HostUpdate, prev: &HostUpdate) -> bool {
     if !cand_active
         && let (Some(Ok(c)), Some(Ok(p))) = (&candidate.read, &prev.read)
         && (c.phase == Phase::Working) != (p.phase == Phase::Working)
-        && let (Some(c_at), Some(p_at)) = (candidate.last, prev.last)
+        && let (Some(c_at), Some(p_at)) = (candidate.read_at, prev.read_at)
         && c_at != p_at
     {
         return c_at > p_at;
@@ -426,7 +426,7 @@ fn prefer_candidate(candidate: &HostUpdate, prev: &HostUpdate) -> bool {
     match candidate_rank(candidate).cmp(&candidate_rank(prev)) {
         std::cmp::Ordering::Greater => true,
         std::cmp::Ordering::Less => false,
-        std::cmp::Ordering::Equal => candidate.last > prev.last,
+        std::cmp::Ordering::Equal => candidate.read_at > prev.read_at,
     }
 }
 

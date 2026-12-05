@@ -196,6 +196,9 @@ pub(crate) struct HostUpdate {
     pub(crate) endpoint: Option<String>,
     host: Host,
     read: Option<Result<Remote, Arc<Error>>>,
+    /// When the saved `read` answer actually landed (not when a refresh
+    /// started, which is `last`).
+    read_at: Option<Instant>,
     /// When the last read started, which the next one is timed from.
     last: Option<Instant>,
     task: Option<Task<()>>,
@@ -210,6 +213,7 @@ impl HostUpdate {
             endpoint: wanted.endpoint,
             host: wanted.host,
             read: None,
+            read_at: None,
             last: None,
             task: None,
             install: None,
@@ -305,6 +309,7 @@ impl HostUpdate {
             self.following() && matches!(&read, Err(error) if matches!(**error, Error::NotRunning));
         if !restarting {
             self.read = Some(read);
+            self.read_at = Some(now);
         }
     }
 }
