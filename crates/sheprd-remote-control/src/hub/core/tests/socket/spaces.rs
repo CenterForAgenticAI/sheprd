@@ -162,3 +162,37 @@ fn desktop_tab_dots_keep_the_desktop_attention_order() {
         fake.server.join().unwrap();
     }
 }
+
+#[test]
+fn an_unnamed_space_is_listed_under_the_checkout_it_is_named_for() {
+    // Herdr names an unnamed space for its first terminal's folder; a
+    // phone must list it under that folder's repository, beside a space
+    // whose own folder is there, not apart under its space's folder.
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let repo = root.join("app");
+    drop(gix::init(&repo).unwrap());
+    std::fs::write(repo.join(".git/HEAD"), "ref: refs/heads/master\n").unwrap();
+    let home = root.join("home");
+    std::fs::create_dir(&home).unwrap();
+    let mut wandered = space("sp-a", "", "t1");
+    wandered["folder"] = json!(home.to_str().unwrap());
+    let mut at_home = space("sp-b", "", "t2");
+    at_home["folder"] = json!(repo.to_str().unwrap());
+    let mut records = ["t1", "t2"].map(record).to_vec();
+    records[0]["cwd"] = json!(repo.to_str().unwrap());
+    records[1]["cwd"] = json!(repo.to_str().unwrap());
+    let (source, fake) = fake_with_doc(false, json!({"spaces": [wandered, at_home]}), records);
+    let layout = source.poll().unwrap();
+    let key = std::fs::canonicalize(repo.join(".git")).unwrap();
+    for workspace in &layout.workspaces {
+        assert_eq!(workspace.label, "app");
+        let worktree = workspace.worktree.as_ref().unwrap();
+        assert_eq!(worktree.key, key.display().to_string());
+        assert_eq!(workspace.branch.as_deref(), Some("master"));
+    }
+    // New tabs still start in the space's own folder.
+    assert_eq!(layout.workspaces[0].cwd, home.to_str().unwrap());
+    drop(source);
+    fake.server.join().unwrap();
+}
