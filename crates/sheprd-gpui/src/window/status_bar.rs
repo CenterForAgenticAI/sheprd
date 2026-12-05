@@ -175,9 +175,20 @@ impl SheprdWindow {
         for (slot, element) in trail {
             push(slot, Some(element));
         }
+        let kinds: Vec<Item> = shelved.iter().map(|(item, _)| *item).collect();
+        let (on_shelf, probed) = if self.status_overflow.is_open() {
+            (shelved, Vec::new())
+        } else {
+            (Vec::new(), shelved)
+        };
+        push(
+            Slot::Absolute,
+            (!probed.is_empty()).then(|| self.render_overflow_probe(probed)),
+        );
         push(
             Slot::Chip,
-            (!shelved.is_empty()).then(|| self.render_overflow_chip(shelved, height, window, cx)),
+            (!kinds.is_empty())
+                .then(|| self.render_overflow_chip(&kinds, on_shelf, height, window, cx)),
         );
         push(
             Slot::Fixed,

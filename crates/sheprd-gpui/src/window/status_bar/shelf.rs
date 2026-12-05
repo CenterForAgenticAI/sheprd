@@ -124,17 +124,16 @@ impl SheprdWindow {
     /// bar, in a column per lens, drawn as they are in the bar.
     pub(super) fn render_overflow_chip(
         &self,
+        kinds: &[Item],
         shelved: Vec<(Item, AnyElement)>,
         height: Pixels,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = &self.theme;
-        let count = shelved.len();
+        let count = kinds.len();
         let open = self.status_overflow.is_open();
-        let urgent = shelved
-            .iter()
-            .any(|(item, _)| self.status_item_urgent(*item, cx));
+        let urgent = kinds.iter().any(|item| self.status_item_urgent(*item, cx));
         let label = fl!("status-bar-overflow-label", count = count);
         let chip = div()
             .id("status-overflow")
@@ -219,7 +218,7 @@ impl SheprdWindow {
                 .offset(point(px(0.), px(-4.)))
                 .snap_to_window_with_margin(px(8.))
                 .child(crate::motion::pop_in(
-                    self.render_shelf(shelved, height),
+                    self.render_shelf(shelved, height, size, cx),
                     "status-shelf",
                 )),
         )
@@ -233,8 +232,47 @@ impl SheprdWindow {
             .into_any_element()
     }
 
-    /// The shelf's columns: a lens's title over its items.
-    fn render_shelf(&self, shelved: Vec<(Item, AnyElement)>, height: Pixels) -> Stateful<Div> {
+    /// The shelved items laid out where nothing shows them, so the bar
+    /// keeps measuring what each needs while the shelf is closed. Nothing
+    /// under an invisible box paints, takes focus, or answers the pointer.
+    pub(super) fn render_overflow_probe(&self, shelved: Vec<(Item, AnyElement)>) -> AnyElement {
+        let items = shelved.iter().map(|(item, _)| *item).collect();
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .h_full()
+            .row()
+            .items_center()
+            .on_children_prepainted(self.status_overflow.prober(items))
+            .children(
+                shelved
+                    .into_iter()
+                    .map(|(_, element)| div().invisible().child(element)),
+            )
+            .into_any_element()
+    }
+
+    /// Closes the shelf, if open; true when it was.
+    pub(crate) fn close_status_shelf(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.status_overflow.is_open() {
+            return false;
+        }
+        self.status_overflow.set_open(false);
+        cx.notify();
+        true
+    }
+
+    /// The shelf's columns: a lens's title over its items. It stays inside
+    /// the window: the columns wrap, and an item wider than the window, such
+    /// as a long list of ports, scrolls sideways within its row.
+    fn render_shelf(
+        &self,
+        shelved: Vec<(Item, AnyElement)>,
+        height: Pixels,
+        viewport: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let theme = &self.theme;
         let mut columns: [Vec<AnyElement>; 4] = Default::default();
         for (item, element) in shelved {
@@ -242,14 +280,25 @@ impl SheprdWindow {
             let column = Lens::ALL.iter().position(|each| *each == lens).unwrap_or(0);
             columns[column].push(element);
         }
+        let mut row = 0usize;
         div()
             .id("status-shelf")
             .debug_selector(|| "status-shelf".into())
             .occlude()
+            // A click on the shelf acts and then closes it, so a menu an
+            // item opens is not left under the shelf's click shield. The
+            // capture phase runs first, and the item still sees the click.
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| {
+                this.close_status_shelf(cx);
+            }))
             .row()
+            .flex_wrap()
             .items_start()
             .gap(px(12.))
             .p(px(8.))
+            .max_w(viewport.width - px(16.))
+            .max_h(viewport.height / 2.)
+            .overflow_y_scroll()
             .rounded(px(crate::config::corners::PANEL))
             .border_1()
             .border_color(rgb(theme.active))
@@ -265,6 +314,8 @@ impl SheprdWindow {
                             div()
                                 .flex()
                                 .flex_col()
+                                .min_w_0()
+                                .max_w_full()
                                 .child(
                                     div()
                                         .px(px(6.))
@@ -273,13 +324,22 @@ impl SheprdWindow {
                                         .text_color(rgb(theme.muted))
                                         .child(lens.title()),
                                 )
-                                .children(
-                                    items.into_iter().map(|item| {
-                                        div().h(height).row().items_center().child(item)
-                                    }),
-                                )
+                                .children(items.into_iter().map(|item| {
+                                    row += 1;
+                                    div()
+                                        .id(("status-shelf-item", row))
+                                        .max_w_full()
+                                        .h(height)
+                                        .overflow_x_scroll()
+                                        .row()
+                                        .items_center()
+                                        .child(item)
+                                }))
                         })
                     }),
             )
     }
 }
+
+#[cfg(test)]
+mod tests;

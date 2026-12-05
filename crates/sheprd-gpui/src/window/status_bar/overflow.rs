@@ -296,6 +296,22 @@ impl Overflow {
         self.0.borrow_mut().open = open;
     }
 
+    /// A callback for the hidden row that lays out the shelved `items`
+    /// while the shelf is closed, so their widths stay current when a
+    /// setting or their content changes and they can come back.
+    pub(crate) fn prober(
+        &self,
+        items: Vec<Item>,
+    ) -> impl Fn(Vec<Bounds<Pixels>>, &mut gpui::Window, &mut gpui::App) + 'static {
+        let fit = self.0.clone();
+        move |bounds, _, _| {
+            let mut fit = fit.borrow_mut();
+            for (item, bounds) in items.iter().zip(bounds) {
+                fit.widths[*item as usize] = Some(bounds.size.width);
+            }
+        }
+    }
+
     /// A callback for the bar's children: records their widths and, when
     /// the choice of items changes, draws the window again.
     pub(crate) fn measurer(
