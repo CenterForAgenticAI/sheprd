@@ -48,6 +48,11 @@ fn xml(text: &str) -> String {
     escaped
 }
 
+/// Open file descriptor soft limit requested from the service manager:
+/// macOS launchd defaults to 256, which a machine with dozens of active ACP
+/// chats and relay connections exhausts on startup (`EMFILE`).
+pub(crate) const NOFILE: u32 = 10_240;
+
 /// A macOS LaunchAgent: started at login and when loaded, restarted if it
 /// crashes, and left stopped after it exits cleanly, as it does when Herdr
 /// UI asks it to shut down.
@@ -75,6 +80,11 @@ pub fn launch_agent(plan: &Plan) -> Result<String> {
          \t<dict>\n\
          \t\t<key>SuccessfulExit</key>\n\
          \t\t<false/>\n\
+         \t</dict>\n\
+         \t<key>SoftResourceLimits</key>\n\
+         \t<dict>\n\
+         \t\t<key>NumberOfFiles</key>\n\
+         \t\t<integer>{NOFILE}</integer>\n\
          \t</dict>\n\
          \t<key>StandardOutPath</key>\n\
          \t<string>{log}</string>\n\
@@ -114,6 +124,7 @@ pub fn systemd_unit(plan: &Plan) -> Result<String> {
          \n\
          [Service]\n\
          ExecStart={}\n\
+         LimitNOFILE={NOFILE}\n\
          Restart=on-failure\n\
          RestartSec=5\n\
          \n\

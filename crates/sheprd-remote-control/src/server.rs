@@ -61,6 +61,48 @@ pub(crate) fn registrations_for_tests(
     live::registrations(state)
 }
 
+/// Raises the process's soft open-file limit up to [`crate::app::service::files::NOFILE`]
+/// (clamped to the hard limit) when it starts lower, such as under macOS's
+/// default 256-descriptor limit when launched manually or from an older
+/// LaunchAgent definition. Never lowers an existing limit and never fails startup.
+pub fn raise_nofile() {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        let limit = getrlimit(Resource::Nofile);
+        let desired = u64::from(crate::app::service::files::NOFILE);
+        let Some(target) = target_nofile(limit.current, limit.maximum, desired) else {
+            return;
+        };
+        if let Err(error) = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(target),
+                maximum: limit.maximum,
+            },
+        ) {
+            tracing::warn!(
+                %error,
+                current = ?limit.current,
+                maximum = ?limit.maximum,
+                target,
+                "Could not raise open file descriptor limit"
+            );
+        }
+    }
+}
+
+/// The new soft `RLIMIT_NOFILE` to request when `current` is below `desired`
+/// (clamped to `maximum` when finite), or `None` when `current` already meets it.
+#[cfg_attr(not(any(unix, test)), allow(dead_code))]
+fn target_nofile(current: Option<u64>, maximum: Option<u64>, desired: u64) -> Option<u64> {
+    let target = maximum.map_or(desired, |max| max.min(desired));
+    match current {
+        Some(cur) if cur < target => Some(target),
+        _ => None,
+    }
+}
+
 /// Runs the daemon on the current Tokio runtime until it is told to stop.
 /// A daemon already serving the state directory leaves this one nothing to
 /// do: it returns at once, so the process exits cleanly and the service
