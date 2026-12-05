@@ -827,7 +827,7 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         held_keys: Default::default(),
         // No AppKit event to read; a test that needs one supplies its own.
         key_press: || None,
-        landing_launch: None,
+        creations: Default::default(),
         key_layout: |_| None,
         file_transfer: None,
         host_drops: crate::sidebar::HostDrops::default(),

@@ -20,7 +20,7 @@ mod metrics;
 mod note_line;
 mod order;
 mod origin_line;
-mod progress;
+pub(crate) mod progress;
 mod rail;
 mod render;
 mod reorder;
