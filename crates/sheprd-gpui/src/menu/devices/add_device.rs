@@ -310,6 +310,17 @@ impl SheprdWindow {
                 window.focus(&form.fields[next].read(cx).focus.clone(), cx);
             }
             "enter" => self.submit_device_setup(cx),
+            "escape"
+                if matches!(
+                    form.step,
+                    Step::Confirm(..)
+                        | Step::TrustKey(..)
+                        | Step::Installing { .. }
+                        | Step::AwaitingLocalNetwork(_)
+                ) =>
+            {
+                self.cancel_device_step(cx)
+            }
             "escape" => self.dismiss_menu(window, cx),
             _ => return false,
         }
@@ -504,13 +515,13 @@ impl SheprdWindow {
             Step::AwaitingLocalNetwork(_) => footer
                 .children(self.local_network_settings_button("device-setup-settings", cx))
                 .child(cancel),
-            // Enter does not trust a key: only this button does.
             Step::TrustKey(..) => footer.child(cancel).child(
                 button(
                     "device-setup-trust",
                     fl!("add-device-trust-key").into(),
                     true,
                 )
+                .map(|button| self.explicit_confirmation(button))
                 .on_click(cx.listener(|this, _, _, cx| this.trust_host_key(cx))),
             ),
             step => {

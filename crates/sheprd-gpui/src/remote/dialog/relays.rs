@@ -127,6 +127,7 @@ impl SheprdWindow {
                                     Tone::Primary,
                                     true,
                                 )
+                                .map(|button| self.explicit_confirmation(button))
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         cx.stop_propagation();

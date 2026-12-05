@@ -137,6 +137,11 @@ pub(crate) struct MenuState {
     /// Ignore repeated right presses until the opening gesture is released.
     pub(crate) opening_right_click: bool,
     pub focus: FocusHandle,
+    /// F6 moves here when the visible confirmation needs explicit focus.
+    pub(super) confirm_focus: FocusHandle,
+    /// A command or background event opened this menu. Keep its confirmation guard
+    /// across page transitions until the menu is reset.
+    pub(crate) opened_without_user_gesture: bool,
     pub(super) selected: Option<usize>,
     pub(super) workspace_selected: Option<WorkspaceMenuAction>,
     pub(super) git_selected: Option<git::Row>,
@@ -147,9 +152,6 @@ pub(crate) struct MenuState {
     pub(super) merge_target: Option<crate::pr_actions::Target>,
     /// What the merge queue confirmation adds or takes out.
     pub(super) queue_change: Option<sheprd_control_protocol::protocol::hosts::QueueOp>,
-    /// A command opened the Git popup or merge/queue dialog, which confirms only
-    /// by a click: an Enter typed for a terminal must not land on it.
-    pub(super) asked_by_command: bool,
     /// The checkout and restack the restack dialog was opened for: a focus
     /// or lookup that moved since must be reviewed again.
     pub(super) restack: Option<(crate::pull_request::Input, super::git_restack::Restack)>,
@@ -442,6 +444,8 @@ impl MenuState {
             anchor: Point::default(),
             opening_right_click: false,
             focus: cx.focus_handle(),
+            confirm_focus: cx.focus_handle(),
+            opened_without_user_gesture: false,
             selected: None,
             workspace_selected: None,
             git_selected: None,
@@ -449,7 +453,6 @@ impl MenuState {
             merge_method: None,
             merge_target: None,
             queue_change: None,
-            asked_by_command: false,
             restack: None,
             target: None,
             input: None,
@@ -584,10 +587,10 @@ impl MenuState {
         self.workspace_selected = None;
         self.git_selected = None;
         self.git_create_target = None;
+        self.opened_without_user_gesture = false;
         self.merge_method = None;
         self.merge_target = None;
         self.queue_change = None;
-        self.asked_by_command = false;
         self.restack = None;
         self.target = None;
         self.input = None;

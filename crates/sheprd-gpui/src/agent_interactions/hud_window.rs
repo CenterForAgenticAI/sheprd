@@ -18,6 +18,7 @@ const TOP_INSET: f32 = 44.;
 /// Floating GPUI window view observing [`InteractionStore`].
 pub(crate) struct GlobalHud {
     store: Entity<InteractionStore>,
+    open_chat_focus: FocusHandle,
     /// Spaces last applied to the platform window, to skip redundant calls.
     applied_spaces: Option<HudSpaces>,
     _observe: Subscription,
@@ -143,8 +144,11 @@ impl GlobalHud {
                 cx.notify();
             }
         });
+        let open_chat_focus = cx.focus_handle();
+        window.focus(&open_chat_focus, cx);
         Self {
             store,
+            open_chat_focus,
             applied_spaces: None,
             _observe: observe,
         }
@@ -236,7 +240,7 @@ impl GlobalHud {
         };
         let count_tag = (total > 1).then(|| format!("1 of {total}"));
 
-        div()
+        super::render_window::card_keys(div().id("hud-card"), self.store.clone(), item.id.clone())
             .size_full()
             .p(px(10.))
             .flex()
@@ -341,6 +345,7 @@ impl GlobalHud {
                             .child(
                                 div()
                                     .id("hud-snooze")
+                                    .map(super::render_window::card_button)
                                     .px(px(9.))
                                     .py(px(5.))
                                     .rounded(px(7.))
@@ -363,6 +368,7 @@ impl GlobalHud {
                             .child(
                                 div()
                                     .id("hud-dismiss")
+                                    .map(super::render_window::card_button)
                                     .px(px(9.))
                                     .py(px(5.))
                                     .rounded(px(7.))
@@ -381,6 +387,8 @@ impl GlobalHud {
                             .child(
                                 div()
                                     .id("hud-open")
+                                    .track_focus(&self.open_chat_focus)
+                                    .map(super::render_window::card_button)
                                     .px(px(10.))
                                     .py(px(5.))
                                     .rounded(px(7.))

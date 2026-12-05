@@ -188,8 +188,15 @@ fn a_phone_scans_claims_and_is_allowed(cx: &mut TestAppContext) {
     // Another computer's app asked, and the dialog names it.
     assert!(cx.debug_bounds("remote-pair-app").is_some());
     assert!(cx.debug_bounds("remote-pair-qr").is_none());
-    let allow = cx.debug_bounds("remote-pair-allow").unwrap().center();
-    cx.simulate_click(allow, Modifiers::default());
+    assert!(cx.debug_bounds("remote-pair-allow").is_some());
+    cx.simulate_keystrokes("tab enter");
+    assert!(matches!(
+        phase(&view, cx),
+        Phase::Claimed { answer: None, .. }
+    ));
+    cx.simulate_keystrokes("f6");
+    draw(cx);
+    crate::sidebar::layout_tests::press_enter(cx);
     wait(cx);
     wait(cx);
     assert!(matches!(phase(&view, cx), Phase::Approved { .. }));
@@ -295,14 +302,27 @@ fn revoking_asks_first_and_sends_only_on_confirm(cx: &mut TestAppContext) {
         assert!(matches!(&view.menu.remote_revoke, Some(Revoke { device }) if device.id.0 == "d7"));
     });
     draw(cx);
-    let cancel = cx.debug_bounds("remote-revoke-cancel").unwrap().center();
-    cx.simulate_click(cancel, Modifiers::default());
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: Keystroke::parse("enter").unwrap(),
+                is_held: true,
+                prefer_character_input: false,
+            }),
+            cx,
+        );
+    });
+    cx.simulate_keystrokes("shift-enter");
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.menu.page, Some(Page::RevokeDevice))
+    });
+    cx.simulate_keystrokes("escape");
+    view.read_with(cx, |view, _| assert!(view.menu.page.is_none()));
     cx.run_until_parked();
     assert!(REVOKED.lock().unwrap().is_empty(), "cancel sends nothing");
     cx.update(|window, cx| view.update(cx, |view, cx| view.ask_to_revoke(pixel(), window, cx)));
     draw(cx);
-    let submit = cx.debug_bounds("remote-revoke-submit").unwrap().center();
-    cx.simulate_click(submit, Modifiers::default());
+    cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     view.read_with(cx, |view, _| assert!(view.menu.page.is_none()));
     assert_eq!(

@@ -608,6 +608,19 @@ pub(crate) fn full_draw(window: &mut Window, cx: &mut App) -> ArenaClearNeeded {
     window.draw(cx)
 }
 
+/// Send both halves of Enter. GPUI activates a focused button on release,
+/// whereas simulate_keystrokes sends only the key-down event.
+#[cfg(test)]
+pub(crate) fn press_enter(cx: &mut gpui::VisualTestContext) {
+    let enter = gpui::Keystroke::parse("enter").unwrap();
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: enter.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(gpui::KeyUpEvent { keystroke: enter });
+}
+
 /// Lets `frames` display frames pass, `step` apart: each advances the clock,
 /// runs the frame callbacks a moving mark waits on, and draws what they
 /// invalidated, as the platform would.

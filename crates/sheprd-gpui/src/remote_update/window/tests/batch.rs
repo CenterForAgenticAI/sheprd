@@ -412,27 +412,51 @@ fn stale_install_answer_finishes_its_own_id_without_clobbering_a_newer_request(
 }
 
 #[gpui::test]
-fn enter_ignores_non_empty_batch_dialog_and_closes_empty_one(cx: &mut gpui::TestAppContext) {
-    use crate::remote_update::batch::in_flight_count;
+fn enter_confirms_non_empty_batch_dialog_and_closes_empty_one(cx: &mut gpui::TestAppContext) {
+    use crate::remote_update::{
+        Batch, BatchItem,
+        batch::{begin_in_flight, local_update_pending},
+    };
     let (view, cx) = cx.add_window_view(fixture_window);
     view.update_in(cx, |view, window, cx| {
-        let _machine = seed(view, Instant::now());
-        let batch = view.plan_batch_remote_update(Scope::Everywhere, None, cx);
-        assert_eq!(batch.items.len(), 1);
+        // A synthetic in-flight update keeps the local request queued in the fixture.
+        begin_in_flight(cx);
+        let batch = Batch {
+            scope: Scope::Everywhere,
+            items: vec![BatchItem {
+                machine: Machine::Local,
+                label: "Local".into(),
+                current: None,
+                latest: None,
+                offered: false,
+            }],
+            skipped: Vec::new(),
+        };
         assert!(view.open_remote_update_batch(batch, window, cx));
-
-        // Enter must not confirm a fleet/batch update (require an explicit click).
-        view.remote_update_enter(window, cx);
+    });
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.read_with(cx, |view, cx| {
         assert_eq!(view.menu.page, Some(Page::RemoteUpdate));
-        assert!(view.remote_updates.dialog.is_some());
-        assert_eq!(in_flight_count(cx), 0);
+        assert!(!local_update_pending(cx));
+    });
+    cx.simulate_keystrokes("f6");
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    crate::sidebar::layout_tests::press_enter(cx);
+    view.update_in(cx, |view, window, cx| {
+        assert!(view.menu.page.is_none());
+        assert!(local_update_pending(cx));
 
         // An informational empty batch dialog has only Close, so Enter dismisses it.
-        view.remote_updates.dialog = Some(Dialog::All(crate::remote_update::Batch {
-            scope: Scope::Everywhere,
-            items: Vec::new(),
-            skipped: Vec::new(),
-        }));
+        assert!(view.open_remote_update_batch(
+            Batch {
+                scope: Scope::Everywhere,
+                items: Vec::new(),
+                skipped: Vec::new(),
+            },
+            window,
+            cx
+        ));
         view.remote_update_enter(window, cx);
         assert!(view.remote_updates.dialog.is_none());
         assert!(view.menu.page.is_none());
