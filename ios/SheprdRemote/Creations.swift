@@ -1,5 +1,6 @@
 import Foundation
 import SheprdRemoteCore
+import SwiftUI
 
 /// A new workspace its computer is making in the background
 /// (`POST /api/v2/creations`): the form closes as soon as the computer
@@ -22,9 +23,9 @@ struct PendingCreation: Identifiable, Equatable {
     /// folder.
     let name: String
     let started: Date
-    /// What was on screen when the form closed: the workspace opens by
-    /// itself only while that still shows.
-    let front: AgentControl.Front
+    /// `AppModel.navigations` when the form closed: the workspace opens by
+    /// itself only if the person has not moved since.
+    let navigations: Int
     var step: CreationStep
     /// The computer has not answered the last few checks.
     var waiting = false
@@ -56,7 +57,7 @@ extension AppModel {
             .first { !$0.isEmpty } ?? "workspace"
         let item = PendingCreation(
             device: device, remote: accepted.id, request: request, tabTitle: tabTitle,
-            name: named, started: .now, front: agents.front, step: accepted.step
+            name: named, started: .now, navigations: navigations, step: accepted.step
         )
         creations.append(item)
         Task { await follow(item.id) }
@@ -69,7 +70,7 @@ extension AppModel {
         switch item.outcome {
         case let .ready(created):
             dismissCreation(id)
-            open(created, of: item)
+            open(created, of: item, settled: true)
         case .failed:
             dismissCreation(id)
             Task {
@@ -141,10 +142,16 @@ extension AppModel {
     /// otherwise the toast offers it for a while.
     private func finish(_ id: PendingCreation.ID, _ created: Created) {
         guard let item = creations.first(where: { $0.id == id }) else { return }
-        if agents.front == item.front {
+        if navigations == item.navigations {
             dismissCreation(id)
             open(created, of: item)
             return
+        }
+        // Not opened now: an unsent prompt still waits in its composer,
+        // and the person still hears what did not go.
+        if item.request.opens != .shell {
+            recentAgent = item.request.agent
+            settle(created, prompt: item.request.prompt, start: item.request.start, device: item.device)
         }
         update(id) { $0.outcome = .ready(created) }
         Task {
@@ -153,14 +160,39 @@ extension AppModel {
         }
     }
 
-    private func open(_ created: Created, of item: PendingCreation) {
+    /// Opens it now that it is made. `settled` when `finish` already kept
+    /// its prompt and said what did not go.
+    private func open(_ created: Created, of item: PendingCreation, settled: Bool = false) {
         if item.request.opens == .shell {
             if let pane = created.pane {
                 pendingRoute = .term(PaneKey(device: item.device, pane: pane), title: item.request.title ?? item.tabTitle)
             }
             return
         }
+        if settled {
+            if let pane = created.pane {
+                pendingRoute = .chat(PaneKey(device: item.device, pane: pane), title: item.tabTitle)
+            }
+            return
+        }
         recentAgent = item.request.agent
         opened(created, prompt: item.request.prompt, start: item.request.start, device: item.device, title: item.tabTitle)
+    }
+}
+
+extension View {
+    /// Counts each change of `place`, where the window stands, in
+    /// `AppModel.navigations`.
+    func countsMoves(_ place: some Equatable) -> some View {
+        modifier(CountsMoves(place: place))
+    }
+}
+
+private struct CountsMoves<Place: Equatable>: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let place: Place
+
+    func body(content: Content) -> some View {
+        content.onChange(of: place) { model.navigations += 1 }
     }
 }

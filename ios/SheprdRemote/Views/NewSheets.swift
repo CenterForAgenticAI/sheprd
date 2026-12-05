@@ -193,10 +193,18 @@ extension AppModel {
     /// the agent was slow to start or refused it, waits in the chat's
     /// composer, and the person is told rather than finding it gone.
     func opened(_ created: Created, prompt: String, start: ChatStart?, device: String, title: String) {
-        let unsent = !prompt.isEmpty && !created.prompted
+        settle(created, prompt: prompt, start: start, device: device)
         if let pane = created.pane {
-            if unsent { fleet.save(draft: Cache.Draft(text: prompt, pictures: []), for: PaneKey(device: device, pane: pane)) }
             pendingRoute = .chat(PaneKey(device: device, pane: pane), title: title)
+        }
+    }
+
+    /// Keeps a first prompt that did not go in the chat's composer, and
+    /// tells the person, whether or not the chat opens now.
+    func settle(_ created: Created, prompt: String, start: ChatStart?, device: String) {
+        let unsent = !prompt.isEmpty && !created.prompted
+        if unsent, let pane = created.pane {
+            fleet.save(draft: Cache.Draft(text: prompt, pictures: []), for: PaneKey(device: device, pane: pane))
         }
         let unset = startProblem(created, start: start, device: device)
         guard unsent else {

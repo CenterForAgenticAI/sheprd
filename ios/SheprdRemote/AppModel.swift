@@ -118,6 +118,10 @@ final class AppModel {
     var notice: String?
     /// New workspaces computers are making in the background.
     var creations: [PendingCreation] = []
+    /// Counts every move between screens, so a workspace made in the
+    /// background knows whether the person moved since asking. Nothing
+    /// draws it.
+    @ObservationIgnored var navigations = 0
     /// The alert's title for `notice`, when it is not a send that failed.
     var noticeTitle: String?
     /// What each chat's composer held when the person left it, kept
