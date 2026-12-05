@@ -10,9 +10,14 @@
 
 mod error;
 pub mod file;
+mod index;
+pub mod page;
 pub mod read;
 
 pub use error::Error;
+pub use page::{
+    HistoryPage, MAX_HISTORY_PAGE_BYTES, MAX_HISTORY_PAGE_ENTRIES, MAX_HISTORY_PAGE_MEDIA,
+};
 
 use std::{
     fmt,

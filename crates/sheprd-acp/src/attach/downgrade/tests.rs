@@ -289,3 +289,25 @@ fn drafts_reach_only_the_clients_that_read_them() {
     let message = change(draft, 1, epoch);
     assert_eq!(daemon.message(message.clone()), Some(message));
 }
+
+#[test]
+fn history_pages_reach_only_clients_at_revision_eight_or_later() {
+    let page = ServerMessage::History {
+        id: sheprd_chat_protocol::CommandId::random(),
+        entries: vec![Entry {
+            id: sheprd_chat_protocol::EntryId(1),
+            kind: EntryKind::User {
+                guest: None,
+                text: "earlier".to_owned(),
+                files: 0,
+                note: None,
+            },
+        }],
+        has_more: false,
+        trimmed: false,
+    };
+    let mut older = Downgrade::new(7, false);
+    assert_eq!(older.message(page.clone()), None);
+    let mut current = Downgrade::new(REVISION, false);
+    assert_eq!(current.message(page.clone()), Some(page));
+}
