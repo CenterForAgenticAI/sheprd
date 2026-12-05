@@ -76,8 +76,8 @@ pub(super) fn index(dir: &Path) -> Result<PathBuf> {
         &logs,
         (CURRENT, 3, 14),
         (FOLDER, "main"),
-        "Add /resume to the chat composer",
-    )?; // i18n: data
+        "Add /resume to the chat composer", // i18n: data
+    )?;
     log(
         &logs,
         ("019a3b2c-4d5e-7f60-8a9b-0c1d2e3f4a5b", 95, 40),

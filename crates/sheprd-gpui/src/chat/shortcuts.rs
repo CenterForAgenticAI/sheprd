@@ -47,9 +47,10 @@ impl Completion<'_> {
 }
 
 /// What the slash list offers for `text`: the person's shortcuts whose
-/// label or text holds what follows the slash, then `/resume` when this
-/// window can `resume` a session and its name completes, then the agent's
-/// commands that name completes to, less any `/resume` of its own.
+/// label or text holds what follows the slash, then the agent's commands
+/// that name completes to, less any `/resume` of its own, then `/resume`
+/// when this window can `resume` a session and its name completes. It comes
+/// last so Tab still completes the agent's own command, as before it.
 pub(crate) fn completions<'a>(
     shortcuts: &'a [TextShortcut],
     transcript: &'a Transcript,
@@ -68,13 +69,13 @@ pub(crate) fn completions<'a>(
         .filter(|shortcut| text_shortcuts::matches(shortcut, typed))
         .take(SLASH_SHORTCUTS)
         .map(Completion::Shortcut)
-        .chain(resume.then_some(Completion::Resume))
         .chain(
             assist::completions(transcript, text)
                 .into_iter()
                 .filter(move |command| !resume || command.name != super::resume::COMMAND)
                 .map(Completion::Command),
         )
+        .chain(resume.then_some(Completion::Resume))
         .collect()
 }
 

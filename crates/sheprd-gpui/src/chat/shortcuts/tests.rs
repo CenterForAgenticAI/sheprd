@@ -102,3 +102,30 @@ fn a_shortcut_sends_alone_or_joins_the_draft() {
         ("look at carry on".into(), false)
     );
 }
+
+#[test]
+fn resume_comes_after_the_agents_commands_and_replaces_its_own() {
+    let transcript = transcript(&["review", "resume", "clear"]);
+    // Tab on `/re` still completes the agent's first command.
+    assert_eq!(
+        completions(&[], &transcript, "/re", true),
+        [
+            Completion::Command(&transcript.commands[0]),
+            Completion::Resume
+        ]
+    );
+    assert_eq!(
+        completions(&[], &transcript, "/res", true),
+        [Completion::Resume]
+    );
+    // Where no session can be resumed, the agent's own `/resume` stays.
+    assert_eq!(
+        completions(&[], &transcript, "/res", false),
+        [Completion::Command(&transcript.commands[1])]
+    );
+    assert!(
+        completions(&[], &transcript, "/cl", true)
+            .iter()
+            .all(|row| *row != Completion::Resume)
+    );
+}
