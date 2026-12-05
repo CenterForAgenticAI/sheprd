@@ -497,7 +497,7 @@ impl SheprdWindow {
                 return;
             }
             Command::RemotePair => {
-                self.open_remote_pairing(window, cx);
+                self.open_remote_pairing(cx);
                 return;
             }
             Command::InstallBrowserSkill => {

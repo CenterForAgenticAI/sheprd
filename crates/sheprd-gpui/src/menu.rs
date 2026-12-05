@@ -7,6 +7,7 @@ mod appear;
 pub(crate) mod azure;
 mod checkpoints;
 mod chrome;
+pub(crate) use chrome::explicit_confirmation;
 #[cfg(feature = "cloud")]
 mod cloud_create;
 #[cfg(feature = "cloud")]

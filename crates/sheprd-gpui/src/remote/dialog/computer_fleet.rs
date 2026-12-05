@@ -70,7 +70,7 @@ pub(crate) fn line(phase: &Phase, cx: &App) -> Option<Line> {
     Line::of(asked, Fleet::view(cx), Fleet::member_of(cx).as_deref())
 }
 
-impl SheprdWindow {
+impl PairingWindow {
     /// The line under the matching code, usable until the user answers.
     pub(super) fn pairing_computer_fleet(
         &self,
@@ -78,7 +78,7 @@ impl SheprdWindow {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let dialog = self.menu.remote_pairing.as_ref()?;
+        let dialog = &self.dialog;
         let line = line(dialog.pairing.phase(), cx)?;
         let theme = &self.theme;
         let (label, note) = match &line {

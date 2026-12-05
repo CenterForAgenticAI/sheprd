@@ -113,8 +113,6 @@ pub(crate) struct MenuState {
         Option<crate::cloud::batch::Pending<Vec<crate::cloud::batch::Target>>>,
     #[cfg(feature = "coder")]
     pub(super) coder: Option<super::devices::coder::Wizard>,
-    /// The open pairing dialog. Dropping it cancels its pairing.
-    pub(crate) remote_pairing: Option<crate::remote::PairingDialog>,
     /// The device the revoke question is about.
     pub(crate) remote_revoke: Option<crate::remote::Revoke>,
     /// A phone's request for another machine, waiting for the user.
@@ -430,7 +428,6 @@ impl MenuState {
             cloud_destroy: None,
             #[cfg(feature = "coder")]
             coder: None,
-            remote_pairing: None,
             remote_revoke: None,
             remote_host_ask: None,
             remote_share: None,
@@ -541,7 +538,6 @@ impl MenuState {
         {
             self.coder = None;
         }
-        self.remote_pairing = None;
         self.remote_revoke = None;
         self.remote_host_ask = None;
         self.remote_share = None;

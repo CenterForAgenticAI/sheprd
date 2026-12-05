@@ -54,10 +54,10 @@ fn reported(health: &Health, relays: &[Relay]) -> bool {
     })
 }
 
-impl SheprdWindow {
+impl PairingWindow {
     /// The question, or the wait after enabling, in place of the QR.
     pub(super) fn pairing_relays(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let dialog = self.menu.remote_pairing.as_ref()?;
+        let dialog = &self.dialog;
         let theme = &self.theme;
         match dialog.relays {
             RelayAsk::Settled => None,
@@ -143,9 +143,7 @@ impl SheprdWindow {
     /// Saves the answer, then pairs: at once when declined, once the
     /// daemon reports the relays when enabled.
     pub(super) fn answer_relays(&mut self, enable: bool, cx: &mut Context<Self>) {
-        let Some(dialog) = self.menu.remote_pairing.as_mut() else {
-            return;
-        };
+        let dialog = &mut self.dialog;
         if dialog.relays != RelayAsk::Asking {
             return;
         }
@@ -164,18 +162,10 @@ impl SheprdWindow {
     /// Starts asking the daemon for a QR, as opening the dialog does when
     /// there is nothing to ask first.
     fn start_pairing(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self
-            .menu
-            .remote_pairing
-            .as_ref()
-            .and_then(|dialog| dialog.client.clone())
-        else {
+        let Some(client) = self.dialog.client.clone() else {
             return;
         };
-        let task = Self::drive_pairing(client, cx);
-        if let Some(dialog) = self.menu.remote_pairing.as_mut() {
-            dialog._task = Some(task);
-        }
+        self.dialog._task = Some(Self::drive_pairing(client, cx));
     }
 
     /// Waits for the service to run with `relays` and the daemon to report
@@ -197,9 +187,7 @@ impl SheprdWindow {
                 }
             }
             let _ = this.update(cx, |view, cx| {
-                let Some(dialog) = view.menu.remote_pairing.as_mut() else {
-                    return;
-                };
+                let dialog = &mut view.dialog;
                 if dialog.relays == RelayAsk::Enabling {
                     dialog.relays = RelayAsk::Settled;
                     view.start_pairing(cx);
@@ -212,17 +200,24 @@ impl SheprdWindow {
     #[cfg(not(test))]
     fn save_relays(&mut self, relays: Vec<Relay>, cx: &mut Context<Self>) {
         use crate::config::{Config, preferences::Preference, remote::Edit};
-        self.save_preference(
-            move || Config::save_preference(Preference::Remote(Edit::Relays(relays))),
-            cx,
-        );
+        let save = move || Config::save_preference(Preference::Remote(Edit::Relays(relays)));
+        // The window it was opened from writes and reloads the settings;
+        // without one, the write alone, which the config watcher picks up.
+        match self.owner.upgrade() {
+            Some(owner) => owner.update(cx, |view, cx| view.save_preference(save, cx)),
+            None => cx
+                .background_spawn(async move {
+                    if let Err(error) = save() {
+                        tracing::warn!(%error, "Could not save the relay choice");
+                    }
+                })
+                .detach(),
+        }
     }
 
     /// Tests keep the answer rather than write the user's settings.
     #[cfg(test)]
     fn save_relays(&mut self, relays: Vec<Relay>, _: &mut Context<Self>) {
-        if let Some(dialog) = self.menu.remote_pairing.as_mut() {
-            dialog.saved_relays.push(relays);
-        }
+        self.dialog.saved_relays.push(relays);
     }
 }

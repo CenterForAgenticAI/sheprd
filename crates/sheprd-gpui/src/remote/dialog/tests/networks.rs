@@ -35,7 +35,6 @@ fn recommended_route_stays_visible_and_other_routes_expand_without_changing_the_
     cx: &mut TestAppContext,
 ) {
     let (view, cx) = window(cx, true, daemon);
-    open(&view, cx);
     cx.run_until_parked();
     draw(cx);
     assert!(cx.debug_bounds("remote-pair-address-1").is_some());
