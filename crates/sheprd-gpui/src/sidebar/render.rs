@@ -9,7 +9,7 @@ use super::{
     agents_sort,
     cell::{Cell, Fold, RowContext, RowData, WorkspaceRow, layout_for},
     cull, label_text, layout, line_height,
-    reorder::{self, KeeperPlan},
+    reorder::KeeperPlan,
     repository,
     row::{RowBadge, RowIcon, RowLift, RowTree, shared_mark::SharedMark},
     scaled, sidebar_width, sticky,
@@ -35,6 +35,7 @@ mod fold_hosts;
 mod header;
 mod lines_under;
 mod menu_overlay;
+mod merged;
 mod nested_agents;
 mod nesting;
 mod sections;
@@ -155,7 +156,8 @@ impl SheprdWindow {
         sticky::settle(&self.sidebar_scroll[0]);
         spaces = spaces.track_scroll(&self.sidebar_scroll[0]);
         let multi = self.endpoints.len() > 1;
-        let headed = multi || devices;
+        let merge_hosts = multi && !devices && self.config.sidebar_style.merge_hosts;
+        let headed = (multi && !merge_hosts) || devices;
         let placement = self
             .config
             .show_agents
@@ -202,7 +204,31 @@ impl SheprdWindow {
         };
         let host_mark = self.sidebar_host_marks();
         let culling = self.spaces_culling(width);
-        for (endpoint_index, endpoint) in self.displayed_devices() {
+        if merge_hosts {
+            let args = merged::MergedRenderArgs {
+                indicators,
+                width,
+                look,
+                rows,
+                menu_target,
+                nested_agents,
+            };
+            spaces = self.render_merged_spaces(
+                spaces,
+                args,
+                &mut highlighted,
+                &mut nested_focus,
+                &mut sliding,
+                window,
+                cx,
+            );
+        }
+        let displayed = if merge_hosts {
+            Vec::new()
+        } else {
+            self.displayed_devices()
+        };
+        for (endpoint_index, endpoint) in displayed {
             if !self.device_visible(&endpoint.id)
                 || (devices && !self.device_listed(endpoint_index, &query))
             {
@@ -885,7 +911,8 @@ impl SheprdWindow {
                             .flex_1()
                             .min_w_0(),
                     )
-                    .children(self.fold_hosts_button(look, cx)),
+                    .children(self.fold_hosts_button(look, cx))
+                    .children(self.merge_hosts_button(look, cx)),
             )
             .children(headed.then(|| self.tag_switch(cx)).flatten())
             // The wrapper clips the pinned header as the next host's
@@ -911,71 +938,13 @@ impl SheprdWindow {
                         }
                     }),
             );
-        let drag = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| {
-                // Capture globally so dragging continues outside the narrow divider,
-                // and terminal handlers never receive the resize gesture's release.
-                let moving = view.clone();
-                let device_drop = device_plan.map(|plan| plan.drop);
-                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                    if phase == DispatchPhase::Capture {
-                        let _ = moving.update(cx, |this, cx| {
-                            let scroll = this.sidebar_scroll[0].clone();
-                            if this.move_nested_tab_drag(
-                                event.position,
-                                event.pressed_button == Some(MouseButton::Left),
-                                cx,
-                            ) || this.move_workspace_drag(
-                                event.position,
-                                event.pressed_button == Some(MouseButton::Left),
-                                |lift| {
-                                    reorder::resolve(
-                                        &drop_rows,
-                                        &drop_requests,
-                                        drop_dragged,
-                                        &scroll,
-                                        lift,
-                                    )
-                                },
-                                cx,
-                            ) || this.move_device_drag(
-                                event.position,
-                                event.pressed_button == Some(MouseButton::Left),
-                                device_drop.as_ref(),
-                                cx,
-                            ) {
-                                cx.stop_propagation();
-                            } else if let Some(drag) = this.sidebar_drag {
-                                this.follow_sidebar_edge(drag, event.position, bounds, window);
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
-                let released = view.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        let _ = released.update(cx, |this, cx| {
-                            // A lifted row's release is its drop, not a click.
-                            if this.release_nested_tab_drag(event.position, cx)
-                                || this.release_workspace_drag(cx)
-                                || this.release_device_drag(cx)
-                            {
-                                cx.stop_propagation();
-                            } else if this.sidebar_drag.take().is_some() {
-                                this.save_chrome();
-                                cx.stop_propagation();
-                                cx.notify();
-                            }
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_full();
-        (spaces, drag.into_any_element())
+        let drag = Self::sidebar_drag_overlay(
+            view,
+            drop_rows,
+            drop_requests,
+            drop_dragged,
+            device_plan.map(|plan| plan.drop),
+        );
+        (spaces, drag)
     }
 }

@@ -734,6 +734,7 @@ return mod {
 			current_root = current_root,
 			right = switcher_right,
 			header_height = state.header,
+			merge_hosts = sheprd.merge_hosts ~= false,
 		} else false
 
 		local body_core = ui.column {

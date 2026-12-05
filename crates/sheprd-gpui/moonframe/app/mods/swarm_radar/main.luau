@@ -136,7 +136,7 @@ return mod {
 		local bullseye, working, done, idle = {}, {}, {}, {}
 		for _, a in sheprd.agents or {} do
 			local ws = ws_by[`{a.endpoint or "local"}/{a.workspace or ""}`]
-			local item = { agent = a, ws = ws, proj = (ws and ws.repo) or "WS", title = smart_agent_title(a, ws) }
+			local item = { agent = a, ws = ws, proj = (ws and ws.project_name) or a.project_name or (ws and ws.repo) or "WS", title = smart_agent_title(a, ws) }
 			if a.status == "blocked" then table.insert(bullseye, item)
 			elseif a.status == "working" then table.insert(working, item)
 			elseif a.status == "done" or a.unread then table.insert(done, item)

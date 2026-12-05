@@ -56,7 +56,7 @@ local function lane_column(title, tint, items, theme, multi)
 			ui.row {
 				align = "center",
 				gap = "small",
-				if ws and ws.repo then ui.text { ws.repo, size = "small", weight = "semibold", tone = "muted", truncate = true } else false,
+				if (ws and ws.project_name) or (a and a.project_name) or (ws and ws.repo) then ui.text { (ws and ws.project_name) or (a and a.project_name) or (ws and ws.repo), size = "small", weight = "semibold", tone = "muted", truncate = true } else false,
 				ui.spacer(),
 				if ws and ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
 			},

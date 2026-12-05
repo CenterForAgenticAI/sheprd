@@ -16,12 +16,18 @@ use super::{
     ActivityPanel, SidebarMetrics,
     agents::{listed::Listed, status_style, status_text},
     layout::{HeaderCase, Highlight},
+    merged_hosts::MergedProjectMeta,
 };
-use crate::{config::Theme, preferences::AgentSort, window::SheprdWindow};
+use crate::{
+    config::Theme,
+    preferences::AgentSort,
+    window::{SheprdWindow, backend_label::WorkspaceBackend},
+};
 use gpui::App;
 use serde_json::{Value, json};
+use sheprd_backend::TerminalBackend;
 use sheprd_client::protocol::{AgentStatus, ClientShellSnapshot};
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 /// Backgrounds below this relative luminance, about mid gray, take light text.
 const DARK_LUMINANCE: f32 = 0.2;
@@ -86,6 +92,8 @@ pub struct Stamp {
     device_picker: Value,
     /// Every device's snapshot and folds; see `hosted_devices_stamp`.
     devices: u64,
+    /// Whether `[sidebar] merge_hosts` unifies projects across hosts.
+    merge_hosts: bool,
     /// How many merged worktrees the sidebar's broom would remove.
     merged: usize,
     metrics: SidebarMetrics,
@@ -123,6 +131,7 @@ impl PartialEq for Stamp {
             && self.details_position == other.details_position
             && self.device_picker == other.device_picker
             && self.devices == other.devices
+            && self.merge_hosts == other.merge_hosts
             && self.merged == other.merged
             && self.metrics == other.metrics
             && self.moonframe_tools == other.moonframe_tools
@@ -174,6 +183,7 @@ fn agent_state(
     show_state: bool,
     (unread, drafted): (bool, bool),
     (endpoint, host): (&str, Option<&str>),
+    project: Option<&MergedProjectMeta>,
 ) -> Value {
     let place = agent.place();
     let status = status_text(agent.status());
@@ -181,7 +191,18 @@ fn agent_state(
         Listed::Herdr1 { agent, .. } => agent.title.as_deref(),
         Listed::Core(_) => None,
     };
+    let backend = project.map(|p| p.backend).unwrap_or_else(|| {
+        if !agent.is_core() {
+            WorkspaceBackend::Single(TerminalBackend::Herdr)
+        } else if sheprd_backend::TerminalId::new(agent.id()).is_ok_and(|id| id.is_tmux()) {
+            WorkspaceBackend::Single(TerminalBackend::Tmux)
+        } else {
+            WorkspaceBackend::Single(TerminalBackend::Core)
+        }
+    });
     json!({
+        "backend": backend.name(),
+        "backend_label": backend.short_label(),
         "core": agent.is_core(),
         "drafted": drafted,
         "endpoint": endpoint,
@@ -191,6 +212,10 @@ fn agent_state(
         "name": agent.name(),
         "pane": agent.id(),
         "pane_name": agent.pane(),
+        "project_id": project.map(|p| p.project_id.as_str()),
+        "project_name": project.map(|p| p.project_name.as_str()),
+        "show_backend": project.and_then(|p| p.show_backend.then_some(true)),
+        "show_host": project.and_then(|p| p.show_host.then_some(true)),
         "state": show_state.then(|| agent.state_label(&status)),
         "status": status_name(agent.status()),
         "tab": place.and_then(|(_, tab)| tab),
@@ -295,6 +320,7 @@ impl SheprdWindow {
             details_position: self.details_position,
             device_picker: self.hosted_device_picker(),
             devices: self.hosted_devices_stamp(),
+            merge_hosts: self.config.sidebar_style.merge_hosts,
             merged: self.merged_worktrees().len(),
             panel: self.activity_panel(),
             project_activity: self.project_activity.revision(),
@@ -321,7 +347,10 @@ impl SheprdWindow {
 
     /// Every listed device's agents in the order the agents list paints them,
     /// each with its device, and the device's name when several are listed.
-    fn hosted_agents(&self) -> Vec<Value> {
+    fn hosted_agents(
+        &self,
+        project_meta: &HashMap<(String, String), MergedProjectMeta>,
+    ) -> Vec<Value> {
         let multi = self.endpoints.len() > 1;
         self.panel_agents()
             .into_iter()
@@ -337,11 +366,14 @@ impl SheprdWindow {
                     .favorite_key()
                     .is_some_and(|key| self.agent_read.contains(&endpoint.id, &key));
                 let drafted = self.drafted(index, &agent);
+                let project =
+                    project_meta.get(&(endpoint.id.clone(), agent.workspace().to_owned()));
                 Some(agent_state(
                     &agent,
                     shows,
                     (unread, drafted),
                     (&endpoint.id, host),
+                    project,
                 ))
             })
             .collect()
@@ -374,6 +406,8 @@ impl SheprdWindow {
                 })
             })
             .collect();
+        let (workspaces, project_meta) = self.hosted_workspaces_and_meta(cx);
+        let agents = self.hosted_agents(&project_meta);
         let theme = &self.theme;
         HostedState {
             load: self.hosted_load(),
@@ -397,7 +431,8 @@ impl SheprdWindow {
                 warning: theme.palette[3],
             },
             main: json!({
-                "agents": self.hosted_agents(),
+                "agents": agents,
+                "merge_hosts": self.config.sidebar_style.merge_hosts,
                 "sidebar_title_height": self.activity_title_height(),
                 "sidebar_line_height": super::line_height(&self.config.sidebar),
                 "primary_label": crate::i18n::fl!("sidebar-primary").to_string(),
@@ -432,7 +467,7 @@ impl SheprdWindow {
                 },
                 "status_bar_visible": self.status_bar_visible,
                 "usage": self.hosted_usage(),
-            "workspaces": self.hosted_workspaces(cx),
+                "workspaces": workspaces,
                 "devices": self.hosted_devices(cx),
                 "device_picker": self.hosted_device_picker(),
                 "multi": self.endpoints.len() > 1,

@@ -145,7 +145,7 @@ return mod {
 						align = "center",
 						gap = "small",
 						style = { padding = { top = 2 } },
-						ui.text { (ws and ws.repo) or "Workspace", size = "small", weight = "semibold", tone = "muted" },
+						ui.text { (ws and ws.project_name) or a.project_name or (ws and ws.repo) or "Workspace", size = "small", weight = "semibold", tone = "muted" },
 						ui.row {
 							grow = true,
 							meta_row {

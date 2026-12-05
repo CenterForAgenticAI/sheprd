@@ -5,7 +5,13 @@
 //! them: Herdr 1's workspaces, then those the app keeps for herdr-core.
 
 use super::{hex, status_name};
-use crate::sidebar::{cell::Fold, repository, row::shared_mark::SharedMark};
+use crate::sidebar::{
+    cell::Fold,
+    merged_hosts::{MergedProjectMeta, WorkspaceEntry, resolve_merged_projects},
+    repository,
+    row::shared_mark::SharedMark,
+};
+use crate::window::backend_label::WorkspaceBackend;
 use crate::{
     config::status_bar::Detail,
     endpoint::Endpoint,
@@ -23,7 +29,7 @@ use sheprd_session::{Keeper, Workspace};
 #[cfg(feature = "moonframe")]
 use std::path::Path;
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     hash::{DefaultHasher, Hash, Hasher},
 };
 
@@ -162,45 +168,129 @@ impl SheprdWindow {
             .collect()
     }
 
-    /// Every workspace of the selected device, folded or not, in the
-    /// sidebar's order, for what reads the focused one.
-    pub(super) fn hosted_workspaces(&self, cx: &App) -> Vec<Value> {
-        let Some(endpoint) = self.endpoints.get(self.selected_endpoint) else {
-            return Vec::new();
+    /// Every workspace for Moonframe layouts, plus resolved cross-host project
+    /// metadata indexed by `(endpoint_id, workspace_id)`.
+    ///
+    /// When `[sidebar] merge_hosts = true`, combines all visible hosts and
+    /// backends (Herdr 1, Herdr 2, tmux) into one unified workspace list;
+    /// otherwise scopes to the currently selected device.
+    pub(super) fn hosted_workspaces_and_meta(
+        &self,
+        cx: &App,
+    ) -> (Vec<Value>, HashMap<(String, String), MergedProjectMeta>) {
+        let endpoint_indices: Vec<usize> = if self.config.sidebar_style.merge_hosts {
+            self.displayed_devices()
+                .into_iter()
+                .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
+                .map(|(index, _)| index)
+                .collect()
+        } else {
+            self.endpoints
+                .get(self.selected_endpoint)
+                .map(|_| vec![self.selected_endpoint])
+                .unwrap_or_default()
         };
-        let none = HashSet::new();
-        let sessions = self.sidebar_sessions(self.selected_endpoint, cx);
-        let silenced = self.silenced(endpoint, cx);
+
         let kept_front = self.kept_in_front();
-        let mut rows = Vec::new();
-        // Both keepers' workspaces as one list, as the sidebar lays them out.
-        let session = sessions.merged();
-        let sharing = HostSharing::of_sessions([&*session]);
-        let activity = self.device_activity(
-            self.selected_endpoint,
-            endpoint,
-            true,
-            &session,
-            kept_front,
-            cx,
-        );
-        for (number, (row, child)) in (1..).zip(workspace_entries(&session.workspaces)) {
-            let workspace = &session.workspaces[row];
-            let front = Sessions::front_of(workspace.keeper, &session, kept_front);
-            let place = Place {
-                index: self.selected_endpoint,
-                endpoint,
-                group: None,
-                collapsed: &none,
-                muted: silenced.contains(&workspace.id),
-                focused: front == Some(workspace.id.as_str()),
-                number,
-                status: workspace.status,
-                shared: SharedMark::of(&sharing, 0, row),
-            };
-            rows.push(self.hosted_row(workspace, child, &place, &activity, cx));
+        struct PreparedEndpoint<'a> {
+            index: usize,
+            endpoint: &'a Endpoint,
+            selected: bool,
+            session: sheprd_session::Session,
+            silenced: HashSet<String>,
+            entries: Vec<(usize, bool)>,
+            backends: Vec<WorkspaceBackend>,
+            pr_urls: Vec<Option<String>>,
         }
-        rows
+
+        let mut prepared = Vec::with_capacity(endpoint_indices.len());
+        for index in endpoint_indices {
+            let Some(endpoint) = self.endpoints.get(index) else {
+                continue;
+            };
+            let sessions = self.sidebar_sessions(index, cx);
+            let session = sessions.merged().into_owned();
+            let entries = workspace_entries(&session.workspaces);
+            let backends: Vec<WorkspaceBackend> = entries
+                .iter()
+                .map(|(row, _)| self.merged_workspace_backend(index, &session.workspaces[*row], cx))
+                .collect();
+            let pr_urls: Vec<Option<String>> = entries
+                .iter()
+                .map(|(row, _)| {
+                    self.cached_pr_url(index, &endpoint.id, &session.workspaces[*row], cx)
+                })
+                .collect();
+            prepared.push(PreparedEndpoint {
+                index,
+                endpoint,
+                selected: index == self.selected_endpoint,
+                session,
+                silenced: self.silenced(endpoint, cx),
+                entries,
+                backends,
+                pr_urls,
+            });
+        }
+
+        let mut flat_entries = Vec::new();
+        for item in &prepared {
+            for (pos, (row, _)) in item.entries.iter().enumerate() {
+                flat_entries.push(WorkspaceEntry {
+                    endpoint_index: item.index,
+                    endpoint_id: &item.endpoint.id,
+                    workspace: &item.session.workspaces[*row],
+                    backend: item.backends[pos],
+                    pr_url: item.pr_urls[pos].as_deref(),
+                });
+            }
+        }
+        let resolved = resolve_merged_projects(&flat_entries);
+
+        let none = HashSet::new();
+        let mut rows = Vec::with_capacity(resolved.len());
+        let mut meta_map = HashMap::with_capacity(resolved.len());
+        let mut cursor = 0usize;
+        let mut number = 1usize;
+
+        for item in &prepared {
+            let sharing = HostSharing::of_sessions([&item.session]);
+            let activity = self.device_activity(
+                item.index,
+                item.endpoint,
+                item.selected,
+                &item.session,
+                kept_front,
+                cx,
+            );
+            for &(row, child) in &item.entries {
+                let workspace = &item.session.workspaces[row];
+                let meta = &resolved[cursor];
+                cursor += 1;
+                let front = item
+                    .selected
+                    .then(|| Sessions::front_of(workspace.keeper, &item.session, kept_front))
+                    .flatten();
+                let place = Place {
+                    index: item.index,
+                    endpoint: item.endpoint,
+                    group: None,
+                    collapsed: &none,
+                    muted: item.silenced.contains(&workspace.id),
+                    focused: front == Some(workspace.id.as_str()),
+                    number,
+                    status: workspace.status,
+                    shared: SharedMark::of(&sharing, 0, row),
+                };
+                number += 1;
+                rows.push(self.hosted_row(workspace, child, &place, &activity, Some(meta), cx));
+                meta_map.insert(
+                    (item.endpoint.id.clone(), workspace.id.clone()),
+                    meta.clone(),
+                );
+            }
+        }
+        (rows, meta_map)
     }
 
     /// The workspaces of `endpoint` whose notifications are muted. Mutes are
@@ -281,7 +371,7 @@ impl SheprdWindow {
                 },
                 shared: SharedMark::of(&sharing, 0, row),
             };
-            rows.push(self.hosted_row(workspace, child, &place, &activity, cx));
+            rows.push(self.hosted_row(workspace, child, &place, &activity, None, cx));
         }
         rows
     }
@@ -293,6 +383,7 @@ impl SheprdWindow {
         child: bool,
         place: &Place<'_>,
         activity: &crate::project_activity::DeviceActivity<'_>,
+        merged: Option<&MergedProjectMeta>,
         cx: &App,
     ) -> Value {
         let origin = self
@@ -361,7 +452,7 @@ impl SheprdWindow {
         let (membership, session): (Option<uuid::Uuid>, Option<uuid::Uuid>) = (None, None);
         #[cfg(not(feature = "moonframe"))]
         let project_key: Option<&str> = None;
-        json!({
+        let mut row = json!({
             "project_key": project_key,
             "local_folder": (place.endpoint.id == crate::endpoint::LOCAL && !place.endpoint.connection.target.is_remote() && (workspace.keeper == Keeper::App || self.local_git_endpoint(place.index)) && !retained).then_some(&workspace.cwd),
             "project_group": membership, "group_session": session,
@@ -401,7 +492,27 @@ impl SheprdWindow {
             // `contended` while agents work in both, with the other's name.
             "shared_checkout": place.shared.as_ref().map(|shared| shared.sharing.name()),
             "shared_with": place.shared.as_ref().map(|shared| shared.partner.as_str()),
-        })
+        });
+        if let (Some(meta), Some(map)) = (merged, row.as_object_mut()) {
+            map.insert("host".into(), json!(place.endpoint.label));
+            map.insert("backend".into(), json!(meta.backend.name()));
+            map.insert("backend_label".into(), json!(meta.backend.short_label()));
+            map.insert("project_id".into(), json!(meta.project_id));
+            map.insert("project_name".into(), json!(meta.project_name));
+            if meta.show_host {
+                map.insert("show_host".into(), json!(true));
+            }
+            if meta.show_backend {
+                map.insert("show_backend".into(), json!(true));
+            }
+            if meta.host_count > 1 {
+                map.insert("host_count".into(), json!(meta.host_count));
+            }
+            if meta.backend_count > 1 {
+                map.insert("backend_count".into(), json!(meta.backend_count));
+            }
+        }
+        row
     }
 }
 

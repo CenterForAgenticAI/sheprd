@@ -83,6 +83,8 @@ pub enum Action {
     SidebarWidth { phase: Drag, dx: f32 },
     /// Switches the agents list between grouped and by priority.
     ToggleAgentSort,
+    /// Toggles `[sidebar] merge_hosts` across Classic and Moonframe layouts.
+    ToggleMergeHosts,
     /// Opens the usage panel of the provider with this id, as a click on
     /// its status bar segment does.
     Usage(String),
@@ -243,6 +245,9 @@ impl SheprdWindow {
                 self.agent_sort_modified = true;
                 self.save_chrome();
                 cx.notify();
+            }
+            Action::ToggleMergeHosts => {
+                self.toggle_merge_hosts(cx);
             }
             Action::ToggleDevice(id) => self.toggle_device(&id, cx),
             Action::Usage(id) => self.open_hosted_usage(&id, pointer.x, window, cx),

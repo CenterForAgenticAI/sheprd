@@ -84,12 +84,14 @@ return mod {
 		local rows = {}
 		for _, a in sheprd.agents or {} do
 			local ws = ws_by[`{a.endpoint or "local"}/{a.workspace or ""}`]
-			local proj = (ws and ws.repo) or "—"
+			local proj = (ws and ws.project_name) or a.project_name or (ws and ws.repo) or "—"
 			local title = smart_agent_title(a, ws)
 			local raw_branch = (ws and ws.branch) or ""
 			local random_branch = is_random_slug(raw_branch)
 			local branch_display = if raw_branch == "" then "—" elseif random_branch then "worktree" else raw_branch
-			local host = a.host or "Local"
+			local base_host = (ws and ws.host) or a.host or "Local"
+			local backend_tag = if (ws and ws.show_backend) or a.show_backend then (ws and ws.backend_label) or a.backend_label else nil
+			local host = if backend_tag then `{base_host} · {backend_tag}` else base_host
 			local st = a.status or "idle"
 			local hay = string.lower(`{proj} {title} {raw_branch} {a.name or ""} {host} {st} {(ws and ws.pr) or ""}`)
 			local ok_q = q == "" or string.find(hay, q, 1, true) ~= nil

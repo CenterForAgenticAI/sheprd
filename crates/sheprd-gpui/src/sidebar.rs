@@ -16,6 +16,7 @@ pub(crate) mod hosted;
 mod hover;
 mod layout;
 mod layouts;
+pub(crate) mod merged_hosts;
 mod metrics;
 mod note_line;
 mod order;

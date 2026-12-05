@@ -138,6 +138,9 @@ pub(crate) enum Preference {
     /// `[sidebar] auto_workspace_groups`: whether open folders group the Git
     /// projects open beneath them without being listed.
     SidebarAutoWorkspaceGroups(bool),
+    /// `[sidebar] merge_hosts`: whether workspaces group by unique project
+    /// across all visible hosts and backends.
+    SidebarMergeHosts(bool),
     /// `[sidebar] device_footer`: when the sidebar draws its device footer.
     SidebarDeviceFooter(DeviceFooter),
     SidebarAgentTabNames(bool),
@@ -454,6 +457,9 @@ impl Config {
                 }
                 Preference::SidebarAutoWorkspaceGroups(value) => {
                     (Some("sidebar"), "auto_workspace_groups", Some(value.into()))
+                }
+                Preference::SidebarMergeHosts(value) => {
+                    (Some("sidebar"), "merge_hosts", Some(value.into()))
                 }
                 Preference::SidebarDeviceFooter(footer) => (
                     Some("sidebar"),

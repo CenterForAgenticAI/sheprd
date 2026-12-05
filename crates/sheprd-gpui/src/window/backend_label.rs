@@ -33,6 +33,15 @@ impl WorkspaceBackend {
         }
     }
 
+    pub(crate) const fn short_label(self) -> &'static str {
+        match self {
+            Self::Single(TerminalBackend::Herdr) => "H1",
+            Self::Single(TerminalBackend::Core) => "H2",
+            Self::Single(TerminalBackend::Tmux) => "tmux",
+            Self::Mixed => "mixed",
+        }
+    }
+
     pub(crate) fn label(self) -> String {
         match self {
             Self::Single(backend) => terminal_label(backend),

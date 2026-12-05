@@ -49,6 +49,7 @@ return mod {
 			active = previous and previous.active or false,
 			space = previous and previous.space or "all",
 			filter_tile = nil, -- "blocked" | "working" | "prs" | nil
+			host_filter = previous and previous.host_filter or "all",
 		}
 	end,
 
@@ -61,6 +62,8 @@ return mod {
 			state.filter_tile = nil
 		elseif msg.tile then
 			state.filter_tile = if state.filter_tile == msg.tile then nil else msg.tile
+		elseif msg.cycle_host then
+			state.host_filter = msg.cycle_host
 		end
 	end,
 
@@ -75,14 +78,36 @@ return mod {
 			elseif a.status == "working" then working_n += 1
 			end
 		end
-		local spaces = { "all" }
+		local spaces = { { id = "all", label = "All" } }
 		local seen = { all = true }
+		local host_list = {}
+		local host_seen = {}
 		for _, ws in sheprd.workspaces or {} do
 			if ws.pr then pr_n += 1 end
-			local repo = ws.repo
-			if repo and not seen[repo] then
-				seen[repo] = true
-				table.insert(spaces, repo)
+			local pid = ws.project_id or ws.repo
+			local pname = ws.project_name or ws.repo
+			if pid and not seen[pid] then
+				seen[pid] = true
+				table.insert(spaces, { id = pid, label = pname or pid })
+			end
+			local h = ws.host or ws.endpoint
+			if h and not host_seen[h] then
+				host_seen[h] = true
+				table.insert(host_list, h)
+			end
+		end
+		local active_host = if state.host_filter ~= "all" and host_seen[state.host_filter] then state.host_filter else "all"
+		local next_host = "all"
+		if #host_list > 1 then
+			if active_host == "all" then
+				next_host = host_list[1]
+			else
+				for i, h in ipairs(host_list) do
+					if h == active_host then
+						next_host = host_list[i + 1] or "all"
+						break
+					end
+				end
 			end
 		end
 
@@ -109,12 +134,16 @@ return mod {
 		local pinned_rows = {}
 		local today_rows = {}
 		for _, ws in sheprd.workspaces or {} do
-			local ok_space = state.space == "all" or ws.repo == state.space
+			local pid = ws.project_id or ws.repo
+			local pname = ws.project_name or ws.repo
+			local ws_host = ws.host or ws.endpoint
+			local ok_space = state.space == "all" or pid == state.space
+			local ok_host = active_host == "all" or ws_host == active_host
 			local ok_tile = state.filter_tile == nil
 				or (state.filter_tile == "blocked" and ws.agent_status == "blocked")
 				or (state.filter_tile == "working" and ws.agent_status == "working")
 				or (state.filter_tile == "prs" and ws.pr ~= nil)
-			if ok_space and ok_tile then
+			if ok_space and ok_host and ok_tile then
 				local ag = agents_by_ws[`{ws.endpoint or "local"}/{ws.id}`]
 				local primary_agent = ag and ag.primary
 				local title, used_note, is_quiet = smart_ws_title(ws, primary_agent)
@@ -147,7 +176,7 @@ return mod {
 								truncate = true,
 							},
 						},
-						if ws.repo and state.space == "all" and ws.repo ~= title then ui.text { ws.repo, size = "small", tone = "muted", style = { opacity = 0.7 } } else false,
+						if pname and state.space == "all" and pname ~= title then ui.text { pname, size = "small", tone = "muted", style = { opacity = 0.7 } } else false,
 						if ws.pr then ui.text { ws.pr, size = "small", weight = "semibold", style = { color = ws.pr_color or theme.success } } else false,
 					},
 					if is_pinned or (ws.added ~= nil or ws.dirty or primary_agent ~= nil) then ui.row {
@@ -172,13 +201,13 @@ return mod {
 
 		local space_btns = {}
 		for _, sp in ipairs(spaces) do
-			local on = state.space == sp
+			local on = state.space == sp.id
 			table.insert(space_btns, ui.row {
 				shrink = false,
 				cursor = "pointer",
-				msg = { space = sp },
+				msg = { space = sp.id },
 				style = { padding = { x = 8, y = 3 }, radius = 999, background = if on then theme.accent else nil },
-				ui.text { if sp == "all" then "All" else sp, size = "small", weight = "bold", style = { color = if on then theme.on_accent else theme.subtext } },
+				ui.text { sp.label, size = "small", weight = "bold", style = { color = if on then theme.on_accent else theme.subtext } },
 			})
 		end
 
@@ -207,10 +236,18 @@ return mod {
 			ui.row { gap = "small", shrink = false,
 				essential_tile("working", "WORKING", working_n, theme.warning),
 				ui.column {
-					grow = true, gap = "none", cursor = "pointer", msg = { devices_overview = true }, to = SHEPRD,
-					style = { padding = { x = 9, y = 7 }, radius = 11, border = "all", border_color = theme.active, background = theme.surface },
-					ui.text { "HOSTS", size = "small", weight = "bold", tone = "muted" },
-					ui.text { tostring(#(sheprd.devices or {})), size = "large", weight = "bold" },
+					grow = true, gap = "none", cursor = "pointer",
+					msg = if #host_list > 1 then { cycle_host = next_host } else { devices_overview = true },
+					to = if #host_list > 1 then nil else SHEPRD,
+					style = {
+						padding = { x = 9, y = 7 },
+						radius = 11,
+						border = "all",
+						border_color = if active_host ~= "all" then theme.accent else theme.active,
+						background = if active_host ~= "all" then theme.active else theme.surface,
+					},
+					ui.text { if active_host ~= "all" then `HOST · {active_host}` else "HOSTS", size = "small", weight = "bold", tone = "muted", truncate = true },
+					ui.text { tostring(math.max(#host_list, #(sheprd.devices or {}))), size = "large", weight = "bold" },
 				},
 			},
 			-- Pinned + Today list

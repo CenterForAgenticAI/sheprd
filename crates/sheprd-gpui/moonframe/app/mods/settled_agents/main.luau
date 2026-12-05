@@ -41,32 +41,31 @@ local function build_workspace_index(sheprd)
 	local by_key = {}
 	local projects = {}
 	local seen_proj = {}
-	for _, dev in sheprd.devices or {} do
-		for _, ws in dev.workspaces or {} do
-			local key = `{ws.endpoint or dev.id}/{ws.id}`
+	local function add_ws(ws, dev)
+		local key = `{ws.endpoint or (dev and dev.id) or "local"}/{ws.id}`
+		if not by_key[key] then
 			by_key[key] = { ws = ws, dev = dev }
-			local proj = ws.repo or ws.label
-			if proj and not seen_proj[proj] then
-				seen_proj[proj] = true
-				table.insert(projects, {
-					name = proj,
-					color = ws.repo_tile and ws.repo_tile.background or nil,
-				})
-			end
+		elseif dev and not by_key[key].dev then
+			by_key[key].dev = dev
+		end
+		local pid = ws.project_id or ws.repo or ws.label
+		local pname = ws.project_name or ws.repo or ws.label
+		if pid and not seen_proj[pid] then
+			seen_proj[pid] = true
+			table.insert(projects, {
+				id = pid,
+				name = pname or pid,
+				color = ws.repo_tile and ws.repo_tile.background or nil,
+			})
 		end
 	end
+	-- Index enriched `sheprd.workspaces` first so cross-host project_id / host / backend survive.
 	for _, ws in sheprd.workspaces or {} do
-		local key = `{ws.endpoint or "local"}/{ws.id}`
-		if not by_key[key] then
-			by_key[key] = { ws = ws, dev = nil }
-			local proj = ws.repo or ws.label
-			if proj and not seen_proj[proj] then
-				seen_proj[proj] = true
-				table.insert(projects, {
-					name = proj,
-					color = ws.repo_tile and ws.repo_tile.background or nil,
-				})
-			end
+		add_ws(ws, nil)
+	end
+	for _, dev in sheprd.devices or {} do
+		for _, ws in dev.workspaces or {} do
+			add_ws(ws, dev)
 		end
 	end
 	return by_key, projects
@@ -166,14 +165,14 @@ return mod {
 		}
 		for i, proj in ipairs(projects) do
 			if i <= 6 then
-				local active = state.project == proj.name
+				local active = state.project == proj.id
 				table.insert(chips, ui.row {
 					class = "mf-chip",
 					align = "center",
 					gap = "small",
 					shrink = false,
 					cursor = "pointer",
-					msg = { project = proj.name },
+					msg = { project = proj.id },
 					style = {
 						padding = { x = 7, y = 3 },
 						radius = 7,
@@ -195,12 +194,13 @@ return mod {
 			local ws_entry = ws_index[`{agent.endpoint or "local"}/{agent.workspace or ""}`]
 			local ws = ws_entry and ws_entry.ws
 			local harness = harness_name(agent)
-			local proj = (ws and ws.repo) or (if agent.workspace_label and not is_random_slug(agent.workspace_label) then agent.workspace_label else "Workspace")
+			local proj_id = (ws and ws.project_id) or agent.project_id or (ws and ws.repo) or (if agent.workspace_label and not is_random_slug(agent.workspace_label) then agent.workspace_label else "Workspace")
+			local proj = (ws and ws.project_name) or agent.project_name or (ws and ws.repo) or (if agent.workspace_label and not is_random_slug(agent.workspace_label) then agent.workspace_label else "Workspace")
 			local title, used_note = smart_agent_title(agent, ws, harness)
 			local branch = (ws and ws.branch) or agent.workspace_label or ""
-			local host = agent.host or (ws_entry and ws_entry.dev and ws_entry.dev.label) or "Local"
+			local host = (ws and ws.host) or agent.host or (ws_entry and ws_entry.dev and ws_entry.dev.label) or "Local"
 
-			local matches_proj = state.project == "all" or proj == state.project
+			local matches_proj = state.project == "all" or proj_id == state.project or proj == state.project
 			local hay = string.lower(`{proj} {title} {branch} {host} {agent.name or ""} {(ws and ws.pr) or ""} {(ws and ws.note) or ""}`)
 			local matches_q = q == "" or string.find(hay, q, 1, true) ~= nil
 			local matches_unread = (not state.unread_only) or agent.unread == true or agent.status == "blocked"

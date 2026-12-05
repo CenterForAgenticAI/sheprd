@@ -116,7 +116,7 @@ return mod {
 					ui.row {
 						align = "center",
 						gap = "small",
-						ui.text { (ws and ws.repo) or "Workspace", size = "small", weight = "semibold", tone = "muted", truncate = true },
+						ui.text { (ws and ws.project_name) or a.project_name or (ws and ws.repo) or "Workspace", size = "small", weight = "semibold", tone = "muted", truncate = true },
 						ui.text { "·", size = "small", tone = "muted" },
 						ui.text { a.state or a.status or "idle", size = "small", weight = "semibold", style = { color = st_col }, truncate = true },
 						if a.unread then ui.row { width = 6, height = 6, shrink = false, style = { radius = 3, background = theme.unread or theme.accent } } else false,

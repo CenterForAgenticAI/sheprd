@@ -94,7 +94,7 @@ return mod {
 						ui.text { a.state or a.status or "idle", size = "small", weight = "bold", style = { color = st_col } },
 					},
 					ui.text { title, weight = "semibold", truncate = true },
-					ui.text { (ws and ws.repo) or "Workspace", size = "small", tone = "muted", truncate = true },
+					ui.text { (ws and ws.project_name) or a.project_name or (ws and ws.repo) or "Workspace", size = "small", tone = "muted", truncate = true },
 					meta_row {
 						ws = ws,
 						agent = a,

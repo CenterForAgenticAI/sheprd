@@ -118,10 +118,28 @@ return component {
 			has_signal = true
 		end
 
-		-- 5. Host only when multi-host or remote (never spam "Local" on a single machine)
-		local host = a and a.host
-		if type(host) == "string" and host ~= "" and (props.multi == true or host ~= "Local") then
+		-- 5. Progressive disclosure: host chip when project spans >1 host or non-local;
+		-- backend chip (`H1` / `H2` / `tmux`) only when project spans >1 backend.
+		local host = (ws and ws.host) or (a and a.host)
+		local show_host = (ws and ws.show_host == true)
+			or (a and a.show_host == true)
+			or (type(host) == "string" and host ~= "" and (props.multi == true or host ~= "Local"))
+		if show_host and type(host) == "string" and host ~= "" then
 			table.insert(left, ui.text { host, size = "small", tone = "muted" })
+			has_signal = true
+		end
+		local backend_label = (ws and ws.backend_label) or (a and a.backend_label)
+		local show_backend = (ws and ws.show_backend == true) or (a and a.show_backend == true)
+		if show_backend and type(backend_label) == "string" and backend_label ~= "" then
+			table.insert(left, ui.row {
+				shrink = false,
+				style = {
+					padding = { x = 4, y = 0 },
+					radius = 4,
+					background = theme.active,
+				},
+				ui.text { backend_label, size = "small", tone = "muted" },
+			})
 			has_signal = true
 		end
 

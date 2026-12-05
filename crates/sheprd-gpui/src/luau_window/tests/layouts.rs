@@ -700,3 +700,98 @@ fn section_false_preserves_modern_sidebar_overview_and_drag_while_section_true_c
         "expected section=true to keep body mounted, got: {section_regions:?}"
     );
 }
+
+#[test]
+fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock_and_switcher() {
+    let (mut workspace, _fixture) = open_test_workspace();
+    let ws1 = Data::map([
+        ("id", "w1".into()),
+        ("endpoint", "local".into()),
+        ("host", "Local".into()),
+        ("backend", "herdr".into()),
+        ("backend_label", "H1".into()),
+        ("project_id", "sheprd-labs/sheprd".into()),
+        ("project_name", "sheprd".into()),
+        ("repo", "herdr-gpui".into()),
+        ("label", "feat/layouts".into()),
+        ("branch", "feat/layouts".into()),
+        ("linked", true.into()),
+        ("show_host", true.into()),
+        ("show_backend", true.into()),
+        ("host_count", 2_f64.into()),
+        ("backend_count", 2_f64.into()),
+        ("focused", true.into()),
+    ]);
+    let ws2 = Data::map([
+        ("id", "w2".into()),
+        ("endpoint", "ssh:studio".into()),
+        ("host", "studio".into()),
+        ("backend", "herdr-core".into()),
+        ("backend_label", "H2".into()),
+        ("project_id", "sheprd-labs/sheprd".into()),
+        ("project_name", "sheprd".into()),
+        ("repo", "sheprd".into()),
+        ("label", "fix/relay".into()),
+        ("branch", "fix/relay".into()),
+        ("linked", true.into()),
+        ("show_host", true.into()),
+        ("show_backend", true.into()),
+        ("host_count", 2_f64.into()),
+        ("backend_count", 2_f64.into()),
+    ]);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("section", false.into()),
+            ("sidebar_visible", true.into()),
+            ("merge_hosts", true.into()),
+            ("multi", true.into()),
+            ("agents_list", true.into()),
+            ("workspaces", Data::List(vec![ws1, ws2])),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "project_dock".into())]),
+    );
+    workspace.flush();
+
+    let dock_view = workspace
+        .slot("project_dock")
+        .and_then(|slot| slot.view())
+        .unwrap_or_else(|| panic!("missing project_dock view"));
+    let mut dock_texts = Vec::new();
+    texts(dock_view, &mut dock_texts);
+    assert!(
+        dock_texts.contains(&"sheprd")
+            && dock_texts.contains(&"2 wt")
+            && dock_texts.contains(&"2h")
+            && dock_texts.contains(&"H1·H2")
+            && dock_texts.contains(&"feat/layouts")
+            && dock_texts.contains(&"fix/relay")
+            && dock_texts.contains(&"studio")
+            && dock_texts.contains(&"H1")
+            && dock_texts.contains(&"H2"),
+        "expected Project Dock to merge both hosts and backends under `sheprd`, got: {dock_texts:?}"
+    );
+
+    // Opening the top-right Layout Switcher exposes the live "Merge all hosts" toggle.
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("toggle_layout_menu", true.into())]),
+    );
+    workspace.flush();
+    let shell_view = workspace
+        .shell()
+        .view()
+        .unwrap_or_else(|| panic!("missing shell view with switcher open"));
+    let mut switcher_texts = Vec::new();
+    texts(shell_view, &mut switcher_texts);
+    assert!(
+        switcher_texts.contains(&"Merge all hosts"),
+        "expected Merge all hosts toggle in Layout Switcher, got: {switcher_texts:?}"
+    );
+}
