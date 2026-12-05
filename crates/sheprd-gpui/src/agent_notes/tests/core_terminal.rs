@@ -12,7 +12,7 @@ use gpui::TestAppContext;
 use sheprd_backend::{RunState, TerminalId, TerminalInfo};
 use sheprd_core_client::{
     Error, Method,
-    reply::{Failed, Replied},
+    reply::{Failed, Replied, SendGate},
 };
 
 fn running(id: &str, agent: Option<AgentStatus>) -> TerminalInfo {
@@ -134,7 +134,10 @@ fn a_waiting_agent_takes_notes_that_were_waiting_to_be_typed(cx: &mut TestAppCon
         view.poll_deliveries(cx);
         let typing = &view.deliveries.typing[0];
         assert!(!typing.waiting());
-        assert!(!typing.gate_for_test(), "a batch taken back is never sent");
+        assert!(
+            !typing.gate_for_test().open(),
+            "a batch taken back is never sent"
+        );
         let batch = crate::browser::Batch {
             target: target.clone(),
             text: "Picked: B\n".into(),
@@ -159,7 +162,7 @@ fn a_batch_is_withdrawn_only_before_it_goes_to_the_core() {
     assert_eq!(send.queued(&deliveries, None), Some(Queued::UntilIdle));
     assert_eq!(send.withdraw(&mut deliveries, None), Some(id));
     assert!(
-        !deliveries.typing[0].gate_for_test(),
+        !deliveries.typing[0].gate_for_test().open(),
         "withdrawn: never sent"
     );
 
@@ -169,7 +172,52 @@ fn a_batch_is_withdrawn_only_before_it_goes_to_the_core() {
     deliveries
         .typing
         .push(core::Typing::for_test(key("core:t1"), Some(pending)));
-    assert!(deliveries.typing[0].gate_for_test());
+    assert!(deliveries.typing[0].gate_for_test().open());
     assert_eq!(send.queued(&deliveries, None), None);
     assert_eq!(send.withdraw(&mut deliveries, None), None);
+}
+
+/// A send the core refused, because the agent went back to work, leaves the
+/// batch unsent: a waiting agent or Withdraw can still take it back.
+#[test]
+fn a_refused_send_can_still_be_taken_back() {
+    let mut send = PendingSend::default();
+    let (id, pending) = send.start().unwrap();
+    let mut deliveries = Deliveries::default();
+    deliveries
+        .typing
+        .push(core::Typing::for_test(key("core:t1"), Some(pending)));
+    let gate = deliveries.typing[0].gate_for_test();
+    assert!(gate.open());
+    assert_eq!(send.queued(&deliveries, None), None);
+    gate.reopen();
+    assert_eq!(send.queued(&deliveries, None), Some(Queued::UntilIdle));
+    assert_eq!(send.withdraw(&mut deliveries, None), Some(id));
+    assert!(!gate.open());
+}
+
+/// Whatever the worker reports for a withdrawn batch, even that the agent
+/// left, the notes are not kept: the tab took them back.
+#[gpui::test]
+fn a_withdrawn_batch_is_never_kept(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let target = key("core:t1");
+    view.update(cx, |view, cx| {
+        let mut send = PendingSend::default();
+        let (_, pending) = send.start().unwrap();
+        view.deliveries
+            .typing
+            .push(core::Typing::for_test(target.clone(), Some(pending)));
+        assert!(send.withdraw(&mut view.deliveries, None).is_some());
+        let batch = crate::browser::Batch {
+            target: target.clone(),
+            text: "Picked: B\n".into(),
+        };
+        view.core_typing_done(0, Ok(Replied::Gone), batch, cx);
+        assert!(view.deliveries.typing.is_empty());
+        assert!(
+            !cx.try_global::<Feedback>()
+                .is_some_and(|feedback| feedback.has(&target))
+        );
+    });
 }

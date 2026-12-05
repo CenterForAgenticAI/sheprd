@@ -24,7 +24,7 @@ use sheprd_backend::TerminalId;
 use sheprd_core_client::{
     CoreBackend,
     agent::Until,
-    reply::{self, Failed, Replied},
+    reply::{self, Failed, Replied, SendGate},
 };
 use std::{
     sync::{
@@ -93,12 +93,9 @@ impl Typing {
         self.withdrawn
     }
 
-    /// The worker's side of [`Self::take_back`]: whether it may send now.
-    fn gate(state: &AtomicU8) -> bool {
-        match state.compare_exchange(WAITING, SENDING, Ordering::AcqRel, Ordering::Acquire) {
-            Ok(_) => true,
-            Err(now) => now == SENDING,
-        }
+    /// The worker's side of [`Self::take_back`].
+    fn gate(&self) -> Gate {
+        Gate(self.state.clone())
     }
 
     /// A batch for `target` waiting for its agent.
@@ -109,8 +106,30 @@ impl Typing {
 
     /// The worker's gate for this batch.
     #[cfg(test)]
-    pub(super) fn gate_for_test(&self) -> bool {
-        Self::gate(&self.state)
+    pub(super) fn gate_for_test(&self) -> Gate {
+        self.gate()
+    }
+}
+
+/// Lets the worker send a batch unless it was taken back, and gives it back
+/// to the takers when the core refuses the send.
+pub(super) struct Gate(Arc<AtomicU8>);
+
+impl SendGate for Gate {
+    fn open(&self) -> bool {
+        match self
+            .0
+            .compare_exchange(WAITING, SENDING, Ordering::AcqRel, Ordering::Acquire)
+        {
+            Ok(_) => true,
+            Err(now) => now == SENDING,
+        }
+    }
+
+    fn reopen(&self) {
+        let _ = self
+            .0
+            .compare_exchange(SENDING, WAITING, Ordering::AcqRel, Ordering::Acquire);
     }
 }
 
@@ -174,7 +193,7 @@ impl SheprdWindow {
         let id = self.deliveries.next_typing;
         self.deliveries.next_typing += 1;
         let typing = Typing::new(id, batch.target.clone(), pending);
-        let (state, stop) = (typing.state.clone(), typing.stop.clone());
+        let (gate, stop) = (typing.gate(), typing.stop.clone());
         self.deliveries.typing.push(typing);
         let work = cx.background_executor().spawn(async move {
             let until = Until {
@@ -187,29 +206,39 @@ impl SheprdWindow {
                 &agent.agent,
                 &text,
                 until,
-                || Typing::gate(&state),
+                &gate,
             )
         });
         cx.spawn(async move |this, cx| {
             let sent = work.await;
-            this.update(cx, |this, cx| {
-                let at = this
-                    .deliveries
-                    .typing
-                    .iter()
-                    .position(|typing| typing.id == id);
-                let Some(typing) = at.map(|at| this.deliveries.typing.remove(at)) else {
-                    return;
-                };
-                if typing.withdrawn && matches!(&sent, Err(failed) if !failed.sending) {
-                    // Its tab took it back; the tab already shows that.
-                    return;
-                }
-                this.core_notes_taken(sent, batch, typing.pending, cx);
-            })
-            .ok();
+            this.update(cx, |this, cx| this.core_typing_done(id, sent, batch, cx))
+                .ok();
         })
         .detach();
+    }
+
+    /// The worker for batch `id` is done with `sent`.
+    pub(super) fn core_typing_done(
+        &mut self,
+        id: u64,
+        sent: Result<Replied, Failed>,
+        batch: Batch,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self
+            .deliveries
+            .typing
+            .iter()
+            .position(|typing| typing.id == id);
+        let Some(typing) = at.map(|at| self.deliveries.typing.remove(at)) else {
+            return;
+        };
+        // Its tab took it back before any send, and already shows that:
+        // whatever the worker found since, the notes are gone.
+        if typing.withdrawn {
+            return;
+        }
+        self.core_notes_taken(sent, batch, typing.pending, cx);
     }
 
     /// Takes back each batch whose agent now waits in `browser feedback

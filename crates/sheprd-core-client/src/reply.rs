@@ -61,7 +61,28 @@ pub fn when_free(
     text: &str,
     until: Until<'_>,
 ) -> Result<Replied> {
-    when_free_gated(core, terminal, agent, text, until, || true).map_err(|failed| failed.error)
+    when_free_gated(core, terminal, agent, text, until, &Open).map_err(|failed| failed.error)
+}
+
+/// What decides, for [`when_free_gated`], whether the text may still go.
+pub trait SendGate {
+    /// Asked just before each send: whether to send at all. Once it says
+    /// yes, the text is on its way until [`Self::reopen`].
+    fn open(&self) -> bool;
+    /// The core refused the send, so nothing was typed: the text may be
+    /// taken back again while the agent works.
+    fn reopen(&self);
+}
+
+/// A gate that always lets the text go.
+struct Open;
+
+impl SendGate for Open {
+    fn open(&self) -> bool {
+        true
+    }
+
+    fn reopen(&self) {}
 }
 
 /// A [`when_free_gated`] that failed.
@@ -73,17 +94,18 @@ pub struct Failed {
     pub sending: bool,
 }
 
-/// [`when_free`] that asks `go` just before each send whether to send at
+/// [`when_free`] that asks `gate` just before each send whether to send at
 /// all: `false` ends it with `Error::Stopped`, nothing typed. A caller that
-/// may still take the text back makes `go` the one place deciding, so
-/// either it takes it back or the text goes, never both.
+/// may still take the text back makes the gate the one place deciding, so
+/// either it takes it back or the text goes, never both. A send the core
+/// refuses reopens the gate.
 pub fn when_free_gated(
     core: &Core,
     terminal: &str,
     agent: &str,
     text: &str,
     until: Until<'_>,
-    go: impl Fn() -> bool,
+    gate: &impl SendGate,
 ) -> std::result::Result<Replied, Failed> {
     let before = |error: Error| Failed {
         error,
@@ -109,7 +131,7 @@ pub fn when_free_gated(
             core.wait(terminal, timeout).map_err(before)?;
             continue;
         }
-        if !go() {
+        if !gate.open() {
             return Err(before(Error::Stopped));
         }
         // Past the deadline the text goes in whatever the agent does.
@@ -122,12 +144,19 @@ pub fn when_free_gated(
         });
         match sent {
             Ok(_) => return Ok(Replied::Sent),
-            // It went to work between the list and the send: wait again.
+            // It went to work between the list and the send: wait again,
+            // the text still unsent.
             Err(Error::Refused {
                 kind: Some(kind), ..
-            }) if kind == STATUS_MISMATCH => continue,
+            }) if kind == STATUS_MISMATCH => {
+                gate.reopen();
+                continue;
+            }
             // Refused, or never written: nothing was typed.
-            Err(error @ (Error::Refused { .. } | Error::Busy)) => return Err(before(error)),
+            Err(error @ (Error::Refused { .. } | Error::Busy)) => {
+                gate.reopen();
+                return Err(before(error));
+            }
             Err(error) => {
                 return Err(Failed {
                     error,
