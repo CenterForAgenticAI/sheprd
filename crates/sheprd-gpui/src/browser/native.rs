@@ -191,7 +191,7 @@ fn with_handlers<'a>(
     let (title, loaded, popup) = (outbox.sender.clone(), outbox.sender.clone(), outbox.clone());
     builder
         .with_devtools(cfg!(debug_assertions))
-        .with_navigation_handler(|url| navigable(&url))
+        .with_navigation_handler(move |url| navigable_from(source, &url))
         .with_new_window_req_handler(move |url, features| new_window(source, url, features, &popup))
         // Nothing a page offers is saved to disk.
         .with_download_started_handler(|_, _| false)
@@ -263,6 +263,21 @@ fn navigable(url: &str) -> bool {
         || url.starts_with("about:srcdoc")
         || url.starts_with("herdr-preview://localhost/")
         || WebUrl::try_from(url).is_ok()
+}
+
+/// Whether the page `source` may go to `url`. A chat's page is the agent's
+/// and may load without a click, so it stays on its own local page: going
+/// to the web would reach a host no one chose. A link it opens in a new
+/// window still opens as a tab.
+fn navigable_from(source: Source, url: &str) -> bool {
+    match source {
+        Source::Tab(id) if id.is_panel() => {
+            url == "about:blank"
+                || url.starts_with("about:srcdoc")
+                || super::PostedFrom::of(url) == super::PostedFrom::Preview
+        }
+        _ => navigable(url),
+    }
 }
 
 impl Pages {
@@ -754,6 +769,21 @@ mod tests {
             "herdr-preview://elsewhere/x",
         ] {
             assert!(!navigable(denied), "{denied}");
+        }
+    }
+
+    #[test]
+    fn a_chat_page_stays_on_its_local_page() {
+        let chat = Source::Tab(TabId::panel(1));
+        for allowed in ["about:blank", "herdr-preview://localhost/index.html"] {
+            assert!(navigable_from(chat, allowed), "{allowed}");
+        }
+        for denied in ["https://a.test/?leak=1", "http://localhost:3000/x"] {
+            assert!(!navigable_from(chat, denied), "{denied}");
+            assert!(
+                navigable_from(Source::Tab(TabId::test(1)), denied),
+                "{denied}"
+            );
         }
     }
 

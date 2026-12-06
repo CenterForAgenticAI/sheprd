@@ -27,6 +27,9 @@ use worker::{Job, Outcome, Run};
 pub(crate) const FENCE: &str = "sheprd-luau";
 /// Bytes of a component's source; a longer fence stays code.
 pub(crate) const MAX_SOURCE: usize = 32 * 1024;
+/// Bytes of a result's data, as JSON, that reach the message box, as for a
+/// page's `herdr.send`; larger data is left out.
+const MAX_DATA: usize = 8 * 1024;
 /// Components one chat keeps; showing another forgets the first.
 const MAX_SLOTS: usize = 32;
 
@@ -102,8 +105,11 @@ impl Components {
         {
             return slot.shown.clone();
         }
-        if !slots.contains_key(&key) && slots.len() >= MAX_SLOTS {
-            slots.pop_first();
+        if !slots.contains_key(&key)
+            && slots.len() >= MAX_SLOTS
+            && let Some((first, _)) = slots.pop_first()
+        {
+            self.drop_at(first);
         }
         let run = self.load(key, source);
         slots.insert(
@@ -187,9 +193,27 @@ impl Components {
     /// Keeps only the components `shows` says the chat still draws with
     /// their source.
     pub(crate) fn retain(&mut self, shows: impl Fn(Key, &str) -> bool) {
-        self.slots
-            .get_mut()
-            .retain(|key, slot| shows(*key, &slot.source));
+        let mut gone = Vec::new();
+        self.slots.get_mut().retain(|key, slot| {
+            let keep = shows(*key, &slot.source);
+            if !keep {
+                gone.push(*key);
+            }
+            keep
+        });
+        for key in gone {
+            self.drop_at(key);
+        }
+    }
+
+    /// Stops the component the chat no longer shows at `key`, timers and
+    /// all, freeing its place at the worker.
+    fn drop_at(&self, key: Key) {
+        let owner = Owner {
+            chat: self.chat,
+            key,
+        };
+        let _ = worker::jobs().send(Job::Drop { owner });
     }
 
     pub(crate) fn clear(&mut self) {
@@ -216,6 +240,11 @@ fn sent_text(summary: &str, data: &Data) -> String {
             .chars()
             .filter(|c| !crate::notifications::unsafe_char(*c))
             .collect();
+        if json.len() > MAX_DATA {
+            // i18n: data
+            text.push_str("\n(Its data, over 8 KB as JSON, was left out.)");
+            return text;
+        }
         let longest = json.split(|c| c != '`').map(str::len).max().unwrap_or(0);
         let fence = "`".repeat(longest.max(2) + 1);
         text.push_str(&format!("\n{fence}json\n{json}\n{fence}"));

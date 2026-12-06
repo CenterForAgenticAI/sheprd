@@ -121,8 +121,10 @@ The fixed catalog contains `text`, `card`, `metric`, `choice`, `toggle`, `slider
 actions by default; the user reviews the resulting message in the composer.
 Controls have no JavaScript, network or tool execution.
 
-To show a mockup, demo, or explainer in the chat itself, put a whole page in a
-closed `html` fence in your reply. On macOS, Windows, and Linux under X11 it
+To show a mockup, demo, or explainer in the chat itself, put a whole,
+self-contained page (inline CSS and JS) in a closed `html` fence in your reply:
+a page that loads by itself has no network, so CDN scripts, web fonts, and
+`fetch` calls fail until the person reloads it with a click. On macOS, Windows, and Linux under X11 it
 runs live in the message, sized to its content (at most 900 points tall,
 scrolling past that), and the person can hover, click, and type in it; under
 Wayland it opens in the browser on request. Its script can call `herdr.send(summary, data)`: the page

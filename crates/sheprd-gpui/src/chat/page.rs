@@ -22,6 +22,7 @@
 //! and it gets what a local browser tab gets, no more.
 
 mod error;
+mod offline;
 mod posted;
 
 pub(crate) use error::Error;
@@ -105,6 +106,9 @@ impl ChatPage {
 pub(crate) enum PageSource {
     /// An HTML fence's source.
     Html(Arc<str>),
+    /// An HTML fence's source, loading by itself and so without network
+    /// (`offline`).
+    Offline(Arc<str>),
     /// An HTML file on the chat's machine.
     File(PathBuf),
 }
@@ -137,6 +141,10 @@ impl SheprdWindow {
             }
             PageSource::Html(html) => {
                 let html = html.as_bytes().to_vec();
+                cx.background_spawn(async move { write_page(&html) })
+            }
+            PageSource::Offline(html) => {
+                let html = offline::offline(&html).into_bytes();
                 cx.background_spawn(async move { write_page(&html) })
             }
         };
@@ -178,7 +186,7 @@ impl SheprdWindow {
         let pane_id = pane_id.to_owned();
         cx.defer_in(window, move |this, window, cx| {
             for (key, page) in queued {
-                this.show_chat_page(&pane_id, key, PageSource::Html(page), window, cx);
+                this.show_chat_page(&pane_id, key, PageSource::Offline(page), window, cx);
             }
         });
     }

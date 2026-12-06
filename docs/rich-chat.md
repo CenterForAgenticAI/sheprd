@@ -654,7 +654,11 @@ card. Linux under Wayland cannot show pages inside the window, so there
 `always` keeps the card rather than opening a browser for every block. A choice made with a block's own button lasts until
 the app quits.
 
-A live page starts 420 points tall, then fits its content between 96 and 900
+A page that loads by itself has no network: a content security policy keeps
+it to inline code, `data:` and `blob:` URLs, and the `/.herdr/` kit, and it
+cannot navigate away from its own page, so it reaches no host nobody chose.
+**Show page** and **Render webpage** load a page with network, as a local
+browser tab gets. A live page starts 420 points tall, then fits its content between 96 and 900
 points and scrolls past that. A script Sheprd adds reports the height. When
 the page calls `herdr.send(summary, data)`, for example to report the variant
 the person picked, **Add result to message** appears on the page's bar, a

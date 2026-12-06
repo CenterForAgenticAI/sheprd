@@ -7,7 +7,7 @@ return herdr.mod {
   init = function() return { count = 0 } end,
   update = function(state, msg)
     if msg == "add" then state.count += 1 end
-    if msg == "pick" then return state, { herdr.send("Picked " .. state.count, { count = state.count }) } end
+    if msg == "pick" then return state, { herdr.send("Picked " .. state.count, { count = state.count }), herdr.send("Again") } end
     if msg == "quit" then return state, { herdr.run("new_window") } end
     if msg == "boom" then error("boom") end
     return state
@@ -122,7 +122,26 @@ fn a_new_source_in_place_starts_again_and_retain_forgets_the_old() {
 }
 
 #[test]
+fn a_component_the_chat_stops_showing_stops_running() {
+    let mut components = Components::default();
+    let source: Arc<str> = COUNTER.into();
+    components.show(key(0), &source);
+    settle(&mut components, key(0));
+    components.retain(|_, _| false);
+    // Its slot is gone and the worker dropped it: a message reaches nothing,
+    // and showing it again starts over.
+    components.send(key(0), Data::String("add".into()));
+    components.show(key(0), &source);
+    assert_eq!(text_of(&settle(&mut components, key(0)).0), "count 0");
+}
+
+#[test]
 fn results_are_one_line_summaries_and_bounded_json() {
+    let big = Data::String("x".repeat(MAX_DATA));
+    assert_eq!(
+        sent_text("Big", &big),
+        "The component sent a result: \"Big\"\n(Its data, over 8 KB as JSON, was left out.)"
+    );
     assert_eq!(
         sent_text("Line\nbreak\u{1b}[2J", &Data::Nil),
         "The component sent a result: \"Line break [2J\""

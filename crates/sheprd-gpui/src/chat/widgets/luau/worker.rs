@@ -33,6 +33,8 @@ pub(super) enum Job {
     },
     /// Hands a control's message to the component's `update`.
     Message { owner: Owner, msg: Data },
+    /// A component left its chat: drops it and its timers.
+    Drop { owner: Owner },
     /// A chat went: drops its components.
     Forget { chat: u64 },
 }
@@ -108,6 +110,9 @@ impl Worker {
                     reply,
                 }) => self.load((owner, run), &source, reply),
                 Some(Job::Message { owner, msg }) => self.update(&owner, &msg, true),
+                Some(Job::Drop { owner }) => {
+                    self.running.remove(&owner);
+                }
                 Some(Job::Forget { chat }) => self.running.retain(|owner, _| owner.chat != chat),
                 None => {}
             }
@@ -199,6 +204,7 @@ impl Worker {
                 return;
             }
         };
+        let mut sent = false;
         for effect in effects {
             match effect {
                 Effect::Timer { after, msg } if running.timers.len() < MAX_TIMERS => {
@@ -206,7 +212,9 @@ impl Worker {
                 }
                 // Only a click sends, so a timer cannot fill the message
                 // box or take the keyboard while the person is elsewhere.
-                Effect::Send { summary, data } if from_user => {
+                // One result per click: a newer one would only bury it.
+                Effect::Send { summary, data } if from_user && !sent => {
+                    sent = true;
                     let sent = Outcome::Sent { run, summary, data };
                     let _ = running.reply.send(sent);
                 }

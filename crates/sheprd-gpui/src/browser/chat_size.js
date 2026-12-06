@@ -14,18 +14,28 @@
   var post = window.ipc.postMessage.bind(window.ipc);
   var sent = -1;
   var queued = false;
-  // The page's own height rather than the view's: the root's box, or the
-  // body's content and margins when something overflows the root.
+  // The height of what the page holds, not of the view: the bottom of the
+  // body's content, plus the space the body keeps below it. A body or root
+  // stretched to the view's height (100vh, height: 100%) would otherwise
+  // report the view back and grow the page with every report.
+  function px(value) {
+    return parseFloat(value) || 0;
+  }
   function height() {
-    var root = document.documentElement;
-    var tall = root ? root.getBoundingClientRect().height : 0;
     var body = document.body;
-    if (body) {
-      var style = getComputedStyle(body);
-      var margins = (parseFloat(style.marginTop) || 0) + (parseFloat(style.marginBottom) || 0);
-      tall = Math.max(tall, body.scrollHeight + margins);
+    if (!body) {
+      return 0;
     }
-    return Math.ceil(tall);
+    var range = document.createRange();
+    range.selectNodeContents(body);
+    var bottom = range.getBoundingClientRect().bottom;
+    var last = body.lastElementChild;
+    if (last) {
+      bottom += px(getComputedStyle(last).marginBottom);
+    }
+    var style = getComputedStyle(body);
+    bottom += px(style.paddingBottom) + px(style.borderBottomWidth) + px(style.marginBottom);
+    return Math.ceil(bottom + window.scrollY);
   }
   function report() {
     queued = false;
