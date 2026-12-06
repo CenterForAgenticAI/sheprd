@@ -58,6 +58,8 @@ pub(crate) enum Preference {
     ConfirmClosePane(bool),
     ConfirmCloseWorkspace(bool),
     RemoveMergedWorktrees(bool),
+    /// `auto_pull`: periodically fetch remotes and fast-forward local branches.
+    AutoPull(bool),
     ShowSystemLoad(bool),
     ShowNetworkQuality(bool),
     ShowGpuLoad(bool),
@@ -302,6 +304,7 @@ impl Config {
                 Preference::RemoveMergedWorktrees(value) => {
                     (None, "remove_merged_worktrees", Some(value.into()))
                 }
+                Preference::AutoPull(value) => (None, "auto_pull", Some(value.into())),
                 Preference::ShowSystemLoad(value) => (None, "show_system_load", Some(value.into())),
                 Preference::ShowNetworkQuality(value) => {
                     (None, "show_network_quality", Some(value.into()))

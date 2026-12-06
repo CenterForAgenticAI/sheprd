@@ -505,6 +505,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::General,
+        "general-auto-pull",
+        "settings-general-auto-pull",
+        "settings-general-auto-pull-description",
+    ),
+    entry(
+        Section::General,
         "general-browser-skill",
         "settings-general-browser-skill",
         "settings-general-browser-skill-description",

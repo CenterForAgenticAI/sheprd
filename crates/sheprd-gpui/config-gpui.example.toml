@@ -73,6 +73,12 @@ confirm_close_workspace = true
 # checkout has no uncommitted or untracked files and sits at the merged head
 # commit. The focused workspace asks first. The branch is kept.
 remove_merged_worktrees = false
+# Periodically fetch remotes and fast-forward the main branch and all other
+# local branches with a configured upstream in open local repositories. Only
+# fast-forwards clean, idle worktrees (and non-checked-out local branches);
+# dirty checkouts, diverged branches, and workspaces with a busy agent are left
+# alone. Also under Settings > General.
+auto_pull = false
 # Show the Agents section below Spaces in the sidebar.
 show_agents = true
 # Show the Agents title row, with the sort toggle on its right. Hidden, the

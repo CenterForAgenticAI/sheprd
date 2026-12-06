@@ -1236,6 +1236,15 @@ commit, and has no agent working or waiting on a prompt. A repository with an
 archive script is left for the delete dialog. The focused workspace opens that
 dialog instead of being removed. The branch is not deleted, and a checkout
 the daemon finds dirty is never force removed.
+Set `auto_pull = true` (**Settings > General > Automatically pull remote Git
+changes**) to periodically fetch configured remotes and fast-forward the main
+branch and all other local branches with a configured upstream in open local
+repositories. Checked-out branches (in the main checkout or linked worktrees)
+fast-forward only when their working tree has no tracked changes, no Git
+operation is in progress, and no agent is working or waiting in that workspace;
+non-checked-out local branches update atomically when strictly behind their
+upstream. Diverged branches and branches with local commits are never
+rewritten.
 To clean up once without turning that on, click the sparkles button beside the
 sidebar's Spaces heading, shown while the selected device has merged
 worktrees, or run **Remove Merged Worktrees** (`remove_merged_worktrees`) from

@@ -113,6 +113,7 @@ impl SettingsWindow {
             "general-copied-toast" => c.clipboard_overrides.enabled().is_some(),
             "general-clipboard-position" => c.clipboard_overrides.position().is_some(),
             "general-merged-worktrees" => c.remove_merged_worktrees != d.remove_merged_worktrees,
+            "general-auto-pull" => c.auto_pull != d.auto_pull,
             "general-auto-update" => c.updates.auto_update != d.updates.auto_update,
             "general-update-beta" => c.updates.channel != d.updates.channel,
             "tabs-layout" => c.tab_layout != d.tab_layout,
@@ -233,6 +234,7 @@ impl SettingsWindow {
                         c.remove_merged_worktrees,
                         Preference::RemoveMergedWorktrees(!c.remove_merged_worktrees),
                     ),
+                    "general-auto-pull" => (c.auto_pull, Preference::AutoPull(!c.auto_pull)),
                     "general-auto-update" => (
                         c.updates.auto_update,
                         Preference::AutoUpdate(!c.updates.auto_update),
