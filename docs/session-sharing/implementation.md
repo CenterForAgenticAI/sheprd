@@ -5,6 +5,9 @@ a bounded worker, an encrypted relay gateway, daemon control wiring (`sharing::s
 over live `Hub` chats and trusted `Relays`), the native **Share this session**
 dialog with live guest preview, chat header Share/Sharing control, and
 `sheprd remote share` / `sheprd remote shares` CLI commands are implemented.
+The iPhone and iPad app offers the same dialog from a chat's Session sheet
+(Share This Session), through the daemon's `/api/v2/chat/{pane}/share` routes
+(`web::share`), which call the same host service.
 No share route starts on daemon boot; shares are created only after explicit
 owner confirmation in the dialog. A relay with the browser viewer enabled serves the browser viewer from its own origin. The native
 "Shared with me" recipient view remains follow-up work. The

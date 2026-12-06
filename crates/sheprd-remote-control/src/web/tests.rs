@@ -45,6 +45,7 @@ mod pull_requests;
 mod rename;
 mod routes;
 mod service_worker;
+mod share;
 mod shared_files;
 mod shortcuts;
 mod show;

@@ -576,6 +576,28 @@ final class RemoteClient: Sendable {
         return answer.title
     }
 
+    /// The relay a new share of `pane` would use and its active shares.
+    func shareOverview(pane: String, bearer: String) async throws -> SessionShare.Overview {
+        try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share", bearer: bearer)
+    }
+
+    /// Exactly what a guest of `pane` would see under `choice`, with its card
+    /// when one is asked for; drawing it takes a moment.
+    func sharePreview(pane: String, choice: SessionShare.Choice, bearer: String) async throws -> SessionShare.Preview {
+        try await send("POST", "/api/v2/chat/\(Self.segment(pane))/share/preview", body: choice, bearer: bearer, timeout: 30)
+    }
+
+    /// Shares `pane` read-only and returns its one-time link. The computer
+    /// reaches its relay first, so this waits longer than most requests.
+    func createShare(pane: String, choice: SessionShare.Choice, bearer: String) async throws -> SessionShare.Created {
+        try await send("POST", "/api/v2/chat/\(Self.segment(pane))/share", body: choice, bearer: bearer, timeout: 40)
+    }
+
+    /// Ends a share and every link to it.
+    func stopShare(_ share: UUID, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("POST", "/api/v2/shares/\(share.uuidString.lowercased())/stop", body: NoBody(), bearer: bearer)
+    }
+
     /// Names a workspace; it always has a name.
     func renameWorkspace(_ workspace: String, to label: String, bearer: String) async throws {
         struct Body: Encodable { let label: String }
