@@ -138,8 +138,8 @@ fn forward_menu_actions(
         ShowToastPreview, ShowUpdateDownloadPreview, ShowUpdateHomebrewPreview,
     };
     use crate::{
-        CheckForUpdates, Minimize, PlaySound, RunCommand, ShowHerdrNotDetected, ShowUpdatePreview,
-        UpdateAllSheprd, ZoomWindow,
+        CheckForUpdates, Minimize, PlaySound, RunCommand, SetUpAllHosts, ShowHerdrNotDetected,
+        ShowUpdatePreview, UpdateAllSheprd, ZoomWindow,
     };
     // keep-sorted start
     forward::<CheckForUpdates>(view.clone(), handle, cx);
@@ -150,6 +150,7 @@ fn forward_menu_actions(
     forward::<SetChatLayout>(view.clone(), handle, cx);
     forward::<SetLayout>(view.clone(), handle, cx);
     forward::<SetTabLayout>(view.clone(), handle, cx);
+    forward::<SetUpAllHosts>(view.clone(), handle, cx);
     forward::<ShowHerdrNotDetected>(view.clone(), handle, cx);
     forward::<ShowSystemNotificationPreview>(view.clone(), handle, cx);
     forward::<ShowToastPreview>(view.clone(), handle, cx);

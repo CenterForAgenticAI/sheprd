@@ -44,6 +44,7 @@ fn host_requests_have_a_stable_wire_form() {
         HostOp::Cloud,
         HostOp::CloudSetup { id: "w1".into() },
         HostOp::UpdateAll,
+        HostOp::Setup,
     ] {
         let request = Request::Host(Call {
             caller: Caller::default(),
@@ -193,6 +194,9 @@ fn host_replies_round_trip() {
             }],
             note: None,
         })),
+        Reply::Setup {
+            hosts: vec!["Studio".into(), "Dev".into()],
+        },
         Reply::UpdateAll {
             targets: vec![UpdateTarget {
                 host: "Studio".into(),

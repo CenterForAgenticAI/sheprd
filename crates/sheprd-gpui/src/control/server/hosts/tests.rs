@@ -8,6 +8,7 @@ mod capacity;
 #[cfg(feature = "cloud")]
 mod cloud_setup;
 mod core_window;
+mod host_setup;
 mod info;
 mod kept_pr;
 mod muting;
