@@ -37,7 +37,59 @@ pub(crate) fn command(program: &str) -> Command {
     if let Some(apply) = APPLY.get() {
         apply(&mut command);
     }
+    #[cfg(not(windows))]
+    let command = absolute(program, command);
     command
+}
+
+/// `command` started by the absolute path of `program` on the `PATH` it was
+/// given, with the same environment. With a `PATH` of its own and a bare
+/// name, the standard library cannot use `posix_spawn` and forks the whole
+/// application instead, which costs far more in a large, threaded process
+/// and ran for every `ssh` the app starts. The lookup is the one `exec`
+/// would make; without a match the bare name stays, failing as before.
+#[cfg(not(windows))]
+fn absolute(program: &str, command: Command) -> Command {
+    use std::os::unix::fs::PermissionsExt as _;
+    let path = command
+        .get_envs()
+        .find(|(key, _)| *key == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned));
+    let found = path.and_then(|path| {
+        find_on(program, &path, |file| {
+            file.metadata()
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+    });
+    let Some(found) = found else {
+        return command;
+    };
+    let mut resolved = crate::new_command(found);
+    for (key, value) in command.get_envs() {
+        match value {
+            Some(value) => resolved.env(key, value),
+            None => resolved.env_remove(key),
+        };
+    }
+    resolved
+}
+
+/// The first executable `program` in an absolute directory of `path`. A
+/// relative entry would depend on the directory the child starts in, so it
+/// is left to `exec`, as is a `program` that already names a path.
+#[cfg(not(windows))]
+fn find_on(
+    program: &str,
+    path: &std::ffi::OsStr,
+    executable: impl Fn(&std::path::Path) -> bool,
+) -> Option<std::path::PathBuf> {
+    if program.contains('/') {
+        return None;
+    }
+    std::env::split_paths(path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program))
+        .find(|file| executable(file))
 }
 
 /// Where `program` is on Windows: `program.exe` in `SystemRoot\System32\OpenSSH`,
@@ -74,6 +126,46 @@ fn locate(
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    /// The lookup `exec` would make: the first absolute directory holding
+    /// it, never a relative one, and nothing for a name that is a path.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_program_is_found_on_absolute_path_entries_only() {
+        let path = std::env::join_paths(["relative/bin", "/opt/bin", "/usr/bin"]).unwrap();
+        let has = |found: &[&str]| {
+            let found: Vec<std::path::PathBuf> = found.iter().map(Into::into).collect();
+            move |file: &std::path::Path| found.iter().any(|known| known == file)
+        };
+        assert_eq!(
+            find_on("ssh", &path, has(&["relative/bin/ssh", "/usr/bin/ssh"])),
+            Some("/usr/bin/ssh".into())
+        );
+        assert_eq!(
+            find_on("ssh", &path, has(&["/opt/bin/ssh", "/usr/bin/ssh"])),
+            Some("/opt/bin/ssh".into())
+        );
+        assert_eq!(find_on("ssh", &path, has(&[])), None);
+        assert_eq!(find_on("./ssh", &path, has(&["/opt/bin/./ssh"])), None);
+    }
+
+    /// A command keeps every variable the hook set once it is started by
+    /// its absolute path.
+    #[cfg(not(windows))]
+    #[test]
+    fn an_absolute_program_keeps_the_environment() {
+        let mut command = crate::new_command("sh");
+        command
+            .env("PATH", "/bin:/usr/bin")
+            .env("LANG", "C")
+            .env_remove("HOME");
+        let resolved = absolute("sh", command);
+        assert!(std::path::Path::new(resolved.get_program()).is_absolute());
+        let envs: Vec<_> = resolved.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("PATH"), Some(OsStr::new("/bin:/usr/bin")))));
+        assert!(envs.contains(&(OsStr::new("LANG"), Some(OsStr::new("C")))));
+        assert!(envs.contains(&(OsStr::new("HOME"), None)));
+    }
 
     // The only test in this binary that sets the process-wide hook.
     #[test]
