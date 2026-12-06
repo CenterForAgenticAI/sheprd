@@ -2,10 +2,45 @@ use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::{
     io::{Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::atomic::AtomicBool,
     thread,
 };
+
+/// Reads an entire HTTP/1.1 request (headers up to `\r\n\r\n` plus the full
+/// `Content-Length` body) so mock servers never observe split header/body TCP packets.
+fn read_http_request(stream: &mut TcpStream) -> String {
+    let mut data = Vec::with_capacity(1024);
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        let n = stream.read(&mut chunk).unwrap();
+        if n == 0 {
+            return String::from_utf8_lossy(&data).into_owned();
+        }
+        data.extend_from_slice(&chunk[..n]);
+        if let Some(pos) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+            break pos + 4;
+        }
+    };
+    let headers = String::from_utf8_lossy(&data[..header_end]);
+    let content_len: usize = headers
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())
+                .flatten()
+        })
+        .unwrap_or(0);
+    while data.len() < header_end + content_len {
+        let n = stream.read(&mut chunk).unwrap();
+        if n == 0 {
+            break;
+        }
+        data.extend_from_slice(&chunk[..n]);
+    }
+    String::from_utf8_lossy(&data).into_owned()
+}
 
 fn sample_sizes() -> Vec<DropletSize> {
     vec![
@@ -158,9 +193,7 @@ fn client_fetches_catalog_and_destroys_against_mock_server() {
     let server = thread::spawn(move || {
         for _ in 0..5 {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]);
+            let req = read_http_request(&mut stream);
             let first = req.lines().next().unwrap_or("");
             let (status, body) = if first.starts_with("GET /sizes") {
                 (
@@ -221,9 +254,7 @@ fn poll_bootstrap_streams_live_status_and_reads_authenticated_info() {
         let mut info_hits = 0usize;
         for _ in 0..4 {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]);
+            let req = read_http_request(&mut stream);
             let first = req.lines().next().unwrap_or("");
             let authed = req
                 .to_ascii_lowercase()
@@ -294,9 +325,7 @@ fn poll_bootstrap_fails_fast_when_status_reports_failure() {
     let server = thread::spawn(move || {
         for _ in 0..2 {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 4096];
-            let n = stream.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]);
+            let req = read_http_request(&mut stream);
             let first = req.lines().next().unwrap_or("");
             let (status, body) = if first.starts_with("GET /bootstrap/status") {
                 (
@@ -339,9 +368,7 @@ fn oauth_dcr_pkce_loopback_and_refresh_flow() {
     let server = thread::spawn(move || {
         for _ in 0..3 {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut buf = [0u8; 8192];
-            let n = stream.read(&mut buf).unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]);
+            let req = read_http_request(&mut stream);
             let first = req.lines().next().unwrap_or("");
             let (status, body) = if first.starts_with("POST /v1/oauth/register") {
                 ("201 Created", r#"{"client_id":"cid-public-123"}"#)
