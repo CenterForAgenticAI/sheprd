@@ -444,6 +444,11 @@ impl Pages {
             } else {
                 ""
             })
+            .with_initialization_script(if csp.is_some() {
+                super::preview::OFFLINE_SCRIPT
+            } else {
+                ""
+            })
             .with_url(location.page_url())
             .with_asynchronous_custom_protocol(
                 PREVIEW_SCHEME.into(),
@@ -813,7 +818,12 @@ mod tests {
         for allowed in ["about:blank", "herdr-preview://localhost/index.html"] {
             assert!(navigable_from(chat, allowed), "{allowed}");
         }
-        for denied in ["https://a.test/?leak=1", "http://localhost:3000/x"] {
+        for denied in [
+            "https://a.test/?leak=1",
+            "http://localhost:3000/x",
+            "https://herdr-preview.localhost.evil.com/leak",
+            "https://herdr-preview.localhost:8443/leak",
+        ] {
             assert!(!navigable_from(chat, denied), "{denied}");
             assert!(navigable_from(tab, denied), "{denied}");
         }

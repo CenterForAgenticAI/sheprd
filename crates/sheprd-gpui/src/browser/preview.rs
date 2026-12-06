@@ -38,6 +38,17 @@ pub(crate) const OFFLINE_CSP: &str = "default-src 'none'; \
     media-src 'self' data: blob: herdr-preview: http://herdr-preview.localhost https://herdr-preview.localhost; \
     worker-src blob:; base-uri 'none'; form-action 'none'";
 
+/// Runs at document start on auto-loaded offline chat pages to disable WebRTC
+/// network channels (STUN/TURN) that `Content-Security-Policy` does not govern.
+// i18n: data
+pub(crate) const OFFLINE_SCRIPT: &str = "\
+(function(){\
+var n=['RTCPeerConnection','webkitRTCPeerConnection','mozRTCPeerConnection','RTCIceGatherer'];\
+for(var i=0;i<n.length;i++){\
+try{Object.defineProperty(globalThis,n[i],{value:undefined,writable:false,configurable:false});}catch(_){}\
+}\
+})();";
+
 struct Job {
     root: PathBuf,
     path: String,
