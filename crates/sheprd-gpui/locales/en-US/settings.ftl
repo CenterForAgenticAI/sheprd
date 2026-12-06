@@ -263,6 +263,8 @@ settings-tabs-pane-history = Restore Herdr 1 scrollback after it restarts
 settings-tabs-pane-history-description = Experimental. Herdr 1 saves pane output to session-history.json and replays it when its daemon restarts. Herdr 2 needs no setting: herdr-core keeps its terminals running, so they come back with their output, up to the Terminal scrollback above.
 settings-chat-layout = Chat layout
 settings-chat-layout-description = How chat views draw messages and the composer: on a timeline, as bubbles like Claude's app, as Claude Code's terminal screen, as a document, as one card per turn, as Messages bubbles, or in one quiet column like iA Writer. The button in a chat's header steps through them too.
+settings-chat-rail = Chat right pane
+settings-chat-rail-description = What draws the right pane beside a chat: the bundled Luau session rail (with a TODO progress bar, tinted status badges, and dividers), the classic native rail, or a custom Luau mod declaring places = ["chat_rail"] in your gpui-mods folder.
 settings-chat-full-width = Full-width chat
 settings-chat-full-width-description = Use all available space for messages and the composer.
 settings-chat-width = Chat width

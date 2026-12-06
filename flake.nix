@@ -177,8 +177,11 @@
               pkgs.alsa-lib
               pkgs.fontconfig
               pkgs.freetype
+              pkgs.gtk3
+              pkgs.libsoup_3
               pkgs.libxkbcommon
               pkgs.libxcb
+              pkgs.webkitgtk_4_1
             ]
             ++ runtimeLibraries
             ++ lib.optionals isDarwin [

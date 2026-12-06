@@ -123,8 +123,7 @@ impl SheprdWindow {
     }
 
     /// Closes the VS Code pages `host` serves, so each reopens on its next
-    /// address. Only builds that show pages have any.
-    #[cfg(any(target_os = "macos", windows))]
+    /// address.
     pub(super) fn close_code_pages(&mut self, host: &CodeHost, cx: &App) {
         let serves = self.code_scopes(host, cx);
         self.close_editor_pages_in(crate::browser::Editor::VsCode, serves, cx);

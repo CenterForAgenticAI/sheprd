@@ -269,11 +269,11 @@ jobs:
         with:
           key: checks-${{ matrix.features }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Hosted ARM64 Linux runners have 16 GB RAM; building and linking the
-      # all-features workspace tests with GNU ld at full parallelism OOM-kills
-      # the VM. Use lld and bound Cargo to 2 jobs instead.
-      - name: Bound Cargo memory on hosted ARM64 all-features builds
-        if: runner.environment != 'self-hosted' && matrix.runner == 'ubuntu-24.04-arm' && matrix.features == 'all'
+      # ARM64 Linux runners (both hosted 16 GB VMs and self-hosted runners
+      # running default/all legs concurrently) can OOM when GNU ld links the
+      # workspace test targets in parallel. Use lld and bound Cargo jobs.
+      - name: Bound Cargo memory on ARM64 Linux builds
+        if: matrix.runner == 'ubuntu-24.04-arm'
         run: |
           if ! command -v ld.lld >/dev/null 2>&1; then
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true update

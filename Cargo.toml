@@ -102,6 +102,10 @@ gpui-component       = { default-features = false, version = "=0.9.1" }
 gix                  = { default-features = false, features = ["sha1"], version = "0.90" }
 # The web views behind browser tabs; `browser::page` lays them out in the window.
 wry                  = { package = "lb-wry", version = "=0.53.3" }
+# Linux X11 embedded WebKitGTK lifecycle (forced to X11 backend and pumped from
+# GPUI's foreground loop); exact versions `lb-wry` already locks.
+gdk                  = "=0.18.2"
+gtk                  = "=0.18.2"
 # Reports only by default; the daemon turns on the Luau engine.
 sheprd-automation     = { default-features = false, path = "crates/sheprd-automation" }
 sheprd-backend        = { path = "crates/sheprd-backend" }

@@ -9,7 +9,7 @@ fn editors_share_group_placement_and_keep_failures_provider_scoped(cx: &mut gpui
                 .map(|editor| view.open_embedded_editor(editor, None, None, window, cx))
         })
     });
-    if !crate::browser::EMBEDDED {
+    if !crate::browser::embedded() {
         assert_eq!(opened, [None, None]);
         return;
     }
