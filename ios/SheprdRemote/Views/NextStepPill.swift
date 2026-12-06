@@ -14,7 +14,8 @@ struct NextStepPill: View {
             Button(action: send) {
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Next").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    Text(text).font(.subheadline).lineLimit(2).truncationMode(.tail)
+                    // Whole, never truncated: a tap sends every word, so every word shows.
+                    Text(text).font(.subheadline).fixedSize(horizontal: false, vertical: true)
                         .multilineTextAlignment(.leading)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

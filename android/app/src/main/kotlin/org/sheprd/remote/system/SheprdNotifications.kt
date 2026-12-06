@@ -125,8 +125,8 @@ object SheprdNotifications {
         )
             .setSmallIcon(R.drawable.ic_sheprd_tile)
             .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentText(shownBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(shownBody))
             .setContentIntent(openPending)
             .setOngoing(focus.working)
             .setOnlyAlertOnce(!focus.needsYou)
@@ -251,6 +251,10 @@ object SheprdNotifications {
             alert.body.isNotBlank() -> alert.body
             else -> alert.subtitle.ifBlank { "New activity" }
         }
+        // The suggestion its action sends, shown whole in the body (as on iOS):
+        // the action's title may be cut short, and a tap sends every word.
+        val next = alert.nextStep.takeIf { !isPrivate && kind == SealedAlert.Kind.TURN_ENDED }
+        val shownBody = if (next == null) body else "$body\nNext: $next"
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
@@ -305,7 +309,7 @@ object SheprdNotifications {
                     builder.addAction(0, opt.name, pi)
                 }
         } else if (!isPrivate && kind == SealedAlert.Kind.TURN_ENDED) {
-            alert.nextStep?.let { next ->
+            if (next != null) {
                 val nextIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                     action = ACTION_NEXT
                     putExtra(EXTRA_DEVICE, deviceId)
@@ -381,15 +385,14 @@ object SheprdNotifications {
         NotificationManagerCompat.from(context).cancel(alertNotificationId(deviceId, pane))
     }
 
-    /** "↑ Commit and open a PR", ellipsized to fit a notification action. */
+    /**
+     * "↑ Commit and open a PR" when the suggestion fits a notification action,
+     * else "↑ Send next step": never a cut-short text whose hidden rest a tap
+     * would send. The body shows the whole suggestion either way.
+     */
     internal fun nextActionTitle(next: String): String {
         val text = next.replace(Regex("\\s+"), " ").trim()
-        val clipped = if (text.codePointCount(0, text.length) <= NEXT_TITLE_CHARS) {
-            text
-        } else {
-            text.substring(0, text.offsetByCodePoints(0, NEXT_TITLE_CHARS - 1)).trimEnd() + "…"
-        }
-        return "↑ $clipped"
+        return if (text.codePointCount(0, text.length) <= NEXT_TITLE_CHARS) "↑ $text" else "↑ Send next step"
     }
 
     private fun alertNotificationId(deviceId: String, pane: String): Int =
