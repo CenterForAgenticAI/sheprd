@@ -192,7 +192,8 @@ pub async fn run(options: Options) -> Result<()> {
     )?;
     let (pull_requests, _) = watch::channel(Arc::new(Default::default()));
     let (browser_tabs, _) = watch::channel(Arc::new(Default::default()));
-    let load = crate::load::start();
+    let load_history = Arc::new(crate::load::history::Store::open(&options.state_dir));
+    let load = crate::load::start(load_history.clone());
     // Kept even with no relay set, for ones another computer shares later.
     // Only a computer told to listen on relays fails without its keys.
     let relay = match crate::relay::Relays::load(&options.state_dir, options.relays.clone()) {
@@ -237,6 +238,7 @@ pub async fn run(options: Options) -> Result<()> {
         ),
         live_activities: options.live_activities,
         load,
+        load_history,
         look: web::Look::load(&options.state_dir),
         names: RwLock::new(names),
         near: Mutex::default(),

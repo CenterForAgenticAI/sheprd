@@ -10,7 +10,7 @@ extension PaneKey {
 
 extension Transcript {
     /// An earlier turn, then a prompt longer than three lines and an answer
-    /// long enough to scroll it away.
+    /// long enough to scroll it away, which suggests a next message.
     static var sample: Transcript {
         var transcript = Transcript(agent: "Claude Code")
         transcript.status = .idle
@@ -57,6 +57,8 @@ extension Transcript {
             the widget showed today's forecast within a second.
             - Over a day of background fetches the widget asked for 9 reloads, \
             against a budget of 40 to 70.
+
+            ::next Commit and open a PR
             """)),
         ]
         // Ended three minutes ago, so the turn shows when it was sent and ended.

@@ -52,3 +52,36 @@ fn run_checks_the_command_when_called() {
         "{error}"
     );
 }
+
+#[test]
+fn send_hands_a_summary_and_data_to_the_chat() {
+    let main = "local ui = require(\"@herdr/ui\")\n\
+         return herdr.mod { update = function(state, msg)\n\
+           return state, { herdr.send(\"Picked \" .. msg, { variant = msg }) } end,\n\
+           view = function() return ui.spacer() end }";
+    let effects = load(main)
+        .unwrap()
+        .update(&Data::String("B".into()), SystemTime::UNIX_EPOCH)
+        .unwrap();
+    let [Effect::Send { summary, data }] = effects.as_slice() else {
+        panic!("one send, got {effects:?}");
+    };
+    assert_eq!(summary, "Picked B");
+    let Data::Map(data) = data else {
+        panic!("a map, got {data:?}");
+    };
+    assert_eq!(data.get("variant"), Some(&Data::String("B".into())));
+}
+
+#[test]
+fn a_send_needs_something_to_say_and_a_short_summary() {
+    assert_eq!(
+        effect_problem("{ herdr.send(\"  \") }"),
+        ("effects[1].summary".to_owned(), Problem::Missing)
+    );
+    assert_eq!(
+        effect_problem("{ herdr.send(string.rep(\"x\", 301)) }").0,
+        "effects[1].summary"
+    );
+    assert_eq!(effect_problem("{ herdr.send(42) }").0, "effects[1].summary");
+}

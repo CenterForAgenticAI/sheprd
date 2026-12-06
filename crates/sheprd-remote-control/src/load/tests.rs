@@ -8,7 +8,8 @@ fn rounds_to_whole_percentages() {
             cores: Some(8),
             cpu: 47,
             load5_tenths: Some(23),
-            memory: 67
+            memory: 67,
+            memory_bytes: Some(3),
         })
     );
 }
@@ -21,7 +22,8 @@ fn clamps_out_of_range_and_nan_readings() {
             cores: None,
             cpu: 0,
             load5_tenths: Some(0),
-            memory: 100
+            memory: 100,
+            memory_bytes: Some(4),
         })
     );
     assert_eq!(
@@ -40,12 +42,18 @@ fn a_load_average_the_os_does_not_keep_stays_off_the_wire() {
     let load = Load::new(10., 1, 2, 0, None);
     assert_eq!(
         serde_json::to_string(&load).ok().as_deref(),
-        Some(r#"{"cpu":10,"memory":50}"#)
+        Some(r#"{"cpu":10,"memory":50,"memory_bytes":2}"#)
     );
 }
 
 #[test]
 fn reads_a_load_from_an_older_daemon() {
     let load: Option<Load> = serde_json::from_str(r#"{"cpu":10,"memory":50}"#).ok();
-    assert_eq!(load, Load::new(10., 1, 2, 0, None));
+    assert_eq!(
+        load,
+        Load::new(10., 1, 2, 0, None).map(|load| Load {
+            memory_bytes: None,
+            ..load
+        })
+    );
 }

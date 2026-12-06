@@ -423,6 +423,24 @@ fn code(text: &str) -> String {
 }
 
 /// A fence longer than any backtick run in the text.
+/// The text a result a page in a chat message sent puts in the chat's
+/// message box, for the user to send: written for the agent, in English
+/// like its other prompts.
+pub(crate) fn sent_text(summary: &str, data: &str) -> String {
+    let mut text = if summary.is_empty() {
+        // i18n: data
+        "The page sent a result".to_owned()
+    } else {
+        // i18n: data
+        format!("The page sent a result: \"{summary}\"")
+    };
+    if !data.is_empty() {
+        let fence = fence(data);
+        text.push_str(&format!("\n{fence}json\n{data}\n{fence}"));
+    }
+    text
+}
+
 fn fence(text: &str) -> String {
     let longest = text
         .split(|c| c != '`')

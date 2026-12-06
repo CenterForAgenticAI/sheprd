@@ -255,3 +255,32 @@ fn deduplicates_pending_hits_and_misses_and_drains_results() {
     avatars.request(Checkout::Local("miss"), now);
     assert!(incoming.try_recv().is_err());
 }
+
+/// Every change redraws the window, so an answer that shows nothing new is
+/// not one: a host failing again, or the same picture read again.
+#[test]
+fn answers_that_show_nothing_new_are_not_changes() {
+    let (mut avatars, _incoming, outgoing) = detached();
+    let now = Instant::now();
+    let answer = |result: sheprd_client::Result<Option<Arc<Image>>>| {
+        assert!(
+            outgoing
+                .send((Checkout::Local("repo".into()), result))
+                .is_ok()
+        );
+    };
+    answer(Err(sheprd_client::Error::Ssh(
+        sheprd_client::ssh::Error::Cancelled,
+    )));
+    assert!(!avatars.poll(now), "no picture before, none after");
+    let picture = || Arc::new(Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]));
+    answer(Ok(Some(picture())));
+    assert!(avatars.poll(now));
+    answer(Ok(Some(picture())));
+    assert!(!avatars.poll(now), "the same bytes read again");
+    answer(Ok(Some(Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        vec![4, 5, 6],
+    )))));
+    assert!(avatars.poll(now), "another picture");
+}

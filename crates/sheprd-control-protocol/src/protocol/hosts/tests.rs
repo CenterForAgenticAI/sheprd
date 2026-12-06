@@ -36,6 +36,10 @@ fn host_requests_have_a_stable_wire_form() {
         HostOp::Usage,
         HostOp::UsagePick,
         HostOp::System,
+        HostOp::Capacity { range: None },
+        HostOp::Capacity {
+            range: Some(CapacityRange::Quarter),
+        },
         HostOp::Security,
         HostOp::Cloud,
         HostOp::CloudSetup { id: "w1".into() },
@@ -171,6 +175,25 @@ fn host_replies_round_trip() {
             load: None,
             note: Some("Not sampled".into()),
         },
+        Reply::Capacity(Box::new(Capacity {
+            range: CapacityRange::Week,
+            step_seconds: 4 * 3600,
+            end: 1_765_000_000,
+            hosts: vec![CapacityHost {
+                id: "local".into(),
+                host: "MacBook Pro".into(),
+                verdict: CapacityVerdict::Tight,
+                reason: CapacityReason::Filling {
+                    metric: CapacityMetric::Memory,
+                    months: 4,
+                },
+                cpu_peak: Some(61),
+                memory_peak: None,
+                cpu: vec![Some(40), None],
+                memory: vec![None, Some(70)],
+            }],
+            note: None,
+        })),
         Reply::Setup {
             hosts: vec!["Studio".into(), "Dev".into()],
         },
@@ -192,4 +215,31 @@ fn host_replies_round_trip() {
         let text = serde_json::to_string(&response).unwrap();
         assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), response);
     }
+}
+
+#[test]
+fn capacity_ranges_use_their_cli_names_and_at_most_48_steps() {
+    let names: Vec<String> = CapacityRange::ALL
+        .iter()
+        .map(|range| serde_json::to_string(range).unwrap())
+        .collect();
+    assert_eq!(names, [r#""24h""#, r#""7d""#, r#""30d""#, r#""90d""#]);
+    assert_eq!(CapacityRange::parse("90d"), Some(CapacityRange::Quarter));
+    assert_eq!(CapacityRange::parse("1y"), None);
+    // 30 minutes, 4 hours, a day, 2 days.
+    let steps: Vec<(u64, u64)> = CapacityRange::ALL
+        .iter()
+        .map(|range| (range.step_seconds() / 60, range.steps()))
+        .collect();
+    assert_eq!(steps, [(30, 48), (240, 42), (1440, 30), (2880, 45)]);
+    let reason = serde_json::to_string(&CapacityReason::Full {
+        metric: CapacityMetric::Cpu,
+        days: 9,
+        of: 30,
+    })
+    .unwrap();
+    assert_eq!(
+        reason,
+        r#"{"reason":"full","metric":"cpu","days":9,"of":30}"#
+    );
 }

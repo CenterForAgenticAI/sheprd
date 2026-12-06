@@ -6,7 +6,7 @@
 use super::{
     super::{
         code_choices::HtmlView,
-        page::{PAGE_HEIGHT, PageKey, PageSource},
+        page::{PageKey, PageSource},
         prepared::tool::Code,
         visual::{Source, VisualId, Visuals},
     },
@@ -116,7 +116,7 @@ impl SheprdWindow {
 
     /// The button from a fence's card or live page to its code; a live
     /// page closes first.
-    fn show_code_button(
+    pub(super) fn show_code_button(
         &self,
         pane_id: &str,
         key: PageKey,
@@ -293,13 +293,55 @@ impl SheprdWindow {
                                 .truncate()
                                 .child(fl!("chat-page-html")),
                         )
+                        .when_some(page.result.as_ref(), |bar, _| {
+                            bar.child(self.add_result_button(pane_id, page.id, cx))
+                        })
                         .when(key.part != PageKey::TOOL, |bar| {
                             bar.child(self.show_code_button(pane_id, key, true, cx))
                         })
                         .child(hide),
                 )
-                .child(div().w_full().h(px(PAGE_HEIGHT)).relative().child(body)),
+                .child(div().w_full().h(px(page.height)).relative().child(body)),
         )
+    }
+
+    /// The button on a live page's bar that adds the result the page sent
+    /// to the chat's message box, which only the person's click does.
+    fn add_result_button(
+        &self,
+        pane_id: &str,
+        page: crate::browser::TabId,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = &self.theme;
+        let pane = pane_id.to_owned();
+        let fill = theme.primary();
+        div()
+            .id(("chat-page-add-result", page.number()))
+            .debug_selector(|| "chat-page-add-result".into())
+            .flex_none()
+            .px(px(8.))
+            .h(px(22.))
+            .flex()
+            .items_center()
+            .rounded(px(corners::CONTROL))
+            .bg(rgb(fill))
+            .text_color(rgb(theme.text_on(fill)))
+            .text_size(self.chat_small_text())
+            .cursor_pointer()
+            .child(fl!("chat-page-add-result"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                let result = this
+                    .chats
+                    .pane_mut(&pane)
+                    .and_then(|chat| chat.pages.iter_mut().find(|shown| shown.id == page))
+                    .and_then(|shown| shown.result.take());
+                if let Some(result) = result {
+                    this.add_chat_result(&pane, result, window, cx);
+                }
+            }))
     }
 
     /// A picture on the web: drawn once loaded, until then a card that

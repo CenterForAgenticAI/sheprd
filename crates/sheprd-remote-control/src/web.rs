@@ -20,6 +20,7 @@ mod hosts;
 mod indicators;
 mod kept;
 pub(crate) mod labels;
+mod load_history;
 mod log;
 mod nearby;
 mod origins;
@@ -115,6 +116,8 @@ pub(crate) struct State {
     pub(crate) live_activities: crate::app::config::ActivityDetail,
     /// This computer's CPU and memory, as `load` last read them.
     pub(crate) load: tokio::sync::watch::Receiver<Option<crate::load::Load>>,
+    /// This computer's busy peaks over the last 90 days.
+    pub(crate) load_history: Arc<crate::load::history::Store>,
     /// The status marks the lists draw, as Sheprd last sent them.
     pub(crate) look: Look,
     pub(crate) names: RwLock<Names>,
@@ -327,6 +330,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/creations", post(crate::native::start_creation))
         .route("/api/v2/creations/{id}", get(crate::native::creation))
         .route("/api/v2/live", get(crate::native::live))
+        .route("/api/v2/load/history", get(load_history::get))
         .route("/api/v2/new", get(crate::native::new_options))
         .route("/api/v2/new/sources", get(crate::native::new_sources))
         .route("/api/v2/projects", post(crate::native::create_project))

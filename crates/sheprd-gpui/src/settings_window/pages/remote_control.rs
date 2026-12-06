@@ -7,7 +7,6 @@
 
 use super::{SettingsWindow, on_value, ui};
 use crate::direction::Logical;
-use crate::window::main_window::MainWindow;
 use crate::{
     config::{
         preferences::Preference,
@@ -881,25 +880,13 @@ impl SettingsWindow {
             .children(rows)
     }
 
-    /// Opens the pairing dialog in the window these settings came from.
+    /// Opens the pairing window for the window these settings came from.
     fn pair_remote(&mut self, cx: &mut Context<Self>) {
         let Some(source) = self.source.upgrade() else {
             self.error = Some(fl!("settings-remote-pair-no-window"));
             cx.notify();
             return;
         };
-        let target = source.entity_id();
-        for handle in MainWindow::all(cx) {
-            let _ = handle.update(cx, |view, window, cx| {
-                if cx.entity_id() != target {
-                    return;
-                }
-                window.activate_window();
-                if !view.open_remote_pairing(window, cx) {
-                    view.local_error = Some(fl!("settings-remote-pair-dialog-open"));
-                    cx.notify();
-                }
-            });
-        }
+        source.update(cx, |view, cx| view.open_remote_pairing(cx));
     }
 }

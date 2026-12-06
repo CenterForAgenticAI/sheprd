@@ -295,6 +295,13 @@ final class RemoteClient: Sendable {
         try await send("POST", "/api/v2/update", bearer: bearer)
     }
 
+    // MARK: Load
+
+    /// The computer's busy peaks over `range`. An older computer answers 404.
+    func loadHistory(_ range: LoadHistory.Range, bearer: String) async throws -> LoadHistory {
+        try await send("GET", "/api/v2/load/history?range=\(range.rawValue)", bearer: bearer)
+    }
+
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.

@@ -158,12 +158,14 @@ pub(super) fn chat(command: ChatCommand, context: &Context) -> crate::Result<Out
             reply:
                 Reply::Shortcuts {
                     shortcuts,
+                    sort,
                     updated_ms,
                     complete,
                 },
         } => {
             let json = serde_json::json!({
                 "shortcuts": shortcuts,
+                "sort": sort,
                 "updated_ms": updated_ms,
                 "complete": complete,
             });

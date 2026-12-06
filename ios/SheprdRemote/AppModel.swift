@@ -127,6 +127,10 @@ final class AppModel {
     /// What each chat's composer held when the person left it, kept
     /// until they come back, for as long as the app runs.
     @ObservationIgnored var drafts: [PaneKey: ComposerDraft] = [:]
+    /// The agent message whose suggested next message (`NextStep`) each
+    /// chat's composer no longer offers: dismissed, edited, or sent. Kept
+    /// for as long as the app runs.
+    var spentNextSteps: [PaneKey: EntryId] = [:]
 
     private static func savedStartChoices() -> [String: StartChoice] {
         UserDefaults.standard.data(forKey: "startChoices")

@@ -81,8 +81,9 @@ pub(crate) fn parse(output: &[u8]) -> Result<Option<TextShortcuts>, Error> {
         return Ok(None);
     }
     let answer: TextShortcuts = serde_json::from_slice(output).map_err(Error::Answer)?;
-    Ok(Some(TextShortcuts::new(
+    Ok(Some(TextShortcuts::with_sort(
         answer.shortcuts,
+        answer.sort,
         answer.updated_ms,
     )))
 }

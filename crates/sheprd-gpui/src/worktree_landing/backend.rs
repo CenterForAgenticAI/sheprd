@@ -93,10 +93,9 @@ impl SheprdWindow {
             cwd: Some(checkout.clone()),
             ..Spawn::default()
         };
-        let keep_shell =
-            backend == Backend::T3 || matches!(chosen, Some(Landing::Chat(_) | Landing::Agent(_)));
-        let shell_started =
-            keep_shell && self.start_on_provider(purpose(), shell, None, Some(provider), cx);
+        let keep_shell = backend == Backend::T3 || matches!(chosen, Some(Landing::Agent(_)));
+        let mut shell_started = keep_shell
+            && self.start_on_provider(purpose(), shell.clone(), None, Some(provider), cx);
         let started = match launch {
             Ok(mut spawn) => {
                 spawn.cwd = Some(checkout);
@@ -104,6 +103,10 @@ impl SheprdWindow {
             }
             Err(error) => {
                 self.local_error = Some(error.localize());
+                if !keep_shell {
+                    shell_started =
+                        self.start_on_provider(purpose(), shell, None, Some(provider), cx);
+                }
                 false
             }
         };

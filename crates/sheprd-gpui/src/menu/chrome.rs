@@ -5,6 +5,7 @@
 // i18n: migrated
 mod install;
 mod keys;
+pub(crate) use keys::explicit_confirmation;
 
 use super::{MENU_MARGIN, Page, WorkspaceAction, devices::rail};
 use crate::direction::Logical;

@@ -4,6 +4,7 @@ use super::*;
 mod ahead;
 mod counted_probes;
 mod focused_status;
+mod unchanged;
 
 #[test]
 fn close_probe_detects_untracked_staged_unstaged_and_unpublished_work() {
