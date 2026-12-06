@@ -52,7 +52,7 @@ Read the linked sections for the change you are making.
 
 Run relevant quick checks expected to take under 10 seconds each, including compilation. Leave longer checks to CI unless requested or needed to investigate a failure. For docs, review commands, paths, and links and run `git diff --check`.
 
-Follow the [verification guidance](docs/engineering-guide.md#verification) for test placement, native UI checks, platform coverage, and PR labels. Before running [opt-in tests](docs/engineering-guide.md#opt-in-tests), check their sandbox and cleanup requirements. Live tests must use an explicitly selected daemon binary.
+Follow the [verification guidance](docs/engineering-guide.md#verification) for test placement, native UI checks, platform coverage, and PR labels. Before running [opt-in tests](docs/engineering-guide.md#opt-in-tests), check their sandbox and cleanup requirements. Live tests must use an explicitly selected daemon binary. To build and send an over-the-air iOS build of this worktree to a paired iPhone, run `just ios-ota` (see [ios/README.md](ios/README.md#over-the-air-builds)) and post the returned link in chat (e.g., `[Install with OTA](RETURNED_URL)`).
 
 ## Changelog
 
