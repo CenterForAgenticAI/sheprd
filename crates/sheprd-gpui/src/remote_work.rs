@@ -84,18 +84,28 @@ enum Step {
     Waiting,
 }
 
+/// `response` as the reply label holds it, bounded.
+pub(crate) fn encode(response: &Response) -> String {
+    remote::encode_reply(response).unwrap_or_else(|_| {
+        // Fixed, bounded fallback; no user text or checkout data.
+        r#"{"status":"error","code":"failed","message":"Remote work reply is too large"}"#.into()
+    })
+}
+
+/// Whether a pending request is dropped this tick, unanswered: its host or
+/// core changed, its caller withdrew it, or it ran out of time. A creation
+/// whose caller withdrew while Git runs therefore never replies.
+fn abandoned(current: bool, requested: bool, elapsed: Duration, timeout: Duration) -> bool {
+    !current || !requested || elapsed >= timeout
+}
+
 impl SheprdWindow {
     /// Writes `response` beside the pending request for its caller to read.
     fn send_remote_reply(
         &mut self,
         pending: &Pending,
-        response: &Response,
+        response: String,
     ) -> Option<std::sync::mpsc::Receiver<sheprd_core_client::Result<()>>> {
-        let response = remote::encode_reply(response).unwrap_or_else(|_| {
-            // Fixed, bounded fallback; no user text or checkout data.
-            r#"{"status":"error","code":"failed","message":"Remote work reply is too large"}"#
-                .into()
-        });
         self.core_terminals.browser_reply(
             &pending.scope,
             &pending.terminal,
@@ -124,8 +134,12 @@ impl SheprdWindow {
                 &pending.terminal,
                 &pending.key,
             );
-            if !current || value.is_none() || now.duration_since(pending.started) >= pending.timeout
-            {
+            if abandoned(
+                current,
+                value.is_some(),
+                now.duration_since(pending.started),
+                pending.timeout,
+            ) {
                 if current {
                     self.core_terminals.clear_labels(
                         &pending.scope,
@@ -162,7 +176,8 @@ impl SheprdWindow {
                         };
                         match served {
                             RemoteServed::Now(response) => {
-                                let Some(reply) = self.send_remote_reply(&pending, &response)
+                                let Some(reply) =
+                                    self.send_remote_reply(&pending, encode(&response))
                                 else {
                                     continue;
                                 };
@@ -180,8 +195,8 @@ impl SheprdWindow {
                     Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 },
                 Step::Creating(creating) => {
-                    if let Some(response) = creating.answer() {
-                        let Some(reply) = self.send_remote_reply(&pending, &response) else {
+                    if let Some(response) = creating.reply() {
+                        let Some(reply) = self.send_remote_reply(&pending, response) else {
                             continue;
                         };
                         pending.step = Step::Reply(reply);
@@ -300,3 +315,7 @@ impl SheprdWindow {
         }
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

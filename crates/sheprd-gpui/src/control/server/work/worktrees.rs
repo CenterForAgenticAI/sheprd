@@ -120,9 +120,21 @@ fn checked<'a>(
 pub(crate) struct Creating(KeptAnswer);
 
 impl Creating {
+    /// Follows `answer`, which the creation's landing tells.
+    #[cfg(test)]
+    pub(crate) fn new(answer: KeptAnswer) -> Self {
+        Self(answer)
+    }
+
     /// The caller's answer, once the creation ended; told once.
     pub(crate) fn answer(&self) -> Option<Response> {
         self.0.take().map(created)
+    }
+
+    /// [`Self::answer`] as a remote caller's reply label holds it.
+    pub(crate) fn reply(&self) -> Option<String> {
+        self.answer()
+            .map(|response| crate::remote_work::encode(&response))
     }
 }
 
