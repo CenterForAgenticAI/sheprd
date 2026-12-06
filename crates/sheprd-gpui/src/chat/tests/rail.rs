@@ -225,3 +225,36 @@ fn a_custom_rail_returning_nil_keeps_the_running_table_accessible(cx: &mut TestA
         "when a custom rail hides itself, the running-work fallback table stays accessible"
     );
 }
+
+#[gpui::test]
+fn huge_agent_plans_are_capped_in_chat_mod_state(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = snapshot(Vec::new(), false)
+    else {
+        unreachable!("snapshot returns a Snapshot");
+    };
+    transcript.plan = (0..1_200)
+        .map(|i| sheprd_chat_protocol::PlanEntry {
+            content: format!("step {i}"),
+            priority: Default::default(),
+            status: sheprd_chat_protocol::PlanStatus::Pending,
+        })
+        .collect();
+    let _stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
+    cx.update(|_, cx| {
+        view.read_with(cx, |window, cx| {
+            let chat = window.chats.pane("w1:p1").unwrap();
+            let state = window.chat_mod_state(chat, now_ms(), cx);
+            assert_eq!(state.plan.len(), crate::mods::MAX_CHAT_ITEMS);
+        });
+    });
+}

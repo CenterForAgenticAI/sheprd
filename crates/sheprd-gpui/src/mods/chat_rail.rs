@@ -158,11 +158,22 @@ impl Drop for RailHandle {
     }
 }
 
+/// Lightweight stamp for deciding whether a visible chat pane needs its
+/// [`Chat`] snapshot rebuilt on this UI tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PaneStamp {
+    pub(crate) changes: (u64, u64),
+    pub(crate) changed_len: usize,
+    pub(crate) tick_sec: u64,
+    pub(crate) locale: Option<sheprd_i18n::Locale>,
+}
+
 /// Window-side coordinator for the Luau chat rail.
 #[derive(Default)]
 pub(crate) struct ChatRailHost {
     active: Option<(RailSource, RailHandle)>,
     offered: HashMap<String, (u64, Arc<Chat>)>,
+    stamps: HashMap<String, PaneStamp>,
     live: HashSet<String>,
     trees: HashMap<String, Option<Node>>,
     pending: HashSet<String>,
@@ -180,6 +191,7 @@ impl ChatRailHost {
         }
         self.active = None;
         self.offered.clear();
+        self.stamps.clear();
         self.live.clear();
         self.trees.clear();
         self.pending.clear();
@@ -195,9 +207,73 @@ impl ChatRailHost {
         true
     }
 
-    /// Offers updated chat snapshots for currently visible chat panes while
-    /// keeping VMs warm (up to [`MAX_PANES`]) for off-screen panes in `live`.
+    /// Offers updated chat snapshots for currently visible chat panes, skipping
+    /// snapshot construction and deep comparison whenever a pane's [`PaneStamp`]
+    /// is unchanged since the previous tick.
+    pub(crate) fn offer_stamped(
+        &mut self,
+        visible: Vec<(String, PaneStamp)>,
+        live: HashSet<String>,
+        mut build: impl FnMut(&str) -> Option<Chat>,
+    ) {
+        let Some((_, handle)) = &self.active else {
+            return;
+        };
+        let visible_ids: HashSet<String> = visible.iter().map(|(pane, _)| pane.clone()).collect();
+        let mut live = live;
+        live.extend(visible_ids.iter().cloned());
+        let closed: Vec<String> = self
+            .live
+            .iter()
+            .filter(|pane| !live.contains(*pane))
+            .cloned()
+            .collect();
+        let mut changed = self.live != live;
+        self.live = live;
+        let previous_len = self.offered.len();
+        self.offered.retain(|pane, _| visible_ids.contains(pane));
+        self.stamps.retain(|pane, _| visible_ids.contains(pane));
+        self.trees.retain(|pane, _| self.live.contains(pane));
+        self.pending.retain(|pane| visible_ids.contains(pane));
+        if self.offered.len() != previous_len {
+            changed = true;
+        }
+        for (pane, stamp) in visible {
+            if self.stamps.get(&pane) == Some(&stamp) && self.offered.contains_key(&pane) {
+                continue;
+            }
+            let Some(chat) = build(&pane) else {
+                continue;
+            };
+            self.stamps.insert(pane.clone(), stamp);
+            let same = self
+                .offered
+                .get(&pane)
+                .is_some_and(|(_, prev)| **prev == chat);
+            if !same {
+                self.generation = self.generation.saturating_add(1);
+                self.offered
+                    .insert(pane.clone(), (self.generation, Arc::new(chat)));
+                self.pending.insert(pane);
+                changed = true;
+            }
+        }
+        if changed {
+            handle.offer(
+                PaneSync {
+                    visible: self.offered.clone(),
+                    live: self.live.clone(),
+                },
+                closed,
+            );
+        }
+    }
+
+    /// Offers updated chat snapshots directly (used by unit tests without a
+    /// [`SheprdWindow`]).
+    #[cfg(test)]
     pub(crate) fn offer(&mut self, panes: HashMap<String, Chat>, live: HashSet<String>) {
+        self.stamps.clear();
         let Some((_, handle)) = &self.active else {
             return;
         };

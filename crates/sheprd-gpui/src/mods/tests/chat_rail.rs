@@ -351,3 +351,53 @@ fn visible_idle_chat_is_never_evicted_by_hidden_tabs() {
         Some("idle:folded")
     );
 }
+
+#[test]
+fn offer_stamped_skips_rebuilding_unchanged_visible_panes() {
+    use crate::mods::chat_rail::PaneStamp;
+
+    let mut host = ChatRailHost::default();
+    host.sync(Some(RailSource::Builtin));
+    let stamp = PaneStamp {
+        changes: (1, 2),
+        changed_len: 0,
+        tick_sec: 0,
+        locale: None,
+    };
+    let mut builds = 0usize;
+    let live = HashSet::from(["p1".to_owned()]);
+    host.offer_stamped(vec![("p1".to_owned(), stamp.clone())], live.clone(), |_| {
+        builds += 1;
+        Some(Chat {
+            pane: "p1".into(),
+            ..Chat::default()
+        })
+    });
+    assert_eq!(builds, 1);
+
+    // Repeating the same stamp across frames must not rebuild or compare Chat.
+    for _ in 0..10 {
+        host.offer_stamped(vec![("p1".to_owned(), stamp.clone())], live.clone(), |_| {
+            builds += 1;
+            Some(Chat {
+                pane: "p1".into(),
+                ..Chat::default()
+            })
+        });
+    }
+    assert_eq!(builds, 1);
+
+    // Advancing the transcript revision rebuilds exactly once.
+    let updated = PaneStamp {
+        changes: (1, 3),
+        ..stamp
+    };
+    host.offer_stamped(vec![("p1".to_owned(), updated)], live, |_| {
+        builds += 1;
+        Some(Chat {
+            pane: "p1".into(),
+            ..Chat::default()
+        })
+    });
+    assert_eq!(builds, 2);
+}

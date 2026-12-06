@@ -27,6 +27,11 @@ use sheprd_mods::{
 
 const RAIL_ROWS: usize = 24;
 
+/// Maximum items copied into each list of [`sheprd_mods::Chat`], matching the
+/// `sheprd-mods` table cap so huge agent plans or diffs stay bounded on the UI
+/// thread.
+pub(crate) const MAX_CHAT_ITEMS: usize = 512;
+
 impl SheprdWindow {
     pub(crate) fn mods_state(&self, window: &Window, cx: &App) -> State {
         let mut state = State::default();
@@ -153,6 +158,7 @@ impl SheprdWindow {
                 .running
                 .into_iter()
                 .chain(group.ended)
+                .take(MAX_CHAT_ITEMS)
                 .map(|item| chat_activity(item, transcript, now_ms))
                 .collect();
             (items, summary, ended_label, more_label)
@@ -174,6 +180,7 @@ impl SheprdWindow {
             plan: transcript
                 .plan
                 .iter()
+                .take(MAX_CHAT_ITEMS)
                 .map(|step| ChatPlanItem {
                     content: safe_text(&step.content, 300),
                     status: match step.status {
@@ -191,6 +198,7 @@ impl SheprdWindow {
                 .prepared
                 .changed()
                 .iter()
+                .take(MAX_CHAT_ITEMS)
                 .map(|diff| ChatChangedFile {
                     path: diff.path.clone(),
                     short_path: safe_text(short_path(&diff.path), 200),
@@ -202,6 +210,7 @@ impl SheprdWindow {
                 .pull_requests
                 .iter()
                 .rev()
+                .take(MAX_CHAT_ITEMS)
                 .map(|pull| {
                     let known = self.chat_pull_request_known(pull, cx);
                     let title = known.title.unwrap_or_else(|| pull.repo.clone());

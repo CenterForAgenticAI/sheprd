@@ -17,6 +17,8 @@ mod panel;
 mod render;
 mod scan;
 mod state;
+#[cfg(test)]
+pub(crate) use state::MAX_CHAT_ITEMS;
 mod worker;
 
 #[cfg(test)]
@@ -374,14 +376,29 @@ impl SheprdWindow {
                 .filter(|chat| chat.available())
                 .map(|chat| chat.target.pane_id.clone())
                 .collect();
-            let panes = visible
+            let locale = crate::i18n::shown_locale();
+            let visible_stamps = visible
                 .into_iter()
                 .filter_map(|pane_id| {
                     let chat = self.chats.pane(&pane_id).filter(|chat| chat.available())?;
-                    Some((pane_id, self.chat_mod_state(chat, now_ms, cx)))
+                    let transcript = chat.session.transcript();
+                    let needs_second_tick =
+                        transcript.running().total() > 0 || !transcript.pull_requests.is_empty();
+                    let stamp = chat_rail::PaneStamp {
+                        changes: chat.session.changes(),
+                        changed_len: chat.prepared.changed().len(),
+                        tick_sec: if needs_second_tick { now_ms / 1000 } else { 0 },
+                        locale: locale.clone(),
+                    };
+                    Some((pane_id, stamp))
                 })
                 .collect();
-            self.mods.chat_rail.offer(panes, live);
+            let mut host = std::mem::take(&mut self.mods.chat_rail);
+            host.offer_stamped(visible_stamps, live, |pane_id| {
+                let chat = self.chats.pane(pane_id).filter(|chat| chat.available())?;
+                Some(self.chat_mod_state(chat, now_ms, cx))
+            });
+            self.mods.chat_rail = host;
         }
         let polled = self.mods.chat_rail.poll();
         changed |= polled.changed;
