@@ -1,4 +1,4 @@
-use super::{Drive, backend_in, settings_backend};
+use super::{Drive, backend_in, backend_under, settings_backend};
 use crate::settings::Settings;
 use sheprd_automation::report::Terminals;
 use sheprd_backend::TerminalBackend;
@@ -71,4 +71,24 @@ fn the_daemon_setting_wins_over_the_desktop_then_herdr_1_is_the_fallback() {
         let drive = Drive::choose(&open, desktop, installed);
         assert_eq!(drive.terminals(), expected, "{desktop:?} {installed}");
     }
+}
+
+#[test]
+fn older_herdr_settings_count_only_when_sheprd_has_none() {
+    let root = tempfile::tempdir().unwrap();
+    let legacy = root.path().join("herdr");
+    std::fs::create_dir_all(&legacy).unwrap();
+    std::fs::write(
+        legacy.join("config-gpui.local.toml"),
+        "terminal_backend = 'tmux'",
+    )
+    .unwrap();
+    assert_eq!(backend_under(root.path()), Some(TerminalBackend::Tmux));
+
+    // Sheprd's own overrides end the search, as they end the app's, even
+    // when they name no backend.
+    let current = root.path().join("sheprd");
+    std::fs::create_dir_all(&current).unwrap();
+    std::fs::write(current.join("config-gpui.local.toml"), "theme = 'x'").unwrap();
+    assert_eq!(backend_under(root.path()), None);
 }

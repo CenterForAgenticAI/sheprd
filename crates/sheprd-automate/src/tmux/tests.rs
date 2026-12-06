@@ -1,4 +1,4 @@
-use super::{Error, chat_spawn, endpoint, quiet};
+use super::{Error, agent, chat_spawn, endpoint, quiet};
 use crate::herdr_core::{RUN_LABEL, SPACE_LABEL};
 use sheprd_backend::{AgentStatus, RunState, TerminalId, TerminalInfo};
 use sheprd_chat_protocol::{ENDPOINT_ENV, EndpointId, TOKEN};
@@ -51,6 +51,9 @@ fn reads_a_chat_endpoint_and_status_from_a_listed_session() {
     };
     assert_eq!(endpoint(&info), Some(id));
     assert!(quiet(&info));
+    // A chat reports its display name; usage reads only the agent's name.
+    info.reporter = Some("Claude".to_owned());
+    assert_eq!(agent(&info).as_deref(), Some("claude"));
     info.agent = AgentStatus::Working;
     info.labels.clear();
     assert!(!quiet(&info));

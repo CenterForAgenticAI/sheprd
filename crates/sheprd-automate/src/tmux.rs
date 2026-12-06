@@ -117,6 +117,12 @@ pub fn endpoint(terminal: &TerminalInfo) -> Option<EndpointId> {
     terminal.labels.get(TOKEN)?.parse().ok()
 }
 
+/// The agent a session's chat runs, by the name usage and budgets read
+/// (`claude`, not the `Claude` a chat reports), as herdr-core's are named.
+pub fn agent(terminal: &TerminalInfo) -> Option<String> {
+    sheprd_core_client::agent_name(terminal)
+}
+
 /// Whether a session still runs its program.
 pub fn live(terminal: &TerminalInfo) -> bool {
     terminal.state == RunState::Running

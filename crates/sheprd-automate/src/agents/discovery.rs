@@ -125,7 +125,7 @@ pub fn discover_open_agents(drive: &Drive, until: Until<'_>) -> Result<Vec<OpenA
                     space_id,
                     cwd,
                     branch,
-                    agent: terminal.reporter.clone(),
+                    agent: crate::tmux::agent(&terminal),
                     idle,
                     chat_endpoint: Some(endpoint),
                     pull_requests,

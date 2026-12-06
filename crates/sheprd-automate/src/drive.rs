@@ -73,30 +73,45 @@ impl Drive {
 
 /// The terminal backend the Sheprd desktop on this host is set to, read
 /// from its settings the way the app reads them: the overrides first, then
-/// a personal `config-gpui.toml`, in Sheprd's folder, then Herdr's older
-/// one. `None` when no desktop setting names one, or none can be read.
+/// a personal `config-gpui.toml`, in Sheprd's folder, and in Herdr's older
+/// one only when Sheprd's has no settings at all. `None` when the settings
+/// the app reads name no backend, or none can be read.
 fn desktop_backend() -> Option<TerminalBackend> {
-    let root = sheprd_client::local_path::config_root().ok()?;
+    backend_under(&sheprd_client::local_path::config_root().ok()?)
+}
+
+/// [`desktop_backend`] for the configuration root `root`.
+fn backend_under(root: &Path) -> Option<TerminalBackend> {
     [
         sheprd_client::local_path::CONFIG_DIR_NAME,
         sheprd_client::local_path::LEGACY_CONFIG_DIR_NAME,
     ]
     .into_iter()
-    .find_map(|dir| settings_backend(&root.join(dir).join("config-gpui.toml")))
+    .find_map(|dir| settings_text(&root.join(dir).join("config-gpui.toml")))
+    .and_then(|text| backend_in(&text))
 }
 
 /// The backend the settings at `path`, or their overrides, choose.
+#[cfg(test)]
 fn settings_backend(path: &Path) -> Option<TerminalBackend> {
+    backend_in(&settings_text(path)?)
+}
+
+/// The settings text the app reads from the folder of `path`: its overrides,
+/// else a personal `config-gpui.toml`. A managed file alone reads as empty
+/// settings, which still end the search, as they end the app's. `None` when
+/// the folder has neither file, so an older folder may be read instead.
+fn settings_text(path: &Path) -> Option<String> {
     let read = |path: &Path| sheprd_client::settings_files::read(path).ok().flatten();
-    let overrides = read(&sheprd_client::settings_files::overrides_path(path));
-    let personal = read(path);
-    let text = overrides.or_else(|| {
-        personal
-            .as_deref()
-            .and_then(sheprd_client::settings_files::personal)
-            .map(str::to_owned)
-    })?;
-    backend_in(&text)
+    if let Some(overrides) = read(&sheprd_client::settings_files::overrides_path(path)) {
+        return Some(overrides);
+    }
+    let personal = read(path)?;
+    Some(
+        sheprd_client::settings_files::personal(&personal)
+            .unwrap_or_default()
+            .to_owned(),
+    )
 }
 
 /// What `terminal_backend`, or the older `herdr_2_terminals`, says in a
