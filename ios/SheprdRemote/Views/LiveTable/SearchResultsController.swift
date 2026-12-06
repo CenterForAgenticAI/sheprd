@@ -1,0 +1,364 @@
+import Observation
+import SheprdRemoteCore
+import SwiftUI
+import UIKit
+
+private final class TitledSearchDataSource: UITableViewDiffableDataSource<String, String> {
+    var titleForSection: (Int) -> String? = { _ in nil }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        titleForSection(section)
+    }
+}
+
+/// UIKit table controller for `SearchResults`: shows matching workspaces,
+/// chats, message hits, and terminals across every computer without SwiftUI
+/// list overhead or live-churn jank.
+@MainActor
+final class SearchResultsController: UIViewController, UITableViewDelegate {
+    struct Actions {
+        var openWorkspace: (WorkspaceKey) -> Void = { _ in }
+        var openRoute: (Route) -> Void = { _ in }
+    }
+
+    enum RowKind {
+        case workspace(WorkspaceRowData)
+        case chat(HomeRowContent)
+        case message(MessageHit, query: String)
+        case terminal(title: String, route: Route)
+    }
+
+    private struct SectionModel: Equatable {
+        let id: String
+        let title: String
+        let rows: [String]
+    }
+
+    var actions = Actions()
+    let model: AppModel
+    var onEmptyChanged: ((Bool) -> Void)?
+
+    let table = UITableView(frame: .zero, style: .insetGrouped)
+    private let follower = ModelFollower()
+    private var dataSource: TitledSearchDataSource?
+    private var query = ""
+    private var messages: [MessageHit] = []
+    private var searching = false
+    private var searchTask: Task<Void, Never>?
+
+    private var sections: [SectionModel] = []
+    private var rowsByID: [String: RowKind] = [:]
+    private var unseparated: Set<String> = []
+    private var wsStyle: WorkspacesStyle?
+    private var homeStyle: HomeRowStyle?
+    private var lastEmpty: Bool?
+
+    private static let messageCellID = "SearchMessage"
+    private static let terminalCellID = "SearchTerminal"
+
+    init(model: AppModel) {
+        self.model = model
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func loadView() {
+        let root = UIView()
+        root.addSubview(table)
+        view = root
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        table.delegate = self
+        table.separatorStyle = .none
+        table.keyboardDismissMode = .onDrag
+        table.register(WorkspaceRowCell.self, forCellReuseIdentifier: WorkspaceRowCell.reuseID)
+        table.register(HomeRowCell.self, forCellReuseIdentifier: HomeRowCell.reuseID)
+        table.register(UITableViewCell.self, forCellReuseIdentifier: Self.messageCellID)
+        table.register(UITableViewCell.self, forCellReuseIdentifier: Self.terminalCellID)
+
+        let source = TitledSearchDataSource(tableView: table) { [unowned self] table, indexPath, id in
+            makeCell(table, indexPath, id)
+        }
+        source.titleForSection = { [weak self] section in
+            guard let self, sections.indices.contains(section) else { return nil }
+            return sections[section].title
+        }
+        source.defaultRowAnimation = .fade
+        dataSource = source
+
+        follower.follow(table)
+        follower.read = { [weak self] in self?.readModel() }
+
+        registerForTraitChanges([
+            UITraitPreferredContentSizeCategory.self, UITraitUserInterfaceStyle.self, UITraitDisplayScale.self,
+        ]) { (controller: SearchResultsController, _) in
+            controller.wsStyle = nil
+            controller.homeStyle = nil
+            controller.reloadAll()
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        table.frame = view.bounds
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        claimBars(for: table)
+        follower.resume()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        follower.pause()
+        searchTask?.cancel()
+    }
+
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        claimBars(for: table)
+    }
+
+    func setQuery(_ next: String) {
+        guard next != query else { return }
+        query = next
+        searchTask?.cancel()
+        searching = true
+        follower.changed()
+        let q = next
+        let fleet = model.fleet
+        searchTask = Task { @MainActor [weak self] in
+            let found = await fleet.searchMessages(q)
+            guard !Task.isCancelled, let self, self.query == q else { return }
+            self.messages = found
+            self.searching = false
+            self.follower.changed()
+        }
+    }
+
+    private var workspacesStyle: WorkspacesStyle {
+        if let wsStyle { return wsStyle }
+        let s = WorkspacesStyle(traits: table.traitCollection)
+        wsStyle = s
+        return s
+    }
+
+    private var chatStyle: HomeRowStyle {
+        if let homeStyle { return homeStyle }
+        let s = HomeRowStyle(
+            traits: table.traitCollection,
+            titleLines: RowLines.titleDefault,
+            detailLines: RowLines.detailDefault
+        )
+        homeStyle = s
+        return s
+    }
+
+    private func readModel() {
+        guard isViewLoaded else { return }
+        let needle = query.lowercased()
+        let now = Date.now
+
+        let chats = model.fleet.chatItems.filter {
+            needle.isEmpty || $0.chat.title.lowercased().contains(needle) || $0.workspace.label.lowercased().contains(needle)
+        }
+        let terminals = model.fleet.terminalItems.filter {
+            needle.isEmpty || $0.title.lowercased().contains(needle) || $0.terminal.label.lowercased().contains(needle)
+                || $0.workspace.label.lowercased().contains(needle)
+        }
+        let workspaces = model.fleet.machines.flatMap { machine in
+            (machine.home?.workspaces ?? []).filter {
+                $0.label.lowercased().contains(needle) || ($0.branch?.lowercased().contains(needle) ?? false)
+            }
+            .map { (machine: machine, workspace: $0) }
+        }
+
+        var nextSections: [SectionModel] = []
+        var nextRows: [String: RowKind] = [:]
+        var nextUnseparated: Set<String> = []
+
+        if !workspaces.isEmpty {
+            var ids: [String] = []
+            for (machine, ws) in workspaces {
+                let id = "s/ws/\(machine.id)/\(ws.id)"
+                let subtitle = [model.displayName(machine.computer), ws.branch].compactMap { $0 }.joined(separator: " · ")
+                let badge = GitHubDirect.shared.badge(for: ws)
+                let mark: WorkspaceMarkKind = if ws.asking { .blocked } else {
+                    switch ws.status {
+                    case .blocked: .blocked
+                    case .working: .working
+                    case .done: .done
+                    case .idle: .idle
+                    case .unknown, nil: .none
+                    }
+                }
+                let data = WorkspaceRowData(
+                    id: id,
+                    key: WorkspaceKey(device: machine.id, workspace: ws.id),
+                    title: ws.label,
+                    monospacedTitle: false,
+                    counts: subtitle.isEmpty ? nil : subtitle,
+                    mark: mark,
+                    uncommitted: false,
+                    pullRequest: badge,
+                    unopenedCommits: badge == nil ? ws.unopenedCommits : nil,
+                    accessibilityLabel: "\(ws.label), \(subtitle)"
+                )
+                ids.append(id)
+                nextRows[id] = .workspace(data)
+            }
+            if let last = ids.last { nextUnseparated.insert(last) }
+            nextSections.append(SectionModel(id: "workspaces", title: "Workspaces", rows: ids))
+        }
+
+        if !chats.isEmpty {
+            var ids: [String] = []
+            for item in chats {
+                let row = HomeRow.chat(item)
+                let content = HomeRowContent.make(row, grouped: false, pullRequest: GitHubDirect.shared.badge(for: item.workspace), now: now)
+                let id = "s/chat/\(item.id)"
+                ids.append(id)
+                nextRows[id] = .chat(content)
+            }
+            if let last = ids.last { nextUnseparated.insert(last) }
+            nextSections.append(SectionModel(id: "chats", title: "Chats", rows: ids))
+        }
+
+        if !messages.isEmpty {
+            var ids: [String] = []
+            for hit in messages {
+                let id = "s/msg/\(hit.id)"
+                ids.append(id)
+                nextRows[id] = .message(hit, query: query)
+            }
+            if let last = ids.last { nextUnseparated.insert(last) }
+            nextSections.append(SectionModel(id: "messages", title: "Messages", rows: ids))
+        }
+
+        if !terminals.isEmpty {
+            var ids: [String] = []
+            for item in terminals {
+                if let route = item.route ?? item.terminal.firstPane.map({
+                    Route.term(PaneKey(device: item.computer.device, pane: $0.pane), title: item.terminal.label)
+                }) {
+                    let id = "s/term/\(item.id)"
+                    let title = "\(item.terminal.label) · \(item.computer.name) · \(item.workspace.label)"
+                    ids.append(id)
+                    nextRows[id] = .terminal(title: title, route: route)
+                }
+            }
+            if !ids.isEmpty {
+                if let last = ids.last { nextUnseparated.insert(last) }
+                nextSections.append(SectionModel(id: "terminals", title: "Terminals", rows: ids))
+            }
+        }
+
+        sections = nextSections
+        rowsByID = nextRows
+        unseparated = nextUnseparated
+
+        let isEmpty = sections.isEmpty && !searching
+        if lastEmpty != isEmpty {
+            lastEmpty = isEmpty
+            onEmptyChanged?(isEmpty)
+        }
+
+        guard let dataSource else { return }
+        var snapshot = NSDiffableDataSourceSnapshot<String, String>()
+        for sec in sections {
+            snapshot.appendSections([sec.id])
+            snapshot.appendItems(sec.rows, toSection: sec.id)
+        }
+        snapshot.reconfigureItems(snapshot.itemIdentifiers)
+        dataSource.apply(snapshot, animatingDifferences: false)
+    }
+
+    private func reloadAll() {
+        guard let dataSource else { return }
+        var snapshot = dataSource.snapshot()
+        snapshot.reloadItems(snapshot.itemIdentifiers)
+        dataSource.applySnapshotUsingReloadData(snapshot)
+    }
+
+    private func makeCell(_ table: UITableView, _ indexPath: IndexPath, _ id: String) -> UITableViewCell {
+        guard let row = rowsByID[id] else {
+            return table.dequeueReusableCell(withIdentifier: Self.terminalCellID, for: indexPath)
+        }
+        switch row {
+        case let .workspace(data):
+            let cell = table.dequeueReusableCell(withIdentifier: WorkspaceRowCell.reuseID, for: indexPath)
+            (cell as? WorkspaceRowCell)?.show(data, style: workspacesStyle, last: unseparated.contains(id))
+            return cell
+        case let .chat(content):
+            let cell = table.dequeueReusableCell(withIdentifier: HomeRowCell.reuseID, for: indexPath)
+            (cell as? HomeRowCell)?.show(content, style: chatStyle, last: unseparated.contains(id), now: .now)
+            return cell
+        case let .message(hit, query):
+            let cell = table.dequeueReusableCell(withIdentifier: Self.messageCellID, for: indexPath)
+            cell.contentConfiguration = UIHostingConfiguration {
+                MessageHitRow(hit: hit, query: query)
+            }
+            cell.accessoryType = .disclosureIndicator
+            return cell
+        case let .terminal(title, _):
+            let cell = table.dequeueReusableCell(withIdentifier: Self.terminalCellID, for: indexPath)
+            var config = cell.defaultContentConfiguration()
+            config.text = title
+            config.image = UIImage(systemName: "apple.terminal")
+            config.textProperties.numberOfLines = 1
+            cell.contentConfiguration = config
+            cell.accessoryType = .disclosureIndicator
+            return cell
+        }
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard let id = dataSource?.itemIdentifier(for: indexPath), let row = rowsByID[id] else {
+            return UITableView.automaticDimension
+        }
+        switch row {
+        case let .workspace(data):
+            return data.counts == nil ? workspacesStyle.singleRowHeight : workspacesStyle.doubleRowHeight
+        case let .chat(content):
+            let margins = table.layoutMargins
+            let w = max(table.bounds.width - margins.left - margins.right, 280)
+            return content.layout(chatStyle, width: w, leading: RowGeometry.inset, trailing: RowGeometry.inset).height
+        case .terminal:
+            return 44
+        case .message:
+            return UITableView.automaticDimension
+        }
+    }
+
+    func tableView(_ tableView: UITableView, estimatedHeightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard let id = dataSource?.itemIdentifier(for: indexPath), let row = rowsByID[id] else { return 56 }
+        switch row {
+        case .message: return 74
+        default: return self.tableView(tableView, heightForRowAt: indexPath)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        guard let id = dataSource?.itemIdentifier(for: indexPath), let row = rowsByID[id] else { return }
+        switch row {
+        case let .workspace(data):
+            actions.openWorkspace(data.key)
+        case let .chat(content):
+            if let route = content.route { actions.openRoute(route) }
+        case let .message(hit, _):
+            actions.openRoute(.chat(hit.item.key, title: hit.item.chat.title))
+        case let .terminal(_, route):
+            actions.openRoute(route)
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        follower.scrolled()
+    }
+}

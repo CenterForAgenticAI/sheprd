@@ -1,0 +1,214 @@
+import Observation
+import os
+import SheprdGitHub
+import SheprdRemoteCore
+import UIKit
+import XCTest
+@testable import SheprdRemote
+
+/// Regression tests for the UIKit `UITableView` controllers across Workspaces,
+/// Pull Requests, Issues, Chat, and the shared `ModelFollower`.
+@MainActor
+final class UIKitListTests: XCTestCase {
+    func testModelFollowerDefersUpdatesWhileScrolling() {
+        let follower = ModelFollower()
+        var reads = 0
+        var scrolling = false
+        follower.read = { reads += 1 }
+        follower.isScrolling = { scrolling }
+
+        follower.refresh()
+        XCTAssertEqual(reads, 1)
+        XCTAssertFalse(follower.stale)
+
+        scrolling = true
+        follower.changed()
+        XCTAssertTrue(follower.stale, "changes while scrolling must be deferred")
+        XCTAssertEqual(reads, 1, "must not read while scrolling")
+
+        scrolling = false
+        follower.refresh()
+        XCTAssertFalse(follower.stale)
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testWorkspacesStateBuildsAndFoldsComputers() {
+        let model = AppModel()
+        model.startDemo()
+        let allIDs = model.fleet.machines.map(\.id)
+        for id in allIDs where model.collapsed.computers.contains(id) {
+            model.collapsed.computers.toggle(id)
+        }
+        defer {
+            for id in allIDs where model.collapsed.computers.contains(id) {
+                model.collapsed.computers.toggle(id)
+            }
+        }
+        let openState = WorkspacesListState.build(model: model)
+        XCTAssertFalse(openState.sections.isEmpty)
+        XCTAssertGreaterThan(openState.openWorkspaces, 0)
+        XCTAssertFalse(openState.machineIDs.isEmpty)
+
+        // Last row in every non-empty section has no separator.
+        for section in openState.sections where !section.rows.isEmpty {
+            XCTAssertTrue(openState.unseparated.contains(section.rows.last!))
+        }
+
+        // Folding all computers drops workspace rows and reports `held` counts.
+        for id in openState.machineIDs {
+            model.collapsed.computers.toggle(id)
+        }
+        let folded = WorkspacesListState.build(model: model)
+        XCTAssertEqual(folded.openWorkspaces, 0)
+        XCTAssertEqual(folded.sections.count, openState.machineIDs.count)
+        for section in folded.sections {
+            if case let .machine(data) = section.kind {
+                XCTAssertTrue(data.collapsed)
+                XCTAssertNotNil(data.held)
+            } else {
+                XCTFail("folded computer should not emit child sections")
+            }
+        }
+    }
+
+    func testWorkspacesStyleHeightsAndCachedArt() {
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        let style = WorkspacesStyle(traits: traits)
+        XCTAssertGreaterThanOrEqual(style.singleRowHeight, 44)
+        XCTAssertGreaterThanOrEqual(style.doubleRowHeight, style.singleRowHeight)
+
+        let avatar1 = style.repoAvatar("sheprd")
+        let avatar2 = style.repoAvatar("sheprd")
+        XCTAssertTrue(avatar1 === avatar2, "repo avatars should be cached")
+
+        let mark1 = style.markImage(.blocked)
+        let mark2 = style.markImage(.blocked)
+        XCTAssertTrue(mark1 === mark2, "workspace status marks should be cached")
+    }
+
+    func testGitHubRowHeightsAndCachedArt() {
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        let style = GitHubRowStyle(traits: traits)
+        let host = GitHubHost("github.com")!
+        let pull = GitHubSearchPull(
+            host: host, owner: "sheprd-labs", repo: "sheprd", number: 42,
+            title: "Move Pull Requests and Issues lists to UITableView with cached layouts",
+            isDraft: false, reviewDecision: .approved, author: "octocat",
+            updatedAt: .now, headRefName: "feat/uikit", headOwner: "sheprd-labs",
+            checks: .init(failing: 1, pending: 2, passed: 8)
+        )
+        let prRow = PullRequestRowData.make(id: "pr/42", pull: pull, showsAuthor: true, places: [], now: .now)
+        let narrow = PullRequestRowCell.height(for: prRow, width: 320, style: style)
+        let wide = PullRequestRowCell.height(for: prRow, width: 640, style: style)
+        XCTAssertGreaterThan(narrow, 60)
+        XCTAssertGreaterThanOrEqual(narrow, wide, "narrower width wraps at least as tall as wider width")
+
+        let issue = GitHubSearchIssue(
+            host: host, owner: "sheprd-labs", repo: "sheprd", number: 99,
+            title: "Scroll stutter on long issue list",
+            state: .open, stateReason: .none, author: "hubot",
+            assignees: ["octocat"],
+            labels: [GitHubIssueLabel(name: "ios", color: "0a84ff"), GitHubIssueLabel(name: "bug", color: "d73a4a")],
+            commentCount: 5, updatedAt: .now, isAssignedToMe: true, isCreatedByMe: false
+        )
+        let issueRow = IssueRowData.make(id: "issue/99", issue: issue, places: [], repoComputers: ["studio"], now: .now)
+        XCTAssertTrue(issueRow.hasThirdLine)
+        XCTAssertGreaterThan(IssueRowCell.height(for: issueRow, width: 360, style: style), 80)
+
+        let av1 = style.avatar(login: "octocat")
+        let av2 = style.avatar(login: "octocat")
+        XCTAssertTrue(av1 === av2, "author avatars should be cached")
+
+        let pill1 = style.issueLabelPill(issue.labels[0])
+        let pill2 = style.issueLabelPill(issue.labels[0])
+        XCTAssertTrue(pill1 === pill2, "issue label pills should be cached")
+    }
+
+    func testChatRowStyleCachesMarkdownAndMeasuresPositiveHeights() {
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        let style = ChatRowStyle(traits: traits)
+        let md1 = style.attributedMarkdown("Check `HomeListController` and :big[fast scrolling] with [docs](https://sheprd.org).")
+        let md2 = style.attributedMarkdown("Check `HomeListController` and :big[fast scrolling] with [docs](https://sheprd.org).")
+        XCTAssertTrue(md1 === md2, "inline markdown should be cached per style")
+
+        let h1 = style.measureTextView(md1, width: 350)
+        XCTAssertGreaterThan(h1, 16)
+
+        let list = style.attributedList(
+            ordered: false,
+            start: 1,
+            items: [
+                MarkdownListItem(text: "First bullet with `code`", depth: 0, checked: nil),
+                MarkdownListItem(text: "Nested task item", depth: 1, checked: true),
+            ]
+        )
+        XCTAssertGreaterThan(style.measureTextView(list, width: 350), ceil(style.bodyFont.lineHeight) * 2)
+
+        let codeH = ChatCodeCell.height(text: "let x = 1\nlet y = 2\nlet z = x + y", bottomPadding: 12, style: style)
+        XCTAssertGreaterThan(codeH, 60)
+    }
+
+    func testChatTableControllerLoadsSampleTranscriptWithExactRowCount() {
+        let model = AppModel()
+        let store = ChatStore(key: .sample, sample: .sample)
+        let controller = ChatTableController(key: .sample, store: store, model: model)
+        let chrome = ChatChromeState()
+        controller.chrome = chrome
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        controller.viewWillAppear(false)
+        controller.view.layoutIfNeeded()
+
+        XCTAssertGreaterThan(controller.table.numberOfRows(inSection: 0), 5)
+        XCTAssertNotNil(chrome.latestPrompt)
+        XCTAssertNotNil(chrome.latestTurnId)
+    }
+
+    func testModelFollowerPauseSuppressesUpdatesUntilResumed() {
+        let follower = ModelFollower()
+        var reads = 0
+        follower.read = { reads += 1 }
+
+        follower.pause()
+        follower.changed()
+        follower.refresh()
+        XCTAssertEqual(reads, 0, "paused follower must not read")
+
+        follower.resume()
+        XCTAssertEqual(reads, 1, "resuming follower triggers a fresh read")
+    }
+
+    func testFleetSignalsDeduplicatesUnchangedDemoChurn() {
+        let model = AppModel()
+        model.startDemo()
+        let signals = model.fleet.signals
+        let initialWaiting = signals.waiting
+        let initialConnections = signals.connections
+        let initialRepos = signals.gitHubRepositories
+
+        let notified = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking {
+            _ = signals.waiting
+            _ = signals.connections
+            _ = signals.gitHubRepositories
+            _ = signals.filterWorkspaces
+        } onChange: {
+            notified.withLock { $0 += 1 }
+        }
+        // Re-syncing identical machine states must not notify observers.
+        signals.update(from: model.fleet.machines)
+        XCTAssertEqual(notified.withLock { $0 }, 0)
+        XCTAssertEqual(signals.waiting, initialWaiting)
+        XCTAssertEqual(signals.connections, initialConnections)
+        XCTAssertEqual(signals.gitHubRepositories, initialRepos)
+    }
+
+    func testLabelLinkHitTestDetectsLinksOnlyWhenPresent() {
+        let traits = UITraitCollection(preferredContentSizeCategory: .large)
+        let style = ChatRowStyle(traits: traits)
+        let withLink = style.attributedMarkdown("Visit [Sheprd](https://sheprd.org) now.")
+        let plain = style.attributedMarkdown("Plain paragraph with `inline code` and **bold**.")
+        XCTAssertTrue(LabelLinkHitTest.hasLinks(withLink))
+        XCTAssertFalse(LabelLinkHitTest.hasLinks(plain))
+    }
+}

@@ -199,6 +199,13 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   times every frame and the memory (`PullRequestsBench.swift`). On a device,
   pass the same arguments and read `Documents/prs-bench.json` or the
   `PRS_BENCH` log line.
+- **Scroll benchmarks:** `tools/home_bench.sh SIMULATOR_UDID [RUNS] [SCALE]`
+  builds optimized, repeats the demo SCALE times (`-demoScale`, 20 lists
+  about 180 agents) with its computers reporting every 0.3 s
+  (`-demoChurn`; `CHURN=NO` turns that off), then scrolls end to end
+  timing every frame (`HomeBench.swift`, `Documents/home-bench.json`).
+  Set `SCREEN=home|workspaces|prs|issues|chat` (default `home`) to measure
+  any of those screens (`SKIP_BUILD=1` reuses the installed build).
 
 ## Files shared in chat
 

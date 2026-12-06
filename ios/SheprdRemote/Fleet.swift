@@ -36,7 +36,12 @@ final class Fleet {
         var needsUpdate: Bool { !stale && home?.needsUpdate == true }
     }
 
-    private(set) var machines: [Machine] = []
+    private(set) var machines: [Machine] = [] {
+        didSet { signals.update(from: machines) }
+    }
+    /// Low-frequency, value-deduplicated signals derived from `machines`
+    /// so root/toolbar SwiftUI views never invalidate on routine status ticks.
+    @ObservationIgnored let signals = FleetSignals()
     /// The demo's computers are shown (`DemoFleet`), as none is paired.
     private(set) var demo = false
     private var drafts = DraftMarks<PaneKey>()

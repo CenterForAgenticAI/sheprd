@@ -178,7 +178,7 @@ struct IPadRoot: View {
                 NavigationStack { chats.makesRoomForConnectionToast() }
                     .connectionToast(pairing: $pairing)
             }
-            .badge(model.fleet.waiting)
+            .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: SidebarTab.workspaces) {
                 NavigationStack(path: $workspacesPath) { WorkspacesTab(query: $query).toolbar { hideSidebar }.makesRoomForConnectionToast() }
                     .connectionToast(pairing: $pairing)
@@ -262,18 +262,18 @@ struct IPadRoot: View {
         ToolbarItem(placement: .topBarLeading) { AgentFilterMenu() }
         ToolbarItem(placement: .topBarTrailing) {
             Button("Talk to Sheprd", systemImage: "waveform") { model.talk() }
-                .disabled(model.fleet.machines.isEmpty)
+                .disabled(!model.hasComputers)
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button("New Workspace", systemImage: "plus") { model.creating = .workspace(device: nil) }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(model.fleet.machines.isEmpty)
+                .disabled(!model.hasComputers)
         }
     }
 }
 
 /// The sidebar: the agents in the order the person chose, then terminals,
-/// narrowed as Home on a phone is (`AgentFilterMenu`).
+/// narrowed as Home on a phone is (`AgentFilterMenu`), backed by UIKit `UITableView`.
 private struct AttentionList: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -281,59 +281,42 @@ private struct AttentionList: View {
     @Binding var selection: Route?
 
     var body: some View {
-        let listed = model.agentListFilter()
-        let chats = model.fleet.chatItems.filter { listed($0.computer, $0.workspace) }
-        let terminals = model.fleet.terminalItems.filter { listed($0.computer, $0.workspace) }
-        // Tabs with an agent list with the chats; the rest under Terminals.
-        let agents = terminals.filter { $0.agent != nil }
-        let shells = terminals.filter { $0.agent == nil }
-        List(selection: $selection) {
-            ForEach(HomeRow.sections(sort, chats: chats, agents: agents)) { section in
-                Section(section.title) { ForEach(section.items) { row($0) } }
-            }
-            if !shells.isEmpty {
-                Section("Terminals") {
-                    ForEach(shells) { item in
-                        if let pane = item.terminal.firstPane {
-                            let route = Route.term(PaneKey(device: item.computer.device, pane: pane.pane), title: item.terminal.label)
-                            Label("\(item.terminal.label) · \(item.workspace.label)", systemImage: "apple.terminal")
-                                .lineLimit(1)
-                                .tag(route)
-                                .contextMenu { windowButton(route) }
-                        }
-                    }
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        .refreshable { model.fleet.networkChanged() }
+        IPadSidebarTable(
+            model: model,
+            sort: sort,
+            selection: selection,
+            actions: IPadSidebarController.Actions(
+                select: { selection = $0 },
+                openWindow: { openWindow(value: $0) },
+                refresh: { model.fleet.networkChanged() }
+            )
+        )
+        .equatable()
+        .ignoresSafeArea()
+    }
+}
+
+private struct IPadSidebarTable: UIViewControllerRepresentable, Equatable {
+    let model: AppModel
+    let sort: AgentSort
+    let selection: Route?
+    let actions: IPadSidebarController.Actions
+
+    nonisolated static func == (lhs: IPadSidebarTable, rhs: IPadSidebarTable) -> Bool {
+        lhs.sort == rhs.sort && lhs.selection == rhs.selection
     }
 
-    @ViewBuilder
-    private func row(_ row: HomeRow) -> some View {
-        switch row {
-        case let .chat(item):
-            let route = Route.chat(item.key, title: item.chat.title)
-            ChatRowLabel(item: item).tag(route).contextMenu {
-                windowButton(route)
-                if let read = row.readTarget { ReadMenuButton(target: read) }
-                if let favorite = row.favoriteTarget { FavoriteMenuButton(target: favorite) }
-            }
-        case let .agent(item):
-            if let route = item.route {
-                AgentTerminalRowLabel(item: item).tag(route).contextMenu {
-                    windowButton(route)
-                    if let read = row.readTarget { ReadMenuButton(target: read) }
-                    if let favorite = row.favoriteTarget { FavoriteMenuButton(target: favorite) }
-                }
-            }
-        }
+    func makeUIViewController(context: Context) -> IPadSidebarController {
+        let controller = IPadSidebarController(model: model)
+        controller.actions = actions
+        controller.configure(sort: sort, selection: selection)
+        controller.loadViewIfNeeded()
+        return controller
     }
 
-    private func windowButton(_ route: Route) -> some View {
-        Button("Open in New Window", systemImage: "macwindow.badge.plus") {
-            openWindow(value: route)
-        }
+    func updateUIViewController(_ controller: IPadSidebarController, context: Context) {
+        controller.actions = actions
+        controller.configure(sort: sort, selection: selection)
     }
 }
 
