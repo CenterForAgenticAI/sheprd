@@ -9,8 +9,11 @@
 //!
 //! Spaces that already have a custom name, spaces that already had 3 or more
 //! round trips when first observed, and spaces already attempted once are left
-//! alone. One background rename runs at a time; turning the setting off or
-//! closing the window cancels any in-flight work.
+//! alone. Claims are shared across every window via [`AutoRenameClaims`] on
+//! [`gpui::App`], so multiple windows watching the same space never start
+//! duplicate requests, and a manual rename submitted in any window immediately
+//! invalidates and cancels an in-flight background rename before the updated
+//! daemon snapshot arrives.
 
 use super::{Error, next_request, work};
 use crate::{
@@ -19,7 +22,7 @@ use crate::{
     chat::Surface,
     core_terminals::Host,
 };
-use gpui::{App, Context};
+use gpui::{App, Context, Global};
 use sheprd_chat_protocol::{
     excerpt,
     naming::{AUTO_RENAME_ROUND_TRIPS, completed_round_trips},
@@ -49,9 +52,87 @@ pub(super) enum SpaceKey {
     Kept { scope: Scope, workspace_id: String },
 }
 
-/// One background rename currently running. Dropping it stops its worker.
+/// Process-wide auto-rename claims shared across all windows in the app.
+#[derive(Default)]
+struct AutoRenameClaims {
+    /// Active background jobs across all windows: `space -> (request, cancelled)`.
+    active: HashMap<SpaceKey, (u64, Arc<AtomicBool>)>,
+    /// Spaces already claimed/attempted or manually renamed in any window.
+    settled: HashSet<SpaceKey>,
+    /// Spaces manually renamed in any window, even before Herdr 1's snapshot
+    /// updates `custom_label`.
+    manual: HashSet<SpaceKey>,
+}
+
+impl Global for AutoRenameClaims {}
+
+impl AutoRenameClaims {
+    fn is_claimed_or_settled(&self, key: &SpaceKey) -> bool {
+        self.settled.contains(key) || self.manual.contains(key) || self.active.contains_key(key)
+    }
+
+    /// Claims `key` for `request`, returning `false` if another window already
+    /// claimed, settled, or manually renamed it.
+    fn try_claim(&mut self, key: SpaceKey, request: u64, cancelled: Arc<AtomicBool>) -> bool {
+        if self.is_claimed_or_settled(&key) {
+            return false;
+        }
+        self.settled.insert(key.clone());
+        self.active.insert(key, (request, cancelled));
+        true
+    }
+
+    /// Releases the active claim for `(key, request)` if still held by it.
+    fn finish_active(&mut self, key: &SpaceKey, request: u64) {
+        if self
+            .active
+            .get(key)
+            .is_some_and(|(active_req, _)| *active_req == request)
+        {
+            self.active.remove(key);
+        }
+    }
+
+    /// Marks `key` as manually renamed and cancels any active background job
+    /// for it across all windows.
+    fn note_manual(&mut self, key: SpaceKey) {
+        if let Some((_, cancelled)) = self.active.remove(&key) {
+            cancelled.store(true, Ordering::Release);
+        }
+        self.settled.insert(key.clone());
+        self.manual.insert(key);
+    }
+
+    /// Releases one window's cancelled in-flight job when the setting is turned
+    /// off, keeping manual renames recorded.
+    fn cancel_window_job(&mut self, key: &SpaceKey, request: u64) {
+        if self
+            .active
+            .get(key)
+            .is_some_and(|(active_req, _)| *active_req == request)
+        {
+            self.active.remove(key);
+            if !self.manual.contains(key) {
+                self.settled.remove(key);
+            }
+        }
+    }
+
+    /// Drops stale active entries whose owning window closed, and prunes spaces
+    /// that no longer exist on the current host or store.
+    fn prune(&mut self, keep: impl Fn(&SpaceKey) -> bool) {
+        self.active
+            .retain(|key, (_, cancelled)| !cancelled.load(Ordering::Acquire) && keep(key));
+        self.settled.retain(|key| keep(key));
+        self.manual.retain(|key| keep(key));
+    }
+}
+
+/// One background rename currently running in this window. Dropping it stops
+/// its worker.
 #[derive(Debug)]
 struct InFlight {
+    space: SpaceKey,
     request: u64,
     cancelled: Arc<AtomicBool>,
 }
@@ -71,21 +152,36 @@ pub(crate) type Runner =
 pub(crate) struct AutoRename {
     /// Spaces already seen with an attached chat while the setting was on.
     seen: HashSet<SpaceKey>,
-    /// Spaces done with: already named, past the threshold on first sight, or
-    /// already attempted once.
+    /// Spaces this window has finished with (already named, pre-existing
+    /// >= 3 turns, or attempted), cached so settled spaces skip transcript scans.
     settled: HashSet<SpaceKey>,
-    /// The single background rename currently running, if any.
+    /// The single background rename currently running in this window, if any.
     in_flight: Option<InFlight>,
     #[cfg(test)]
     runner: Option<Runner>,
 }
 
 impl AutoRename {
-    /// Stops any in-flight job and clears history so re-enabling starts fresh.
-    pub(crate) fn reset(&mut self) {
-        self.in_flight = None;
+    /// Stops any in-flight job in this window and clears local history so
+    /// re-enabling starts fresh.
+    fn reset(&mut self, cx: &mut App) {
+        let cancelled_job = self.in_flight.take();
+        let prev_settled = std::mem::take(&mut self.settled);
         self.seen.clear();
-        self.settled.clear();
+        if (cancelled_job.is_some() || !prev_settled.is_empty())
+            && cx.has_global::<AutoRenameClaims>()
+        {
+            let claims = cx.global_mut::<AutoRenameClaims>();
+            if let Some(job) = &cancelled_job {
+                claims.cancel_window_job(&job.space, job.request);
+            }
+            for key in prev_settled {
+                if !claims.active.contains_key(&key) && !claims.manual.contains(&key) {
+                    claims.settled.remove(&key);
+                }
+            }
+        }
+        drop(cancelled_job);
     }
 
     #[cfg(test)]
@@ -99,118 +195,204 @@ impl AutoRename {
     }
 }
 
-/// Summary of attached chats inside one space on the current tick.
-struct SpaceChats {
-    unnamed: bool,
+/// Pending unnamed, unsettled space gathered on the current tick before any
+/// excerpt text is allocated.
+struct PendingSpace {
     round_trips: usize,
-    excerpts: Vec<(String, String)>,
+    /// Indices into `self.chats.panes()` for chats in this space.
+    panes: Vec<usize>,
 }
 
 impl SheprdWindow {
+    /// Records a manual Herdr 1 workspace rename as soon as its request is
+    /// queued, before the daemon's updated snapshot arrives, so any in-flight
+    /// automatic rename for that space is cancelled and cannot overwrite it.
+    pub(crate) fn note_manual_herdr_rename(
+        &mut self,
+        endpoint_id: &str,
+        boot_id: &str,
+        workspace_id: &str,
+        cx: &mut App,
+    ) {
+        self.note_manual_space_rename(
+            SpaceKey::Herdr {
+                endpoint_id: endpoint_id.to_owned(),
+                boot_id: boot_id.to_owned(),
+                workspace_id: workspace_id.to_owned(),
+            },
+            cx,
+        );
+    }
+
+    /// Records a manual kept (Herdr 2 / tmux) workspace rename so any in-flight
+    /// automatic rename for that space is cancelled immediately.
+    pub(crate) fn note_manual_kept_rename(&mut self, scope: &Scope, id: &str, cx: &mut App) {
+        self.note_manual_space_rename(
+            SpaceKey::Kept {
+                scope: scope.clone(),
+                workspace_id: id.to_owned(),
+            },
+            cx,
+        );
+    }
+
+    fn note_manual_space_rename(&mut self, key: SpaceKey, cx: &mut App) {
+        if self
+            .auto_rename
+            .in_flight
+            .as_ref()
+            .is_some_and(|job| job.space == key)
+        {
+            self.auto_rename.in_flight = None;
+        }
+        self.auto_rename.seen.insert(key.clone());
+        self.auto_rename.settled.insert(key.clone());
+        cx.default_global::<AutoRenameClaims>().note_manual(key);
+    }
+
     /// Runs every tick after [`Self::poll_chats`]: tracks round trips in
     /// unnamed spaces and kicks off a background space rename once one reaches
     /// [`AUTO_RENAME_ROUND_TRIPS`].
     pub(crate) fn poll_auto_rename_spaces(&mut self, cx: &mut Context<Self>) {
         if !self.config.features.acp_chats || !self.config.chat.auto_rename_spaces {
-            self.auto_rename.reset();
+            self.auto_rename.reset(cx);
             return;
         }
         self.prune_auto_rename(cx);
         let mut order: Vec<SpaceKey> = Vec::new();
-        let mut by_space: HashMap<SpaceKey, SpaceChats> = HashMap::new();
-        for pane in self.chats.panes() {
-            if !pane.attached() {
-                continue;
-            }
-            let Some((key, unnamed)) = self.auto_rename_space_of(&pane.target, cx) else {
-                continue;
-            };
-            let transcript = pane.session.transcript();
-            let trips = completed_round_trips(transcript);
-            let entry = by_space.entry(key.clone()).or_insert_with(|| {
-                order.push(key);
-                SpaceChats {
-                    unnamed,
-                    round_trips: 0,
-                    excerpts: Vec::new(),
+        let mut by_space: HashMap<SpaceKey, PendingSpace> = HashMap::new();
+        let mut newly_named: Vec<SpaceKey> = Vec::new();
+        {
+            let claims = cx.try_global::<AutoRenameClaims>();
+            for (index, pane) in self.chats.panes().enumerate() {
+                if !pane.attached() {
+                    continue;
                 }
-            });
-            entry.unnamed &= unnamed;
-            entry.round_trips = entry.round_trips.saturating_add(trips);
-            if entry.excerpts.len() < MAX_CHATS {
-                let text = excerpt::transcript(transcript);
-                if !text.is_empty() {
-                    entry.excerpts.push((transcript.agent.clone(), text));
+                let Some((key, unnamed)) = self.auto_rename_space_of(&pane.target, cx) else {
+                    continue;
+                };
+                if !unnamed {
+                    if !self.auto_rename.settled.contains(&key) {
+                        newly_named.push(key);
+                    }
+                    continue;
                 }
+                if self.auto_rename.settled.contains(&key)
+                    || claims.is_some_and(|claims| claims.is_claimed_or_settled(&key))
+                {
+                    continue;
+                }
+                let trips = completed_round_trips(pane.session.transcript());
+                let entry = by_space.entry(key.clone()).or_insert_with(|| {
+                    order.push(key);
+                    PendingSpace {
+                        round_trips: 0,
+                        panes: Vec::new(),
+                    }
+                });
+                entry.round_trips = entry.round_trips.saturating_add(trips);
+                entry.panes.push(index);
             }
         }
-        let mut due: Option<(SpaceKey, work::Reading)> = None;
+        for key in newly_named {
+            self.auto_rename.seen.insert(key.clone());
+            self.auto_rename.settled.insert(key);
+        }
+        let mut due: Option<(SpaceKey, Vec<usize>)> = None;
         for key in order {
             let Some(chats) = by_space.remove(&key) else {
                 continue;
             };
-            if !chats.unnamed {
-                self.auto_rename.seen.insert(key.clone());
-                self.auto_rename.settled.insert(key);
-                continue;
-            }
             let first_sight = self.auto_rename.seen.insert(key.clone());
             if first_sight && chats.round_trips >= AUTO_RENAME_ROUND_TRIPS {
                 // Pre-existing conversation already past 3 round trips: leave it alone.
                 self.auto_rename.settled.insert(key);
                 continue;
             }
-            if self.auto_rename.settled.contains(&key)
-                || self.auto_rename.in_flight.is_some()
-                || chats.round_trips < AUTO_RENAME_ROUND_TRIPS
-                || chats.excerpts.is_empty()
+            if due.is_none()
+                && self.auto_rename.in_flight.is_none()
+                && chats.round_trips >= AUTO_RENAME_ROUND_TRIPS
             {
+                due = Some((key, chats.panes));
+            }
+        }
+        let Some((key, pane_indices)) = due else {
+            return;
+        };
+        // Only build bounded excerpts when a rename is actually due to run now.
+        let mut excerpts = Vec::new();
+        for (index, pane) in self.chats.panes().enumerate() {
+            if excerpts.len() >= MAX_CHATS {
+                break;
+            }
+            if !pane_indices.contains(&index) {
                 continue;
             }
-            if due.is_none() {
-                due = Some((
-                    key,
-                    work::Reading {
-                        chats: chats.excerpts,
-                        terminals: Vec::new(),
-                    },
-                ));
+            let transcript = pane.session.transcript();
+            let text = excerpt::transcript(transcript);
+            if !text.is_empty() {
+                excerpts.push((transcript.agent.clone(), text));
             }
         }
-        if let Some((key, reading)) = due {
-            self.start_auto_rename(key, reading, cx);
+        if excerpts.is_empty() {
+            return;
         }
+        let reading = work::Reading {
+            chats: excerpts,
+            terminals: Vec::new(),
+        };
+        self.start_auto_rename(key, reading, cx);
     }
 
-    fn prune_auto_rename(&mut self, cx: &App) {
+    fn prune_auto_rename(&mut self, cx: &mut App) {
+        let has_claims = cx.try_global::<AutoRenameClaims>().is_some();
+        if self.auto_rename.seen.is_empty() && self.auto_rename.settled.is_empty() && !has_claims {
+            return;
+        }
         let selected = self
             .endpoints
             .get(self.selected_endpoint)
             .zip(self.live.snapshot.as_deref())
             .filter(|_| self.live.status.is_connected());
-        let store = cx.try_global::<Store>();
+        let selected_endpoint_id = selected.map(|(endpoint, _)| endpoint.id.as_str());
+        let selected_boot_id = selected.map(|(_, snapshot)| snapshot.boot_id.as_str());
+        let selected_workspaces: Option<HashSet<&str>> = selected.map(|(_, snapshot)| {
+            snapshot
+                .workspaces
+                .iter()
+                .map(|w| w.workspace_id.as_str())
+                .collect()
+        });
+        let kept_workspaces: Option<HashSet<(String, String)>> =
+            cx.try_global::<Store>().map(|store| {
+                store
+                    .kept_ids()
+                    .map(|(scope, id)| (scope.to_owned(), id.to_owned()))
+                    .collect()
+            });
         let keep = |key: &SpaceKey| match key {
             SpaceKey::Herdr {
                 endpoint_id,
                 boot_id,
                 workspace_id,
-            } => match selected {
-                Some((endpoint, snapshot)) if endpoint.id == *endpoint_id => {
-                    snapshot.boot_id == *boot_id
-                        && snapshot
-                            .workspaces
-                            .iter()
-                            .any(|w| w.workspace_id == *workspace_id)
+            } => match (selected_endpoint_id, selected_boot_id, &selected_workspaces) {
+                (Some(sel_ep), Some(sel_boot), Some(workspaces)) if sel_ep == endpoint_id => {
+                    sel_boot == boot_id && workspaces.contains(workspace_id.as_str())
                 }
                 _ => true,
             },
             SpaceKey::Kept {
                 scope,
                 workspace_id,
-            } => store.is_some_and(|store| store.kept_workspace(scope, workspace_id).is_some()),
+            } => kept_workspaces.as_ref().is_some_and(|kept| {
+                kept.contains(&(scope.as_str().to_owned(), workspace_id.clone()))
+            }),
         };
         self.auto_rename.seen.retain(&keep);
         self.auto_rename.settled.retain(&keep);
+        if cx.has_global::<AutoRenameClaims>() {
+            cx.global_mut::<AutoRenameClaims>().prune(keep);
+        }
     }
 
     /// Resolves `target` to the space it belongs to and whether that space is
@@ -298,8 +480,17 @@ impl SheprdWindow {
     fn start_auto_rename(&mut self, key: SpaceKey, reading: work::Reading, cx: &mut Context<Self>) {
         let request = next_request();
         let cancelled = Arc::new(AtomicBool::new(false));
+        let claimed = cx.default_global::<AutoRenameClaims>().try_claim(
+            key.clone(),
+            request,
+            cancelled.clone(),
+        );
         self.auto_rename.settled.insert(key.clone());
+        if !claimed {
+            return;
+        }
         self.auto_rename.in_flight = Some(InFlight {
+            space: key.clone(),
             request,
             cancelled: cancelled.clone(),
         });
@@ -328,6 +519,13 @@ impl SheprdWindow {
         answer: Result<String, Error>,
         cx: &mut Context<Self>,
     ) {
+        let manually_renamed = if cx.has_global::<AutoRenameClaims>() {
+            let claims = cx.global_mut::<AutoRenameClaims>();
+            claims.finish_active(&key, request);
+            claims.manual.contains(&key)
+        } else {
+            false
+        };
         let current = self
             .auto_rename
             .in_flight
@@ -337,7 +535,10 @@ impl SheprdWindow {
             return;
         }
         self.auto_rename.in_flight = None;
-        if !self.config.features.acp_chats || !self.config.chat.auto_rename_spaces {
+        if manually_renamed
+            || !self.config.features.acp_chats
+            || !self.config.chat.auto_rename_spaces
+        {
             return;
         }
         let name = match answer {

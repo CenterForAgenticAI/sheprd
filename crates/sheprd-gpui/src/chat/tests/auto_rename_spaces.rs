@@ -16,6 +16,8 @@ use std::sync::{
 
 const ENDPOINT: &str = "0123456789abcdef0123456789abcdef";
 
+type ChatExcerpts = Vec<(String, String)>;
+
 fn open_with_rename(
     cx: &mut TestAppContext,
 ) -> (Entity<SheprdWindow>, MockPeer, &mut VisualTestContext) {
@@ -117,7 +119,7 @@ fn renames_unnamed_herdr_space_after_three_round_trips_without_touching_acp(
     let program = Program::new();
     configure(&view, true, cx);
 
-    let seen_chats: Arc<Mutex<Vec<Vec<(String, String)>>>> = Arc::default();
+    let seen_chats: Arc<Mutex<Vec<ChatExcerpts>>> = Arc::default();
     let recorded = seen_chats.clone();
     view.update(cx, |view, _| {
         view.auto_rename
@@ -466,4 +468,218 @@ fn manual_rename_while_background_job_is_running_is_not_overwritten(cx: &mut Tes
             .map(|w| (w.label.clone(), w.custom))
     });
     assert_eq!(kept, Some(("My manual name".into(), true)));
+}
+
+#[gpui::test]
+fn manual_herdr_rename_cancels_in_flight_auto_rename_before_snapshot_arrives(
+    cx: &mut TestAppContext,
+) {
+    let (view, mut peer, cx) = open_with_rename(cx);
+    let program = Program::new();
+    configure(&view, true, cx);
+
+    let seen_cancelled = Arc::new(AtomicBool::new(false));
+    let cancelled_out = seen_cancelled.clone();
+    view.update(cx, |view, _| {
+        view.auto_rename
+            .set_runner_for_test(Arc::new(move |_, cancelled| {
+                cancelled_out.store(cancelled.load(Ordering::Acquire), Ordering::Release);
+                Ok("Stale auto name".into())
+            }));
+    });
+
+    let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
+    poll_all(&view, &program, cx);
+
+    let mut entries = exchange(1, "one", "r1");
+    entries.extend(exchange(4, "two", "r2"));
+    entries.extend(exchange(7, "three", "r3"));
+    send(&mut stream, &snapshot(cursor(1, 1), entries));
+    wait_until(|| {
+        poll(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane("w1:p1").unwrap().session.since() == Some(cursor(1, 1))
+        })
+    });
+    // Start background job without draining background executor yet.
+    view.update(cx, |view, cx| view.poll_auto_rename_spaces(cx));
+    assert!(view.read_with(cx, |v, _| v.auto_rename.is_running()));
+
+    // User manually renames w1 before the daemon sends an updated snapshot
+    // (so `custom_label` is still false in `view.live.snapshot`).
+    let (endpoint_id, boot_id) = view.read_with(cx, |view, _| {
+        (
+            view.endpoints[view.selected_endpoint].id.clone(),
+            view.live.snapshot.as_ref().unwrap().boot_id.clone(),
+        )
+    });
+    view.update(cx, |view, cx| {
+        view.endpoints[view.selected_endpoint]
+            .connection
+            .handle
+            .as_ref()
+            .unwrap()
+            .request(
+                &boot_id,
+                sheprd_client::Method::WorkspaceRename,
+                serde_json::json!({"workspace_id": "w1", "label": "Manual name"}),
+            )
+            .unwrap();
+        view.note_manual_herdr_rename(&endpoint_id, &boot_id, "w1", cx);
+    });
+    assert!(!view.read_with(cx, |v, _| v.auto_rename.is_running()));
+
+    // Let the background task finish; it must see cancellation and never queue
+    // a second workspace.rename over the user's manual rename.
+    cx.run_until_parked();
+    assert!(seen_cancelled.load(Ordering::Acquire));
+
+    let first = peer.request();
+    assert_eq!(first["method"], "workspace.rename");
+    assert_eq!(first["params"]["label"], "Manual name");
+    // Answer the first API request so the client's single-in-flight queue
+    // transmits any follow-up request immediately.
+    let first_id = first["id"].as_str().unwrap();
+    peer.respond(
+        &boot_id,
+        first_id,
+        &serde_json::json!({"id": first_id, "result": {}}),
+    );
+
+    // Queue a marker request to confirm no second workspace.rename followed.
+    view.update(cx, |view, _| {
+        view.endpoints[view.selected_endpoint]
+            .connection
+            .handle
+            .as_ref()
+            .unwrap()
+            .request(
+                &boot_id,
+                sheprd_client::Method::WorkspaceRename,
+                serde_json::json!({"workspace_id": "w1", "label": "Marker"}),
+            )
+            .unwrap();
+    });
+    let second = peer.request();
+    assert_eq!(second["params"]["label"], "Marker");
+}
+
+#[gpui::test]
+fn two_windows_watching_the_same_space_only_run_one_background_rename(cx: &mut TestAppContext) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let program = Program::new();
+    let path = program.path.clone();
+
+    let make = |cx: &mut TestAppContext, calls: Arc<AtomicUsize>| {
+        let peer = MockPeer::advertising(&["workspace.rename"]);
+        let handle = cx.add_window(|window, cx| {
+            let mut view = fixture_window(window, cx);
+            view.config.features.acp_chats = true;
+            view.config.chat.auto_rename_spaces = true;
+            peer.prepare(&mut view, cx);
+            view.endpoints[0].connection.target = ConnectTarget::Local;
+            view.live.local_daemon_peer = true;
+            let snapshot = Arc::make_mut(view.live.snapshot.as_mut().unwrap());
+            snapshot.product_announcement = None;
+            snapshot.config_diagnostic = None;
+            snapshot.agents[0].tokens = vec![(sheprd_chat_protocol::TOKEN.into(), ENDPOINT.into())];
+            view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok("Shared space name".into())
+            }));
+            view
+        });
+        (handle, peer)
+    };
+
+    let (win1, mut peer1) = make(cx, calls.clone());
+    let (win2, _peer2) = make(cx, calls.clone());
+
+    let poll_handle = |handle: gpui::WindowHandle<SheprdWindow>, cx: &mut TestAppContext| {
+        let p = path.clone();
+        handle
+            .update(cx, |view, window, cx| {
+                view.poll_chats_with(
+                    &mut |_, since, resend| {
+                        crate::chat::link::Link::start(p.clone(), since, resend)
+                    },
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+    };
+
+    poll_handle(win1, cx);
+    let (mut stream1, _) = program.accept();
+    send(&mut stream1, &welcome());
+    send(&mut stream1, &snapshot(cursor(1, 0), vec![]));
+
+    poll_handle(win2, cx);
+    let (mut stream2, _) = program.accept();
+    send(&mut stream2, &welcome());
+    send(&mut stream2, &snapshot(cursor(1, 0), vec![]));
+
+    wait_until(|| {
+        poll_handle(win1, cx);
+        poll_handle(win2, cx);
+        win1.update(cx, |v, _, _| {
+            v.chats.pane("w1:p1").is_some_and(|p| p.attached())
+        })
+        .unwrap()
+            && win2
+                .update(cx, |v, _, _| {
+                    v.chats.pane("w1:p1").is_some_and(|p| p.attached())
+                })
+                .unwrap()
+    });
+    win1.update(cx, |v, _, cx| v.poll_auto_rename_spaces(cx))
+        .unwrap();
+    win2.update(cx, |v, _, cx| v.poll_auto_rename_spaces(cx))
+        .unwrap();
+
+    let mut entries = exchange(1, "one", "r1");
+    entries.extend(exchange(4, "two", "r2"));
+    entries.extend(exchange(7, "three", "r3"));
+    send(&mut stream1, &snapshot(cursor(1, 1), entries.clone()));
+    send(&mut stream2, &snapshot(cursor(1, 1), entries));
+    wait_until(|| {
+        poll_handle(win1, cx);
+        poll_handle(win2, cx);
+        win1.update(cx, |v, _, _| {
+            v.chats.pane("w1:p1").unwrap().session.since() == Some(cursor(1, 1))
+        })
+        .unwrap()
+            && win2
+                .update(cx, |v, _, _| {
+                    v.chats.pane("w1:p1").unwrap().session.since() == Some(cursor(1, 1))
+                })
+                .unwrap()
+    });
+
+    // Both windows poll before either background job completes.
+    win1.update(cx, |v, _, cx| v.poll_auto_rename_spaces(cx))
+        .unwrap();
+    win2.update(cx, |v, _, cx| v.poll_auto_rename_spaces(cx))
+        .unwrap();
+    assert!(
+        win1.update(cx, |v, _, _| v.auto_rename.is_running())
+            .unwrap()
+    );
+    assert!(
+        !win2
+            .update(cx, |v, _, _| v.auto_rename.is_running())
+            .unwrap()
+    );
+
+    cx.run_until_parked();
+    // Polling win2 again after win1 finished must still not re-run.
+    win2.update(cx, |v, _, cx| v.poll_auto_rename_spaces(cx))
+        .unwrap();
+    cx.run_until_parked();
+
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let request = peer1.request();
+    assert_eq!(request["method"], "workspace.rename");
+    assert_eq!(request["params"]["label"], "Shared space name");
 }
