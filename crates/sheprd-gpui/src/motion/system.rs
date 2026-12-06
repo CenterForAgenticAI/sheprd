@@ -10,8 +10,12 @@ use gpui::App;
 /// time the system says it changed. Only macOS is read so far.
 pub(crate) fn follow(cx: &mut App) {
     #[cfg(target_os = "macos")]
-    macos::follow(cx);
-    super::power::follow(cx);
+    {
+        macos::follow(cx);
+        super::power::follow(cx);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = cx;
 }
 
 /// System Settings > Accessibility > Display > Reduce motion.

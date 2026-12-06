@@ -221,7 +221,6 @@ pub struct Config {
     /// Per saved device, by catalog profile ID.
     pub(crate) devices: BTreeMap<String, DeviceSettings>,
     pub edge_light: EdgeLight,
-    pub power: Power,
     /// A bar on the leading edge of each working, blocked, or done row,
     /// whichever status icons are drawn.
     pub edge_rail: bool,
@@ -279,6 +278,7 @@ pub struct Config {
     /// The `[pane_keys]` table `keybindings` was built from, for the same
     /// reason.
     pub(crate) pane_keys: PaneKeys,
+    pub power: Power,
     pub(crate) px0: crate::px0::Config,
     /// Remote control from a phone, through the `herdr-remote-control` daemon.
     pub remote: RemoteConfig,
@@ -480,7 +480,6 @@ impl Default for Config {
             daytona: DaytonaConfig::default(),
             devices: BTreeMap::new(),
             edge_light: EdgeLight::default(),
-            power: Power::default(),
             edge_rail: false,
             editor_command: None,
             favorite_themes: Vec::new(),
@@ -511,6 +510,7 @@ impl Default for Config {
             option_as_alt: OptionAsAlt::default(),
             palette: crate::palette::PaletteConfig::default(),
             pane_keys: PaneKeys::new(),
+            power: Power::default(),
             px0: crate::px0::Config::default(),
             remote: RemoteConfig::default(),
             remove_merged_worktrees: false,
