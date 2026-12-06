@@ -179,10 +179,16 @@ impl SheprdWindow {
                 .region_root()
                 .child(self.sidebar_header(window, cx))
                 .into_any_element(),
-            Region::MenuBar if crate::menus::IN_WINDOW && !self.zen_layout() => self
-                .region_root()
-                .child(self.render_application_bar(window, cx))
-                .into_any_element(),
+            Region::MenuBar => {
+                self.note_hosted_menu_bar(cx);
+                if crate::menus::IN_WINDOW && !self.zen_layout() {
+                    self.region_root()
+                        .child(self.render_application_bar(window, cx))
+                        .into_any_element()
+                } else {
+                    Empty.into_any_element()
+                }
+            }
             Region::Overlay => {
                 // See-through: it only holds what draws over the window.
                 let menu_bounds = self.menu.application_bar.content.clone();
@@ -260,6 +266,43 @@ impl SheprdWindow {
             })
             .child(div().flex().flex_1().min_h_0().child(sidebar))
             .into_any_element()
+    }
+
+    /// Notes that the host drew `Region::MenuBar` in the current frame.
+    pub(crate) fn note_hosted_menu_bar(&mut self, cx: &mut Context<Self>) {
+        self.hosted_menu_bar_seen.set(true);
+        if !self.hosted_menu_bar {
+            self.hosted_menu_bar = true;
+            cx.notify();
+        }
+    }
+
+    /// Per-frame hosted sweeps: forget chats that left the screen and clear
+    /// `hosted_menu_bar` if a reloaded layout stopped rendering `Region::MenuBar`.
+    pub(super) fn hosted_frame_sweeps(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        [
+            self.chat_turns_sweep(cx).into_any_element(),
+            self.hosted_menu_bar_sweep(cx).into_any_element(),
+        ]
+    }
+
+    fn hosted_menu_bar_sweep(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let seen = self.hosted_menu_bar_seen.clone();
+        let view = cx.entity().downgrade();
+        gpui::canvas(
+            |_, _, _| {},
+            move |_, _, _, cx| {
+                let mounted = seen.replace(false);
+                let _ = view.update(cx, |this, cx| {
+                    if this.hosted_menu_bar != mounted {
+                        this.hosted_menu_bar = mounted;
+                        cx.notify();
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
     }
 
     /// What draws over the window, last so it covers the rest of `root`.

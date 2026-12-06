@@ -987,8 +987,8 @@ impl Render for SheprdWindow {
             }
             self.append_overlays(&mut root, window, cx);
         } else {
-            // After every chat, which record where they are as they paint.
-            root.extend([self.chat_turns_sweep(cx).into_any_element()]);
+            // After every chat and mounted region, reconcile hosted state.
+            root.extend(self.hosted_frame_sweeps(cx));
         }
         root.extend(
             crate::agent_guidance::banner(&self.agent_guidance, &self.theme, window, cx)

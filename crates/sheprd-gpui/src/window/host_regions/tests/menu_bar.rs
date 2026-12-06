@@ -6,13 +6,16 @@ use gpui::{Entity, Render, size};
 struct HostedMenuBarShell {
     view: Entity<SheprdWindow>,
     sidebar_width: f32,
+    mount_menu_bar: bool,
 }
 
 impl Render for HostedMenuBarShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sizes = self.view.read(cx).region_sizes(window);
-        let menu_bar = self.view.update(cx, |view, cx| {
-            view.render_region(Region::MenuBar, window, cx)
+        let menu_bar = self.mount_menu_bar.then(|| {
+            self.view.update(cx, |view, cx| {
+                view.render_region(Region::MenuBar, window, cx)
+            })
         });
         let overlay = self.view.update(cx, |view, cx| {
             view.render_region(Region::Overlay, window, cx)
@@ -22,13 +25,15 @@ impl Render for HostedMenuBarShell {
             .relative()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .w_full()
-                    .h(px(sizes.menu_bar))
-                    .flex_none()
-                    .child(menu_bar),
-            )
+            .when_some(menu_bar, |root, menu_bar| {
+                root.child(
+                    div()
+                        .w_full()
+                        .h(px(sizes.menu_bar))
+                        .flex_none()
+                        .child(menu_bar),
+                )
+            })
             .child(
                 div()
                     .flex_1()
@@ -47,13 +52,13 @@ fn a_hosted_menu_bar_spans_the_window_top_and_clears_header_top(cx: &mut TestApp
         let view = cx.new(|cx| {
             let mut view = crate::sidebar::layout_tests::fixture_window(window, cx);
             view.hosted = true;
-            view.hosted_menu_bar = true;
             view.menu_bar_visible = true;
             view
         });
         HostedMenuBarShell {
             view,
             sidebar_width: 300.,
+            mount_menu_bar: true,
         }
     });
     let view = shell.read_with(cx, |shell, _| shell.view.clone());
@@ -120,4 +125,69 @@ fn a_hosted_menu_bar_spans_the_window_top_and_clears_header_top(cx: &mut TestApp
         panel,
         bar
     );
+}
+
+#[gpui::test]
+fn removing_the_menu_bar_region_restores_the_body_fallback(cx: &mut TestAppContext) {
+    let (shell, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| {
+            let mut view = crate::sidebar::layout_tests::fixture_window(window, cx);
+            view.hosted = true;
+            view.menu_bar_visible = true;
+            view
+        });
+        HostedMenuBarShell {
+            view,
+            sidebar_width: 300.,
+            mount_menu_bar: true,
+        }
+    });
+    let view = shell.read_with(cx, |shell, _| shell.view.clone());
+    cx.simulate_resize(size(px(1200.), px(700.)));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.read_with(cx, |view, _| view.hosted_menu_bar));
+
+    // Reloading a custom layout that omits `region "menu_bar"` must clear
+    // `hosted_menu_bar` and restore the body menu bar and `header_top`.
+    shell.update(cx, |shell, cx| {
+        shell.mount_menu_bar = false;
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(!view.read_with(cx, |view, _| view.hosted_menu_bar));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    view.update_in(cx, |view, window, _| {
+        let expected = if crate::menus::IN_WINDOW {
+            view.application_bar_height(window)
+        } else {
+            0.
+        };
+        assert_eq!(view.region_sizes(window).header_top, expected);
+    });
+    if crate::menus::IN_WINDOW {
+        let bar = cx.debug_bounds("application-menu-bar").unwrap();
+        assert_eq!(bar.left(), px(300.));
+        assert!(bar.size.height > px(0.));
+    }
+
+    // Re-mounting `region "menu_bar"` on the same `Host` moves it back to the
+    // full-width window top.
+    shell.update(cx, |shell, cx| {
+        shell.mount_menu_bar = true;
+        cx.notify();
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    assert!(view.read_with(cx, |view, _| view.hosted_menu_bar));
+    shell.update(cx, |_, cx| cx.notify());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    view.update_in(cx, |view, window, _| {
+        assert_eq!(view.region_sizes(window).header_top, 0.);
+    });
+    if crate::menus::IN_WINDOW {
+        let bar = cx.debug_bounds("application-menu-bar").unwrap();
+        assert_eq!(bar.left(), px(0.));
+        assert_eq!(bar.size.width, px(1200.));
+    }
 }

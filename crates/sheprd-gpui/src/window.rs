@@ -280,6 +280,10 @@ pub(crate) struct SheprdWindow {
     /// A host that mounts `Region::MenuBar` draws the in-window menu bar above
     /// all its columns rather than inside the main body region.
     pub(crate) hosted_menu_bar: bool,
+    /// Set whenever `Region::MenuBar` renders in the current frame; cleared in
+    /// paint so removing `region "menu_bar"` on a layout reload restores the
+    /// body fallback.
+    pub(crate) hosted_menu_bar_seen: std::rc::Rc<std::cell::Cell<bool>>,
     /// Whether the status bar's Devices popover is open.
     pub(crate) hosts_popover: bool,
     /// The sidebar row the pointer is resting on, waiting to open its menu.
