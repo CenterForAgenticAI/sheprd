@@ -41,11 +41,12 @@ import Testing
         let evicted = handles.add(Self.made("self", .thisPhone), now: Self.now)
         #expect(evicted.isEmpty)
         #expect(handles.handle(forKey: Self.key(.thisPhone)) == "self")
-        let forgot = handles.forget(handle: "self")
-        #expect(forgot)
+        // Answered for revoking: `gone` may have been APNs's alone.
+        let forgot = handles.forget(handle: "self", now: Self.now)
+        #expect(forgot == ["self"])
         #expect(handles.handle(forKey: Self.key(.thisPhone)) == nil)
-        let again = handles.forget(handle: "self")
-        #expect(!again)
+        let again = handles.forget(handle: "self", now: Self.now)
+        #expect(again.isEmpty)
     }
 
     @Test func forgettingAPairingKeepsTheOthers() {
@@ -54,8 +55,10 @@ import Testing
         var handles = PushRelayHandles()
         _ = handles.add(Self.made("studio", studio), now: Self.now)
         _ = handles.add(Self.made("laptop", laptop), now: Self.now)
-        let forgot = handles.forget(holder: studio)
-        #expect(forgot == 1)
+        _ = handles.add(Self.made("old", studio, expires: Self.now.addingTimeInterval(1)), now: Self.now)
+        // One whose credential ran out needs no revoking.
+        let forgot = handles.forget(holder: studio, now: Self.now.addingTimeInterval(2))
+        #expect(forgot == ["studio"])
         #expect(handles.handle(forKey: Self.key(studio)) == nil)
         #expect(handles.handle(forKey: Self.key(laptop)) == "laptop")
     }

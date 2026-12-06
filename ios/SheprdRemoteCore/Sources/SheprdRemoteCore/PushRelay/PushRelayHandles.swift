@@ -98,21 +98,24 @@ public struct PushRelayHandles: Codable, Equatable, Sendable {
     }
 
     /// Forgets `handle`, which the push relay answered `gone` for, so the
-    /// next lookup makes a new one. Answers whether it was kept.
-    @discardableResult
-    public mutating func forget(handle: String) -> Bool {
-        let count = made.count
-        made.removeAll { $0.handle == handle }
-        return made.count != count
+    /// next lookup makes a new one. Answers it while its credential is
+    /// still good at `now`, for the caller to revoke: `gone` may be APNs's
+    /// word on the token rather than a revocation, and once forgotten the
+    /// handle could not be revoked later.
+    public mutating func forget(handle: String, now: Date) -> [String] {
+        forget(now: now) { $0.handle == handle }
     }
 
     /// Forgets every handle made for `holder`, so the next registration
-    /// with it sends new ones. Answers how many were kept.
-    @discardableResult
-    public mutating func forget(holder: PushRelayHolder) -> Int {
-        let count = made.count
-        made.removeAll { $0.holder == holder.name }
-        return count - made.count
+    /// with it sends new ones. Answers the still-good ones, to revoke.
+    public mutating func forget(holder: PushRelayHolder, now: Date) -> [String] {
+        forget(now: now) { $0.holder == holder.name }
+    }
+
+    private mutating func forget(now: Date, where matches: (Made) -> Bool) -> [String] {
+        let gone = made.filter(matches)
+        made.removeAll(where: matches)
+        return gone.filter { $0.expires > now }.map(\.handle)
     }
 
     /// Drops handles whose credential ran out by `now`.

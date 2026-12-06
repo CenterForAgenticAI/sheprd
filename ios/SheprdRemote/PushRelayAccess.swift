@@ -127,15 +127,26 @@ final class PushRelayAccess {
     }
 
     /// The push relay answered `gone` for `handle`: forgets it, so the next
-    /// lookup makes a new one rather than hand out a revoked handle again.
+    /// lookup makes a new one rather than hand out a revoked handle again,
+    /// and revokes it, as `gone` may have been APNs's and a forgotten
+    /// handle could not be revoked later.
     func gone(_ handle: String) {
-        if stored.handles.forget(handle: handle) { save() }
+        forgot(stored.handles.forget(handle: handle, now: Date()))
     }
 
     /// The push relay answered `gone` for a handle `holder` held: forgets
-    /// every handle made for it, so its next registration gets new ones.
+    /// and revokes every handle made for it, so its next registration gets
+    /// new ones.
     func gone(holder: PushRelayHolder) {
-        if stored.handles.forget(holder: holder) > 0 { save() }
+        forgot(stored.handles.forget(holder: holder, now: Date()))
+    }
+
+    private func forgot(_ handles: [String]) {
+        guard !handles.isEmpty else { return }
+        save()
+        // Revoking one the push relay already refuses is harmless.
+        let environment = stored.credential?.environment ?? environment
+        Task { await revoke(handles, in: environment) }
     }
 
     /// The push relay refused a handle this phone made (a test push's 403):
