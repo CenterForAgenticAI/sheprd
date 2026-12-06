@@ -100,7 +100,12 @@ pub(crate) enum Preference {
     ShowDeviceIcons(bool),
     SmoothScroll(bool),
     FocusFollowsMouse(bool),
-    NotificationEnabled(Option<bool>),
+    /// `[notifications] delivery`: Sheprd's own, never Herdr's shared
+    /// setting; `None` removes the key.
+    NotificationDelivery(Option<NotificationDelivery>),
+    /// `[notifications] when_closed`: whether `sheprd-notify` posts while no
+    /// window runs.
+    NotificationWhenClosed(bool),
     NotificationDelay(Option<u64>),
     NotificationPosition(Option<ToastHerdrPosition>),
     /// `[notifications] finished`: GUI-only, so there is no shared value to follow.
@@ -383,8 +388,13 @@ impl Config {
                 Preference::FocusFollowsMouse(value) => {
                     (None, "focus_follows_mouse", Some(value.into()))
                 }
-                Preference::NotificationEnabled(value) => {
-                    (Some("notifications"), "enabled", value.map(Into::into))
+                Preference::NotificationDelivery(value) => (
+                    Some("notifications"),
+                    "delivery",
+                    value.map(|value| value.name().into()),
+                ),
+                Preference::NotificationWhenClosed(value) => {
+                    (Some("notifications"), "when_closed", Some(value.into()))
                 }
                 Preference::NotificationDelay(value) => {
                     if value.is_some_and(|value| value > 3600) {

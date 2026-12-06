@@ -161,6 +161,18 @@ impl Transcript {
         running
     }
 
+    /// How much work the agent started still runs while the agent is up to
+    /// report it ending, as a list row's working mark counts it: none once
+    /// the agent exited or failed, since its last count would never clear.
+    /// It outlasts the turn, so a chat idle at its prompt can still run a
+    /// background shell.
+    pub fn still_running(&self) -> usize {
+        match self.status {
+            Status::Idle | Status::Working => self.running().total(),
+            _ => 0,
+        }
+    }
+
     /// The activity a tool call started.
     pub fn activity(&self, call_id: &str) -> Option<&Activity> {
         self.activities

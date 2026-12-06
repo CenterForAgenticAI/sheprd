@@ -747,8 +747,13 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-delivery",
         "settings-notif-delivery",
         "settings-notif-delivery-description",
-    )
-    .herdr(),
+    ),
+    entry(
+        Section::Notifications,
+        "notif-when-closed",
+        "settings-notif-when-closed",
+        "settings-notif-when-closed-description",
+    ),
     entry(
         Section::Notifications,
         "notif-finished",
@@ -760,12 +765,6 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-quiet-hours",
         "settings-notif-quiet-hours",
         "settings-notif-quiet-hours-description",
-    ),
-    entry(
-        Section::Notifications,
-        "notif-show",
-        "settings-notif-show",
-        "",
     ),
     entry(
         Section::Notifications,

@@ -3,6 +3,7 @@
 mod demo;
 mod diagnostics;
 mod logs;
+mod notifications;
 mod processes;
 mod search;
 
@@ -10,6 +11,7 @@ use super::Output;
 pub(super) use demo::demo;
 pub(super) use diagnostics::diagnostics;
 pub(super) use logs::logs;
+pub(super) use notifications::status as notifications;
 pub(super) use processes::processes;
 pub(super) use search::search;
 

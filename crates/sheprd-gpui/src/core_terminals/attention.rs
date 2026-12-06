@@ -11,220 +11,33 @@ use crate::SheprdWindow;
 use gpui::{prelude::*, *};
 use sheprd_backend::{AgentStatus, TerminalId, TerminalInfo};
 use sheprd_client::herdr::AgentKind;
-use sheprd_client::protocol::{SemanticNotificationKind, SemanticNotificationSound};
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::HashSet,
     time::{Duration, Instant},
 };
 
-/// A change worth a sound.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum News {
-    /// The agent waits on the user: a permission, a question, an error.
-    NeedsYou,
-    /// The agent's turn ended.
-    Finished,
-}
-
-impl News {
-    /// What a change from `before` to `now` tells the user. A terminal heard
-    /// of for the first time tells nothing, so opening the app is quiet.
-    pub(super) fn of(before: Option<AgentStatus>, now: AgentStatus) -> Option<Self> {
-        match (before?, now) {
-            (AgentStatus::Blocked, AgentStatus::Blocked) => None,
-            (_, AgentStatus::Blocked) => Some(Self::NeedsYou),
-            (AgentStatus::Working, AgentStatus::Done | AgentStatus::Idle) => Some(Self::Finished),
-            _ => None,
-        }
-    }
-
-    /// Whether `status` still says so once the delay is over.
-    pub(super) fn holds(self, status: AgentStatus) -> bool {
-        match self {
-            Self::NeedsYou => status == AgentStatus::Blocked,
-            Self::Finished => matches!(status, AgentStatus::Done | AgentStatus::Idle),
-        }
-    }
-
-    /// The notice it is, for the system notification it posts.
-    fn kind(self) -> SemanticNotificationKind {
-        match self {
-            Self::NeedsYou => SemanticNotificationKind::NeedsAttention,
-            Self::Finished => SemanticNotificationKind::Finished,
-        }
-    }
-
-    fn sound(self) -> SemanticNotificationSound {
-        match self {
-            Self::NeedsYou => SemanticNotificationSound::Request,
-            Self::Finished => SemanticNotificationSound::Done,
-        }
-    }
-}
-
-/// The most changes waiting out the delay; older ones give way.
-const MAX_DUE: usize = 32;
-/// How long past its delay a change may still play: one no window could play
-/// in time, as every window lost the core, is old news.
-const STALE: Duration = Duration::from_secs(5);
+pub(crate) use sheprd_notify::News;
 
 /// What each herdr-core agent last reported, and the changes waiting out the
-/// delay, app-wide. Every window lists this computer's core on its own, so a
-/// change is news once, in whichever window hears it first, and any window
-/// still connected plays it.
+/// delay, app-wide (`sheprd_notify::Heard`). Every window lists this
+/// computer's core on its own, so a change is news once, in whichever window
+/// hears it first, and any window still connected plays it.
 #[derive(Default)]
-pub(crate) struct Heard {
-    agents: HashMap<TerminalId, Agent>,
-    /// News waiting out the sound delay.
-    due: VecDeque<(Instant, TerminalId, News)>,
-    /// The same news waiting out the notification delay, which the user
-    /// may set apart from the sound's.
-    posts: VecDeque<(Instant, TerminalId, News)>,
-    /// The terminals each window shows while it is the active one.
-    front: HashMap<WindowId, HashSet<TerminalId>>,
-}
+pub(crate) struct Heard(sheprd_notify::Heard<WindowId>);
 
 impl Global for Heard {}
 
-/// What a terminal's agent last reported.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Agent {
-    /// When the list that said so was asked for. Windows read the core on
-    /// their own, each its own terminals, so an older list can arrive after
-    /// a newer one.
-    read: Instant,
-    status: AgentStatus,
-    /// Which agent it is, kept with its news, so whichever window plays it
-    /// applies that agent's sound setting.
-    kind: Option<AgentKind>,
+impl std::ops::Deref for Heard {
+    type Target = sheprd_notify::Heard<WindowId>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
 }
 
-/// A terminal one window listed: its status and agent.
-pub(super) type Listed<'a> = (&'a TerminalId, AgentStatus, Option<AgentKind>);
-
-impl Heard {
-    /// Takes the status of each `listed` terminal, from a list asked for at
-    /// `read`, and returns what changed into news. Terminals the core no
-    /// longer had then, by `known`, are forgotten. What a newer list already
-    /// said of a terminal stands against an older one.
-    pub(super) fn hear<'a>(
-        &mut self,
-        read: Instant,
-        listed: impl IntoIterator<Item = Listed<'a>>,
-        known: impl Fn(&TerminalId) -> bool,
-    ) -> Vec<(TerminalId, News)> {
-        self.agents
-            .retain(|terminal, agent| agent.read > read || known(terminal));
-        listed
-            .into_iter()
-            .filter_map(|(terminal, status, kind)| {
-                let before = self.agents.get(terminal);
-                if before.is_some_and(|before| before.read > read) {
-                    return None;
-                }
-                let news = News::of(before.map(|before| before.status), status);
-                self.agents
-                    .insert(terminal.clone(), Agent { read, status, kind });
-                news.map(|news| (terminal.clone(), news))
-            })
-            .collect()
-    }
-
-    /// Queues `news` heard at `heard`, replacing what waited for the same
-    /// terminal.
-    pub(super) fn push(&mut self, heard: Instant, terminal: TerminalId, news: News) {
-        for queue in [&mut self.due, &mut self.posts] {
-            queue.retain(|(_, waiting, _)| *waiting != terminal);
-            if queue.len() == MAX_DUE {
-                queue.pop_front();
-            }
-            queue.push_back((heard, terminal.clone(), news));
-        }
-    }
-
-    /// Drops the news, sounds and posts alike, waiting for terminals
-    /// `muted` names.
-    pub(super) fn forget_due(&mut self, muted: impl Fn(&TerminalId) -> bool) {
-        self.due.retain(|(_, terminal, _)| !muted(terminal));
-        self.posts.retain(|(_, terminal, _)| !muted(terminal));
-    }
-
-    /// Drops the system notifications waiting out their delay; their
-    /// sounds still play.
-    fn forget_posts(&mut self) {
-        self.posts.clear();
-    }
-
-    /// Records the terminals `window` shows in front: none unless it is
-    /// active. Windows no longer `open` are forgotten.
-    pub(super) fn show(
-        &mut self,
-        window: WindowId,
-        shown: HashSet<TerminalId>,
-        open: impl Fn(WindowId) -> bool,
-    ) {
-        self.front.retain(|id, _| open(*id));
-        if shown.is_empty() {
-            self.front.remove(&window);
-        } else {
-            self.front.insert(window, shown);
-        }
-    }
-
-    /// Takes the news to play at `now`: past `delay`, still true of the
-    /// latest status, and, for a finished turn, not in front of the user.
-    /// What is still waiting stays; what went stale or untrue is dropped.
-    pub(super) fn take_due(
-        &mut self,
-        now: Instant,
-        delay: Duration,
-    ) -> Vec<(TerminalId, News, Option<AgentKind>)> {
-        let mut due = std::mem::take(&mut self.due);
-        let play = self.take(&mut due, now, delay);
-        self.due = due;
-        play
-    }
-
-    /// Takes the news to post as system notifications at `now`, as
-    /// [`Self::take_due`] takes what to play, past the notification delay.
-    pub(super) fn take_posts(
-        &mut self,
-        now: Instant,
-        delay: Duration,
-    ) -> Vec<(TerminalId, News, Option<AgentKind>)> {
-        let mut posts = std::mem::take(&mut self.posts);
-        let post = self.take(&mut posts, now, delay);
-        self.posts = posts;
-        post
-    }
-
-    fn take(
-        &self,
-        queue: &mut VecDeque<(Instant, TerminalId, News)>,
-        now: Instant,
-        delay: Duration,
-    ) -> Vec<(TerminalId, News, Option<AgentKind>)> {
-        let mut taken = Vec::new();
-        for (heard, terminal, news) in std::mem::take(queue) {
-            if now < heard + delay {
-                queue.push_back((heard, terminal, news));
-                continue;
-            }
-            let Some(agent) = self
-                .agents
-                .get(&terminal)
-                .filter(|agent| news.holds(agent.status))
-            else {
-                continue;
-            };
-            let seen = news == News::Finished
-                && self.front.values().any(|shown| shown.contains(&terminal));
-            if !seen && now <= heard + delay + STALE {
-                let kind = agent.kind;
-                taken.push((terminal, news, kind));
-            }
-        }
-        taken
+impl std::ops::DerefMut for Heard {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
     }
 }
 
@@ -296,6 +109,10 @@ impl SheprdWindow {
         for (terminal, news) in heard_news {
             heard.push(now, terminal, news);
         }
+        // Heard its agents: the daemon leaves posting to the app now.
+        crate::window::system_notifications::hold_posting(cx);
+        // A click on the daemon's notification may wait for this list.
+        cx.defer(crate::window::system_notifications::open_waiting_click);
     }
 
     /// Counts on the badge the window's herdr-core agents that need the
@@ -375,18 +192,13 @@ impl SheprdWindow {
             .collect();
         let heard = cx.default_global::<Heard>();
         heard.show(id, shown, |window| open.contains(&window));
-        if heard.due.is_empty() && heard.posts.is_empty() {
+        if heard.is_idle() {
             return;
         }
         // A muted tab's agent plays and posts nothing, as a muted Herdr 1
         // tab's: what waits for one muted since is dropped, not kept for an
         // unmute.
-        let waiting: Vec<TerminalId> = heard
-            .due
-            .iter()
-            .chain(&heard.posts)
-            .map(|(_, terminal, _)| terminal.clone())
-            .collect();
+        let waiting: Vec<TerminalId> = heard.waiting().cloned().collect();
         let muted: HashSet<TerminalId> = waiting
             .into_iter()
             .filter(|terminal| {
@@ -418,7 +230,7 @@ impl SheprdWindow {
             return;
         };
         for (terminal, news, _) in posts {
-            self.post_core_notification(handle.clone(), &terminal, news.kind(), cx);
+            self.post_core_notification(handle.clone(), &terminal, news, cx);
         }
     }
 }

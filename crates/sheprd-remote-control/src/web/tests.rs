@@ -47,6 +47,7 @@ mod pull_requests;
 mod rename;
 mod routes;
 mod service_worker;
+mod share;
 mod shared_files;
 mod shortcuts;
 mod show;
@@ -123,6 +124,7 @@ pub(crate) fn state_lending(
         near: Mutex::default(),
         opened: crate::web::attention::Opened::default(),
         port: 7443,
+        port_held: Default::default(),
         previews: Default::default(),
         privacy: Privacy::Generic,
         pull_requests,

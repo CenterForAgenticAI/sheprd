@@ -42,7 +42,7 @@ fn post_in(
     view.post_system_notifications(window, cx);
     let terminal = TerminalId::new(terminal).unwrap();
     let main = MainWindow::of(window, cx).unwrap();
-    view.post_core_notification(main, &terminal, Kind::Finished, cx);
+    view.post_core_notification(main, &terminal, sheprd_notify::News::Finished, cx);
 }
 
 fn kept(handle: WindowHandle<SheprdWindow>, cx: &mut TestAppContext) -> (usize, usize) {
@@ -92,9 +92,11 @@ fn clear_all_notifications_reaches_every_window_and_the_os(cx: &mut TestAppConte
         .collect();
     dismissed.sort();
     assert_eq!(dismissed, posted);
-    // Their routes are gone, so a late click on one opens nothing.
+    // Their routes are gone, so a late click on a Herdr 1 notice opens
+    // nothing. A Herdr 2 tag names its agent, as the daemon's do, so it
+    // still finds the agent while a window shows it.
     cx.update(|cx| {
-        for tag in &posted {
+        for tag in posted.iter().filter(|tag| !tag.starts_with("herdr-core:")) {
             assert!(!system_notifications::open(tag, cx), "{tag}");
         }
     });
@@ -120,7 +122,12 @@ fn banners_past_the_click_routes_are_withdrawn(cx: &mut TestAppContext) {
             let main = MainWindow::of(window, cx).unwrap();
             for index in 0..count {
                 let terminal = TerminalId::new(format!("t-{index}")).unwrap();
-                view.post_core_notification(main.clone(), &terminal, Kind::Finished, cx);
+                view.post_core_notification(
+                    main.clone(),
+                    &terminal,
+                    sheprd_notify::News::Finished,
+                    cx,
+                );
             }
             view.command(Command::ClearAllNotifications, window, cx);
         })

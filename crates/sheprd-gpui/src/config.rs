@@ -819,10 +819,8 @@ impl Config {
             .favorite_themes
             .retain(|name| starred.insert(name.clone()));
         config.features = settings.features;
-        config.notification_overrides = settings.notifications;
-        config.notifications = settings
-            .notifications
-            .resolve(NotificationConfig::default());
+        config.notification_overrides = settings.notifications.with_legacy(base.legacy_delivery);
+        config.notifications = notifications::resolve(&config.notification_overrides);
         config.clipboard_overrides = settings.clipboard_toast;
         config.clipboard_toast = settings.clipboard_toast.resolve(base.clipboard_toast);
         config.bell = settings.bell;

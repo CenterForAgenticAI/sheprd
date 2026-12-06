@@ -323,12 +323,19 @@ settings-chat-render-html-description = How an agent's HTML block starts out: Al
 settings-code-mode = VS Code server
 settings-code-mode-description = Start VS Code automatically, or use the address of a server you run.
 settings-notif-delivery = Deliver agent notifications
-settings-notif-delivery-description = Sheprd shows them in-app. System uses OS notifications; clicking one opens its pane. Terminal is for other clients only.
+settings-notif-delivery-description = Sheprd shows them in-app, or System posts OS notifications; clicking one opens its agent. Herdr's own notification setting is left alone.
+settings-notif-when-closed = When Sheprd is closed
+settings-notif-when-closed-description = Keep posting system notifications about this computer's agents while Sheprd is closed, from a small background service. Clicking one opens Sheprd on that agent.
+# What the background service last said, after the row's description.
+settings-notif-when-closed-running = It is running.
+settings-notif-when-closed-stopped = It is not running yet; Sheprd sets it up when it starts.
+settings-notif-when-closed-missing = This build of Sheprd does not include it.
+# $error is what the system said when the last notification failed.
+settings-notif-when-closed-failed = Its last notification failed: { $error }
 settings-notif-finished = Finished notifications
 settings-notif-finished-description = Off drops the notice at the end of each agent turn; needs attention still shows.
 settings-notif-quiet-hours = Quiet hours
 settings-notif-quiet-hours-description = A daily window, by this computer's clock, when sounds, toasts, and system notifications stay silent. The badge and the Overview still update, and Recent alerts keeps what was held back.
-settings-notif-show = Show toasts
 settings-notif-delay = Delay
 settings-notif-delay-description = Wait before a toast appears, so quick turns stay quiet.
 settings-notif-position = Position

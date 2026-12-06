@@ -20,7 +20,11 @@ struct ChatItem: Identifiable, Hashable {
     /// The question waiting, with its options.
     var question: Permission? { answered ? nil : chat.summary?.question }
     var needsYou: Bool { question != nil || (!answered && chat.status == .blocked) }
-    var working: Bool { !needsYou && (chat.status == .working || chat.summary?.status == .working) }
+    /// In a turn, or the turn ended with something it started, such as a
+    /// background shell, still running.
+    var working: Bool {
+        !needsYou && (chat.status == .working || chat.summary?.status == .working || chat.summary?.stillRunning == true)
+    }
     /// It replied since anyone last read it, on any device.
     var unread: Bool { chat.unread == true }
 }
