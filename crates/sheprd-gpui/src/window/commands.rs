@@ -467,13 +467,14 @@ impl SheprdWindow {
                 return;
             }
             Command::ToggleAnnotate => {
-                #[cfg(any(target_os = "macos", windows))]
-                self.toggle_shown_annotating(window, cx);
-                #[cfg(not(any(target_os = "macos", windows)))]
-                self.show_flash(
-                    Flash::warning(fl!("window-notices-annotate-pages-unsupported")),
-                    cx,
-                );
+                if crate::browser::embedded() {
+                    self.toggle_shown_annotating(window, cx);
+                } else {
+                    self.show_flash(
+                        Flash::warning(fl!("window-notices-annotate-pages-unsupported")),
+                        cx,
+                    );
+                }
                 return;
             }
             Command::SplitEditor => {

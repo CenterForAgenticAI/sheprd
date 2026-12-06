@@ -46,6 +46,8 @@ pub(crate) enum Preference {
     ChatLayout(ChatLayoutMode),
     /// `[chat] max_width`: the reading column, or zero for full width.
     ChatMaxWidth(u16),
+    /// `[chat] rail`: what draws the right-hand pane beside a chat.
+    ChatRail(ChatRailMode),
     /// `[chat] render_html`: how an agent's HTML fence starts out.
     ChatRenderHtml(HtmlRender),
     /// `[chat] wrap_code`: whether code blocks wrap long lines.
@@ -279,6 +281,7 @@ impl Config {
                     chat::check_max_width(width)?;
                     (Some("chat"), "max_width", Some(i64::from(width).into()))
                 }
+                Preference::ChatRail(mode) => (Some("chat"), "rail", Some(mode.name().into())),
                 Preference::ChatRenderHtml(mode) => {
                     (Some("chat"), "render_html", Some(mode.name().into()))
                 }

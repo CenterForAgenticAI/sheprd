@@ -13,7 +13,7 @@ use crate::i18n::Localize;
 impl SettingsWindow {
     /// The mode in effect, or `None` while VS Code is still being looked for.
     pub(super) fn code_mode(&self, cx: &App) -> Option<CodeMode> {
-        if !crate::browser::EMBEDDED {
+        if !crate::browser::embedded() {
             return Some(CodeMode::Address);
         }
         launcher::mode(
@@ -48,7 +48,7 @@ impl SettingsWindow {
     pub(super) fn render_code_mode(&self, mode: Option<CodeMode>, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let cli = Launcher::cli(cx);
-        let can_start = crate::browser::EMBEDDED && matches!(cli, Some(Cli::Found(_)));
+        let can_start = crate::browser::embedded() && matches!(cli, Some(Cli::Found(_)));
         let segment = |id: &'static str, label: String, choice: CodeMode, enabled: bool| {
             let selected = mode == Some(choice);
             let button = div()
@@ -92,7 +92,7 @@ impl SettingsWindow {
                 .child(label)
         };
         let note = match cli {
-            _ if !crate::browser::EMBEDDED => fl!("settings-code-no-pages"),
+            _ if !crate::browser::embedded() => fl!("settings-code-no-pages"),
             Some(Cli::Unknown | Cli::Finding) => fl!("settings-code-finding"),
             Some(Cli::Found(program)) => {
                 fl!("settings-code-found", path = program.display().to_string())

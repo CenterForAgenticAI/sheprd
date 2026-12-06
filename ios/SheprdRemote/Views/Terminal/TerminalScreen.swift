@@ -308,6 +308,7 @@ struct TerminalScreen: View {
             }
             if let store { model.fleet.closeTerm(store) }
         }
+        .readsPane(key)
     }
 
     /// Starts dictating, or stops and pastes what was heard, leaving Return

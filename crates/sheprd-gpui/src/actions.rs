@@ -22,6 +22,7 @@ actions!(
         ShowLogs,
         CheckForUpdates,
         UpdateAllSheprd,
+        SetUpAllHosts,
         ShowUpdatePreview,
         ShowUpdateDownloadPreview,
         ShowUpdateHomebrewPreview,
@@ -142,6 +143,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         .collect();
     cx.bind_keys(bindings);
     cx.bind_keys(crate::log_window::key_bindings());
+    cx.bind_keys(crate::host_setup::key_bindings());
     cx.bind_keys(crate::settings_window::key_bindings());
     let [cut, copy, paste, select_all] = EDIT_KEYS;
     cx.bind_keys([

@@ -4,6 +4,7 @@ set -euo pipefail
 packages=(
   build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev
   libfreetype-dev libfontconfig1-dev fonts-dejavu-core libasound2-dev
+  libgtk-3-dev libwebkit2gtk-4.1-dev lld
   python3 jq zstd
 )
 # Warmed self-hosted runners already carry every package; skip apt-get when all

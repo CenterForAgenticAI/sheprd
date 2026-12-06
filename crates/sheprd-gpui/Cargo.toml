@@ -197,9 +197,9 @@ listeners.workspace = true
 # `system`: the host name nearby pairing advertises over Bluetooth.
 rustix = { features = ["system"], workspace = true }
 
-# wry has no working GPUI child-view backend on Linux yet; browser tabs there
-# open in the system browser instead.
-[target.'cfg(any(target_os = "macos", windows))'.dependencies]
+# Native web views for embedded browser tabs (macOS WKWebView, Windows WebView2,
+# Linux WebKitGTK on X11/XWayland; Wayland falls back to Phase 1 loopback HTTP).
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 wry.workspace = true
 
 # `windows-sys` sets the window attributes and reads the
@@ -242,6 +242,8 @@ windows-sys = { features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 fontdb.workspace       = true
 futures-lite.workspace = true
+gdk.workspace          = true
+gtk.workspace          = true
 nix.workspace          = true
 oo7.workspace          = true
 
