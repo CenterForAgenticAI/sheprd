@@ -132,6 +132,7 @@ impl Native for Bridge {
 #[derive(Clone)]
 struct Feeds {
     details_scope: details::Scope,
+    device_load: Feed,
     load: Feed,
     main: Feed,
     theme: Feed,
@@ -140,6 +141,7 @@ struct Feeds {
 /// What each of [`Feeds`] last took.
 #[derive(Default)]
 struct Published {
+    device_load: Option<Value>,
     load: Option<Value>,
     main: Option<Value>,
     theme: Option<Value>,
@@ -159,10 +161,13 @@ impl Feeds {
         if let Ok(mut current) = self.details_scope.lock() {
             *current = scope.map(str::to_owned);
         }
+        let device_load = self
+            .device_load
+            .offer(&mut last.device_load, state.device_load);
         let load = self.load.offer(&mut last.load, state.load);
         let main = self.main.offer(&mut last.main, state.main);
         let theme = self.theme.offer(&mut last.theme, state.theme);
-        load && main && theme
+        device_load && load && main && theme
     }
 }
 
@@ -387,6 +392,7 @@ pub(crate) fn run() -> ExitCode {
     let details = details::Details::default();
     let feeds = Feeds {
         details_scope: details.scope.clone(),
+        device_load: Feed::new(wake.clone()),
         load: Feed::new(wake.clone()),
         main: Feed::new(wake.clone()),
         theme: Feed::new(wake.clone()),
@@ -395,7 +401,11 @@ pub(crate) fn run() -> ExitCode {
         actions,
         feed: feeds.main.clone(),
     };
-    let (load, theme) = (feeds.load.clone(), feeds.theme.clone());
+    let (device_load, load, theme) = (
+        feeds.device_load.clone(),
+        feeds.load.clone(),
+        feeds.theme.clone(),
+    );
     let shared = Rc::new(RefCell::new(Shared {
         actions: received,
         feeds,
@@ -433,6 +443,7 @@ pub(crate) fn run() -> ExitCode {
         .log_layer(crate::embed::log_layer())
         .native("sheprd", move || bridge.clone())
         .native("sheprd_details", move || details.clone())
+        .native("sheprd_device_load", move || device_load.clone())
         .native("sheprd_load", move || load.clone())
         .native("sheprd_theme", move || theme.clone())
         .view("sheprd", move |init: &ViewInit, window, cx| {

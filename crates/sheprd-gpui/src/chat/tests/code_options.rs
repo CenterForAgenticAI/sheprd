@@ -142,6 +142,7 @@ fn line_numbers_stay_beside_unwrapped_code_and_ride_wrapped_rows(cx: &mut TestAp
 fn an_html_card_switches_to_its_code_and_back(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
+    set_chat(&view, cx, |chat| chat.render_html = HtmlRender::Default);
     let _stream = attach_with(&view, &program, said("Look:\n```html\n<p>hi</p>\n```"), cx);
     assert!(cx.debug_bounds("chat-html-1").is_some());
     let show = cx.debug_bounds("chat-show-code").unwrap();
@@ -188,6 +189,7 @@ fn show_code_wins_over_a_page_still_loading(cx: &mut TestAppContext) {
     use crate::chat::page::{PageKey, PageSource};
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
+    set_chat(&view, cx, |chat| chat.render_html = HtmlRender::Default);
     let _stream = attach_with(&view, &program, said("Look:\n```html\n<p>hi</p>\n```"), cx);
     let pane = view.read_with(cx, |view, _| {
         view.live.snapshot.as_ref().unwrap().agents[0]

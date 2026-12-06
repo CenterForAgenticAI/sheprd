@@ -811,6 +811,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "settings-text-shortcuts-add-description",
     ),
     entry(
+        Section::TextShortcuts,
+        "text-shortcuts-sort",
+        "settings-text-shortcuts-sort",
+        "settings-text-shortcuts-sort-description",
+    ),
+    entry(
         Section::Integrations,
         "integrations-search",
         "settings-integrations-search",

@@ -18,7 +18,7 @@ chat-launcher-button = 버튼 하나
 chat-launcher-off = 끔
 chat-html-render-always = 항상
 chat-html-render-never = 안 함
-chat-html-render-default = 기본값
+chat-html-render-default = 클릭할 때
 
 # 채팅 패인 제목: 에이전트 상태, 보고 있는 클라이언트, 터미널에서 채팅으로 돌아가는 버튼입니다.
 chat-status-starting = 시작하는 중
@@ -140,6 +140,15 @@ chat-page-opening = 페이지를 여는 중…
 chat-page-opened = 브라우저에서 페이지를 열었습니다
 chat-page-remote = 이 페이지는 { $host }에 있습니다. 보려면 그곳에서 여세요
 chat-page-failed = 페이지를 보여 주지 못했습니다: { $error }
+chat-page-add-result = 결과를 메시지에 추가
+chat-result-added = 결과를 메시지에 넣었습니다. 준비되면 보내세요
+chat-result-no-composer = 결과가 왔지만, 이 채팅에는 결과를 넣을 메시지 상자가 없습니다
+chat-luau-title = Luau 컴포넌트
+chat-luau-run = 컴포넌트 실행
+chat-luau-starting = 시작하는 중…
+chat-luau-paused = 다른 컴포넌트를 위해 일시 중지했습니다
+chat-luau-restart = 다시 실행
+chat-luau-failed = 컴포넌트가 멈췄습니다: { $error }
 chat-picture = 그림
 chat-picture-web = 웹에 있는 그림
 chat-picture-web-warning = 불러오면 { $host }에 이 컴퓨터의 주소가 알려집니다

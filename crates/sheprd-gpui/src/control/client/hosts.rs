@@ -1,6 +1,7 @@
 //! `pr`, `host`, `cloud`, `ports`, `usage`, `system`, `security`, and
 //! `automation`.
 mod batch;
+mod capacity;
 mod cloud;
 pub(super) mod exec;
 mod text;
@@ -20,6 +21,7 @@ use crate::{
         hosts::{HostOp, Reply},
     },
 };
+pub(super) use capacity::capacity;
 
 /// No pull request: said on stderr, exiting [`super::exit::NOTHING`].
 fn no_pr(note: Option<String>) -> crate::Result<Output> {

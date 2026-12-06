@@ -323,6 +323,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) local_ports: crate::local_ports::LocalPorts,
     /// The Ports section's search field.
     pub(crate) local_ports_search: crate::local_ports::LocalPortsSearch,
+    /// The Usage section's Machines page, read while the section shows.
+    pub(crate) machines: crate::usage::machines::Prepared,
     /// Draws the moving status marks the sidebar and the tab strip reserve
     /// room for; see `mark_layer`.
     pub(crate) mark_layer: Entity<crate::mark_layer::MarkLayer>,
@@ -827,6 +829,9 @@ impl SheprdWindow {
         }
         if self.update_usage(cx) {
             cx.notify();
+        }
+        if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
+            self.poll_machines(false);
         }
         self.poll_devices_overview(cx);
         self.poll_core_terminals(window, cx);

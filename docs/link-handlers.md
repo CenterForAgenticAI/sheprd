@@ -1,7 +1,7 @@
 # Herdr 2 link-handler adapters
 
 Sheprd can run explicitly configured commands for **link-modifier clicks in
-Herdr 2 desktop panes**. Nothing runs on hover, plain clicks, selection, or
+Herdr 2 and tmux desktop panes**, which share the native terminal view. Nothing runs on hover, plain clicks, selection, or
 terminal output alone. Herdr 1 continues to use its daemon's plugin handlers.
 
 Add adapters to `config-gpui.local.toml`. This is trusted executable

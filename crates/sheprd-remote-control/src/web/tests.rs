@@ -35,6 +35,7 @@ mod hosts;
 mod indicators;
 mod layout;
 mod lend;
+mod load_history;
 mod nearby;
 mod new_terminal;
 mod origins;
@@ -116,6 +117,7 @@ pub(crate) fn state_lending(
         lending,
         live_activities: crate::app::config::ActivityDetail::default(),
         load: tokio::sync::watch::channel(None).1,
+        load_history: Arc::new(crate::load::history::Store::in_memory()),
         look: Look::load(dir),
         names: RwLock::new(names),
         near: Mutex::default(),

@@ -3,6 +3,7 @@ use control::BrowserCommand;
 
 mod automation;
 mod browser_zoom;
+mod capacity;
 mod chat;
 mod chat_brief;
 mod chat_pull_requests;

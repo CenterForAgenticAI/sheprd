@@ -27,18 +27,10 @@ fn claimed_daemon(_: &Path, request: &Request) -> Result<Response, control::Erro
 fn turning_the_switch_off_pairs_without_sharing_github(cx: &mut TestAppContext) {
     LOG.lock().unwrap().clear();
     let (view, cx) = window(cx, true, claimed_daemon);
-    open(&view, cx);
     wait(cx);
     assert!(matches!(phase(&view, cx), Phase::Claimed { .. }));
-    let sharing = |view: &Entity<SheprdWindow>, cx: &mut VisualTestContext| {
-        view.read_with(cx, |view, _| {
-            view.menu
-                .remote_pairing
-                .as_ref()
-                .unwrap()
-                .pairing
-                .share_github()
-        })
+    let sharing = |view: &Entity<PairingWindow>, cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.dialog.pairing.share_github())
     };
     assert!(sharing(&view, cx), "on by default");
     draw(cx);

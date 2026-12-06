@@ -429,6 +429,10 @@ impl SheprdWindow {
                     self.page_loaded(id);
                     self.browser.pages.script(id, &super::favicon::script());
                 }
+                // A chat's page has no tab to show an icon on or notes.
+                Event::Posted(id, body, from) if id.is_panel() => {
+                    self.chat_page_posted(id, &body, from, cx);
+                }
                 Event::Posted(id, body, from) => match super::favicon::Favicon::parse(&body) {
                     Some(favicon) => self.page_favicon(id, favicon, window, cx),
                     None => self.page_posted(id, &body, from, window, cx),

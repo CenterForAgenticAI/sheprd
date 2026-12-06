@@ -25,6 +25,7 @@ mod bell;
 mod browser;
 mod bundled;
 mod caffeine;
+mod capacity;
 mod caption;
 mod caret;
 mod changes_panel;

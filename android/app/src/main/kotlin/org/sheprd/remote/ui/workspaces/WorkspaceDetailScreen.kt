@@ -631,6 +631,7 @@ fun ComputerDetailScreen(
                     }
                 }
             }
+            item { ComputerAddressesCard(fleet, machine) }
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                     ListItem(
@@ -641,6 +642,17 @@ fun ComputerDetailScreen(
                                 checked = pc.presence,
                                 onCheckedChange = { on -> fleet.updateComputer(pc.device) { it.copy(presence = on) } },
                             )
+                        },
+                    )
+                }
+            }
+            item {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+                    ListItem(
+                        headlineContent = { Text("Let Agents Drive This Phone") },
+                        supportingContent = { Text("Agents on ${pc.name} can see how this phone reaches your computers, retry them, and open a computer's page.") },
+                        trailingContent = {
+                            Switch(checked = !pc.agentsOff, onCheckedChange = { on -> fleet.setAgentsAllowed(pc.device, on) })
                         },
                     )
                 }

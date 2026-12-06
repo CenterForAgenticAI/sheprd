@@ -343,7 +343,10 @@ impl Chat {
                 .iter()
                 .rev()
                 .find_map(|entry| match &entry.kind {
-                    sheprd_chat_protocol::EntryKind::Agent { text } => Some(excerpt(text, 140)),
+                    sheprd_chat_protocol::EntryKind::Agent { text } => Some(excerpt(
+                        &crate::push::directives::without_next_steps(text),
+                        140,
+                    )),
                     _ => None,
                 }),
             first_prompt: first_prompt(transcript),

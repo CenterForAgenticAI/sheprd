@@ -70,6 +70,12 @@ impl CoreTerminals {
         }
     }
 
+    /// Leaves queued spawns in `wanted` instead of launching real backend
+    /// processes (such as local tmux) during unit tests.
+    pub(crate) fn pause_spawns_for_test(&mut self) {
+        self.pause_spawns = true;
+    }
+
     /// Drives one inventory poll cycle for tests.
     pub(crate) fn poll_infos_for_test(
         &mut self,
