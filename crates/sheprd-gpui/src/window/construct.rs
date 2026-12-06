@@ -276,6 +276,7 @@ impl SheprdWindow {
             local_error: error,
             local_ports: Default::default(),
             local_ports_search,
+            machines: Default::default(),
             mark_layer,
             marked: String::new(),
             marked_selection: None,

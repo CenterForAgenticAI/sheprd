@@ -3,6 +3,9 @@
 # shown as reported.
 
 usage-section-title = Usage
+# The section's two pages: agents' plan limits, and machines' CPU and memory.
+usage-section-plans = Plans
+usage-section-machines = Machines
 usage-refresh = Refresh
 usage-updating = Updating…
 usage-off = Plan usage is off. Turn on Usage in Settings to read your agents' limits.
