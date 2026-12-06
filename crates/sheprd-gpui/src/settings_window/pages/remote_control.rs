@@ -340,6 +340,20 @@ impl SettingsWindow {
                 ui::button(theme, "remote-retry", fl!("settings-remote-retry"), !busy)
                     .on_click(cx.listener(|_, _, _, cx| Supervisor::retry(cx))),
             );
+        } else if enabled && matches!(health, Health::NotRunning(_)) {
+            switch_row = switch_row.control(
+                ui::button(
+                    theme,
+                    "remote-status-restart",
+                    fl!("settings-remote-restart-button"),
+                    !busy,
+                )
+                .when(!busy, |button| {
+                    button.on_click(cx.listener(|_, _, _, cx| {
+                        Supervisor::restart(cx);
+                    }))
+                }),
+            );
         }
         let files = self.remote.files || matches!(remote.certificate, Certificate::Files { .. });
         let certificate_note = match (files, status) {
@@ -535,14 +549,6 @@ impl SettingsWindow {
         div()
             .flex()
             .flex_col()
-            .child(ui::section(theme, &fl!("settings-drill-fleet"), None))
-            .child(ui::card(theme).child(self.drill_row(
-                "remote-drill-fleet",
-                Section::Fleet,
-                None,
-                true,
-                cx,
-            )))
             .child(self.remote_pair_card(enabled, cx))
             .child(ui::section(
                 theme,
@@ -572,7 +578,8 @@ impl SettingsWindow {
             .child(devices_card)
     }
 
-    /// Pairing card near the top, right below Fleet, where it cannot be missed.
+    /// Pairing first, where it cannot be missed: what the page is for most
+    /// of the time.
     fn remote_pair_card(&self, enabled: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let theme = &self.theme;
         let connected = Supervisor::connected(cx);

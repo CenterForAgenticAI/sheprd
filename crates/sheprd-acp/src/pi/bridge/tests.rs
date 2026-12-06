@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::harness::tests::{file_name, file_uri};
 
+mod recovery;
 mod steering;
 mod streaming;
 
@@ -222,7 +223,7 @@ fn a_run_too_long_to_buffer_ends_the_turn_as_the_whole_line_would() {
         json!({"role": "assistant", "stopReason": "aborted", "usage": usage}),
         json!({"role": "assistant", "stopReason": "error", "errorMessage": "overloaded", "usage": usage}),
     ] {
-        let line = json!({"type": "agent_end", "messages": [
+        let line = json!({"type": "agent_end", "willRetry": false, "messages": [
             {"role": "user", "content": [{"type": "text", "text": "Record it"}]},
             {"role": "toolResult", "content": [{"type": "image", "data": picture, "mimeType": "image/png"}]},
             {"role": "assistant", "stopReason": "toolUse", "usage": usage, "content": [{"type": "text", "text": "Taking a screenshot"}]},
@@ -265,6 +266,8 @@ fn cancelling_aborts_and_the_turn_ends_cancelled() {
     let outs = bridge.on_harness(&json!({"type": "agent_end", "messages": [
         {"role": "assistant", "stopReason": "error", "errorMessage": "401 invalid key"},
     ]}));
+    assert!(outs.is_empty(), "pi may still recover");
+    let outs = bridge.on_harness(&json!({"type": "agent_settled"}));
     assert_eq!(
         response(&outs[0], 2).as_ref().unwrap_err().message,
         "401 invalid key"

@@ -77,6 +77,8 @@ pub enum Error {
     ConnectionNotReady,
     #[error(transparent)]
     Control(#[from] crate::control::Error),
+    #[error("A worktree is still being created on this device. Try again once it is ready.")]
+    CreationBusy,
     #[error(transparent)]
     Credentials(#[from] sheprd_credentials::Error),
     #[error(transparent)]

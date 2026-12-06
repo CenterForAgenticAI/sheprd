@@ -25,13 +25,15 @@ pub(in crate::sidebar) struct RowBadge {
     pub(in crate::sidebar) noted: bool,
     /// The user muted the workspace's notifications.
     pub(in crate::sidebar) muted: bool,
+    /// The workspace comes from the Herdr desktop app and is read-only here.
+    pub(in crate::sidebar) read_only: bool,
     /// The workspace shares its main checkout with another one.
     pub(in crate::sidebar) shared: Option<super::shared_mark::SharedMark>,
 }
 
 impl RowBadge {
     /// Whether it says anything about the checkout, beyond the workspace's
-    /// mute, which card layouts put on the name's line instead.
+    /// mute and read-only marks, which card layouts put on the name's line instead.
     pub(in crate::sidebar) fn checkout_marks(&self) -> bool {
         self.pr.is_some()
             || self.counts.is_some()
@@ -39,6 +41,26 @@ impl RowBadge {
             || self.teleported
             || self.noted
             || self.shared.is_some()
+    }
+
+    /// `badge` with the read-only mark, made for it when the row had nothing
+    /// else to show.
+    pub(in crate::sidebar) fn with_read_only(badge: Option<Self>, read_only: bool) -> Option<Self> {
+        if !read_only {
+            return badge;
+        }
+        let mut badge = badge.unwrap_or(Self {
+            pr: None,
+            counts: None,
+            dirty: false,
+            teleported: false,
+            noted: false,
+            muted: false,
+            read_only: false,
+            shared: None,
+        });
+        badge.read_only = true;
+        Some(badge)
     }
 
     /// `badge` with the shared checkout mark, made for it when the row had
@@ -57,6 +79,7 @@ impl RowBadge {
             teleported: false,
             noted: false,
             muted: false,
+            read_only: false,
             shared: None,
         });
         badge.shared = Some(shared);
@@ -87,6 +110,7 @@ impl RowBadge {
                 teleported,
                 noted,
                 muted,
+                read_only: false,
                 shared: None,
             },
         )
@@ -141,6 +165,7 @@ impl RowBadge {
             self.teleported,
             self.noted,
             self.muted,
+            self.read_only,
             self.shared.is_some(),
         ]
         .into_iter()
@@ -189,6 +214,7 @@ impl RowBadge {
             teleported,
             noted,
             muted,
+            read_only,
             shared,
         } = self;
         div()
@@ -208,6 +234,9 @@ impl RowBadge {
                     .items_center()
                     .gap(px(glyph_width(font)))
                     .overflow_hidden()
+                    .when(read_only, |line| {
+                        line.child(read_only_mark(key, mark, theme))
+                    })
                     .when_some(shared.as_ref(), |line, shared| {
                         line.child(shared.element(key, mark, theme))
                     })
@@ -296,6 +325,39 @@ impl RowBadge {
                 )
             })
     }
+}
+
+/// The lock mark for a workspace owned by the Herdr desktop app (read-only
+/// here): styled in quiet greys beside the other row marks, with a tooltip.
+pub(in crate::sidebar) fn read_only_mark(key: &str, size: f32, theme: &Theme) -> Stateful<Div> {
+    let hint: SharedString = fl!("sidebar-herdr-app-read-only-hint").into();
+    let (foreground, surface) = (theme.foreground, theme.surface);
+    div()
+        .id(SharedString::from(format!("read-only-{key}")))
+        .debug_selector(|| format!("read-only-{key}"))
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(crate::config::corners::SMALL))
+        .bg(rgba((theme.muted << 8) | 0x24))
+        .border_1()
+        .border_color(rgba((theme.muted << 8) | 0x70))
+        .child(
+            svg()
+                .path("icons/lock.svg")
+                .size(px(size - 3.))
+                .text_color(rgb(theme.subtext())),
+        )
+        .tooltip(move |_, cx| {
+            cx.new(|_| crate::menu::SettingsHint {
+                text: hint.clone(),
+                foreground,
+                surface,
+            })
+            .into()
+        })
 }
 
 /// The characters of `text` that take room: Fluent's invisible isolation

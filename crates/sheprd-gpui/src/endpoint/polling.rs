@@ -12,6 +12,59 @@ use gpui::{ClipboardItem, Context};
 use sheprd_client::{ConnectTarget, RemoteHost};
 use std::time::Instant;
 
+/// The correlated requests, such as a worktree being created or removed,
+/// that still wait on the daemon's answer, by request ID.
+fn waiting_requests(live: &crate::state::LiveState) -> impl Iterator<Item = &str> {
+    [
+        &live.dialog_response,
+        &live.script_response,
+        &live.editor_response,
+        &live.cleanup_response,
+        &live.creation_response,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|(_, answer)| answer.is_none())
+    .map(|(id, _)| id.as_str())
+}
+
+/// Whether a correlated request still waits on the daemon's answer.
+#[cfg(all(test, unix))]
+pub(super) fn awaits_answer(live: &crate::state::LiveState) -> bool {
+    waiting_requests(live).next().is_some()
+}
+
+/// Whether the requests `waiting` hold activation back at `now`: each only as
+/// long as the client itself waits for its answer, timed from when that
+/// request was first seen. A slot that keeps reading as waiting, such as a
+/// dialog's once its answer was delivered and nothing took it, must not keep
+/// input blocked past that, and a new request always gets its own full time.
+/// `clocks` holds one entry per waiting request, at most one per slot.
+pub(super) fn holds_activation<'a>(
+    clocks: &mut Vec<(String, Instant)>,
+    waiting: impl IntoIterator<Item = &'a str>,
+    now: Instant,
+) -> bool {
+    let waiting: Vec<&str> = waiting.into_iter().collect();
+    clocks.retain(|(id, _)| waiting.contains(&id.as_str()));
+    for id in waiting {
+        if !clocks.iter().any(|(known, _)| known == id) {
+            clocks.push((id.to_owned(), now));
+        }
+    }
+    clocks
+        .iter()
+        .any(|(_, since)| now.duration_since(*since) < sheprd_client::COMMAND_TIMEOUT)
+}
+
+impl super::Endpoint {
+    /// Whether this endpoint is allowed to connect: enabled, not detached by
+    /// the user, and not suspended.
+    pub(crate) fn active(&self) -> bool {
+        self.enabled && !self.detached && !self.suspended()
+    }
+}
+
 impl SheprdWindow {
     /// `request`'s answer in `answer`'s slot once it has arrived, cleared
     /// from the selected connection's mailbox too so later updates do not
@@ -284,7 +337,16 @@ impl SheprdWindow {
         // The handle stops before the disconnect state reaches the inbox, so
         // `live` can still hold the lost connection's snapshot for a poll; the
         // outage is recorded as soon as the stop is seen.
-        if (self.live.snapshot.is_none() || endpoint.outage().is_some())
+        // Herdr 1 grants one API command per connection, so an activation
+        // queued behind `worktree.create` or `worktree.remove` cannot be
+        // answered until Git finishes. Its clock starts once nothing correlated
+        // is ahead, or once the client would have ended a request ahead of it.
+        let held = holds_activation(
+            &mut endpoint.answer_clocks,
+            waiting_requests(&self.live),
+            Instant::now(),
+        );
+        if (self.live.snapshot.is_none() || endpoint.outage().is_some() || held)
             && let Some(deadline) = &mut self.activation_deadline
         {
             *deadline = Instant::now() + ACTIVATION_TIMEOUT;
@@ -347,6 +409,12 @@ impl SheprdWindow {
             || self.live.activation.as_ref().is_some_and(|a| a.failed)
         {
             let device = self.endpoints[self.selected_endpoint].label.clone();
+            tracing::warn!(
+                category = "surface_activation",
+                local = self.selected_endpoint == 0,
+                failed = self.live.activation.as_ref().is_some_and(|a| a.failed),
+                "Surface activation unanswered; reconnecting"
+            );
             let error = match &self.live.error {
                 Some(reason) => fl!(
                     "endpoint-activation-failed-because",

@@ -144,9 +144,9 @@ pub struct LiveState {
     /// The `worktree.remove` a merged worktree cleanup is waiting on, in its
     /// own slot so it and an open dialog cannot take each other's answer.
     pub(crate) cleanup_response: Option<(String, Option<DialogResponse>)>,
-    /// The `worktree.create` a chosen landing waits on, also in its own slot:
-    /// the dialog's may be taken by a newer dialog once this one has closed.
-    pub(crate) landing_response: Option<(String, Option<DialogResponse>)>,
+    /// The request a background worktree creation waits on, in its own slot:
+    /// the dialog's is taken by whichever dialog opens next.
+    pub(crate) creation_response: Option<(String, Option<DialogResponse>)>,
     pub(crate) notifications: std::collections::VecDeque<crate::notifications::Notice>,
     pub(crate) notifications_lost: bool,
     outer_focused: Option<bool>,
@@ -250,7 +250,7 @@ impl Default for LiveState {
             script_response: None,
             editor_response: None,
             cleanup_response: None,
-            landing_response: None,
+            creation_response: None,
             notifications: Default::default(),
             notifications_lost: false,
             keyboard_report_all: false,
@@ -273,8 +273,8 @@ impl Default for LiveState {
 pub(crate) enum Answer {
     // keep-sorted start
     Cleanup,
+    Creation,
     Editor,
-    Landing,
     Script,
     // keep-sorted end
 }
@@ -326,7 +326,7 @@ impl LiveState {
         match answer {
             Answer::Cleanup => &mut self.cleanup_response,
             Answer::Editor => &mut self.editor_response,
-            Answer::Landing => &mut self.landing_response,
+            Answer::Creation => &mut self.creation_response,
             Answer::Script => &mut self.script_response,
         }
     }
@@ -399,7 +399,7 @@ impl LiveState {
             script_response,
             editor_response,
             cleanup_response,
-            landing_response,
+            creation_response,
             notifications,
             notifications_lost,
             outer_focused,
@@ -470,7 +470,7 @@ impl LiveState {
                 (Some((a, None)), Some((b, None))) => a == b,
                 (a, b) => a.is_none() && b.is_none(),
             }
-            && match (landing_response, &self.landing_response) {
+            && match (creation_response, &self.creation_response) {
                 (Some((a, None)), Some((b, None))) => a == b,
                 (a, b) => a.is_none() && b.is_none(),
             }
@@ -503,7 +503,7 @@ impl LiveState {
             &self.script_response,
             &self.editor_response,
             &self.cleanup_response,
-            &self.landing_response,
+            &self.creation_response,
         ]
         .into_iter()
         .flatten()
@@ -726,7 +726,7 @@ impl LiveState {
                     &mut self.script_response,
                     &mut self.editor_response,
                     &mut self.cleanup_response,
-                    &mut self.landing_response,
+                    &mut self.creation_response,
                 ]
                 .into_iter()
                 .flatten()
@@ -806,7 +806,7 @@ impl LiveState {
                     &mut self.script_response,
                     &mut self.editor_response,
                     &mut self.cleanup_response,
-                    &mut self.landing_response,
+                    &mut self.creation_response,
                 ]
                 .into_iter()
                     .flatten()

@@ -7,7 +7,7 @@ Sheprd window. It opens no socket or browser server on the remote host.
 
 Supported entrypoints are `tab [list]`, `tab close-finished [ID...] [--dry-run]`,
 `worktree status|mute|unmute|list|create|open|delete`,
-`notes list|get|set|clear`, `scripts setup|run`, `checkpoint restore`,
+`notes list|get|set|clear`, `progress`, `scripts setup|run`, `checkpoint restore`,
 `teleport --to HOST`, and `fan-out`. `--json` and `--window ID` are honored.
 Arbitrary `tab focus` and `tab close` remain refused (exit 8) on the remote shim.
 Archive scripts remain behind the worktree deletion dialog. The shim does

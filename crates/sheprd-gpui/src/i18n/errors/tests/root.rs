@@ -40,6 +40,7 @@ fn every_own_variant_has_a_message() {
         Error::CodeFileUnreadable,
         Error::ConnectionBusy,
         Error::ConnectionNotReady,
+        Error::CreationBusy,
         Error::DeletionLookup,
         Error::DetachedHead,
         Error::EmptyTabName,

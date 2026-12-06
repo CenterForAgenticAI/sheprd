@@ -31,6 +31,7 @@ mod polling;
 mod release;
 pub(crate) mod routes;
 mod selection;
+mod status;
 mod tailscale;
 mod wake;
 
@@ -115,6 +116,9 @@ pub(super) struct Endpoint {
     outage: Option<String>,
     detached: bool,
     initial_surface: bool,
+    /// When each correlated request ahead of activation was first seen
+    /// waiting; see [`polling::holds_activation`].
+    answer_clocks: Vec<(String, Instant)>,
     /// A `server.reload_config` waiting for this connection's surface; see
     /// [`Self::reload_config`]. It outlives a reconnection, since a dropped
     /// link can come back to the same daemon process.
@@ -215,6 +219,7 @@ impl Endpoint {
             outage: None,
             detached: false,
             initial_surface: false,
+            answer_clocks: Vec::new(),
             config_reload_pending: false,
             focus_requested: false,
             left_at: None,
@@ -234,6 +239,7 @@ impl Endpoint {
         self.toasts.entries.clear();
         self.connection.detach(false);
         self.initial_surface = false;
+        self.answer_clocks.clear();
         self.focus_requested = false;
         self.online_since = None;
         self.generation += 1;
@@ -501,68 +507,6 @@ impl Endpoint {
         let delay = self.base_retry_delay();
         let share = (self.attempts > 0).then(|| crate::stagger::share(&(&self.id, self.attempts)));
         delay - delay.mul_f32(share.unwrap_or(0.) / 4.)
-    }
-
-    fn suspended(&self) -> bool {
-        #[cfg(feature = "container")]
-        if crate::container::lifecycle::suspended(&self.connection.target) {
-            return true;
-        }
-        false
-    }
-
-    /// The endpoint's state as `herdr-gpui` commands report it, in English.
-    #[cfg(test)]
-    pub fn status(&self) -> &'static str {
-        self.status_with(
-            &self.live,
-            self.live.status.is_connected() && self.outage.is_none(),
-        )
-    }
-
-    pub(super) fn status_with(&self, live: &LiveState, online: bool) -> &'static str {
-        match self.state_with(live, online) {
-            "daemon-outdated" => "Herdr update needed", // i18n: data
-            "client-outdated" => "app update needed",   // i18n: data
-            state => state,
-        }
-    }
-
-    /// The endpoint's state as the device picker shows it.
-    #[cfg(test)]
-    pub fn status_label(&self) -> String {
-        self.status_label_with(
-            &self.live,
-            self.live.status.is_connected() && self.outage.is_none(),
-        )
-    }
-
-    pub(super) fn status_label_with(&self, live: &LiveState, online: bool) -> String {
-        fl!("endpoint-status", state = self.state_with(live, online))
-    }
-
-    /// Which of `endpoint-status`'s cases the endpoint is in.
-    fn state_with(&self, live: &LiveState, online: bool) -> &'static str {
-        if !self.enabled {
-            "disabled"
-        } else if self.suspended() {
-            "stopped"
-        } else if online {
-            "online"
-        } else if self.detached {
-            "detached"
-        } else if let Some(mismatch) = &self.version_mismatch {
-            // A refused handshake is an outage too, but says what fixes it.
-            match mismatch {
-                VersionMismatch::DaemonOutdated { .. } => "daemon-outdated",
-                VersionMismatch::ClientOutdated { .. } => "client-outdated",
-            }
-        } else if self.outage.is_some() || live.error.is_some() {
-            // Before `live`: a stopped handle can precede its disconnect state.
-            "reconnecting"
-        } else {
-            "connecting"
-        }
     }
 }
 

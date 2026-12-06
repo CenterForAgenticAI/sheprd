@@ -515,7 +515,11 @@ pub(crate) fn run_connection(
             }
             stream.write_all(&command.bytes)?;
             if let Some(request) = command.request {
-                tracing::trace!(category = "api", "request sent");
+                tracing::trace!(
+                    category = "api",
+                    method = request.method.as_str(),
+                    "request sent"
+                );
                 let pending = Pending {
                     id: request.id,
                     method: request.method,
@@ -805,12 +809,13 @@ impl Session {
                     let elapsed = p.started.elapsed();
                     let elapsed_ms = elapsed.as_millis() as u64;
                     let api_error = response.get("error").is_some_and(|error| !error.is_null());
+                    let method = p.method.as_str();
                     if api_error {
-                        tracing::warn!(elapsed_ms, "API request failed");
+                        tracing::warn!(elapsed_ms, method, "API request failed");
                     } else if elapsed > SLOW_REQUEST {
-                        tracing::warn!(elapsed_ms, api_error, "slow API request completed");
+                        tracing::warn!(elapsed_ms, method, "slow API request completed");
                     } else {
-                        tracing::trace!(elapsed_ms, api_error, "API request completed");
+                        tracing::trace!(elapsed_ms, method, "API request completed");
                     }
                     if let Some(b) = barrier.as_mut().filter(|_| to_barrier) {
                         if barrier::endpoint_busy(&response) {
