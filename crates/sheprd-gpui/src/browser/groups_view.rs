@@ -537,7 +537,6 @@ impl SheprdWindow {
     }
 
     /// The group `pick` is live in, if any.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn group_showing(&self, pick: &Pick, cx: &App) -> Option<GroupId> {
         self.group_slots()
             .into_iter()
@@ -550,7 +549,6 @@ impl SheprdWindow {
     }
 
     /// The pages live in some group, which the window presents.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn live_pages(&self, cx: &App) -> Vec<TabId> {
         self.drawn_group_slots()
             .into_iter()
@@ -790,7 +788,6 @@ impl SheprdWindow {
         if let Some(editor) = tab.place.editor() {
             self.ensure_editor_page(editor, window, cx);
         } else {
-            #[cfg(any(target_os = "macos", windows))]
             self.create_page(&tab, window, cx);
         }
         self.sync_address(group, Some(&tab), true, window, cx);

@@ -11,10 +11,11 @@ use crate::i18n::fl;
 use gpui::{App, Bounds, Entity, FocusHandle, Pixels, Point, ScrollHandle, Subscription};
 use sheprd_client::protocol::ClientShellSnapshot;
 
-/// What an open menu covers, as its last frame laid it out. Windows pages
-/// draw above GPUI and would hide it, so the ones it covers hide instead.
-/// Tests and native checks read it too, to find the menu in the window.
-#[cfg(any(windows, test, feature = "integration-test"))]
+/// What an open menu covers, as its last frame laid it out. Embedded pages on
+/// Windows and Linux draw above GPUI and would hide it, so the ones it covers
+/// hide instead. Tests and native checks read it too, to find the menu in the
+/// window.
+#[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) enum Cover {
     /// Not laid out yet.
@@ -26,7 +27,7 @@ pub(crate) enum Cover {
     Panel(Bounds<Pixels>),
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(not(target_os = "macos"), test))]
 impl Cover {
     /// Whether a page drawn at `page` would hide this menu. Before the menu
     /// is laid out nothing is, so pages keep showing for that one frame.
@@ -40,7 +41,7 @@ impl Cover {
 
     /// This cover if it was measured for `open`, the page open now; one
     /// measured for another page is stale until this one is laid out.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn settled(self, measured_for: Option<Page>, open: Option<Page>) -> Self {
         if measured_for == open {
             self
@@ -56,8 +57,8 @@ pub(crate) struct MenuState {
     pub(crate) application_bar: crate::menus::in_window::Geometry,
     /// How the open popup, or the dimming a closed dialog left, moves.
     pub(crate) appear: super::appear::Appear,
-    /// Written by the menu's layout, read when presenting Windows pages.
-    #[cfg(any(windows, test, feature = "integration-test"))]
+    /// Written by the menu's layout, read when presenting Windows/Linux pages.
+    #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
     pub(crate) cover: std::rc::Rc<std::cell::Cell<Cover>>,
     pub(super) device_setup: Option<super::devices::Setup>,
     /// The provider whose Settings tab Add Device last asked for. Unit tests
@@ -401,7 +402,7 @@ impl MenuState {
             application: None,
             application_bar: Default::default(),
             appear: Default::default(),
-            #[cfg(any(windows, test, feature = "integration-test"))]
+            #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
             cover: Default::default(),
             device_setup: None,
             #[cfg(all(test, feature = "cloud"))]
@@ -517,7 +518,7 @@ impl MenuState {
 
     pub fn reset(&mut self) {
         self.application = None;
-        #[cfg(any(windows, test, feature = "integration-test"))]
+        #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         self.cover.set(Cover::Unknown);
         self.device_setup = None;
         self.wsl_setup = None;

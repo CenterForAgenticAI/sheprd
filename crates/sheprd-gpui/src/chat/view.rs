@@ -652,22 +652,14 @@ impl SheprdWindow {
     /// The check that asks for another frame when this chat's pages moved
     /// into or out of view; see [`super::page`].
     fn chat_pages_check(&self, chat: &ChatPane) -> Option<AnyElement> {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            if chat.pages.is_empty() {
-                return None;
-            }
-            let ids = chat.pages.iter().map(|page| page.id).collect();
-            Some(
-                self.chat_pages_settle(ids, self.chats.presented.clone(), super::page::PAGE_HEIGHT)
-                    .into_any_element(),
-            )
+        if chat.pages.is_empty() {
+            return None;
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = chat;
-            None
-        }
+        let ids = chat.pages.iter().map(|page| page.id).collect();
+        Some(
+            self.chat_pages_settle(ids, self.chats.presented.clone(), super::page::PAGE_HEIGHT)
+                .into_any_element(),
+        )
     }
 
     /// The terminal's background where no page shows, for the window's

@@ -52,6 +52,8 @@ impl SheprdWindow {
         };
         // Found by what looks for main windows, whatever the window's root.
         super::main_window::MainWindow::register(window, cx);
+        #[cfg(target_os = "linux")]
+        crate::browser::linux::observe_window(window);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // Created by the first window; each later one shares its PR answers.
