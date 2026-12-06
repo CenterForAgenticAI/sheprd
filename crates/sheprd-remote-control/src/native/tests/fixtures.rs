@@ -132,6 +132,7 @@ pub(super) fn home() -> Home {
         last_turn_ended_ms: None,
         agent: "Claude".into(),
         usage_percent: Some(42),
+        running: 1,
     };
     let pull_requests = PullRequests {
         boot_id: "b".into(),

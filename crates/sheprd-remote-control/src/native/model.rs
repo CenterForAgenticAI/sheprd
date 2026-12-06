@@ -205,6 +205,15 @@ pub(crate) struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_turn_ended_ms: Option<u64>,
     pub(crate) usage_percent: Option<u8>,
+    /// Work its agent started that still runs after its turn, such as a
+    /// background shell, so its row keeps working; absent when none runs,
+    /// and from older computers.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) running: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -454,6 +463,7 @@ impl From<Summary> for ChatSummary {
             turn_started_ms: summary.turn_started_ms,
             last_turn_ended_ms: summary.last_turn_ended_ms,
             usage_percent: summary.usage_percent,
+            running: summary.running,
         }
     }
 }

@@ -233,9 +233,17 @@ public struct Home: Codable, Hashable, Sendable {
         /// When the latest turn ended; absent from older computers.
         public var lastTurnEndedMs: UInt64?
         public var usagePercent: Int?
+        /// Work the agent started that runs on past its turn, such as a
+        /// background shell; absent when none runs, and from older
+        /// computers.
+        public var running: Int? = nil
+
+        /// Something the agent started still runs, though its turn may
+        /// have ended: the row keeps its working mark until it ends.
+        public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, question, questions
+            case connected, status, question, questions, running
             case lastText = "last_text"
             case firstPrompt = "first_prompt"
             case rowSummary = "row_summary"

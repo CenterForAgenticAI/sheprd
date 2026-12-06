@@ -66,7 +66,8 @@
               "questions": 1,
               "last_text": "Added Equalize Splits.",
               "turn_started_ms": 1761670000000,
-              "usage_percent": 42
+              "usage_percent": 42,
+              "running": 1
             }
           },
           {
