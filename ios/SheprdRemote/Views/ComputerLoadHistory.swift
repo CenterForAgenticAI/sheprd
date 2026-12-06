@@ -34,6 +34,11 @@ struct ComputerLoadHistorySection: View {
                     LoadBars(label: "Memory", values: history.memory, history: history)
                 } else if let problem = problems[range] {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
+                } else if !online {
+                    // Nothing asks while the computer is out of reach, so
+                    // a spinner would never end.
+                    Text("This range shows once the computer is back online.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 } else {
                     HStack {
                         Spacer()
