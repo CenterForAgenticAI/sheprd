@@ -32,12 +32,13 @@ public struct TermEcho: Sendable {
     public init() {}
 
     /// What the strip shows: the typed characters, with backspaces taking
-    /// back the ones before them, and `⌫` for one that reaches further.
+    /// back the ones before them. Backspaces reaching past what is on the
+    /// line show nothing, rather than cluttering the strip with `⌫`.
     public var text: String {
         var shown: [Character] = []
         for entry in entries {
             guard let glyph = entry.glyph else {
-                if let last = shown.last, last != "⌫" { shown.removeLast() } else { shown.append("⌫") }
+                if !shown.isEmpty { shown.removeLast() }
                 continue
             }
             shown.append(contentsOf: glyph)

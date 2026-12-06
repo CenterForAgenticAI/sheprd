@@ -43,12 +43,22 @@ struct TermEchoTests {
         #expect(echo.text.isEmpty)
     }
 
-    @Test func backspaceTakesBackWhatItCanAndMarksTheRest() {
+    @Test func backspaceTakesBackWhatItCanAndIgnoresTheRest() {
         var echo = TermEcho()
         echo.queue(.keys(["a", "b", "backspace"]), at: at(0))
         #expect(echo.text == "a")
         echo.queue(.keys(["backspace", "backspace", "ctrl+c", "up"]), at: at(10))
-        #expect(echo.text == "⌫")
+        #expect(echo.text.isEmpty)
+    }
+
+    @Test func typingAfterLeadingBackspacesShowsOnlyNewText() {
+        var echo = TermEcho()
+        echo.queue(.keys(Array(repeating: "backspace", count: 5)), at: at(0))
+        #expect(echo.text.isEmpty)
+        echo.queue(.keys(["e", "n", "space", "C", "L", "I"]), at: at(10))
+        #expect(echo.text == "en CLI")
+        echo.queue(.keys(["backspace"]), at: at(20))
+        #expect(echo.text == "en CL")
     }
 
     @Test func aFailedRequestDropsEverything() {
