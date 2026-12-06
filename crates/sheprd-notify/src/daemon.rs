@@ -69,11 +69,13 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
     let herdr_config = sheprd_client::local_path::herdr_config_path(sheprd_client::local_var);
     let files = Config::files(&paths.config, &herdr_config).to_vec();
     let mut config = Watched::new(files, move || {
-        Config::load(&config_dir, &herdr_config).unwrap_or_else(|error| {
-            tracing::warn!(%error, "Cannot read Sheprd's settings; using the defaults");
-            Config::default()
-        })
+        Config::load(&config_dir, &herdr_config)
+            .map_err(|error| tracing::warn!(%error, "Cannot read Sheprd's settings"))
+            .ok()
     });
+    // Settings that fail to read never stand in for the user's: the last
+    // ones read stay, and before any could be read nothing posts.
+    let mut settled: Option<Config> = None;
     let mutes_path = paths.mutes();
     let mut mutes = Watched::new(vec![mutes_path.clone()], move || Mutes::load(&mutes_path));
     let tabs_path = paths.saved_tabs();
@@ -113,7 +115,14 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
             }
             return Ok(());
         }
-        let config = config.current().clone();
+        if let Some(read) = config.current() {
+            settled = Some(read.clone());
+        }
+        let Some(config) = settled.clone() else {
+            core = None;
+            heard = Heard::default();
+            continue;
+        };
         let settings = config.notifications;
         if !settings.background() {
             // Off: let go of the core and start afresh when turned on.

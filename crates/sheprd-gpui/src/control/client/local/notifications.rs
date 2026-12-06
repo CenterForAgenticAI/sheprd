@@ -14,7 +14,7 @@ pub(in crate::control::client) fn status() -> crate::Result<Output> {
         )?
         .nothing());
     };
-    let output = sheprd_client::new_command(&daemon)
+    let output = crate::window::system_notifications::daemon_command(&daemon)
         .args(["status", "--json"])
         .stdin(std::process::Stdio::null())
         .output()?;

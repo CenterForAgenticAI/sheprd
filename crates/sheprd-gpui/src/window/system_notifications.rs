@@ -19,7 +19,7 @@ mod core;
 mod freedesktop;
 mod post_helper;
 pub(crate) use background::{
-    ServiceState, follow_settings, hold_posting, open_waiting_click, programs,
+    ServiceState, daemon_command, follow_settings, hold_posting, open_waiting_click, programs,
     refresh_service_state, service_state, sync_service,
 };
 pub(crate) use post_helper::run_helper as run_post_helper;
@@ -163,6 +163,11 @@ pub(crate) fn install(cx: &mut App) {
     install_registry(cx);
     // The daemon that posts while the app is closed follows the settings.
     sync_service(cx);
+    // It posts again once no main window does, though Settings stays open.
+    cx.on_window_closed(|cx, _| {
+        background::release_posting_without_windows(cx);
+    })
+    .detach();
     // It posts as the app but never asks for permission, so the app asks as
     // it starts with notices going to the OS, as a new setup does.
     #[cfg(any(target_os = "macos", windows))]

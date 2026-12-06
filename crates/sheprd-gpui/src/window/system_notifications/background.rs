@@ -67,6 +67,28 @@ pub(crate) fn hold_posting(cx: &mut App) {
     .detach();
 }
 
+/// A command running the daemon at `daemon` with the settings the app
+/// reads: a configuration folder the app adopted from the login shell
+/// (`XDG_CONFIG_HOME`) is passed on, since a desktop launch may lack it.
+pub(crate) fn daemon_command(daemon: &std::path::Path) -> std::process::Command {
+    let mut command = sheprd_client::new_command(daemon);
+    if let Some(config_home) = sheprd_client::local_var("XDG_CONFIG_HOME") {
+        command.env("XDG_CONFIG_HOME", config_home);
+    }
+    command
+}
+
+/// Lets go of the posting lock once the last main window closed: Settings
+/// may keep the process running, but only main windows post, so the daemon
+/// takes over. A main window that hears its agents takes it again.
+pub(crate) fn release_posting_without_windows(cx: &mut App) {
+    if MainWindow::all(cx).is_empty() && cx.has_global::<Background>() {
+        let background = cx.global_mut::<Background>();
+        background._posting = None;
+        background.asked = false;
+    }
+}
+
 /// The daemon and the app's executable it posts through, when the daemon
 /// ships beside the app.
 pub(crate) fn programs() -> Option<(PathBuf, PathBuf)> {
@@ -94,7 +116,7 @@ pub(crate) fn sync_service(cx: &App) {
             tracing::debug!("sheprd-notify is not beside the app; skipping its service");
             return;
         };
-        let output = sheprd_client::new_command(&daemon)
+        let output = daemon_command(&daemon)
             .arg("sync-service")
             .arg("--app")
             .arg(&app)
@@ -168,7 +190,7 @@ fn ask_state() -> ServiceState {
     let Some((daemon, _)) = programs() else {
         return ServiceState::Missing;
     };
-    let report = sheprd_client::new_command(&daemon)
+    let report = daemon_command(&daemon)
         .args(["status", "--json"])
         .stdin(std::process::Stdio::null())
         .output()
