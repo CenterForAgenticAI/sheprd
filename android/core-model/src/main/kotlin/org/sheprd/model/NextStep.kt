@@ -63,6 +63,25 @@ data class NextStep(
             return latest(transcript.entries)?.takeIf { it.entry != dismissedEntry }
         }
 
+        /** The most characters a notification action's title shows before it would be cut. */
+        const val ACTION_TITLE_CHARS = 40
+
+        /**
+         * A finished turn's notification text with the suggestion its action sends, whole:
+         * the action's title may not show it all, and a tap sends every word.
+         */
+        fun notificationBody(body: String, next: String?): String =
+            if (next == null) body else "$body\nNext: $next"
+
+        /**
+         * The notification action's title: "↑ Commit and open a PR" when the suggestion fits,
+         * else "↑ Send next step", never a cut-short text whose hidden rest a tap would send.
+         */
+        fun actionTitle(next: String): String {
+            val text = next.replace(Regex("\\s+"), " ").trim()
+            return if (text.codePointCount(0, text.length) <= ACTION_TITLE_CHARS) "↑ $text" else "↑ Send next step"
+        }
+
         private val Transcript.isTurnEnded: Boolean
             get() = status == TranscriptStatus.Idle && !answering && permissions.isEmpty() && queued.isEmpty()
     }

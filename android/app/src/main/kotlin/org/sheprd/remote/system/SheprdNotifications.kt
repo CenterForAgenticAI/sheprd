@@ -18,6 +18,7 @@ import org.sheprd.model.AgentMessage
 import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatLink
 import org.sheprd.model.LiveActivityStyle
+import org.sheprd.model.NextStep
 import org.sheprd.model.PermissionKind
 import org.sheprd.model.SealedAlert
 import org.sheprd.remote.MainActivity
@@ -48,7 +49,6 @@ object SheprdNotifications {
     const val ACTION_NEXT = "org.sheprd.remote.ACTION_NEXT"
 
     /** The most characters of a suggestion a notification action's title shows. */
-    private const val NEXT_TITLE_CHARS = 40
 
     private const val LIVE_NOTIFICATION_ID = 4100
     private const val TEST_NOTIFICATION_ID = 4199
@@ -125,8 +125,8 @@ object SheprdNotifications {
         )
             .setSmallIcon(R.drawable.ic_sheprd_tile)
             .setContentTitle(title)
-            .setContentText(shownBody)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(shownBody))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setContentIntent(openPending)
             .setOngoing(focus.working)
             .setOnlyAlertOnce(!focus.needsYou)
@@ -254,7 +254,7 @@ object SheprdNotifications {
         // The suggestion its action sends, shown whole in the body (as on iOS):
         // the action's title may be cut short, and a tap sends every word.
         val next = alert.nextStep.takeIf { !isPrivate && kind == SealedAlert.Kind.TURN_ENDED }
-        val shownBody = if (next == null) body else "$body\nNext: $next"
+        val shownBody = NextStep.notificationBody(body, next)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
@@ -274,8 +274,8 @@ object SheprdNotifications {
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_sheprd_tile)
             .setContentTitle(title)
-            .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentText(shownBody)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(shownBody))
             .setContentIntent(openPending)
             .setAutoCancel(true)
             .setVisibility(
@@ -323,7 +323,7 @@ object SheprdNotifications {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
                 builder.addAction(
-                    NotificationCompat.Action.Builder(0, nextActionTitle(next), nextPi)
+                    NotificationCompat.Action.Builder(0, NextStep.actionTitle(next), nextPi)
                         .setAuthenticationRequired(true)
                         .build(),
                 )
@@ -383,16 +383,6 @@ object SheprdNotifications {
     /** Clears notifications for a chat when a sealed `clear` push arrives. */
     fun cancelChatAlert(context: Context, deviceId: String, pane: String) {
         NotificationManagerCompat.from(context).cancel(alertNotificationId(deviceId, pane))
-    }
-
-    /**
-     * "↑ Commit and open a PR" when the suggestion fits a notification action,
-     * else "↑ Send next step": never a cut-short text whose hidden rest a tap
-     * would send. The body shows the whole suggestion either way.
-     */
-    internal fun nextActionTitle(next: String): String {
-        val text = next.replace(Regex("\\s+"), " ").trim()
-        return if (text.codePointCount(0, text.length) <= NEXT_TITLE_CHARS) "↑ $text" else "↑ Send next step"
     }
 
     private fun alertNotificationId(deviceId: String, pane: String): Int =

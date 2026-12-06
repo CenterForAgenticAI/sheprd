@@ -175,4 +175,16 @@ class NextStepTests {
             ).nextStep,
         )
     }
+
+    @Test
+    fun theNotificationShowsTheWholeSuggestionItsActionSends() {
+        val long = "Commit, push over HTTPS, open the pull request against main, and watch CI"
+        assertEquals("↑ Send next step", NextStep.actionTitle(long))
+        assertEquals("Tests pass.\nNext: $long", NextStep.notificationBody("Tests pass.", long))
+        assertEquals("↑ Commit and open a PR", NextStep.actionTitle("Commit  and open\na PR"))
+        assertEquals("Tests pass.", NextStep.notificationBody("Tests pass.", null))
+        val fits = "x".repeat(NextStep.ACTION_TITLE_CHARS)
+        assertEquals("↑ $fits", NextStep.actionTitle(fits))
+        assertEquals("↑ Send next step", NextStep.actionTitle(fits + "y"))
+    }
 }
