@@ -73,6 +73,8 @@ final class AppModel {
     /// The workspace a tab on Home asked to go to; the root view shows it
     /// and clears it.
     var pendingWorkspace: WorkspaceKey?
+    /// A computer whose page the Workspaces tab opens, as an agent asked.
+    var pendingComputer: String?
     /// The computer of the workspace or tab last opened, which a new
     /// workspace starts on. Kept on this phone across launches.
     @ObservationIgnored var recentDevice = UserDefaults.standard.string(forKey: "recentDevice") {

@@ -23,6 +23,8 @@ data class Computer(
     val via: String? = null,
     /** Saved relay route metadata for reaching this computer off-LAN. */
     val relay: RelayRecord? = null,
+    /** Whether its person turned off its agents driving this app (`sheprd phone`). */
+    @SerialName("agents_off") val agentsOff: Boolean = false,
 ) {
     /**
      * Ordered candidate HTTPS origins to dial: last-good origin first, then saved origins,
