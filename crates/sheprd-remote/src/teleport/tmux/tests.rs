@@ -1,12 +1,15 @@
 use super::*;
 use crate::teleport::launch::Work;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use sheprd_core_client::wire::StatusState;
 
 /// IDs of two Sheprd tmux sessions, as the adapter names them.
 pub(in crate::teleport) const SHELL: &str = "tmux-00000000-0000-4000-8000-000000000001";
 pub(in crate::teleport) const CLAUDE: &str = "tmux-00000000-0000-4000-8000-000000000002";
 /// PIDs past any system's limit, so `/proc` never describes them.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const SHELL_PID: u32 = 4_194_398;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const CLAUDE_PID: u32 = 4_194_399;
 
 fn section(id: &str, lines: &[&str]) -> String {
@@ -103,6 +106,7 @@ fn a_program_that_cannot_be_read_is_never_taken_for_a_shell() {
 /// A host whose `tmux` and `ps` are scripts: tmux knows [`SHELL`], at a
 /// prompt, and [`CLAUDE`], running Claude Code, and logs each call to
 /// `$HOME/tmux-calls`. Claude Code's record of its process is in place.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::teleport) fn fake_tmux(home: &std::path::Path) {
     use std::os::unix::fs::PermissionsExt;
     let bin = home.join(".local/bin");
@@ -147,6 +151,7 @@ esac
     .unwrap();
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::teleport) fn tmux_calls(home: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(home.join("tmux-calls"))
         .unwrap_or_default()
@@ -155,6 +160,7 @@ pub(in crate::teleport) fn tmux_calls(home: &std::path::Path) -> Vec<String> {
         .collect()
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::teleport) fn host(home: &std::path::Path) -> Host {
     let mut host = Host::new(&sheprd_client::ConnectTarget::Local).unwrap();
     host.env = vec![("HOME".into(), home.to_string_lossy().into_owned())];

@@ -111,14 +111,14 @@ pub enum Error {
     #[error("The pane is in {path}, outside its space's checkout; change back into it first")]
     OutsideCheckout { path: String },
     // keep-sorted start
-    #[error(transparent)]
-    Arrival(#[from] super::arrival::Error),
     /// tmux on a host without `/proc` gives a program's arguments joined
     /// by spaces, so they cannot run it again as they were.
     #[error(
         "{program}'s arguments in a tmux tab cannot be read exactly on {host}; end it or start it again after the move"
     )]
     ArgumentsJoined { program: String, host: String },
+    #[error(transparent)]
+    Arrival(#[from] super::arrival::Error),
     /// The destination opens new workspaces in Herdr 2, whose core did not
     /// answer there.
     #[error("Herdr 2 is not running on {host}, where the work would open")]

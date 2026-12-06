@@ -1,6 +1,9 @@
 use super::*;
-use crate::teleport::tmux::tests::{CLAUDE, SHELL, fake_tmux, tmux_calls};
+use crate::teleport::tmux::tests::{CLAUDE, SHELL};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::teleport::tmux::tests::{fake_tmux, tmux_calls};
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn core_calls(home: &std::path::Path) -> Vec<String> {
     std::fs::read_to_string(home.join("calls"))
         .unwrap_or_default()
