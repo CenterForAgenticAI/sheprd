@@ -87,6 +87,13 @@ translucency, and shadows disabled. macOS supplies the outer mask. The bundle's
 display name is Sheprd and executable is `sheprd`; its deployed
 `so.pen.herdr-gpui` identity is retained for in-place updates.
 
+The standard macOS 26+ app uses `sheprd-ember.svg` for dark icons, with an
+orange paw on charcoal. Choose **System Settings → Appearance → Icon & widget
+style → Dark**, then **Always** or **Auto**. The default appearance uses the
+cream paw on orange. Worktree builds keep their berry-red tile in both styles.
+
+![Default and dark macOS icon appearances, rendered with Icon Composer](../../docs/screenshots/rebranding/macos-icon-appearances.png)
+
 ### Linux and Windows
 
 The Linux circle is 896px across, with a 64px transparent margin on the 1024px

@@ -50,17 +50,28 @@ func render(_ source: String, pixels: Int, macOS: Bool) throws -> Data {
   return png
 }
 
-// Icon Composer keeps the original gradient and cream mark as a full-bleed
-// vector layer. The system supplies its mask; no extra glass/shadow treatment.
+// Icon Composer selects the full-bleed vector for the system's icon appearance.
+// macOS supplies the mask; no extra glass/shadow treatment.
 func compileAssetCatalog(name: String, worktree: Bool) throws {
   let document = temporary.appendingPathComponent("\(name)/Sheprd.icon")
   try FileManager.default.createDirectory(at: document.appendingPathComponent("Assets"), withIntermediateDirectories: true)
   try artwork("sheprd-avatar.svg", worktree: worktree)
     .write(to: document.appendingPathComponent("Assets/paw.svg"), atomically: true, encoding: .utf8)
+  var layer: [String: Any] = ["glass": false, "name": "Sheprd paw"]
+  if worktree {
+    layer["image-name"] = "paw.svg"
+  } else {
+    try FileManager.default.copyItem(at: assets.appendingPathComponent("sheprd-ember.svg"),
+                                     to: document.appendingPathComponent("Assets/ember.svg"))
+    layer["image-name-specializations"] = [
+      ["value": "paw.svg"],
+      ["appearance": "dark", "value": "ember.svg"],
+    ]
+  }
   let manifest: [String: Any] = [
     "fill": ["solid": worktree ? "srgb:0.60000,0.12157,0.26275,1.00000" : "srgb:0.83922,0.37255,0.16471,1.00000"],
     "groups": [[
-      "layers": [["glass": false, "image-name": "paw.svg", "name": "Sheprd paw"]],
+      "layers": [layer],
       "shadow": ["kind": "none", "opacity": 0.0],
       "specular": false,
       "translucency": ["enabled": false, "value": 0.0],
