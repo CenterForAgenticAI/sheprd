@@ -136,13 +136,9 @@ final class AgentControl {
             banner = Banner(computer: model.displayName(computer), text: text, note: true, from: from, device: computer.device)
             answer(.done(state(for: computer, model: model)))
         case let .paste(text, from):
-            guard AgentCommand.validPaste(text) else { return answer(.refused(.other)) }
-            // On this phone alone, not through Universal Clipboard, and
-            // only for a while: it may be a token.
-            UIPasteboard.general.setItems(
-                [[UTType.utf8PlainText.identifier: text]],
-                options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(AgentCommand.pasteLifetime)]
-            )
+            guard Self.copy(text, to: .general, while: UIApplication.shared.applicationState) else {
+                return answer(.refused(.other))
+            }
             log.notice("an agent on \(computer.name, privacy: .public) put \(text.count) characters on the clipboard")
             // Says what happened without repeating the text, which may be
             // a secret on a screen others can see.
@@ -181,6 +177,16 @@ final class AgentControl {
             banner = Banner(computer: model.displayName(computer), text: "Opened by an agent on \(model.displayName(computer))", note: false)
             answerAfterNavigation(computer, model: model, answer: answer)
         }
+    }
+
+    /// Only change the clipboard while the person can see the confirmation.
+    static func copy(_ text: String, to pasteboard: UIPasteboard, while state: UIApplication.State) -> Bool {
+        guard state == .active, AgentCommand.validPaste(text) else { return false }
+        pasteboard.setItems(
+            [[UTType.utf8PlainText.identifier: text]],
+            options: [.localOnly: true, .expirationDate: Date().addingTimeInterval(AgentCommand.pasteLifetime)]
+        )
+        return true
     }
 
     /// A tap on `banner`: dismisses it and opens the chat or terminal of

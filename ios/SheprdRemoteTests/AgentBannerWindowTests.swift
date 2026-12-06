@@ -8,6 +8,18 @@ import XCTest
 /// own buttons, Close and Open chat, take no touch at all.
 @MainActor
 final class AgentBannerWindowTests: XCTestCase {
+    func testOnlyAnActiveAppCanReplaceClipboardText() {
+        let board = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: board.name) }
+        board.string = "Original"
+        for state in [UIApplication.State.background, .inactive] {
+            XCTAssertFalse(AgentControl.copy("Replacement", to: board, while: state))
+            XCTAssertEqual(board.string, "Original")
+        }
+        XCTAssertTrue(AgentControl.copy("Replacement", to: board, while: .active))
+        XCTAssertEqual(board.string, "Replacement")
+    }
+
     func testPasteConfirmationTemporarilyTakesPrecedenceOverGuide() {
         let agents = AgentControl()
         let guide = AgentControl.Banner(computer: "Mac A", text: "Look here", note: true, from: .chat(pane: "a"))
