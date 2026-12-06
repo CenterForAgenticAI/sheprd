@@ -40,6 +40,19 @@ struct ComputerScreen: View {
                 .listRowBackground(Color.clear)
             }
             ComputerTagsSection(computer: computer)
+            // The sizes do not change, so a cached home still tells them
+            // while the computer is offline.
+            if let load = machine?.home?.load, load.cores != nil || load.memoryTotal != nil {
+                Section("Hardware") {
+                    if let cores = load.cores {
+                        LabeledContent("Cores", value: cores.formatted())
+                    }
+                    if let memory = load.memoryTotal {
+                        LabeledContent("Memory", value: memory)
+                    }
+                }
+            }
+            ComputerLoadHistorySection(device: device)
             Section {
                 ForEach(addresses, id: \.origin) { address in
                     LabeledContent {
