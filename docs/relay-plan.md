@@ -490,7 +490,7 @@ relays = []   # none (the default): LAN and Tailscale only
   to each paired computer (`PUT /api/relay/shared`). The computer keeps it
   as the source `phone:DEVICE`, beside the relays other computers share,
   and listens there. Removing the relay sends the shorter list. When the
-  phone is unpaired, its source is dropped on the daemon's next sweep. A
+  phone is unpaired, the daemon drops its source on revocation. A
   token goes only to an `https` relay.
 - Adding an endpoint calls `/v1/info` first. Settings refuses a relay that
   does not answer or speaks another protocol version, and asks for the

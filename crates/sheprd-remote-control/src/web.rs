@@ -663,6 +663,7 @@ impl IntoResponse for ApiError {
             // An offer this computer cannot keep, such as a bad address or
             // too many sources, is the phone's to change.
             Self::SharedRelays(crate::relay::shared::Error::Offer(_)) => StatusCode::BAD_REQUEST,
+            Self::SharedRelays(crate::relay::shared::Error::Revoked) => StatusCode::UNAUTHORIZED,
             Self::SharedRelays(_) => StatusCode::INTERNAL_SERVER_ERROR,
             Self::App(_) | Self::Upload(uploads::Error::Write(_)) => {
                 StatusCode::INTERNAL_SERVER_ERROR

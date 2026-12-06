@@ -85,8 +85,10 @@ pub(super) async fn share(
         relays: phone.relays,
         tokens: phone.tokens,
     };
-    let listened = tokio::task::spawn_blocking(move || relay.share(offer))
-        .await
-        .map_err(|_| ApiError::NotFound)??;
+    let listened = tokio::task::spawn_blocking(move || {
+        relay.share_if(offer, || state.auth().devices().get(&device).is_some())
+    })
+    .await
+    .map_err(|_| ApiError::NotFound)??;
     Ok(Json(serde_json::json!({ "relays": listened })))
 }

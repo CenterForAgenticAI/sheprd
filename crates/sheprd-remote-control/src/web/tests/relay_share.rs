@@ -40,20 +40,31 @@ async fn a_phones_private_relay_and_token_are_kept_as_its_own_source() {
     assert!(kept.contains(&source), "{kept}");
     assert!(kept.contains("0123456789abcdef-private"));
 
-    // While the phone stays paired its relays stay; once it is gone, so
-    // are they and their token.
-    let relay = state.relay.clone().unwrap();
-    let still = source.clone();
-    tokio::task::spawn_blocking(move || relay.keep_sources(|kept| kept == still))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(std::fs::read_to_string(&file).unwrap().contains(&source));
-    let relay = state.relay.clone().unwrap();
-    tokio::task::spawn_blocking(move || relay.keep_sources(|source| !source.starts_with("phone:")))
-        .await
-        .unwrap()
-        .unwrap();
+    // Start the production revocation watcher. Removing the device must
+    // retire its offer without waiting for the hourly sweep.
+    let relay = state.relay.as_ref().unwrap();
+    let (_stop, stopped) = tokio::sync::watch::channel(false);
+    relay.start(crate::relay::tests::served(dir.path(), &state).0, stopped);
+    assert!(relay.info().is_some());
+    assert!(state.auth().revoke(&device).unwrap());
+    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        while relay.info().is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // The device extractor ran before revoke, but the PUT was delayed.
+    let stale = relay::share(
+        axum::extract::State(state.clone()),
+        Device(device),
+        axum::Json(serde_json::from_value(body).unwrap()),
+    )
+    .await
+    .unwrap_err()
+    .into_response();
+    assert_eq!(stale.status(), StatusCode::UNAUTHORIZED);
     let kept = std::fs::read_to_string(&file).unwrap();
     assert!(!kept.contains("private"), "{kept}");
 }
