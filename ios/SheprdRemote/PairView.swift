@@ -60,6 +60,9 @@ struct PairView: View {
             }
         }
         .onDisappear { pairing.cancel() }
+        #if DEBUG
+        .task { if UserDefaults.standard.bool(forKey: "openServerDeploy") { deployingServer = true } }
+        #endif
         .sheet(isPresented: $deployingServer) {
             ServerDeployView()
         }

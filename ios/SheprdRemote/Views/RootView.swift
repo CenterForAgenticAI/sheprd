@@ -284,6 +284,9 @@ extension RootView {
             try? await Task.sleep(for: .seconds(2))
             model.open(url)
         }
+        if defaults.bool(forKey: "openPair") {
+            window.pairing = true
+        }
         switch defaults.string(forKey: "tab") {
         case "workspaces": tab = .workspaces
         case "pullRequests": tab = .pullRequests

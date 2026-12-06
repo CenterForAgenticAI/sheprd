@@ -118,6 +118,21 @@ pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, cx: &mut App) {
 }
 
 impl SettingsWindow {
+    pub(in crate::settings_window) fn refresh_server_deploy_appearance(
+        &self,
+        cx: &mut Context<Self>,
+    ) {
+        let sd = &self.remote.server_deploy;
+        for input in [&sd.token_input, &sd.name_input, &sd.domain_input]
+            .into_iter()
+            .flatten()
+        {
+            input.update(cx, |input, cx| {
+                input.set_appearance(self.config.ui.clone(), self.theme.clone(), cx);
+            });
+        }
+    }
+
     /// Initializes inputs and loads any saved DigitalOcean token + account
     /// catalog off the UI thread when entering `Section::ServerDeploy`.
     pub(in crate::settings_window) fn open_server_deploy(&mut self, cx: &mut Context<Self>) {

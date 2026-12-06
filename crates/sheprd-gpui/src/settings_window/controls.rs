@@ -242,6 +242,7 @@ impl SettingsWindow {
         self.sync_px0_field(cx);
         self.sync_chat_env_field(cx);
         self.sync_remote_fields(cx);
+        self.refresh_server_deploy_appearance(cx);
         #[cfg(feature = "cloud")]
         self.sync_cloud_fields(cx);
         if let Some(edit) = &self.number_edit {

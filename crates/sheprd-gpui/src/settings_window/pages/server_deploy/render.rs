@@ -29,9 +29,15 @@ impl SettingsWindow {
         } else {
             fl!("server-deploy-token-needed")
         };
-        let mut token_controls = div().row().items_center().gap(px(6.));
+        let mut token_controls = div()
+            .row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .pb(px(10.));
         if let Some(input) = &sd.token_input {
-            token_controls = token_controls.child(div().w(px(210.)).child(input.clone()));
+            token_controls =
+                token_controls.child(div().flex_1().min_w(px(180.)).child(input.clone()));
         }
         token_controls = token_controls
             .child(
@@ -77,16 +83,17 @@ impl SettingsWindow {
                 None,
             ))
             .child(
-                ui::card(theme).child(
-                    ui::row(
-                        theme,
-                        "server-deploy-token",
-                        fl!("server-deploy-token-label"),
+                ui::card(theme)
+                    .child(
+                        ui::row(
+                            theme,
+                            "server-deploy-token",
+                            fl!("server-deploy-token-label"),
+                        )
+                        .description(token_desc)
+                        .last(),
                     )
-                    .description(token_desc)
-                    .last()
-                    .control(token_controls),
-                ),
+                    .child(token_controls),
             );
 
         // 2. Beefy presets + all sizes up to the biggest droplets + region
