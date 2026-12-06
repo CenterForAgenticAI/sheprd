@@ -53,6 +53,7 @@ mod reconnecting;
 mod regions;
 mod rename_offer;
 mod render;
+mod update_actions;
 pub(crate) use render::NoticeCard;
 mod report_issue;
 mod select_hint;

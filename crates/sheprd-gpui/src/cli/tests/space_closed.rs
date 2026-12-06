@@ -1,11 +1,6 @@
 use super::*;
 use crate::control::protocol::work::{ClosedFilter, ClosedForget};
 
-#[cfg(windows)]
-const ABS_REPO: &str = r"C:\work\repo";
-#[cfg(not(windows))]
-const ABS_REPO: &str = "/work/repo";
-
 fn space(args: &[&str]) -> Result<control::SpaceCommand, ()> {
     let words = std::iter::once("space").chain(args.iter().copied());
     match LaunchOptions::parse(words).map_err(|_| ())?.mode {
@@ -17,6 +12,15 @@ fn space(args: &[&str]) -> Result<control::SpaceCommand, ()> {
     }
 }
 
+/// `path` as the command line makes it absolute: on Windows, on the
+/// current drive.
+fn absolute(path: &str) -> String {
+    std::path::absolute(path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[test]
 fn closed_spaces_list_with_optional_filters() {
     for args in [&["closed"][..], &["closed", "list"]] {
@@ -26,9 +30,16 @@ fn closed_spaces_list_with_optional_filters() {
         );
     }
     assert_eq!(
-        space(&["closed", "--repo", ABS_REPO, "list", "--gone", "--merged"]),
+        space(&[
+            "closed",
+            "--repo",
+            "/work/repo",
+            "list",
+            "--gone",
+            "--merged"
+        ]),
         Ok(control::SpaceCommand::ClosedList(ClosedFilter {
-            repo: Some(ABS_REPO.into()),
+            repo: Some(absolute("/work/repo")),
             gone: true,
             merged: true,
         }))
@@ -66,12 +77,12 @@ fn closed_spaces_are_forgotten_by_id_filter_or_all() {
             "forget",
             "--gone",
             "--repo",
-            ABS_REPO,
+            "/work/repo",
             "--dry-run"
         ]),
         Ok(control::SpaceCommand::ClosedForget(ClosedForget {
             filter: ClosedFilter {
-                repo: Some(ABS_REPO.into()),
+                repo: Some(absolute("/work/repo")),
                 gone: true,
                 merged: false,
             },
