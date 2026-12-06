@@ -12,9 +12,9 @@ use crate::i18n::fl;
 use crate::{SheprdWindow, actions, fonts::StyledFont};
 use gpui::{prelude::*, *};
 
-/// How far past its panel a popover counts as covering, for the Windows
-/// pages that hide under it.
-#[cfg(any(windows, test, feature = "integration-test"))]
+/// How far past its panel a popover counts as covering, for the Windows and
+/// Linux pages that hide under it.
+#[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
 const COVER_MARGIN: f32 = 8.;
 
 impl SheprdWindow {
@@ -807,10 +807,10 @@ impl SheprdWindow {
         } else {
             panel = panel.child(self.render_release_notes(cx));
         }
-        // On Windows pages sit above everything GPUI draws, so the menu says
-        // what it covers: a dimmed dialog covers the window, a popover its
-        // panel. Tests and native checks read it to find the menu.
-        #[cfg(any(windows, test, feature = "integration-test"))]
+        // On Windows and Linux pages sit above everything GPUI draws, so the
+        // menu says what it covers: a dimmed dialog covers the window, a
+        // popover its panel. Tests and native checks read it to find the menu.
+        #[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
         let panel = {
             let cover = self.menu.cover.clone();
             if dims {
