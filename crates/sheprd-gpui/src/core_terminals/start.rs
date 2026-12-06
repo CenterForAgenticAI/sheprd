@@ -20,6 +20,27 @@ pub(super) struct Starting {
     pub(super) outcome: Started,
 }
 
+/// What a queued start hands its program once it starts, and removes when
+/// it never does.
+pub(super) enum Handoff {
+    File(tempfile::TempPath),
+    Brief(crate::chat::brief::Unread),
+}
+
+impl Handoff {
+    /// The program started: the file is its own now.
+    pub(super) fn keep(self) {
+        match self {
+            Self::File(file) => {
+                if let Err(error) = file.keep() {
+                    tracing::warn!(%error, "Could not hand a file to a herdr-core program");
+                }
+            }
+            Self::Brief(brief) => brief.keep(),
+        }
+    }
+}
+
 pub(super) struct Outcome {
     result: Result<TerminalInfo, super::Error>,
     received: Option<SyncSender<()>>,
@@ -129,10 +150,8 @@ impl crate::SheprdWindow {
                 });
                 // Keep a program's handoff file only after its window accepts
                 // the start; failed/cancelled starts retain local cleanup.
-                if handed && succeeded
-                    && let Some(file) = file
-                    && let Err(error) = file.keep() {
-                    tracing::warn!(%error, "Could not hand a file to a herdr-core program");
+                if handed && succeeded && let Some(file) = file {
+                    file.keep();
                 }
             });
         match spawned {

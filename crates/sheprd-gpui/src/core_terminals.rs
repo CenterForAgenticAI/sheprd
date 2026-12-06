@@ -142,7 +142,7 @@ struct Wanted {
     purpose: Purpose,
     host: Host,
     spawn: Spawn,
-    file: Option<tempfile::TempPath>,
+    file: Option<start::Handoff>,
     backend: TerminalBackend,
 }
 
@@ -756,6 +756,15 @@ impl SheprdWindow {
             hub.connect(Start::IfMissing);
         }
         self.give_core_context(&purpose, &host, &mut spawn, cx);
+        // The chat this start runs reads the window's brief; once queued, the
+        // start owns it so a failed or dropped start deletes it, with any
+        // copy on another host.
+        let file = file.map(start::Handoff::File).or_else(|| {
+            self.chats
+                .brief
+                .take()
+                .map(|brief| start::Handoff::Brief(crate::chat::brief::Unread::new(brief)))
+        });
         self.core_terminals.wanted.push_back(Wanted {
             purpose,
             host,
