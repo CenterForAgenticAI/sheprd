@@ -8,6 +8,9 @@
 //! what its requests would have done goes to the profile's `journal.jsonl`.
 //! `sheprd demo` lists, stops, and reads demos from outside.
 #![forbid(unsafe_code)]
+// The demo launches on Unix only (`Error::Unsupported` elsewhere), so on
+// Windows its profile and launcher go unused.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 // i18n: migrated
 
 mod error;
@@ -198,6 +201,13 @@ fn start(profile: Profile) -> Result<(), Error> {
     sheprd_client::login_env::isolate();
     sheprd_credentials::seal_keyring();
     sheprd_usage::demo_only();
+    // No feature may run Git, SSH, a shell, or an agent here: only this
+    // executable, for Start Over, and the phone daemon a `--phone` demo runs.
+    let mut allowed: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
+    if profile.phone().is_some() {
+        allowed.extend(crate::bundled::locate("sheprd-remote-control"));
+    }
+    sheprd_client::seal_commands(allowed);
     crate::app_icon::set_host(ICON_PNG, ICON_ICNS);
     let journal = sheprd_demo::Journal::to_file(&profile.journal())?;
     let preset = profile.preset();

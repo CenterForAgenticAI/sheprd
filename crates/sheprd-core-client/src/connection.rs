@@ -160,6 +160,9 @@ impl Core {
     /// one end of a socket pair whose other end a core in this process
     /// serves (Sheprd's demo). Blocking: never call it on the UI thread.
     pub fn over_stream(stream: sheprd_client::Stream) -> Result<Self> {
+        // A Windows pipe takes its timeouts through `&mut`.
+        #[cfg_attr(unix, allow(unused_mut))]
+        let mut stream = stream;
         stream.set_read_timeout(Some(POLL))?;
         stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
         Self::over(stream)

@@ -86,9 +86,14 @@ const SERVERS: [Server; 6] = [
 /// The demo's listeners, as a scan would list them.
 pub(super) fn listeners() -> Vec<Listener> {
     // Each started a few hours before the demo opened.
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
+    // Fixed for the demo's life: a start time is part of a port's key, and
+    // a key that moved each scan would close the port's details.
+    static OPENED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let now = *OPENED.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs())
+    });
     let projects =
         crate::demo::current().map(|profile| profile.root().join("projects").join("demo-studio"));
     SERVERS

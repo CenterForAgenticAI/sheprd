@@ -1,4 +1,7 @@
 #![doc = include_str!("../README.md")]
+// Clients reach a demo core over Unix sockets only, so on Windows nothing
+// serves yet (`Error::Unsupported`) and the serving code goes unused there.
+#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
 mod chat;
 pub mod journal;
@@ -7,7 +10,8 @@ mod script;
 mod server;
 mod world;
 
-#[cfg(test)]
+// Every test drives a Unix socket.
+#[cfg(all(test, unix))]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
 

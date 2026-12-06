@@ -270,6 +270,23 @@ pub(crate) fn launch(
         .stdout(output.try_clone()?)
         .stderr(output);
     let mut child = command.spawn()?;
+    // Started only once it answers: an app that exits first failed, and
+    // says why in its log.
+    let deadline = std::time::Instant::now() + START_WAIT;
+    while !profile.running() {
+        if let Some(status) = child.try_wait()? {
+            return Err(Error::Exited {
+                status: status.to_string(),
+                log: profile.root.join("app.log"),
+            });
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::StartTimeout(profile.root.join("app.log")));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     // Reaped when it quits, so a long-lived app that started it keeps no
     // zombie; a launcher that exits first leaves it to the system.
     std::thread::Builder::new()
@@ -277,6 +294,10 @@ pub(crate) fn launch(
         .spawn(move || drop(child.wait()))?;
     Ok(profile)
 }
+
+/// How long a demo app has to answer on its control socket.
+#[cfg(unix)]
+const START_WAIT: Duration = Duration::from_secs(30);
 
 #[cfg(not(unix))]
 pub(crate) fn launch(

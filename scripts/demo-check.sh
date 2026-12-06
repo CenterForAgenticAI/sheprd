@@ -9,6 +9,8 @@ binary=$(cd "$(dirname "${1:-target/debug/sheprd}")" && pwd)/$(basename "${1:-ta
 [[ -x "$binary" ]] || { echo "demo-check: no executable at $binary" >&2; exit 2; }
 root=$(mktemp -d "${HERDR_TEST_TMPDIR:-/tmp}/sd.XXXXXX")
 pid=""
+watcher=""
+command -v lsof >/dev/null || { echo "demo-check: lsof is required to check network sockets" >&2; exit 2; }
 
 # Commands about demos run against the private state folder; commands for
 # the demo app run in its own profile's environment.
@@ -21,6 +23,7 @@ inside() {
 }
 
 cleanup() {
+  [[ -n "$watcher" ]] && kill "$watcher" 2>/dev/null || true
   outside demo stop >/dev/null 2>&1 || true
   # Only the exact process this check started.
   if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
@@ -40,6 +43,20 @@ done
 [[ -n "$pid" ]] || { echo "demo-check: the demo did not start" >&2; exit 1; }
 echo "demo-check: demo $pid in $profile"
 
+# Sampled all through the tour, not only at its end, so a short-lived
+# process or a connection that closed again is still seen. A sample every
+# 0.2 seconds can miss what lasts less; nothing should appear at all.
+seen="$root/seen"
+: >"$seen"
+(
+  while kill -0 "$pid" 2>/dev/null; do
+    pgrep -P "$pid" -l 2>/dev/null | sed 's/^/process: /' >>"$seen" || true
+    lsof -nP -a -p "$pid" -i 2>/dev/null | tail -n +2 | sed 's/^/socket: /' >>"$seen" || true
+    sleep 0.2
+  done
+) &
+watcher=$!
+
 panels=(workspaces overview pull-requests issues tasks security automations ports usage traces memory)
 for panel in "${panels[@]}"; do
   # A panel may refuse to open for want of data (tasks without Beads);
@@ -58,22 +75,14 @@ done
 # Let workers that poll on a timer run at least once more.
 sleep 10
 
+kill "$watcher" 2>/dev/null || true
+wait "$watcher" 2>/dev/null || true
+watcher=""
 failed=0
-children=$(pgrep -P "$pid" -l || true)
-if [[ -n "$children" ]]; then
-  echo "demo-check: FAIL: the demo started processes:" >&2
-  echo "$children" >&2
+if [[ -s "$seen" ]]; then
+  echo "demo-check: FAIL: the demo started processes or opened network sockets:" >&2
+  sort -u "$seen" >&2
   failed=1
-fi
-if command -v lsof >/dev/null; then
-  sockets=$(lsof -nP -a -p "$pid" -i 2>/dev/null | tail -n +2 || true)
-  if [[ -n "$sockets" ]]; then
-    echo "demo-check: FAIL: the demo opened network sockets:" >&2
-    echo "$sockets" >&2
-    failed=1
-  fi
-else
-  echo "demo-check: lsof is missing; network sockets were not checked" >&2
 fi
 entries=$(wc -l <"$profile/journal.jsonl" | tr -d ' ')
 echo "demo-check: journal has $entries entries"

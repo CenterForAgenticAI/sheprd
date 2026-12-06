@@ -93,7 +93,7 @@ pub use method::Method;
 pub use options::ConnectOptions;
 #[cfg(windows)]
 pub use process::CREATE_NO_WINDOW;
-pub use process::new_command;
+pub use process::{new_command, seal_commands};
 pub use remote_host::RemoteHost;
 pub use script::{
     ScriptHost, ScriptLimits, quoted_line, run_script, run_script_command, shell_quote,
