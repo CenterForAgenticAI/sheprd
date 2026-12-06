@@ -5,8 +5,9 @@
 //! puts a result in the chat's message box for the person to send.
 //!
 //! The component is the agent's, so it is untrusted: it sees no app state,
-//! cannot run the app's commands, and is held to the mods' budgets. Only
-//! what it draws and sends leaves its thread, as checked data.
+//! cannot run the app's commands, and runs under tighter CPU, memory, node,
+//! and timer budgets than user-installed mods. Only what it draws and sends
+//! leaves its thread, as checked data.
 
 mod worker;
 

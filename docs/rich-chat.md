@@ -773,16 +773,19 @@ A closed `sheprd-luau` fence in an agent message runs a Luau component in place:
 a mod's main chunk, `herdr.mod { init, update, view }`, drawn with the
 [mod elements](mods.md) (rows, text, buttons, toggles, meters, and the rest).
 A button's or toggle's `msg` goes to the component's `update`, and
-`herdr.timer` works as it does in mods. `herdr.send(summary, data)` returned
-from `update` after a click puts a result in the chat's message box for the
-person to send; one returned after a timer is dropped.
-A component runs in the mods' sandbox with the same budgets per call, on one
-shared thread, and sees no app state; `herdr.run` does nothing there. A message
-holds at most four cards and components together, and a component's source
-is at most 32 KB. A component that fails shows its error and **Run again**. At
-most 32 run at once across the app: starting another pauses the oldest, which
-**Run again** starts over. **Show code** switches a component to its source,
-and **Run component** switches it back. A plain `luau` fence stays code.
+`herdr.timer` allows at most one pending timer per component (cleared on
+error). `herdr.send(summary, data)` returned from `update` after a click puts
+one result per click in the chat's message box for the person to send (with
+data over 8 KB as JSON left out); one returned after a timer is dropped.
+A component runs in the mods' sandbox under tighter budgets than
+user-installed mods (100,000 interrupt checks and 2 MiB of memory per call,
+and at most 120 elements), on one shared thread, and sees no app state;
+`herdr.run` does nothing there. A message holds at most four cards and
+components together, and a component's source is at most 32 KB. A component
+that fails shows its error and **Run again**. At most 16 run at once across
+the app: starting another pauses the oldest, which **Run again** starts over.
+**Show code** switches a component to its source, and **Run component**
+switches it back. A plain `luau` fence stays code.
 
 ```sheprd-luau
 local ui = require("@herdr/ui")

@@ -1,8 +1,8 @@
 //! The thread every chat's Luau components run on. A [`Mod`] is not `Send`,
 //! so each is loaded here and only its trees, results, and errors leave.
 //! One thread serves the app: a component only runs when its chat sends it
-//! a message or one of its timers fires, and each call is held to the mod
-//! budgets, so they take turns without starving one another for long.
+//! a message or its pending timer fires, and each call is held to tighter
+//! chat-component budgets, so they take turns without starving one another.
 
 use super::{Key, Owner};
 use sheprd_mods::{Data, Effect, Limits, Mod, Node, Sources, State};
