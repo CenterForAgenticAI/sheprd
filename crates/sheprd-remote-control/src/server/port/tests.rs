@@ -228,16 +228,24 @@ async fn the_port_is_taken_once_its_holder_lets_go() {
         held.clone(),
     ));
     // This test holds it, which is no stray: named, not stopped.
-    for _ in 0..200 {
-        if held.lock().unwrap().is_some() {
-            break;
+    // `holder()` runs on a blocking OS thread, so wait on wall-clock time
+    // while Tokio's clock is paused instead of advancing virtual time in a
+    // tight loop that can outrun `/proc` inspection under load.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let named = loop {
+        if let Some(named) = held.lock().unwrap().clone() {
+            break named;
         }
-        tokio::time::advance(Duration::from_millis(50)).await;
+        assert!(
+            std::time::Instant::now() < deadline,
+            "port::wait did not record the holder within 10s"
+        );
         tokio::task::yield_now().await;
-    }
-    let named = held.lock().unwrap().clone().unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    };
     assert!(!named.contains("stray"), "{named}");
     drop(holder);
+    tokio::task::yield_now().await;
     tokio::time::advance(RETRY).await;
     let taken = tokio::time::timeout(Duration::from_secs(60), waiting)
         .await
