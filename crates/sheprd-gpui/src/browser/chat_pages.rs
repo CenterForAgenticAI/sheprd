@@ -51,13 +51,15 @@ impl ChatPagePost {
 
 impl SheprdWindow {
     /// Creates page `id` showing `file`; one this window has already does
-    /// not change. Runs from input, as creating a page starts the
-    /// platform's web content processes.
+    /// not change. When `offline` is set, the preview scheme serves it with
+    /// an HTTP `Content-Security-Policy` header blocking web hosts. Runs from
+    /// input, as creating a page starts the platform's web content processes.
     pub(crate) fn open_chat_page(
         &mut self,
         id: TabId,
         file: LocalFile,
         title: String,
+        offline: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
@@ -72,7 +74,11 @@ impl SheprdWindow {
             space: None,
             zoom: Zoom::default(),
         };
-        self.browser.pages.ensure(&tab, window, cx)
+        if offline {
+            self.browser.pages.ensure_offline(&tab, window, cx)
+        } else {
+            self.browser.pages.ensure(&tab, window, cx)
+        }
     }
 
     /// The element page `id` lays out in, once the window has the page; on

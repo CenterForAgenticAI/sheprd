@@ -205,6 +205,13 @@ fn with_handlers<'a>(
         })
 }
 
+/// Whether a page at `opener` may open a new window or tab. Chat pages are
+/// not tabs in the store and may load without a click, so they cannot spawn
+/// popups or reach external hosts via `window.open`.
+fn allows_new_window(opener: Source) -> bool {
+    !matches!(opener, Source::Tab(id) if id.is_panel())
+}
+
 /// Answers a page's request for a new window. On macOS the popup is built
 /// now, linked to its opener; elsewhere, or when that fails, the address
 /// opens in a new, unrelated tab.
@@ -214,6 +221,10 @@ fn new_window(
     features: wry::NewWindowFeatures,
     outbox: &Outbox,
 ) -> wry::NewWindowResponse {
+    if !allows_new_window(opener) {
+        let _ = (url, features);
+        return wry::NewWindowResponse::Deny;
+    }
     #[cfg(target_os = "macos")]
     if let (Some(mtm), Ok(address)) = (objc2::MainThreadMarker::new(), WebUrl::try_from(&*url))
         && !features.opener.webview.isHiddenOrHasHiddenAncestor()
@@ -267,8 +278,7 @@ fn navigable(url: &str) -> bool {
 
 /// Whether the page `source` may go to `url`. A chat's page is the agent's
 /// and may load without a click, so it stays on its own local page: going
-/// to the web would reach a host no one chose. A link it opens in a new
-/// window still opens as a tab.
+/// to the web would reach a host no one chose.
 fn navigable_from(source: Source, url: &str) -> bool {
     match source {
         Source::Tab(id) if id.is_panel() => {
@@ -346,6 +356,28 @@ impl Pages {
         window: &mut Window,
         cx: &mut Context<SheprdWindow>,
     ) -> crate::Result<()> {
+        self.ensure_with_csp(tab, None, window, cx)
+    }
+
+    /// Like [`Self::ensure`], but serves the page's preview responses with
+    /// [`super::preview::OFFLINE_CSP`] in the `Content-Security-Policy` HTTP
+    /// header so auto-loaded chat pages cannot reach the network.
+    pub(crate) fn ensure_offline(
+        &mut self,
+        tab: &Tab,
+        window: &mut Window,
+        cx: &mut Context<SheprdWindow>,
+    ) -> crate::Result<()> {
+        self.ensure_with_csp(tab, Some(super::preview::OFFLINE_CSP), window, cx)
+    }
+
+    fn ensure_with_csp(
+        &mut self,
+        tab: &Tab,
+        csp: Option<&'static str>,
+        window: &mut Window,
+        cx: &mut Context<SheprdWindow>,
+    ) -> crate::Result<()> {
         // A machine's display takes a page's place, without a web view. The
         // machine runs on this computer, so a tab of another host's
         // workspace never gets it.
@@ -416,7 +448,7 @@ impl Pages {
             .with_asynchronous_custom_protocol(
                 PREVIEW_SCHEME.into(),
                 move |_, request, responder| {
-                    preview.handle(root.as_deref(), &request, responder);
+                    preview.handle(root.as_deref(), csp, &request, responder);
                 },
             )
             .with_ipc_handler(move |request| {
@@ -775,15 +807,15 @@ mod tests {
     #[test]
     fn a_chat_page_stays_on_its_local_page() {
         let chat = Source::Tab(TabId::panel(1));
+        let tab = Source::Tab(TabId::test(1));
+        assert!(!allows_new_window(chat));
+        assert!(allows_new_window(tab));
         for allowed in ["about:blank", "herdr-preview://localhost/index.html"] {
             assert!(navigable_from(chat, allowed), "{allowed}");
         }
         for denied in ["https://a.test/?leak=1", "http://localhost:3000/x"] {
             assert!(!navigable_from(chat, denied), "{denied}");
-            assert!(
-                navigable_from(Source::Tab(TabId::test(1)), denied),
-                "{denied}"
-            );
+            assert!(navigable_from(tab, denied), "{denied}");
         }
     }
 

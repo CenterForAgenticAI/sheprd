@@ -22,7 +22,6 @@
 //! and it gets what a local browser tab gets, no more.
 
 mod error;
-mod offline;
 mod posted;
 
 pub(crate) use error::Error;
@@ -106,8 +105,8 @@ impl ChatPage {
 pub(crate) enum PageSource {
     /// An HTML fence's source.
     Html(Arc<str>),
-    /// An HTML fence's source, loading by itself and so without network
-    /// (`offline`).
+    /// An HTML fence's source, loading by itself and so served with an offline
+    /// `Content-Security-Policy` HTTP header.
     Offline(Arc<str>),
     /// An HTML file on the chat's machine.
     File(PathBuf),
@@ -127,6 +126,7 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
+        let offline = matches!(source, PageSource::Offline(_));
         let copied = match source {
             PageSource::File(path) => {
                 if let Some(host) = pane.target.route.remote_name() {
@@ -139,12 +139,8 @@ impl SheprdWindow {
                     write_page(&html)
                 })
             }
-            PageSource::Html(html) => {
+            PageSource::Html(html) | PageSource::Offline(html) => {
                 let html = html.as_bytes().to_vec();
-                cx.background_spawn(async move { write_page(&html) })
-            }
-            PageSource::Offline(html) => {
-                let html = offline::offline(&html).into_bytes();
                 cx.background_spawn(async move { write_page(&html) })
             }
         };
@@ -161,7 +157,7 @@ impl SheprdWindow {
                             .chats
                             .pane(&pane_id)
                             .is_some_and(|pane| pane.code.shows_code(key)) => {}
-                Ok(path) => this.open_chat_file(&pane_id, key, path, window, cx),
+                Ok(path) => this.open_chat_file(&pane_id, key, path, offline, window, cx),
                 Err(error) => this.chat_page_failed(&pane_id, error.localize(), cx),
             });
         })
@@ -203,10 +199,16 @@ impl SheprdWindow {
         pane_id: &str,
         key: PageKey,
         path: PathBuf,
+        offline: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !crate::browser::embedded() {
+            // Auto-loaded pages never open in the system browser, where
+            // `file:` pages get no offline HTTP CSP header.
+            if offline {
+                return;
+            }
             match url::Url::from_file_path(&path) {
                 Ok(url) => {
                     cx.open_url(url.as_str());
@@ -233,7 +235,7 @@ impl SheprdWindow {
         // A chat's page has no tab to show its title on.
         // i18n: data
         let title = "HTML page".to_owned();
-        if let Err(error) = self.open_chat_page(id, file, title, window, cx) {
+        if let Err(error) = self.open_chat_page(id, file, title, offline, window, cx) {
             return self.chat_page_failed(pane_id, error.localize(), cx);
         }
         let Some(pane) = self.chats.pane_mut(pane_id) else {
