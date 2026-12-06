@@ -275,12 +275,16 @@ pub(crate) fn launch(
     let deadline = std::time::Instant::now() + START_WAIT;
     while !profile.running() {
         if let Some(status) = child.try_wait()? {
+            profile.stop_phone();
             return Err(Error::Exited {
                 status: status.to_string(),
                 log: profile.root.join("app.log"),
             });
         }
         if std::time::Instant::now() >= deadline {
+            // Its phone daemon is stopped on the app's quit, which a kill
+            // skips: it is asked to stop first.
+            profile.stop_phone();
             let _ = child.kill();
             let _ = child.wait();
             return Err(Error::StartTimeout(profile.root.join("app.log")));

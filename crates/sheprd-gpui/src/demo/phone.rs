@@ -67,6 +67,15 @@ impl Profile {
         std::fs::write(self.root().join("phone"), word)
     }
 
+    /// Asks the phone daemon of a demo that failed to start to stop, as its
+    /// app's quit would have; nothing when it has none or it is gone.
+    pub(crate) fn stop_phone(&self) {
+        if self.phone().is_some() {
+            let address = control::address(&self.remote_dir());
+            let _ = control::request(&address, &Request::Shutdown);
+        }
+    }
+
     /// The HTTPS port the demo's daemon listens on, once it started.
     pub(crate) fn phone_port(&self) -> Option<u16> {
         std::fs::read_to_string(self.root().join("phone-port"))
