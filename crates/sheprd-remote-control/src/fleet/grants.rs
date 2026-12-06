@@ -389,6 +389,7 @@ pub(super) fn write_records(
                     && let Err(error) = kept.save_relays(state_dir, &record.relays)
                 {
                     tracing::warn!(error = %error, "could not update a paired host's relays");
+                    failed.get_or_insert(error);
                 }
                 continue;
             }

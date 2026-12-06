@@ -103,6 +103,47 @@ fn a_host_paired_here_follows_the_relays_its_signed_record_names() {
     assert_eq!(Record::load(dir.path(), &id).unwrap().relays, relays);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_paired_relay_write_is_reported_for_retry() {
+    use std::{fs, os::unix::fs::PermissionsExt as _};
+
+    let dir = tempfile::tempdir().unwrap();
+    let paired = record("identity-one", false);
+    let id = paired.save(dir.path(), &keys()).unwrap();
+    let mut fleet = record("identity-one", true);
+    fleet.relays = vec!["https://new.example.org".into()];
+    let records = [(fleet, keys())];
+    let apply = || grants::write_records(dir.path(), &records, &grants::Routes::default());
+
+    let hosts = sheprd_client::relay_host::directory(dir.path()).join("hosts");
+    let permissions = fs::metadata(&hosts).unwrap().permissions();
+    fs::set_permissions(&hosts, fs::Permissions::from_mode(0o500)).unwrap();
+    // Privileged users can still write to a read-only directory.
+    if tempfile::NamedTempFile::new_in(&hosts).is_ok() {
+        fs::set_permissions(&hosts, permissions).unwrap();
+        return;
+    }
+    let result = apply();
+    fs::set_permissions(&hosts, permissions).unwrap();
+    assert!(matches!(
+        result,
+        Err(Error::Desktop(crate::desktop::Error::File {
+            operation: "write",
+            ..
+        }))
+    ));
+    assert_eq!(Record::load(dir.path(), &id).unwrap(), paired);
+    apply().unwrap();
+    assert_eq!(
+        Record::load(dir.path(), &id).unwrap(),
+        Record {
+            relays: records[0].0.relays.clone(),
+            ..paired
+        }
+    );
+}
+
 #[test]
 fn a_route_whose_owner_is_unclear_keeps_its_last_record() {
     let dir = tempfile::tempdir().unwrap();
