@@ -393,6 +393,33 @@ class AgentProtocolTests(unittest.TestCase):
         ok = exchange(server, {"op": "hello", "auth": token})
         self.assertTrue(ok["ok"])
 
+    def test_read_exact_fd_reads_frames_and_honors_stop_on_idle_hup(self) -> None:
+        r_fd, w_fd = os.pipe()
+        try:
+            os.write(w_fd, b"abcd")
+            self.assertEqual(agent._read_exact_fd(r_fd, 4, lambda: False), b"abcd")
+
+            # Closing the write end produces POLLHUP/0-byte read; _read_exact_fd
+            # must stay open (not raise) until should_stop() fires.
+            os.close(w_fd)
+            w_fd = -1
+            stop_flag = False
+
+            def trigger_stop() -> None:
+                nonlocal stop_flag
+                time.sleep(0.08)
+                stop_flag = True
+
+            stopper = threading.Thread(target=trigger_stop, daemon=True)
+            stopper.start()
+            self.assertIsNone(agent._read_exact_fd(r_fd, 4, lambda: stop_flag))
+            stopper.join(timeout=2.0)
+            self.assertTrue(stop_flag)
+        finally:
+            os.close(r_fd)
+            if w_fd != -1:
+                os.close(w_fd)
+
 
 if __name__ == "__main__":
     unittest.main()

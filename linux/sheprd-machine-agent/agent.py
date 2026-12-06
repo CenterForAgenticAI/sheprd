@@ -13,6 +13,7 @@ import argparse
 import hmac
 import json
 import os
+import select
 import signal
 import socket
 import struct
@@ -400,16 +401,43 @@ def serve_stream(read_fn: Any, write_fn: Any, server: AgentServer) -> bool:
     return True
 
 
-def _read_exact_fd(fd: int, count: int) -> bytes | None:
+def _read_exact_fd(
+    fd: int, count: int, should_stop: Any = None
+) -> bytes | None:
+    """Reads exactly `count` bytes from a virtio-serial fd while keeping it open.
+
+    Linux's `virtio_console` reports `POLLHUP` and 0-byte reads whenever the
+    host disconnects from QEMU's `agent.sock`. Closing and reopening the device
+    in that state drops `guest_connected` to 0, causing QEMU to discard bytes
+    written by an immediately reconnecting host. Keep `fd` open across idle
+    disconnects and only raise `OSError` on real device errors.
+    """
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
     buf = bytearray()
     while len(buf) < count:
-        try:
+        if should_stop is not None and should_stop():
+            return None
+        events = poller.poll(200)
+        if not events:
+            continue
+        mask = events[0][1]
+        if mask & (select.POLLERR | select.POLLNVAL):
+            raise OSError("virtio-serial device error")
+        if mask & select.POLLIN:
             chunk = os.read(fd, count - len(buf))
-        except OSError:
-            return None
-        if not chunk:
-            return None
-        buf.extend(chunk)
+            if chunk:
+                buf.extend(chunk)
+                continue
+            if buf:
+                return None
+            time.sleep(0.025)
+            continue
+        if mask & select.POLLHUP:
+            if buf:
+                return None
+            time.sleep(0.025)
+            continue
     return bytes(buf)
 
 
@@ -463,14 +491,19 @@ def serve_virtio_serial(path: str, server: AgentServer) -> int:
             last_error = None
             try:
                 while not server._stopping:
-                    ok = serve_stream(
-                        lambda n: _read_exact_fd(fd, n),
-                        lambda reply: _write_frame_fd(fd, reply),
-                        server,
-                    )
-                    if not ok:
+                    try:
+                        ok = serve_stream(
+                            lambda n: _read_exact_fd(
+                                fd, n, lambda: server._stopping
+                            ),
+                            lambda reply: _write_frame_fd(fd, reply),
+                            server,
+                        )
+                    except OSError:
                         time.sleep(0.05)
                         break
+                    if not ok and not server._stopping:
+                        time.sleep(0.025)
             finally:
                 try:
                     os.close(fd)

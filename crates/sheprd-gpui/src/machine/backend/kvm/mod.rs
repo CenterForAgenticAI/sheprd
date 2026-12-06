@@ -42,9 +42,11 @@ pub(crate) struct KvmVm {
     runtime: args::RuntimePaths,
     swtpm_bin: Option<std::path::PathBuf>,
     state: Arc<Mutex<RunningState>>,
-    /// Serializes virtio-serial connect + exchange + close so concurrent
-    /// callers never deadlock waiting on QEMU's single-client socket.
-    agent_lock: Arc<Mutex<()>>,
+    /// Serializes virtio-serial guest-agent exchanges and keeps a persistent
+    /// connection to QEMU's single-client `agent.sock` so the guest kernel's
+    /// `virtio_console` driver stays connected (`host_connected=1`) across
+    /// back-to-back CLI/agent requests.
+    agent_stream: Arc<Mutex<Option<UnixStream>>>,
 }
 
 #[derive(Default)]
@@ -52,6 +54,7 @@ struct RunningState {
     process: Option<process::QemuProcess>,
     qmp: Option<qmp::QmpClient>,
     rfb: Option<RfbSession>,
+    agent_tcp_host_port: Option<u16>,
     stopping_intentionally: bool,
 }
 
@@ -67,19 +70,7 @@ impl KvmVm {
             } => Some(custom::read_in(&folder)?),
             _ => None,
         };
-        let needs_tcp = matches!(
-            custom
-                .as_ref()
-                .map(|c| &c.agent)
-                .or(match &bundle.guest.boot {
-                    BootMetadata::LinuxKvm {
-                        agent_transport, ..
-                    } => Some(agent_transport),
-                    _ => None,
-                }),
-            Some(AgentTransport::Tcp { .. })
-        );
-        let runtime = process::prepare_runtime(&name, &folder, needs_tcp)?;
+        let runtime = process::prepare_runtime(&name, &folder)?;
         let spec = args::build(&folder, bundle, &host, &runtime, custom.as_ref())?;
         Ok(Self {
             name,
@@ -88,7 +79,7 @@ impl KvmVm {
             runtime,
             swtpm_bin: host.swtpm,
             state: Arc::new(Mutex::new(RunningState::default())),
-            agent_lock: Arc::new(Mutex::new(())),
+            agent_stream: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -109,9 +100,11 @@ impl KvmVm {
         let stop_wait = app
             .background_executor()
             .spawn(async move { stop_rx.recv().ok() });
-        app.spawn(async move |cx: &mut AsyncApp| {
+        app.spawn(async move |_: &mut AsyncApp| {
             if let Some(reason) = stop_wait.await {
-                cx.update(|_| vm::on_backend_stopped(name, reason));
+                // `on_backend_stopped` calls `app.update(...)` itself; wrapping
+                // it in an outer `cx.update(...)` would borrow `App` twice.
+                vm::on_backend_stopped(name, reason);
             }
         })
         .detach();
@@ -137,6 +130,7 @@ impl KvmVm {
                 .map_err(|e| e.to_string())?;
 
             let stop_state = state.clone();
+            let stop_agent = vm.agent_stream.clone();
             let qmp = qmp::QmpClient::connect(vm.runtime.qmp_sock.clone(), move |failure| {
                 let intentional = stop_state
                     .lock()
@@ -150,6 +144,10 @@ impl KvmVm {
                         proc.wait_stopped();
                     }
                     guard.qmp = None;
+                    guard.agent_tcp_host_port = None;
+                }
+                if let Ok(mut stream) = stop_agent.try_lock() {
+                    *stream = None;
                 }
                 if intentional {
                     return;
@@ -170,6 +168,19 @@ impl KvmVm {
                 }
             };
 
+            let agent_tcp_host_port = if let Some(guest_port) = vm.spec.tcp_agent_guest_port {
+                match qmp.query_hostfwd_port(guest_port) {
+                    Ok(port) => Some(port),
+                    Err(error) => {
+                        let _ = qmp.quit();
+                        proc.force_stop();
+                        return Err(error.to_string());
+                    }
+                }
+            } else {
+                None
+            };
+
             let rfb = RfbSession::start(vm.runtime.display_sock.clone(), move || {
                 let _ = frame_tx.try_send(());
             })
@@ -179,6 +190,7 @@ impl KvmVm {
                 guard.process = Some(proc);
                 guard.qmp = Some(qmp);
                 guard.rfb = Some(rfb);
+                guard.agent_tcp_host_port = agent_tcp_host_port;
             }
             Ok(())
         });
@@ -207,6 +219,7 @@ impl KvmVm {
         let (qmp, rfb, proc) = match self.state.lock() {
             Ok(mut guard) => {
                 guard.stopping_intentionally = true;
+                guard.agent_tcp_host_port = None;
                 (guard.qmp.take(), guard.rfb.take(), guard.process.take())
             }
             Err(_) => return,
@@ -219,6 +232,9 @@ impl KvmVm {
         }
         if let Some(proc) = proc {
             proc.force_stop();
+        }
+        if let Ok(mut stream) = self.agent_stream.try_lock() {
+            *stream = None;
         }
     }
 
@@ -244,9 +260,10 @@ impl KvmVm {
         self.state.lock().ok().and_then(|guard| guard.rfb.clone())
     }
 
-    /// Connects, performs one framed JSON request/reply, and closes the socket
-    /// inside a single serialized operation so concurrent virtio-serial callers
-    /// never deadlock on QEMU's single-client Unix socket.
+    /// Performs one framed JSON request/reply over the configured guest-agent
+    /// transport. For `virtio-serial`, reuses a single persistent Unix socket
+    /// connection inside `agent_stream` so QEMU never tears down `host_connected`
+    /// between sequential commands.
     pub(crate) fn exchange_agent(
         &self,
         name: &Name,
@@ -257,39 +274,20 @@ impl KvmVm {
     ) -> Task<agent::Result<Vec<u8>>> {
         let transport = self.spec.agent_transport.clone();
         let agent_sock = self.runtime.agent_sock.clone();
-        let tcp_port = self.runtime.agent_tcp_host_port;
-        let lock = self.agent_lock.clone();
+        let state = self.state.clone();
+        let agent_stream = self.agent_stream.clone();
         let name = name.clone();
 
         cx.background_executor().spawn(async move {
             match transport {
-                AgentTransport::VirtioSerial => {
-                    let _held = lock
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let deadline = Instant::now() + agent::CONNECT;
-                    let stream = loop {
-                        match UnixStream::connect(&agent_sock) {
-                            Ok(stream) => break stream,
-                            Err(error) => {
-                                if Instant::now() >= deadline {
-                                    return Err(agent::Error::Unreachable {
-                                        name,
-                                        reason: error.to_string(),
-                                    });
-                                }
-                                std::thread::sleep(Duration::from_millis(25));
-                            }
-                        }
-                    };
-                    stream
-                        .set_read_timeout(Some(read_timeout))
-                        .map_err(agent::Error::Io)?;
-                    stream
-                        .set_write_timeout(Some(write_timeout))
-                        .map_err(agent::Error::Io)?;
-                    agent::exchange_on(&stream, &request, None)
-                }
+                AgentTransport::VirtioSerial => exchange_virtio_serial(
+                    &agent_stream,
+                    &agent_sock,
+                    &name,
+                    &request,
+                    read_timeout,
+                    write_timeout,
+                ),
                 AgentTransport::Tcp { auth_token, .. } => {
                     if let Err(reason) = (AgentTransport::Tcp {
                         guest_port: 1,
@@ -302,6 +300,10 @@ impl KvmVm {
                             reason: reason.to_owned(),
                         });
                     }
+                    let tcp_port = state
+                        .lock()
+                        .ok()
+                        .and_then(|guard| guard.agent_tcp_host_port);
                     let Some(port) = tcp_port else {
                         return Err(agent::Error::Unreachable {
                             name,
@@ -365,4 +367,188 @@ pub(crate) fn create_efi_vars(efi_vars: &Path, secure_boot: bool) -> Result<()> 
     std::fs::copy(&pair.vars_template, efi_vars)
         .map(|_| ())
         .map_err(|source| store::write_error(efi_vars, source))
+}
+
+fn connect_agent_socket(agent_sock: &Path, name: &Name) -> agent::Result<UnixStream> {
+    let deadline = Instant::now() + agent::CONNECT;
+    loop {
+        match UnixStream::connect(agent_sock) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => {
+                if Instant::now() >= deadline {
+                    return Err(agent::Error::Unreachable {
+                        name: name.clone(),
+                        reason: error.to_string(),
+                    });
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+    }
+}
+
+fn exchange_virtio_serial(
+    slot: &Mutex<Option<UnixStream>>,
+    agent_sock: &Path,
+    name: &Name,
+    request: &agent::Request,
+    read_timeout: Duration,
+    write_timeout: Duration,
+) -> agent::Result<Vec<u8>> {
+    let mut guard = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut reused = guard.is_some();
+    loop {
+        if guard.is_none() {
+            *guard = Some(connect_agent_socket(agent_sock, name)?);
+        }
+        let Some(stream) = guard.as_ref() else {
+            return Err(agent::Error::Unreachable {
+                name: name.clone(),
+                reason: "virtio-serial agent stream closed".to_owned(),
+            });
+        };
+        if let Err(error) = stream
+            .set_read_timeout(Some(read_timeout))
+            .and_then(|()| stream.set_write_timeout(Some(write_timeout)))
+        {
+            *guard = None;
+            return Err(agent::Error::Io(error));
+        }
+        match agent::exchange_on(stream, request, None) {
+            Ok(reply) => return Ok(reply),
+            Err(error) => {
+                // Drop the broken or out-of-sync stream so stale bytes cannot
+                // desynchronize subsequent framed exchanges.
+                *guard = None;
+                // Only auto-retry a read-only `Hello` probe once on a reused
+                // stream so side-effecting ops (`Exec`/`Click`/`Type`/`Key`)
+                // are never executed twice.
+                let retryable = reused
+                    && matches!(request, agent::Request::Hello)
+                    && matches!(error, agent::Error::Io(_));
+                if retryable {
+                    reused = false;
+                    continue;
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{Read as _, Write as _},
+        os::unix::net::UnixListener,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+
+    fn read_frame(stream: &mut UnixStream) -> std::io::Result<Vec<u8>> {
+        let mut hdr = [0u8; 4];
+        stream.read_exact(&mut hdr)?;
+        let len = u32::from_be_bytes(hdr) as usize;
+        let mut body = vec![0u8; len];
+        stream.read_exact(&mut body)?;
+        Ok(body)
+    }
+
+    fn write_frame(stream: &mut UnixStream, body: &[u8]) -> std::io::Result<()> {
+        let len = u32::try_from(body.len()).unwrap_or(0);
+        stream.write_all(&len.to_be_bytes())?;
+        stream.write_all(body)?;
+        stream.flush()
+    }
+
+    #[test]
+    fn virtio_serial_reuses_single_persistent_connection_across_requests() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sock = dir.path().join("agent.sock");
+        let listener = UnixListener::bind(&sock).expect("bind unix listener");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let accepted_bg = accepted.clone();
+
+        let server = std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().expect("accept");
+            accepted_bg.fetch_add(1, Ordering::SeqCst);
+            for _ in 0..3 {
+                let req = read_frame(&mut conn).expect("read req");
+                assert!(!req.is_empty());
+                write_frame(&mut conn, br#"{"ok":true}"#).expect("write reply");
+            }
+        });
+
+        let slot = Mutex::new(None);
+        let name = Name::try_from("ubuntu-dev".to_owned()).expect("name");
+        for _ in 0..3 {
+            let reply = exchange_virtio_serial(
+                &slot,
+                &sock,
+                &name,
+                &agent::Request::Hello,
+                Duration::from_secs(2),
+                Duration::from_secs(2),
+            )
+            .expect("exchange");
+            assert_eq!(reply, br#"{"ok":true}"#);
+        }
+
+        server.join().expect("server thread");
+        assert_eq!(accepted.load(Ordering::SeqCst), 1);
+        assert!(slot.lock().expect("lock").is_some());
+    }
+
+    #[test]
+    fn virtio_serial_reconnects_once_for_hello_when_reused_stream_closes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let sock = dir.path().join("agent.sock");
+        let listener = UnixListener::bind(&sock).expect("bind unix listener");
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let accepted_bg = accepted.clone();
+
+        let server = std::thread::spawn(move || {
+            // Connection 1 serves one Hello then drops.
+            let (mut conn1, _) = listener.accept().expect("accept 1");
+            accepted_bg.fetch_add(1, Ordering::SeqCst);
+            let _ = read_frame(&mut conn1).expect("read 1");
+            write_frame(&mut conn1, br#"{"ok":true,"n":1}"#).expect("write 1");
+            drop(conn1);
+
+            // Connection 2 serves the retried Hello after reconnect.
+            let (mut conn2, _) = listener.accept().expect("accept 2");
+            accepted_bg.fetch_add(1, Ordering::SeqCst);
+            let _ = read_frame(&mut conn2).expect("read 2");
+            write_frame(&mut conn2, br#"{"ok":true,"n":2}"#).expect("write 2");
+        });
+
+        let slot = Mutex::new(None);
+        let name = Name::try_from("ubuntu-dev".to_owned()).expect("name");
+        let r1 = exchange_virtio_serial(
+            &slot,
+            &sock,
+            &name,
+            &agent::Request::Hello,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        )
+        .expect("first hello");
+        assert_eq!(r1, br#"{"ok":true,"n":1}"#);
+
+        let r2 = exchange_virtio_serial(
+            &slot,
+            &sock,
+            &name,
+            &agent::Request::Hello,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        )
+        .expect("reconnected hello");
+        assert_eq!(r2, br#"{"ok":true,"n":2}"#);
+
+        server.join().expect("server thread");
+        assert_eq!(accepted.load(Ordering::SeqCst), 2);
+    }
 }

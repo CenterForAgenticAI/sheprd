@@ -54,3 +54,44 @@ fn a_tart_folder_with_a_vm_counts_and_hidden_files_do_not() {
     assert!(std::fs::create_dir(folder.path().join("runner")).is_ok());
     assert!(keeps_vms(folder.path()));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn multithreaded_process_is_counted_once_without_tasks() {
+    use std::sync::{Arc, Barrier};
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, ThreadKind, UpdateKind};
+
+    let barrier = Arc::new(Barrier::new(2));
+    let worker_barrier = barrier.clone();
+    let worker = std::thread::spawn(move || {
+        worker_barrier.wait();
+        worker_barrier.wait();
+    });
+    barrier.wait();
+
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_exe(UpdateKind::Always),
+    );
+    barrier.wait();
+    let _ = worker.join();
+
+    let self_pid = Pid::from_u32(std::process::id());
+    let matching_self = system
+        .processes()
+        .values()
+        .filter(|process| process.thread_kind().is_none() && process.pid() == self_pid)
+        .count();
+    assert_eq!(matching_self, 1);
+    assert!(
+        system
+            .processes()
+            .values()
+            .all(|process| process.thread_kind() != Some(ThreadKind::Userland)),
+        "without_tasks() must not include Linux userland threads as separate processes"
+    );
+}

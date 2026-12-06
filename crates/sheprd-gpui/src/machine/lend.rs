@@ -83,19 +83,25 @@ impl Survey {
 fn running_vms() -> u32 {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let mut system = System::new();
+    // `ProcessRefreshKind::nothing()` still includes Linux tasks (threads) by
+    // default; disable task enumeration and filter out threads so each QEMU VM
+    // process is counted once rather than once per vCPU/worker thread.
     system.refresh_processes_specifics(
         ProcessesToUpdate::All,
         true,
-        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+        ProcessRefreshKind::nothing()
+            .without_tasks()
+            .with_exe(UpdateKind::Always),
     );
     let count = system
         .processes()
         .values()
         .filter(|process| {
-            process
-                .exe()
-                .and_then(|exe| exe.file_name())
-                .is_some_and(is_vm_process_name)
+            process.thread_kind().is_none()
+                && process
+                    .exe()
+                    .and_then(|exe| exe.file_name())
+                    .is_some_and(is_vm_process_name)
         })
         .count();
     u32::try_from(count).unwrap_or(u32::MAX)

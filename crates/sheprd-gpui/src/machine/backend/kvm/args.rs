@@ -29,9 +29,6 @@ pub(crate) struct RuntimePaths {
     pub(crate) display_sock: PathBuf,
     pub(crate) agent_sock: PathBuf,
     pub(crate) swtpm_sock: PathBuf,
-    /// Optional ephemeral localhost port forwarded to `guest_port` for Custom
-    /// VMs using `AgentTransport::Tcp`.
-    pub(crate) agent_tcp_host_port: Option<u16>,
 }
 
 /// Complete launch specification produced for `process::spawn`.
@@ -42,6 +39,10 @@ pub(crate) struct LaunchSpec {
     pub(crate) needs_swtpm: bool,
     pub(crate) swtpm_state_dir: PathBuf,
     pub(crate) agent_transport: AgentTransport,
+    /// Guest port forwarded from QEMU's kernel-assigned ephemeral loopback
+    /// port (`hostfwd=tcp:127.0.0.1:0-:{guest_port}`), queried via QMP once
+    /// QEMU starts so no pre-reserved port can be stolen before QEMU binds it.
+    pub(crate) tcp_agent_guest_port: Option<u16>,
 }
 
 /// Builds the QEMU invocation for `bundle` on `host` using `runtime`.
@@ -109,6 +110,7 @@ pub(in crate::machine) fn build(
 
     let effective_tpm;
     let effective_transport;
+    let mut tcp_agent_guest_port = None;
 
     match profile {
         KvmProfile::LinuxDesktop => {
@@ -274,9 +276,12 @@ pub(in crate::machine) fn build(
             push_display_device(&mut args, custom.arch, custom.display, width, height);
             push_input_device(&mut args, custom.arch, custom.input);
             let tcp_forward = match &effective_transport {
-                AgentTransport::Tcp { guest_port, .. } => runtime
-                    .agent_tcp_host_port
-                    .map(|host_port| (host_port, *guest_port)),
+                AgentTransport::Tcp { guest_port, .. }
+                    if custom.network.qemu_device().is_some() =>
+                {
+                    tcp_agent_guest_port = Some(*guest_port);
+                    Some(*guest_port)
+                }
                 _ => None,
             };
             push_network(&mut args, custom.network, &mac, tcp_forward);
@@ -304,6 +309,7 @@ pub(in crate::machine) fn build(
         needs_swtpm: effective_tpm,
         swtpm_state_dir: folder.join("swtpm"),
         agent_transport: effective_transport,
+        tcp_agent_guest_port,
     })
 }
 
@@ -476,14 +482,16 @@ fn push_network(
     args: &mut Vec<String>,
     model: NetworkModel,
     mac: &str,
-    tcp_forward: Option<(u16, u16)>,
+    tcp_guest_port: Option<u16>,
 ) {
     let Some(device) = model.qemu_device() else {
         return;
     };
     let mut netdev = "user,id=sheprd-net0".to_owned();
-    if let Some((host_port, guest_port)) = tcp_forward {
-        netdev.push_str(&format!(",hostfwd=tcp:127.0.0.1:{host_port}-:{guest_port}"));
+    if let Some(guest_port) = tcp_guest_port {
+        // Bind ephemeral port 0 directly inside QEMU so no local user can steal
+        // a pre-reserved port between `prepare_runtime` and QEMU startup.
+        netdev.push_str(&format!(",hostfwd=tcp:127.0.0.1:0-:{guest_port}"));
     }
     args.push("-netdev".to_owned());
     args.push(netdev);
@@ -583,7 +591,6 @@ mod tests {
             display_sock: dir.join("display.sock"),
             agent_sock: dir.join("agent.sock"),
             swtpm_sock: dir.join("swtpm.sock"),
-            agent_tcp_host_port: Some(17470),
         }
     }
 
@@ -730,7 +737,8 @@ mod tests {
         let Ok(spec) = spec else { return };
         let joined = spec.args.join(" ");
         assert!(joined.contains("vmxnet3"));
-        assert!(joined.contains("hostfwd=tcp:127.0.0.1:17470-:7470"));
+        assert!(joined.contains("hostfwd=tcp:127.0.0.1:0-:7470"));
+        assert_eq!(spec.tcp_agent_guest_port, Some(7470));
         assert!(joined.contains("-smbios type=2"));
     }
 }

@@ -98,6 +98,24 @@ impl QmpClient {
         self.execute("quit", None).map(|_| ())
     }
 
+    /// Queries QEMU's slirp usernet table for the kernel-assigned localhost
+    /// host port forwarding to `guest_port` (configured via `hostfwd=tcp:127.0.0.1:0-:{guest_port}`).
+    pub(crate) fn query_hostfwd_port(&self, guest_port: u16) -> Result<u16> {
+        let reply = self.execute(
+            "human-monitor-command",
+            Some(json!({ "command-line": "info usernet" })),
+        )?;
+        let output = reply
+            .get("return")
+            .and_then(Value::as_str)
+            .ok_or_else(|| Error::Framework("unexpected QMP `info usernet` reply".to_owned()))?;
+        parse_usernet_hostfwd_port(output, guest_port).ok_or_else(|| {
+            Error::Framework(format!(
+                "QEMU did not report a loopback hostfwd port for guest port {guest_port}"
+            ))
+        })
+    }
+
     /// Executes a QMP command and waits for its JSON reply.
     pub(crate) fn execute(&self, command: &str, arguments: Option<Value>) -> Result<Value> {
         if self.is_closed() {
@@ -265,6 +283,30 @@ fn try_read_line(
     }
 }
 
+/// Parses QEMU's `info usernet` output for the `127.0.0.1` `TCP[HOST_FORWARD]`
+/// host port targeting `guest_port`.
+fn parse_usernet_hostfwd_port(output: &str, guest_port: u16) -> Option<u16> {
+    for line in output.lines() {
+        let mut fields = line.split_whitespace();
+        let Some(proto) = fields.next() else {
+            continue;
+        };
+        if proto != "TCP[HOST_FORWARD]" {
+            continue;
+        }
+        // Columns: Protocol[State] FD Source_Address Source_Port Dest_Address Dest_Port ...
+        let _fd = fields.next()?;
+        let source_addr = fields.next()?;
+        let source_port: u16 = fields.next()?.parse().ok()?;
+        let _dest_addr = fields.next()?;
+        let dest_port: u16 = fields.next()?.parse().ok()?;
+        if source_addr == "127.0.0.1" && source_port != 0 && dest_port == guest_port {
+            return Some(source_port);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +348,54 @@ mod tests {
         assert!(client.system_powerdown().is_ok());
         let shutdown = done_rx.recv_timeout(Duration::from_secs(3));
         assert_eq!(shutdown.ok(), Some(None));
+        let _ = server.join();
+    }
+
+    #[test]
+    fn parses_loopback_hostfwd_port_from_info_usernet() {
+        let sample = concat!(
+            "Hub -1 (sheprd-net0):\r\n",
+            "  Protocol[State]    FD  Source Address  Port   Dest. Address  Port RecvQ SendQ\r\n",
+            "  TCP[HOST_FORWARD]  10       0.0.0.0   2222       10.0.2.15    22     0     0\r\n",
+            "  TCP[HOST_FORWARD]  11       127.0.0.1 46789       10.0.2.15  7470     0     0\r\n",
+        );
+        assert_eq!(parse_usernet_hostfwd_port(sample, 7470), Some(46789));
+        assert_eq!(parse_usernet_hostfwd_port(sample, 22), None);
+        assert_eq!(parse_usernet_hostfwd_port(sample, 8080), None);
+    }
+
+    #[test]
+    fn queries_hostfwd_port_over_qmp() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        let sock = dir.path().join("qmp.sock");
+        let listener = UnixListener::bind(&sock).ok();
+        let Some(listener) = listener else { return };
+
+        let server = thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let _ = stream.write_all(b"{\"QMP\":{\"version\":{\"qemu\":{\"major\":10}}}}\n");
+            let mut reader =
+                BufReader::new(stream.try_clone().ok().unwrap_or_else(|| unreachable!()));
+            let mut line = String::new();
+            let _ = reader.read_line(&mut line);
+            let _ = stream.write_all(b"{\"return\":{}}\n");
+
+            line.clear();
+            let _ = reader.read_line(&mut line);
+            assert!(line.contains("info usernet"));
+            let reply = json!({
+                "return": "Hub -1 (sheprd-net0):\r\n  Protocol[State] FD Source Address Port Dest. Address Port RecvQ SendQ\r\n  TCP[HOST_FORWARD] 11 127.0.0.1 51234 10.0.2.15 7470 0 0\r\n"
+            });
+            let _ = stream.write_all(format!("{reply}\n").as_bytes());
+        });
+
+        let client = QmpClient::connect(sock, |_| {});
+        assert!(client.is_ok());
+        let Ok(client) = client else { return };
+        assert_eq!(client.query_hostfwd_port(7470).ok(), Some(51234));
         let _ = server.join();
     }
 }

@@ -10,7 +10,6 @@ use crate::machine::{Error, Name, Result};
 use std::{
     fs,
     io::Read as _,
-    net::TcpListener,
     os::unix::{fs::PermissionsExt as _, process::CommandExt as _},
     path::{Path, PathBuf},
     process::{Child, Stdio},
@@ -19,11 +18,7 @@ use std::{
 };
 
 /// Creates a private `0700` runtime directory for `name`'s Unix sockets.
-pub(crate) fn prepare_runtime(
-    name: &Name,
-    folder: &Path,
-    needs_tcp_port: bool,
-) -> Result<RuntimePaths> {
+pub(crate) fn prepare_runtime(name: &Name, folder: &Path) -> Result<RuntimePaths> {
     let base = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|path| path.is_dir())
@@ -49,30 +44,13 @@ pub(crate) fn prepare_runtime(
         let _ = fs::remove_file(stale);
     }
 
-    let agent_tcp_host_port = if needs_tcp_port {
-        Some(reserve_ephemeral_loopback_port()?)
-    } else {
-        None
-    };
-
     Ok(RuntimePaths {
         dir: base,
         qmp_sock,
         display_sock,
         agent_sock,
         swtpm_sock,
-        agent_tcp_host_port,
     })
-}
-
-fn reserve_ephemeral_loopback_port() -> Result<u16> {
-    let listener = TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|source| Error::Framework(format!("cannot allocate agent TCP port: {source}")))?;
-    let port = listener
-        .local_addr()
-        .map_err(|source| Error::Framework(format!("cannot read agent TCP port: {source}")))?
-        .port();
-    Ok(port)
 }
 
 /// Running QEMU child process paired with any sibling `swtpm` process.
