@@ -12,17 +12,17 @@ fn space(args: &[&str]) -> Result<control::SpaceCommand, ()> {
     }
 }
 
-fn abs_repo() -> String {
-    if cfg!(windows) {
-        r"C:\work\repo".into()
-    } else {
-        "/work/repo".into()
-    }
+/// `path` as the command line makes it absolute: on Windows, on the
+/// current drive.
+fn absolute(path: &str) -> String {
+    std::path::absolute(path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
 }
 
 #[test]
 fn closed_spaces_list_with_optional_filters() {
-    let repo = abs_repo();
     for args in [&["closed"][..], &["closed", "list"]] {
         assert_eq!(
             space(args),
@@ -30,9 +30,16 @@ fn closed_spaces_list_with_optional_filters() {
         );
     }
     assert_eq!(
-        space(&["closed", "--repo", &repo, "list", "--gone", "--merged"]),
+        space(&[
+            "closed",
+            "--repo",
+            "/work/repo",
+            "list",
+            "--gone",
+            "--merged"
+        ]),
         Ok(control::SpaceCommand::ClosedList(ClosedFilter {
-            repo: Some(repo),
+            repo: Some(absolute("/work/repo")),
             gone: true,
             merged: true,
         }))
@@ -57,7 +64,6 @@ fn a_relative_repo_is_made_absolute() {
 
 #[test]
 fn closed_spaces_are_forgotten_by_id_filter_or_all() {
-    let repo = abs_repo();
     assert_eq!(
         space(&["closed", "forget", "closed-project-1", "closed-project-2"]),
         Ok(control::SpaceCommand::ClosedForget(ClosedForget {
@@ -66,10 +72,17 @@ fn closed_spaces_are_forgotten_by_id_filter_or_all() {
         }))
     );
     assert_eq!(
-        space(&["closed", "forget", "--gone", "--repo", &repo, "--dry-run"]),
+        space(&[
+            "closed",
+            "forget",
+            "--gone",
+            "--repo",
+            "/work/repo",
+            "--dry-run"
+        ]),
         Ok(control::SpaceCommand::ClosedForget(ClosedForget {
             filter: ClosedFilter {
-                repo: Some(repo),
+                repo: Some(absolute("/work/repo")),
                 gone: true,
                 merged: false,
             },

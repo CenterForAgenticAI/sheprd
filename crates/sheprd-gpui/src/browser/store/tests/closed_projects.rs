@@ -4,6 +4,15 @@ use crate::browser::store::closed_projects::{
 };
 use sheprd_session::{Keeper, Workspace, Worktree};
 
+/// `path`, absolute on this platform: Windows takes a drive before it.
+pub(super) fn at(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.to_owned()
+    }
+}
+
 pub(super) fn workspace(cwd: &str, label: &str) -> Workspace {
     Workspace {
         ahead_behind: Some((2, 1)),
@@ -17,7 +26,7 @@ pub(super) fn workspace(cwd: &str, label: &str) -> Workspace {
         tabs: Vec::new(),
         tokens: Vec::new(),
         worktree: Some(Worktree {
-            key: "/work/repo/.git".into(),
+            key: at("/work/repo/.git"),
             label: "repo".into(),
             linked: true,
         }),
@@ -63,7 +72,7 @@ fn closed_projects_are_scoped_deduplicated_and_persisted() {
         displayed.branch.as_deref(),
         Some("feature/persist-sidebar-row")
     );
-    assert_eq!(displayed.worktree.unwrap().key, "/work/repo/.git");
+    assert_eq!(displayed.worktree.unwrap().key, at("/work/repo/.git"));
     assert_eq!(displayed.status, sheprd_client::protocol::AgentStatus::Idle);
 }
 
@@ -266,30 +275,14 @@ fn closed_projects_persist_and_validate_merged_pr_links() {
     assert!(!store.update_closed_project_pr(&scope, &id, bad.pr.unwrap()));
 }
 
-fn work_path(suffix: &str) -> String {
-    if cfg!(windows) {
-        if suffix.is_empty() {
-            r"C:\work".into()
-        } else {
-            format!(r"C:\work\{}", suffix.replace('/', r"\"))
-        }
-    } else if suffix.is_empty() {
-        "/work".into()
-    } else {
-        format!("/work/{suffix}")
-    }
-}
-
 #[test]
 fn closed_projects_are_forgotten_by_scope_and_id_only() {
     let scope = Scope::local("/tmp/herdr.sock".as_ref());
     let other = Scope::local("/tmp/other.sock".as_ref());
-    let tree_a = work_path("trees/a");
-    let tree_b = work_path("trees/b");
     let mut store = Store::default();
-    store.remember_closed_project(&scope, "boot", &workspace(&tree_a, "a"), None);
-    store.remember_closed_project(&scope, "boot", &workspace(&tree_b, "b"), None);
-    store.remember_closed_project(&other, "boot", &workspace(&tree_a, "a"), None);
+    store.remember_closed_project(&scope, "boot", &workspace(&at("/work/trees/a"), "a"), None);
+    store.remember_closed_project(&scope, "boot", &workspace(&at("/work/trees/b"), "b"), None);
+    store.remember_closed_project(&other, "boot", &workspace(&at("/work/trees/a"), "a"), None);
     let ids: Vec<String> = store
         .closed_projects(&scope)
         .map(|project| project.id.clone())
@@ -309,7 +302,7 @@ fn closed_projects_are_forgotten_by_scope_and_id_only() {
         .closed_projects(&scope)
         .map(|project| project.cwd.as_str())
         .collect();
-    assert_eq!(left, [tree_b.as_str()]);
+    assert_eq!(left, [at("/work/trees/b")]);
     assert_eq!(
         store.closed_projects(&other).count(),
         1,
@@ -321,41 +314,32 @@ fn closed_projects_are_forgotten_by_scope_and_id_only() {
 fn closed_projects_match_their_repository_by_git_dir_main_checkout_or_folder() {
     let scope = Scope::local("/tmp/herdr.sock".as_ref());
     let mut store = Store::default();
-    let tree_a = work_path("trees/a");
-    let repo_dir = work_path("repo");
-    let repo_git = work_path("repo/.git");
-    let repo_slash = format!("{repo_dir}{}", std::path::MAIN_SEPARATOR);
-    let plain_dir = work_path("plain");
-    let bare_tree = work_path("trees/c");
-    let bare_git = work_path("bare.git");
-
-    let mut linked_ws = workspace(&tree_a, "a");
-    linked_ws.worktree.as_mut().unwrap().key = repo_git.clone();
-    store.remember_closed_project(&scope, "boot", &linked_ws, None);
-    let mut plain = workspace(&plain_dir, "plain");
+    store.remember_closed_project(&scope, "boot", &workspace(&at("/work/trees/a"), "a"), None);
+    let mut plain = workspace(&at("/work/plain"), "plain");
     plain.worktree = None;
     store.remember_closed_project(&scope, "boot", &plain, None);
-    let mut bare = workspace(&bare_tree, "c");
-    bare.worktree.as_mut().unwrap().key = bare_git.clone();
+    let mut bare = workspace(&at("/work/trees/c"), "c");
+    bare.worktree.as_mut().unwrap().key = at("/work/bare.git");
     store.remember_closed_project(&scope, "boot", &bare, None);
     let projects: Vec<_> = store.closed_projects(&scope).collect();
     let (linked, plain, bare) = (projects[0], projects[1], projects[2]);
 
-    for repo in [&repo_dir, &repo_git, &repo_slash, &tree_a] {
-        assert!(linked.in_repository(repo.as_ref()), "{repo}");
-    }
     for repo in [
-        work_path(""),
-        work_path("trees"),
-        work_path("repo/.git/worktrees"),
+        "/work/repo",
+        "/work/repo/.git",
+        "/work/repo/",
+        "/work/trees/a",
     ] {
-        assert!(!linked.in_repository(repo.as_ref()), "{repo}");
+        assert!(linked.in_repository(at(repo).as_ref()), "{repo}");
     }
-    assert!(plain.in_repository(plain_dir.as_ref()));
-    assert!(!plain.in_repository(repo_dir.as_ref()));
-    assert!(bare.in_repository(bare_git.as_ref()));
+    for repo in ["/work", "/work/trees", "/work/repo/.git/worktrees"] {
+        assert!(!linked.in_repository(at(repo).as_ref()), "{repo}");
+    }
+    assert!(plain.in_repository(at("/work/plain").as_ref()));
+    assert!(!plain.in_repository(at("/work/repo").as_ref()));
+    assert!(bare.in_repository(at("/work/bare.git").as_ref()));
     assert!(
-        !bare.in_repository(work_path("").as_ref()),
+        !bare.in_repository(at("/work").as_ref()),
         "a bare repository's parent is not the repository"
     );
 }
