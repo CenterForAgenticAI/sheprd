@@ -275,8 +275,9 @@ stamps the host boot and, when written inside the pane, that tmux server's
 PID: on the same boot, a record reopens only once that PID is no longer this
 user's process. Sheprd's server keeps running with no sessions
 (`exit-empty off`), so a view whose control client reports a bare `%exit`
-asks the server: a missing session ended the chat, while a missing server is
-a loss the view's next attach recovers. Claiming a record stamps the boot
+asks the server: only the server it attached (by PID) answering without the
+session ended the chat, while a stopped server, or a new one started on the
+socket since, is a loss the view's next attach recovers. Claiming a record stamps the boot
 alone, so a helper that fails to resume is not started again until the chat
 reopens its session. The reopened helper holds `restore/tmux/<pane>.lock`,
 which the previous helper held for its whole life, and waits up to 10 s for

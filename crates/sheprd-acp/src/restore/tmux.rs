@@ -59,6 +59,12 @@ fn guard_in(dir: &Path, id: &TerminalId, wait: Duration) -> anyhow::Result<File>
         );
         std::thread::sleep(PREVIOUS_AGENT_POLL);
     }
+    // That agent is gone: its record must not stand for the next one, should
+    // recording that one fail.
+    match std::fs::remove_file(&previous) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
     Ok(lock)
 }
 
@@ -113,7 +119,13 @@ impl Continuity for Keeper {
     /// Records the agent a reopened chat must find gone. Without it the
     /// chat keeps no record, so it is never reopened beside this agent.
     fn agent_started(&self, pid: u32) -> anyhow::Result<()> {
-        super::core::record_agent(&self.agent(), pid)
+        let recorded = super::core::record_agent(&self.agent(), pid);
+        if recorded.is_err() {
+            // Never leave an earlier or partial record that `opened` could
+            // take for this agent's.
+            let _ = std::fs::remove_file(self.agent());
+        }
+        recorded
     }
 
     fn hold_for_switch(&self) -> crate::Result<()> {
@@ -127,7 +139,6 @@ impl Continuity for Keeper {
 
     fn agent_switched(&mut self, pid: u32) {
         if let Err(error) = self.agent_started(pid) {
-            let _ = std::fs::remove_file(self.agent());
             eprintln!("sheprd-acp: this tmux chat cannot be reopened if it is lost: {error:#}");
         }
     }
@@ -202,10 +213,43 @@ mod tests {
         let waiter = std::thread::spawn(move || child.wait().unwrap());
         guard_in(dir.path(), &id, Duration::from_secs(5)).unwrap();
         waiter.join().unwrap();
+        assert!(
+            !agent_path(dir.path(), &id).exists(),
+            "a proved-gone agent's record is forgotten"
+        );
 
         // An unreadable record is doubt, not proof.
         let id = pane("unreadable");
         std::fs::write(agent_path(dir.path(), &id), "{").unwrap();
         assert!(guard_in(dir.path(), &id, Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn a_chat_whose_agent_was_not_recorded_keeps_no_earlier_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let keeper = Keeper {
+            id: Tmux::named_id("unrecorded").unwrap(),
+            cwd: dir.path().into(),
+            chat: ChatRecovery {
+                agent: Agent::Claude,
+                adapter: false,
+                args: Vec::new(),
+                endpoint: EndpointId::random().to_string(),
+                session: String::new(),
+                helper: "/tools/sheprd-acp".into(),
+                directories: Default::default(),
+            },
+            dir: dir.path().into(),
+        };
+        std::fs::write(keeper.agent(), r#"{"pid":1,"started":"earlier"}"#).unwrap();
+        // An agent that already ended cannot be recorded.
+        let mut child = sheprd_client::new_command("/bin/sh")
+            .args(["-c", "exit 0"])
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        assert!(keeper.agent_started(pid).is_err());
+        assert!(!keeper.agent().exists(), "the earlier record went with it");
     }
 }
