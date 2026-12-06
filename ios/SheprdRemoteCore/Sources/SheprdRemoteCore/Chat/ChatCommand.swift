@@ -5,7 +5,9 @@ import Foundation
 public enum ChatCommand: Encodable, Hashable, Sendable {
     /// `attachments` are ids the daemon gave uploaded pictures, never paths.
     /// `spoken` says the person said it aloud and hears the answer read
-    /// aloud; the daemon keeps only that from the origin the phone sends.
+    /// aloud. Its origin also says this app shows a `::next` suggestion as
+    /// a button (`suggests`); the daemon keeps only those two from the
+    /// origin the phone sends.
     case prompt(text: String, attachments: [String] = [], spoken: Bool = false)
     /// Ends the running turn and declines its questions; the queue is held
     /// until a prompt in it is sent now or withdrawn.
@@ -51,7 +53,7 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
     }
     enum ValueKeys: String, CodingKey { case type, id, value }
     enum AttachmentKeys: String, CodingKey { case path }
-    enum OriginKeys: String, CodingKey { case device, via, spoken }
+    enum OriginKeys: String, CodingKey { case device, via, spoken, suggests }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -64,13 +66,12 @@ public enum ChatCommand: Encodable, Hashable, Sendable {
                 var item = list.nestedContainer(keyedBy: AttachmentKeys.self)
                 try item.encode(id, forKey: .path)
             }
-            if spoken {
-                // The daemon sets the device and connection itself.
-                var origin = c.nestedContainer(keyedBy: OriginKeys.self, forKey: .origin)
-                try origin.encode("phone_app", forKey: .device)
-                try origin.encode("other", forKey: .via)
-                try origin.encode(true, forKey: .spoken)
-            }
+            // The daemon sets the device and connection itself.
+            var origin = c.nestedContainer(keyedBy: OriginKeys.self, forKey: .origin)
+            try origin.encode("phone_app", forKey: .device)
+            try origin.encode("other", forKey: .via)
+            if spoken { try origin.encode(true, forKey: .spoken) }
+            try origin.encode(true, forKey: .suggests)
         case .cancel:
             try c.encode("cancel", forKey: .command)
         case let .answer(permission, option):

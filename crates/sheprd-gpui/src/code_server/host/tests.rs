@@ -85,8 +85,8 @@ fn hosts_get_servers_only_when_the_app_starts_vs_code() {
         mode: Some(CodeMode::Start),
         ..address.clone()
     };
-    assert_eq!(serves(&start), EMBEDDED);
-    assert_eq!(serves(&accepted()), EMBEDDED);
+    assert_eq!(serves(&start), embedded());
+    assert_eq!(serves(&accepted()), embedded());
     let chosen = CodeConfig {
         mode: Some(CodeMode::Address),
         ..accepted()

@@ -1,7 +1,6 @@
 //! The window side of browser tabs: their entries in the tab strip, the page
 //! and its toolbar in a group where the terminal would be, and requests to
 //! open one.
-#[cfg(any(target_os = "macos", windows))]
 use super::Annotations;
 use super::{
     Location, Scope, Store, TabId, WebUrl,
@@ -39,10 +38,8 @@ pub(crate) struct Browser {
     pub(super) group_ids: GroupIds,
     /// The group drawn before the window has a workspace to split.
     pub(super) fallback_group: GroupId,
-    #[cfg(any(target_os = "macos", windows))]
     pub(super) pages: super::Pages,
     /// Each page's icon, as this window's page last reported it.
-    #[cfg(any(target_os = "macos", windows))]
     pub(super) favicons: HashMap<TabId, Arc<RenderImage>>,
     /// Groups whose shown tab closed where their strips were not at hand:
     /// in another window, or in a workspace not on screen. Each is given
@@ -89,28 +86,35 @@ pub(crate) struct Browser {
     /// whichever Herdr 1 workspace was in front on the selected endpoint, so
     /// closing a workspace's final Herdr 1 tab is noticed across endpoints.
     workspaces: HashMap<Scope, closed_workspaces::SeenEndpoint>,
+    /// When the local daemon's retained rows were last checked for removed
+    /// checkouts.
+    closed_recheck: closed_project_prune::Recheck,
     /// The Herdr tabs of the last snapshot, with its boot and revision: one
     /// missing from the next snapshot of the same boot, in a workspace still
     /// open, was closed and can be reopened.
     pub(super) herdr_tabs: Option<(Scope, String, u64, Vec<super::ClosedHerdrTab>)>,
-    #[cfg(any(target_os = "macos", windows))]
     pub(super) annotations: Annotations,
+    /// Pending `herdr.send` result from a local page opened in the system
+    /// browser, mirrored from [`super::loopback::Loopback`] so `notice_shown`
+    /// can inspect it without `App`.
+    #[cfg(any(not(any(target_os = "macos", windows)), test))]
+    pub(crate) loopback_result: Option<(super::loopback::PendingResult, usize)>,
     /// The menu page open when pages were last presented, which the menu's
-    /// measured cover belongs to. Windows pages draw above the window, so
-    /// those a menu covers hide.
-    #[cfg(windows)]
+    /// measured cover belongs to. Windows and Linux X11 pages draw above the
+    /// window, so those a menu covers hide.
+    #[cfg(not(target_os = "macos"))]
     pub(super) cover_page: Option<crate::menu::Page>,
     /// While the pointer is over the status bar, the band above it where
-    /// the bar's tooltips show. The Windows pages in the band hide, as for a
-    /// menu.
-    #[cfg(windows)]
+    /// the bar's tooltips show. Windows and Linux X11 pages in the band hide,
+    /// as for a menu.
+    #[cfg(not(target_os = "macos"))]
     pub(super) tooltip_band: Option<Bounds<Pixels>>,
     /// Where the status bar last drew, which the band sits above.
-    #[cfg(windows)]
+    #[cfg(not(target_os = "macos"))]
     pub(super) status_bar: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// Where the window's toasts, notice cards, and file-transfer card drew.
-    /// The Windows pages they reach hide, as for a menu.
-    #[cfg(windows)]
+    /// Windows and Linux X11 pages they reach hide, as for a menu.
+    #[cfg(not(target_os = "macos"))]
     pub(super) overlays: std::rc::Rc<std::cell::RefCell<present::Overlays>>,
 }
 
@@ -123,9 +127,7 @@ impl Browser {
             restored: None,
             fallback_group: group_ids.next(),
             group_ids,
-            #[cfg(any(target_os = "macos", windows))]
             pages: Default::default(),
-            #[cfg(any(target_os = "macos", windows))]
             favicons: HashMap::new(),
             emptied: Vec::new(),
             hidden: Default::default(),
@@ -145,22 +147,23 @@ impl Browser {
             code_folderless: HashSet::new(),
             px0: Default::default(),
             workspaces: HashMap::new(),
+            closed_recheck: Default::default(),
             herdr_tabs: None,
-            #[cfg(any(target_os = "macos", windows))]
             annotations: Annotations::default(),
-            #[cfg(windows)]
+            #[cfg(any(not(any(target_os = "macos", windows)), test))]
+            loopback_result: None,
+            #[cfg(not(target_os = "macos"))]
             cover_page: None,
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             tooltip_band: None,
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             status_bar: Default::default(),
-            #[cfg(windows)]
+            #[cfg(not(target_os = "macos"))]
             overlays: Default::default(),
         }
     }
 
     /// Returns native keyboard ownership to GPUI before its click is handled.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn blur_page_keyboard(&self) {
         if let Some(id) = self.pages.keyboard_page() {
             self.pages.blur(id);
@@ -266,17 +269,14 @@ impl SheprdWindow {
                 browser.emptied.extend(layout.forget(&pick));
             }
         }
-        #[cfg(any(target_os = "macos", windows))]
         self.browser.pages.retain(|id| !gone(id));
         self.browser.failed.retain(|id, _| !gone(*id));
-        #[cfg(any(target_os = "macos", windows))]
         let annotated: Vec<TabId> = self
             .browser
             .annotations
             .ids()
             .filter(|id| gone(*id))
             .collect();
-        #[cfg(any(target_os = "macos", windows))]
         for id in annotated {
             self.browser.annotations.forget(id);
         }
@@ -289,7 +289,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !super::EMBEDDED {
+        if !super::embedded() {
             match url {
                 Some(url) => cx.open_url(url.as_str()),
                 None => self.show_flash(Flash::warning(fl!("browser-unsupported")), cx),
@@ -320,7 +320,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> PageOpened {
-        if focus && !super::EMBEDDED {
+        if focus && !super::embedded() {
             cx.open_url(url.as_str());
             return PageOpened::SystemBrowser;
         }
@@ -351,14 +351,17 @@ impl SheprdWindow {
     /// Applies page reports, drops tabs other windows closed, and forgets the
     /// tabs of workspaces the daemon closed. Runs on every window tick.
     pub(crate) fn poll_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "linux")]
+        super::linux::pump_gtk();
         // Also here, not only as the window draws: a window macOS does not
         // draw, as while the screen is locked, still makes pages, and each
         // takes the theme's light or dark as it is made. Cheap when unchanged.
-        #[cfg(any(target_os = "macos", windows))]
-        self.browser.pages.set_theme(&self.theme);
-        #[cfg(any(target_os = "macos", windows))]
-        self.apply_page_events(window, cx);
-        #[cfg(any(target_os = "macos", windows))]
+        if super::embedded() {
+            self.browser.pages.set_theme(&self.theme);
+            self.apply_page_events(window, cx);
+        }
+        #[cfg(any(not(any(target_os = "macos", windows)), test))]
+        self.poll_loopback(window, cx);
         self.forget_favicons(window, cx);
         if let Some(store) = store(cx) {
             let gone: HashSet<TabId> = self
@@ -372,7 +375,6 @@ impl SheprdWindow {
                 })
                 .filter(|id| store.get(*id).is_none())
                 .collect();
-            #[cfg(any(target_os = "macos", windows))]
             let gone: HashSet<TabId> = gone
                 .into_iter()
                 .chain(
@@ -391,8 +393,9 @@ impl SheprdWindow {
         self.observe_closed_herdr_tabs(cx);
         self.forget_closed_workspaces(cx);
         self.settle_groups(window, cx);
-        #[cfg(any(target_os = "macos", windows))]
-        self.ensure_shown_pages(window, cx);
+        if super::embedded() {
+            self.ensure_shown_pages(window, cx);
+        }
         self.advance_close_run(window, cx);
         self.poll_undo_close(cx);
         self.ensure_code_page(window, cx);
@@ -405,7 +408,6 @@ impl SheprdWindow {
         self.sync_addresses(false, window, cx);
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn apply_page_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use super::native::Event;
         while let Some(event) = self.browser.pages.next_event() {
@@ -416,6 +418,8 @@ impl SheprdWindow {
                 // The field follows on the next sync, unless someone is
                 // typing in it.
                 Event::Loaded(id, url) => {
+                    #[cfg(target_os = "linux")]
+                    self.browser.pages.mark_eval_ready(id);
                     let visited = store(cx)
                         .and_then(|store| store.get(id))
                         .and_then(|tab| tab.location.as_ref()?.visited(&url));
@@ -424,6 +428,10 @@ impl SheprdWindow {
                     }
                     self.page_loaded(id);
                     self.browser.pages.script(id, &super::favicon::script());
+                }
+                // A chat's page has no tab to show an icon on or notes.
+                Event::Posted(id, body, from) if id.is_panel() => {
+                    self.chat_page_posted(id, &body, from, cx);
                 }
                 Event::Posted(id, body, from) => match super::favicon::Favicon::parse(&body) {
                     Some(favicon) => self.page_favicon(id, favicon, window, cx),
@@ -463,7 +471,6 @@ impl SheprdWindow {
 
     /// Shows the icon tab `id`'s page reported, or the globe again when it
     /// has none.
-    #[cfg(any(target_os = "macos", windows))]
     fn page_favicon(
         &mut self,
         id: TabId,
@@ -483,7 +490,6 @@ impl SheprdWindow {
     }
 
     /// Frees the icons of tabs the app no longer has.
-    #[cfg(any(target_os = "macos", windows))]
     fn forget_favicons(&mut self, window: &mut Window, cx: &App) {
         let Some(store) = store(cx) else {
             return;
@@ -500,18 +506,11 @@ impl SheprdWindow {
     /// The icon to show on tab `id` in place of the globe, if its page
     /// reported one.
     pub(super) fn tab_favicon(&self, id: TabId) -> Option<Arc<RenderImage>> {
-        #[cfg(any(target_os = "macos", windows))]
-        return self.browser.favicons.get(&id).cloned();
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = id;
-            None
-        }
+        self.browser.favicons.get(&id).cloned()
     }
 
     /// Opens a tab on `url` for a page of tab `opener`, in its workspace and
     /// in the group showing it. Returns that group and the new tab.
-    #[cfg(any(target_os = "macos", windows))]
     fn open_beside(
         &mut self,
         opener: TabId,
@@ -532,12 +531,9 @@ impl SheprdWindow {
     }
 
     /// Whether a notes panel or a note is still moving, so the window draws
-    /// another frame. Only builds that show pages have either.
+    /// another frame.
     pub(crate) fn annotations_moving(&self) -> bool {
-        #[cfg(any(target_os = "macos", windows))]
-        return self.browser.annotations.moving(crate::motion::now());
-        #[cfg(not(any(target_os = "macos", windows)))]
-        false
+        self.browser.annotations.moving(crate::motion::now())
     }
 }
 

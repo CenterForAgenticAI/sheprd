@@ -74,7 +74,6 @@ fn every_page_title_is_a_message_under_en_xa() {
             Page::PrMerge,
             Page::PrQueue,
             Page::PrReview,
-            Page::RemoteControl,
             Page::RemoteDevices,
             Page::RemoveDevice,
             Page::RemoveMerged,

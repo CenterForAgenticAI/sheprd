@@ -164,7 +164,7 @@ fn the_chat_environment_goes_with_every_chat_tab() {
 
 #[test]
 fn a_remote_line_finds_the_hosts_own_program() {
-    let line = start::remote_command_line(Agent::Opencode);
+    let line = start::remote_command_line(Agent::Opencode, None);
     assert!(line.starts_with(" sh -c '"));
     assert!(line.ends_with("exit 127'"));
     assert!(line.contains("$HOME/.herdr/bin/herdr-acp"));
@@ -188,6 +188,7 @@ pub(super) fn local_window(
     view.live.local_daemon_peer = true;
     view.endpoints[0].live = view.live.clone();
     view.chats.program = Program::Found(PathBuf::from("/opt/herdr-acp"));
+    view.chats.program_briefs = true;
 }
 
 #[gpui::test]

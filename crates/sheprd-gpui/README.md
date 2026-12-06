@@ -862,6 +862,12 @@ memory only, at most eight at once; one that never ran, or a later run, is
 started from **Run setup script** in the device's sidebar menu or with
 `sheprd cloud setup ID`. Reconnecting never runs it again by itself.
 
+To bring hosts you already have up to what this computer has, SSH hosts
+included, use **Set Up All Hosts…** in the app menu or `sheprd host setup`.
+Its own window reads each host, installs what you tick, then asks for each
+agent's sign-in one host at a time, while the main window stays in use (see
+`docs/cli.md`, Setting up every host).
+
 Each provider is a Cargo feature of `herdr-gpui`, on by default: `boat`, `coder`,
 `daytona`, and `railway`. A build with `--no-default-features` has no Cloud
 Devices section and no provider rows in the device picker; it still accepts
@@ -1343,8 +1349,9 @@ processor counters, `Win32_OperatingSystem` for memory and uptime, the
 volume holding the user's profile, and `nvidia-smi` when the GPU is shown.
 It needs nothing installed on the host, and ends itself when its SSH
 session does. Other remote systems show it as unavailable. Set top-level `show_system_load = false`, or turn off **Show CPU
-and memory** in Settings, to hide it and stop sampling while no
-[Devices overview](#devices-overview) is open.
+and memory** in Settings, to hide it. Sampling then stops while no
+[Devices overview](#devices-overview) is open, unless `record_capacity`
+keeps it going for the [capacity history](#capacity-history).
 
 GPU and video memory are off by default, with a setting each for the status
 bar and the sidebar. Top-level `show_gpu_load = true`, or **GPU and video
@@ -2829,9 +2836,11 @@ window at once, and `sheprd ui panel NAME` shows a section.
   (**Settings > Sidebar**) turns the count off and with it the scan every 30
   seconds that keeps it current while the section is closed. macOS and Linux
   only.
-- **Usage** shows every host's plan limits, one card per signed-in agent. Only
-  the selected host is read; another host shows what was read while it was
-  selected.
+- **Usage** shows every host's plan limits, one card per signed-in agent, on
+  its **Plans** page. Only the selected host is read; another host shows what
+  was read while it was selected. Its **Machines** page shows each device's
+  CPU and memory over the last 24 hours to 90 days, and whether it is due for
+  replacing; see [Capacity history](#capacity-history).
 
 When Overview or a section opens an agent's pane, the title bar's Back returns
 to it before walking back through panes.
@@ -2842,6 +2851,45 @@ issue or pull request updated, an alert or report opened, or an agent coming
 to need you. When each section was last open is remembered per daemon between
 runs. Agent states are timed from when this client first saw them, so after a
 restart an agent already waiting on you counts as new once.
+
+### Capacity History
+
+To tell when a machine needs replacing, Sheprd keeps 90 days of each host's
+CPU and memory in `capacity.json` in its state directory. Every half hour
+keeps its busy peak: the level the host stayed under for all but the
+busiest 5% of the samples taken every two seconds. A short spike does not
+count, a long afternoon at full load does. Memory is the share of the total
+in use. Hours Sheprd was not running, or a host was not connected, stay
+empty rather than read as idle.
+
+The Usage section's **Machines** page (the switch beside its title, next to
+**Plans**) draws the history three ways, picked at its top right with the
+range, and remembered:
+
+- **Table:** a row per device with bars for CPU and memory, the busy peak of
+  the range, and the verdict.
+- **Lines:** a CPU chart and a memory chart with a line per device and the
+  80% mark dashed. Easiest for comparing a few devices.
+- **Heatmap:** a cell per step, a CPU strip and a memory strip per device.
+  The densest, for many devices.
+
+Each bar, point, or cell is one step, sized to the range so that a row never
+holds more than 48: 30 minutes over 24 hours, 4 hours over 7 days, a day
+over 30 days, and 2 days over 90 days. A step shows its busiest half hour.
+
+The verdict reads each day's busiest half hour. **Time to upgrade** means the
+last 14 days averaged 85% memory or 80% CPU, with how many of the last 30
+days reached 90%. **Getting tight** means 65% of either; when at least 14
+days are recorded, it adds how many months the climb of the last 90 days
+leaves before 95%. **Headroom** is below both. A device with fewer than three
+days recorded in the last two weeks shows **Collecting**.
+
+Top-level `record_capacity` turns recording on or off. Unset, it follows
+`show_system_load`, so turning the load display off still stops all
+sampling. `record_capacity = true` keeps every connected host sampled and
+recorded with the load hidden; `record_capacity = false` stops recording,
+keeps what is saved, and leaves the load display as it is. `sheprd capacity` prints the same
+history for scripts.
 
 ## Orchestrator
 

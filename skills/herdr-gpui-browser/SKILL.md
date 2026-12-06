@@ -1,6 +1,6 @@
 ---
 name: herdr-gpui-browser
-description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout without deadlocks. Use machine commands to reserve shared virtual Macs, borrow one from another Mac when they are full, wait with progress, run installs and tests, take screenshots, control guest UI without controlling the host desktop, and release reservations. Also use it for files, change reviews, repository memory, agent and worktree labels for iOS, worktree notes, progress shown on your space in the sidebar, checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting another agent, settings navigation, highlighting controls and persistent guidance on desktop or phone, themes, fonts, and keeping the machine awake. Use herdr for daemon workspaces and panes."
+description: "Use Sheprd in Herdr for browser tabs, local previews, mockups and page feedback; prefer it over a system browser. Use lock commands to coordinate concurrent edits and Git writes across tabs sharing a checkout without deadlocks. Use machine commands to reserve shared virtual Macs, borrow one from another Mac when they are full, wait with progress, run installs and tests, take screenshots, control guest UI without controlling the host desktop, and release reservations. Also use it for files, change reviews, repository memory, agent and worktree labels for iOS, worktree notes, forgetting closed Spaces rows, progress shown on your space in the sidebar, checkpoints, pull requests and CI, vulnerability reports, automation approval, ports, cloud machines, phone remote control, fleet pairing, windows and tabs, starting another agent, settings navigation, highlighting controls and persistent guidance on desktop or phone, themes, fonts, and keeping the machine awake. Use herdr for daemon workspaces and panes."
 ---
 <!-- herdr-gpui-managed-skill v1: Sheprd keeps this file up to date. Edit a copy under another name to keep your changes. -->
 
@@ -119,8 +119,26 @@ fence. The catalog supports native controls on Linux as well as macOS/Windows:
 The fixed catalog contains `text`, `card`, `metric`, `choice`, `toggle`, `slider`,
 `input`, `table`, `chart` (nonnegative horizontal bars) and `action`. Use `draft`
 actions by default; the user reviews the resulting message in the composer.
-Controls have no JavaScript, network or tool execution. Do not output arbitrary
-HTML and promise it will run on Linux: the embedded webview is platform-dependent.
+Controls have no JavaScript, network or tool execution.
+
+To show a mockup, demo, or explainer in the chat itself, put a whole,
+self-contained page (inline CSS and JS) in a closed `html` fence in your reply:
+a page that loads by itself has no network, so CDN scripts, web fonts, and
+`fetch` calls fail until the person reloads it with a click. On macOS, Windows, and Linux under X11 it
+runs live in the message, sized to its content (at most 900 points tall,
+scrolling past that), and the person can hover, click, and type in it; under
+Wayland it opens in the browser on request. Its script can call `herdr.send(summary, data)`: the page
+offers **Add result to message**, and the person's click puts it in their
+message box for them to send. Do not promise a page runs
+inline on Linux. Use `sheprd browser open` instead for a page that loads its own files.
+
+For a small live control in Sheprd's own look that works on every desktop
+platform, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
+the message with the mod elements (`ui.row`, `ui.text`, `ui.button`,
+`ui.toggle`, `ui.meter`, ...), sends button and toggle messages to its
+`update`, and can return `herdr.send(summary, data)` as an effect after a
+click (not from a timer). It sees no
+app state and cannot run app commands. See `docs/rich-chat.md`.
 Existing CLI transcript mirrors are read-only; their controls can be explored,
 but actions cannot submit a prompt.
 
@@ -226,7 +244,9 @@ herdr.send("Picked the compact header", { variant: "B" });
 outside Sheprd copy the result instead. The result lands in the page's
 notes panel; the user presses **Send to agent** and it reaches you like any
 note: "The page sent a result", the summary, and the data as JSON. A newer
-result replaces an unsent older one. Only local pages have `herdr.send`.
+result replaces an unsent older one. Only local pages have `herdr.send`. A
+page in an `html` fence in the chat offers its result on its bar instead, for
+the person to add to the message box.
 It returns false, and sends nothing, when the result has neither a summary
 nor data or its data is over 8 KB as JSON: send a short summary and the few
 fields you need, not the page's state.
@@ -346,9 +366,19 @@ automatically, and an already launched trusted script cannot be undone by
 cancelling its reply. Checkpoint reads/diffs and `scripts list` need the full
 CLI installed on the host.
 
-On Linux, background web tabs offer a button to open the system browser.
-An explicit `--focus` opens the web address there immediately. Local files
-and annotations require an embedded browser.
+On Linux, behavior depends on the window's display server (`sheprd status`
+reports `browser_tabs: true` when embedded pages are active):
+
+- **X11 and XWayland** (e.g. an X11 session, or launching with `WAYLAND_DISPLAY=""`):
+  web addresses and local files open in embedded WebKitGTK tabs beside
+  terminals, with `--beside`, reload, `herdr-preview://`, `/.herdr/` kit,
+  `herdr.send`, zoom, history, text extraction, and annotations (matching
+  Windows; page screenshots remain macOS-only).
+- **Wayland**: background web tabs offer a button to open the system browser,
+  and `--focus` opens a web address there immediately. Local files (HTML,
+  Markdown, and `/.herdr/` explainer kit pages) are served over a per-page
+  loopback URL and open in the system browser; `herdr.send` works from those
+  pages and asks for confirmation in Sheprd before anything reaches an agent.
 
 Run `sheprd browser --help` for the full usage.
 
@@ -508,6 +538,7 @@ what Sheprd shows or keeps.
 | List named project groups on the local Moonframe desktop | `sheprd worktree groups --json` |
 | Make a new worktree Sheprd shows in its sidebar, without disturbing your checkout | `sheprd worktree create BRANCH --base main --yes --json`, then work in the `path` it prints (never `git worktree add`) |
 | Review creating, opening, or deleting an app-kept worktree | `sheprd worktree create [BRANCH]`, `sheprd worktree open`, `sheprd worktree delete` (confirm in Sheprd) |
+| Clear dotted Spaces rows left for closed or removed worktrees (only the reopen entry goes; no folder is touched, nothing to confirm) | `sheprd space closed list --json`, then `sheprd space closed forget --gone --dry-run`, `sheprd space closed forget --gone`, `sheprd space closed forget --repo PATH --merged`, or `sheprd space closed forget ID...` |
 | Silence a whole host's notifications | `sheprd host mute studio` |
 | Keep a host (or a whole tag group) listed but stop connecting to it, then reconnect | `sheprd host pause studio`, `sheprd host resume studio`, `sheprd host pause --tag work`, `sheprd host resume --tag work` |
 | Update the Sheprd app on another machine, everywhere, or across the whole fleet (the user confirms once in Sheprd) | `sheprd host update studio`, `sheprd host update --all`, `sheprd fleet update` |
@@ -552,6 +583,7 @@ what Sheprd shows or keeps.
 | See the user's fleet of computers and phones and which hosts each reaches, ask to remove one, invite the computers this Sheprd reaches, join another computer's fleet, or update Sheprd across the fleet (the user confirms in Sheprd) | `sheprd fleet status --json`, `sheprd fleet remove MEMBER`, `sheprd fleet invite --all`, `sheprd fleet join [MACHINE]`, `sheprd fleet update` |
 | Link a screencast or document in a conversation for iPhone or iPad | Run `sheprd phone share FILE` on the computer serving the chat. Put the returned URL in a Markdown link. Opening it downloads the file. |
 | Bring the user to a screen in the Sheprd phone app (your chat, a terminal, a workspace or its changes, a tab), read which screen it shows, or put a note in front of them there; only while the app is open and they allowed agents on this computer | `sheprd phone open`, `sheprd phone open changes`, `sheprd phone state --json`, `sheprd phone show TEXT` |
+| Find out why the phone app shows a computer offline, from any computer the phone still reaches (each address's last try and the phone's link log), make it retry, or show the person that computer's page | `sheprd phone links --json`, `sheprd phone links COMPUTER`, `sheprd phone retry [COMPUTER]`, `sheprd phone open computer COMPUTER` |
 | Change a Luau screen of the phone app while it runs and check it landed (a debug build of the app only) | `sheprd phone luau ios/Luau/pull-requests --watch`, `sheprd phone luau DIR --reset`, `sheprd phone snapshot --out /tmp/phone.jpg` then read the picture |
 | Add another computer running Sheprd on any network from its pairing link (piped on stdin, never an argument); the user clicks Pair | `sheprd remote add-link < FILE` |
 | Keep this computer's listen token for a private relay (piped on stdin, never an argument), or forget it | `sheprd remote relays token ENDPOINT < FILE`, `sheprd remote relays token ENDPOINT --clear` |

@@ -44,6 +44,8 @@ pub enum HostCommand {
     Update(Option<String>),
     /// Ask to update Sheprd across every connected machine and this computer.
     UpdateAll,
+    /// Open the window that sets up every other host like this computer.
+    Setup,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,6 +182,7 @@ pub(super) fn host(args: &mut Args) -> Result<HostCommand, CliError> {
                 HostCommand::Update(host)
             }
         }
+        Some("setup") => HostCommand::Setup,
         _ => return Err(unknown("host", verb)),
     })
 }

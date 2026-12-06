@@ -133,6 +133,32 @@ pub(super) fn ensure(host: &Host, cancelled: &AtomicBool) -> Result<String, Erro
     }
 }
 
+/// Puts `sheprd-acp` on `host` for its chats, where the daemon's build of
+/// this version keeps it, without the daemon: the release's static build
+/// for a Linux host from a release, else this app's own when it runs
+/// there. Never a source build, which takes minutes. Blocks.
+pub(crate) fn ensure_chats(host: &Host, cancelled: &AtomicBool) -> Result<(), Error> {
+    let uname = host.capture("uname -sm\n", cancelled).map_err(Error::Run)?;
+    let platform = Platform::parse(&String::from_utf8_lossy(&uname))?;
+    if crate::RELEASE_BUILD && platform.os == "linux" {
+        let target = format!("{}-unknown-linux-musl", platform.arch);
+        if sheprd_updater::HOST_TARGETS.contains(&target.as_str()) {
+            let path = download(&target, Build::Chats, cancelled)?;
+            return copy_chats(host, &path, crate::APP_VERSION, cancelled);
+        }
+    }
+    let fits = |path: &PathBuf| {
+        platform == Platform::local()
+            || (platform.os == "macos" && Platform::local().os == "macos" && is_universal(path))
+    };
+    match crate::bundled::locate(CHAT_PROGRAM).filter(fits) {
+        Some(path) => copy_chats(host, &path, crate::APP_VERSION, cancelled),
+        None => Err(Error::NoBuild {
+            platform: platform.to_string(),
+        }),
+    }
+}
+
 /// Puts this app's `sheprd-acp` beside the daemon's build of `version`,
 /// when it fits the host. Pairing goes on without it: chats then need one
 /// the user installed, as before.

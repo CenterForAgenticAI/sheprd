@@ -19,6 +19,7 @@ mod mods;
 mod phone;
 mod remote;
 mod settings;
+mod spaces;
 mod tabs;
 mod work;
 
@@ -49,6 +50,7 @@ pub use settings::{
     CaffeineCommand, ConfigCommand, IntegrationsCommand, KeybindsCommand, LanguageCommand,
     SoundCommand, ThemeCommand, UpdateCommand,
 };
+pub use spaces::SpaceCommand;
 use std::ffi::OsString;
 pub use tabs::{CodeCommand, FileAt, Items, MachineCommand, OrchestratorCommand, TabCommand};
 pub use work::{
@@ -98,6 +100,8 @@ pub enum ControlCommand {
     #[cfg(feature = "mcp")]
     Mcp(McpCommand),
     Worktree(WorktreeCommand),
+    /// Closed spaces the sidebar keeps: list or forget them.
+    Space(SpaceCommand),
     /// Progress shown on the caller's space in the sidebar.
     Progress(ProgressCommand),
     /// Every kind of note the user sent this pane: page, review, terminal.
@@ -127,6 +131,10 @@ pub enum ControlCommand {
     /// The agent a new chat would start with by plan usage.
     UsagePick,
     System,
+    /// Every host's CPU and memory over a range, and when to replace it.
+    Capacity {
+        range: Option<crate::control::protocol::hosts::CapacityRange>,
+    },
     Security(SecurityCommand),
     Automation(AutomationCommand),
     Remote(RemoteCommand),
@@ -242,6 +250,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "List app-kept worktrees, open their dialogs, or mute notifications",
     ),
     (
+        "space",
+        "Closed spaces the sidebar keeps: list them, or forget them",
+    ),
+    (
         "progress",
         "Show how far your work has come on your space in the sidebar",
     ),
@@ -275,6 +287,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
     ("processes", "The processes running under a pane"),
     ("usage", "AI plan usage on the selected host"),
     ("system", "The selected host's load"),
+    (
+        "capacity",
+        "Each host's CPU and memory over days, and when to replace it",
+    ),
     (
         "security",
         "Vulnerability reports and Dependabot alerts of your repositories",
@@ -445,6 +461,7 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         #[cfg(feature = "mcp")]
         "mcp" => ControlCommand::Mcp(mcp::mcp(args)?),
         "worktree" => ControlCommand::Worktree(work::worktree(args)?),
+        "space" => ControlCommand::Space(spaces::space(args)?),
         "progress" => ControlCommand::Progress(work::progress(args)?),
         "feedback" => ControlCommand::Feedback {
             wait: wait_option(args, "--wait")?,
@@ -474,6 +491,15 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
             Some(_) => return Err(CliError::InvalidValue("pick")),
         },
         "system" => ControlCommand::System,
+        "capacity" => ControlCommand::Capacity {
+            range: args
+                .text_option("--range")?
+                .map(|text| {
+                    crate::control::protocol::hosts::CapacityRange::parse(&text)
+                        .ok_or(CliError::InvalidValue("24h|7d|30d|90d"))
+                })
+                .transpose()?,
+        },
         "security" => ControlCommand::Security(hosts::security(args)?),
         "automation" => ControlCommand::Automation(hosts::automation(args)?),
         "remote" => ControlCommand::Remote(remote::remote(args)?),

@@ -296,3 +296,22 @@ fn the_store_is_bounded() {
             .is_none()
     );
 }
+
+/// A title differs only once cleaned as [`Store::visited`] cleans it, so a
+/// raw one with spaces or control characters is not a change every tick.
+#[test]
+fn retitles_compares_the_cleaned_title() {
+    let mut store = Store::default();
+    let id = store
+        .open(
+            Scope::endpoint("local"),
+            "w_1",
+            url("https://a.test/"),
+            None,
+        )
+        .unwrap();
+    assert!(store.visited(id, None, Some("Docs")));
+    assert!(!store.retitles(id, " Docs\u{7}\n "));
+    assert!(!store.retitles(id, ""));
+    assert!(store.retitles(id, "Other"));
+}

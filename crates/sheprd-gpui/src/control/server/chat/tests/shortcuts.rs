@@ -24,11 +24,15 @@ fn shortcuts_list_in_order_with_their_labels(cx: &mut gpui::TestAppContext) {
                         id: "a".into(),
                         title: "Carry on".into(),
                         text: "Please continue".into(),
+                        uses: 2,
+                        pinned: true,
                     },
                     TextShortcut {
                         id: "b".into(),
                         title: String::new(),
                         text: "Review the diff\nthen stop".into(),
+                        uses: 0,
+                        pinned: false,
                     },
                 ],
                 42,
@@ -38,6 +42,7 @@ fn shortcuts_list_in_order_with_their_labels(cx: &mut gpui::TestAppContext) {
             reply:
                 Reply::Shortcuts {
                     shortcuts,
+                    sort,
                     updated_ms,
                     complete,
                 },
@@ -45,10 +50,18 @@ fn shortcuts_list_in_order_with_their_labels(cx: &mut gpui::TestAppContext) {
         else {
             panic!("not a list of shortcuts");
         };
+        assert_eq!(
+            sort,
+            sheprd_remote_control::control::shortcuts::ShortcutSort::MostUsed
+        );
         assert_eq!(updated_ms, 42);
         assert!(complete);
         let labels: Vec<_> = shortcuts.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels, ["Carry on", "Review the diff"]);
+        assert_eq!(shortcuts[0].uses, 2);
+        assert!(shortcuts[0].pinned);
         assert_eq!(shortcuts[1].text, "Review the diff\nthen stop");
+        assert_eq!(shortcuts[1].uses, 0);
+        assert!(!shortcuts[1].pinned);
     });
 }

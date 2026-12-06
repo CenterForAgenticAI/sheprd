@@ -44,6 +44,8 @@ struct SpeechChunksTests {
         #expect(SpeechChunks.speakable("## Done\n- **Lint** passed, see [the PR](https://x.y/1).") == "Done Lint passed, see the PR.")
         #expect(SpeechChunks.speakable("Run this:\n```sh\nrm -rf x\n```\nThen `just ci`.") == "Run this: Then just ci.")
         #expect(SpeechChunks.speakable("Tests :big[pass].\n::confetti") == "Tests pass.")
+        // A suggested next message is a button, not something the agent said.
+        #expect(SpeechChunks.speakable("All done.\n\n::next Commit and open a PR") == "All done.")
         #expect(SpeechChunks.speakable("1. First\n2. Second") == "First Second")
         #expect(SpeechChunks.speakable("Open https://example.com/a now.") == "Open the link in the chat now.")
         #expect(SpeechChunks.speakable("```\ncode only\n```") == "")

@@ -142,7 +142,7 @@ struct Wanted {
     purpose: Purpose,
     host: Host,
     spawn: Spawn,
-    file: Option<tempfile::TempPath>,
+    file: Option<start::Handoff>,
     backend: TerminalBackend,
 }
 
@@ -442,7 +442,11 @@ pub(crate) struct CoreTerminals {
     /// Other hosts' cores, by the scope of their workspaces.
     remote: HashMap<Scope, hosts::Remote>,
     /// A shell starting, and what for.
-    starting: Option<(Purpose, Host, Started)>,
+    starting: Option<start::Starting>,
+    /// Keeps queued spawns in `wanted` during unit tests so providers such as
+    /// local tmux do not launch real child processes.
+    #[cfg(test)]
+    pause_spawns: bool,
     tabs: HashMap<TabId, TabPanes>,
     /// Terminals a kill did not reach, as when the connection dropped while
     /// it was sent, put back to end once their core answers again. Every
@@ -752,6 +756,15 @@ impl SheprdWindow {
             hub.connect(Start::IfMissing);
         }
         self.give_core_context(&purpose, &host, &mut spawn, cx);
+        // The chat this start runs reads the window's brief; once queued, the
+        // start owns it so a failed or dropped start deletes it, with any
+        // copy on another host.
+        let file = file.map(start::Handoff::File).or_else(|| {
+            self.chats
+                .brief
+                .take()
+                .map(|brief| start::Handoff::Brief(crate::chat::brief::Unread::new(brief)))
+        });
         self.core_terminals.wanted.push_back(Wanted {
             purpose,
             host,

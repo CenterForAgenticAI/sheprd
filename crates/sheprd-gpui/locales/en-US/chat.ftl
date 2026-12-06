@@ -21,7 +21,7 @@ chat-launcher-off = Off
 # How an agent's HTML block starts out (Settings > Chat).
 chat-html-render-always = Always
 chat-html-render-never = Never
-chat-html-render-default = Default
+chat-html-render-default = On click
 
 # A chat pane's header: the agent's state, the clients watching it, and the
 # button back to the chat from the agent's own terminal.
@@ -226,6 +226,15 @@ chat-page-opened = Opened the page in your browser
 # $host is an SSH host's name.
 chat-page-remote = That page is on { $host }; open it there to see it
 chat-page-failed = The page could not be shown: { $error }
+chat-page-add-result = Add result to message
+chat-result-added = Added a result to your message; send it when ready
+chat-result-no-composer = A result came in, but this chat has no message box to put it in
+chat-luau-title = Luau component
+chat-luau-run = Run component
+chat-luau-starting = Starting…
+chat-luau-paused = Paused to make room for other components
+chat-luau-restart = Run again
+chat-luau-failed = The component stopped: { $error }
 chat-picture = Picture
 chat-picture-web = A picture on the web
 # $host is the web server the picture comes from.
@@ -249,6 +258,8 @@ chat-summary-hide = Hide
 
 # The side rail: the agent's plan, the files it changed, and the pull
 # requests it worked on.
+chat-rail-mode-luau = Session (Luau)
+chat-rail-mode-classic = Classic
 chat-rail-plan = Plan
 chat-rail-changed = Changed
 chat-rail-pull-requests = Pull requests
@@ -258,6 +269,10 @@ chat-rail-tasks = Tasks
 chat-rail-monitors = Monitors
 chat-rail-running = { $count } running
 chat-rail-ended = { $count } ended
+chat-rail-status-working = working
+chat-rail-status-running = running
+chat-rail-status-watching = watching
+chat-rail-status-done = done
 chat-rail-stop = Stop { $what }
 chat-rail-files = { $count ->
     [one] { $count } file
