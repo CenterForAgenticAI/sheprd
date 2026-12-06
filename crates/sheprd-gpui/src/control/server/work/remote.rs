@@ -1,5 +1,5 @@
 //! The remote-label boundary never impersonates a local socket caller.
-use super::{Source, find, flows, mute, notes, worktrees};
+use super::{Source, find, flows, mute, notes, progress, worktrees};
 use crate::{
     SheprdWindow,
     browser::{Location, Store},
@@ -156,6 +156,8 @@ impl SheprdWindow {
             ),
             WorkOp::MuteStatus => mute::status(self, source, cx),
             WorkOp::Mute { muted } => mute::set(self, source, muted, cx),
+            WorkOp::ProgressStatus => progress::status(self, source, cx),
+            WorkOp::SetProgress { progress } => progress::set(self, source, progress, cx),
             WorkOp::Restore { id } => flows::restore(self, source, id, window, cx),
             WorkOp::Script { kind } => flows::script(self, source, kind, cx),
             WorkOp::Teleport { host } => flows::teleport(self, source, &host, window, cx),
@@ -188,6 +190,10 @@ impl SheprdWindow {
             WorkOp::KeptDelete {} => {
                 worktrees::dialog(self, source, worktrees::Dialog::Delete, window, cx)
             }
+            WorkOp::ClosedList { .. } | WorkOp::ClosedForget(_) => Response::error(
+                ErrorCode::Unsupported,
+                "Closed spaces belong to the desktop; run `sheprd space closed` there",
+            ),
             WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         }
     }

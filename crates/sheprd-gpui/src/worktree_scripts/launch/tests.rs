@@ -60,7 +60,7 @@ fn tab_params_carry_the_script_and_paths_as_environment() {
         root: Some("/r".into()),
     };
     assert_eq!(
-        tab_params("w2", &checkout, ScriptKind::Setup, "npm ci"),
+        tab_params("w2", &checkout, ScriptKind::Setup, "npm ci", true),
         json!({"workspace_id":"w2","cwd":"/w/feat","label":"setup","focus":true,
             "env":{"HERDR_WORKTREE_SCRIPT":"npm ci","HERDR_WORKTREE_PATH":"/w/feat","HERDR_ROOT_PATH":"/r"}})
     );
@@ -72,8 +72,11 @@ fn tab_params_carry_the_script_and_paths_as_environment() {
         },
         ScriptKind::Run,
         "make",
+        false,
     );
     assert_eq!(params["label"], "run");
+    // A script for a creation the person left runs behind their workspace.
+    assert_eq!(params["focus"], false);
     assert!(params["env"].get(ROOT_ENV).is_none());
 }
 

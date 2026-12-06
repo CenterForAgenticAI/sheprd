@@ -542,6 +542,17 @@ final class AppModel {
         }
     }
 
+    /// Whether the person is reading the chat or terminal of `pane` on the
+    /// computer whose CA has the hex fingerprint `computer`: a screen shows
+    /// it and the app lock does not cover it.
+    func shows(computer: String, pane: String) -> Bool {
+        guard !LockState.shared.hidesNames,
+              let fingerprint = Fingerprint(computer),
+              let device = computers.first(where: { $0.fingerprint == fingerprint })?.device
+        else { return false }
+        return fleet.shows(PaneKey(device: device, pane: pane))
+    }
+
     /// Opens a Live Activity's or notification's link in the app. When a
     /// question notification carried the full `question`, seeds it on the
     /// chat so the sheet shows at once before the computer answers.

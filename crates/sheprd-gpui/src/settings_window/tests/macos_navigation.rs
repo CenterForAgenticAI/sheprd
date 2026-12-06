@@ -1,4 +1,4 @@
-//! Regression tests for the macOS-style 10-pane Settings shell: drill-down
+//! Regression tests for the macOS-style Settings shell: drill-down
 //! navigation, Back/Forward history, breadcrumb parent click, inline search
 //! toggles, scope filter pills, and the live mini-preview.
 use super::*;
@@ -70,11 +70,17 @@ fn scope_filter_pills_and_inline_search_toggle_work_without_leaving_results(
     cx.simulate_resize(size(px(960.), px(2200.)));
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
 
-    let modified_pill = cx
+    let modified_tab = cx
         .debug_bounds("settings-filter-modified")
         .unwrap()
         .center();
-    cx.simulate_click(modified_pill, Default::default());
+    assert!(
+        cx.debug_bounds("settings-filter-modified-count").is_some(),
+        "modified tab shows the count badge when settings differ from default"
+    );
+    assert!(cx.debug_bounds("settings-filter-herdr").is_none());
+    assert!(cx.debug_bounds("settings-filter-sheprd").is_none());
+    cx.simulate_click(modified_tab, Default::default());
     cx.run_until_parked();
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
     view.read_with(cx, |view, _| {
@@ -104,16 +110,12 @@ fn scope_filter_pills_and_inline_search_toggle_work_without_leaving_results(
         );
     });
 
-    let herdr_pill = cx.debug_bounds("settings-filter-herdr").unwrap().center();
-    cx.simulate_click(herdr_pill, Default::default());
+    let all_tab = cx.debug_bounds("settings-filter-all").unwrap().center();
+    cx.simulate_click(all_tab, Default::default());
     cx.run_until_parked();
     view.read_with(cx, |view, _| {
-        assert!(!view.visible_results().is_empty());
-        assert!(
-            view.visible_results()
-                .iter()
-                .all(|i| catalog::CATALOG[*i].source == ui::Source::Herdr)
-        );
+        assert_eq!(view.search_filter, Filter::All);
+        assert!(!view.showing_search());
     });
 }
 
@@ -121,72 +123,95 @@ fn leak(name: String) -> &'static str {
     Box::leak(name.into_boxed_str())
 }
 
-fn assert_scope_filter_grid(cx: &mut VisualTestContext, context: &str) {
-    let well = cx.debug_bounds("settings-search-filters").unwrap();
+fn seed_multi_digit_modified(config: &mut Config) {
+    config.smooth_scroll = !config.smooth_scroll;
+    config.show_listening_ports = !config.show_listening_ports;
+    config.agent_checkpoints = !config.agent_checkpoints;
+    config.remove_merged_worktrees = !config.remove_merged_worktrees;
+    config.show_agents = !config.show_agents;
+    config.show_agents_header = !config.show_agents_header;
+    config.show_sidebar_search = !config.show_sidebar_search;
+    config.show_repository_icons = !config.show_repository_icons;
+    config.show_device_icons = !config.show_device_icons;
+    config.show_sidebar_gpu_load = !config.show_sidebar_gpu_load;
+    config.show_sidebar_disk_space = !config.show_sidebar_disk_space;
+    config.show_network_quality = !config.show_network_quality;
+}
+
+fn assert_scope_filter_strip(
+    cx: &mut VisualTestContext,
+    context: &str,
+    expect_badge: bool,
+    single_row: bool,
+) {
+    let strip = cx.debug_bounds("settings-search-filters").unwrap();
     let edge = cx.debug_bounds("settings-navigation-resize").unwrap();
     let all = cx.debug_bounds("settings-filter-all").unwrap();
     let modified = cx.debug_bounds("settings-filter-modified").unwrap();
-    let herdr = cx.debug_bounds("settings-filter-herdr").unwrap();
-    let sheprd = cx.debug_bounds("settings-filter-sheprd").unwrap();
 
     assert!(
-        well.right() <= edge.right() + px(1.),
-        "{context}: filter well spills past sidebar: well={well:?} edge={edge:?}"
+        cx.debug_bounds("settings-filter-herdr").is_none(),
+        "{context}: Herdr filter tab should not render"
     );
-    for (name, cell) in [
-        ("all", all),
-        ("modified", modified),
-        ("herdr", herdr),
-        ("sheprd", sheprd),
-    ] {
+    assert!(
+        cx.debug_bounds("settings-filter-sheprd").is_none(),
+        "{context}: Sheprd filter tab should not render"
+    );
+    assert!(
+        strip.right() <= edge.right() + px(1.),
+        "{context}: filter strip spills past sidebar: strip={strip:?} edge={edge:?}"
+    );
+    for (name, tab) in [("all", all), ("modified", modified)] {
         assert!(
-            cell.size.width > px(0.) && cell.size.height > px(0.),
-            "{context}: {name} collapsed: {cell:?}"
+            tab.size.width > px(0.) && tab.size.height > px(0.),
+            "{context}: {name} collapsed: {tab:?}"
         );
         assert!(
-            cell.left() >= well.left() - px(1.)
-                && cell.right() <= well.right() + px(1.)
-                && cell.top() >= well.top() - px(1.)
-                && cell.bottom() <= well.bottom() + px(1.),
-            "{context}: {name} spills outside well: cell={cell:?} well={well:?}"
+            tab.left() >= strip.left() - px(1.)
+                && tab.right() <= strip.right() + px(1.)
+                && tab.top() >= strip.top() - px(1.)
+                && tab.bottom() <= strip.bottom() + px(1.),
+            "{context}: {name} spills outside strip: tab={tab:?} strip={strip:?}"
         );
     }
-    assert!(
-        (all.top() - modified.top()).abs() < px(1.),
-        "{context}: top row misaligned: all={all:?} modified={modified:?}"
-    );
-    assert!(
-        all.right() <= modified.left() + px(1.),
-        "{context}: top row overlaps: all={all:?} modified={modified:?}"
-    );
-    assert!(
-        (herdr.top() - sheprd.top()).abs() < px(1.),
-        "{context}: bottom row misaligned: herdr={herdr:?} sheprd={sheprd:?}"
-    );
-    assert!(
-        herdr.right() <= sheprd.left() + px(1.),
-        "{context}: bottom row overlaps: herdr={herdr:?} sheprd={sheprd:?}"
-    );
-    assert!(
-        herdr.top() >= all.bottom() - px(1.) && sheprd.top() >= modified.bottom() - px(1.),
-        "{context}: rows overlap vertically: all={all:?} modified={modified:?} herdr={herdr:?} sheprd={sheprd:?}"
-    );
-    assert!(
-        (all.size.width - modified.size.width).abs() < px(1.),
-        "{context}: top row widths differ: all={all:?} modified={modified:?}"
-    );
-    assert!(
-        (herdr.size.width - sheprd.size.width).abs() < px(1.),
-        "{context}: bottom row widths differ: herdr={herdr:?} sheprd={sheprd:?}"
-    );
-    assert!(
-        (all.left() - herdr.left()).abs() < px(1.),
-        "{context}: left edges differ: all={all:?} herdr={herdr:?}"
-    );
-    assert!(
-        (modified.right() - sheprd.right()).abs() < px(1.),
-        "{context}: right edges differ: modified={modified:?} sheprd={sheprd:?}"
-    );
+    if single_row {
+        assert!(
+            (all.top() - modified.top()).abs() < px(1.),
+            "{context}: tabs misaligned vertically: all={all:?} modified={modified:?}"
+        );
+        assert!(
+            all.right() <= modified.left() + px(1.),
+            "{context}: tabs overlap horizontally: all={all:?} modified={modified:?}"
+        );
+    } else {
+        let separated =
+            all.right() <= modified.left() + px(1.) || modified.top() >= all.bottom() - px(1.);
+        assert!(
+            separated,
+            "{context}: tabs overlap: all={all:?} modified={modified:?}"
+        );
+    }
+    if expect_badge {
+        let label = cx.debug_bounds("settings-filter-modified-label").unwrap();
+        let badge = cx.debug_bounds("settings-filter-modified-count").unwrap();
+        for (name, part) in [("modified-label", label), ("modified-badge", badge)] {
+            assert!(
+                part.size.width > px(0.) && part.size.height > px(0.),
+                "{context}: {name} collapsed: {part:?}"
+            );
+            assert!(
+                part.left() >= modified.left() - px(1.)
+                    && part.right() <= modified.right() + px(1.)
+                    && part.top() >= modified.top() - px(1.)
+                    && part.bottom() <= modified.bottom() + px(1.),
+                "{context}: {name} spills outside tab: part={part:?} tab={modified:?}"
+            );
+        }
+        assert!(
+            label.right() <= badge.left() + px(1.),
+            "{context}: modified label and badge overlap: label={label:?} badge={badge:?}"
+        );
+    }
 }
 
 fn assert_stacked_chat_rows(cx: &mut VisualTestContext, context: &str) {
@@ -251,8 +276,13 @@ fn assert_stacked_chat_rows(cx: &mut VisualTestContext, context: &str) {
 }
 
 #[gpui::test]
-fn scope_filters_lay_out_as_a_balanced_two_by_two_grid(cx: &mut TestAppContext) {
+fn scope_filters_lay_out_as_a_single_tab_strip(cx: &mut TestAppContext) {
     let (view, cx) = cx.add_window_view(skill_fixture);
+    view.update(cx, |view, cx| {
+        seed_multi_digit_modified(&mut view.config);
+        assert!(view.modified_count() >= 10);
+        cx.notify();
+    });
     for (width, nav_width, label) in [
         (960., None, "960px default sidebar"),
         (680., None, "680px default sidebar"),
@@ -264,14 +294,19 @@ fn scope_filters_lay_out_as_a_balanced_two_by_two_grid(cx: &mut TestAppContext) 
         });
         cx.simulate_resize(size(px(width), px(780.)));
         cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
-        assert_scope_filter_grid(cx, label);
+        assert_scope_filter_strip(cx, label, true, true);
     }
 }
 
 #[test]
-fn scope_filters_stay_balanced_under_en_xa_at_minimum_width() {
+fn scope_filters_stay_aligned_under_en_xa_at_minimum_width() {
     crate::i18n::leak_tests::under_en_xa("Settings en-XA scope filters", |cx, _| {
         let (view, cx) = cx.add_window_view(skill_fixture);
+        view.update(cx, |view, cx| {
+            seed_multi_digit_modified(&mut view.config);
+            assert!(view.modified_count() >= 10);
+            cx.notify();
+        });
         for (width, nav_width, label) in [
             (960., None, "en-XA 960px default sidebar"),
             (680., Some(150.), "en-XA 680px min sidebar"),
@@ -282,7 +317,7 @@ fn scope_filters_stay_balanced_under_en_xa_at_minimum_width() {
             });
             cx.simulate_resize(size(px(width), px(780.)));
             crate::i18n::leak_tests::draw(cx);
-            assert_scope_filter_grid(cx, label);
+            assert_scope_filter_strip(cx, label, true, false);
         }
     });
 }
@@ -384,4 +419,40 @@ fn blocked_navigation_leaves_back_and_forward_history_unchanged(cx: &mut TestApp
             assert_eq!(view.nav_forward, vec![Section::Tabs]);
         });
     });
+}
+
+#[gpui::test]
+fn virtual_macs_and_fleet_open_directly_from_sidebar_as_root_panes(cx: &mut TestAppContext) {
+    let (view, cx) = cx.add_window_view(skill_fixture);
+    cx.simulate_resize(size(px(960.), px(900.)));
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+
+    let fleet_row = cx
+        .debug_bounds(leak(Pane::Fleet.selector()))
+        .unwrap_or_else(|| panic!("Fleet pane in sidebar"))
+        .center();
+    cx.simulate_click(fleet_row, Default::default());
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert_eq!(view.section, Section::Fleet));
+    cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+    assert!(
+        cx.debug_bounds("settings-breadcrumb-parent").is_none(),
+        "Fleet is a top-level pane, not a drill-down sub-page"
+    );
+
+    #[cfg(target_os = "macos")]
+    {
+        let machines_row = cx
+            .debug_bounds(leak(Pane::Machines.selector()))
+            .unwrap_or_else(|| panic!("Virtual Macs pane in sidebar"))
+            .center();
+        cx.simulate_click(machines_row, Default::default());
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert_eq!(view.section, Section::Machines));
+        cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
+        assert!(
+            cx.debug_bounds("settings-breadcrumb-parent").is_none(),
+            "Virtual Macs is a top-level pane, not a drill-down sub-page"
+        );
+    }
 }

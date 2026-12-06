@@ -169,6 +169,7 @@ mod sidebar;
 mod smooth_scroll;
 mod sound;
 mod space_origin;
+mod space_progress;
 mod stagger;
 mod state;
 mod state_file;

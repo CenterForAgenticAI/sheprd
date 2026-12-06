@@ -139,19 +139,3 @@ fn only_a_created_root_pane_is_landed_in() {
         "root_pane":{"pane_id":""}}});
     assert_eq!(root_pane(&blank), None);
 }
-
-#[test]
-fn a_launch_waits_on_its_request_on_its_connection_and_boot() {
-    let launch = Launch::new(
-        "create",
-        (3, 7),
-        "boot-a",
-        &picker(Landing::Agent(AgentKind::Claude)),
-    );
-    assert_eq!(launch.request(), "create");
-    assert!(launch.current((3, 7), Some("boot-a")));
-    assert!(!launch.current((3, 8), Some("boot-a")));
-    assert!(!launch.current((4, 7), Some("boot-a")));
-    assert!(!launch.current((3, 7), Some("boot-b")));
-    assert!(!launch.current((3, 7), None));
-}

@@ -41,12 +41,11 @@ fn new_worktree_dialog_proposes_a_branch_and_previews_its_checkout(cx: &mut gpui
     });
 }
 
-/// The daemon switches only its own session, so the client follows the
-/// created checkout itself; failures stay visible in the open dialog.
+/// Opening an existing checkout waits in its dialog: the daemon switches only
+/// its own session, so the client follows the opened checkout itself, and
+/// failures stay visible in the open dialog.
 #[gpui::test]
-fn worktree_creation_reports_failures_and_follows_the_created_checkout(
-    cx: &mut gpui::TestAppContext,
-) {
+fn opening_reports_failures_and_follows_the_opened_checkout(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(sidebar::layout_tests::fixture_window);
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
@@ -54,12 +53,12 @@ fn worktree_creation_reports_failures_and_follows_the_created_checkout(
             snapshot.workspaces = sidebar::layout_tests::snapshot(7).workspaces;
             view.live.status = crate::state::ConnectionStatus::Connected;
             view.open_workspace_menu("w3", Default::default(), window, cx);
-            view.open_workspace_dialog(WorkspaceAction::NewWorktree, window, cx);
-            view.menu.creation = Some("create".into());
-            let dialog = Some(super::super::Page::Dialog(WorkspaceAction::NewWorktree));
+            view.open_workspace_dialog(WorkspaceAction::OpenWorktree, window, cx);
+            view.menu.creation = Some("open".into());
+            let dialog = Some(super::super::Page::Dialog(WorkspaceAction::OpenWorktree));
 
             view.apply_creation_response(
-                Ok(serde_json::json!({"error":{"code":"worktree_create_failed","message":"branch already checked out"}})),
+                Ok(serde_json::json!({"error":{"code":"worktree_open_failed","message":"no such checkout"}})),
                 window,
                 cx,
             );
@@ -68,13 +67,15 @@ fn worktree_creation_reports_failures_and_follows_the_created_checkout(
                     .error
                     .as_deref()
                     .unwrap()
-                    .contains("branch already checked out")
+                    .contains("no such checkout")
             );
             assert_eq!(view.menu.page, dialog);
             assert!(view.pending_navigation.is_none());
 
+            // A creation's answer is not an opening's.
             view.apply_creation_response(
-                Ok(serde_json::json!({"result":{"type":"worktree_list","worktrees":[]}})),
+                Ok(serde_json::json!({"result":{"type":"worktree_created",
+                    "workspace":{"workspace_id":"w6"}}})),
                 window,
                 cx,
             );
@@ -98,26 +99,25 @@ fn worktree_creation_reports_failures_and_follows_the_created_checkout(
             assert!(view.pending_navigation.is_none());
 
             // Only the correlated response closes the dialog and navigates.
-            let created = serde_json::json!({"result":{"type":"worktree_created",
-                "workspace":{"workspace_id":"w6"},"tab":{"tab_id":"t9"},"root_pane":{"pane_id":"p9"}}});
+            let opened = serde_json::json!({"result":{"type":"worktree_opened",
+                "workspace":{"workspace_id":"w6"}}});
             view.collapsed_repos
                 .insert(sidebar::layout_tests::REPO_KEY.to_owned());
-            view.menu.creation = Some("create".into());
-            view.live.dialog_response = Some(("unrelated".into(), Some(Ok(created.clone()))));
+            view.menu.creation = Some("open".into());
+            view.live.dialog_response = Some(("unrelated".into(), Some(Ok(opened.clone()))));
             view.update_workspace_dialog(window, cx);
             assert_eq!(view.menu.page, dialog);
-            assert_eq!(view.menu.creation.as_deref(), Some("create"));
+            assert_eq!(view.menu.creation.as_deref(), Some("open"));
 
-            view.live.dialog_response = Some(("create".into(), Some(Ok(created))));
+            view.live.dialog_response = Some(("open".into(), Some(Ok(opened))));
             view.update_workspace_dialog(window, cx);
             assert!(view.menu.page.is_none());
             assert!(view.menu.creation.is_none());
-            // Creating navigates to the pane so the shell is immediately focused.
             assert_eq!(
                 view.pending_navigation,
-                Some(crate::NavigationTarget::Pane("p9".into()))
+                Some(crate::NavigationTarget::Workspace("w6".into()))
             );
-            // A folded group cannot hide the checkout that was just created.
+            // A folded group cannot hide the checkout that was just opened.
             assert!(view.collapsed_repos.is_empty());
         });
     });

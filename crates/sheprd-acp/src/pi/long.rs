@@ -16,7 +16,7 @@ use serde::{
 use serde_json::{Map, Value};
 
 /// The fields of a message the bridge reads, in `Bridge::event` and
-/// `Bridge::finished`.
+/// `Outcome::add`.
 const READ: [&str; 4] = ["role", "stopReason", "errorMessage", "usage"];
 
 #[derive(Deserialize)]

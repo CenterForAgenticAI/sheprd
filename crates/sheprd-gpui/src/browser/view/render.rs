@@ -319,19 +319,17 @@ impl SheprdWindow {
                     .child(self.group_address(slot.id, cx)),
             )
             // A split shows the window's flash once, in the group in use.
-            .children(
-                self.flash_shown()
-                    .filter(|_| Some(slot.id) == self.active_group())
-                    .map(|(flash, shown)| {
-                        div()
-                            .flex_none()
-                            .opacity(shown)
-                            .max_w(px(240.))
-                            .truncate()
-                            .text_color(rgb(flash.accent(&self.theme)))
-                            .child(flash.text.clone())
-                    }),
-            )
+            .children(self.flash_shown().filter(|_| self.flash_in_slot(slot)).map(
+                |(flash, shown)| {
+                    div()
+                        .flex_none()
+                        .opacity(shown)
+                        .max_w(px(240.))
+                        .truncate()
+                        .text_color(rgb(flash.accent(&self.theme)))
+                        .child(flash.text.clone())
+                },
+            ))
             .children(self.zoom_chip(slot, tab, cx))
             .children(annotate_button)
             .child(self.toolbar_button(

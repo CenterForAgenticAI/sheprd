@@ -357,6 +357,7 @@ impl SheprdWindow {
                     sheprd_backend::Spawn::default(),
                     cx,
                 );
+                self.flash_herdr_app_refused(cx);
             }
             (Action::Zoom | Action::Unzoom, Target::Pane { terminal, .. }) => {
                 if let Some(shown) = self.core_terminals.tabs.get_mut(&tab) {

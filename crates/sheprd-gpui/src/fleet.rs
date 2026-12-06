@@ -27,6 +27,7 @@ pub(crate) mod join;
 pub(crate) mod joins;
 pub(crate) mod plain;
 mod remote;
+pub(crate) mod restart;
 pub(crate) mod saved;
 
 pub use error::Error;
@@ -730,7 +731,7 @@ impl Fleet {
         started
     }
 
-    fn set_acting(cx: &mut App, id: &str, acting: bool) {
+    pub(super) fn set_acting(cx: &mut App, id: &str, acting: bool) {
         cx.update_global::<Self, _>(|this, _| {
             if acting {
                 this.acting.insert(id.to_owned());
@@ -739,6 +740,14 @@ impl Fleet {
             }
         });
         cx.refresh_windows();
+    }
+
+    pub(super) fn resync_machine(cx: &mut App, id: &str) {
+        if !cx.has_global::<Self>() {
+            return;
+        }
+        Self::set_link(cx, id, |link| link.restart());
+        Self::tick(cx);
     }
 }
 

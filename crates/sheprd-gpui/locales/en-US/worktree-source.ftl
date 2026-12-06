@@ -58,7 +58,6 @@ worktree-source-draft = draft
 worktree-source-from-fork = from a fork
 
 worktree-source-already-exists = Worktree already exists
-worktree-source-reusing = Already exists — will open it and pull its remote.
 worktree-source-reused = Pulled the existing worktree's remote.
 worktree-source-pull-failed = Could not pull the existing worktree's remote: { $error }
 # A pull finished after the user selected another host. $result is its outcome.
