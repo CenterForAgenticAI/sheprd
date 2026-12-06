@@ -24,7 +24,6 @@ macro_rules! agents {
                 }
             }
 
-            #[cfg(any(test, feature = "cloud"))]
             pub(crate) fn label(self) -> &'static str {
                 match self {
                     $(Self::$variant => $label,)+

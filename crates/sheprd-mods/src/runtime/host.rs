@@ -64,6 +64,36 @@ pub(super) fn install(lua: &Lua, sources: &Sources, shared: &Rc<Shared>) -> Resu
             Ok(effect)
         })?,
     )?;
+    herdr.raw_set(
+        "chat_inspect",
+        lua.create_function(|lua, call_id: String| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "chat_inspect")?;
+            effect.raw_set("call_id", call_id)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
+    herdr.raw_set(
+        "chat_stop",
+        lua.create_function(|lua, call_id: String| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "chat_stop")?;
+            effect.raw_set("call_id", call_id)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
+    herdr.raw_set(
+        "open_url",
+        lua.create_function(|lua, url: String| {
+            let effect = lua.create_table()?;
+            effect.raw_set("effect", "open_url")?;
+            effect.raw_set("url", url)?;
+            effect.set_readonly(true);
+            Ok(effect)
+        })?,
+    )?;
     lua.globals().raw_set("herdr", herdr)?;
     lua.globals().raw_set("require", require(lua, sources)?)?;
     Ok(())

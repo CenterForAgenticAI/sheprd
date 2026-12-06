@@ -526,6 +526,8 @@ pub(crate) fn run() -> std::process::ExitCode {
     };
     #[cfg(target_os = "macos")]
     crate::metal_latency::install();
+    #[cfg(target_os = "linux")]
+    crate::browser::linux::init();
     crate::composition::application(appearance.dark.config.backdrop.translucent())
         .with_assets(icons::Icons)
         .run(move |cx| {

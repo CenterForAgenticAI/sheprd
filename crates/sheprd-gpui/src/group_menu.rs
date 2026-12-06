@@ -178,7 +178,7 @@ impl SheprdWindow {
         if self.code_offered(cx) {
             actions.push(Action::VsCode);
         }
-        if crate::browser::EMBEDDED && self.px0_root().is_some() {
+        if crate::browser::embedded() && self.px0_root().is_some() {
             actions.push(Action::Px0);
         }
         actions.extend(self.chat_agents().into_iter().map(Action::Chat));

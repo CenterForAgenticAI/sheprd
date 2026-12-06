@@ -316,7 +316,6 @@ impl SheprdWindow {
 /// The text a control request reads from a page: `null` until the page has
 /// loaded, then its visible text, bounded before it leaves the page. The
 /// app's own script; nothing a caller sends is ever run.
-#[cfg(any(target_os = "macos", windows))]
 // i18n: data
 const PAGE_TEXT_SCRIPT: &str = "(function () {\
   if (location.href === 'about:blank' || document.readyState !== 'complete') { return null; }\
@@ -325,7 +324,6 @@ const PAGE_TEXT_SCRIPT: &str = "(function () {\
 })()";
 
 /// A control request's view of this window's native pages.
-#[cfg(any(target_os = "macos", windows))]
 impl SheprdWindow {
     pub(crate) fn prepare_page_for_inspection(
         &mut self,
@@ -390,6 +388,10 @@ impl SheprdWindow {
         id: TabId,
         done: impl Fn(String) + Send + 'static,
     ) -> crate::Result<bool> {
+        #[cfg(target_os = "linux")]
+        if !self.browser.pages.eval_ready(id) {
+            return Ok(false);
+        }
         let Some(page) = self.browser.pages.page(id) else {
             return Ok(false);
         };

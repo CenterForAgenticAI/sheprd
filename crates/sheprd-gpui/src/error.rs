@@ -1,7 +1,6 @@
 //! Internal failures retain their categories and sources until presentation.
 use std::{io, path::PathBuf};
 
-#[cfg(any(target_os = "macos", windows))]
 use wry::raw_window_handle::HandleError as WindowHandleError;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -372,10 +371,8 @@ pub enum Error {
     /// to `GitHub`, where callers match it.
     #[error(transparent)]
     Vcs(sheprd_vcs::Error),
-    #[cfg(any(target_os = "macos", windows))]
     #[error("Could not create the page: {0}")]
     WebView(#[from] wry::Error),
-    #[cfg(any(target_os = "macos", windows))]
     #[error("Could not reach the native window for the page: {0}")]
     WindowHandle(#[from] WindowHandleError),
     #[error(transparent)]

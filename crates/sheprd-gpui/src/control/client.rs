@@ -19,6 +19,7 @@ mod open;
 mod phone;
 mod remote;
 mod settings;
+mod spaces;
 mod tabs;
 mod work;
 
@@ -578,6 +579,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         #[cfg(feature = "mcp")]
         ControlCommand::Mcp(command) => crate::mcp::command(command),
         ControlCommand::Worktree(command) => work::worktree(command, context),
+        ControlCommand::Space(command) => spaces::space(command, context),
         ControlCommand::Progress(command) => work::progress(command, context),
         ControlCommand::Feedback { wait } => browser::feedback(wait, context),
         ControlCommand::Checkpoint(command) => work::checkpoint(command, context),
