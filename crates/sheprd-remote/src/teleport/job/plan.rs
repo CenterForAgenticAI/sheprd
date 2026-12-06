@@ -223,14 +223,13 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
     // Explicitly absent evidence permits handoff. Malformed or stale evidence,
     // transport failures and unmapped configuration must not masquerade as it.
     let (app_terminals, sessions) = terminals::read(host, &app_ids, cancelled)?;
-    works.extend(app_ids.into_iter().map(|id| {
+    for id in app_ids {
         let terminal = app_terminals.get(&id).cloned().unwrap_or_default();
-        let (work, cwd) = (
-            core::work(&terminal, sessions.sessions.get(&id)),
-            terminal.cwd(),
-        );
-        (id, work, cwd)
-    }));
+        let work = core::work(&terminal, sessions.sessions.get(&id));
+        refuse_joined(&terminal, &work, &source.place.label)?;
+        let cwd = terminal.cwd();
+        works.push((id, work, cwd));
+    }
     let mut programs: Vec<&str> = AgentKind::FALLBACKS.iter().map(|k| k.binary()).collect();
     programs.extend(works.iter().filter_map(|(_, work, _)| work.program()));
     programs.sort_unstable();
@@ -455,6 +454,32 @@ fn plan_tree(
         label,
         tree: node,
         panes,
+    })
+}
+
+/// Refuses a program that would run again from arguments read joined, which
+/// may not be the ones it was started with. A shell, an agent that resumes
+/// or takes a handoff note, starts afresh without them.
+fn refuse_joined(terminal: &core::Terminal, work: &Work, host: &str) -> Result<()> {
+    if !terminal
+        .foreground
+        .as_ref()
+        .is_some_and(|front| front.joined)
+    {
+        return Ok(());
+    }
+    let program = match work {
+        Work::Command(argv) => argv.first(),
+        Work::Agent { name, argv }
+            if !AgentKind::parse(name).is_some_and(AgentKind::takes_prompt) =>
+        {
+            argv.first()
+        }
+        _ => return Ok(()),
+    };
+    Err(Error::ArgumentsJoined {
+        program: program.cloned().unwrap_or_default(),
+        host: host.to_owned(),
     })
 }
 

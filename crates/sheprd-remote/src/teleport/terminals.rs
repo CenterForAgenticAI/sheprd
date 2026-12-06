@@ -111,8 +111,10 @@ pub(super) fn stop(host: &Host, terminals: &[String], cancelled: &AtomicBool) ->
         .iter()
         .cloned()
         .partition(|id| backend(id) == TerminalBackend::Tmux);
-    core::stop(host, &in_core, cancelled)?;
-    tmux::stop(host, &in_tmux)
+    // Both are tried, so one backend failing still ends the other's.
+    let core = core::stop(host, &in_core, cancelled);
+    let tmux = tmux::stop(host, &in_tmux);
+    core.and(tmux)
 }
 
 /// Terminals started on a destination for a move that has not finished:

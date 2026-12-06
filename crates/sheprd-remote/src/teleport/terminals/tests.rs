@@ -82,3 +82,18 @@ fn tmux_terminals_of_an_unfinished_move_end_too() {
     );
     assert!(core_calls(home.path()).is_empty());
 }
+
+#[test]
+#[cfg(all(feature = "tmux", any(target_os = "linux", target_os = "macos")))]
+fn a_failing_core_still_ends_the_tmux_terminals() {
+    let (home, host) = core::tests::fake_core();
+    fake_tmux(home.path());
+    // The core fails to end t8, yet the tmux terminal ends too.
+    let ids = ["t8".to_owned(), CLAUDE.to_owned()];
+    assert!(stop(&host, &ids, &AtomicBool::new(false)).is_err());
+    assert!(
+        tmux_calls(home.path())
+            .iter()
+            .any(|call| call.ends_with(&format!("kill-session -t ={CLAUDE}")))
+    );
+}

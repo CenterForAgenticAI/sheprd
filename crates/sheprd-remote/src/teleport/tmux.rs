@@ -55,7 +55,51 @@ fi
         ));
     }
     let output = host.query(Step::Review, &body, &[], cancelled)?;
-    parse_terminals(&String::from_utf8_lossy(&output))
+    let mut found = parse_terminals(&String::from_utf8_lossy(&output))?;
+    if host.is_local() {
+        whole_arguments(&mut found);
+    }
+    Ok(found)
+}
+
+/// On this computer, each joined foreground's arguments as the OS keeps
+/// them, each whole, where `/proc` is absent (macOS). A process that is
+/// gone keeps its joined arguments.
+fn whole_arguments(terminals: &mut HashMap<String, Terminal>) {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let joined: Vec<Pid> = terminals
+        .values()
+        .filter_map(|terminal| terminal.foreground.as_ref())
+        .filter(|front| front.joined)
+        .filter_map(|front| front.pid.map(Pid::from_u32))
+        .collect();
+    if joined.is_empty() {
+        return;
+    }
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&joined),
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always),
+    );
+    for front in terminals
+        .values_mut()
+        .filter_map(|terminal| terminal.foreground.as_mut())
+        .filter(|front| front.joined)
+    {
+        let Some(process) = front.pid.and_then(|pid| system.process(Pid::from_u32(pid))) else {
+            continue;
+        };
+        let argv: Vec<String> = process
+            .cmd()
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        if !argv.is_empty() {
+            front.argv = argv;
+            front.joined = false;
+        }
+    }
 }
 
 /// One section per terminal: its ID, then, when tmux knows it, its shell's
@@ -76,15 +120,19 @@ fn parse_terminals(output: &str) -> Result<HashMap<String, Terminal>> {
             .and_then(|fg| fg.trim().parse::<u32>().ok())
             .filter(|leader| *leader > 0)
             .ok_or_else(unreadable)?;
-        let argv: Vec<String> = match (lines.next(), lines.next()) {
-            (Some("nul"), Some(args)) => args
-                .trim_end_matches('\n')
-                .split('\u{1f}')
-                .filter(|arg| !arg.is_empty())
-                .map(str::to_owned)
-                .collect(),
-            (Some("ps"), Some(args)) => args.split_whitespace().map(str::to_owned).collect(),
-            _ => Vec::new(),
+        let (argv, joined): (Vec<String>, bool) = match (lines.next(), lines.next()) {
+            (Some("nul"), Some(args)) => (
+                args.trim_end_matches('\n')
+                    .split('\u{1f}')
+                    .filter(|arg| !arg.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+                false,
+            ),
+            (Some("ps"), Some(args)) => {
+                (args.split_whitespace().map(str::to_owned).collect(), true)
+            }
+            _ => (Vec::new(), false),
         };
         // A foreground program whose arguments could not be read is not
         // an idle shell; only the shell itself may be.
@@ -101,6 +149,7 @@ fn parse_terminals(output: &str) -> Result<HashMap<String, Terminal>> {
                 argv,
                 cwd,
                 pid: Some(leader),
+                joined,
             }),
             pid: Some(pid),
             status: app.map(|app| Status {
@@ -152,6 +201,13 @@ pub(super) fn prompt(
     timeout: Duration,
     cancelled: &AtomicBool,
 ) -> Result<()> {
+    // An earlier move's note must not pass for this one's.
+    host.query(
+        Step::Handoff,
+        &format!("rm -f -- {}\n", shell_quote(note)),
+        &[],
+        cancelled,
+    )?;
     type_line(host, terminal, prompt, Step::Handoff)?;
     let wait = format!(
         r#"f={note}

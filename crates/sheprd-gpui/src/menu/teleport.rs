@@ -8,7 +8,7 @@ use crate::{
     SheprdWindow,
     teleport::{
         Follow, Host, HostRepositories, Keeping, Mark, Place, Retired, Source, Teleport, host_for,
-        job::Repository, open_repositories,
+        open_repositories,
     },
 };
 use gpui::{App, Context, Window};

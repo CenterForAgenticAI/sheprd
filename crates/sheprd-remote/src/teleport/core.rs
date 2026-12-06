@@ -60,6 +60,11 @@ pub(super) struct Foreground {
     pub cwd: Option<String>,
     #[serde(default)]
     pub pid: Option<u32>,
+    /// The arguments were read joined by spaces, as `ps` prints them, so one
+    /// containing a space was split: they name the program, but cannot run
+    /// it again. herdr-core and `/proc` keep each argument whole.
+    #[serde(skip)]
+    pub joined: bool,
 }
 
 /// What herdr-core recognized running, such as `claude-code`.

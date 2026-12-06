@@ -60,6 +60,8 @@ error-remote-teleport-tmux = { $step ->
 error-remote-teleport-unsupported-host = Teleport needs a local session, SSH host, or cloud device; custom socket and WSL endpoints are unsupported
 error-remote-teleport-development-session = Host scripts cannot reach a development (--dev) session
 error-remote-teleport-workspace-gone = The workspace is no longer open on its host
+# $program is a program running in a tmux tab, $host the host it runs on.
+error-remote-teleport-arguments-joined = { $program }'s arguments in a tmux tab cannot be read exactly on { $host }; end it or start it again after the move
 error-remote-teleport-core-missing = Herdr 2 is not running on { $host }, where the work would open
 error-remote-teleport-tmux-missing = tmux is not available on { $host }, where the work would open
 # $panes is how many panes the tab has, $most the most a Herdr 2 tab holds.

@@ -61,6 +61,30 @@ fn a_foreground_agent_is_found_by_its_arguments() {
 }
 
 #[test]
+fn arguments_from_ps_are_marked_joined_and_from_proc_whole() {
+    let joined = parse_terminals(&section("c", &["10|/w", "11", "ps", "vim a b"])).unwrap();
+    assert!(joined["c"].foreground.as_ref().unwrap().joined);
+    let whole = parse_terminals(&section("c", &["10|/w", "11", "nul", "vim\u{1f}a b"])).unwrap();
+    let front = whole["c"].foreground.as_ref().unwrap();
+    assert!(!front.joined);
+    assert_eq!(front.argv, ["vim", "a b"]);
+}
+
+#[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn this_computers_arguments_are_read_whole() {
+    // This very process, its arguments read joined, gets them back whole.
+    let me = std::process::id();
+    let output = section("c", &["10|/w", &me.to_string(), "ps", "only joined"]);
+    let mut found = parse_terminals(&output).unwrap();
+    whole_arguments(&mut found);
+    let front = found["c"].foreground.as_ref().unwrap();
+    assert!(!front.joined);
+    let expected: Vec<String> = std::env::args().collect();
+    assert_eq!(front.argv, expected);
+}
+
+#[test]
 fn a_session_tmux_does_not_know_is_left_out() {
     let output = section("gone", &[]) + &section("s", &["10|/w", "10", "ps", "zsh"]);
     let found = parse_terminals(&output).unwrap();
@@ -91,6 +115,7 @@ case "$*" in
 *display-message*={SHELL}:*) printf '{SHELL_PID}|/w/app\n' ;;
 *display-message*={CLAUDE}:*) printf '{SHELL_PID}|/w/app/sub\n' ;;
 *display-message*) echo "can't find session: x" >&2; exit 1 ;;
+*paste-buffer*) [ -z "${{FAKE_NOTE:-}}" ] || printf 'fresh notes\n' > "$FAKE_NOTE" ;;
 -V) echo 'tmux 3.5' ;;
 esac
 "#
@@ -252,38 +277,25 @@ fn a_destination_tmux_starts_shells_types_lines_and_ends_them() {
 
 #[test]
 #[cfg(all(feature = "tmux", any(target_os = "linux", target_os = "macos")))]
-fn a_handoff_waits_for_the_note_to_settle() {
+fn a_handoff_waits_for_a_fresh_note_to_settle() {
     let home = tempfile::tempdir().unwrap();
     fake_tmux(home.path());
-    let host = host(home.path());
     let note = home.path().join("handoff-0.md");
-    std::fs::write(&note, "notes").unwrap();
     let cancelled = AtomicBool::new(false);
-    prompt(
-        &host,
-        SHELL,
-        "write a note",
-        &note.to_string_lossy(),
-        Duration::from_secs(30),
-        &cancelled,
-    )
-    .unwrap();
-    assert!(
-        tmux_calls(home.path())
-            .iter()
-            .any(|c| c.contains("paste-buffer"))
-    );
-    // No note at all: the wait gives up when its time is out.
-    let missing = home.path().join("handoff-1.md");
-    let error = prompt(
-        &host,
-        SHELL,
-        "write a note",
-        &missing.to_string_lossy(),
-        Duration::from_secs(1),
-        &cancelled,
-    )
-    .unwrap_err();
+    let ask = |host: &Host, timeout| {
+        prompt(
+            host,
+            SHELL,
+            "write a note",
+            &note.to_string_lossy(),
+            Duration::from_secs(timeout),
+            &cancelled,
+        )
+    };
+    // An earlier move's note is gone before the agent is asked, so an agent
+    // that writes nothing leaves no note to pass for its own.
+    std::fs::write(&note, "stale notes").unwrap();
+    let error = ask(&host(home.path()), 1).unwrap_err();
     assert!(matches!(
         error,
         Error::Script {
@@ -291,4 +303,17 @@ fn a_handoff_waits_for_the_note_to_settle() {
             ..
         }
     ));
+    assert!(!note.exists());
+    // The agent writes it once asked; the wait ends once it settles.
+    let mut writing = host(home.path());
+    writing
+        .env
+        .push(("FAKE_NOTE".into(), note.to_string_lossy().into_owned()));
+    ask(&writing, 30).unwrap();
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "fresh notes\n");
+    assert!(
+        tmux_calls(home.path())
+            .iter()
+            .any(|c| c.contains("paste-buffer"))
+    );
 }

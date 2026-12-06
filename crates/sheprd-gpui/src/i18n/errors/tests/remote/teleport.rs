@@ -57,6 +57,10 @@ fn every_variant_has_a_message() {
         Error::SourceMoved,
         Error::OutsideCheckout { path: path() },
         Error::CoreMissing { host: host() },
+        Error::ArgumentsJoined {
+            program: "python".into(),
+            host: host(),
+        },
         Error::DestinationDirectoryMissing { path: path() },
         Error::OutsideHome { path: path() },
         Error::SessionAgentWorking,

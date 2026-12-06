@@ -71,6 +71,11 @@ impl Localize for Error {
                     path = path.as_str()
                 )
             }
+            Self::ArgumentsJoined { program, host } => fl!(
+                "error-remote-teleport-arguments-joined",
+                program = program.as_str(),
+                host = host.as_str()
+            ),
             Self::CoreMissing { host } => {
                 fl!("error-remote-teleport-core-missing", host = host.as_str())
             }

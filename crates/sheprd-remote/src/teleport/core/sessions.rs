@@ -190,7 +190,13 @@ pub(in crate::teleport) fn work(terminal: &Terminal, session: Option<&AgentSessi
         Some(agent) if agent.carries() && agent.accepts(session) => Work::Session {
             agent,
             session: session.clone(),
-            flags: agent.kept_flags(argv),
+            // Flags read from joined arguments may be cut apart: the
+            // session resumes without them rather than with altered ones.
+            flags: if terminal.foreground.as_ref().is_some_and(|f| f.joined) {
+                Vec::new()
+            } else {
+                agent.kept_flags(argv)
+            },
         },
         _ => work,
     }

@@ -151,3 +151,43 @@ fn only_claude_resumes_into_tmux_where_others_hand_off() {
         );
     }
 }
+
+#[test]
+fn a_program_with_joined_arguments_is_never_run_again() {
+    let joined = |argv: &[&str], app: Option<&str>| core::Terminal {
+        foreground: Some(core::Foreground {
+            argv: argv.iter().map(|arg| (*arg).to_owned()).collect(),
+            pid: Some(2),
+            joined: true,
+            ..Default::default()
+        }),
+        pid: Some(1),
+        status: app.map(|app| core::Status {
+            app: Some(app.into()),
+            state: None,
+        }),
+        ..Default::default()
+    };
+    let refused =
+        |terminal: &core::Terminal| refuse_joined(terminal, &core::work(terminal, None), "Mac");
+    assert!(matches!(
+        refused(&joined(&["python", "worker.py", "--name", "hello", "world"], None)),
+        Err(Error::ArgumentsJoined { program, host }) if program == "python" && host == "Mac"
+    ));
+    // A shell at its prompt, and an agent that starts afresh with a note,
+    // need none.
+    let mut shell = joined(&["-zsh"], None);
+    shell.pid = Some(2);
+    assert!(refused(&shell).is_ok());
+    assert!(refused(&joined(&["claude", "--model", "opus"], Some("claude"))).is_ok());
+    // A resumed agent drops flags it cannot trust.
+    let session = session(AgentKind::Claude);
+    let Work::Session { session, .. } = session else {
+        unreachable!()
+    };
+    let claude = joined(&["claude", "--model", "opus"], Some("claude"));
+    let Work::Session { flags, .. } = core::work(&claude, Some(&session)) else {
+        panic!("Claude resumes");
+    };
+    assert!(flags.is_empty());
+}
