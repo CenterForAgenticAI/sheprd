@@ -42,6 +42,7 @@ mod pairing;
 mod presence;
 mod prompt;
 mod pull_requests;
+mod relay_share;
 mod rename;
 mod routes;
 mod service_worker;

@@ -9,6 +9,8 @@ struct RelaysView: View {
     @AppStorage("relayDiagnosticHistory") private var historyData = Data()
     @State private var browsing = false
     @State private var address = ""
+    /// A private relay's listen token, which goes to the computers.
+    @State private var token = ""
     @State private var problem: String?
     /// Whether each relay answered, for as long as the screen shows.
     @State private var reach: [RelayEndpoint: RelayDiagnostic] = [:]
@@ -29,7 +31,10 @@ struct RelaysView: View {
                     let naming = model.computers(naming: relay)
                     // What a computer naming it calls it, in `[remote] relays`.
                     let label = naming.lazy.compactMap { $0.relay?.label(for: relay) }.first
-                    RelayRow(relay: relay, label: label, diagnostic: reach[relay], naming: naming.map(model.displayName))
+                    RelayRow(
+                        relay: relay, label: label, diagnostic: reach[relay], naming: naming.map(model.displayName),
+                        isPrivate: model.privateRelays.token(for: relay) != nil
+                    )
                 }
                 .onDelete { offsets in
                     for relay in offsets.map({ relays[$0] }) {
@@ -68,6 +73,12 @@ struct RelaysView: View {
                     .submitLabel(.done)
                     .focused($typing)
                     .onSubmit(add)
+                SecureField("Listen token (private relays only)", text: $token)
+                    .textContentType(.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit(add)
                 Button("Add Relay", systemImage: "plus", action: add)
                     .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
                 if let problem {
@@ -78,7 +89,10 @@ struct RelaysView: View {
             } header: {
                 Text("Add by address")
             } footer: {
-                Text("Type the address of a relay a paired computer listens on, to reach that computer through it. A computer not paired yet is still paired nearby or on its network first.")
+                Text("Type the address of a relay a paired computer listens on, to reach that computer through it. A computer not paired yet is still paired nearby or on its network first. For a private relay, also give its listen token: this phone sends it to each of your computers, which then listen there too. Removing the relay withdraws it.")
+                    if let failure = model.privateRelays.lastError {
+                        Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    }
             }
             Section("Diagnostics") {
                 Text("Checks are saved on this phone, including failures. Pull to refresh. Relay info reachability does not test a connection to a computer.")
@@ -120,8 +134,43 @@ struct RelaysView: View {
     }
 
     private func add() {
-        switch model.addRelay(address) {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Checked before the relay is added, so a bad token adds nothing.
+        if !token.isEmpty {
+            guard let relay = RelayEndpoint(address) else {
+                problem = "That is not a relay's address. Type one such as https://relay.example.org."
+                return
+            }
+            guard relay.secure else {
+                problem = "A listen token goes only to an https relay."
+                return
+            }
+            guard PrivateRelayTokens.token(token) != nil else {
+                problem = "That is not a listen token: 16 to 255 characters, with no spaces."
+                return
+            }
+        }
+        let result = model.addRelay(address)
+        let kept: RelayEndpoint? = switch result {
+        case let .added(relay): relay
+        case .known: RelayEndpoint(address)
+        case .invalid, .full: nil
+        }
+        if !token.isEmpty, let relay = kept {
+            do {
+                try model.privateRelays.set(token, for: relay)
+            } catch {
+                problem = "Remove a private relay before adding another: \(PrivateRelayTokens.limit) are kept at most."
+                return
+            }
+            self.token = ""
+        }
+        switch result {
         case .added:
+            address = ""
+            problem = nil
+            typing = false
+        case .known where !token.isEmpty:
             address = ""
             problem = nil
             typing = false
@@ -162,6 +211,8 @@ private struct RelayRow: View {
     var diagnostic: RelayDiagnostic?
     private var reach: RelayReach? { diagnostic?.reach }
     var naming: [String]
+    /// Added with a listen token, which this phone's computers were sent.
+    var isPrivate = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -193,6 +244,7 @@ private struct RelayRow: View {
     }
 
     private var line: String {
+        let status = isPrivate ? "\(status) · Private" : status
         guard !naming.isEmpty else { return status }
         return "\(status) · \(naming.formatted(.list(type: .and)))"
     }

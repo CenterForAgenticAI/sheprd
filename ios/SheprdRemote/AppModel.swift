@@ -250,6 +250,7 @@ final class AppModel {
     }
     let sessions: Sessions
     let tokens: ActivityTokens
+    let privateRelays: PrivateRelays
     /// Settings' "Send test push", per computer.
     let pushTests: PushTests
     /// Settings' "Start Test Activity".
@@ -285,6 +286,7 @@ final class AppModel {
         let sessions = Sessions()
         self.sessions = sessions
         tokens = ActivityTokens(sessions: sessions)
+        privateRelays = PrivateRelays(sessions: sessions)
         pushTests = PushTests(sessions: sessions, tokens: tokens)
         activityTest = ActivityTest(tokens: tokens)
         fleet = Fleet(sessions: sessions)
@@ -331,8 +333,11 @@ final class AppModel {
         fleetMembership.links = fleet
         fleetMembership.onLinked = { [weak self] in self?.add($0) ?? false }
         tokens.relayOrigin = { [weak fleet] device in fleet?.relayOrigin(device) }
+        privateRelays.computers = { [weak self] in self?.computers ?? [] }
+        privateRelays.relayOrigin = { [weak fleet] device in fleet?.relayOrigin(device) }
         fleet.onOnline = { [weak self] computer in
             self?.tokens.online(computer)
+            self?.privateRelays.online(computer)
             self?.hostLinks.check(computer)
             self?.fleetMembership.online(computer)
         }
@@ -489,6 +494,8 @@ final class AppModel {
     /// removed, so it is neither learned again nor dialed for that
     /// computer until the user types it back.
     func removeRelay(_ relay: RelayEndpoint) {
+        // Its computers stop listening there for this phone too.
+        privateRelays.remove(relay)
         var relays = savedRelays
         if computers(naming: relay).isEmpty {
             relays.remove(relay)

@@ -40,6 +40,14 @@ pub enum PhoneCommand {
         device: Option<String>,
         text: Option<String>,
     },
+    /// A relay for the phone's list. With `token_stdin`, a private relay's
+    /// listen token is read from a pipe; else the daemon sends its own for
+    /// that relay, when it has one.
+    AddRelay {
+        device: Option<String>,
+        endpoint: String,
+        token_stdin: bool,
+    },
     /// A Luau screen's files, laid over its bundled ones on the phone; or,
     /// with `reset`, the bundled ones again.
     Luau {
@@ -139,6 +147,23 @@ pub(super) fn phone(args: &mut Args) -> Result<PhoneCommand, CliError> {
                 ));
             }
             PhoneCommand::Paste { device, text }
+        }
+        Some("relay") => {
+            let Some(action) = args.verb() else {
+                return Err(CliError::MissingArgument {
+                    command: "phone relay",
+                    what: "add",
+                });
+            };
+            if action.to_str() != Some("add") {
+                return Err(unknown("phone relay", action));
+            }
+            let token_stdin = args.flag("--token-stdin");
+            PhoneCommand::AddRelay {
+                device,
+                endpoint: args.required_text("URL")?,
+                token_stdin,
+            }
         }
         Some("luau") => {
             let screen = args.text_option("--screen")?;

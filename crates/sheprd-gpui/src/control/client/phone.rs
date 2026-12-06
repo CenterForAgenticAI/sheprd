@@ -104,6 +104,28 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
                 Asked::Paste,
             )
         }
+        PhoneCommand::AddRelay {
+            device,
+            endpoint,
+            token_stdin,
+        } => {
+            let token = if token_stdin {
+                Some(super::remote::piped_token()?)
+            } else {
+                None
+            };
+            (
+                drive(
+                    device,
+                    Command::AddRelay {
+                        endpoint,
+                        token,
+                        from: from(context),
+                    },
+                ),
+                Asked::Relay,
+            )
+        }
         PhoneCommand::Open { device, target } => {
             let command = open(target, context)?;
             (drive(device, command), Asked::Open)
@@ -199,6 +221,7 @@ pub(super) enum Asked {
     Open,
     Show,
     Paste,
+    Relay,
 }
 
 const NO_PHONE: &str = "No phone that lets agents open screens is connected: the Sheprd app must be open on it, with Let agents open screens on for this computer";
@@ -240,6 +263,7 @@ fn done(phone: &Phone, state: &PhoneState, asked: Asked) -> String {
     match asked {
         Asked::Show => format!("Shown on {name}"),
         Asked::Paste => format!("Copied to {name}'s clipboard"),
+        Asked::Relay => format!("Added the relay on {name}"),
         _ if state.locked => format!("{name} is locked"),
         Asked::Open => match &state.screen {
             Some(screen) => format!("{name} shows {}", label(screen)),

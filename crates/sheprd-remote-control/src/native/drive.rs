@@ -256,6 +256,23 @@ fn resolve(state: &State, command: Command) -> Result<Drive, Answer> {
             });
         }
         Command::Paste { .. } => return Err(Answer::Invalid),
+        Command::AddRelay {
+            endpoint,
+            token,
+            from,
+        } => {
+            let endpoint = sheprd_relay::Endpoint::parse(&endpoint).map_err(|_| Answer::Invalid)?;
+            let token = token.or_else(|| state.relay.as_ref()?.token(&endpoint));
+            // A token goes to a relay only over TLS, as the computers send it.
+            if token.is_some() && !endpoint.is_secure() {
+                return Err(Answer::Invalid);
+            }
+            return Ok(Drive::AddRelay {
+                endpoint: endpoint.to_string(),
+                token,
+                from: from.and_then(|pane| pane_screen(state, &layout, pane)),
+            });
+        }
         Command::OpenPane { pane } if !phone::valid_id(&pane) => return Err(Answer::Invalid),
         Command::OpenPane { pane } => match pane_screen(state, &layout, pane) {
             Some(screen) => screen,

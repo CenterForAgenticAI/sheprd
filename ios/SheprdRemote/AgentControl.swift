@@ -118,6 +118,31 @@ final class AgentControl {
             )
             showHighlight(target, model: model)
             answerAfterNavigation(computer, model: model, answer: answer)
+        case let .addRelay(endpoint, token, from):
+            guard let relay = RelayEndpoint(endpoint) else { return answer(.refused(.other)) }
+            if let token {
+                guard relay.secure, PrivateRelayTokens.token(token) != nil else { return answer(.refused(.other)) }
+            }
+            switch model.addRelay(endpoint) {
+            case .added, .known: break
+            case .invalid, .full: return answer(.refused(.other))
+            }
+            if let token {
+                do {
+                    try model.privateRelays.set(token, for: relay)
+                } catch {
+                    return answer(.refused(.other))
+                }
+            }
+            log.notice("an agent on \(computer.name, privacy: .public) added a relay\(token == nil ? "" : " with a listen token", privacy: .public)")
+            banner = Banner(
+                computer: model.displayName(computer),
+                text: token == nil
+                    ? "Added the relay \(relay.host)."
+                    : "Added the private relay \(relay.host), and shared its token with your computers.",
+                note: true, from: from, device: computer.device
+            )
+            answer(.done(state(for: computer, model: model)))
         case let .show(text, from):
             banner = Banner(computer: model.displayName(computer), text: text, note: true, from: from, device: computer.device)
             answer(.done(state(for: computer, model: model)))

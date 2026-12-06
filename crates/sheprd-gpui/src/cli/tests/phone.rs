@@ -121,6 +121,39 @@ fn phone_paste_takes_its_words_or_reads_a_pipe() {
 }
 
 #[test]
+fn phone_relay_add_takes_a_url_and_maybe_a_piped_token() {
+    assert_eq!(
+        command(&["phone", "relay", "add", "https://relay.example.org"]),
+        PhoneCommand::AddRelay {
+            device: None,
+            endpoint: "https://relay.example.org".into(),
+            token_stdin: false
+        }
+    );
+    assert_eq!(
+        command(&[
+            "phone",
+            "relay",
+            "add",
+            "--token-stdin",
+            "relay.example.org",
+            "--device",
+            "iPhone"
+        ]),
+        PhoneCommand::AddRelay {
+            device: Some("iPhone".into()),
+            endpoint: "relay.example.org".into(),
+            token_stdin: true
+        }
+    );
+    assert!(matches!(
+        parse(&["phone", "relay", "add"]),
+        Err(CliError::MissingArgument { .. })
+    ));
+    assert!(parse(&["phone", "relay", "remove", "x"]).is_err());
+}
+
+#[test]
 fn phone_guidance_and_settings_targets() {
     use sheprd_remote_control::control::phone::{Highlight, SettingsPage};
     for page in SettingsPage::ALL {

@@ -88,10 +88,13 @@ public enum AgentCommand: Hashable, Sendable {
     case snapshot
     /// Put `text` on the clipboard for the person to paste, as it is.
     case paste(text: String, from: AgentScreen? = nil)
+    /// Add the relay at `endpoint`; with a private relay's listen token,
+    /// share both with every paired computer.
+    case addRelay(endpoint: String, token: String?, from: AgentScreen? = nil)
     /// A command, or a screen, this app does not know: refused as `other`.
     case unknown
 
-    enum CodingKeys: String, CodingKey { case command, to, text, highlight, target, from, screen, files }
+    enum CodingKeys: String, CodingKey { case command, to, text, highlight, target, from, screen, files, endpoint, token }
 
     /// The most a paste may hold, in UTF-8 bytes, as the computer bounds
     /// it (`MAX_PASTE_BYTES`).
@@ -127,6 +130,12 @@ public enum AgentCommand: Hashable, Sendable {
             )
         case "snapshot": self = .snapshot
         case "paste": self = .paste(text: try c.decode(String.self, forKey: .text), from: from)
+        case "add_relay":
+            self = .addRelay(
+                endpoint: try c.decode(String.self, forKey: .endpoint),
+                token: try c.decodeIfPresent(String.self, forKey: .token),
+                from: from
+            )
         case "highlight":
             if let target = AgentHighlight(rawValue: try c.decode(String.self, forKey: .target)) { self = .highlight(target, from: from) }
             else { self = .unknown }

@@ -614,6 +614,12 @@ final class RemoteClient: Sendable {
         let _: EmptyAnswer = try await send("POST", "/api/relay", body: keys, bearer: bearer)
     }
 
+    /// Shares the private relays the person added on this phone, with
+    /// their listen tokens, whole; an empty list withdraws them.
+    func shareRelays(_ offer: PrivateRelayTokens.Offer, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("PUT", "/api/relay/shared", body: offer, bearer: bearer)
+    }
+
     /// What was said in this computer's chats; nil from a daemon that
     /// cannot search, so the phone's index answers instead.
     func search(_ query: String, bearer: String) async throws -> SearchAnswer? {

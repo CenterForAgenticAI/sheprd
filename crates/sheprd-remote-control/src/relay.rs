@@ -251,7 +251,7 @@ impl Relays {
 
     /// The listen token to present on `endpoint`: this computer's own, else
     /// one a sharing computer sent; `None` on an open relay.
-    fn token(&self, endpoint: &Endpoint) -> Option<ListenToken> {
+    pub(crate) fn token(&self, endpoint: &Endpoint) -> Option<ListenToken> {
         let own = self.tokens.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(token) = own.get(endpoint) {
             return Some(token.clone());
@@ -362,6 +362,28 @@ impl Relays {
         self.reconnect_changed(&before);
         self.follow();
         Ok(self.endpoints().iter().map(ToString::to_string).collect())
+    }
+
+    /// Drops the sources `keep` does not name, as a phone's once it is no
+    /// longer paired, and stops listening on what only they shared.
+    /// Blocking: it writes the file.
+    pub(crate) fn keep_sources(
+        self: &Arc<Self>,
+        keep: impl Fn(&str) -> bool,
+    ) -> std::result::Result<(), shared::Error> {
+        let before = self.presented();
+        {
+            let _file = shared::lock(&self.shared_file)?;
+            let mut next = shared::load(&self.shared_file);
+            if !next.retain_sources(keep) {
+                return Ok(());
+            }
+            shared::save(&self.shared_file, &next)?;
+            *self.shared.lock().unwrap_or_else(PoisonError::into_inner) = next;
+        }
+        self.reconnect_changed(&before);
+        self.follow();
+        Ok(())
     }
 
     /// Opens a pairing dial for the phone holding `secret`, on every relay.

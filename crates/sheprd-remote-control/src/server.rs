@@ -443,6 +443,23 @@ fn sweep(state: &State, now_ms: u64, idle_ms: Option<u64>) {
     if let Some(idle_ms) = idle_ms {
         let _ = state.auth().expire_idle(now_ms, idle_ms);
     }
+    // A phone's relays go with its pairing, however it ended.
+    if let Some(relay) = &state.relay {
+        let paired: std::collections::HashSet<String> = state
+            .auth()
+            .devices()
+            .ids()
+            .map(|id| id.0.clone())
+            .collect();
+        let keep = |source: &str| {
+            source
+                .strip_prefix(crate::control::relays::PHONE_SOURCE)
+                .is_none_or(|device| paired.contains(device))
+        };
+        if let Err(error) = relay.keep_sources(keep) {
+            tracing::warn!(%error, "Could not drop an unpaired phone's relays");
+        }
+    }
 }
 
 /// Uppercase colon-separated hex, as certificate fingerprints read.

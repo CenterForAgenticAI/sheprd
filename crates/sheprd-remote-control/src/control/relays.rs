@@ -28,6 +28,16 @@ pub const MAX_SOURCES: usize = 16;
 pub const MAX_RELAYS: usize = 16;
 /// The longest source name, in bytes.
 pub const MAX_SOURCE_BYTES: usize = 128;
+/// What a paired phone's source name starts with: the relays a person
+/// added on their phone with a listen token, which it shares with each of
+/// its computers (`POST /api/relay/shared`). The device id follows.
+pub const PHONE_SOURCE: &str = "phone:";
+
+/// The source name of the paired phone with device id `device`.
+#[must_use]
+pub fn phone_source(device: &str) -> String {
+    format!("{PHONE_SOURCE}{device}")
+}
 
 /// What Sheprd sends: the relays it listens on, named for the computer
 /// it runs on, and the listen tokens of the private ones, keyed by relay
@@ -87,6 +97,15 @@ impl Shared {
             self.tokens.insert(source.to_owned(), tokens.clone())
         };
         Ok(before.as_ref() != Some(&relays) || tokens_before.unwrap_or_default() != tokens)
+    }
+
+    /// Keeps only the sources `keep` names, with their tokens. Returns
+    /// whether any went.
+    pub fn retain_sources(&mut self, keep: impl Fn(&str) -> bool) -> bool {
+        let before = self.sources.len() + self.tokens.len();
+        self.sources.retain(|source, _| keep(source));
+        self.tokens.retain(|source, _| keep(source));
+        before != self.sources.len() + self.tokens.len()
     }
 
     /// The listen token some source shared for `endpoint`, if any.

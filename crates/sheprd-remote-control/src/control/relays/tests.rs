@@ -173,3 +173,24 @@ fn a_file_keeps_tokens_only_for_relays_their_source_still_shares() {
     );
     assert!(!serde_json::to_string(&shared).unwrap().contains("tokens"));
 }
+
+#[test]
+fn a_phone_is_its_own_source_and_goes_with_its_pairing() {
+    let mut shared = Shared::default();
+    let token = ListenToken::parse("0123456789abcdef-private").unwrap();
+    let mut phone = offer(&phone_source("Gxm3"), &["private.example.org"]);
+    phone
+        .tokens
+        .insert("private.example.org".into(), token.clone());
+    assert!(shared.offer(phone).unwrap());
+    assert!(shared.offer(offer("studio", &["c.example.org"])).unwrap());
+    let private = Endpoint::parse("private.example.org").unwrap();
+    assert_eq!(shared.token(&private), Some(&token));
+
+    // Still paired: nothing goes.
+    assert!(!shared.retain_sources(|source| source != phone_source("other")));
+    // Unpaired: its relays and token go, a computer's stay.
+    assert!(shared.retain_sources(|source| !source.starts_with(PHONE_SOURCE)));
+    assert_eq!(names(&shared), ["https://c.example.org"]);
+    assert_eq!(shared.token(&private), None);
+}
