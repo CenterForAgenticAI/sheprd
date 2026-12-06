@@ -148,13 +148,36 @@ impl Store {
         true
     }
 
+    /// Whether [`Self::follow_kept_folder`] would change workspace `id`'s
+    /// folder, read without writing: every write to the store redraws each
+    /// window, so a caller checks this every tick rather than writing.
+    pub(crate) fn refollows_folder(&self, scope: &Scope, id: &str, cwd: &str) -> bool {
+        !cwd.is_empty()
+            && cwd.len() <= MAX_CWD_BYTES
+            && !cwd.contains('\0')
+            && !super::is_herdr_app(id)
+            && self.workspaces.iter().any(|workspace| {
+                workspace.scope == scope.as_str() && workspace.id == id && workspace.cwd != cwd
+            })
+    }
+
+    /// Whether [`Self::follow_kept_label`] would change workspace `id`'s
+    /// name, read without writing, as [`Self::refollows_folder`].
+    pub(crate) fn relabels(&self, scope: &Scope, id: &str, label: &str) -> bool {
+        let label = clean_label(label);
+        !label.is_empty()
+            && !super::is_herdr_app(id)
+            && self.workspaces.iter().any(|workspace| {
+                workspace.scope == scope.as_str()
+                    && workspace.id == id
+                    && !workspace.custom
+                    && workspace.label != label
+            })
+    }
+
     /// Saves the driving terminal's last folder without replacing a user name.
     pub(crate) fn follow_kept_folder(&mut self, scope: &Scope, id: &str, cwd: &str) -> bool {
-        if cwd.is_empty()
-            || cwd.len() > MAX_CWD_BYTES
-            || cwd.contains('\0')
-            || super::is_herdr_app(id)
-        {
+        if !self.refollows_folder(scope, id, cwd) {
             return false;
         }
         let Some(workspace) = self
@@ -164,9 +187,6 @@ impl Store {
         else {
             return false;
         };
-        if workspace.cwd == cwd {
-            return false;
-        }
         workspace.cwd = cwd.to_owned();
         // Automatic labels are projected from the checkout root, not this
         // potentially nested folder. Keep the saved name for linked worktrees.
@@ -177,17 +197,15 @@ impl Store {
     /// Saves the name a workspace the user has not named shows, which its
     /// folder gives it, so other clients can show it too; whether it changed.
     pub(crate) fn follow_kept_label(&mut self, scope: &Scope, id: &str, label: &str) -> bool {
-        let label = clean_label(label);
-        let Some(workspace) = (self.workspaces.iter_mut()).find(|workspace| {
-            workspace.scope == scope.as_str()
-                && workspace.id == id
-                && !super::is_herdr_app(&workspace.id)
-        }) else {
-            return false;
-        };
-        if workspace.custom || label.is_empty() || workspace.label == label {
+        if !self.relabels(scope, id, label) {
             return false;
         }
+        let label = clean_label(label);
+        let Some(workspace) = (self.workspaces.iter_mut())
+            .find(|workspace| workspace.scope == scope.as_str() && workspace.id == id)
+        else {
+            return false;
+        };
         workspace.label = label;
         self.save();
         true

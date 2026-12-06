@@ -192,6 +192,8 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     app_icon::install();
     #[cfg(target_os = "macos")]
     crate::accessibility::window_focus::install();
+    let still_motion = cx.global::<InitialAppearance>().config.power.still_motion;
+    crate::motion::set_power_policy(still_motion, cx);
     crate::motion::follow_system(cx);
     crate::caffeine::install(cx);
     let start_keep_awake = personal
