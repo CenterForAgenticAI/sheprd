@@ -51,7 +51,10 @@ fn links_are_given_on_the_nearest_relay_that_serves_them() {
         version: "1.0".into(),
         title: "App".into(),
     };
-    assert_eq!(relays.install_link("a-App.ipa", &app, Duration::ZERO), None);
+    assert!(matches!(
+        relays.install_link("a-App.ipa", &app, 4, Duration::ZERO),
+        Err(Refusal::NoRelay)
+    ));
     // A link no relay could serve does not stay open.
     assert!(relays.install_keys().is_empty());
     let far = Endpoint::parse("https://far.example").unwrap();
@@ -64,7 +67,7 @@ fn links_are_given_on_the_nearest_relay_that_serves_them() {
     relays.set_rtt(&near, Some(Duration::from_millis(20)));
     relays.set_rtt(&plain, Some(Duration::from_millis(1)));
     let link = relays
-        .install_link("a-App.ipa", &app, Duration::ZERO)
+        .install_link("a-App.ipa", &app, 4, Duration::ZERO)
         .unwrap();
     let secret = URL_SAFE_NO_PAD.encode(relays.install_secret("a-App.ipa"));
     let route = relays.keys.route();
@@ -82,7 +85,7 @@ fn links_are_given_on_the_nearest_relay_that_serves_them() {
     relays.set_install_links(&near, None);
     assert!(
         relays
-            .install_link("a-App.ipa", &app, Duration::ZERO)
+            .install_link("a-App.ipa", &app, 4, Duration::ZERO)
             .unwrap()
             .page
             .starts_with("https://far.example/install/")
@@ -109,4 +112,52 @@ async fn a_fetch_gets_the_files_length_and_bytes_or_nothing() {
     let mut got = Vec::new();
     ours.read_to_end(&mut got).await.unwrap();
     assert_eq!(got, 0u64.to_be_bytes());
+}
+
+#[test]
+fn a_link_whose_key_would_not_fit_on_the_relay_is_refused() {
+    let (_dir, relays) = relays();
+    let app = App {
+        bundle: "so.pen.app".into(),
+        version: "1.0".into(),
+        title: "App".into(),
+    };
+    let relay = Endpoint::parse("https://relay.example").unwrap();
+    relays.set_install_links(&relay, Some(true));
+    // Devices fill every slot: no link at all.
+    assert!(matches!(
+        relays.install_link("a-App.ipa", &app, 0, Duration::ZERO),
+        Err(Refusal::Full)
+    ));
+    assert!(relays.install_keys().is_empty());
+    // Room for one: opening another closes the older one so the new link's
+    // key still fits on the relay.
+    assert!(
+        relays
+            .install_link("a-App.ipa", &app, 1, Duration::ZERO)
+            .is_ok()
+    );
+    assert!(
+        relays
+            .install_link("a-App.ipa", &app, 1, Duration::ZERO)
+            .is_ok()
+    );
+    assert!(
+        relays
+            .install_link("b-App.ipa", &app, 1, Duration::ZERO)
+            .is_ok()
+    );
+    let b_key = sheprd_relay::client::public(&sheprd_relay::route::install_dial_key(
+        &relays.install_secret("b-App.ipa"),
+    ));
+    assert_eq!(relays.install_keys(), vec![b_key]);
+    assert_eq!(relays.install_file(&b_key).as_deref(), Some("b-App.ipa"));
+}
+
+#[test]
+fn a_name_is_an_app_only_by_its_ascii_suffix() {
+    assert!(is_ipa("x-Sheprd.ipa") && is_ipa("x-Sheprd.IPA") && is_ipa("aé.ipa"));
+    assert!(!is_ipa(".ipa") && !is_ipa("x.mp4"));
+    // A multibyte character where the suffix would start does not panic.
+    assert!(!is_ipa("aéabc") && !is_ipa("éé"));
 }

@@ -196,6 +196,25 @@ pub(super) fn any_dial_key(state: &Shared) -> bool {
 /// other computers, and of the install links open now, within what a relay
 /// takes.
 fn dial_keys(relays: &Relays, state: &Shared) -> Vec<Key> {
+    let (mut keys, left_out) = device_keys(state);
+    // Links last only an hour and are few; they take what room is left.
+    for key in relays.install_keys() {
+        if keys.len() < MAX_DIAL_KEYS && !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    if left_out > 0 {
+        tracing::warn!(
+            left_out,
+            "more paired devices than a relay takes beside the fleet; some cannot dial in"
+        );
+    }
+    keys
+}
+
+/// The dial keys of paired devices and the fleet's other computers, within
+/// [`MAX_DIAL_KEYS`], and how many paired keys did not fit.
+fn device_keys(state: &crate::web::State) -> (Vec<Key>, usize) {
     let paired: Vec<Key> = state
         .auth()
         .devices()
@@ -210,20 +229,12 @@ fn dial_keys(relays: &Relays, state: &Shared) -> Vec<Key> {
         .as_ref()
         .map(|fleet| crate::fleet::grants::dial_keys(fleet))
         .unwrap_or_default();
-    let (mut keys, left_out) = combined(paired, fleet);
-    // Links last only an hour and are few; they take what room is left.
-    for key in relays.install_keys() {
-        if keys.len() < MAX_DIAL_KEYS && !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
-    if left_out > 0 {
-        tracing::warn!(
-            left_out,
-            "more paired devices than a relay takes beside the fleet; some cannot dial in"
-        );
-    }
-    keys
+    combined(paired, fleet)
+}
+
+/// How many install links fit beside the devices' and fleet's dial keys.
+pub(super) fn install_room(state: &crate::web::State) -> usize {
+    MAX_DIAL_KEYS.saturating_sub(device_keys(state).0.len())
 }
 
 /// `paired` and `fleet` within [`MAX_DIAL_KEYS`], and how many paired

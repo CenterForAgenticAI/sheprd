@@ -138,16 +138,13 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
         Request::InstallLink { file } => {
             use crate::relay::install::{Refusal, open};
-            // Not under the auth lock: opening may wait for a relay, whose
-            // listener reads the devices to start.
-            let state_dir = state.auth().state_dir().to_owned();
-            return match open(&state_dir, state.relay.as_deref(), &file) {
+            return match open(state, &file) {
                 Ok(link) => Response::InstallLink(link),
                 Err(refusal) => Response::Error {
                     code: match refusal {
                         Refusal::Gone => ErrorCode::Other,
                         Refusal::NotAnApp(_) => ErrorCode::NotAnApp,
-                        Refusal::NoRelay => ErrorCode::NoRelays,
+                        Refusal::NoRelay | Refusal::Full => ErrorCode::NoRelays,
                     },
                     message: refusal.to_string(),
                 },

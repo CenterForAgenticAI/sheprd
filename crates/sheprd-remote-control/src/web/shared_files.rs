@@ -53,10 +53,7 @@ pub(super) async fn install(
     use crate::relay::install::{Refusal, open};
     let opening = state.clone();
     tokio::task::spawn_blocking(move || {
-        // Not under the auth lock: opening may wait for a relay, whose
-        // listener reads the devices to start.
-        let state_dir = opening.auth().state_dir().to_owned();
-        open(&state_dir, opening.relay.as_deref(), &key)
+        open(&opening, &key)
     })
     .await
     .map_err(|_| ApiError::NotFound)?
@@ -67,6 +64,9 @@ pub(super) async fn install(
             tracing::info!(%why, "a shared file has no install link");
             ApiError::Invalid("this file is not an iOS app that can be installed")
         }
+        Refusal::Full => ApiError::Invalid(
+            "this computer names as many devices as a relay takes, leaving no room for an install link: revoke one to make room",
+        ),
         Refusal::NoRelay => ApiError::Invalid(
             "none of this computer's relays serves install links: turn them on (--install-links on) on a relay it listens on",
         ),

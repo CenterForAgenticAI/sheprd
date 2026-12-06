@@ -57,23 +57,33 @@ pub(crate) enum Refusal {
         "none of this computer's relays serves install links: turn them on (--install-links on) on a relay it listens on"
     )]
     NoRelay,
+    #[error(
+        "this computer's paired devices and fleet computers fill every dial key a relay takes, leaving none for an install link: revoke one to make room"
+    )]
+    Full,
 }
 
 /// Opens the install link of the shared file `key`. Blocking: it reads the
-/// app's `Info.plist`.
-pub(crate) fn open(state_dir: &Path, relays: Option<&Relays>, key: &str) -> Result<Link, Refusal> {
+/// app's `Info.plist`, and may wait for a relay to start listening.
+pub(crate) fn open(state: &crate::web::State, key: &str) -> Result<Link, Refusal> {
     if !is_ipa(key) {
         return Err(Refusal::NotAnApp("its name does not end in .ipa".into()));
     }
-    let path = crate::app::shared_files::resolve(state_dir, key).ok_or(Refusal::Gone)?;
+    // Read once, not under the auth lock while waiting: a relay's
+    // listener reads the devices to start.
+    let state_dir = state.auth().state_dir().to_owned();
+    let path = crate::app::shared_files::resolve(&state_dir, key).ok_or(Refusal::Gone)?;
     let meta = std::fs::metadata(&path).map_err(|_| Refusal::Gone)?;
     if !crate::app::shared_files::available(&meta) {
         return Err(Refusal::Gone);
     }
     let app = ipa::app(&path).map_err(|error| Refusal::NotAnApp(error.to_string()))?;
-    relays
-        .and_then(|relays| relays.install_link(key, &app, LISTEN_WAIT))
-        .ok_or(Refusal::NoRelay)
+    let room = super::listen::install_room(state);
+    state
+        .relay
+        .as_deref()
+        .ok_or(Refusal::NoRelay)?
+        .install_link(key, &app, room, LISTEN_WAIT)
 }
 
 /// How long opening a link waits for a relay to serve it: a computer no
@@ -82,7 +92,8 @@ const LISTEN_WAIT: Duration = Duration::from_secs(15);
 
 /// Whether a shared file's name is an iOS app's.
 pub(crate) fn is_ipa(key: &str) -> bool {
-    key.len() > 4 && key[key.len() - 4..].eq_ignore_ascii_case(".ipa")
+    let key = key.as_bytes();
+    key.len() > 4 && key[key.len() - 4..].eq_ignore_ascii_case(b".ipa")
 }
 
 impl Relays {
@@ -97,9 +108,14 @@ impl Relays {
         secret
     }
 
-    /// Opens the link of the shared file `key` for [`WINDOW`], and names
-    /// its dial key on every relay. Returns the route and the secret.
-    pub(crate) fn open_install(&self, key: &str) -> (RouteId, [u8; 32]) {
+    /// Opens the link of the shared file `key` for [`WINDOW`] within `limit`
+    /// open links (at most [`MAX_OPEN`], closing the oldest first), and names
+    /// its dial key on every relay. Returns `None` when `limit` is zero.
+    fn open_install_within(&self, key: &str, limit: usize) -> Option<(RouteId, [u8; 32])> {
+        let cap = MAX_OPEN.min(limit);
+        if cap == 0 {
+            return None;
+        }
         let secret = self.install_secret(key);
         let dial = sheprd_relay::client::public(&sheprd_relay::route::install_dial_key(&secret));
         let now = Instant::now();
@@ -107,26 +123,44 @@ impl Relays {
             let mut open = self.installs.lock().unwrap_or_else(PoisonError::into_inner);
             open.prune(now);
             open.0.insert(dial, (key.to_owned(), now + WINDOW));
-            while open.0.len() > MAX_OPEN {
+            while open.0.len() > cap {
                 let oldest = open
                     .0
                     .iter()
+                    .filter(|(k, _)| **k != dial)
                     .min_by_key(|(_, (_, until))| *until)
-                    .map(|(key, _)| *key);
-                if let Some(oldest) = oldest {
-                    open.0.remove(&oldest);
+                    .map(|(k, _)| *k);
+                match oldest {
+                    Some(oldest) => {
+                        open.0.remove(&oldest);
+                    }
+                    None => break,
                 }
             }
         }
         self.devices_changed();
-        (self.keys.route(), secret)
+        Some((self.keys.route(), secret))
     }
 
-    /// The dial keys of the links open now.
+    /// Opens the link of the shared file `key` for [`WINDOW`], and names
+    /// its dial key on every relay. Returns the route and the secret.
+    #[cfg(test)]
+    fn open_install(&self, key: &str) -> (RouteId, [u8; 32]) {
+        self.open_install_within(key, MAX_OPEN)
+            .unwrap_or_else(|| (self.keys.route(), self.install_secret(key)))
+    }
+
+    /// The dial keys of the links open now, newest first.
     pub(super) fn install_keys(&self) -> Vec<Key> {
         let mut open = self.installs.lock().unwrap_or_else(PoisonError::into_inner);
         open.prune(Instant::now());
-        open.0.keys().copied().collect()
+        let mut entries: Vec<(Key, Instant)> = open
+            .0
+            .iter()
+            .map(|(key, (_, until))| (*key, *until))
+            .collect();
+        entries.sort_by_key(|(_, until)| std::cmp::Reverse(*until));
+        entries.into_iter().map(|(key, _)| key).collect()
     }
 
     /// The shared file an open link with dial key `key` serves.
@@ -170,10 +204,21 @@ impl Relays {
 
     /// Opens the link of the shared file `key`, holding `app`, on the
     /// nearest relay that serves links, waiting up to `wait` for one: the
-    /// open link is what makes relays that stood by listen. `None` when
-    /// none serves them by then, and the link closes again.
-    pub(crate) fn install_link(&self, key: &str, app: &App, wait: Duration) -> Option<Link> {
-        let (route, secret) = self.open_install(key);
+    /// open link is what makes relays that stood by listen. Returns
+    /// [`Refusal::NoRelay`] when none serves them by then, closing the link
+    /// again, or [`Refusal::Full`] when `room` is zero.
+    ///
+    /// `room` is how many links fit beside the devices' dial keys on a
+    /// relay: when fewer than [`MAX_OPEN`] slots remain, older open links
+    /// close so the new link's key is never left off the relay's key list.
+    pub(crate) fn install_link(
+        &self,
+        key: &str,
+        app: &App,
+        room: usize,
+        wait: Duration,
+    ) -> Result<Link, Refusal> {
+        let (route, secret) = self.open_install_within(key, room).ok_or(Refusal::Full)?;
         let until = Instant::now() + wait;
         let relay = loop {
             if let Some(relay) = self.install_relay() {
@@ -181,14 +226,14 @@ impl Relays {
             }
             if Instant::now() >= until {
                 self.close_install(key);
-                return None;
+                return Err(Refusal::NoRelay);
             }
             std::thread::sleep(Duration::from_millis(100));
         };
         let secret = URL_SAFE_NO_PAD.encode(secret);
         let query = app.query();
         let manifest = relay.install_manifest(&route, &secret, &query);
-        Some(Link {
+        Ok(Link {
             page: relay.install(&route, &secret, &query).to_string(),
             install: sheprd_relay::install::itms_services(manifest.as_str()),
             title: app.title.clone(),
