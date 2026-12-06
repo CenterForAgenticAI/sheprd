@@ -208,8 +208,8 @@ fn anchored_overlay_hugs_the_inset_frame_from_inside_a_nested_region(
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{
-        Context, Edges, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
-        div, px, size,
+        Bounds, Context, Edges, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+        Window, div, point, px, size,
     };
 
     struct Frame {
@@ -250,10 +250,9 @@ fn anchored_overlay_hugs_the_inset_frame_from_inside_a_nested_region(
         window.refresh();
         let _ = window.draw(cx);
     });
-    assert_eq!(
-        cx.debug_bounds("edge-light-overlay"),
-        cx.debug_bounds("visible-frame"),
-    );
+    let expected = Bounds::new(point(px(20.), px(20.)), size(px(760.), px(460.)));
+    assert_eq!(cx.debug_bounds("visible-frame"), Some(expected));
+    assert_eq!(cx.debug_bounds("edge-light-overlay"), Some(expected));
 }
 
 mod details;
