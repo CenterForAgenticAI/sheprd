@@ -783,9 +783,14 @@ field order:
   `finished.pr.N`; it opens the app's pull request screen, or Safari when
   the app cannot name the host. The chat program lists such a pull request
   once in every turn that touches it, so the daemon sees each turn's.
+- `next` appears only on a `turn_ended` whose own reply ends with a
+  [suggested next message](rich-chat.md#suggested-next-message)
+  (`::next Commit and open a PR`), and only under excerpt privacy, as that
+  text. The phone offers it as an action that sends it to the chat as a
+  prompt; `body` never holds the `::next` line.
 - The privacy setting decides what `body` quotes.
 - `body` is shortened, ending in `…`, until the whole payload fits 4 KB;
-  `pr` is dropped before the push fails to fit.
+  `next`, then `pr`, are dropped before the push fails to fit.
 
 **A clear** (the last question was answered from any client) is push type
 `background`, priority 5:

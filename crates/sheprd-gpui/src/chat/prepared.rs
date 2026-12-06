@@ -14,7 +14,7 @@ use crate::{
 };
 use sheprd_chat_protocol::{
     Author, EDIT_OMITTED, EntryId, EntryKind, MAX_QUESTION_ANSWERS, MAX_QUESTION_TEXT,
-    QuestionAnswer, Tool, ToolContent, ToolKind, ToolStatus, Transcript,
+    QuestionAnswer, Tool, ToolContent, ToolKind, ToolStatus, Transcript, next_step::next_line,
 };
 use std::{
     borrow::Cow,
@@ -693,6 +693,10 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             continue;
         }
         if author == Author::Agent {
+            // A suggested next message is for a phone's button, never shown.
+            if next_line(line).is_some() {
+                continue;
+            }
             // Only the first pane effect plays; later ones are dropped too.
             if let Some(effect) = super::effects::screen_line(line) {
                 screen = screen.or(Some(effect));
@@ -712,6 +716,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
                         Some(fence) if fence.closes(line) => code = None,
                         Some(_) => {}
                         None if super::effects::bubble_closing(line) => break,
+                        None if next_line(line).is_some() => continue,
                         None => code = Fence::open(line),
                     }
                     inner.push_str(line);
@@ -735,6 +740,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
                         Some(fence) if fence.closes(line) => code = None,
                         Some(_) => {}
                         None if super::effects::bubble_closing(line) => break,
+                        None if next_line(line).is_some() => continue,
                         None => code = Fence::open(line),
                     }
                     inner.push_str(line);

@@ -243,6 +243,10 @@ fn directive_fallback(line: &str) -> Option<Option<&str>> {
         if PANE_EFFECTS.contains(&rest) {
             return Some(None);
         }
+        // `::next text`, the reply a phone offers as a button, is never shown.
+        if sheprd_chat_protocol::next_step::next_line(line).is_some() {
+            return Some(None);
+        }
         if let Some(cue) = rest.strip_prefix("cue").and_then(|s| s.strip_prefix(' '))
             && !cue.trim().is_empty()
         {

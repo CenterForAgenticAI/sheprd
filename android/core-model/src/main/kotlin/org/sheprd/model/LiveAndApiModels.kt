@@ -240,6 +240,13 @@ sealed class ChatCommand {
                 put("attachments", buildJsonArray {
                     for (id in attachments) add(buildJsonObject { put("path", id) })
                 })
+                // The daemon sets the device and connection itself; `suggests` says this app
+                // shows an agent's `::next` suggestion as a button.
+                put("origin", buildJsonObject {
+                    put("device", "phone_app")
+                    put("via", "other")
+                    put("suggests", true)
+                })
             }
 
             is Cancel -> put("command", "cancel")

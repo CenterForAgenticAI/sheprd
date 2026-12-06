@@ -14,6 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
+import org.sheprd.model.AgentMessage
 import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatLink
 import org.sheprd.model.LiveActivityStyle
@@ -27,7 +28,7 @@ import org.sheprd.remote.data.UserSettings
 /**
  * Android notification center:
  * - High-priority Question alerts with inline Permission Answer buttons (never `allow_always` from lock screen)
- * - Direct Reply via `RemoteInput` for finished turns
+ * - Direct Reply via `RemoteInput` for finished turns, and the agent's suggested next message
  * - Ongoing Live Progress notifications mirroring iOS Live Activities in all 5 styles
  *   (Private, Minimal, Standard, Complete, Geek)
  */
@@ -41,8 +42,13 @@ object SheprdNotifications {
     const val EXTRA_PANE = "pane"
     const val EXTRA_PERMISSION_ID = "permission_id"
     const val EXTRA_OPTION_ID = "option_id"
+    const val EXTRA_NEXT_TEXT = "next_text"
     const val ACTION_ANSWER = "org.sheprd.remote.ACTION_ANSWER"
     const val ACTION_REPLY = "org.sheprd.remote.ACTION_REPLY"
+    const val ACTION_NEXT = "org.sheprd.remote.ACTION_NEXT"
+
+    /** The most characters of a suggestion a notification action's title shows. */
+    private const val NEXT_TITLE_CHARS = 40
 
     private const val LIVE_NOTIFICATION_ID = 4100
     private const val TEST_NOTIFICATION_ID = 4199
@@ -80,6 +86,8 @@ object SheprdNotifications {
             ?: return null
 
         val style = settings.liveStyle
+        // The daemon's one-line excerpt of the agent's reply, without directives such as `::next`.
+        val lastText = focus.chat.summary?.lastText?.let { AgentMessage.rowLine(it) }?.takeIf { it.isNotBlank() }
         val agentName = focus.chat.agent ?: "Agent"
         val title = when (style) {
             LiveActivityStyle.PRIVATE -> "$agentName · ${if (focus.needsYou) "Waiting" else "Working"}"
@@ -89,14 +97,14 @@ object SheprdNotifications {
         val body = when (style) {
             LiveActivityStyle.PRIVATE -> "Open Sheprd for details"
             LiveActivityStyle.MINIMAL -> "${focus.computer.name} · ${if (focus.needsYou) "Needs you" else "Working"}"
-            LiveActivityStyle.STANDARD -> focus.question?.title ?: focus.chat.summary?.lastText ?: "Working on ${focus.workspace.label}…"
+            LiveActivityStyle.STANDARD -> focus.question?.title ?: lastText ?: "Working on ${focus.workspace.label}…"
             LiveActivityStyle.COMPLETE -> buildString {
                 append("${focus.computer.name} · ${focus.workspace.label}\n")
-                append(focus.question?.title ?: focus.chat.summary?.lastText ?: "Running…")
+                append(focus.question?.title ?: lastText ?: "Running…")
                 focus.chat.summary?.usagePercent?.let { append(" · $it% context") }
             }
             LiveActivityStyle.GEEK -> focus.question?.title
-                ?: "${focus.workspace.cwd} (${focus.workspace.branch ?: "detached"}) · ${focus.chat.summary?.lastText.orEmpty()}"
+                ?: "${focus.workspace.cwd} (${focus.workspace.branch ?: "detached"}) · ${lastText.orEmpty()}"
         }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -297,6 +305,25 @@ object SheprdNotifications {
                     builder.addAction(0, opt.name, pi)
                 }
         } else if (!isPrivate && kind == SealedAlert.Kind.TURN_ENDED) {
+            alert.nextStep?.let { next ->
+                val nextIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+                    action = ACTION_NEXT
+                    putExtra(EXTRA_DEVICE, deviceId)
+                    putExtra(EXTRA_PANE, alert.pane)
+                    putExtra(EXTRA_NEXT_TEXT, next)
+                }
+                val nextPi = PendingIntent.getBroadcast(
+                    context,
+                    notifId + 103,
+                    nextIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                builder.addAction(
+                    NotificationCompat.Action.Builder(0, nextActionTitle(next), nextPi)
+                        .setAuthenticationRequired(true)
+                        .build(),
+                )
+            }
             val remoteInput = RemoteInput.Builder(KEY_DIRECT_REPLY).setLabel("Next prompt").build()
             val replyIntent = Intent(context, NotificationActionReceiver::class.java).apply {
                 action = ACTION_REPLY
@@ -352,6 +379,17 @@ object SheprdNotifications {
     /** Clears notifications for a chat when a sealed `clear` push arrives. */
     fun cancelChatAlert(context: Context, deviceId: String, pane: String) {
         NotificationManagerCompat.from(context).cancel(alertNotificationId(deviceId, pane))
+    }
+
+    /** "↑ Commit and open a PR", ellipsized to fit a notification action. */
+    internal fun nextActionTitle(next: String): String {
+        val text = next.replace(Regex("\\s+"), " ").trim()
+        val clipped = if (text.codePointCount(0, text.length) <= NEXT_TITLE_CHARS) {
+            text
+        } else {
+            text.substring(0, text.offsetByCodePoints(0, NEXT_TITLE_CHARS - 1)).trimEnd() + "…"
+        }
+        return "↑ $clipped"
     }
 
     private fun alertNotificationId(deviceId: String, pane: String): Int =

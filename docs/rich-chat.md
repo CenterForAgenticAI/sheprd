@@ -853,6 +853,38 @@ host. Embedded HTML pages use the platform webview; see the
 [Linux browser plan](linux-browser-plan.md). Rich chat does not provide hosted
 ChatGPT services such as account history, voice/video chat or hosted tools.
 
+### Suggested next message
+
+When a reply ends a turn and the person's next message is obvious, such as
+committing finished work, the agent may end it with a hidden line suggesting
+that message:
+
+```markdown
+Tests pass and the branch is pushed.
+::next Commit and open a PR
+```
+
+The iPhone and iPad app and the Android app show it as a button above the
+composer that sends it as a prompt; long-pressing puts it in the composer to
+edit. Every client hides the line, whether or not it offers the button: the
+desktop chat, the terminal chat view, the phone web app, voice reading, a
+list row's excerpt, and a push's text. The rule for a line
+(`sheprd_chat_protocol::next_step`) is shared by every Rust reader:
+
+- It sits outside a code fence, indented by three spaces at most and no tab,
+  and is `::next`, then at least one space or tab, then the suggestion,
+  trimmed. A bare `::next` suggests nothing but is still hidden.
+- Inside a bubble effect or an interaction block, the same rule holds.
+- The last suggestion in a reply wins. One longer than 200 characters is
+  dropped, not cut, and its line is still hidden.
+
+A client that shows the button sets `suggests` in each prompt's origin, and
+only then does the agent's note ask for the line ([What the agent is
+told](#what-the-agent-is-told)). A finished turn's push carries this turn's
+suggestion as `next`, under excerpt privacy only, which the phone offers as a
+notification action ([iOS app plan](ios-app-plan.md#notifications-exactly)).
+The desktop chat does not offer the button yet.
+
 ## Voice mode
 
 The waveform button beside the composer's send button opens voice mode over
@@ -928,6 +960,14 @@ logs included, marks the message as spoken and its answer as read aloud. The
 iPhone and iPad app's voice mode and the desktop's ([Voice mode](#voice-mode))
 set it and read the answer aloud as it streams in; both mark such a prompt
 **Spoken** in the conversation.
+A prompt from a client that shows a [suggested next
+message](#suggested-next-message) as a button carries `suggests` in its
+origin, which the remote control daemon also keeps from the phone's claimed
+origin. Its note then holds `suggest.md`, before any `spoken.md`, asking the
+agent for a `::next` line when the next message is obvious. It goes with
+every such message, since the person may switch to a client without the
+button at any message. An older client omits the field and its agent is
+never asked.
 The transcript shows only the person's words, and keeps what went ahead of
 them in the user entry's optional `note`: the note and, on a live prompt, a
 handed-over conversation; on a replay or a restored log, the note alone. The
