@@ -7,7 +7,7 @@ use crate::config::{
     Axis, Config, Feature, Side, preferences::Preference, remote::Edit as RemoteEdit,
 };
 use crate::contrast::Contrast;
-use crate::herdr_settings::{TabBarPosition, ToastDelivery};
+use crate::herdr_settings::TabBarPosition;
 use gpui::{prelude::*, *};
 
 impl SettingsWindow {
@@ -147,11 +147,12 @@ impl SettingsWindow {
             "chat-render-html" => c.chat.render_html != d.chat.render_html,
             "code-mode" => c.code.mode != d.code.mode || c.code.url != d.code.url,
             "notif-delivery" => {
-                shared.is_some_and(|s| s.toast_delivery != ToastDelivery::default())
+                c.notification_overrides.delivery()
+                    != crate::config::NotificationDelivery::default()
             }
+            "notif-when-closed" => !c.notification_overrides.when_closed(),
             "notif-finished" => c.notifications.finished != d.notifications.finished,
             "notif-quiet-hours" => c.notifications.quiet_hours != d.notifications.quiet_hours,
-            "notif-show" => c.notification_overrides.enabled().is_some(),
             "notif-delay" => c.notification_overrides.delay_seconds().is_some(),
             "notif-position" => c.notification_overrides.position().is_some(),
             "notif-sound" => shared.is_some_and(|s| !s.sound_enabled),

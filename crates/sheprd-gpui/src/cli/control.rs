@@ -96,6 +96,9 @@ pub enum ControlCommand {
     Lock(LockCommand),
     Notes(NotesCommand),
     Memory(MemoryCommand),
+    /// `sheprd notifications [status]`: the daemon that posts while Sheprd
+    /// is closed.
+    Notifications,
     /// `sheprd mcp`: an MCP server on stdio, or a client's configuration.
     #[cfg(feature = "mcp")]
     Mcp(McpCommand),
@@ -285,6 +288,10 @@ pub const FAMILIES: &[(&str, &str)] = &[
         "Listening ports, and forwarding them to this machine",
     ),
     ("processes", "The processes running under a pane"),
+    (
+        "notifications",
+        "Whether system notifications post while Sheprd is closed",
+    ),
     ("usage", "AI plan usage on the selected host"),
     ("system", "The selected host's load"),
     (
@@ -481,6 +488,11 @@ fn command(family: &'static str, args: &mut Args) -> Result<ControlCommand, CliE
         "host" => ControlCommand::Host(hosts::host(args)?),
         "cloud" => ControlCommand::Cloud(hosts::cloud(args)?),
         "ports" => ControlCommand::Ports(hosts::ports(args)?),
+        "notifications" => match args.verb() {
+            None => ControlCommand::Notifications,
+            Some(verb) if verb == "status" => ControlCommand::Notifications,
+            Some(verb) => return Err(unknown("notifications", verb)),
+        },
         "processes" => ControlCommand::Processes {
             pane: args.text_option("--pane")?,
             terminal: args.text_option("--terminal")?,

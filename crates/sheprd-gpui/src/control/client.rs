@@ -592,6 +592,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Processes { pane, terminal } => {
             local::processes(pane.as_deref(), terminal.as_deref())
         }
+        ControlCommand::Notifications => local::notifications(),
         ControlCommand::Usage => hosts::usage(context),
         ControlCommand::UsagePick => hosts::usage_pick(context),
         ControlCommand::System => hosts::system(context),

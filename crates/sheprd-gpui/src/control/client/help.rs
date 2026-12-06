@@ -182,6 +182,9 @@ sheprd space closed forget ID... | --gone | --merged | --repo PATH | --all [--dr
         "ports" => {
             "sheprd ports [list]\n    Ports the caller's workspace's processes listen on, and forwards.\n    Listening ports are known only while show_listening_ports is on.\nsheprd ports forward|unforward PORT\n    Forward a port of the workspace's SSH host to this machine, or stop.\nsheprd ports open PORT\n    Show localhost:PORT in a browser tab, forwarding it first if remote.\nsheprd ports all\n    Every TCP port this computer's user listens on, whoever started it:\n    process, pid, directory, uptime, and the workspace that started it.\n    macOS and Linux only. Exits 4 when nothing listens.\nsheprd ports stop|pause PORT\n    Ask in Sheprd to stop (SIGTERM, then SIGKILL) or pause (SIGSTOP) the\n    processes listening on PORT of this computer. Nothing is signalled\n    until the user confirms there. Exits 6 while a dialog is open.\nsheprd ports resume PORT\n    Resume (SIGCONT) a paused process listening on PORT."
         }
+        "notifications" => {
+            "sheprd notifications [status]\n    Whether sheprd-notify, which posts system notifications about this\n    computer's agents while Sheprd is closed, is installed and running, the\n    delivery and when-closed settings it follows, and its last post or error.\n    Settings > Notifications turns it on or off.\n    Runs here; Sheprd need not run. Exits 4 when sheprd-notify is missing."
+        }
         "processes" => {
             "sheprd processes [--pane ID | --terminal ID]\n    Show CPU and memory for processes in a Herdr pane, herdr-core terminal,\n    or tmux terminal. Defaults to the calling pane or terminal.\n    Runs here; Sheprd need not run."
         }
