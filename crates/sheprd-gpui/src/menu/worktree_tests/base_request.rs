@@ -108,9 +108,12 @@ fn the_created_worktree_starts_from_the_commit_shown(cx: &mut gpui::TestAppConte
     let branch = cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             view.menu.creation = None;
+            // The dialog closes once the creation is asked for.
+            let branch = view.menu.input.as_ref().unwrap().text.clone();
             view.submit_workspace_dialog(window, cx);
             assert!(view.menu.error.is_none(), "{:?}", view.menu.error);
-            view.menu.input.as_ref().unwrap().text.clone()
+            assert!(view.menu.page.is_none());
+            branch
         })
     });
     // The dialog also lists the repository's checkouts on opening, and one
@@ -141,7 +144,7 @@ fn the_created_worktree_starts_from_the_commit_shown(cx: &mut gpui::TestAppConte
     };
     assert_eq!(
         request["params"],
-        json!({"workspace_id": "w3", "base": FEATURE, "focus": true,
+        json!({"workspace_id": "w3", "base": FEATURE, "focus": false,
             "trust_repository": false, "branch": branch})
     );
     client.handle.disconnect();

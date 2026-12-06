@@ -87,3 +87,16 @@ fn feedback_shim_round_trips_with_a_core_peer() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
 }
+
+/// `progress` travels the remote work channel, as `notes` and `worktree` do,
+/// rather than being refused as a command the host cannot run.
+#[test]
+fn progress_reaches_the_remote_work_channel() {
+    let (_home, output) = run(&["progress", "--help"]);
+    assert!(output.status.success(), "{output:?}");
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        help.contains("progress [PERCENT|busy|done|failed [PERCENT]|clear]"),
+        "{help}"
+    );
+}

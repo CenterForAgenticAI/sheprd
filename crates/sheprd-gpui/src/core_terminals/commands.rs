@@ -84,6 +84,7 @@ impl SheprdWindow {
                     sheprd_backend::Spawn::default(),
                     cx,
                 );
+                self.flash_herdr_app_refused(cx);
             }
             Command::FocusLeft
             | Command::FocusRight

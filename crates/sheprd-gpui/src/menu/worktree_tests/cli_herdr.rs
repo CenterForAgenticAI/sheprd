@@ -1,6 +1,6 @@
 //! `sheprd worktree create --yes --backend herdr`: Herdr 1's daemon makes
-//! the worktree in the background, in its own answer slot, and the caller
-//! hears what it made.
+//! the worktree as a background creation, and the caller hears what it
+//! made without the window leaving the person's workspace.
 use super::*;
 use crate::menu::{KeptAnswer, KeptCreated, KeptNotMade};
 
@@ -123,7 +123,7 @@ fn a_herdr_1_worktree_is_made_without_the_dialog(cx: &mut gpui::TestAppContext) 
             break event;
         }
     };
-    cx.update(|_, cx| {
+    cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             // As the window's tick does, it reads the connection's inbox.
             let live = {
@@ -133,8 +133,19 @@ fn a_herdr_1_worktree_is_made_without_the_dialog(cx: &mut gpui::TestAppContext) 
             };
             view.live = live;
             assert!(view.live.dialog_response.is_none(), "no dialog takes it");
-            view.poll_cli_creation(cx);
-            assert!(view.cli_creation.is_none());
+            let front = view
+                .live
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .focused_workspace_id
+                .clone();
+            view.poll_creations(window, cx);
+            assert_eq!(
+                view.live.snapshot.as_ref().unwrap().focused_workspace_id,
+                front,
+                "the window stays where the person is"
+            );
         })
     });
     assert_eq!(
@@ -148,13 +159,15 @@ fn a_herdr_1_worktree_is_made_without_the_dialog(cx: &mut gpui::TestAppContext) 
     );
     // A daemon that restarts before answering tells the caller so.
     let stale = KeptAnswer::default();
-    cx.update(|_, cx| {
+    cx.update(|window, cx| {
         view.update(cx, |view, cx| {
+            // The finished row no longer holds the connection's slot.
+            view.creations = Default::default();
             view.create_herdr_worktree_now("w3", None, None, stale.clone())
                 .unwrap();
             std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).boot_id =
                 "another-boot".into();
-            view.poll_cli_creation(cx);
+            view.poll_creations(window, cx);
         })
     });
     assert!(matches!(stale.take(), Some(Err(KeptNotMade::Refused(_)))));

@@ -348,6 +348,26 @@ impl SheprdWindow {
         )
     }
 
+    /// The inline controls as a line under a workspace row, starting at
+    /// `padding.0` and ending `padding.1` before the row's edge.
+    pub(crate) fn inline_drop_line(
+        &self,
+        key: &DropRowKey,
+        padding: (f32, f32),
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        let (_, controls) = self.inline_drop_controls(key, cx)?;
+        Some(
+            div()
+                .w_full()
+                .min_w_0()
+                .ps(px(padding.0))
+                .pe(px(padding.1))
+                .py(px(1.))
+                .child(controls),
+        )
+    }
+
     /// Compact inline controls (`64% ×`, `Copy path ×`, or `Failed Retry ×`)
     /// placed on a host header or workspace row with an active/recent drop,
     /// paired with their estimated width so the host label yields cleanly.

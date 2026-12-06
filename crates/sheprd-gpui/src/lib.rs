@@ -86,6 +86,7 @@ mod group_terminals;
 mod herdr_settings;
 mod host_build;
 mod host_feed;
+mod host_setup;
 mod i18n;
 mod icon_font_notice;
 mod icons;
@@ -169,6 +170,7 @@ mod sidebar;
 mod smooth_scroll;
 mod sound;
 mod space_origin;
+mod space_progress;
 mod stagger;
 mod state;
 mod state_file;
@@ -259,8 +261,9 @@ use sheprd_remote::sprites;
 
 pub(crate) use {
     actions::{
-        CheckForUpdates, Hide, HideOthers, Minimize, PlaySound, Quit, RunCommand, ShowAll,
-        ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, UpdateAllSheprd, ZoomWindow, bind_keys,
+        CheckForUpdates, Hide, HideOthers, Minimize, PlaySound, Quit, RunCommand, SetUpAllHosts,
+        ShowAll, ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, UpdateAllSheprd, ZoomWindow,
+        bind_keys,
     },
     app::open_additional_window,
     constants::{APP_VERSION, RELEASE_BUILD, TAB_HEIGHT, TAB_WIDTH, WINDOW_TITLE},

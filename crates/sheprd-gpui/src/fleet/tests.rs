@@ -7,6 +7,7 @@ use std::{
 mod auto_merge;
 mod join;
 mod pairing_error;
+mod restart;
 mod scrub;
 mod settle;
 

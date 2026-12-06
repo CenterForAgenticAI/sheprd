@@ -51,7 +51,8 @@ pub enum Placement {
 /// `EventKind::Lock`).
 /// 26: `host` `automation_run` (triggering approved automations with
 /// `--selection` or explicit typed inputs).
-pub const PROTOCOL_VERSION: u32 = 26;
+/// 27: `work` `closed_list` and `closed_forget` (closed Spaces rows).
+pub const PROTOCOL_VERSION: u32 = 27;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {

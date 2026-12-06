@@ -450,7 +450,23 @@ The same holds for two more agents, each through a translator of its own
   lines its `docs/rpc.md` documents. pi asks no tool approvals of its own; an
   extension's `select` and `confirm` dialogs become permission requests, and
   its models and thinking levels are the session's settings. `--load` passes
-  pi's `--session`; earlier messages are not shown again.
+  pi's `--session`; earlier messages are not shown again. A turn ends when pi
+  settles (`agent_settled`), not with each `agent_end`, so it keeps running
+  while pi retries an error or compacts a conversation too large for the
+  model and tries again; notices show that recovery. A prompt goes with
+  `streamingBehavior: "followUp"`, so one sent while pi is still busy waits
+  for that work instead of being refused.
+- **pi** chats load a small extension of Sheprd's (`src/pi/extension/images.js`,
+  written to `$XDG_STATE_HOME/herdr/acp/pi/` and passed with `--extension`).
+  pi compacts by tokens, but screenshots weigh far more in bytes than in
+  tokens, so a long session that reads many of them can outgrow a provider's
+  request body limit (`413 request_too_large`) with the context window far
+  from full. Once a request's pictures pass 16 MB, the extension leaves the
+  oldest out of requests, tools' pictures first, then the person's, until
+  they are under 8 MB, and keeps them out so the cached prefix holds. The
+  session keeps every picture, pictures the model has not answered yet always
+  go, and a notice says when pictures were left out. Pi in a terminal is
+  unaffected.
 
 Tools report as they run through the same bounded batching: the first change
 of a call shows at once, later ones share a 50 ms deadline, and an idle bridge

@@ -12,6 +12,7 @@ mod chat_agents;
 #[cfg(feature = "cloud")]
 mod cloud_switches;
 mod config_watch;
+mod daemon_restarts;
 mod disk_settings;
 mod en_xa;
 mod fleet;

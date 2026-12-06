@@ -43,7 +43,7 @@ impl Answer {
         self.0.borrow_mut().take()
     }
 
-    pub(in crate::menu) fn tell(&self, result: Result<Created, NotMade>) {
+    fn tell(&self, result: Result<Created, NotMade>) {
         *self.0.borrow_mut() = Some(result);
     }
 }
@@ -54,6 +54,28 @@ impl Answer {
 pub(in crate::menu) struct Asked {
     answer: Answer,
     branch: String,
+}
+
+impl Asked {
+    pub(in crate::menu) fn for_branch(answer: Answer, branch: String) -> Self {
+        Self { answer, branch }
+    }
+
+    /// Tells the command line the checkout at `path` is workspace
+    /// `workspace` on host `host`.
+    pub(in crate::menu) fn made(self, host: &str, workspace: &str, path: &str) {
+        self.answer.tell(Ok(Created {
+            host: host.to_owned(),
+            workspace: workspace.to_owned(),
+            path: path.to_owned(),
+            branch: self.branch,
+        }));
+    }
+
+    /// Tells the command line nothing was made, in `reason`'s words.
+    pub(in crate::menu) fn refused(self, reason: String) {
+        self.answer.tell(Err(NotMade::Refused(reason)));
+    }
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
@@ -110,6 +132,14 @@ impl SheprdWindow {
             .workspace(id)
             .cloned()
             .ok_or(crate::Error::StaleWorkspace)?;
+        // A Herdr 1 workspace's folder is the daemon's word: on this
+        // computer, Git runs there only for the daemon it trusts.
+        if workspace.keeper == sheprd_session::Keeper::Herdr1
+            && !self.selected_is_remote()
+            && !self.live.local_daemon_peer
+        {
+            return Err(sheprd_github::pull_request::Error::UntrustedEndpoint.into());
+        }
         let target = WorkspaceTarget::kept(&workspace);
         let Source::Directory(checkout) = &target.source else {
             return Err(crate::Error::StaleWorkspace);

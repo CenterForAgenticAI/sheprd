@@ -4,7 +4,12 @@
 //! caller's checkout; the user still confirms it in the app.
 use serde::{Deserialize, Serialize};
 
+pub mod closed;
+pub mod progress;
 pub mod remote;
+
+pub use closed::{ClosedFilter, ClosedForget, ClosedSpaceInfo, ClosedSpacePr};
+pub use progress::{Progress, ProgressInfo, ProgressState};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -31,6 +36,14 @@ pub enum WorkOp {
     KeptOpen {},
     /// Open the caller's checkout deletion dialog.
     KeptDelete {},
+    /// The closed spaces the window's hosts keep, filtered by `filter`.
+    ClosedList {
+        #[serde(default, skip_serializing_if = "ClosedFilter::is_empty")]
+        filter: ClosedFilter,
+    },
+    /// Forget closed spaces, so their rows leave the sidebar. Deletes no
+    /// folder; answers with those forgotten.
+    ClosedForget(ClosedForget),
     /// Every worktree note, most recently edited first.
     Notes,
     /// The note on the caller's checkout.
@@ -44,6 +57,12 @@ pub enum WorkOp {
     /// Mute or unmute the caller's workspace.
     Mute {
         muted: bool,
+    },
+    /// The progress shown on the caller's space.
+    ProgressStatus,
+    /// Show progress on the caller's space; `None` clears it.
+    SetProgress {
+        progress: Option<Progress>,
     },
     /// Open the checkpoints of the caller's checkout, with `id` chosen to
     /// restore once the user confirms.
@@ -72,6 +91,10 @@ pub enum WorkOp {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         dry_run: bool,
     },
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +162,22 @@ pub enum Reply {
     Mute {
         mute: MuteInfo,
     },
+    Progress {
+        progress: ProgressInfo,
+    },
+    /// Closed spaces listed, or those forgotten (or that would be, on a
+    /// dry run).
+    ClosedSpaces {
+        spaces: Vec<ClosedSpaceInfo>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forgotten: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
+        /// Selected spaces left out so the answer fits one message; a
+        /// forget forgot them too.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        omitted: usize,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +203,7 @@ impl WorkOp {
     pub fn wait_seconds(&self) -> u64 {
         match self {
             Self::KeptCreate { yes: true, .. } => CREATE_WAIT_SECONDS,
+            Self::ClosedList { .. } | Self::ClosedForget(_) => closed::CHECK_WAIT_SECONDS,
             _ => 0,
         }
     }

@@ -1,5 +1,6 @@
-//! The 10-pane sidebar starts with General, runs cluster by cluster, and owns
-//! every addressable Settings section.
+//! The Settings sidebar starts with General, runs cluster by cluster, gives
+//! Virtual Macs and Fleet their own top-level panes, and owns every addressable
+//! Settings section.
 use super::*;
 
 #[test]
@@ -24,4 +25,21 @@ fn panes_run_cluster_by_cluster_and_own_every_section() {
         }
         prev_item = Some(item);
     }
+
+    #[cfg(feature = "cloud")]
+    {
+        assert_eq!(Section::CloudDevices.pane(), Pane::Cloud);
+        assert!(Section::CloudDevices.is_pane_root());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        assert_eq!(Section::Machines.pane(), Pane::Machines);
+        assert!(Section::Machines.is_pane_root());
+        assert!(Pane::ALL.contains(&Pane::Machines));
+    }
+    assert_eq!(Section::RemoteControl.pane(), Pane::Remote);
+    assert!(Section::RemoteControl.is_pane_root());
+    assert_eq!(Section::Fleet.pane(), Pane::Fleet);
+    assert!(Section::Fleet.is_pane_root());
+    assert!(Pane::ALL.contains(&Pane::Fleet));
 }

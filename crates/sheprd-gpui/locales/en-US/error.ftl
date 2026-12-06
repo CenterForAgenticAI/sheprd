@@ -17,6 +17,7 @@ error-cloud-host-unsupported = This is not available for cloud machines yet.
 error-code-file-unreadable = This file is missing, larger than 1 MiB, or not UTF-8 text
 error-connection-busy = Connection is busy. Try again.
 error-connection-not-ready = The connection is not ready. Try again.
+error-creation-busy = A worktree is still being created on this device. Try again once it is ready.
 error-deletion-lookup = Checkout lookup failed. Dismiss and reopen the menu.
 error-detached-head = HEAD is detached. Check a branch out first.
 error-empty-tab-name = Enter a tab name.

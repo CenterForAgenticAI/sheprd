@@ -12,19 +12,19 @@ fn an_answer_read_during_contention_is_cleared_at_the_next_update() {
     let bridge = bridge();
     {
         let mut inbox = bridge.inbox.lock().unwrap();
-        inbox.landing_response = answered("create");
+        inbox.creation_response = answered("create");
         inbox.script_response = answered("list");
         inbox.dirty = true;
     }
     let held = bridge.inbox.lock().unwrap();
-    bridge.retire_answer(Answer::Landing, "create");
+    bridge.retire_answer(Answer::Creation, "create");
     bridge.retire_answer(Answer::Script, "list");
     drop(held);
     // A newer script request took the slot before the update.
     bridge.inbox.lock().unwrap().script_response = Some(("tab".into(), None));
 
     let update = bridge.take_update().unwrap();
-    assert!(update.landing_response.is_none());
+    assert!(update.creation_response.is_none());
     assert!(matches!(&update.script_response, Some((id, None)) if id == "tab"));
     assert!(bridge.retired.lock().unwrap().is_empty());
 }

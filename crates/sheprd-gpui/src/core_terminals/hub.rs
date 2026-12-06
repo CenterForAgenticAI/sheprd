@@ -296,6 +296,17 @@ pub(super) fn repair(seen: u64) -> Result<CoreBackend, Error> {
     dial_started(&endpoint)
 }
 
+/// Blocking: restarts this computer's `herdr-core` daemon from the binary
+/// beside Sheprd (or on `PATH`). Running terminal programs keep running.
+pub(crate) fn restart_local() -> Result<(), Error> {
+    let _restart = restart_lock();
+    let endpoint = Endpoint::resolve(sheprd_client::login_env::var)?;
+    let binary = crate::bundled::locate(PROGRAM).ok_or(Error::NotBundled)?;
+    sheprd_core_client::restart(&binary, sheprd_client::login_env::apply, START_TIMEOUT)?;
+    RESTARTS.fetch_add(1, Ordering::Release);
+    dial_started(&endpoint).map(drop)
+}
+
 /// Whether `repair` restarts the core: only when no restart happened since
 /// the start began.
 pub(super) fn restarts_now(seen: u64, now: u64) -> bool {

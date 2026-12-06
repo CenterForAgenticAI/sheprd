@@ -15,7 +15,6 @@ use crate::{
     SheprdWindow,
     config::ChatAgents,
     i18n::{Localize, fl},
-    state::Answer,
     teleport::{AgentKind, Host},
 };
 use gpui::{
@@ -325,40 +324,21 @@ fn agent_name(kind: AgentKind) -> String {
     format!("{}-{}", kind.name(), &hex[..8])
 }
 
-/// A new worktree's landing, kept from its creation request until the
-/// daemon answers, so closing the dialog meanwhile does not drop it.
+/// A new worktree's landing, kept by its background creation until the
+/// daemon answers, which fences it to its connection and boot.
 #[derive(Debug)]
 pub(crate) struct Launch {
-    /// The correlated `worktree.create` this landing is for.
-    request: String,
-    /// The selection epoch and connection generation it was sent under.
-    endpoint: (u64, u64),
-    boot: String,
     landing: Landing,
     host: Host,
 }
 
 impl Launch {
-    /// `picker`'s choice for creation request `request`, sent on boot `boot`
-    /// under the `endpoint` fence.
-    pub(crate) fn new(request: &str, endpoint: (u64, u64), boot: &str, picker: &Picker) -> Self {
+    /// `picker`'s choice.
+    pub(crate) fn new(picker: &Picker) -> Self {
         Self {
-            request: request.to_owned(),
-            endpoint,
-            boot: boot.to_owned(),
             landing: picker.chosen,
             host: picker.host.clone(),
         }
-    }
-
-    /// Whether an answer on this connection and boot can still be for it.
-    pub(crate) fn current(&self, endpoint: (u64, u64), boot: Option<&str>) -> bool {
-        self.endpoint == endpoint && boot == Some(self.boot.as_str())
-    }
-
-    /// The creation request this landing waits on.
-    pub(crate) fn request(&self) -> &str {
-        &self.request
     }
 }
 
@@ -478,16 +458,6 @@ impl SheprdWindow {
                 picker.offer_chats(agents);
             }
         }
-    }
-
-    /// Land the checkout the open dialog's request created. Its answer
-    /// also sits in the landing's own slot, which is released.
-    pub(crate) fn land_created(&mut self, response: &serde_json::Value, cx: &mut Context<Self>) {
-        let Some(launch) = self.landing_launch.take() else {
-            return;
-        };
-        let _ = self.take_answer(Answer::Landing, launch.request());
-        self.land(launch, response, cx);
     }
 
     /// Remember `launch`'s choice and start its agent in the created root

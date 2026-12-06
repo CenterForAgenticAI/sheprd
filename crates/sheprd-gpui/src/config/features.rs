@@ -64,7 +64,7 @@ macro_rules! features {
                 }
             }
 
-            /// Whether this flag belongs to Cloud & VMs rather than Labs.
+            /// Whether this flag belongs to Cloud devices rather than Labs.
             pub const fn is_cloud(self) -> bool {
                 matches!(
                     self.key().as_bytes(),

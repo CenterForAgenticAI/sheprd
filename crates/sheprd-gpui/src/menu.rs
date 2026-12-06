@@ -80,7 +80,7 @@ pub(crate) use {
     state::{MenuState, Removal},
     version_mismatch::Notice as VersionNotice,
     workspace::{
-        HerdrCreation, KeptAnswer, KeptCreated, KeptDone, KeptNotMade, remove_kept_checkout_on,
+        Creations, KeptAnswer, KeptCreated, KeptDone, KeptNotMade, remove_kept_checkout_on,
     },
     worktree_shortcut::WorktreeShortcut,
     worktree_source::WorktreeSource,

@@ -23,8 +23,8 @@ use std::{sync::atomic::AtomicBool, time::Duration};
 /// The agent's program name on the host.
 pub(crate) const PROGRAM: &str = "sheprd-relay-agent";
 /// The service's name: a systemd user unit, or a launchd agent's label.
-const UNIT: &str = "sheprd-relay-agent.service";
-const LABEL: &str = "org.sheprd.relay-agent";
+pub(super) const UNIT: &str = "sheprd-relay-agent.service";
+pub(super) const LABEL: &str = "org.sheprd.relay-agent";
 /// A slow link can take a while to carry a few megabytes.
 const COPY_IDLE: Duration = Duration::from_secs(300);
 /// What a script on the host may print: the agent's `status --json` at
