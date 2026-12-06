@@ -389,3 +389,82 @@ fn a_successful_read_clears_an_earlier_failure() {
     fleet.answered(2, Ok(None));
     assert_eq!(fleet.error, None);
 }
+
+#[test]
+fn fleet_plan_drops_already_missing_saved_profiles_without_forgetting_them() {
+    let before = BTreeSet::from([
+        "already-gone".to_owned(),
+        "covered-gone".to_owned(),
+        "still-here".to_owned(),
+    ]);
+    let saved_now = [
+        host("ts-1", "studio.example.ts.net"),
+        host("still-here", "penso@r-1111111111111111.sheprd.invalid"),
+    ];
+    let saved_identities = HashMap::from([(
+        "ts-1".to_owned(),
+        saved_identity(Some("penso"), &["ssh-ed25519 AAAAkey1"]),
+    )]);
+    let wanted = [
+        wanted_host(
+            "covered-gone",
+            "penso@r-2222222222222222.sheprd.invalid",
+            "penso",
+            &["ssh-ed25519 AAAAkey1"],
+        ),
+        wanted_host(
+            "still-here",
+            "penso@r-1111111111111111.sheprd.invalid",
+            "penso",
+            &["ssh-ed25519 AAAAkey2"],
+        ),
+    ];
+    let plan = saved::plan(&before, &saved_now, &saved_identities, &wanted);
+    assert!(
+        plan.forget.is_empty(),
+        "profiles already absent from saved must not be passed to forget: {:?}",
+        plan.forget
+    );
+    assert_eq!(plan.kept, BTreeSet::from(["still-here".to_owned()]));
+}
+
+#[test]
+fn mid_sync_remote_errors_do_not_downgrade_a_proven_member_to_outside() {
+    use flows::{Asked, follow_up_asked};
+    use sheprd_remote_control::control::fleet::sync::Applied;
+
+    assert!(matches!(
+        follow_up_asked(Err(Error::NoProgram), "host-a"),
+        Err(Error::NoProgram)
+    ));
+    assert!(matches!(
+        follow_up_asked(Ok(Asked::Unproven), "host-a"),
+        Err(Error::Unexpected)
+    ));
+    assert!(matches!(
+        follow_up_asked(
+            Ok(Asked::Fleet(Applied::default(), "host-a".into())),
+            "host-a"
+        ),
+        Ok(Ok(_))
+    ));
+    assert!(matches!(
+        follow_up_asked(
+            Ok(Asked::Fleet(Applied::default(), "host-b".into())),
+            "host-a"
+        ),
+        Ok(Err(Standing::Outside))
+    ));
+    assert!(matches!(
+        follow_up_asked(Err(Error::NotInFleet), "host-a"),
+        Ok(Err(Standing::Outside))
+    ));
+    assert!(matches!(
+        follow_up_asked(Err(Error::OtherFleet), "host-a"),
+        Ok(Err(Standing::Elsewhere))
+    ));
+    assert!(matches!(
+        follow_up_asked(Ok(Asked::Removed("host-a".into())), "host-a"),
+        Ok(Err(Standing::Removed))
+    ));
+}

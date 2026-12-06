@@ -26,6 +26,7 @@ mod hardening;
 mod held_access;
 mod hosts;
 mod lineage;
+mod pagination;
 mod pending;
 mod pruning;
 mod recovery;

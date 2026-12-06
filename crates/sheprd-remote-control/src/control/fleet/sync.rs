@@ -200,6 +200,71 @@ pub fn encode_ops<'a>(ops: impl IntoIterator<Item = &'a Op>) -> Vec<String> {
         .collect()
 }
 
+/// Tracks the minimal DAG frontier of operations seen during a paginated
+/// `fleet apply` exchange so [`Log::missing_for`] advances past each chunk
+/// even when peers have diverged beyond [`MAX_ANSWER_BYTES`].
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Frontier {
+    heads: std::collections::BTreeSet<OpId>,
+    seen: std::collections::BTreeSet<OpId>,
+}
+
+impl Frontier {
+    /// Starts a frontier from hex head ids.
+    #[must_use]
+    pub fn from_hex(heads: &[String]) -> Self {
+        let mut frontier = Self::default();
+        frontier.merge_hex(heads);
+        frontier
+    }
+
+    /// Adds hex head ids that have not already been observed and superseded
+    /// in an earlier chunk.
+    pub fn merge_hex(&mut self, heads: &[String]) {
+        for head in heads {
+            if let Some(id) = OpId::from_hex(head)
+                && !self.seen.contains(&id)
+            {
+                self.heads.insert(id);
+            }
+        }
+    }
+
+    /// Folds one base64url-encoded page of operations (in graph order) into
+    /// the frontier, replacing each operation's parents with its own id.
+    ///
+    /// Returns `true` if `ops` contained at least one operation not already
+    /// seen in this exchange, so callers stop if a peer stalls or repeats a
+    /// page.
+    pub fn advance(&mut self, ops: &[String]) -> bool {
+        let mut progressed = false;
+        for text in ops {
+            let Ok(bytes) = URL_SAFE_NO_PAD.decode(text) else {
+                continue;
+            };
+            let Ok(op) = Op::decode(&bytes) else {
+                continue;
+            };
+            let id = op.id();
+            if !self.seen.insert(id) {
+                continue;
+            }
+            progressed = true;
+            for parent in op.parents() {
+                self.heads.remove(parent);
+            }
+            self.heads.insert(id);
+        }
+        progressed
+    }
+
+    /// Current frontier heads, hex-encoded.
+    #[must_use]
+    pub fn heads(&self) -> Vec<String> {
+        self.heads.iter().map(ToString::to_string).collect()
+    }
+}
+
 /// What Sheprd asks its daemon.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "ask")]

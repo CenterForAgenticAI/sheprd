@@ -424,15 +424,19 @@ impl Log {
             }
         }
         self.bound();
-        let refused = match self.settle(&added, false) {
-            Ok(refused) => refused,
-            Err(error) => {
-                // The log cannot take these at all (full): put it back as
-                // it was.
-                for id in &added {
-                    self.ops.remove(id);
+        let refused = if added.is_empty() {
+            BTreeMap::new()
+        } else {
+            match self.settle(&added, false) {
+                Ok(refused) => refused,
+                Err(error) => {
+                    // The log cannot take these at all (full): put it back as
+                    // it was.
+                    for id in &added {
+                        self.ops.remove(id);
+                    }
+                    added.iter().map(|id| (*id, error.clone())).collect()
                 }
-                added.iter().map(|id| (*id, error.clone())).collect()
             }
         };
         for id in fresh {

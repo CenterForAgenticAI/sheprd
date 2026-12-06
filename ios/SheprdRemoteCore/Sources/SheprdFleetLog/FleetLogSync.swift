@@ -28,6 +28,52 @@ public enum FleetLogSync {
         public let undelivered: Bool
     }
 
+    /// Heads one sync request may name (`web/fleet.rs::MAX_HEADS`).
+    private static let maxHeads = 64
+
+    /// Tracks the minimal DAG frontier of operations seen during a paginated
+    /// sync so the computer's `missing_for` advances past each page even when
+    /// the phone and computer diverged beyond 256 KiB.
+    private struct Frontier {
+        var heads: Set<String> = []
+        var seen: Set<String> = []
+
+        mutating func merge(_ newHeads: [String]) {
+            for head in newHeads {
+                let id = head.lowercased()
+                if !seen.contains(id) {
+                    heads.insert(id)
+                }
+            }
+        }
+
+        mutating func advance(_ ops: [String]) -> Bool {
+            var progressed = false
+            for text in ops {
+                guard let data = Base64URL.decode(text),
+                      let op = try? Fleet.Op.decode(data),
+                      let id = try? op.id().hexString.lowercased()
+                else { continue }
+                guard seen.insert(id).inserted else { continue }
+                progressed = true
+                for parent in op.parents {
+                    heads.remove(parent.hexString.lowercased())
+                }
+                heads.insert(id)
+            }
+            return progressed
+        }
+
+        func bounded(limit: Int = FleetLogSync.maxHeads) -> [String] {
+            let observed = heads.filter { seen.contains($0) }.sorted()
+            if observed.count >= limit {
+                return Array(observed.prefix(limit))
+            }
+            let remaining = heads.filter { !seen.contains($0) }.sorted()
+            return observed + remaining.prefix(limit - observed.count)
+        }
+    }
+
     /// Syncs `replica` (nil: no copy yet, which then starts from the
     /// computer's history, from the operation that founded `fleet` only)
     /// with the computer `client` reaches. Nothing a computer answers can
@@ -40,17 +86,20 @@ public enum FleetLogSync {
         var heads = try await pull(fleet: fleet, me: me, into: &replica, from: client, now: now, rounds: 1)
         guard var replica else { throw FleetLogError.unfounded }
         var refused = 0
+        var pushFrontier = Frontier()
+        pushFrontier.merge(heads)
         for _ in 0..<maxRounds {
-            let (ops, _) = try replica.missing(for: heads, at: now())
+            let (ops, more) = try replica.missing(for: pushFrontier.bounded(), at: now())
             guard !ops.isEmpty else { break }
+            let progressed = pushFrontier.advance(ops)
             let answer = try await client.sync(ops, heads: replica.known, fleet: fleet)
             try check(answer, fleet: fleet)
             refused += answer.refused
             replica = try replica.applying(answer.ops, at: now())
-            // Nothing it took moved its heads: it refused them, or holds
-            // them waiting. Sending them again changes nothing.
-            if answer.heads == heads { break }
+            let moved = answer.heads != heads
             heads = answer.heads
+            pushFrontier.merge(heads)
+            if !progressed || (!more && !moved) { break }
         }
         var pulled: FleetReplica? = replica
         heads = try await pull(fleet: fleet, me: me, into: &pulled, from: client, now: now, rounds: maxRounds)
@@ -63,22 +112,27 @@ public enum FleetLogSync {
     }
 
     /// Takes what the computer has, `rounds` answers at most, stopping once
-    /// it has no more or an answer brings nothing new. Answers its heads.
+    /// it has no more or an answer repeats only operations already seen in
+    /// this pull. Answers its heads.
     private static func pull(
         fleet: String, me: String, into replica: inout FleetReplica?, from client: FleetClient,
         now: () -> Date, rounds: Int
     ) async throws -> [String] {
         var heads: [String] = []
+        var frontier = Frontier()
+        if let replica { frontier.merge(replica.known) }
         for _ in 0..<rounds {
-            let answer = try await client.sync([], heads: replica.map(\.known) ?? [], fleet: fleet)
+            let answer = try await client.sync([], heads: frontier.bounded(), fleet: fleet)
             try check(answer, fleet: fleet)
             heads = answer.heads
+            let progressed = frontier.advance(answer.ops)
             let next = try replica.map { try $0.applying(answer.ops, at: now()) }
                 ?? FleetReplica.apply(fleet: fleet, me: me, log: nil, ops: answer.ops, at: now())
             replica = next
-            // A computer that does not know this phone's heads answers from
-            // the start; what it sends again is no progress.
-            guard answer.more, next.applied > 0 else { break }
+            frontier.merge(next.known)
+            // Stop once the computer has no more pages or repeats operations
+            // already seen in this exchange.
+            guard answer.more, progressed else { break }
         }
         return heads
     }

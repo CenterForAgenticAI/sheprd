@@ -173,6 +173,29 @@ pub(super) async fn hand_over(
         .map(|_| ())
 }
 
+/// Classifies a follow-up `ask_proven` result inside an already-authenticated
+/// fleet sync (`proven` already proved its CA on the initial probe).
+///
+/// Transient remote failures (such as `Error::NoProgram`, which `remote::run`
+/// returns when the remote CLI exits non-zero or times out with empty stdout)
+/// stay `Err` (`Standing::Failed`, retried soon) rather than downgrading a
+/// proven fleet member to `Standing::Outside`.
+pub(super) fn follow_up_asked(
+    result: Result<Asked, Error>,
+    proven: &str,
+) -> Result<Result<Applied, Standing>, Error> {
+    match result {
+        Ok(Asked::Fleet(next, again)) if again == proven => Ok(Ok(next)),
+        Ok(Asked::Fleet(_, _)) | Ok(Asked::MissingLog(_)) | Err(Error::NotInFleet) => {
+            Ok(Err(Standing::Outside))
+        }
+        Ok(Asked::Removed(_)) => Ok(Err(Standing::Removed)),
+        Err(Error::OtherFleet) => Ok(Err(Standing::Elsewhere)),
+        Ok(Asked::Unproven) => Err(Error::Unexpected),
+        Err(error) => Err(error),
+    }
+}
+
 /// Hands this computer's whole log to `target` one answer at a time,
 /// enforcing `peer` on every local export when named (so the daemon stops
 /// exporting if that host is removed mid-handover), and setting `rejoin`
@@ -186,13 +209,14 @@ async fn hand_over_with(
     peer: Option<&str>,
     rejoin: bool,
 ) -> Result<(Vec<String>, Vec<String>), Error> {
+    let mut frontier = sync::Frontier::default();
     let mut theirs = Vec::new();
     for _ in 0..MAX_PARTS {
         let part = applied(
             client,
             Apply {
                 fleet: Some(fleet.to_owned()),
-                heads: theirs,
+                heads: frontier.heads(),
                 peer: peer.map(str::to_owned),
                 ..Apply::default()
             },
@@ -200,9 +224,17 @@ async fn hand_over_with(
         .await?;
         let ours = part.heads.clone();
         if part.ops.is_empty() {
-            return Ok((ours.clone(), ours));
+            return Ok((
+                if theirs.is_empty() {
+                    ours.clone()
+                } else {
+                    theirs
+                },
+                ours,
+            ));
         }
         let more = part.more;
+        let progressed = frontier.advance(&part.ops);
         let send = Apply {
             fleet: Some(fleet.to_owned()),
             heads: part.heads,
@@ -215,7 +247,8 @@ async fn hand_over_with(
             .spawn(async move { remote::apply(&target, &send, &AtomicBool::new(false)) })
             .await?
             .heads;
-        if !more {
+        frontier.merge_hex(&theirs);
+        if !more || !progressed {
             return Ok((theirs, ours));
         }
     }
@@ -234,10 +267,13 @@ async fn hand_removal(
     host: &str,
     mut heads: Vec<String>,
 ) -> Result<Standing, Error> {
+    let mut frontier = sync::Frontier::from_hex(&heads);
+    let mut ask_heads = frontier.heads();
+    let mut verifying = false;
     for _ in 0..MAX_PARTS {
         let ask = Ask::RemovalFor {
             host: host.to_owned(),
-            heads,
+            heads: ask_heads,
         };
         let Answer::Applied(part) = daemon(client, ask).await? else {
             return Err(Error::Daemon(String::new()));
@@ -245,9 +281,16 @@ async fn hand_removal(
         if part.ops.is_empty() {
             return Ok(Standing::Removed);
         }
+        if verifying {
+            // The host returned heads that still do not cover the removal
+            // after receiving the final chunk.
+            return Err(Error::TooLarge);
+        }
+        let more = part.more;
+        let progressed = frontier.advance(&part.ops);
         let send = Apply {
             fleet: Some(fleet.to_owned()),
-            heads: part.heads,
+            heads: heads.clone(),
             ops: part.ops,
             ..Apply::default()
         };
@@ -256,6 +299,18 @@ async fn hand_removal(
             .spawn(async move { remote::apply(&target, &send, &AtomicBool::new(false)) })
             .await?
             .heads;
+        frontier.merge_hex(&heads);
+        if more {
+            if !progressed {
+                return Err(Error::TooLarge);
+            }
+            ask_heads = frontier.heads();
+        } else {
+            // Confirm on the next check that the host's own returned heads
+            // actually include the removal before marking it Removed.
+            verifying = true;
+            ask_heads = heads.clone();
+        }
     }
     Err(Error::TooLarge)
 }
@@ -588,58 +643,69 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     hand_removal(&client, &executor, target, &fleet, &proven, theirs.heads).await?;
                 return Ok((standing, Vec::new(), Vec::new()));
             }
+            let mut pull_frontier = sync::Frontier::from_hex(&view.heads);
             let mut ours;
             let mut parts = 1;
             loop {
+                let progressed = pull_frontier.advance(&theirs.ops);
+                let last_pull = !theirs.more || !progressed || parts >= MAX_PARTS;
+                // Only ask our daemon to export what the peer lacks on the
+                // final pull round; intermediate rounds pass our own frontier
+                // so the daemon does not serialize 256 KiB of ops we discard.
+                let export_for = if last_pull {
+                    theirs.heads.clone()
+                } else {
+                    pull_frontier.heads()
+                };
                 // Named, so the daemon exports nothing should the host be
                 // removed meanwhile.
                 ours = applied(
                     &client,
                     Apply {
                         fleet: Some(fleet.clone()),
-                        heads: theirs.heads.clone(),
+                        heads: export_for,
                         ops: std::mem::take(&mut theirs.ops),
                         peer: Some(proven.clone()),
                         ..Apply::default()
                     },
                 )
                 .await?;
-                if !theirs.more || parts >= MAX_PARTS {
+                pull_frontier.merge_hex(&ours.heads);
+                if last_pull {
                     break;
                 }
                 parts += 1;
-                let (next, again) = match ask_proven(
-                    &executor,
-                    target,
-                    ours.heads.clone(),
-                    &fleet,
-                    &live_hosts,
-                    &removed,
-                    &removed_members,
-                )
-                .await
-                {
-                    Ok(Asked::Fleet(next, again)) => (next, again),
-                    Ok(Asked::Unproven | Asked::MissingLog(_) | Asked::Removed(_))
-                    | Err(Error::NoProgram | Error::NotInFleet | Error::OtherFleet) => {
-                        return Ok((Standing::Outside, Vec::new(), Vec::new()));
-                    }
-                    Err(error) => return Err(error),
+                let next = match follow_up_asked(
+                    ask_proven(
+                        &executor,
+                        target,
+                        pull_frontier.heads(),
+                        &fleet,
+                        &live_hosts,
+                        &removed,
+                        &removed_members,
+                    )
+                    .await,
+                    &proven,
+                )? {
+                    Ok(next) => next,
+                    Err(standing) => return Ok((standing, Vec::new(), Vec::new())),
                 };
-                if again != proven {
-                    return Ok((Standing::Outside, Vec::new(), Vec::new()));
-                }
                 theirs = next;
             }
             let mut heads = theirs.heads;
+            let mut push_frontier = sync::Frontier::from_hex(&heads);
             for _ in 0..MAX_PARTS {
                 if ours.ops.is_empty() {
                     break;
                 }
                 let more = ours.more;
+                let progressed = push_frontier.advance(&ours.ops);
+                // Pass the peer's own heads so it does not serialize ops back
+                // that we ignore here.
                 let send = Apply {
                     fleet: Some(fleet.clone()),
-                    heads: ours.heads.clone(),
+                    heads: heads.clone(),
                     ops: ours.ops,
                     ..Apply::default()
                 };
@@ -648,14 +714,15 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     .spawn(async move { remote::apply(&target, &send, &AtomicBool::new(false)) })
                     .await?
                     .heads;
-                if !more {
+                push_frontier.merge_hex(&heads);
+                if !more || !progressed {
                     break;
                 }
                 ours = applied(
                     &client,
                     Apply {
                         fleet: Some(fleet.clone()),
-                        heads: heads.clone(),
+                        heads: push_frontier.heads(),
                         peer: Some(proven.clone()),
                         ..Apply::default()
                     },
