@@ -154,7 +154,7 @@ fn results_are_one_line_summaries_and_bounded_json() {
 
 #[test]
 fn the_documented_example_runs_and_sends() {
-    let docs = include_str!("../../../../../../docs/rich-chat.md");
+    let docs = include_str!("../../../../../../docs/rich-chat.md").replace("\r\n", "\n");
     let start = docs.find("```sheprd-luau\n").unwrap() + "```sheprd-luau\n".len();
     let source: Arc<str> = docs[start..][..docs[start..].find("\n```").unwrap()].into();
     let mut components = Components::default();

@@ -14,6 +14,7 @@ use crate::{
         page::{self, ChatPage, PageKey},
         visual::VisualId,
     },
+    config::HtmlRender,
 };
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, px};
 use sheprd_chat_protocol::{Tool, ToolKind, ToolStatus};
@@ -110,6 +111,9 @@ fn a_web_picture_loads_only_once_asked(cx: &mut TestAppContext) {
 fn a_shown_page_lives_in_its_message_and_hides_back_to_its_card(cx: &mut TestAppContext) {
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
+    view.update(cx, |view, _| {
+        view.config.chat.render_html = HtmlRender::Default;
+    });
     let _stream = attach_with(&view, &program, said("Look:\n```html\n<p>hi</p>\n```"), cx);
     assert!(cx.debug_bounds("chat-html-1").is_some());
     assert!(cx.debug_bounds("chat-show-page").is_some());
@@ -204,6 +208,9 @@ fn a_live_page_fits_its_content_and_holds_its_result_for_a_click(cx: &mut TestAp
     use crate::browser::PostedFrom;
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
+    view.update(cx, |view, _| {
+        view.config.chat.render_html = HtmlRender::Default;
+    });
     let _stream = attach_with(&view, &program, said("Look:\n```html\n<p>hi</p>\n```"), cx);
     let pane = chat_pane(&view, cx);
     let key = PageKey {
