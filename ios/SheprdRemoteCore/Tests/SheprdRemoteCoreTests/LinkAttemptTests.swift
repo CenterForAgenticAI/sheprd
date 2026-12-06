@@ -52,3 +52,18 @@ struct LinkAttemptTests {
         #expect(AddressAttempt.reason(URLError(.serverCertificateUntrusted)) == "Certificate refused")
     }
 }
+
+/// `sheprd phone retry COMPUTER` replaces a socket that still looks open.
+struct LinkRestartTests {
+    @Test func aRestartLeavesAnOpenSocketAndConnectsAgain() async {
+        let computer = FakeComputer()
+        await computer.setPing("https://lan", mac)
+        let link = ComputerLink(fingerprint: mac, origins: ["https://lan"], io: await computer.io())
+        await link.start()
+        await until { await computer.connects.count == 1 }
+        await link.restart()
+        await until { await computer.connects.count == 2 }
+        #expect(await computer.connects.count == 2)
+        await link.stop()
+    }
+}

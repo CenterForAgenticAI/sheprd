@@ -195,6 +195,16 @@ public actor ComputerLink {
         wakeUp()
     }
 
+    /// Asked to reconnect, as an agent's `sheprd phone retry` does: leaves
+    /// an open socket, which can look open over a path that stopped
+    /// carrying traffic, and tries every address again now.
+    public func restart() {
+        guard let connection else { return networkChanged() }
+        attempt = 0
+        retryNow = true
+        connection.close()
+    }
+
     /// A call to `origin` that began at `started` got no answer. A socket
     /// over a path that stopped carrying traffic can look open for a minute
     /// or more, so this leaves it and tries every address again. A failure

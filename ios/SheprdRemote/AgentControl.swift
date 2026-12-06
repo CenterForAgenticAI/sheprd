@@ -242,8 +242,9 @@ final class AgentControl {
             model.pendingWorkspace = WorkspaceKey(device: device, workspace: workspace)
         case let .computer(name):
             guard let shown = Self.device(named: name, model: model) else { return false }
-            model.pendingTab = .workspaces
+            // Before the tab, whose change clears an iPad's workspace sheet.
             model.pendingComputer = shown
+            model.pendingTab = .workspaces
         }
         return true
     }

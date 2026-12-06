@@ -801,10 +801,11 @@ final class Fleet {
         }
     }
 
-    /// Retries `device`'s link now, or every link not online.
+    /// Reconnects `device`'s link now, even one that looks online, or
+    /// retries every link not online.
     func retry(only device: String?) {
         for machine in machines where device.map({ $0 == machine.id }) ?? !Self.isOnline(machine.status) {
-            if let link = links[machine.id] { Task { await link.networkChanged() } }
+            if let link = links[machine.id] { Task { device == nil ? await link.networkChanged() : await link.restart() } }
         }
     }
 
@@ -850,8 +851,10 @@ final class Fleet {
                 onOffline?(device)
             }
             if case .revoked = status { stopLink(device) }
+            // A race is over once the link is up or down: the addresses
+            // still trying lost to the winner, which may then have failed.
+            if status != .connecting, attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }
             if case .online = status {
-                if attempts[device]?.byOrigin.values.contains(.trying) == true { attempts[device]?.settle() }
                 onOnline?(machines[index].computer)
                 reportFailures(of: device)
             }

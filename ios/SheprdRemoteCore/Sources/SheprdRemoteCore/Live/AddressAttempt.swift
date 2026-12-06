@@ -44,8 +44,8 @@ public struct AddressAttempts: Hashable, Sendable {
         byOrigin[origin] = attempt
     }
 
-    /// Once the link is up, the addresses still trying were cancelled by
-    /// the one that answered, so they say nothing.
+    /// Once the link is up or down, the addresses still trying were
+    /// cancelled by the one that answered, so they say nothing.
     public mutating func settle() {
         byOrigin = byOrigin.filter { $0.value != .trying }
     }
