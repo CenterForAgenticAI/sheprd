@@ -39,9 +39,7 @@ impl Side {
 pub(crate) enum PanelDrag {
     /// The notes beside a review; they share their width with a page's.
     ReviewNotes,
-    /// The notes beside an annotated page; only builds that show pages
-    /// annotate them.
-    #[cfg(any(target_os = "macos", windows))]
+    /// The notes beside an annotated page.
     PageNotes,
     /// The settings window's section list.
     SettingsNavigation,
@@ -201,8 +199,7 @@ fn grip(
 
 impl crate::SheprdWindow {
     /// The notes panels' width in this window, for a page's panel, which
-    /// slides open at this width; only builds that show pages have one.
-    #[cfg(any(target_os = "macos", windows))]
+    /// slides open at this width.
     pub(crate) fn notes_panel_width(&self) -> f32 {
         self.notes_width.width(self.viewport_width)
     }
@@ -212,7 +209,6 @@ impl crate::SheprdWindow {
     fn window_panel(&mut self, drag: PanelDrag) -> Option<(&mut PanelWidth, Side)> {
         match drag {
             PanelDrag::ReviewNotes => Some((&mut self.notes_width, Side::Right)),
-            #[cfg(any(target_os = "macos", windows))]
             PanelDrag::PageNotes => Some((&mut self.notes_width, Side::Right)),
             PanelDrag::ReviewFiles => Some((&mut self.review_files_width, Side::Left)),
             PanelDrag::ModPanel => Some((&mut self.mod_panel_width, Side::Right)),
@@ -225,7 +221,6 @@ impl crate::SheprdWindow {
     fn panel_at(&self, drag: PanelDrag) -> Option<(PanelWidth, Side)> {
         match drag {
             PanelDrag::ReviewNotes => Some((self.notes_width, Side::Right)),
-            #[cfg(any(target_os = "macos", windows))]
             PanelDrag::PageNotes => Some((self.notes_width, Side::Right)),
             PanelDrag::ReviewFiles => Some((self.review_files_width, Side::Left)),
             PanelDrag::ModPanel => Some((self.mod_panel_width, Side::Right)),

@@ -15,7 +15,7 @@ impl SheprdWindow {
     ) -> AnyElement {
         let host = self.code_host(cx);
         let startup = self.code_startup(&host, cx);
-        let text: SharedString = if !super::EMBEDDED {
+        let text: SharedString = if !super::embedded() {
             fl!("browser-vscode-unsupported").into()
         } else if let Some(message) = failure {
             fl!("browser-page-failed", error = message.to_string()).into()
@@ -90,7 +90,7 @@ impl SheprdWindow {
     /// VS Code: once a server is set, or the app starts VS Code, in a build
     /// that can show pages.
     pub(crate) fn code_offered(&self, cx: &App) -> bool {
-        super::EMBEDDED
+        super::embedded()
             && self
                 .code_startup(&self.code_host(cx), cx)
                 .offered(&self.config.code)

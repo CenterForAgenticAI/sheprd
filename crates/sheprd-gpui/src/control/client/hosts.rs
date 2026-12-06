@@ -1,6 +1,7 @@
 //! `pr`, `host`, `cloud`, `ports`, `usage`, `system`, `security`, and
 //! `automation`.
 mod batch;
+mod capacity;
 mod cloud;
 pub(super) mod exec;
 mod text;
@@ -20,6 +21,7 @@ use crate::{
         hosts::{HostOp, Reply},
     },
 };
+pub(super) use capacity::capacity;
 
 /// No pull request: said on stderr, exiting [`super::exit::NOTHING`].
 fn no_pr(note: Option<String>) -> crate::Result<Output> {
@@ -79,6 +81,7 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
         HostCommand::Tag { id, tags } => HostOp::Tag { id, tags },
         HostCommand::Update(host) => HostOp::Update { host },
         HostCommand::UpdateAll => HostOp::UpdateAll,
+        HostCommand::Setup => HostOp::Setup,
     };
     match context.call(Request::Host, op)? {
         Response::Done { message } => Ok(Output::message(message)),
@@ -104,6 +107,12 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
             } else {
                 output
             })
+        }
+        Response::Host {
+            reply: Reply::Setup { hosts },
+        } => {
+            let json = serde_json::json!({ "hosts": hosts });
+            Output::data(text::setup_opened(&hosts), &json)
         }
         response => Err(unexpected(response)),
     }

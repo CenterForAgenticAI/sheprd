@@ -76,6 +76,7 @@ impl SheprdWindow {
         let mut disappeared_endpoints = Vec::new();
         let mut archiving_reconciles = Vec::new();
         let mut first_seen_local = Vec::new();
+        let mut local_changed = false;
         for (index, endpoint) in self.endpoints.iter().enumerate() {
             let is_selected = index == self.selected_endpoint;
             let live = if is_selected {
@@ -110,12 +111,14 @@ impl SheprdWindow {
                     front: current_front,
                 },
             );
-            let local =
-                endpoint.id == crate::endpoint::LOCAL && !endpoint.connection.target.is_remote();
+            let local = super::closed_project_prune::is_local_daemon(endpoint);
             if previous.is_none() && local {
                 // Rows kept from earlier sessions whose checkout was removed
                 // since, by Herdr or by hand.
                 first_seen_local.push(scope.clone());
+            } else if local {
+                // A checkout removed in a terminal while the app runs.
+                local_changed = true;
             }
             let Some(SeenEndpoint {
                 session: seen,
@@ -179,6 +182,9 @@ impl SheprdWindow {
             .retain(|scope, _| scopes.contains(scope));
         for scope in &first_seen_local {
             self.prune_removed_closed_projects(scope, cx);
+        }
+        if local_changed {
+            self.recheck_removed_closed_projects(cx);
         }
 
         for (scope, snapshot, seen_snapshot) in archiving_reconciles {

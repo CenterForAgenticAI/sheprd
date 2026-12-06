@@ -7,9 +7,15 @@
 pub(crate) const MAX_MESSAGE: usize = 4096;
 /// The smallest chunk: what any Bluetooth LE link carries.
 pub(crate) const MIN_CHUNK: usize = 20;
+/// The largest chunk: the most an attribute value holds (Bluetooth Core,
+/// Vol 3, Part F, 3.2.9), whatever the link's MTU. BlueZ cuts a longer
+/// notification to this silently, so a 517-byte MTU's 514-byte chunks
+/// lost two bytes each and a Mac never finished the reassembly.
+pub(crate) const MAX_CHUNK: usize = 512;
 
-/// `message`, framed and cut into chunks of at most `size` bytes (never
-/// below [`MIN_CHUNK`]). A message over [`MAX_MESSAGE`] gives nothing.
+/// `message`, framed and cut into chunks of at most `size` bytes, kept
+/// within [`MIN_CHUNK`] and [`MAX_CHUNK`]. A message over [`MAX_MESSAGE`]
+/// gives nothing.
 pub(crate) fn chunks(message: &[u8], size: usize) -> Vec<Vec<u8>> {
     let Ok(length) = u16::try_from(message.len()) else {
         return Vec::new();
@@ -21,7 +27,7 @@ pub(crate) fn chunks(message: &[u8], size: usize) -> Vec<Vec<u8>> {
     framed.extend_from_slice(&length.to_be_bytes());
     framed.extend_from_slice(message);
     framed
-        .chunks(size.max(MIN_CHUNK))
+        .chunks(size.clamp(MIN_CHUNK, MAX_CHUNK))
         .map(<[u8]>::to_vec)
         .collect()
 }

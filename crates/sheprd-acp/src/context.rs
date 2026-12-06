@@ -321,6 +321,12 @@ impl Context {
             body.push('\n');
             body.push_str(&note::guest(guest));
         }
+        // Every message from a client that shows `::next` as a button, as
+        // the person may switch to one that does not at any message.
+        if origin.as_ref().is_some_and(|origin| origin.suggests) {
+            body.push('\n');
+            body.push_str(&self.part(Kind::Suggest, origin.clone()));
+        }
         let spoken = origin.as_ref().is_some_and(|origin| origin.spoken);
         if spoken {
             body.push('\n');

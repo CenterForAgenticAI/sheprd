@@ -172,51 +172,88 @@ fn option_at_launch_opens_the_other_window() {
 }
 
 #[test]
-fn overlay_bounds_inset_inside_client_decorations() {
-    use moonframe::gpui_kit::{Bounds, Decorations, Tiling, point, px, size};
+fn overlay_bounds_inset_client_shadow_margins_per_untiled_edge() {
+    use moonframe::gpui_kit::{Bounds, Edges, point, px, size};
 
-    let viewport = size(px(1242.), px(822.));
+    let viewport = size(px(1200.), px(800.));
     assert_eq!(
-        super::overlay_bounds(viewport, Decorations::Server, Some(px(20.))),
+        super::overlay_bounds_for(viewport, Edges::all(px(0.))),
         Bounds::new(point(px(0.), px(0.)), viewport),
     );
+    // Floating Linux CSD window: 20px transparent shadow band on all sides.
     assert_eq!(
-        super::overlay_bounds(
-            viewport,
-            Decorations::Client {
-                tiling: Tiling::default(),
-            },
-            Some(px(20.)),
-        ),
-        Bounds::new(point(px(21.), px(21.)), size(px(1200.), px(780.))),
+        super::overlay_bounds_for(viewport, Edges::all(px(20.))),
+        Bounds::new(point(px(20.), px(20.)), size(px(1160.), px(760.))),
     );
+    // Snapped to the left half: only the untiled right edge keeps a shadow band.
+    let snapped_left = Edges {
+        top: px(0.),
+        right: px(20.),
+        bottom: px(0.),
+        left: px(0.),
+    };
     assert_eq!(
-        super::overlay_bounds(
-            viewport,
-            Decorations::Client {
-                tiling: Tiling {
-                    top: true,
-                    left: true,
-                    bottom: true,
-                    right: false,
-                },
-            },
-            Some(px(20.)),
-        ),
-        Bounds::new(point(px(0.), px(0.)), size(px(1221.), px(822.))),
+        super::overlay_bounds_for(viewport, snapped_left),
+        Bounds::new(point(px(0.), px(0.)), size(px(1180.), px(800.))),
     );
+    // Transiently tiny viewports clamp cleanly rather than going negative.
     assert_eq!(
-        super::overlay_bounds(
-            viewport,
-            Decorations::Client {
-                tiling: Tiling::tiled(),
-            },
-            Some(px(20.)),
-        ),
-        Bounds::new(point(px(0.), px(0.)), viewport),
+        super::overlay_bounds_for(size(px(10.), px(15.)), Edges::all(px(20.))),
+        Bounds::new(point(px(20.), px(20.)), size(px(0.), px(0.))),
     );
 }
 
+#[gpui::test]
+fn anchored_overlay_hugs_the_inset_frame_from_inside_a_nested_region(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{
+        Bounds, Context, Edges, InteractiveElement, IntoElement, ParentElement, Render, Styled,
+        Window, div, point, px, size,
+    };
+
+    struct Frame {
+        paddings: Edges<gpui::Pixels>,
+    }
+
+    impl Render for Frame {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let bounds = super::overlay_bounds_for(window.viewport_size(), self.paddings);
+            div()
+                .size_full()
+                .pt(self.paddings.top)
+                .pb(self.paddings.bottom)
+                .pl(self.paddings.left)
+                .pr(self.paddings.right)
+                .child(
+                    div()
+                        .debug_selector(|| "visible-frame".into())
+                        .size_full()
+                        .pl(px(200.))
+                        .child(
+                            div().size_full().child(super::anchored_overlay(
+                                bounds,
+                                div()
+                                    .debug_selector(|| "edge-light-overlay".into())
+                                    .size_full(),
+                            )),
+                        ),
+                )
+        }
+    }
+
+    let (_, cx) = cx.add_window_view(|_, _| Frame {
+        paddings: Edges::all(px(20.)),
+    });
+    cx.simulate_resize(size(px(800.), px(500.)));
+    cx.update(|window, cx| {
+        window.refresh();
+        let _ = window.draw(cx);
+    });
+    let expected = Bounds::new(point(px(20.), px(20.)), size(px(760.), px(460.)));
+    assert_eq!(cx.debug_bounds("visible-frame"), Some(expected));
+    assert_eq!(cx.debug_bounds("edge-light-overlay"), Some(expected));
+}
 mod details;
 mod devices;
 mod keys;

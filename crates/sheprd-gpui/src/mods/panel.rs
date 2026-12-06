@@ -210,6 +210,8 @@ impl SheprdWindow {
                     let painter = Painter {
                         theme,
                         name,
+                        pane: None,
+                        component: None,
                         size,
                         ring: self.mod_ring(Region::ModPanel),
                     };

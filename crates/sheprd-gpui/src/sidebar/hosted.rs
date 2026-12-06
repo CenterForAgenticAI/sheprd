@@ -33,6 +33,9 @@ const DARK_LUMINANCE: f32 = 0.2;
 pub struct HostedState {
     /// The machine's load, which moves every few seconds.
     pub load: Value,
+    /// Each listed device's load by its id, apart from `main` so that a
+    /// new sample, every few seconds, runs only the views that show it.
+    pub device_load: Value,
     /// Workspaces, agents, panels and the connection.
     pub main: Value,
     /// The colors and font, for a host's own widgets to follow.
@@ -377,6 +380,7 @@ impl SheprdWindow {
         let theme = &self.theme;
         HostedState {
             load: self.hosted_load(),
+            device_load: self.hosted_device_loads(),
             palette: Palette {
                 accent: theme.primary(),
                 active: theme.active,

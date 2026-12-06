@@ -144,6 +144,8 @@ impl SheprdWindow {
         let painter = Painter {
             theme,
             name,
+            pane: None,
+            component: None,
             size,
             ring: None,
         };

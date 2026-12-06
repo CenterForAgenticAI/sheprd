@@ -131,7 +131,7 @@ fn speakable_in(text: &str, in_code: &mut bool) -> String {
             continue;
         }
         // Code is for reading, and markup blocks (:::modal, ::wizz) are for
-        // the screen.
+        // the screen; a `::next` suggestion is for a phone's button.
         if *in_code || line.starts_with("::") {
             continue;
         }
@@ -243,6 +243,10 @@ mod tests {
             "Run this: Then just ci."
         );
         assert_eq!(speakable("Tests :big[pass].\n::confetti"), "Tests pass.");
+        assert_eq!(
+            speakable("Tests pass.\n::next Commit and open a PR"),
+            "Tests pass."
+        );
         assert_eq!(speakable("1. First\n2. Second"), "First Second");
         assert_eq!(
             speakable("Open https://example.com/a now."),

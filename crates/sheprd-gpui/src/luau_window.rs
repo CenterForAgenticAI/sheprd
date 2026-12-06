@@ -10,7 +10,7 @@ use {
     futures_lite::future::or,
     moonframe::{
         Data, Handle, HostView, Moonframe, Native, ViewInit,
-        gpui_kit::{prelude::*, *},
+        gpui_kit::{component::window_paddings, prelude::*, *},
     },
     serde_json::Value,
     std::{
@@ -132,6 +132,7 @@ impl Native for Bridge {
 #[derive(Clone)]
 struct Feeds {
     details_scope: details::Scope,
+    device_load: Feed,
     load: Feed,
     main: Feed,
     theme: Feed,
@@ -140,6 +141,7 @@ struct Feeds {
 /// What each of [`Feeds`] last took.
 #[derive(Default)]
 struct Published {
+    device_load: Option<Value>,
     load: Option<Value>,
     main: Option<Value>,
     theme: Option<Value>,
@@ -159,10 +161,13 @@ impl Feeds {
         if let Ok(mut current) = self.details_scope.lock() {
             *current = scope.map(str::to_owned);
         }
+        let device_load = self
+            .device_load
+            .offer(&mut last.device_load, state.device_load);
         let load = self.load.offer(&mut last.load, state.load);
         let main = self.main.offer(&mut last.main, state.main);
         let theme = self.theme.offer(&mut last.theme, state.theme);
-        load && main && theme
+        device_load && load && main && theme
     }
 }
 
@@ -387,6 +392,7 @@ pub(crate) fn run() -> ExitCode {
     let details = details::Details::default();
     let feeds = Feeds {
         details_scope: details.scope.clone(),
+        device_load: Feed::new(wake.clone()),
         load: Feed::new(wake.clone()),
         main: Feed::new(wake.clone()),
         theme: Feed::new(wake.clone()),
@@ -395,7 +401,11 @@ pub(crate) fn run() -> ExitCode {
         actions,
         feed: feeds.main.clone(),
     };
-    let (load, theme) = (feeds.load.clone(), feeds.theme.clone());
+    let (device_load, load, theme) = (
+        feeds.device_load.clone(),
+        feeds.load.clone(),
+        feeds.theme.clone(),
+    );
     let shared = Rc::new(RefCell::new(Shared {
         actions: received,
         feeds,
@@ -433,6 +443,7 @@ pub(crate) fn run() -> ExitCode {
         .log_layer(crate::embed::log_layer())
         .native("sheprd", move || bridge.clone())
         .native("sheprd_details", move || details.clone())
+        .native("sheprd_device_load", move || device_load.clone())
         .native("sheprd_load", move || load.clone())
         .native("sheprd_theme", move || theme.clone())
         .view("sheprd", move |init: &ViewInit, window, cx| {
@@ -686,59 +697,45 @@ fn terminal_keys() -> [KeyBinding; 2] {
 
 impl HostView for SheprdRegion {}
 
-/// The client content box inside the host window's decorations, where the
-/// overlay (menus, toasts, edge light) belongs so its menu bar lies directly
-/// over `Region::MenuBar` rather than over the outer client-side shadow band.
-fn overlay_bounds(
-    viewport: Size<Pixels>,
-    decorations: Decorations,
-    client_inset: Option<Pixels>,
-) -> Bounds<Pixels> {
-    let inset = client_inset.unwrap_or(px(0.));
-    let Decorations::Client { tiling } = decorations else {
-        return Bounds::new(point(px(0.), px(0.)), viewport);
-    };
-    if inset <= px(0.) || (tiling.top && tiling.bottom && tiling.left && tiling.right) {
-        return Bounds::new(point(px(0.), px(0.)), viewport);
-    }
-    // `WindowBorder` places a 1px border inside each untiled shadow inset.
-    let edge = |tiled: bool| if tiled { px(0.) } else { inset + px(1.) };
-    let left = edge(tiling.left);
-    let top = edge(tiling.top);
-    let right = edge(tiling.right);
-    let bottom = edge(tiling.bottom);
-    Bounds::new(
-        point(left, top),
-        size(
-            (viewport.width - left - right).max(px(0.)),
-            (viewport.height - top - bottom).max(px(0.)),
-        ),
-    )
+/// The visible window frame inside any client-side shadow margin.
+///
+/// On Linux compositors without server-side decorations (such as GNOME
+/// Wayland), Moonframe's `WindowBorder` pads untiled edges with a transparent
+/// shadow band. Anchoring the window overlay to this frame keeps Edge Light,
+/// toasts, menus, and backdrops flush with the visible window instead of
+/// floating in the shadow margin.
+fn overlay_bounds(window: &Window) -> Bounds<Pixels> {
+    overlay_bounds_for(window.viewport_size(), window_paddings(window))
 }
 
+fn overlay_bounds_for(viewport: Size<Pixels>, paddings: Edges<Pixels>) -> Bounds<Pixels> {
+    let width = (viewport.width - paddings.left - paddings.right).max(px(0.));
+    let height = (viewport.height - paddings.top - paddings.bottom).max(px(0.));
+    Bounds::new(point(paddings.left, paddings.top), size(width, height))
+}
+
+fn anchored_overlay(bounds: Bounds<Pixels>, overlay: impl IntoElement) -> Deferred {
+    deferred(
+        anchored()
+            .position_mode(AnchoredPositionMode::Window)
+            .position(bounds.origin)
+            .child(
+                div()
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .child(overlay),
+            ),
+    )
+}
 impl Render for SheprdRegion {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // Menus and toasts use window coordinates and cover every region. They
         // are painted here rather than placed by Luau: they are not part of the
         // layout, and as an element they would cover it for Inspect.
-        let overlay = self.overlay.clone().map(|overlay| {
-            let bounds = overlay_bounds(
-                window.viewport_size(),
-                window.window_decorations(),
-                window.client_inset(),
-            );
-            deferred(
-                anchored()
-                    .position_mode(AnchoredPositionMode::Window)
-                    .position(bounds.origin)
-                    .child(
-                        div()
-                            .w(bounds.size.width)
-                            .h(bounds.size.height)
-                            .child(overlay),
-                    ),
-            )
-        });
+        let overlay = self
+            .overlay
+            .clone()
+            .map(|overlay| anchored_overlay(overlay_bounds(window), overlay));
         // `Terminal` keeps Moonframe's Escape off: it belongs to the terminal.
         native_region::NativeRegion(
             div()

@@ -3,6 +3,7 @@ use control::BrowserCommand;
 
 mod automation;
 mod browser_zoom;
+mod capacity;
 mod chat;
 mod chat_brief;
 mod chat_pull_requests;
@@ -37,6 +38,7 @@ mod quota;
 mod remote;
 mod remote_update;
 mod security;
+mod space_closed;
 mod tab_finished;
 mod ui_agent_group;
 mod ui_panel;

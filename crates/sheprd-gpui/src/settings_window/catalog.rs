@@ -605,6 +605,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-rail",
+        "settings-chat-rail",
+        "settings-chat-rail-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-full-width",
         "settings-chat-full-width",
         "settings-chat-full-width-description",
@@ -741,8 +747,13 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-delivery",
         "settings-notif-delivery",
         "settings-notif-delivery-description",
-    )
-    .herdr(),
+    ),
+    entry(
+        Section::Notifications,
+        "notif-when-closed",
+        "settings-notif-when-closed",
+        "settings-notif-when-closed-description",
+    ),
     entry(
         Section::Notifications,
         "notif-finished",
@@ -754,12 +765,6 @@ pub(super) const CATALOG: &[Entry] = &[
         "notif-quiet-hours",
         "settings-notif-quiet-hours",
         "settings-notif-quiet-hours-description",
-    ),
-    entry(
-        Section::Notifications,
-        "notif-show",
-        "settings-notif-show",
-        "",
     ),
     entry(
         Section::Notifications,
@@ -803,6 +808,12 @@ pub(super) const CATALOG: &[Entry] = &[
         "text-shortcuts-add",
         "settings-text-shortcuts-add",
         "settings-text-shortcuts-add-description",
+    ),
+    entry(
+        Section::TextShortcuts,
+        "text-shortcuts-sort",
+        "settings-text-shortcuts-sort",
+        "settings-text-shortcuts-sort-description",
     ),
     entry(
         Section::Integrations,

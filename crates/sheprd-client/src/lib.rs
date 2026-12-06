@@ -47,6 +47,7 @@ pub mod sessions;
 pub mod settings_files;
 pub mod ssh;
 mod surface_images;
+pub mod task_scheduler;
 pub mod terminal_attach;
 pub mod text;
 mod transport;

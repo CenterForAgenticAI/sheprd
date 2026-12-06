@@ -1,6 +1,11 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use crate::{config::RemoteConfig, remote::revoke::Revoke, sidebar::layout_tests::fixture_window};
+use crate::{
+    config::{Config, RemoteConfig},
+    menu::Page,
+    remote::revoke::Revoke,
+    sidebar::layout_tests::fixture_window,
+};
 use core::prelude::v1::test;
 use gpui::{TestAppContext, VisualTestContext};
 use sheprd_remote_control::control::{
@@ -56,8 +61,46 @@ fn draw(cx: &mut VisualTestContext) {
     cx.update(|window, cx| crate::sidebar::layout_tests::full_draw(window, cx).clear(cx));
 }
 
-/// A window whose supervisor asks `send`, with remote control on or off.
+/// The pairing window, its supervisor asking `send`, with remote control
+/// on or off.
 fn window(
+    cx: &mut TestAppContext,
+    enabled: bool,
+    send: super::super::supervisor::Send,
+) -> (Entity<PairingWindow>, &mut VisualTestContext) {
+    window_with(cx, RemoteConfig { enabled, ..on() }, send, None)
+}
+
+/// [`window`] with these `[remote]` settings, preferring `address`.
+fn window_with(
+    cx: &mut TestAppContext,
+    remote: RemoteConfig,
+    send: super::super::supervisor::Send,
+    address: Option<String>,
+) -> (Entity<PairingWindow>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        Supervisor::fixture(cx, remote.clone(), send);
+    });
+    let config = Config {
+        remote,
+        ..Config::default()
+    };
+    cx.add_window_view(move |window, cx| {
+        PairingWindow::new(
+            WeakEntity::new_invalid(),
+            config,
+            Theme::default(),
+            address,
+            window,
+            cx,
+        )
+    })
+}
+
+/// A main window whose supervisor asks `send`, for what opens the pairing
+/// window and the remote dialogs that stay in the main window.
+fn main_window(
     cx: &mut TestAppContext,
     enabled: bool,
     send: super::super::supervisor::Send,
@@ -72,20 +115,16 @@ fn window(
     (view, cx)
 }
 
-fn open(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
-    let opened =
-        cx.update(|window, cx| view.update(cx, |view, cx| view.open_remote_pairing(window, cx)));
-    assert!(opened);
+fn phase(view: &Entity<PairingWindow>, cx: &mut VisualTestContext) -> Phase {
+    view.read_with(cx, |view, _| view.dialog.pairing.phase().clone())
 }
 
-fn phase(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) -> Phase {
-    view.read_with(cx, |view, _| {
-        view.menu
-            .remote_pairing
-            .as_ref()
-            .map(|dialog| dialog.pairing.phase().clone())
-            .unwrap()
-    })
+/// Lets go of the test's own handle, so closing the window drops the
+/// pairing, and says whether the window then let go of it too.
+fn released(view: Entity<PairingWindow>) -> impl Fn() -> bool {
+    let weak = view.downgrade();
+    drop(view);
+    move || weak.upgrade().is_none()
 }
 
 /// Lets the dialog's loop poll again.
@@ -101,10 +140,7 @@ fn unreachable(_: &Path, _: &Request) -> Result<Response, control::Error> {
 #[gpui::test]
 fn off_explains_how_to_turn_it_on(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, false, unreachable);
-    open(&view, cx);
-    view.read_with(cx, |view, _| {
-        assert_eq!(view.menu.page, Some(Page::RemoteControl));
-    });
+    cx.update(|window, cx| assert!(view.read(cx).focus.is_focused(window)));
     assert_eq!(phase(&view, cx), Phase::Off);
     draw(cx);
     assert!(cx.debug_bounds("remote-pair-settings").is_some());
@@ -114,7 +150,6 @@ fn off_explains_how_to_turn_it_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_unreachable_daemon_offers_to_try_again(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, unreachable);
-    open(&view, cx);
     cx.run_until_parked();
     assert!(matches!(phase(&view, cx), Phase::Failed { .. }));
     draw(cx);
@@ -160,7 +195,6 @@ fn pairing_daemon(_: &Path, request: &Request) -> Result<Response, control::Erro
 #[gpui::test]
 fn a_phone_scans_claims_and_is_allowed(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, pairing_daemon);
-    open(&view, cx);
     cx.run_until_parked();
     assert!(matches!(phase(&view, cx), Phase::Showing { .. }));
     draw(cx);
@@ -214,9 +248,11 @@ fn a_phone_scans_claims_and_is_allowed(cx: &mut TestAppContext) {
         fleet: None,
     }));
     // A finished pairing is not cancelled on close.
+    let released = released(view);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    view.read_with(cx, |view, _| assert!(view.menu.page.is_none()));
+    assert!(released());
+    assert!(cx.windows().is_empty());
     let log = PAIR_LOG.lock().unwrap().clone();
     assert!(
         !log.iter()
@@ -239,19 +275,16 @@ fn cancel_daemon(_: &Path, request: &Request) -> Result<Response, control::Error
 }
 
 #[gpui::test]
-fn closing_the_dialog_cancels_its_pairing(cx: &mut TestAppContext) {
+fn closing_the_window_cancels_its_pairing(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, cancel_daemon);
-    open(&view, cx);
     cx.run_until_parked();
     assert!(matches!(phase(&view, cx), Phase::Showing { .. }));
     draw(cx);
-    let close = cx.debug_bounds("remote-pair-x").unwrap().center();
-    cx.simulate_click(close, Modifiers::default());
+    let released = released(view);
+    // As the title bar's close button does.
+    cx.update(|window, _| window.remove_window());
     cx.run_until_parked();
-    view.read_with(cx, |view, _| {
-        assert!(view.menu.page.is_none());
-        assert!(view.menu.remote_pairing.is_none());
-    });
+    assert!(released());
     let log = CANCEL_LOG.lock().unwrap().clone();
     assert_eq!(
         log.last(),
@@ -262,12 +295,18 @@ fn closing_the_dialog_cancels_its_pairing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn another_dialog_holds_the_window(cx: &mut TestAppContext) {
-    let (view, cx) = window(cx, false, unreachable);
-    open(&view, cx);
-    let again =
-        cx.update(|window, cx| view.update(cx, |view, cx| view.open_remote_pairing(window, cx)));
-    assert!(!again);
+fn pairing_opens_one_window_beside_the_main_one(cx: &mut TestAppContext) {
+    let (view, cx) = main_window(cx, false, unreachable);
+    view.update(cx, |view, cx| view.open_remote_pairing(cx));
+    cx.run_until_parked();
+    assert!(cx.update(|_, cx| is_open(cx)));
+    assert_eq!(cx.windows().len(), 2);
+    // The main window holds no dialog, so it stays usable meanwhile.
+    view.read_with(cx, |view, _| assert!(view.menu.page.is_none()));
+    // Opening it again brings the same window forward.
+    view.update(cx, |view, cx| view.open_remote_pairing(cx));
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
 }
 
 static REVOKED: Mutex<Vec<Request>> = Mutex::new(Vec::new());
@@ -293,7 +332,7 @@ fn pixel() -> Device {
 
 #[gpui::test]
 fn revoking_asks_first_and_sends_only_on_confirm(cx: &mut TestAppContext) {
-    let (view, cx) = window(cx, true, revoking_daemon);
+    let (view, cx) = main_window(cx, true, revoking_daemon);
     let asked =
         cx.update(|window, cx| view.update(cx, |view, cx| view.ask_to_revoke(pixel(), window, cx)));
     assert!(asked);
