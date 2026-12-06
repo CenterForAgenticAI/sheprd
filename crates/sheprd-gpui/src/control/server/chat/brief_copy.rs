@@ -19,29 +19,42 @@ use std::{
 
 pub(super) type Outcome = Result<Brief, brief::Error>;
 
-/// Where a parked request finds a brief's outcome once it is there.
+/// Where a parked request finds a brief's outcome once it is there. A brief
+/// still here when the last owner lets go, because the request was answered,
+/// expired, or its caller left, is deleted: only [`Slot::take`] claims one.
 #[derive(Clone, Default)]
-pub(super) struct Slot(Rc<RefCell<Option<Outcome>>>);
+pub(super) struct Slot(Rc<Unclaimed>);
+
+#[derive(Default)]
+struct Unclaimed(RefCell<Option<Outcome>>);
+
+impl Drop for Unclaimed {
+    fn drop(&mut self) {
+        if let Some(Ok(brief)) = self.0.get_mut().take() {
+            // Removing a host's copy blocks on its connection.
+            let spawned = std::thread::Builder::new()
+                .name("sheprd-brief-discard".into())
+                .spawn(move || brief.discard());
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "A brief no chat read stays in the temporary folder");
+            }
+        }
+    }
+}
 
 impl Slot {
     pub(super) fn take(&self) -> Option<Outcome> {
-        self.0.borrow_mut().take()
+        self.0.0.borrow_mut().take()
     }
 
-    /// Runs `work` off the UI thread and puts its outcome here, or, once no
-    /// request waits for it anymore, deletes the brief it made.
+    /// Runs `work` off the UI thread and puts its outcome here, where its
+    /// request claims it or, once none waits for it anymore, it is deleted.
     pub(super) fn fill(&self, work: impl Future<Output = Outcome> + Send + 'static, cx: &App) {
         let task = cx.background_executor().spawn(work);
         let slot = self.clone();
-        cx.spawn(async move |cx| {
+        cx.spawn(async move |_| {
             let outcome = task.await;
-            if Rc::strong_count(&slot.0) > 1 {
-                *slot.0.borrow_mut() = Some(outcome);
-            } else if let Ok(brief) = outcome {
-                cx.background_executor()
-                    .spawn(async move { brief.discard() })
-                    .detach();
-            }
+            *slot.0.0.borrow_mut() = Some(outcome);
         })
         .detach();
     }
@@ -86,11 +99,21 @@ pub(super) fn copy(
     slot
 }
 
-/// How a brief that never reached a chat is reported to the caller.
+/// How a brief that never reached a chat is reported to the caller: one the
+/// chat's program or host cannot take, including a copy that could not be
+/// made there, is unsupported (exit 8); a file this machine could not write
+/// failed.
 pub(super) fn refusal(error: &brief::Error) -> Response {
     let code = match error {
-        brief::Error::Unsupported | brief::Error::HostUnsupported => ErrorCode::Unsupported,
-        _ => ErrorCode::Failed,
+        brief::Error::Unsupported
+        | brief::Error::HostUnsupported
+        | brief::Error::Probe(_)
+        | brief::Error::Copy(_)
+        | brief::Error::CopyPath
+        | brief::Error::NotRemote => ErrorCode::Unsupported,
+        brief::Error::Create(_) | brief::Error::Keep(_) | brief::Error::Write(_) => {
+            ErrorCode::Failed
+        }
     };
     Response::error(code, error.to_string())
 }

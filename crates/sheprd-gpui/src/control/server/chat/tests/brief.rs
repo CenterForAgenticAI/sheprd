@@ -98,7 +98,7 @@ fn a_brief_no_request_waits_for_is_deleted(cx: &mut gpui::TestAppContext) {
         slot.fill(async move { Ok(brief) }, cx);
     });
     cx.run_until_parked();
-    assert!(!file.exists());
+    assert!(gone(&file));
     // One still waited for is kept for its request.
     let brief = Brief::write("Fix the relay", None).unwrap();
     let file = brief.file.clone();
@@ -108,4 +108,56 @@ fn a_brief_no_request_waits_for_is_deleted(cx: &mut gpui::TestAppContext) {
     let kept = slot.take().unwrap().unwrap();
     assert!(file.exists());
     kept.discard();
+}
+
+/// A brief that reached its slot, but whose request was answered or left
+/// before claiming it, is deleted when the slot goes.
+#[gpui::test]
+fn a_stored_brief_no_request_claims_is_deleted(cx: &mut gpui::TestAppContext) {
+    let brief = Brief::write("Fix the relay", None).unwrap();
+    let file = brief.file.clone();
+    let slot = brief_copy::Slot::default();
+    cx.update(|cx| slot.fill(async move { Ok(brief) }, cx));
+    cx.run_until_parked();
+    assert!(file.exists(), "kept while its request may still claim it");
+    drop(slot);
+    assert!(gone(&file));
+}
+
+/// Whether `file` is deleted within a second, by the thread that deletes
+/// an unclaimed brief.
+fn gone(file: &std::path::Path) -> bool {
+    (0..100).any(|_| {
+        let gone = !file.exists();
+        if !gone {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        gone
+    })
+}
+
+/// A brief the chat's host cannot take, including one that could not be
+/// copied there, exits as unsupported (8); a local file that could not be
+/// written fails.
+#[test]
+fn a_brief_that_cannot_reach_its_host_is_unsupported() {
+    use crate::chat::brief::Error;
+    for error in [
+        Error::HostUnsupported,
+        Error::Probe(std::io::ErrorKind::TimedOut.into()),
+        Error::CopyPath,
+        Error::Unsupported,
+    ] {
+        assert_eq!(
+            code(&brief_copy::refusal(&error)),
+            Some(ErrorCode::Unsupported),
+            "{error}"
+        );
+    }
+    assert_eq!(
+        code(&brief_copy::refusal(&Error::Write(
+            std::io::ErrorKind::StorageFull.into()
+        ))),
+        Some(ErrorCode::Failed)
+    );
 }

@@ -11,7 +11,8 @@ use std::time::Duration;
 
 /// How long writing a brief's file, and copying it to the chat's host when
 /// the chat runs on another one, may take before `chat new` gives up.
-const BRIEF_WAIT: Duration = Duration::from_secs(90);
+const BRIEF_WAIT: Duration =
+    Duration::from_secs(crate::control::protocol::chat::BRIEF_WAIT_SECONDS);
 
 pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
     let Call { caller, op } = call;

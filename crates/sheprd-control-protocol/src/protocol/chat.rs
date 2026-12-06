@@ -87,6 +87,23 @@ pub enum ChatOp {
 /// encoded request as well, for text that escapes longer.
 pub const MAX_BRIEF: usize = 96 * 1024;
 
+/// How long `chat new` with a brief may take to answer: its file is written,
+/// and for a chat on another host, copied there first, which can wait on an
+/// SSH login or a cloud machine.
+pub const BRIEF_WAIT_SECONDS: u64 = 90;
+
+impl ChatOp {
+    /// How long the request may take on purpose, beyond a plain answer.
+    pub fn wait_seconds(&self) -> u64 {
+        match self {
+            Self::New {
+                prompt: Some(_), ..
+            } => BRIEF_WAIT_SECONDS,
+            _ => 0,
+        }
+    }
+}
+
 /// Whether `prompt` is a brief `chat new` may carry: not blank, and at most
 /// [`MAX_BRIEF`] bytes.
 pub fn valid_brief(prompt: &str) -> bool {
