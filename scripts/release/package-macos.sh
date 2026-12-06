@@ -8,11 +8,12 @@ version_check "$1"
 [[ -f $5 && -s $5 ]] || fail 'Nonempty third-party notices file required'
 # The app starts chats with the sheprd-acp beside its executable, runs the
 # sheprd-remote-control beside it as a user service, runs automations in the
-# sheprd-automate there, starts sheprd-nearby (nearby pairing over Bluetooth)
+# sheprd-automate there, posts notifications while it is closed through the
+# sheprd-notify there, starts sheprd-nearby (nearby pairing over Bluetooth)
 # while its pairing dialog is open, and runs Herdr 2 terminals in the
-# herdr-core there; each build leaves all five beside its sheprd
+# herdr-core there; each build leaves all six beside its sheprd
 # (herdr-core fetched pinned).
-companions=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-nearby herdr-core)
+companions=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby herdr-core)
 for companion in "${companions[@]}"; do
     [[ -f $(dirname -- "$2")/$companion && -f $(dirname -- "$3")/$companion ]] || fail "A $companion beside each binary required"
 done
@@ -55,8 +56,9 @@ for executable in sheprd "${companions[@]}"; do
 done
 # Saved service definitions still address the legacy helper filenames. Never
 # alias the main executable: the deployed bridge rejects two app executables.
+# sheprd-notify is newer than the rename, so nothing addresses a legacy name.
 for companion in "${companions[@]}"; do
-    if [[ $companion == sheprd-* ]]; then
+    if [[ $companion == sheprd-* && $companion != sheprd-notify ]]; then
         cp "$app/Contents/MacOS/$companion" "$app/Contents/MacOS/herdr-${companion#sheprd-}"
         chmod 755 "$app/Contents/MacOS/herdr-${companion#sheprd-}"
     fi

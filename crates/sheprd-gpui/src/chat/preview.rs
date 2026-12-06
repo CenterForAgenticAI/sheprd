@@ -269,8 +269,9 @@ async fn run(
                 pane.send = pane.send_button(&text);
             }
             view.prepare_chat_visuals(window, cx);
+            view.poll_chat_rail(window, cx);
             cx.notify();
-            visuals_ready(view)
+            Ok(visuals_ready(view)? && running::rail_ready(view, PANE))
         })??;
         // Capture only after finished worker results have had real frames.
         settled = if ready { settled + 1 } else { 0 };
@@ -406,16 +407,13 @@ fn install(
 ) -> Result<()> {
     view.config.features.acp_chats = true;
     view.config.chat.layout = options.layout;
+    view.config.chat.rail = running::rail_mode();
     if let Some(width) = options.max_width {
         view.config.chat.max_width = width;
     }
     view.config.sidebar_style.activity_bar = false;
     view.sidebar_width = Some(if options.narrow { 150. } else { 220. });
-    view.theme = if options.light {
-        view.config.theme_named("Catppuccin Latte", true)? // i18n: data
-    } else {
-        crate::config::Theme::default()
-    };
+    running::configure_theme(view, options.light)?;
     view.theme_light = options.light;
     let mut snapshot = crate::sidebar::layout_tests::snapshot(1);
     snapshot.tabs.truncate(1);
@@ -536,8 +534,11 @@ fn install(
         resume::transcript(&mut transcript);
     }
     if options.case.starts_with("running") {
-        transcript.entries = running::entries();
-        transcript.activities = running::activities(super::now_ms());
+        running::apply(
+            &mut transcript,
+            options.case == "running-rail",
+            super::now_ms(),
+        );
     }
     if options.case.starts_with("state-") {
         states::apply(&options.case, &mut transcript, super::now_ms());

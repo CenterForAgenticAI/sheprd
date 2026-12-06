@@ -46,6 +46,8 @@ pub(crate) enum Preference {
     ChatLayout(ChatLayoutMode),
     /// `[chat] max_width`: the reading column, or zero for full width.
     ChatMaxWidth(u16),
+    /// `[chat] rail`: what draws the right-hand pane beside a chat.
+    ChatRail(ChatRailMode),
     /// `[chat] render_html`: how an agent's HTML fence starts out.
     ChatRenderHtml(HtmlRender),
     /// `[chat] wrap_code`: whether code blocks wrap long lines.
@@ -98,7 +100,12 @@ pub(crate) enum Preference {
     ShowDeviceIcons(bool),
     SmoothScroll(bool),
     FocusFollowsMouse(bool),
-    NotificationEnabled(Option<bool>),
+    /// `[notifications] delivery`: Sheprd's own, never Herdr's shared
+    /// setting; `None` removes the key.
+    NotificationDelivery(Option<NotificationDelivery>),
+    /// `[notifications] when_closed`: whether `sheprd-notify` posts while no
+    /// window runs.
+    NotificationWhenClosed(bool),
     NotificationDelay(Option<u64>),
     NotificationPosition(Option<ToastHerdrPosition>),
     /// `[notifications] finished`: GUI-only, so there is no shared value to follow.
@@ -279,6 +286,7 @@ impl Config {
                     chat::check_max_width(width)?;
                     (Some("chat"), "max_width", Some(i64::from(width).into()))
                 }
+                Preference::ChatRail(mode) => (Some("chat"), "rail", Some(mode.name().into())),
                 Preference::ChatRenderHtml(mode) => {
                     (Some("chat"), "render_html", Some(mode.name().into()))
                 }
@@ -380,8 +388,13 @@ impl Config {
                 Preference::FocusFollowsMouse(value) => {
                     (None, "focus_follows_mouse", Some(value.into()))
                 }
-                Preference::NotificationEnabled(value) => {
-                    (Some("notifications"), "enabled", value.map(Into::into))
+                Preference::NotificationDelivery(value) => (
+                    Some("notifications"),
+                    "delivery",
+                    value.map(|value| value.name().into()),
+                ),
+                Preference::NotificationWhenClosed(value) => {
+                    (Some("notifications"), "when_closed", Some(value.into()))
                 }
                 Preference::NotificationDelay(value) => {
                     if value.is_some_and(|value| value > 3600) {

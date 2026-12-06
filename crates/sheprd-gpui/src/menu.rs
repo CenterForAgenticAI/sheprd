@@ -7,6 +7,7 @@ mod appear;
 pub(crate) mod azure;
 mod checkpoints;
 mod chrome;
+pub(crate) use chrome::explicit_confirmation;
 #[cfg(feature = "cloud")]
 mod cloud_create;
 #[cfg(feature = "cloud")]
@@ -71,7 +72,7 @@ mod worktree_tests;
 
 #[cfg(test)]
 pub(crate) use github::AdditionalAccount;
-#[cfg(any(windows, test, feature = "integration-test"))]
+#[cfg(any(not(target_os = "macos"), test, feature = "integration-test"))]
 pub(crate) use state::Cover;
 pub(crate) use {
     colors::{accent, danger, online, teleported, tint},

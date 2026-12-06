@@ -47,6 +47,7 @@ fn delivery_follows_the_notification() {
         clear: false,
         event: EventId::new(),
         kind: Kind::Question,
+        next: None,
         pane: "p".to_owned(),
         permission: None,
         subtitle: String::new(),

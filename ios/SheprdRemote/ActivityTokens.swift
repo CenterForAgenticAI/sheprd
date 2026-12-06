@@ -94,6 +94,14 @@ final class ActivityTokens {
         return await sync(only: computer.fingerprint)[computer.fingerprint]
     }
 
+    /// The push relay answered `gone` for a handle `computer` held, as when
+    /// it was revoked: forgets the handles made for that pairing and sends
+    /// it new ones. Answers why the computer did not get them, or `nil`.
+    func pushRelayGone(for computer: Computer) async -> String? {
+        pushRelay.gone(holder: .pairing(fingerprint: computer.fingerprint, device: computer.device))
+        return await sync(only: computer.fingerprint)[computer.fingerprint]
+    }
+
     /// `computer` is online again: registers with it when the last try
     /// did not reach it. A try still running may have started before the
     /// link found its relay proxy, so it is waited for, and registered
@@ -245,7 +253,9 @@ final class ActivityTokens {
                   let group = ChatActivityAttributes.sharedGroup, card.belongs(to: group) else { return }
             guard let credential = await pushRelay.usableCredential() else { continue }
             guard !Task.isCancelled, group == ChatActivityAttributes.sharedGroup,
-                  let handle = pushRelay.handle(for: token, kind: .activity, credential: credential, group: group, slot: card.card)
+                  let handle = pushRelay.handle(
+                      for: token, kind: .activity, credential: credential, holder: .thisPhone, group: group, slot: card.card
+                  )
             else { return }
             let result = try? await pushRelay.push(.bindSharedActivity(handle))
             if result == .delivered { return }
@@ -387,7 +397,10 @@ final class ActivityTokens {
             guard computers.contains(where: { $0.fingerprint == fingerprint }) else { return forgotten }
             // Session setup can suspend while Private ends cards and changes
             // the epoch. Snapshot the entire request after the last setup wait.
-            let request = registration(for: fingerprint, viaPushRelay: viaPushRelay, credential: credential)
+            let request = registration(
+                for: fingerprint, holder: .pairing(fingerprint: fingerprint, device: computer.device),
+                viaPushRelay: viaPushRelay, credential: credential
+            )
             let answer = try await session.client.registerAPNs(
                 request.body, singleActivity: request.single, epoch: request.epoch, bearer: session.token
             )
@@ -420,13 +433,15 @@ final class ActivityTokens {
     }
 
     /// All fields on one registration describe the same main-actor instant.
+    /// Its handles are `holder`'s own, so another pairing dropping this
+    /// phone cannot revoke them.
     private func registration(
-        for fingerprint: Fingerprint, viaPushRelay: Bool, credential: PushRelayCredential?
+        for fingerprint: Fingerprint, holder: PushRelayHolder, viaPushRelay: Bool, credential: PushRelayCredential?
     ) -> (body: API.APNsRegistration, single: Bool, epoch: UUID?) {
         let recipient = { (token: String?, kind: PushRelayKind) -> API.PushRecipient? in
             // Without the push relay nothing reaches a token, so none goes out.
             guard let token, viaPushRelay else { return nil }
-            guard let credential, let handle = self.pushRelay.handle(for: token, kind: kind, credential: credential) else {
+            guard let credential, let handle = self.pushRelay.handle(for: token, kind: kind, credential: credential, holder: holder) else {
                 return nil
             }
             return .pushRelayHandle(handle, environment: credential.environment)
@@ -441,7 +456,9 @@ final class ActivityTokens {
             let group = ChatActivityAttributes.sharedGroup ?? PushRelayCredential.newHandleId()
             store.set(group, forKey: ChatActivityAttributes.sharedGroupKey)
             let slot = SharedActivityCard.slot(group: group, computer: fingerprint)
-            if let handle = pushRelay.handle(for: pushToStart, kind: .pushToStart, credential: credential, group: group, slot: slot) {
+            if let handle = pushRelay.handle(
+                for: pushToStart, kind: .pushToStart, credential: credential, holder: holder, group: group, slot: slot
+            ) {
                 activities.append(.init(pane: "relay/all-hosts", token: .pushRelayHandle(handle, environment: credential.environment)))
             }
         }

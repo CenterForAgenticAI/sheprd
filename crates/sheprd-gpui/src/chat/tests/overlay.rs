@@ -98,6 +98,7 @@ pub(super) fn attach_with(
     wait_until(|| {
         poll(view, program, cx);
         cx.debug_bounds("chat-view").is_some()
+            && !view.read_with(cx, |window, _| window.chat_rail_pending())
     });
     stream
 }

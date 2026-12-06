@@ -15,6 +15,12 @@ fn only_preview_frames_count_as_local() {
     for other in [
         "https://evil.test/",
         "https://herdr-preview.localhost.evil.test/",
+        "https://herdr-preview.localhost.evil.com/x",
+        "https://herdr-preview.localhost:8443/x",
+        "http://herdr-preview.localhost:8080/x",
+        "herdr-preview://localhost:1234/index.html",
+        "https://user@herdr-preview.localhost/x",
+        "https://herdr-preview.localhost@evil.test/x",
         "http://evil.test/?u=herdr-preview://localhost/",
         "about:srcdoc",
         "about:blank",

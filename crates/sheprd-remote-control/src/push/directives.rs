@@ -1,6 +1,9 @@
 //! The effect directives an agent's reply may hold (`docs/rich-chat.md`,
 //! Text size and effects), as far as a push cares: `::wizz` asks for the
-//! person's attention, and no directive belongs in a notification's text.
+//! person's attention, `::next` suggests the person's next message, and no
+//! directive belongs in a notification's text.
+
+use sheprd_chat_protocol::next_step::{next_line, offered};
 
 /// Block interaction directives that carry an optional title on their opening
 /// line (`:::urgent Tap your YubiKey` … `:::`).
@@ -21,9 +24,9 @@ const INTERACTION_BLOCKS: &[&str] = &[
 /// Block directives that ask for urgent/time-sensitive attention on a phone.
 const URGENT_BLOCKS: &[&str] = &["countdown", "oauth", "otp", "secret", "urgent"];
 
-/// Whether `line` is a directive: `::name`, `::cue name`, `:::name [title]`,
-/// or the `:::` that ends a block, indented by three spaces at most, as a line
-/// indented further is code.
+/// Whether `line` is a directive: `::name`, `::cue name`, `::next text`,
+/// `:::name [title]`, or the `:::` that ends a block, indented by three
+/// spaces at most, as a line indented further is code.
 fn directive(line: &str) -> Option<&str> {
     let indent = line.len() - line.trim_start_matches(' ').len();
     if indent > 3 || line.starts_with('\t') {
@@ -47,6 +50,9 @@ fn directive(line: &str) -> Option<&str> {
     if rest.chars().all(|c| c.is_ascii_lowercase()) {
         return Some(rest);
     }
+    if next_line(line).is_some() {
+        return Some("next");
+    }
     if let Some(cue) = rest.strip_prefix("cue ")
         && !cue.trim().is_empty()
         && cue.trim().chars().all(|c| c.is_ascii_lowercase())
@@ -54,6 +60,28 @@ fn directive(line: &str) -> Option<&str> {
         return Some("cue");
     }
     None
+}
+
+/// The agent's suggested next message (`::next Commit and open a PR`): the
+/// last `::next` line outside code that can be offered
+/// ([`sheprd_chat_protocol::next_step`]). An empty or too long one suggests
+/// nothing.
+pub(crate) fn next_step(text: &str) -> Option<String> {
+    prose(text)
+        .filter(|(_, prose)| *prose)
+        .filter_map(|(line, _)| next_line(line).and_then(offered))
+        .last()
+        .map(str::to_owned)
+}
+
+/// `text` without its `::next` lines outside code, for a client that shows
+/// the rest as written: the phone web app, and a chat list row's excerpt.
+pub(crate) fn without_next_steps(text: &str) -> String {
+    prose(text)
+        .filter(|(line, prose)| !(*prose && next_line(line).is_some()))
+        .map(|(line, _)| line)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Optional title carried on an interaction directive's opening line.

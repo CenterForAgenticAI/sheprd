@@ -153,3 +153,65 @@ fn settings_and_guidance_have_stable_wire_targets() {
         json!({"command":"clear_guide"})
     );
 }
+
+/// `phone links` as the iPhone and Android apps write their answer.
+#[test]
+fn a_links_answer_reads_as_the_apps_write_it() {
+    let outcome: Outcome = serde_json::from_value(json!({
+        "outcome": "links",
+        "links": [{
+            "name": "m4max",
+            "device": "d1",
+            "status": "offline",
+            "reason": "No address answered (2 tried)",
+            "seen_ms": 2000,
+            "attempts": [
+                {"address": "100.84.59.116", "kind": "Tailscale", "result": "failed", "reason": "Timed out"},
+                {"address": "relay", "kind": "Relay"}
+            ],
+            "log": ["12:55:01 offline"]
+        }, {
+            "name": "studio",
+            "device": "d2",
+            "status": "a_newer_state",
+            "address": "relay"
+        }]
+    }))
+    .unwrap();
+    let Outcome::Links { links } = outcome else {
+        panic!("not links: {outcome:?}");
+    };
+    assert_eq!(links[0].status, LinkStatus::Offline);
+    assert_eq!(links[0].attempts[0].result, Some(AttemptResult::Failed));
+    assert_eq!(links[0].attempts[1].result, None);
+    assert_eq!(links[1].status, LinkStatus::Other);
+    assert!(links[1].attempts.is_empty() && links[1].log.is_empty());
+}
+
+#[test]
+fn links_retry_and_a_computer_page_go_to_the_phone_by_name() {
+    assert_eq!(
+        serde_json::to_value(Drive::Links { computer: None }).unwrap(),
+        json!({"command": "links"})
+    );
+    assert_eq!(
+        serde_json::to_value(Drive::Retry {
+            computer: Some("m4max".into())
+        })
+        .unwrap(),
+        json!({"command": "retry", "computer": "m4max"})
+    );
+    assert_eq!(
+        serde_json::to_value(Screen::Computer {
+            computer: "m4max".into()
+        })
+        .unwrap(),
+        json!({"screen": "computer", "computer": "m4max"})
+    );
+    assert!(
+        !Screen::Computer {
+            computer: String::new()
+        }
+        .is_valid()
+    );
+}

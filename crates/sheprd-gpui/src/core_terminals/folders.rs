@@ -105,7 +105,11 @@ impl SheprdWindow {
             .flat_map(|store| {
                 store.kept_workspaces(scope).filter_map(|workspace| {
                     let cwd = self.core_workspace_cwd(store, scope, &workspace.id)?;
-                    (cwd != workspace.cwd).then(|| (workspace.id.clone(), cwd.to_owned()))
+                    // The store's own rule: a folder it would refuse is no
+                    // change, and asking again would write it every tick.
+                    store
+                        .refollows_folder(scope, &workspace.id, cwd)
+                        .then(|| (workspace.id.clone(), cwd.to_owned()))
                 })
             })
             .collect();
@@ -266,11 +270,11 @@ impl SheprdWindow {
                         let kept = store.kept_workspace(scope, &workspace.id)?;
                         let answered =
                             checkouts.is_some_and(|known| known.answered(&workspace.cwd));
+                        // The store's own rule, as for folders above.
                         (answered
                             && !workspace.custom_label
-                            && !kept.custom
-                            && kept.label != workspace.label)
-                            .then_some((scope, workspace.id.as_str(), workspace.label.as_str()))
+                            && store.relabels(scope, &kept.id, &workspace.label))
+                        .then_some((scope, workspace.id.as_str(), workspace.label.as_str()))
                     })
                 })
             })
