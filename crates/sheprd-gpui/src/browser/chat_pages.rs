@@ -124,10 +124,11 @@ impl SheprdWindow {
 
 /// Whether a chat page that drew `drawn`, cropped to what showed, of a page
 /// `height` tall, shows: any of it beneath the window's drawing on macOS,
-/// which crops it; only the whole of it on Windows, where it lies above.
+/// which crops it; only the whole of it on Windows and Linux X11, where it lies
+/// above.
 pub(crate) fn chat_page_visible(drawn: Bounds<Pixels>, height: f32) -> bool {
     let shows = drawn.size.width > gpui::px(0.) && drawn.size.height > gpui::px(0.);
-    if cfg!(windows) {
+    if cfg!(not(target_os = "macos")) {
         shows && drawn.size.height >= gpui::px(height - 2.)
     } else {
         shows

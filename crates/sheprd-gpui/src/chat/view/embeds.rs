@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 /// What the button says where it shows the page.
 fn show_label() -> String {
-    if crate::browser::EMBEDDED {
+    if crate::browser::embedded() {
         fl!("chat-page-show")
     } else {
         fl!("chat-page-open-in-browser")
@@ -47,9 +47,11 @@ impl SheprdWindow {
         let Some(chat) = self.chats.pane(pane_id) else {
             return div().into_any_element();
         };
-        let view = chat
-            .code
-            .html_view(key, self.config.chat.render_html, crate::browser::EMBEDDED);
+        let view = chat.code.html_view(
+            key,
+            self.config.chat.render_html,
+            crate::browser::embedded(),
+        );
         let source = PageSource::Html(code.source.clone());
         match view {
             HtmlView::Code => {
@@ -93,7 +95,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let pane_id = pane_id.to_owned();
-        let label = if crate::browser::EMBEDDED {
+        let label = if crate::browser::embedded() {
             fl!("chat-page-render")
         } else {
             fl!("chat-page-open-in-browser")
@@ -101,7 +103,7 @@ impl SheprdWindow {
         self.rich_button("chat-page-render", label)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                if crate::browser::EMBEDDED
+                if crate::browser::embedded()
                     && let Some(pane) = this.chats.pane_mut(&pane_id)
                 {
                     pane.code.set_shows_code(key, false);
@@ -254,13 +256,10 @@ impl SheprdWindow {
                 cx.stop_propagation();
                 this.hide_chat_page(&pane, key, cx);
             }));
-        #[cfg(any(target_os = "macos", windows))]
         let body = match self.chat_page_element(page.id) {
             Some(page) => div().size_full().child(page),
             None => opening(theme),
         };
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let body = opening(theme);
         Some(
             div()
                 .debug_selector(|| "chat-page".into())

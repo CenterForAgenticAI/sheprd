@@ -122,13 +122,13 @@ actions by default; the user reviews the resulting message in the composer.
 Controls have no JavaScript, network or tool execution.
 
 To show a mockup, demo, or explainer in the chat itself, put a whole page in a
-closed `html` fence in your reply. On macOS and Windows it runs live in the
-message, sized to its content (at most 900 points tall, scrolling past that),
-and the person can hover, click, and type in it; on Linux it opens in the
-browser on request. Its script can call `herdr.send(summary, data)`: the page
+closed `html` fence in your reply. On macOS, Windows, and Linux under X11 it
+runs live in the message, sized to its content (at most 900 points tall,
+scrolling past that), and the person can hover, click, and type in it; under
+Wayland it opens in the browser on request. Its script can call `herdr.send(summary, data)`: the page
 offers **Add result to message**, and the person's click puts it in their
 message box for them to send. Do not promise a page runs
-on Linux. Use `sheprd browser open` instead for a page that loads its own files.
+inline on Linux. Use `sheprd browser open` instead for a page that loads its own files.
 
 For a small live control in Sheprd's own look that works on every desktop
 platform, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
@@ -364,9 +364,19 @@ automatically, and an already launched trusted script cannot be undone by
 cancelling its reply. Checkpoint reads/diffs and `scripts list` need the full
 CLI installed on the host.
 
-On Linux, background web tabs offer a button to open the system browser.
-An explicit `--focus` opens the web address there immediately. Local files
-and annotations require an embedded browser.
+On Linux, behavior depends on the window's display server (`sheprd status`
+reports `browser_tabs: true` when embedded pages are active):
+
+- **X11 and XWayland** (e.g. an X11 session, or launching with `WAYLAND_DISPLAY=""`):
+  web addresses and local files open in embedded WebKitGTK tabs beside
+  terminals, with `--beside`, reload, `herdr-preview://`, `/.herdr/` kit,
+  `herdr.send`, zoom, history, text extraction, and annotations (matching
+  Windows; page screenshots remain macOS-only).
+- **Wayland**: background web tabs offer a button to open the system browser,
+  and `--focus` opens a web address there immediately. Local files (HTML,
+  Markdown, and `/.herdr/` explainer kit pages) are served over a per-page
+  loopback URL and open in the system browser; `herdr.send` works from those
+  pages and asks for confirmation in Sheprd before anything reaches an agent.
 
 Run `sheprd browser --help` for the full usage.
 

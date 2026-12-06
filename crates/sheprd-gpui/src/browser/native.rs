@@ -20,6 +20,7 @@ use std::{
     collections::HashSet,
     sync::{Arc, Mutex, PoisonError},
 };
+#[cfg(target_os = "macos")]
 use wry::raw_window_handle::HasWindowHandle;
 
 /// Enough for a burst of title and load reports between two window ticks;
@@ -109,6 +110,11 @@ pub(crate) struct Pages {
     shown: Vec<TabId>,
     /// Where each page drew in the frame being drawn.
     drawn: Drawn,
+    /// Tabs whose WebKitGTK webview has finished its first load so `lb-wry`'s
+    /// `pending_scripts` queue has drained and `evaluate_script_with_callback`
+    /// will actually invoke its callback instead of dropping it.
+    #[cfg(target_os = "linux")]
+    eval_ready: std::collections::HashSet<TabId>,
     outbox: Outbox,
     events: Receiver<Event<Source>>,
     /// The tab each adopted popup became.
@@ -138,6 +144,8 @@ impl Default for Pages {
             builds: 0,
             shown: Vec::new(),
             drawn: Drawn::default(),
+            #[cfg(target_os = "linux")]
+            eval_ready: std::collections::HashSet::new(),
             outbox: Outbox {
                 sender,
                 #[cfg(target_os = "macos")]
@@ -267,6 +275,18 @@ impl Pages {
         self.pages.contains_key(&id)
     }
 
+    /// Whether tab `id`'s WebKitGTK webview has committed/finished its first
+    /// load and will invoke `evaluate_script_with_callback` callbacks.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn eval_ready(&self, id: TabId) -> bool {
+        self.eval_ready.contains(&id)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn mark_eval_ready(&mut self, id: TabId) {
+        self.eval_ready.insert(id);
+    }
+
     /// Tab `id`'s page, for the control requests.
     pub(crate) fn page(&self, id: TabId) -> Option<&Rc<Page>> {
         self.pages.get(&id)
@@ -323,6 +343,10 @@ impl Pages {
             super::page_keys::install();
             self.pages
                 .insert(tab.id, Rc::new(Page::machine(view, window)?));
+            return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        if !super::linux::embedded() {
             return Ok(());
         }
         // A review tab is drawn by the app; only pages get a web view.
@@ -388,18 +412,24 @@ impl Pages {
                     report(&posted, Event::Posted(Source::Tab(id), body, from));
                 }
             });
-        // Window has an inherent `window_handle` of its own.
-        let handle = HasWindowHandle::window_handle(window)?;
         #[cfg(target_os = "macos")]
         {
             let _ = cx;
+            // Window has an inherent `window_handle` of its own.
+            let handle = HasWindowHandle::window_handle(window)?;
             let view = builder.build_as_child(&handle)?;
             super::page_keys::install();
             self.add(id, view, window)
         }
+        #[cfg(target_os = "linux")]
+        {
+            let _ = cx;
+            let parent = super::linux::X11Parent::from_window(window)?;
+            let view = builder.build_as_child(&parent)?;
+            self.add(id, view, window)
+        }
         #[cfg(windows)]
         {
-            let _ = handle;
             self.builds += 1;
             let build = Build {
                 number: self.builds,
@@ -547,6 +577,8 @@ impl Pages {
             self.delegates.remove(&id);
             self.parked.remove(&id);
         }
+        #[cfg(target_os = "linux")]
+        self.eval_ready.remove(&id);
         self.building.remove(&id);
         self.shown.retain(|shown| *shown != id);
         self.drawn.borrow_mut().remove(&id);

@@ -11,7 +11,7 @@ use crate::{
     SheprdWindow,
     config::corners,
     i18n::fl,
-    mods::{Axis, Owner, Painter},
+    mods::{Axis, CHAT_COMPONENT_TARGET, Painter},
     notifications::safe_text,
 };
 use gpui::{prelude::*, *};
@@ -112,13 +112,11 @@ impl SheprdWindow {
             Shown::Starting => note(fl!("chat-luau-starting"), theme.muted).into_any_element(),
             Shown::Drawn(None) => div().into_any_element(),
             Shown::Drawn(Some(tree)) => {
-                let owner = Owner::Chat {
-                    pane: pane_id.to_owned(),
-                    key,
-                };
                 let painter = Painter {
                     theme,
-                    owner: &owner,
+                    name: CHAT_COMPONENT_TARGET,
+                    pane: Some(pane_id),
+                    component: Some(key),
                     size: self.chat_text_size(),
                     ring: None,
                 };

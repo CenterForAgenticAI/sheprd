@@ -235,7 +235,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if focus && !crate::browser::EMBEDDED {
+        if focus && !crate::browser::embedded() {
             cx.open_url(url.as_str());
             return;
         }

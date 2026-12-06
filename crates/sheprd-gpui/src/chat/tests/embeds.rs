@@ -199,7 +199,6 @@ fn an_html_file_a_tool_wrote_offers_a_preview(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-show-page").is_some());
 }
 
-#[cfg(any(target_os = "macos", windows))]
 #[gpui::test]
 fn a_live_page_fits_its_content_and_holds_its_result_for_a_click(cx: &mut TestAppContext) {
     use crate::browser::PostedFrom;

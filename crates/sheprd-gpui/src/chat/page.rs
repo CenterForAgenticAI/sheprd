@@ -22,7 +22,6 @@
 //! and it gets what a local browser tab gets, no more.
 
 mod error;
-#[cfg(any(target_os = "macos", windows))]
 mod posted;
 
 pub(crate) use error::Error;
@@ -47,7 +46,6 @@ pub(crate) const PAGE_HEIGHT: f32 = 420.;
 pub(crate) const MIN_HEIGHT: f32 = 96.;
 pub(crate) const MAX_HEIGHT: f32 = 900.;
 /// Pages a chat keeps live; showing another closes the oldest.
-#[cfg(any(target_os = "macos", windows))]
 const MAX_LIVE: usize = 4;
 
 /// Where in the transcript a page shows: the part of an agent message that
@@ -63,10 +61,8 @@ impl PageKey {
     pub(crate) const TOOL: usize = usize::MAX;
 }
 
-/// A page live in a chat's message. Linux shows pages in the system
-/// browser, so a chat there never has one.
+/// A page live in a chat's message.
 #[derive(Debug)]
-#[cfg_attr(not(any(target_os = "macos", windows, test)), allow(dead_code))]
 pub(crate) struct ChatPage {
     pub(crate) key: PageKey,
     pub(crate) id: TabId,
@@ -152,7 +148,7 @@ impl SheprdWindow {
                 // Without embedding the page opens in the browser and the
                 // code stays, so the choice cannot be overridden.
                 Ok(_)
-                    if crate::browser::EMBEDDED
+                    if crate::browser::embedded()
                         && this
                             .chats
                             .pane(&pane_id)
@@ -194,7 +190,6 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     fn open_chat_file(
         &mut self,
         pane_id: &str,
@@ -203,6 +198,16 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !crate::browser::embedded() {
+            match url::Url::from_file_path(&path) {
+                Ok(url) => {
+                    cx.open_url(url.as_str());
+                    self.show_flash(crate::window::Flash::success(fl!("chat-page-opened")), cx);
+                }
+                Err(()) => self.chat_page_failed(pane_id, Error::NotFile.localize(), cx),
+            }
+            return;
+        }
         let home = crate::config::home().ok();
         let file = match crate::browser::LocalFile::new(&path, home.as_deref()) {
             Ok(file) => file,
@@ -237,25 +242,6 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Without pages in the window, the system browser shows the file.
-    #[cfg(not(any(target_os = "macos", windows)))]
-    fn open_chat_file(
-        &mut self,
-        pane_id: &str,
-        _key: PageKey,
-        path: PathBuf,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match url::Url::from_file_path(&path) {
-            Ok(url) => {
-                cx.open_url(url.as_str());
-                self.show_flash(crate::window::Flash::success(fl!("chat-page-opened")), cx);
-            }
-            Err(()) => self.chat_page_failed(pane_id, Error::NotFile.localize(), cx),
-        }
-    }
-
     /// Closes the page at `key` of the chat in `pane_id`, back to its card.
     pub(crate) fn hide_chat_page(&mut self, pane_id: &str, key: PageKey, cx: &mut Context<Self>) {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
@@ -266,16 +252,12 @@ impl SheprdWindow {
         };
         let page = pane.pages.remove(index);
         pane.remeasure(key.entry);
-        #[cfg(any(target_os = "macos", windows))]
         self.close_chat_page(page.id);
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = page;
         cx.notify();
     }
 
     /// The chat pages to show this frame: those of chats on screen that the
-    /// last frame drew, and on Windows drew whole.
-    #[cfg(any(target_os = "macos", windows))]
+    /// last frame drew, and on Windows/Linux drew whole.
     pub(crate) fn shown_chat_pages(&self) -> Vec<TabId> {
         let shown: Vec<TabId> = self
             .chat_pages_on_screen()
@@ -291,7 +273,6 @@ impl SheprdWindow {
 
     /// The pages of the chats the frame on screen draws, with how tall
     /// each draws.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn chat_pages_on_screen(&self) -> impl Iterator<Item = (TabId, f32)> + '_ {
         self.live
             .surface

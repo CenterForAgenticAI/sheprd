@@ -17,7 +17,7 @@
 
 mod auto_convert;
 pub(crate) mod brief;
-mod chats;
+pub(crate) mod chats;
 pub(crate) mod code_block;
 mod code_choices;
 mod convert;
@@ -42,7 +42,7 @@ pub(crate) mod prepared;
 #[cfg(feature = "integration-test")]
 pub(crate) mod preview;
 pub(crate) mod pull_requests;
-mod rail_folds;
+pub(crate) mod rail_folds;
 mod reader;
 mod remote_route;
 mod restore;
@@ -63,7 +63,7 @@ mod tool_state;
 pub(crate) mod turns;
 mod upload;
 mod user_text_file;
-mod view;
+pub(crate) mod view;
 pub(crate) mod visual;
 pub(crate) mod widgets;
 mod window;

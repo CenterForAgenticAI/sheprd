@@ -211,8 +211,14 @@ impl Worker {
                     let _ = running.reply.send(sent);
                 }
                 // A component only draws in its message: it cannot run the
-                // app's commands, and its spare timers are dropped.
-                Effect::Run(_) | Effect::Timer { .. } | Effect::Send { .. } => {}
+                // app's commands or act on the chat, and its spare timers
+                // are dropped.
+                Effect::Run(_)
+                | Effect::ChatInspect(_)
+                | Effect::ChatStop(_)
+                | Effect::OpenUrl(_)
+                | Effect::Timer { .. }
+                | Effect::Send { .. } => {}
             }
         }
         let tree = running

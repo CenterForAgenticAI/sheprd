@@ -25,6 +25,12 @@ pub enum Effect {
     /// a component the agent drew in a message. Only such components can;
     /// the app puts it in the chat's message box for the person to send.
     Send { summary: String, data: Data },
+    /// Opens the tool card for `call_id` in the active chat.
+    ChatInspect(String),
+    /// Stops the running background work `call_id` in the active chat.
+    ChatStop(String),
+    /// Opens an `https://` URL in the user's browser.
+    OpenUrl(String),
 }
 
 type Found<T> = Result<T, (String, Problem)>;
@@ -101,6 +107,38 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             }
             Effect::Send { summary, data }
         }
+        Some(Data::String(kind)) if kind == "chat_inspect" => {
+            let Some(Data::String(call_id)) = map.remove("call_id") else {
+                return Err((format!("{at}.call_id"), Problem::Missing));
+            };
+            if call_id.trim().is_empty() {
+                return Err((format!("{at}.call_id"), Problem::Empty));
+            }
+            Effect::ChatInspect(call_id)
+        }
+        Some(Data::String(kind)) if kind == "chat_stop" => {
+            let Some(Data::String(call_id)) = map.remove("call_id") else {
+                return Err((format!("{at}.call_id"), Problem::Missing));
+            };
+            if call_id.trim().is_empty() {
+                return Err((format!("{at}.call_id"), Problem::Empty));
+            }
+            Effect::ChatStop(call_id)
+        }
+        Some(Data::String(kind)) if kind == "open_url" => {
+            let Some(Data::String(url)) = map.remove("url") else {
+                return Err((format!("{at}.url"), Problem::Missing));
+            };
+            if !url.starts_with("https://")
+                || url.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(expected(
+                    &format!("{at}.url"),
+                    "an https:// URL without whitespace or control characters",
+                ));
+            }
+            Effect::OpenUrl(url)
+        }
         _ => return Err(expected(at, KINDS)),
     };
     if let Some(key) = map.into_keys().next() {
@@ -109,7 +147,7 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
     Ok(effect)
 }
 
-const KINDS: &str = "herdr.run(...), herdr.timer(...), or herdr.send(...)";
+const KINDS: &str = "herdr.run(...), herdr.timer(...), herdr.send(...), or a chat effect";
 
 fn expected(at: &str, expected: &'static str) -> (String, Problem) {
     (at.to_owned(), Problem::Expected { expected })

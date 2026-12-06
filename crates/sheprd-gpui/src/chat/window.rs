@@ -317,6 +317,7 @@ impl SheprdWindow {
         }
         self.follow_chat_focus(window, cx);
         self.follow_core_chat_focus(window, cx);
+        changed |= self.poll_chat_rail(window, cx);
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.
         if changed {

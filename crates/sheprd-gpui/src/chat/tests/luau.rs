@@ -22,8 +22,8 @@ return herdr.mod {\n\
   view = function(state)\n\
     return ui.row {\n\
       ui.text(\"Count \" .. state.count),\n\
-      ui.button { label = \"Add\", msg = \"add\" },\n\
-      ui.button { label = \"Pick\", msg = \"pick\" },\n\
+      ui.button { id = \"luau-add\", label = \"Add\", msg = \"add\" },\n\
+      ui.button { id = \"luau-pick\", label = \"Pick\", msg = \"pick\" },\n\
     }\n\
   end,\n\
 }\n```";
@@ -74,9 +74,6 @@ fn a_component_runs_in_its_message_and_answers_clicks(cx: &mut TestAppContext) {
     until(&view, &program, cx, |cx| {
         cx.debug_bounds("chat-luau-view").is_some()
     });
-    let pane = view.read_with(cx, |view, _| {
-        view.chats.panes().next().unwrap().target.pane_id.clone()
-    });
     let shown = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| {
             let chat = view.chats.panes().next().unwrap();
@@ -100,15 +97,14 @@ fn a_component_runs_in_its_message_and_answers_clicks(cx: &mut TestAppContext) {
         other => panic!("a drawn row, got {other:?}"),
     };
     assert_eq!(count(cx), "Count 0");
-    // Selectors are looked up by `'static` name.
-    let click = |selector: String, cx: &mut VisualTestContext| {
-        let button = cx.debug_bounds(selector.leak()).unwrap();
+    let click = |selector: &'static str, cx: &mut VisualTestContext| {
+        let button = cx.debug_bounds(selector).unwrap();
         cx.simulate_click(button.center(), Modifiers::default());
     };
-    click(format!("luau-{pane}-1-1-1-button"), cx);
+    click("luau-add", cx);
     until(&view, &program, cx, |cx| count(cx) == "Count 1");
     assert_eq!(composer(&view, cx), "");
-    click(format!("luau-{pane}-1-1-2-button"), cx);
+    click("luau-pick", cx);
     until(&view, &program, cx, |cx| !composer(&view, cx).is_empty());
     assert_eq!(
         composer(&view, cx),

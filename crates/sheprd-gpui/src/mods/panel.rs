@@ -6,7 +6,7 @@
 //! has a section and the user has not hidden it (Toggle Mod Panel), slides in
 //! and out, and resizes from its left edge like the notes panel.
 
-use super::render::{Axis, Owner, Painter};
+use super::render::{Axis, Painter};
 use crate::{SheprdWindow, motion, panel_resize::PanelDrag, window::chrome_focus::Region};
 use gpui::{prelude::*, *};
 use sheprd_mods::Place;
@@ -207,10 +207,11 @@ impl SheprdWindow {
                     )
                     .child(SharedString::from(title));
                 let body = (!folded).then(|| {
-                    let owner = Owner::Mod(name.to_owned());
                     let painter = Painter {
                         theme,
-                        owner: &owner,
+                        name,
+                        pane: None,
+                        component: None,
                         size,
                         ring: self.mod_ring(Region::ModPanel),
                     };

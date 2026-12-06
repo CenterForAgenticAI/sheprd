@@ -57,6 +57,7 @@
 mod agents;
 mod html;
 mod launcher;
+mod rail;
 
 use std::collections::BTreeMap;
 
@@ -66,6 +67,7 @@ pub use agents::ChatAgents;
 pub(crate) use agents::{host_key, route_host_key};
 pub use html::HtmlRender;
 pub use launcher::ChatLauncher;
+pub use rail::ChatRailMode;
 
 /// Variables kept, and the bytes their names and values take together, so
 /// a `tab.create` request stays small.
@@ -116,6 +118,8 @@ pub struct ChatConfig {
     pub mirrors: Vec<TranscriptMirror>,
     /// Show the floating always-on-top Dynamic Progress Pill during long agent runs.
     pub progress_pill: bool,
+    /// What draws the right-hand pane beside a native ACP chat (`"luau"`, `"classic"`, or a mod name).
+    pub rail: ChatRailMode,
     /// Show running Codex/Claude conversations over their existing terminal.
     /// Discovery is opt-in and never starts or resumes an agent.
     pub render_existing: bool,
@@ -177,6 +181,7 @@ impl Default for ChatConfig {
             max_width: DEFAULT_MAX_WIDTH,
             mirrors: Vec::new(),
             progress_pill: true,
+            rail: ChatRailMode::default(),
             render_existing: false,
             render_html: HtmlRender::default(),
             wrap_code: false,

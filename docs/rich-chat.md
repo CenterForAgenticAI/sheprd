@@ -568,6 +568,12 @@ Drag the rail's left edge to resize it, up to half the chat's width; a
 double-click on the edge goes back to the default. Every chat in the window
 shares the width, and it is kept with the window's other panel widths.
 
+By default the rail renders with Sheprd's bundled Luau layout (with a **TODO**
+progress bar, tinted status badges, and section dividers). Switch between
+**Session (Luau)**, **Classic**, or your own `places = ["chat_rail"]` mod from
+**Settings > Chat > Chat right pane** or `[chat] rail` in `config-gpui.toml`
+(see [Mods](mods.md#a-chat-right-pane-mod)).
+
 When the rail is hidden or the pane is too narrow for it, click the row above
 the composer for a table instead: what each one is, how long it has run or ran,
 and whether it is running, done, failed, or stopped.
@@ -642,10 +648,10 @@ blocks** (`chat.render_html`) picks how it starts: `always` (the default) loads
 its page without a click, `default` (**On click** in Settings) shows a card
 with **Show page**, and `never` shows its code. Every HTML block keeps a
 switch: **Show code** on its card or page, and **Render webpage** (**Open in
-browser** on Linux) on its code. `always` loads each block's page once; one you
-hide, or the oldest closed for a fifth, stays a card. Linux cannot show pages
-inside the window, so there `always` keeps the card rather than opening a
-browser for every block. A choice made with a block's own button lasts until
+browser** where pages cannot show in the window) on its code. `always` loads
+each block's page once; one you hide, or the oldest closed for a fifth, stays a
+card. Linux under Wayland cannot show pages inside the window, so there
+`always` keeps the card rather than opening a browser for every block. A choice made with a block's own button lasts until
 the app quits.
 
 A live page starts 420 points tall, then fits its content between 96 and 900

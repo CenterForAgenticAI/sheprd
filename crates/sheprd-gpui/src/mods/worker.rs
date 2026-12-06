@@ -48,6 +48,7 @@ pub(super) struct Report {
     pub load_error: Option<Option<Error>>,
     pub log: Vec<LogLine>,
     pub commands: Vec<sheprd_commands::Command>,
+    pub chat_effects: Vec<super::chat_rail::RailEffect>,
 }
 
 impl Report {
@@ -302,15 +303,31 @@ impl Worker {
             Ok(effects) => {
                 self.dirty = true;
                 let mut commands = Vec::new();
+                let mut chat_effects = Vec::new();
                 for effect in effects {
                     match effect {
                         // Only a person's click or palette pick runs app
                         // commands; a timer could otherwise close panes alone.
                         Effect::Run(command) if from_user => commands.push(command),
+                        Effect::ChatInspect(call_id) if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatInspect(call_id));
+                        }
+                        Effect::ChatStop(call_id) if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::ChatStop(call_id));
+                        }
+                        Effect::OpenUrl(url) if from_user => {
+                            chat_effects.push(super::chat_rail::RailEffect::OpenUrl(url));
+                        }
                         Effect::Run(_) => log.push(LogLine {
                             at: SystemTime::now(),
                             text: "herdr.run ignored: only a click or a palette command may run app commands".to_owned(),
                         }),
+                        Effect::ChatInspect(_) | Effect::ChatStop(_) | Effect::OpenUrl(_) => {
+                            log.push(LogLine {
+                                at: SystemTime::now(),
+                                text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),
+                            })
+                        }
                         Effect::Timer { after, msg } if self.timers.len() < MAX_TIMERS => {
                             self.timers.push((Instant::now() + after, msg));
                         }
@@ -328,6 +345,11 @@ impl Worker {
                 for command in commands {
                     if outbox.commands.len() < MAX_COMMANDS {
                         outbox.commands.push(command);
+                    }
+                }
+                for effect in chat_effects {
+                    if outbox.chat_effects.len() < MAX_COMMANDS {
+                        outbox.chat_effects.push(effect);
                     }
                 }
                 push_log(&mut outbox, log);

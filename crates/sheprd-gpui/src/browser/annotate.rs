@@ -11,14 +11,11 @@ use std::{path::PathBuf, sync::Arc};
 
 /// The picker, evaluated in the page as `SCRIPT(markers)`.
 const SCRIPT: &str = include_str!("annotate.js");
-#[cfg(any(target_os = "macos", windows))]
 const DISARM: &str = "window.__herdrAnnotate && window.__herdrAnnotate.disarm()";
 /// Shows the picker's overlay again after a screenshot left it out.
-#[cfg(any(target_os = "macos", windows))]
 const REVEAL: &str = "window.__herdrAnnotate && window.__herdrAnnotate.reveal()";
-const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// Queued notes per tab, as in Orca's review tray.
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) const MAX_NOTES: usize = 20;
 const MAX_COMMENT_CHARS: usize = 2000;
 /// Elements a region lists; the rest are summed up by their container.
@@ -30,7 +27,6 @@ const MAX_COORDINATE: f64 = 10_000_000.;
 const MAX_SUMMARY_CHARS: usize = 300;
 const MAX_DATA_BYTES: usize = 8 * 1024;
 /// Defines `herdr.send` in a local page, whose script the agent wrote.
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) const BRIDGE: &str = include_str!("bridge.js");
 
 /// A rectangle in CSS pixels, checked when it is parsed.
@@ -316,7 +312,6 @@ pub(crate) enum Anchor {
 
 impl Anchor {
     /// One line for the notes panel.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn summary(&self) -> String {
         match self {
             Self::Element { tag, text, .. } if text.is_empty() => format!("<{tag}>"),
@@ -404,18 +399,15 @@ pub(crate) fn arm_script(notes: &[Note]) -> String {
     format!("{SCRIPT}({});", serde_json::Value::from(markers))
 }
 
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn disarm_script() -> &'static str {
     DISARM
 }
 
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn reveal_script() -> &'static str {
     REVEAL
 }
 
 /// Switches between picking elements and drawing regions.
-#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn mode_script(regions: bool) -> String {
     let mode = if regions { "region" } else { "pick" };
     format!("window.__herdrAnnotate && window.__herdrAnnotate.mode({mode:?})")
@@ -434,7 +426,6 @@ fn code(text: &str) -> String {
 /// The text a result a page in a chat message sent puts in the chat's
 /// message box, for the user to send: written for the agent, in English
 /// like its other prompts.
-#[cfg(any(target_os = "macos", windows, test))]
 pub(crate) fn sent_text(summary: &str, data: &str) -> String {
     let mut text = if summary.is_empty() {
         // i18n: data
@@ -470,9 +461,20 @@ pub(crate) fn prompt(
     screenshots: &[Option<PathBuf>],
     reload: &str,
 ) -> String {
+    prompt_for_location(tab.location.as_ref(), notes, screenshots, reload)
+}
+
+/// Same prompt formatting as [`prompt`], for callers that hold a [`Location`]
+/// directly without a browser tab (such as Linux loopback local pages).
+pub(crate) fn prompt_for_location(
+    location: Option<&Location>,
+    notes: &[Note],
+    screenshots: &[Option<PathBuf>],
+    reload: &str,
+) -> String {
     // i18n: data
     let mut text = String::from("Feedback on the page you showed me in Sheprd");
-    match &tab.location {
+    match location {
         Some(location @ Location::Local { .. }) => {
             text.push_str(&format!(
                 // i18n: data

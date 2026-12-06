@@ -41,3 +41,44 @@ fn every_html_mode_has_its_own_name_and_label() {
     assert_eq!(names.len(), HtmlRender::ALL.len());
     assert_eq!(labels.len(), HtmlRender::ALL.len());
 }
+
+#[test]
+fn chat_rail_defaults_to_luau_and_accepts_classic_or_custom_mod_name() {
+    use crate::config::preferences::Preference;
+    assert_eq!(
+        crate::config::Config::parse("").unwrap().chat.rail,
+        ChatRailMode::Luau
+    );
+    assert_eq!(
+        crate::config::Config::parse("[chat]\nrail = \"classic\"\n")
+            .unwrap()
+            .chat
+            .rail,
+        ChatRailMode::Classic
+    );
+    assert_eq!(
+        crate::config::Config::parse("[chat]\nrail = \"my-rail\"\n")
+            .unwrap()
+            .chat
+            .rail,
+        ChatRailMode::Mod("my-rail".into())
+    );
+    for invalid in ["", "Not Valid", "../escape", "-bad", "two--hyphens"] {
+        let text = format!("[chat]\nrail = \"{invalid}\"\n");
+        assert!(crate::config::Config::parse(&text).is_err(), "{invalid}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config-gpui.local.toml");
+    std::fs::write(&path, "").unwrap();
+    for mode in [
+        ChatRailMode::Classic,
+        ChatRailMode::Mod("session-rail".into()),
+        ChatRailMode::Luau,
+    ] {
+        crate::config::Config::save_preference_path(Preference::ChatRail(mode.clone()), &path)
+            .unwrap();
+        let saved = crate::config::Config::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved.chat.rail, mode);
+    }
+}
