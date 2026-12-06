@@ -53,7 +53,13 @@ fn a_linked_checkout_asks_its_main_checkout_from_its_own_branch() {
         Some("HEAD"),
     )
     .unwrap();
-    assert_eq!(sent["base"], "HEAD", "an explicit base wins");
+    assert_eq!(
+        sent["base"], "refs/heads/feat/busy",
+        "its own HEAD, not the main checkout's"
+    );
+    let mut detached = target("feat/busy", true);
+    detached.branch = None;
+    assert!(params(&detached, "/work/repo-wt", "x", Some("HEAD")).is_err());
     let sent = params(
         &target("feat/busy", true),
         "/work/repo-wt",

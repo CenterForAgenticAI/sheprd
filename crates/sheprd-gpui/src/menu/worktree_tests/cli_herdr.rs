@@ -157,12 +157,72 @@ fn a_herdr_1_worktree_is_made_without_the_dialog(cx: &mut gpui::TestAppContext) 
             branch: "feat/cli".into(),
         }))
     );
+    let read_request = |server: &mut Stream| loop {
+        if let ClientMessage::ClientShellEndpointRequest { request, .. } =
+            read_message(server, MAX_FRAME_SIZE).unwrap()
+        {
+            break serde_json::from_str::<Value>(&request).unwrap();
+        }
+    };
+    // Switching to another device does not strand the command: its answer
+    // is read from the device it was asked on.
+    let away = KeptAnswer::default();
+    cx.update(|_, cx| {
+        view.update(cx, |view, _| {
+            view.creations = Default::default();
+            std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).boot_id =
+                snapshot.boot_id.clone();
+            view.create_herdr_worktree_now("w3", Some("feat/away".into()), None, away.clone())
+                .unwrap();
+            view.endpoints[0].live = view.live.clone();
+            view.endpoints.push(sidebar::layout_tests::fixture_remote());
+            view.selected_endpoint = 1;
+        })
+    });
+    let request = read_request(&mut server);
+    assert_eq!(request["params"]["branch"], "feat/away");
+    let id = request["id"].as_str().unwrap();
+    let response = json!({"id": id, "result": {"type": "worktree_created",
+        "workspace": {"workspace_id": "w10", "worktree": {"checkout_path": "/wt/feat-away"}}}});
+    write_message(
+        &mut server,
+        &ServerMessage::ClientShellEndpointResponseChunk {
+            boot_id: snapshot.boot_id.clone(),
+            request_id: id.into(),
+            final_chunk: true,
+            data: serde_json::to_vec(&response).unwrap(),
+        },
+        MAX_GRAPHICS_FRAME_SIZE,
+    )
+    .unwrap();
+    let answered = loop {
+        let event = client.events.recv_timeout(Duration::from_secs(3)).unwrap();
+        if matches!(event, sheprd_client::ClientEvent::Response { .. }) {
+            break event;
+        }
+    };
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.endpoints[0]
+                .connection
+                .inbox
+                .lock()
+                .unwrap()
+                .apply(answered);
+            view.poll_creations(window, cx);
+        })
+    });
+    assert!(
+        matches!(away.take(), Some(Ok(KeptCreated { ref workspace, .. })) if workspace == "w10")
+    );
     // A daemon that restarts before answering tells the caller so.
     let stale = KeptAnswer::default();
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             // The finished row no longer holds the connection's slot.
             view.creations = Default::default();
+            view.endpoints.truncate(1);
+            view.selected_endpoint = 0;
             view.create_herdr_worktree_now("w3", None, None, stale.clone())
                 .unwrap();
             std::sync::Arc::make_mut(view.live.snapshot.as_mut().unwrap()).boot_id =

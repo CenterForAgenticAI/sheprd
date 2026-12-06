@@ -12,7 +12,8 @@ use crate::SheprdWindow;
 /// The `worktree.create` parameters that branch `target`, as the dialog
 /// sends them, but in the background: `branch` from `base`, a local branch
 /// or `HEAD`, else from where the dialog would start. A linked checkout
-/// asks its repository's main checkout, the only source Herdr accepts.
+/// asks its repository's main checkout, the only source Herdr accepts, from
+/// its own branch when the base is its `HEAD`; a detached one is refused.
 fn params(
     target: &WorkspaceTarget,
     cwd: &str,
@@ -24,15 +25,30 @@ fn params(
     else {
         return Err(crate::Error::StaleWorkspace);
     };
-    let cwd = match target
+    let linked = target
         .worktree
         .as_ref()
-        .filter(|tree| tree.is_linked_worktree)
-    {
-        Some(tree) => crate::worktree::checkout_root(&tree.key)
-            .ok_or(crate::Error::WorkspaceRepositoryChanged)?
-            .to_owned(),
-        None => cwd.to_owned(),
+        .filter(|tree| tree.is_linked_worktree);
+    let (cwd, base) = match linked {
+        Some(tree) => {
+            let root = crate::worktree::checkout_root(&tree.key)
+                .ok_or(crate::Error::WorkspaceRepositoryChanged)?
+                .to_owned();
+            // Herdr reads `HEAD` in the main checkout it is asked from, so
+            // a linked checkout's own `HEAD` is named by its branch.
+            let base = if base == "HEAD" {
+                let branch = target
+                    .branch
+                    .as_deref()
+                    .ok_or(crate::Error::InvalidBranchName)?;
+                crate::worktree::validate_branch(branch)?;
+                format!("refs/heads/{branch}")
+            } else {
+                base
+            };
+            (root, base)
+        }
+        None => (cwd.to_owned(), base),
     };
     Ok(serde_json::json!({
         "cwd": cwd,
