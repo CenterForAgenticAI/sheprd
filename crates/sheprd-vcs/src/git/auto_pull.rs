@@ -34,7 +34,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
     thread,
@@ -57,6 +57,10 @@ const BUSY_LIMIT: usize = 128;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// Local read-only Git command deadline.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(15);
+/// Wall-clock limit before a stalled pass (such as a hung LFS smudge during a
+/// merge) detaches its worker thread without killing Git mid-write, so other
+/// repositories continue to be served.
+const WORKER_STALL_TIMEOUT: Duration = Duration::from_secs(600);
 
 /// One local checkout observed by the UI.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,8 +138,15 @@ struct Entry {
 }
 
 struct Worker {
-    requests: mpsc::SyncSender<(u64, Job)>,
+    cancel: Arc<AtomicBool>,
+    requests: mpsc::SyncSender<Job>,
     results: mpsc::Receiver<(String, crate::Result<Outcome>)>,
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 /// Scheduler and dedicated background worker for automatic Git pulling.
@@ -144,18 +155,11 @@ struct Worker {
 #[derive(Default)]
 pub struct AutoPull {
     worker: Option<Worker>,
-    generation: Arc<AtomicU64>,
     live_busy: Arc<Mutex<LiveBusy>>,
-    in_flight: Option<String>,
+    in_flight: Option<(String, Instant)>,
     entries: Vec<Entry>,
     queue: VecDeque<String>,
     next_scan: Option<Instant>,
-}
-
-impl Drop for AutoPull {
-    fn drop(&mut self) {
-        self.generation.fetch_add(1, Ordering::Relaxed);
-    }
 }
 
 impl AutoPull {
@@ -223,7 +227,10 @@ impl AutoPull {
         self.next_scan = Some(now + SCAN_INTERVAL);
         for entry in &self.entries {
             if now >= entry.due
-                && self.in_flight.as_deref() != Some(entry.key.as_str())
+                && self
+                    .in_flight
+                    .as_ref()
+                    .is_none_or(|(key, _)| key != &entry.key)
                 && !self.queue.contains(&entry.key)
             {
                 self.queue.push_back(entry.key.clone());
@@ -264,7 +271,23 @@ impl AutoPull {
                     self.in_flight = None;
                     self.worker = None;
                 }
-                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Empty) => {
+                    if let Some((key, started)) = &self.in_flight
+                        && now.saturating_duration_since(*started) >= WORKER_STALL_TIMEOUT
+                    {
+                        let stalled = key.clone();
+                        if let Some(entry) =
+                            self.entries.iter_mut().find(|entry| entry.key == stalled)
+                        {
+                            entry.due = now + ERROR_BACKOFF;
+                        }
+                        self.queue.retain(|queued| queued != &stalled);
+                        self.in_flight = None;
+                        // Detach the wedged worker without killing an in-progress Git write;
+                        // a fresh worker serves other repositories immediately.
+                        self.worker = None;
+                    }
+                }
             }
         }
         if self.in_flight.is_some() {
@@ -286,15 +309,16 @@ impl AutoPull {
             };
         };
         if self.worker.is_none() {
-            let (requests, incoming) = mpsc::sync_channel::<(u64, Job)>(1);
+            let (requests, incoming) = mpsc::sync_channel::<Job>(1);
             let (outgoing, results) = mpsc::sync_channel(1);
-            let current = self.generation.clone();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let worker_cancel = cancel.clone();
             let live_busy = self.live_busy.clone();
             match thread::Builder::new()
                 .name("herdr-auto-pull".into())
                 .spawn(move || {
-                    for (generation, job) in incoming {
-                        let cancelled = || current.load(Ordering::Relaxed) != generation;
+                    for job in incoming {
+                        let cancelled = || worker_cancel.load(Ordering::Relaxed);
                         let key = job.key.clone();
                         let busy_ref = &live_busy;
                         let result = sync_repository_with(
@@ -312,7 +336,13 @@ impl AutoPull {
                         }
                     }
                 }) {
-                Ok(_) => self.worker = Some(Worker { requests, results }),
+                Ok(_) => {
+                    self.worker = Some(Worker {
+                        cancel,
+                        requests,
+                        results,
+                    })
+                }
                 Err(_) => {
                     if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == job.key)
                     {
@@ -323,11 +353,10 @@ impl AutoPull {
             }
         }
         if let Some(worker) = &self.worker {
-            let generation = self.generation.load(Ordering::Relaxed);
             let key = job.key.clone();
-            match worker.requests.try_send((generation, job)) {
-                Ok(()) => self.in_flight = Some(key),
-                Err(mpsc::TrySendError::Full((_, job))) => {
+            match worker.requests.try_send(job) {
+                Ok(()) => self.in_flight = Some((key, now)),
+                Err(mpsc::TrySendError::Full(job)) => {
                     self.queue.push_front(job.key);
                 }
                 Err(mpsc::TrySendError::Disconnected(_)) => {
@@ -340,7 +369,6 @@ impl AutoPull {
 
     /// Stop the worker, cancel any in-flight fetch, and forget scheduled state.
     pub fn reset(&mut self) {
-        self.generation.fetch_add(1, Ordering::Relaxed);
         self.worker = None;
         self.in_flight = None;
         self.entries.clear();

@@ -436,7 +436,7 @@ fn slow_in_flight_pass_is_not_requeued_or_redispatched_before_due() {
 
     // Simulate the key being dispatched and remaining in flight past SCAN_INTERVAL.
     let key = auto_pull.queue.pop_front().unwrap();
-    auto_pull.in_flight = Some(key.clone());
+    auto_pull.in_flight = Some((key.clone(), t0));
 
     auto_pull.sync([item.clone()], t0 + SCAN_INTERVAL + Duration::from_secs(2));
     assert!(
@@ -452,6 +452,45 @@ fn slow_in_flight_pass_is_not_requeued_or_redispatched_before_due() {
     assert!(pulled.is_empty());
     assert!(auto_pull.in_flight.is_none());
     assert!(auto_pull.queue.is_empty());
+}
+
+#[test]
+fn stalled_worker_detaches_without_wedging_other_repositories() {
+    let mut auto_pull = AutoPull::default();
+    let t0 = Instant::now();
+    let (requests, _incoming) = mpsc::sync_channel(1);
+    let (_outgoing, results) = mpsc::sync_channel(1);
+    let cancel = Arc::new(AtomicBool::new(false));
+
+    auto_pull.entries.push(Entry {
+        key: "/repo/a/.git".into(),
+        seed: Input {
+            repo_key: Some("/repo/a/.git".into()),
+            branch: "main".into(),
+            checkout: Some("/repo/a".into()),
+        },
+        due: t0,
+    });
+    auto_pull.worker = Some(Worker {
+        cancel: cancel.clone(),
+        requests,
+        results,
+    });
+    auto_pull.in_flight = Some(("/repo/a/.git".into(), t0));
+
+    // Before WORKER_STALL_TIMEOUT, the in-flight worker stays attached.
+    assert!(auto_pull.poll(t0 + Duration::from_secs(60)).is_empty());
+    assert!(auto_pull.worker.is_some());
+    assert!(auto_pull.in_flight.is_some());
+    assert!(!cancel.load(Ordering::Relaxed));
+
+    // Past WORKER_STALL_TIMEOUT, the wedged worker detaches and backs off the repo.
+    let after = t0 + WORKER_STALL_TIMEOUT;
+    assert!(auto_pull.poll(after).is_empty());
+    assert!(auto_pull.worker.is_none());
+    assert!(auto_pull.in_flight.is_none());
+    assert!(cancel.load(Ordering::Relaxed));
+    assert_eq!(auto_pull.entries[0].due, after + ERROR_BACKOFF);
 }
 
 #[test]

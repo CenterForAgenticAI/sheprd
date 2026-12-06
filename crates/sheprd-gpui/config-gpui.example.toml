@@ -77,7 +77,8 @@ remove_merged_worktrees = false
 # local branches with a configured upstream in open local repositories. Only
 # fast-forwards clean, idle worktrees (and non-checked-out local branches);
 # dirty checkouts, diverged branches, and workspaces with a busy agent are left
-# alone. Also under Settings > General.
+# alone. Applies commits pushed by anyone with write access to those remotes
+# without asking. Also under Settings > General.
 auto_pull = false
 # Show the Agents section below Spaces in the sidebar.
 show_agents = true

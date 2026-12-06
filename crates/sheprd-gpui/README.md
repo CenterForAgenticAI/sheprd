@@ -1244,7 +1244,8 @@ fast-forward only when their working tree has no tracked changes, no Git
 operation is in progress, and no agent is working or waiting in that workspace;
 non-checked-out local branches update atomically when strictly behind their
 upstream. Diverged branches and branches with local commits are never
-rewritten.
+rewritten. Because commits pushed by anyone with write access to those remotes
+are applied without asking, this setting is off by default.
 To clean up once without turning that on, click the sparkles button beside the
 sidebar's Spaces heading, shown while the selected device has merged
 worktrees, or run **Remove Merged Worktrees** (`remove_merged_worktrees`) from
