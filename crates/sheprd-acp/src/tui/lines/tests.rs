@@ -192,3 +192,27 @@ fn a_suggested_next_message_is_never_shown_in_terminals() {
         "{shown:?}"
     );
 }
+
+#[test]
+fn directives_inside_tilde_and_longer_fences_stay_as_code() {
+    let entry = Entry {
+        id: EntryId(4),
+        kind: EntryKind::Agent {
+            text: "~~~text\n::next In tildes\n::wizz\n~~~\n````md\n```\n::next In four\n````\n::next Hidden"
+                .to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    for code in ["::next In tildes", "::wizz", "```", "::next In four"] {
+        assert!(
+            shown.iter().any(|line| line.ends_with(code)),
+            "{code} missing from {shown:?}"
+        );
+    }
+    assert!(!shown.iter().any(|line| line.contains("~~~")), "{shown:?}");
+    assert!(
+        !shown.iter().any(|line| line.contains("Hidden")),
+        "{shown:?}"
+    );
+}
