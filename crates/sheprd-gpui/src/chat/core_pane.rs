@@ -159,7 +159,7 @@ fn remote_spawn(agent: Agent, endpoint: &EndpointId, extra: &BTreeMap<String, St
     request.argv = vec![
         "/bin/sh".into(),
         "-c".into(),
-        super::remote_program_script(&agent.to_string()),
+        super::remote_interactive_program_script(&agent.to_string()),
     ];
     request
 }
