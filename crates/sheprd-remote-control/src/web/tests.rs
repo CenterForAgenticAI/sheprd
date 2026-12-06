@@ -119,6 +119,7 @@ pub(crate) fn state_lending(
         near: Mutex::default(),
         opened: crate::web::attention::Opened::default(),
         port: 7443,
+        port_held: Default::default(),
         previews: Default::default(),
         privacy: Privacy::Generic,
         pull_requests,

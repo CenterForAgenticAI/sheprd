@@ -124,6 +124,9 @@ pub(crate) struct State {
     /// What phones have looked at, for the badge.
     pub(crate) opened: attention::Opened,
     pub(crate) port: u16,
+    /// Who holds `port` while this daemon serves through its relays alone
+    /// (`crate::server::port`).
+    pub(crate) port_held: crate::server::port::Held,
     /// What each terminal agent last said, for its row.
     pub(crate) previews: crate::native::previews::Previews,
     pub(crate) privacy: Privacy,
