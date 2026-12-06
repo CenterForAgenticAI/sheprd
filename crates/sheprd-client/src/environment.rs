@@ -74,9 +74,11 @@ fn absolute(program: &str, command: Command) -> Command {
     resolved
 }
 
-/// The first executable `program` in an absolute directory of `path`. A
-/// relative entry would depend on the directory the child starts in, so it
-/// is left to `exec`, as is a `program` that already names a path.
+/// The first executable `program` in `path`, stopping if a relative entry
+/// appears before any match. A relative entry depends on the directory the
+/// child starts in and could shadow later absolute entries, so once one is
+/// reached the lookup is left to `exec`, as is a `program` that already names
+/// a path.
 #[cfg(not(windows))]
 fn find_on(
     program: &str,
@@ -86,10 +88,16 @@ fn find_on(
     if program.contains('/') {
         return None;
     }
-    std::env::split_paths(path)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(program))
-        .find(|file| executable(file))
+    for dir in std::env::split_paths(path) {
+        if !dir.is_absolute() {
+            return None;
+        }
+        let file = dir.join(program);
+        if executable(&file) {
+            return Some(file);
+        }
+    }
+    None
 }
 
 /// Where `program` is on Windows: `program.exe` in `SystemRoot\System32\OpenSSH`,
@@ -128,25 +136,51 @@ mod tests {
     use std::ffi::OsStr;
 
     /// The lookup `exec` would make: the first absolute directory holding
-    /// it, never a relative one, and nothing for a name that is a path.
+    /// it, stopping if a relative entry comes first so it can never be
+    /// shadowed by a later absolute entry, and nothing for a name that is a
+    /// path.
     #[cfg(not(windows))]
     #[test]
-    fn a_program_is_found_on_absolute_path_entries_only() {
-        let path = std::env::join_paths(["relative/bin", "/opt/bin", "/usr/bin"]).unwrap();
+    fn a_program_is_found_only_before_any_relative_path_entry() {
+        let path = std::env::join_paths(["/opt/bin", "relative/bin", "/usr/bin"]).unwrap();
         let has = |found: &[&str]| {
             let found: Vec<std::path::PathBuf> = found.iter().map(Into::into).collect();
             move |file: &std::path::Path| found.iter().any(|known| known == file)
         };
-        assert_eq!(
-            find_on("ssh", &path, has(&["relative/bin/ssh", "/usr/bin/ssh"])),
-            Some("/usr/bin/ssh".into())
-        );
+        // An absolute entry before the relative one still resolves.
         assert_eq!(
             find_on("ssh", &path, has(&["/opt/bin/ssh", "/usr/bin/ssh"])),
             Some("/opt/bin/ssh".into())
         );
-        assert_eq!(find_on("ssh", &path, has(&[])), None);
-        assert_eq!(find_on("./ssh", &path, has(&["/opt/bin/./ssh"])), None);
+        // Once a relative entry appears before any match, leave it to `exec`
+        // rather than skipping past the relative entry to `/usr/bin/ssh`.
+        assert_eq!(
+            find_on("ssh", &path, has(&["relative/bin/ssh", "/usr/bin/ssh"])),
+            None
+        );
+        assert_eq!(find_on("ssh", &path, has(&["/usr/bin/ssh"])), None);
+        // A leading relative entry immediately leaves lookup to `exec`.
+        let leading_relative = std::env::join_paths(["tools", "/usr/bin"]).unwrap();
+        assert_eq!(
+            find_on("ssh", &leading_relative, has(&["/usr/bin/ssh"])),
+            None
+        );
+        // An empty PATH segment means `.` (relative) and must also stop.
+        assert_eq!(
+            find_on("ssh", OsStr::new(":/usr/bin"), has(&["/usr/bin/ssh"])),
+            None
+        );
+        // Clean absolute PATH resolves later entries normally.
+        let absolute_only = std::env::join_paths(["/opt/bin", "/usr/bin"]).unwrap();
+        assert_eq!(
+            find_on("ssh", &absolute_only, has(&["/usr/bin/ssh"])),
+            Some("/usr/bin/ssh".into())
+        );
+        assert_eq!(find_on("ssh", &absolute_only, has(&[])), None);
+        assert_eq!(
+            find_on("./ssh", &absolute_only, has(&["/opt/bin/./ssh"])),
+            None
+        );
     }
 
     /// A command keeps every variable the hook set once it is started by
