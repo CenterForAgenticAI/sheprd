@@ -1,6 +1,11 @@
 use super::*;
 use crate::control::protocol::work::{ClosedFilter, ClosedForget};
 
+#[cfg(windows)]
+const ABS_REPO: &str = r"C:\work\repo";
+#[cfg(not(windows))]
+const ABS_REPO: &str = "/work/repo";
+
 fn space(args: &[&str]) -> Result<control::SpaceCommand, ()> {
     let words = std::iter::once("space").chain(args.iter().copied());
     match LaunchOptions::parse(words).map_err(|_| ())?.mode {
@@ -21,16 +26,9 @@ fn closed_spaces_list_with_optional_filters() {
         );
     }
     assert_eq!(
-        space(&[
-            "closed",
-            "--repo",
-            "/work/repo",
-            "list",
-            "--gone",
-            "--merged"
-        ]),
+        space(&["closed", "--repo", ABS_REPO, "list", "--gone", "--merged"]),
         Ok(control::SpaceCommand::ClosedList(ClosedFilter {
-            repo: Some("/work/repo".into()),
+            repo: Some(ABS_REPO.into()),
             gone: true,
             merged: true,
         }))
@@ -68,12 +66,12 @@ fn closed_spaces_are_forgotten_by_id_filter_or_all() {
             "forget",
             "--gone",
             "--repo",
-            "/work/repo",
+            ABS_REPO,
             "--dry-run"
         ]),
         Ok(control::SpaceCommand::ClosedForget(ClosedForget {
             filter: ClosedFilter {
-                repo: Some("/work/repo".into()),
+                repo: Some(ABS_REPO.into()),
                 gone: true,
                 merged: false,
             },
