@@ -345,6 +345,7 @@ impl SheprdWindow {
 
     /// A formula, drawn for the chat's text and scaled to `size`, the text
     /// it sits in, so a quieter message keeps its formulas in proportion.
+    /// Its source, shown until the drawing is ready or when it fails, matches.
     fn rich_math(
         &self,
         id: VisualId,
@@ -367,6 +368,7 @@ impl SheprdWindow {
             let fallback = div()
                 .max_w_full()
                 .text_font(&self.config.terminal)
+                .text_size(px(size))
                 .text_color(rgb(self.theme.subtext()))
                 .child(if inline {
                     format!("${source}$")
