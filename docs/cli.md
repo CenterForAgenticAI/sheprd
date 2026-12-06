@@ -260,6 +260,7 @@ not take it either.
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
 | `host pause\|resume HOST \| --tag TAG` | Pause a saved SSH or cloud host by ID or label, as its menu's **Pause device** does, or every saved host carrying `TAG`, as a sidebar tag section's pause button does: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, or a tag with no pausable hosts |
 | `host tag ID [TAG...]` | Replace the tags that group a host in the sidebar and on paired phones; with no tags, clear them. Each computer's daemon keeps its own tags, so a host away gets the edit once it is back |
+| `host setup` | Open the app's window that sets up every other host like this computer: herdr-core, `sheprd-acp`, the coding agents installed here, and the repositories the window shows here (see [Setting up every host](#setting-up-every-host)). Nothing installs until the user confirms there. Prints the hosts it reads; brings up the window already open instead of another |
 | `host update [HOST \| --all]` | Ask in the app to update the Sheprd app running on an SSH or cloud host, by ID or label (default: your workspace's host), as its header's Update pill does, or with `--all` across every connected host running Sheprd and this computer; the user confirms once there (see [Updating Sheprd on other machines](#updating-sheprd-on-other-machines)). Exits 4 with the reason when nothing can update, 5 when no connected host has that name, 6 while a dialog is open, 8 for this computer without `--all`, which `update` covers |
 | `pr [status]\|checks\|comments\|open` | Your branch's pull request, on the window's selected host. `comments` needs your workspace focused. `status` also says where it sits in a GitHub stack and what merging there would do (`stack` in `--json`: its layers bottom first with a status word each, a `verdict` of `merged`, `ready`, `blocked`, or `unread` when a layer below it was not read, and for `blocked` the lowest layer read in the way and why), and its place in the merge queue (`queue`: `position`, `state`, `eta_seconds`); both are `null` when it is in none |
 | `pr create` | Open the Git popup on Create pull request for your focused local checkout. A core terminal must itself be the focused pane, not just share its workspace. The user confirms with F6 then Enter or a click. Changing checkouts cancels the action. Only then does the existing native action push the branch and create the pull request using Sheprd's GitHub sign-in, with the latest commit's subject as its title. No `gh` login or exported token is needed. The command returns when the popup opens, not when a pull request is created; follow with `pr status` after confirmation. Exits 1 when signed out, not focused, already open, or still checking the checkout, 6 while another menu, dialog, or Git operation is open, 8 for unsupported remote/non-Git checkouts |
@@ -273,6 +274,7 @@ not take it either.
 | `ports stop\|pause PORT` | Ask in the app to stop (SIGTERM, then SIGKILL a few seconds later) or pause (SIGSTOP) the processes listening on `PORT` of this computer. Nothing is signalled until the user confirms there; exits 5 when nothing of yours listens on it, 6 while a dialog is open |
 | `ports resume PORT` | Resume (SIGCONT) the paused processes listening on `PORT` of this computer; exits 5 when none is paused |
 | `usage`, `system` | Plan usage and load of the selected host: CPU, memory, disk, uptime, and its GPU and video memory when it has one and `show_gpu_load` or `show_sidebar_gpu_load` is on |
+| `capacity [--range 24h\|7d\|30d\|90d]` | Each device's CPU and memory over the range (default `30d`) from the capacity history Sheprd records while it runs, as the Usage section's Machines page shows it: one step every 30 minutes, 4 hours, a day, or 2 days, each its busiest half hour (`null` where nothing was recorded), the range's busy peak, and a verdict (`collecting`, `headroom`, `tight`, `upgrade`) with its reason. Exits 4 when no device has a host to sample |
 | `usage pick` | The agent the tab strip's Agent button would start a chat with now: the one last started or picked, unless its plan is spent or close to its limit and another installed agent's is not, with the reason when it would start another. Lists each installed agent's room (`ample`, `unknown`, `tight`, `spent`) with its use, reset, and when it runs out at its pace, as the status bar last read them; reads nothing itself. Exits 4 when no agent can start (see [Choosing the agent](rich-chat.md#choosing-the-agent)) |
 | `security` | Private vulnerability reports in triage (titles and metadata only, never their descriptions) and open Dependabot alerts of the github.com repositories the window's workspaces hold, most severe first, as the Security section last read them. Exits 4 when there are none |
 | `security open REPOSITORY ALERT\|GHSA` | Show alert `ALERT` (its number) or private report `GHSA` (its GHSA ID) of `REPOSITORY` (`owner/name`) in the Security section, beside its list: the fix, the advisory, and the dependency for an alert; the report, its advisory draft, and its conversation for a report. Only items the section lists open; nothing on GitHub changes |
@@ -506,7 +508,7 @@ sheprd machine key test-1 cmd+s
 | `remote devices` | The paired devices with their IDs, when each was last seen, whether it gets notifications, and the other machines it was paired with from here or is being paired with. JSON includes each device's optional `via` (the computer that vouched for it) and `hosts`, each with a `state` of `offered`, `allowed`, `asking`, `pending`, `paired`, or `failed`. Exits 4 when there are none |
 | `remote push-status` | How the daemon sends iPhone pushes: `off` (push relay off) or `push_relay` (through the Sheprd push relay, `push.sheprd.org`, the only way a computer sends them; a daemon from before this may say `own_key`, shown as a mode this Sheprd does not know), and how the last alert and Live Activity push went since the daemon started (`delivered`, `gone`, `limited`, `refused` with its status, `unreachable`, or `unsent`) and when, then each linked SSH or cloud host's own, asked over SSH by running its `sheprd-remote-control push-status` (nothing is installed to ask; a host without a daemon, or too old to know the verb, shows as unknown). Read-only: the push relay is turned on in Settings > Remote control, after its explanation. JSON has `enabled`, `push_relay` (the setting), `error`, `status` with `mode`, `alert`, and `live_activity` (each `at_ms` and `outcome`, absent until one went out), and `hosts` (at most 32, each `name` with its `status` or `error`, absent when no host is linked); it names no token, handle, or device. A daemon that is down or too old to answer leaves `status` null with an `error`; that alone does not say which, so `remote status` tells whether it runs |
 | `remote test-push` | Sends each paired iPhone registered for alerts one sealed test alert now, through the push relay, as the phone's own Settings > Send Test Push does, and prints one line per phone with what came of it (`delivered` means Apple took it). It only notifies the user's own phones. Exits 4 when nothing was sent (the push relay is off on the daemon, or no phone has registered for alerts) and 1 when a push failed. JSON has `mode` and `pushes`, each `device` (its name as paired) and `outcome` (`refused` adds `status`); it names no token or handle. Settings > Remote control has the same button while the push relay is on |
-| `remote pair [--address HTTPS_ORIGIN]` | Open the pairing dialog, preferring Tailscale by default. Choose an address in the dialog, or pass an exact origin from `remote status` (for example `https://100.101.102.103:7443`). The QR and its token show only there, and the user approves the phone there. An unavailable address is reported in the dialog |
+| `remote pair [--address HTTPS_ORIGIN]` | Open the pairing window (or bring the open one forward), preferring Tailscale by default. Choose an address in the window, or pass an exact origin from `remote status` (for example `https://100.101.102.103:7443`). The QR and its token show only there, and the user approves the phone there. An unavailable address is reported in the window |
 | `remote add-link` | Open Add Device > Nearby Sheprd with another computer's pairing link filled in, read from standard input (at most 8 KiB; white space a chat inserted is dropped). The link comes from that computer's Remote control > Pair device > Copy link and lets this computer pair with it through its relays from any network, without Bluetooth. It is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. Nothing is claimed until the user clicks Pair there, and the other computer's user still compares the code and clicks Allow. Works whether or not remote control is on here. Exits 2 for text that is not a pairing link |
 | `remote relays token ENDPOINT [--clear]` | Keep this computer's listen token for a private relay, read from standard input (at most 1 KiB, trimmed; 16 to 255 printable characters without spaces), or with `--clear` forget it. The token is never an argument, a terminal on standard input is refused so it is not shown, and it is never printed or logged. ENDPOINT is a relay address such as `relay.example.org`. Works whether or not the relay is in `[remote] relays` and whether remote control is on; a running daemon reconnects with it, and Sheprd offers it again to your other machines. Exits 2 for a bad address or token, or empty standard input |
 | `remote restart` | Restart the daemon from the binary beside the app, as after a rebuild or update; phones reconnect on their own. Exits 6 while the service is already changing |
@@ -827,6 +829,47 @@ minutes. Temporary terminal disconnects preserve the confirmed update and its
 deadline; removing or disabling the machine stops tracking it. If a later read
 shows the new running version, an earlier failure clears automatically. A machine
 whose Sheprd predates `update install` says so; update it there once.
+
+## Setting up every host
+
+**Set Up All Hosts…** in the app menu, or `sheprd host setup`, opens a
+window of its own that gives every other enabled SSH and cloud host what
+this computer has. The main window stays in use the whole time. It first reads this computer: the coding agents it has (Claude Code,
+Codex, Gemini CLI, OpenCode) and the Git repositories behind the folders the
+window shows here, each by its `origin` and its folder under your home. A
+repository outside your home, or whose remote is a local path, is left out.
+It then reads each host, four at a time, and lists what that host lacks,
+ticked, with how it would install:
+
+- **herdr-core**: the release's pinned build, as the device menu's
+  **Install herdr-core** does.
+- **Chats (sheprd-acp)**: the release's static build for a Linux host, or
+  this app's own build for a host like this computer, where chats there
+  look for it first. A development build never builds it from source here.
+- **Agents**: with mise when the host has mise (installing Node.js through
+  mise when the host has no npm), else with the agent's own installer
+  (Claude Code, OpenCode) or `npm install -g`. Claude Code always uses its
+  own installer. An agent the host cannot install says what it needs.
+- **Repositories**: `git clone` into the same folder under the host's home.
+  Git never asks for a password there (`GIT_TERMINAL_PROMPT=0`, and SSH in
+  batch mode unless `GIT_SSH_COMMAND` is set), so a host without access to
+  the remote fails and says so. A folder that already holds something else
+  is left alone.
+
+Untick anything you do not want, then **Install**: the ticked items install
+without further questions, four hosts at a time, each item showing its
+progress. Then each agent that a host has without a sign-in is asked for, one
+at a time: **Open sign-in** opens a tab on that host running the agent's own
+sign-in (`claude`, `codex login --device-auth`, `gemini`, or
+`opencode auth login`) in the main window, brought to the front, which
+shows a link or code to finish on this computer. The setup window stays open
+beside it: **Signed in** checks the host and moves on once it has the
+sign-in; **Skip** and **Skip this host** move on without it. The check only
+looks for the agent's credential file, its Keychain item, or its API key
+variable, and never reads what they hold. The menu item and `host setup`
+bring up the window already open, or start again once its setup ended.
+Closing the window, or **Cancel**, ends the setup and stops the installs
+still running.
 
 The remote app refuses `--confirmed` from callers that report a Herdr pane
 or terminal, so an agent there cannot pass for the user. That identity is

@@ -59,8 +59,24 @@ struct Composer: View {
     /// typed goes to the agent's terminal.
     private var readOnly: Bool { transcript.readOnly && destination == .chat }
 
+    /// The agent's suggested next message, offered while the composer is
+    /// empty and the person neither dictates nor put it away.
+    private var nextStep: NextStep.Offer? {
+        guard destination == .chat, draft.isEmpty, pictures.isEmpty, !dictation.active else { return nil }
+        return NextStep.offer(in: transcript, dismissed: model.spentNextSteps[key])
+    }
+
     var body: some View {
         VStack(spacing: 8) {
+            if let nextStep {
+                NextStepPill(
+                    text: nextStep.text,
+                    send: { sendNext(nextStep) },
+                    edit: { editNext(nextStep) },
+                    dismiss: { model.spentNextSteps[key] = nextStep.entry }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if !completions.isEmpty { completionList }
             // The field itself takes a pasted picture, so the strip shows
             // only what is attached.
@@ -80,6 +96,7 @@ struct Composer: View {
             }
         }
         .padding(.horizontal, 16).padding(.bottom, 6)
+        .animation(.snappy, value: nextStep)
         .photosPicker(isPresented: $choosingPhotos, selection: $picks, maxSelectionCount: 4, matching: .images)
         .fullScreenCover(isPresented: $takingPhoto) {
             CameraPicker { image in if let image { add(image) } }.ignoresSafeArea()
@@ -425,6 +442,19 @@ struct Composer: View {
         }
     }
 
+    /// Sends the agent's suggested next message as the send button would.
+    private func sendNext(_ offer: NextStep.Offer) {
+        draft = offer.text
+        sendPrompt()
+    }
+
+    /// Puts the suggested next message in the field to change first.
+    private func editNext(_ offer: NextStep.Offer) {
+        model.spentNextSteps[key] = offer.entry
+        draft = offer.text
+        focused = true
+    }
+
     /// Clears the composer and shows the prompt as sending at once; the
     /// pictures still uploading finish before the prompt goes out.
     private func sendPrompt() {
@@ -435,6 +465,9 @@ struct Composer: View {
             sendToTerminal(text, pictures: sentPictures)
             return
         }
+        // Answered: the suggestion does not come back while the chat has
+        // yet to show the prompt.
+        if let offer = NextStep.offer(in: transcript) { model.spentNextSteps[key] = offer.entry }
         draft = ""
         pictures = []
         dictation.reset()

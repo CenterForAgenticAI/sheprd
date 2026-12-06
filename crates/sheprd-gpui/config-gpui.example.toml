@@ -112,6 +112,11 @@ show_device_icons = true
 # on its sidebar row. Connected remote hosts are read over SSH every couple of
 # seconds; false stops all sampling. Also under Settings > Status bar.
 show_system_load = true
+# Keep 90 days of each connected host's half-hourly CPU and memory busy peaks
+# for the Usage section's Machines page (state directory, capacity.json).
+# Unset, it follows show_system_load. true keeps hosts sampled even with
+# show_system_load off; false stops recording, and what is recorded stays.
+# record_capacity = true
 # GPU and video memory, from nvidia-smi, the amdgpu driver, or ioreg on a Mac.
 # show_gpu_load shows the selected host's in the status bar (Settings > Status
 # bar); show_sidebar_gpu_load shows each host's on a sidebar line under its

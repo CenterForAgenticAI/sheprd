@@ -38,8 +38,11 @@ extension Home.Workspace {
 }
 
 extension Home {
-    /// Whether `other` differs from this home in its load alone.
+    /// Whether `other` differs from this home in its load's usage alone.
+    /// The core count and memory total are the computer's page's to show
+    /// offline, so a home that brings them first, or changes them, differs.
     public func sameApartFromLoad(_ other: Home) -> Bool {
+        guard load?.cores == other.load?.cores, load?.memoryBytes == other.load?.memoryBytes else { return false }
         var other = other
         other.load = load
         return other == self

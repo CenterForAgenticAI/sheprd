@@ -605,6 +605,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-rail",
+        "settings-chat-rail",
+        "settings-chat-rail-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-full-width",
         "settings-chat-full-width",
         "settings-chat-full-width-description",

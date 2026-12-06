@@ -37,6 +37,7 @@ impl SheprdWindow {
             let painter = Painter {
                 theme: &self.theme,
                 name,
+                pane: None,
                 size: self.config.ui.size,
                 ring: self.mod_ring(Region::StatusBar),
             };
@@ -87,6 +88,7 @@ impl SheprdWindow {
             let painter = Painter {
                 theme: &self.theme,
                 name,
+                pane: None,
                 size: self.config.ui.size,
                 ring: self.mod_ring(Region::Sidebar),
             };
@@ -134,18 +136,61 @@ impl SheprdWindow {
         (self.chrome_region == Some(region)).then(|| rgb(self.theme.primary()))
     }
 
-    /// Runs what a mod's control asks for: a catalog command, as the
-    /// palette runs it, or a message to the mod's `update`.
+    /// Renders a chat rail's Luau [`Node`] tree for `pane_id`.
+    pub(crate) fn render_chat_rail_node(
+        &self,
+        pane_id: &str,
+        tree: &Node,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let painter = Painter {
+            theme: &self.theme,
+            name: CHAT_RAIL_TARGET,
+            pane: Some(pane_id),
+            size: self.config.ui.size,
+            ring: None,
+        };
+        painter.node(tree, &format!("chat-rail-{pane_id}"), Axis::Column, cx)
+    }
+
+    /// Runs what a mod's control asks for: a catalog command, a chat action,
+    /// opening a URL, or a message to the mod's `update`.
     pub(crate) fn mod_action(
         &mut self,
         name: &str,
+        pane: Option<&str>,
         action: &Action,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match action {
             Action::Command(command) => self.run_mod_command(*command, window, cx),
-            Action::Message(msg) => self.send_to_mod(name, msg.clone(), cx),
+            Action::Message(msg) => {
+                if name == CHAT_RAIL_TARGET
+                    && let Some(pane_id) = pane
+                {
+                    self.send_to_chat_rail(pane_id, msg.clone(), cx);
+                } else {
+                    self.send_to_mod(name, msg.clone(), cx);
+                }
+            }
+            Action::ChatInspect(call_id) => {
+                let target = pane
+                    .map(str::to_owned)
+                    .or_else(|| self.focused_chat_pane_id(window, cx));
+                if let Some(pane_id) = target {
+                    self.go_to_chat_call(&pane_id, call_id, cx);
+                }
+            }
+            Action::ChatStop(call_id) => {
+                let target = pane
+                    .map(str::to_owned)
+                    .or_else(|| self.focused_chat_pane_id(window, cx));
+                if let Some(pane_id) = target {
+                    self.stop_chat_activity(&pane_id, call_id, cx);
+                }
+            }
+            Action::OpenUrl(url) => self.open_mod_external_url(url, cx),
         }
     }
 
@@ -172,7 +217,7 @@ impl SheprdWindow {
         let Ok(url) = crate::browser::WebUrl::try_from(url) else {
             return;
         };
-        if crate::browser::EMBEDDED {
+        if crate::browser::embedded() {
             // The tab opens in the window, which a mod app would cover.
             self.leave_mod_app(window, cx);
             self.open_browser_tab(Some(url), window, cx);
@@ -182,9 +227,12 @@ impl SheprdWindow {
     }
 }
 
+const CHAT_RAIL_TARGET: &str = "\0chat-rail";
+
 pub(super) struct Painter<'a> {
     pub(super) theme: &'a Theme,
     pub(super) name: &'a str,
+    pub(super) pane: Option<&'a str>,
     pub(super) size: f32,
     /// The focus ring's color while the place's region holds the keyboard;
     /// controls are tab stops then, and Enter or Space uses one.
@@ -239,6 +287,7 @@ impl Painter<'_> {
                 .when(text.weight == Weight::Bold, |el| {
                     el.font_weight(FontWeight::BOLD)
                 })
+                .when(text.strike, |el| el.line_through())
                 .when(text.truncate, |el| {
                     el.min_w_0()
                         .overflow_hidden()
@@ -263,14 +312,21 @@ impl Painter<'_> {
             }
             Node::Button(button) => {
                 let color = tone(theme, button.tone);
+                let icon_only = button.label.is_none();
                 let mut element = div()
-                    .id(SharedString::from(format!("{id}-button")))
+                    .id(SharedString::from(
+                        button.id.clone().unwrap_or_else(|| format!("{id}-button")),
+                    ))
+                    .when_some(button.id.clone(), |el, selector| {
+                        el.debug_selector(move || selector.clone())
+                    })
                     .role(Role::Button)
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap(px(4.))
-                    .px(px(6.))
+                    .px(px(if icon_only { 3. } else { 6. }))
+                    .when(icon_only, |el| el.py(px(2.)))
                     .rounded(px(crate::config::corners::SMALL))
                     .text_color(if button.disabled {
                         rgb(theme.muted)
@@ -279,17 +335,23 @@ impl Painter<'_> {
                     })
                     .children(button.icon.as_ref().map(|icon| self.icon(icon, color)))
                     .children(button.label.clone().map(SharedString::from));
-                if let Some(label) = &button.label {
+                if let Some(label) = button.aria_label.as_ref().or(button.label.as_ref()) {
                     element = element.aria_label(SharedString::from(label.clone()));
                 }
                 if !button.disabled {
-                    let (name, action) = (self.name.to_owned(), button.action.clone());
+                    let (name, pane, action) = (
+                        self.name.to_owned(),
+                        self.pane.map(str::to_owned),
+                        button.action.clone(),
+                    );
                     element = self
                         .stop(element)
                         .cursor_pointer()
                         .hover(|style| style.bg(rgb(theme.active)))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.mod_action(&name, &action, window, cx);
+                            cx.stop_propagation();
+                            this.mod_action(&name, pane.as_deref(), &action, window, cx);
                         }));
                 }
                 element.into_any_element()
@@ -314,45 +376,71 @@ impl Painter<'_> {
                 .into_any_element(),
             Node::Link(link) => {
                 let url = link.url.clone();
-                self.stop(div().id(SharedString::from(format!("{id}-link"))))
-                    .role(Role::Link)
-                    .cursor_pointer()
-                    .text_color(accent(theme))
-                    .hover(|style| style.underline())
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.open_mod_link(&url, window, cx);
-                    }))
-                    .child(SharedString::from(link.label.clone()))
-                    .into_any_element()
+                self.stop(
+                    div()
+                        .id(SharedString::from(
+                            link.id.clone().unwrap_or_else(|| format!("{id}-link")),
+                        ))
+                        .when_some(link.id.clone(), |el, selector| {
+                            el.debug_selector(move || selector.clone())
+                        }),
+                )
+                .role(Role::Link)
+                .cursor_pointer()
+                .text_color(accent(theme))
+                .hover(|style| style.underline())
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.open_mod_link(&url, window, cx);
+                }))
+                .child(SharedString::from(link.label.clone()))
+                .into_any_element()
             }
             Node::Toggle(toggle) => {
-                let (name, msg) = (self.name.to_owned(), toggle.msg.clone());
+                let (name, pane, msg) = (
+                    self.name.to_owned(),
+                    self.pane.map(str::to_owned),
+                    toggle.msg.clone(),
+                );
                 let on = toggle.on;
                 let track = if on { accent(theme) } else { rgb(theme.active) };
-                self.stop(div().id(SharedString::from(format!("{id}-toggle"))))
-                    .role(Role::Switch)
-                    .aria_toggled(on.into())
-                    .aria_label(SharedString::from(toggle.label.clone()))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                self.stop(
+                    div()
+                        .id(SharedString::from(
+                            toggle.id.clone().unwrap_or_else(|| format!("{id}-toggle")),
+                        ))
+                        .when_some(toggle.id.clone(), |el, selector| {
+                            el.debug_selector(move || selector.clone())
+                        }),
+                )
+                .role(Role::Switch)
+                .aria_toggled(on.into())
+                .aria_label(SharedString::from(toggle.label.clone()))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    if name == CHAT_RAIL_TARGET
+                        && let Some(pane_id) = pane.as_deref()
+                    {
+                        this.send_to_chat_rail(pane_id, msg.clone(), cx);
+                    } else {
                         this.send_to_mod(&name, msg.clone(), cx);
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .w(px(22.))
-                            .h(px(12.))
-                            .p(px(2.))
-                            .rounded_full()
-                            .bg(track)
-                            .when(on, |el| el.justify_end())
-                            .child(div().size(px(8.)).rounded_full().bg(rgb(theme.foreground))),
-                    )
-                    .child(SharedString::from(toggle.label.clone()))
-                    .into_any_element()
+                    }
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .w(px(22.))
+                        .h(px(12.))
+                        .p(px(2.))
+                        .rounded_full()
+                        .bg(track)
+                        .when(on, |el| el.justify_end())
+                        .child(div().size(px(8.)).rounded_full().bg(rgb(theme.foreground))),
+                )
+                .child(SharedString::from(toggle.label.clone()))
+                .into_any_element()
             }
             Node::Tooltip(tooltip) => {
                 let text = SharedString::from(tooltip.text.clone());
@@ -392,18 +480,11 @@ impl Painter<'_> {
             Gap::Normal => 8.,
             Gap::Large => 14.,
         };
-        div()
-            .flex()
-            .when(axis == Axis::Column, |el| el.flex_col())
-            .map(|el| match container.align {
-                Align::Stretch => el,
-                Align::Start => el.items_start(),
-                Align::Center => el.items_center(),
-                Align::End => el.items_end(),
-            })
-            .gap(px(gap))
-            .min_w_0()
-            .children(container.children.iter().enumerate().map(|(index, child)| {
+        let children: Vec<AnyElement> = container
+            .children
+            .iter()
+            .enumerate()
+            .map(|(index, child)| {
                 let element = self.node(child, &format!("{id}-{index}"), axis, cx);
                 // In a row, children keep their natural width so text never
                 // wraps a letter at a time; only text asked to truncate, and
@@ -415,6 +496,61 @@ impl Painter<'_> {
                 } else {
                     element
                 }
+            })
+            .collect();
+        let active = self.theme.active;
+        let base = div()
+            .flex()
+            .when(axis == Axis::Column, |el| el.flex_col())
+            .map(|el| match container.align {
+                Align::Stretch => el,
+                Align::Start => el.items_start(),
+                Align::Center => el.items_center(),
+                Align::End => el.items_end(),
+            })
+            .gap(px(gap))
+            .min_w_0()
+            .when_some(container.id.clone(), |el, selector| {
+                el.debug_selector(move || selector.clone())
+            })
+            .children(children);
+        let Some(action) = container.action.clone() else {
+            return base.into_any_element();
+        };
+        let name = self.name.to_owned();
+        let pane = self.pane.map(str::to_owned);
+        let element_id = container
+            .id
+            .clone()
+            .unwrap_or_else(|| format!("{id}-action"));
+        let invoke =
+            move |this: &mut SheprdWindow, window: &mut Window, cx: &mut Context<SheprdWindow>| {
+                this.mod_action(&name, pane.as_deref(), &action, window, cx);
+            };
+        let mut interactive = self.stop(base.id(SharedString::from(element_id)));
+        if let Some(expanded) = container.expanded {
+            interactive = crate::accessibility::expandable(
+                interactive,
+                expanded,
+                cx.entity().downgrade(),
+                invoke.clone(),
+            );
+        }
+        if let Some(label) = &container.aria_label {
+            interactive = interactive.aria_label(SharedString::from(label.clone()));
+        }
+        interactive
+            .role(Role::Button)
+            .mx(px(-4.))
+            .px(px(4.))
+            .py(px(2.))
+            .rounded(px(crate::config::corners::SMALL))
+            .cursor_pointer()
+            .hover(move |style| style.bg(rgb(active)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                cx.stop_propagation();
+                invoke(this, window, cx);
             }))
             .into_any_element()
     }

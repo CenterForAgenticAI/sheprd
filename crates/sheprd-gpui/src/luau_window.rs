@@ -10,7 +10,7 @@ use {
     futures_lite::future::or,
     moonframe::{
         Data, Handle, HostView, Moonframe, Native, ViewInit,
-        gpui_kit::{prelude::*, *},
+        gpui_kit::{component::window_paddings, prelude::*, *},
     },
     serde_json::Value,
     std::{
@@ -684,20 +684,46 @@ fn terminal_keys() -> [KeyBinding; 2] {
 
 impl HostView for SheprdRegion {}
 
+/// The visible window frame inside any client-side shadow margin.
+///
+/// On Linux compositors without server-side decorations (such as GNOME
+/// Wayland), Moonframe's `WindowBorder` pads untiled edges with a transparent
+/// shadow band. Anchoring the window overlay to this frame keeps Edge Light,
+/// toasts, and backdrops flush with the visible window instead of floating in
+/// the shadow margin.
+fn overlay_bounds(window: &Window) -> Bounds<Pixels> {
+    overlay_bounds_for(window.viewport_size(), window_paddings(window))
+}
+
+fn overlay_bounds_for(viewport: Size<Pixels>, paddings: Edges<Pixels>) -> Bounds<Pixels> {
+    let width = (viewport.width - paddings.left - paddings.right).max(px(0.));
+    let height = (viewport.height - paddings.top - paddings.bottom).max(px(0.));
+    Bounds::new(point(paddings.left, paddings.top), size(width, height))
+}
+
+fn anchored_overlay(bounds: Bounds<Pixels>, overlay: impl IntoElement) -> Deferred {
+    deferred(
+        anchored()
+            .position_mode(AnchoredPositionMode::Window)
+            .position(bounds.origin)
+            .child(
+                div()
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .child(overlay),
+            ),
+    )
+}
+
 impl Render for SheprdRegion {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // Menus and toasts use window coordinates and cover every region. They
         // are painted here rather than placed by Luau: they are not part of the
         // layout, and as an element they would cover it for Inspect.
-        let overlay = self.overlay.clone().map(|overlay| {
-            let size = window.viewport_size();
-            deferred(
-                anchored()
-                    .position_mode(AnchoredPositionMode::Window)
-                    .position(point(px(0.), px(0.)))
-                    .child(div().w(size.width).h(size.height).child(overlay)),
-            )
-        });
+        let overlay = self
+            .overlay
+            .clone()
+            .map(|overlay| anchored_overlay(overlay_bounds(window), overlay));
         // `Terminal` keeps Moonframe's Escape off: it belongs to the terminal.
         native_region::NativeRegion(
             div()

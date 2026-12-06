@@ -36,7 +36,6 @@ impl TabId {
 impl TabId {
     /// The `n`th page a chat shows in a message. Store tabs count up from
     /// one, so these count down from the top and the two never meet.
-    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) const fn panel(n: u64) -> Self {
         Self(u64::MAX - n)
     }
@@ -46,7 +45,6 @@ impl TabId {
     }
 
     /// Whether this is a chat's page rather than a store tab.
-    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) const fn is_panel(self) -> bool {
         self.0 > u64::MAX / 2
     }

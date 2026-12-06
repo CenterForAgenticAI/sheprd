@@ -346,9 +346,19 @@ automatically, and an already launched trusted script cannot be undone by
 cancelling its reply. Checkpoint reads/diffs and `scripts list` need the full
 CLI installed on the host.
 
-On Linux, background web tabs offer a button to open the system browser.
-An explicit `--focus` opens the web address there immediately. Local files
-and annotations require an embedded browser.
+On Linux, behavior depends on the window's display server (`sheprd status`
+reports `browser_tabs: true` when embedded pages are active):
+
+- **X11 and XWayland** (e.g. an X11 session, or launching with `WAYLAND_DISPLAY=""`):
+  web addresses and local files open in embedded WebKitGTK tabs beside
+  terminals, with `--beside`, reload, `herdr-preview://`, `/.herdr/` kit,
+  `herdr.send`, zoom, history, text extraction, and annotations (matching
+  Windows; page screenshots remain macOS-only).
+- **Wayland**: background web tabs offer a button to open the system browser,
+  and `--focus` opens a web address there immediately. Local files (HTML,
+  Markdown, and `/.herdr/` explainer kit pages) are served over a per-page
+  loopback URL and open in the system browser; `herdr.send` works from those
+  pages and asks for confirmation in Sheprd before anything reaches an agent.
 
 Run `sheprd browser --help` for the full usage.
 

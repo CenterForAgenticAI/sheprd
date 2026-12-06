@@ -95,7 +95,6 @@ impl Page {
             Self::PrMerge => fl!("menu-page-merge-pull-request"),
             Self::PrQueue => fl!("menu-page-merge-queue"),
             Self::PrReview => fl!("menu-page-pull-request"),
-            Self::RemoteControl => fl!("menu-page-remote-control"),
             Self::RemoteDevices => fl!("menu-page-remote-control-phones"),
             Self::RemoteHostAsk => fl!("menu-page-pair-another-machine"),
             Self::RemoteUpdate => fl!("menu-page-update-remote-sheprd"),

@@ -38,7 +38,7 @@ fn px0_opens_in_the_active_group_without_browser_chrome(cx: &mut gpui::TestAppCo
         .unwrap();
     });
     let id = cx.update(|window, cx| view.update(cx, |view, cx| view.open_px0(None, window, cx)));
-    if !super::super::EMBEDDED {
+    if !super::super::embedded() {
         assert!(id.is_none());
         return;
     }

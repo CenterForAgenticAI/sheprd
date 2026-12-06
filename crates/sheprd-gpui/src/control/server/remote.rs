@@ -5,7 +5,7 @@
 //! confirms the revoke; neither happens from here. A listen token is the
 //! user's own, piped by them, so it is kept without asking, and never
 //! answered back or logged.
-use super::{Watches, in_free_window, settings::answer_when_done, socket, window_for};
+use super::{Watches, in_free_window, in_window, settings::answer_when_done, socket, window_for};
 use crate::{
     control::protocol::{
         Call, ErrorCode, Response,
@@ -55,19 +55,14 @@ pub(super) fn serve(
             }
         }));
     }
+    // Pairing has a window of its own, so a dialog in this one is no bar.
     if let RemoteOp::Pair { address } = op {
-        return incoming.respond(in_free_window(&caller, cx, |view, window, cx| {
+        return incoming.respond(in_window(&caller, cx, |view, _, cx| {
             if !enabled {
                 return Response::error(ErrorCode::Failed, OFF);
             }
-            if view.open_remote_pairing_at(address, window, cx) {
-                Response::done("Showing the pairing dialog in Sheprd; the device is approved there")
-            } else {
-                Response::error(
-                    ErrorCode::WindowBusy,
-                    "A dialog is open in the window; close it first",
-                )
-            }
+            view.open_remote_pairing_at(address, cx);
+            Response::done("Showing the pairing window in Sheprd; the device is approved there")
         }));
     }
     if let RemoteOp::Share { pane } = op {
