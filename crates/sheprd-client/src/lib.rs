@@ -86,6 +86,7 @@ pub use event::ClientEvent;
 pub use forward::{ForwardEvent, PortForward, SharedForward, preferred_local_port};
 pub use handle::{Client, ClientHandle};
 pub use host_theme::HostTheme;
+pub use limits::COMMAND_TIMEOUT;
 pub use liveness::Suspicion;
 pub use local_network::{LocalNetworkAccess, local_network_access, wait_for_local_network};
 pub use method::Method;

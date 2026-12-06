@@ -174,6 +174,22 @@ impl Store {
         true
     }
 
+    /// Forgets the retained projects named by scope and sidebar id, saving
+    /// once; how many went. Only the reopen entries go, never a folder.
+    pub(crate) fn forget_closed_projects(&mut self, named: &[(Scope, String)]) -> usize {
+        let before = self.closed_projects.len();
+        self.closed_projects.retain(|project| {
+            !named
+                .iter()
+                .any(|(scope, id)| project.scope == scope.as_str() && project.id == *id)
+        });
+        let forgotten = before - self.closed_projects.len();
+        if forgotten > 0 {
+            self.persist_closed_projects();
+        }
+        forgotten
+    }
+
     /// Forgets the retained project of a folder and keeps the close in
     /// flight from remembering it again: an explicit close leaves no row.
     pub(crate) fn suppress_project_close(
@@ -240,5 +256,22 @@ impl Store {
                 projects: self.closed_projects.clone(),
             });
         }
+    }
+}
+
+impl ClosedProject {
+    /// Whether this project belongs to the repository at `repo`, an
+    /// absolute path naming its Git directory, the main checkout holding
+    /// that `.git` directory, or this project's own folder.
+    pub(crate) fn in_repository(&self, repo: &Path) -> bool {
+        if Path::new(&self.cwd) == repo {
+            return true;
+        }
+        let Some(tree) = &self.worktree else {
+            return false;
+        };
+        let key = Path::new(&tree.key);
+        key == repo
+            || (key.file_name().is_some_and(|name| name == ".git") && key.parent() == Some(repo))
     }
 }
