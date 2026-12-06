@@ -442,7 +442,11 @@ pub(crate) struct CoreTerminals {
     /// Other hosts' cores, by the scope of their workspaces.
     remote: HashMap<Scope, hosts::Remote>,
     /// A shell starting, and what for.
-    starting: Option<(Purpose, Host, Started)>,
+    starting: Option<start::Starting>,
+    /// Keeps queued spawns in `wanted` during unit tests so providers such as
+    /// local tmux do not launch real child processes.
+    #[cfg(test)]
+    pause_spawns: bool,
     tabs: HashMap<TabId, TabPanes>,
     /// Terminals a kill did not reach, as when the connection dropped while
     /// it was sent, put back to end once their core answers again. Every

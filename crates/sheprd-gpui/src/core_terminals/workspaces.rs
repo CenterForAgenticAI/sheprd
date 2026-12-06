@@ -95,11 +95,9 @@ impl SheprdWindow {
         );
     }
 
-    /// [`Self::new_kept_workspace`] with a chat with `agent` in `cwd` in a
-    /// tab after its shell's, shown once it starts. The shell is asked for
-    /// first, so the checkout keeps a usable tab whether the chat is
-    /// refused here or fails as it starts, as a Herdr 1 chat leaves its
-    /// shell. Answers why a chat was refused.
+    /// [`Self::new_kept_workspace`] whose first tab is a chat with `agent` in
+    /// `cwd`. A chat that is refused here leaves a shell in its place and
+    /// answers why.
     pub(crate) fn new_kept_chat_workspace(
         &mut self,
         agent: sheprd_chat_protocol::Agent,
@@ -111,32 +109,35 @@ impl SheprdWindow {
             return Ok(());
         };
         let scope = scope_of(self);
-        let spawn = Spawn {
-            cwd: Some(cwd.clone()),
-            ..Spawn::default()
-        };
-        self.start_core_program(
-            Purpose::Tab {
-                focus: true,
-                group: None,
-                scope: scope.clone(),
-                workspace: id.clone(),
-            },
-            spawn,
-            cx,
-        );
-        self.start_core_chat_tab(
+        let started = self.start_core_chat_tab(
             agent,
             Purpose::Tab {
                 focus: true,
-                scope,
-                workspace: id,
+                scope: scope.clone(),
+                workspace: id.clone(),
                 group: None,
             },
-            Some(cwd),
+            Some(cwd.clone()),
             None,
             cx,
-        )
+        );
+        if started.is_err() {
+            let spawn = Spawn {
+                cwd: Some(cwd),
+                ..Spawn::default()
+            };
+            self.start_core_program(
+                Purpose::Tab {
+                    focus: true,
+                    group: None,
+                    scope,
+                    workspace: id,
+                },
+                spawn,
+                cx,
+            );
+        }
+        started
     }
 
     /// Keeps a new workspace for a checkout at `cwd` whose first tab shows

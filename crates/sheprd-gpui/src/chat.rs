@@ -329,12 +329,7 @@ impl Route {
     }
 }
 
-/// The remote `/bin/sh` script that runs the first `sheprd-acp` found with
-/// `args`, or says where it looked and exits 127. `args` must be shell-safe;
-/// callers nesting this script in another shell must quote the complete script.
-/// Static paths are checked before `command -v` so normal launches fork no
-/// subshells.
-pub(crate) fn remote_program_script(args: &str) -> String {
+fn remote_program_script_with(args: &str, missing: &str) -> String {
     let installed = crate::remote::links::install::chat_path(crate::APP_VERSION);
     let dirs = |program: &str| -> String {
         REMOTE_PROGRAM_DIRS
@@ -350,7 +345,28 @@ pub(crate) fn remote_program_script(args: &str) -> String {
          p=\"$(command -v sheprd-acp)\" && [ -x \"$p\" ] && exec \"$p\" {args}; \
          for p in {herdr_dirs}; do [ -x \"$p\" ] && exec \"$p\" {args}; done; \
          p=\"$(command -v herdr-acp)\" && [ -x \"$p\" ] && exec \"$p\" {args}; \
-         echo \"sheprd-acp is not installed here: install it in ~/.herdr/bin\" >&2; exit 127"
+         echo \"sheprd-acp is not installed here: install it in ~/.herdr/bin\" >&2; {missing}"
+    )
+}
+
+/// The remote `/bin/sh` script that runs the first `sheprd-acp` found with
+/// `args`, or says where it looked and exits 127. `args` must be shell-safe;
+/// callers nesting this script in another shell must quote the complete script.
+/// Static paths are checked before `command -v` so normal launches fork no
+/// subshells.
+pub(crate) fn remote_program_script(args: &str) -> String {
+    remote_program_script_with(args, "exit 127")
+}
+
+/// [`remote_program_script`] for an interactive terminal tab (Herdr 2 or tmux)
+/// with no outer shell: when `sheprd-acp` is missing on the remote host, prints
+/// the install hint and execs a login shell in place instead of leaving an
+/// exited tab.
+pub(crate) fn remote_interactive_program_script(args: &str) -> String {
+    remote_program_script_with(
+        args,
+        // i18n: data
+        "if [ -n \"${SHELL:-}\" ] && [ -x \"$SHELL\" ]; then exec \"$SHELL\" -l; fi; exec /bin/sh",
     )
 }
 
