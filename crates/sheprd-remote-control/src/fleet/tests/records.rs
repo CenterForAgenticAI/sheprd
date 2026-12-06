@@ -50,6 +50,60 @@ fn a_host_paired_after_the_fleet_wrote_it_is_kept() {
 }
 
 #[test]
+fn a_host_paired_here_follows_the_relays_its_signed_record_names() {
+    let dir = tempfile::tempdir().unwrap();
+    // Paired over Bluetooth while it listened on one relay, since banned.
+    let paired = record("identity-one", false);
+    let id = paired.id().unwrap();
+    paired.save(dir.path(), &keys()).unwrap();
+    let known_hosts = std::fs::read(sheprd_client::relay_host::known_hosts(
+        dir.path(),
+        &sheprd_client::relay_host::host_name(&id),
+    ))
+    .unwrap();
+    let relays: Vec<String> = [
+        "https://sfo3.relay.example.org",
+        "https://relay.example.org",
+        "https://ams3.relay.example.org",
+    ]
+    .map(str::to_owned)
+    .into();
+    let mut fleet = record("identity-one", true);
+    fleet.relays.clone_from(&relays);
+    grants::write_records(
+        dir.path(),
+        &[(fleet.clone(), vec!["ssh-ed25519 OTHER".to_owned()])],
+        &grants::Routes::default(),
+    )
+    .unwrap();
+    let kept = Record::load(dir.path(), &id).unwrap();
+    // Only the relays move: pairing still owns the record, its identity,
+    // and its host keys.
+    assert_eq!(kept.relays, relays);
+    assert_eq!(
+        Record {
+            relays: paired.relays.clone(),
+            ..kept
+        },
+        paired
+    );
+    assert_eq!(
+        std::fs::read(sheprd_client::relay_host::known_hosts(
+            dir.path(),
+            &sheprd_client::relay_host::host_name(&id),
+        ))
+        .unwrap(),
+        known_hosts
+    );
+
+    // Another identity on the route is not the machine paired here.
+    let mut other = record("identity-two", true);
+    other.relays = vec!["https://elsewhere.example.org".into()];
+    grants::write_records(dir.path(), &[(other, keys())], &grants::Routes::default()).unwrap();
+    assert_eq!(Record::load(dir.path(), &id).unwrap().relays, relays);
+}
+
+#[test]
 fn a_route_whose_owner_is_unclear_keeps_its_last_record() {
     let dir = tempfile::tempdir().unwrap();
     let kept = record("identity-one", true);
