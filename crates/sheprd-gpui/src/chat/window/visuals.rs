@@ -63,7 +63,7 @@ impl SheprdWindow {
 
     /// The keys of the panes on screen that could show a chat, attached
     /// or not, so discovery attaches them before any other.
-    pub(in crate::chat) fn on_screen_chat_panes(&self, cx: &App) -> Vec<String> {
+    pub(crate) fn on_screen_chat_panes(&self, cx: &App) -> Vec<String> {
         let primary = self.primary_group();
         let groups = self.drawn_group_slots();
         let terminal_shown = self.live.surface_ready()
