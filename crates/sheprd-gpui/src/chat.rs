@@ -87,10 +87,7 @@ pub(super) fn millis_since(since: std::time::Instant) -> u64 {
 }
 pub(crate) use convert::Error as ConvertError;
 pub(crate) use pick::short_text;
-pub(crate) use start::{
-    AgentChoice, Error as StartError, PROGRAM_ENV, Program, locate as start_program, shell_words,
-    takes_briefs,
-};
+pub(crate) use start::{AgentChoice, Error as StartError, PROGRAM_ENV, Program, shell_words};
 
 use sheprd_chat_protocol::{ByeReason, EndpointId};
 use std::io;

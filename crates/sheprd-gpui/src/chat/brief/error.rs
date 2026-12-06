@@ -19,8 +19,6 @@ pub enum Error {
     NotRemote,
     #[error("Could not ask the chat's host whether its sheprd-acp takes briefs")]
     Probe(#[source] std::io::Error),
-    #[error("This computer's sheprd-acp predates briefs; update Sheprd to start a chat with one")]
-    Unsupported,
     #[error("Could not write the brief's file")]
     Write(#[source] std::io::Error),
     // keep-sorted end

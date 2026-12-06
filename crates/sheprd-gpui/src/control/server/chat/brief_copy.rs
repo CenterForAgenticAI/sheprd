@@ -105,8 +105,7 @@ pub(super) fn copy(
 /// failed.
 pub(super) fn refusal(error: &brief::Error) -> Response {
     let code = match error {
-        brief::Error::Unsupported
-        | brief::Error::HostUnsupported
+        brief::Error::HostUnsupported
         | brief::Error::Probe(_)
         | brief::Error::Copy(_)
         | brief::Error::CopyPath

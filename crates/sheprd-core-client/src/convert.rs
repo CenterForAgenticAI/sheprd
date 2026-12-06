@@ -63,6 +63,17 @@ pub fn movable(info: &TerminalInfo) -> Result<Agent, convert::Error> {
     Ok(agent)
 }
 
+/// [`movable`] for a tmux pane, where only Claude Code moves: tmux reports
+/// no agent status, and only Claude keeps a record of its own that says
+/// whether it is between turns.
+pub fn movable_in_tmux(info: &TerminalInfo) -> Result<Agent, convert::Error> {
+    let agent = movable(info)?;
+    if agent != Agent::Claude {
+        return Err(convert::Error::Unsupported(agent));
+    }
+    Ok(agent)
+}
+
 /// Whether the terminal's agent may move now: movable, and between turns.
 pub fn check(info: &TerminalInfo) -> Result<Agent, convert::Error> {
     let agent = movable(info)?;

@@ -55,6 +55,8 @@ pub enum Error {
     /// The brief must first be copied to this host, where the chat runs.
     #[error("the brief is not on the chat's host")]
     BriefHost(sheprd_client::ConnectTarget),
+    #[error("this computer's sheprd-acp predates briefs; update Sheprd to start a chat with one")]
+    BriefUnsupported,
     #[error("ACP chats are off in Settings")]
     Disabled,
     #[error("the chat's command cannot be typed into a shell")]
@@ -405,6 +407,16 @@ impl SheprdWindow {
         Some((agent, Settings::of(agent, transcript)))
     }
 
+    /// This computer's program, refused when a brief starts the chat and it
+    /// predates briefs: it would refuse the brief's option and start nothing.
+    pub(crate) fn local_brief_program(&self) -> Result<PathBuf, Error> {
+        let program = self.chats.program.found()?.to_owned();
+        if self.chats.brief.is_some() && !self.chats.program_briefs {
+            return Err(Error::BriefUnsupported);
+        }
+        Ok(program)
+    }
+
     pub(crate) fn chat_starting(&self) -> bool {
         self.chats.starting.is_some()
     }
@@ -453,7 +465,7 @@ impl SheprdWindow {
                 return Err(Error::ResumeRemote);
             }
             super::Route::Ssh(_) | super::Route::Remote(_) => None,
-            super::Route::Local => Some(self.chats.program.found()?.to_owned()),
+            super::Route::Local => Some(self.local_brief_program()?),
         };
         if self.script_slot_busy() {
             return Err(Error::SlotBusy);

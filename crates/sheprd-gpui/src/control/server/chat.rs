@@ -399,13 +399,9 @@ pub(super) fn serve_parked(
     let written = brief_copy::Slot::default();
     written.fill(
         async move {
-            // The program found here is the one the chat runs; an older
-            // one would refuse the brief's option and start nothing.
-            if crate::chat::start_program()
-                .is_some_and(|program| !crate::chat::takes_briefs(&program))
-            {
-                return Err(crate::chat::brief::Error::Unsupported);
-            }
+            // Whether the program takes briefs is asked of the one the chat
+            // runs: this computer's when it starts here (`BriefUnsupported`),
+            // the host's before a copy goes there.
             let mut brief = Brief::write(&prompt, None)?;
             brief.parent = parent;
             if let Some(owner) = &brief.parent {
@@ -465,6 +461,7 @@ fn start_code(error: &crate::chat::StartError) -> ErrorCode {
     match error {
         StartError::AgentMissing(_)
         | StartError::BriefHost(_)
+        | StartError::BriefUnsupported
         | StartError::ResumeRemote
         | StartError::Disabled
         | StartError::Line

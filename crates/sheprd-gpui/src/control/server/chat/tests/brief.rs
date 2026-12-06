@@ -69,6 +69,10 @@ fn a_refused_brief_start_exits_as_unsupported() {
         )),
         ErrorCode::Unsupported
     );
+    assert_eq!(
+        start_code(&crate::chat::StartError::BriefUnsupported),
+        ErrorCode::Unsupported
+    );
 }
 
 /// A start that would need its brief copied to another host, asked where
@@ -146,7 +150,6 @@ fn a_brief_that_cannot_reach_its_host_is_unsupported() {
         Error::HostUnsupported,
         Error::Probe(std::io::ErrorKind::TimedOut.into()),
         Error::CopyPath,
-        Error::Unsupported,
     ] {
         assert_eq!(
             code(&brief_copy::refusal(&error)),

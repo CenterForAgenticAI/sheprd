@@ -381,8 +381,10 @@ impl SheprdWindow {
         if self.chats.resume.is_none() {
             spawn.cwd = cwd;
         }
+        if !self.start_core_program(purpose, spawn, cx) {
+            return Err(super::StartError::SlotBusy);
+        }
         self.chats.last_started = Some(agent);
-        self.start_core_program(purpose, spawn, cx);
         Ok(())
     }
 
@@ -420,7 +422,7 @@ impl SheprdWindow {
             }
         }
         let program = if route == Route::Local {
-            Some(self.chats.program.found()?.to_owned())
+            Some(self.local_brief_program()?)
         } else if self.chats.resume.is_some() {
             return Err(super::StartError::ResumeRemote);
         } else {

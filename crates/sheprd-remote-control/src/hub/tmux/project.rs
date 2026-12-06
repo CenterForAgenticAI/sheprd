@@ -222,7 +222,7 @@ fn terminal(
         // tmux reports no agent status: whether the agent is idle is read
         // from its own record when the phone asks for the move.
         convert: members.iter().find_map(|(info, _)| {
-            let agent = sheprd_core_client::convert::movable(info).ok()?;
+            let agent = sheprd_core_client::convert::movable_in_tmux(info).ok()?;
             Some((
                 crate::control::favorites::tmux_pane(info.id.as_str()),
                 agent,

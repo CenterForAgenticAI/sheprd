@@ -141,7 +141,7 @@ impl SheprdWindow {
             .chat_terminals()
             .find(|info| info.id == terminal)
             .ok_or(convert::Error::NoAgent)?;
-        let agent = sheprd_core_client::convert::movable(info)?;
+        let agent = sheprd_core_client::convert::movable_in_tmux(info)?;
         let program = self.chats.program.found()?.to_owned();
         let home = sheprd_client::local_path::home_dir().ok_or(Error::NoHome)?;
         let cancelled = Arc::new(AtomicBool::new(false));

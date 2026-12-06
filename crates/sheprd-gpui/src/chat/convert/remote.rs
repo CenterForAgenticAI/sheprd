@@ -102,7 +102,7 @@ impl SheprdWindow {
         // tmux reports no agent status: the host's helper reads whether the
         // agent is idle from its own record.
         let (core, agent) = if info.id.is_tmux() {
-            (None, sheprd_core_client::convert::movable(info)?)
+            (None, sheprd_core_client::convert::movable_in_tmux(info)?)
         } else {
             let core = self
                 .core_terminals

@@ -91,3 +91,26 @@ fn the_window_gets_the_link_to_a_core_the_start_restarted() {
         assert_eq!(outcome.take().unwrap(), started());
     });
 }
+
+#[test]
+fn a_dropped_brief_handoff_is_deleted_while_a_kept_one_remains() {
+    let dropped = crate::chat::brief::Brief::write("Fix the relay", None).unwrap();
+    let dropped_file = dropped.file.clone();
+    let handoff = Handoff::Brief(crate::chat::brief::Unread::new(dropped));
+    assert!(dropped_file.exists());
+    drop(handoff);
+    assert!((0..100).any(|_| {
+        let gone = !dropped_file.exists();
+        if !gone {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        gone
+    }));
+
+    let kept = crate::chat::brief::Brief::write("Fix the relay", None).unwrap();
+    let kept_file = kept.file.clone();
+    let handoff = Handoff::Brief(crate::chat::brief::Unread::new(kept));
+    handoff.keep();
+    assert!(kept_file.exists());
+    let _ = std::fs::remove_file(&kept_file);
+}

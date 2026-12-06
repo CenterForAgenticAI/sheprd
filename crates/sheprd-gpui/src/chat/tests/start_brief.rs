@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     chat::{
         brief::{Brief, FILE_ENV},
-        start::{self, AgentChoice, command_line},
+        start::{self, AgentChoice, command_line, takes_briefs},
     },
     sidebar::layout_tests::fixture_window,
     window::MockPeer,
@@ -235,4 +235,45 @@ fn only_a_program_that_takes_briefs_is_given_one() {
     assert!(!takes_briefs(std::path::Path::new(
         "/nonexistent/sheprd-acp"
     )));
+}
+
+/// An older local `sheprd-acp` refuses a local brief, while a chat on
+/// another host still asks for a copy there and starts from it, because
+/// this machine's program never runs that chat.
+#[gpui::test]
+fn an_older_local_program_refuses_local_briefs_but_not_remote_chats(cx: &mut gpui::TestAppContext) {
+    let peer = MockPeer::advertising(&["tab.create"]);
+    let (view, cx) = cx.add_window_view(fixture_window);
+    let host = sheprd_client::ConnectTarget::Ssh {
+        target: "host".into(),
+        session: "default".into(),
+    };
+    let copied = Brief {
+        copy: Some(brief::Copy {
+            target: host.clone(),
+            path: "/tmp/herdr-upload.abcdefabcdef/sheprd-brief-1.md".into(),
+        }),
+        ..brief()
+    };
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            super::start::local_window(view, &peer, cx);
+            view.chats.program_briefs = false;
+            view.chats.brief = Some(brief());
+            assert!(matches!(
+                view.start_chat(Agent::Claude, None, None),
+                Err(start::Error::BriefUnsupported)
+            ));
+            // On an SSH host the local helper is irrelevant; it asks for the
+            // remote copy and starts once the copy is in place.
+            view.endpoints[0].connection.target = host.clone();
+            assert!(matches!(
+                view.start_chat(Agent::Claude, None, None),
+                Err(start::Error::BriefHost(target)) if target == host
+            ));
+            view.chats.brief = Some(copied);
+            view.start_chat(Agent::Claude, None, None).unwrap();
+            view.chats.brief = None;
+        })
+    });
 }

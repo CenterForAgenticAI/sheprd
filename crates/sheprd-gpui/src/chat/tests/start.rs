@@ -188,6 +188,7 @@ pub(super) fn local_window(
     view.live.local_daemon_peer = true;
     view.endpoints[0].live = view.live.clone();
     view.chats.program = Program::Found(PathBuf::from("/opt/herdr-acp"));
+    view.chats.program_briefs = true;
 }
 
 #[gpui::test]

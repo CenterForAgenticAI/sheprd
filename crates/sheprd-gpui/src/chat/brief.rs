@@ -98,8 +98,9 @@ impl Brief {
             copy.remove();
         }
         match std::fs::remove_file(&self.file) {
-            // A copied brief's own file is gone once the copy arrived.
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound && self.copy.is_some() => {}
+            // A copied brief's own file is gone once the copy arrived, and
+            // a start that failed after queueing may have deleted it too.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 tracing::warn!(%error, "A brief no chat read stays in the temporary folder");
             }
@@ -146,6 +147,37 @@ impl Brief {
             words.push_str(&format!("--brief-from {} ", from.name()));
         }
         words
+    }
+}
+
+/// A brief a queued chat start holds until its program starts: deleted,
+/// with its copy on another host, when dropped, unless the start hands it
+/// to the program ([`Self::keep`]).
+#[derive(Debug)]
+pub(crate) struct Unread(Option<Brief>);
+
+impl Unread {
+    pub(crate) fn new(brief: Brief) -> Self {
+        Self(Some(brief))
+    }
+
+    /// The program started and reads it now; it deletes the file itself.
+    pub(crate) fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unread {
+    fn drop(&mut self) {
+        if let Some(brief) = self.0.take() {
+            // Removing a host's copy blocks on its connection.
+            let spawned = std::thread::Builder::new()
+                .name("sheprd-brief-discard".into())
+                .spawn(move || brief.discard());
+            if let Err(error) = spawned {
+                tracing::warn!(%error, "A brief no chat read stays in the temporary folder");
+            }
+        }
     }
 }
 
