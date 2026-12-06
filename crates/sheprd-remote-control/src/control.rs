@@ -89,7 +89,9 @@ pub fn answers(address: &Path, limit: Duration) -> bool {
 
 fn response_timeout(request: &Request) -> Duration {
     match request {
-        Request::ShareCreate { .. }
+        // Opening an install link may wait for a relay to start listening.
+        Request::InstallLink { .. }
+        | Request::ShareCreate { .. }
         | Request::SharePreview {
             source: Some(_), ..
         } => SHARE_TIMEOUT,

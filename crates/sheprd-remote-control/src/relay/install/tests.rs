@@ -51,7 +51,9 @@ fn links_are_given_on_the_nearest_relay_that_serves_them() {
         version: "1.0".into(),
         title: "App".into(),
     };
-    assert_eq!(relays.install_link("a-App.ipa", &app), None);
+    assert_eq!(relays.install_link("a-App.ipa", &app, Duration::ZERO), None);
+    // A link no relay could serve does not stay open.
+    assert!(relays.install_keys().is_empty());
     let far = Endpoint::parse("https://far.example").unwrap();
     let near = Endpoint::parse("https://near.example/relay").unwrap();
     let plain = Endpoint::parse("https://plain.example").unwrap();
@@ -61,7 +63,9 @@ fn links_are_given_on_the_nearest_relay_that_serves_them() {
     relays.set_rtt(&far, Some(Duration::from_millis(80)));
     relays.set_rtt(&near, Some(Duration::from_millis(20)));
     relays.set_rtt(&plain, Some(Duration::from_millis(1)));
-    let link = relays.install_link("a-App.ipa", &app).unwrap();
+    let link = relays
+        .install_link("a-App.ipa", &app, Duration::ZERO)
+        .unwrap();
     let secret = URL_SAFE_NO_PAD.encode(relays.install_secret("a-App.ipa"));
     let route = relays.keys.route();
     assert_eq!(
@@ -78,7 +82,7 @@ fn links_are_given_on_the_nearest_relay_that_serves_them() {
     relays.set_install_links(&near, None);
     assert!(
         relays
-            .install_link("a-App.ipa", &app)
+            .install_link("a-App.ipa", &app, Duration::ZERO)
             .unwrap()
             .page
             .starts_with("https://far.example/install/")

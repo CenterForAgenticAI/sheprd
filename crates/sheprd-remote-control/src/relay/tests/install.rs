@@ -35,18 +35,12 @@ async fn a_shared_app_installs_through_a_relay_that_serves_links() {
     let relays = Arc::new(Relays::load(dir.path(), vec![endpoint.into()]).unwrap());
     Arc::get_mut(&mut shared).unwrap().relay = Some(Arc::clone(&relays));
     let (_device, token) = signed_in(&shared, 9);
-    relays.listen_without_devices();
+    // No device gave relay keys, so the relay stands by: opening the link
+    // is what makes this computer listen.
     let (_stop, stopped) = watch::channel(false);
     let (served, _client) = served(dir.path(), &shared);
     relays.start(served, stopped);
-    listening(&relays).await;
-    // `/v1/info` is read as the listener connects.
-    for _ in 0..100 {
-        if relays.install_relay().is_some() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    assert!(relays.install_relay().is_none());
 
     let package = ipa(
         &[

@@ -167,3 +167,49 @@ async fn an_install_link_fetches_the_app_from_the_computer_naming_its_key() {
     computer.shutdown().await.unwrap();
     assert_eq!(fetch.await.unwrap().0, 404);
 }
+
+async fn get_with(app: &axum::Router, path: &str, headers: &[(&str, &str)]) -> u16 {
+    let mut request = Request::get(path);
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await;
+    response.unwrap().status().as_u16()
+}
+
+#[tokio::test]
+async fn another_site_cannot_reach_install_routes_or_earn_its_visitors_bans() {
+    let (app, hub) = relay(true);
+    let route = RouteId::from_bytes([1; 32]);
+    let page = format!("{}?{QUERY}", link(&route));
+    let manifest = format!("{}/manifest.plist?{QUERY}", link(&route));
+    let package = format!("{}/app.ipa", link(&route));
+    let embedded = [
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-mode", "no-cors"),
+        ("sec-fetch-dest", "image"),
+    ];
+    for path in [&page, &manifest, &package] {
+        assert_eq!(get_with(&app, path, &embedded).await, 403, "{path}");
+    }
+    // A link tapped on another site opens the page; iOS fetches the rest
+    // with no fetch metadata at all.
+    let navigation = [
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-mode", "navigate"),
+        ("sec-fetch-dest", "document"),
+    ];
+    assert_eq!(get_with(&app, &page, &navigation).await, 200);
+    assert_eq!(get_with(&app, &manifest, &[]).await, 200);
+
+    // Mistyped links answer 404 and cost no ban points, however many.
+    let address = "127.0.0.1".parse().unwrap();
+    for _ in 0..20 {
+        let status = get_with(&app, "/install/nope/nope/app.ipa", &[]).await;
+        assert!(matches!(status, 404 | 429), "{status}");
+    }
+    assert!(!hub.is_banned(address));
+}

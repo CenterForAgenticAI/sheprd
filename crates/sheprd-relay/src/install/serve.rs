@@ -3,7 +3,7 @@
 use super::{App, MAX_PACKAGE, escape, itms_services, manifest_text};
 use crate::{
     RouteId, broker,
-    metrics::{Kind, Offense},
+    metrics::Kind,
     route::{INSTALL_DIAL_SIGNED, install_dial_key},
     splice::{Peer, splice},
     web::Shared,
@@ -12,8 +12,9 @@ use crate::{
 use axum::{
     Router,
     body::{Body, Bytes},
-    extract::{ConnectInfo, Path, Query, State, rejection::QueryRejection},
+    extract::{ConnectInfo, Path, Query, Request, State, rejection::QueryRejection},
     http::{HeaderMap, StatusCode, header},
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::get,
 };
@@ -26,11 +27,48 @@ use tokio::io::{AsyncReadExt as _, DuplexStream};
 const PIPE: usize = 256 * 1024;
 
 /// The install routes, for a relay that knows its public name.
+///
+/// A page on another site cannot reach them from its visitors' browsers,
+/// to spend their addresses' dial rate or start dials: iOS fetches the
+/// manifest and the app with no `Sec-Fetch-Site`, and Safari opening the
+/// page from a link elsewhere is a top-level navigation, which is let
+/// through to the page alone.
 pub(crate) fn routes() -> Router<Shared> {
-    Router::new()
-        .route("/install/{route}/{secret}", get(page))
+    let fetched = Router::new()
         .route("/install/{route}/{secret}/manifest.plist", get(manifest))
         .route("/install/{route}/{secret}/app.ipa", get(package))
+        .route_layer(axum::middleware::from_fn(refuse_cross_site));
+    Router::new()
+        .route(
+            "/install/{route}/{secret}",
+            get(page).route_layer(axum::middleware::from_fn(refuse_embedded)),
+        )
+        .merge(fetched)
+}
+
+async fn refuse_cross_site(request: Request, next: Next) -> Response {
+    if !crate::ops::same_origin(request.headers()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+/// Refuses a request from another site unless it is a top-level
+/// navigation: a link tapped elsewhere opens the page, an image or script
+/// tag on another site does not reach it.
+async fn refuse_embedded(request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let header = |name| {
+        headers
+            .get(name)
+            .and_then(|value: &axum::http::HeaderValue| value.to_str().ok())
+    };
+    let navigation = header("sec-fetch-mode") == Some("navigate")
+        && header("sec-fetch-dest").is_none_or(|dest| dest == "document");
+    if !navigation && !crate::ops::same_origin(headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
 }
 
 /// The link's two path parts, when both decode.
@@ -59,10 +97,9 @@ fn allowed(shared: &Shared, peer: SocketAddr, headers: &HeaderMap) -> bool {
     let address = shared.address(peer, headers);
     match shared.hub.allow_dial(address) {
         crate::bucket::Outcome::Allowed => true,
-        crate::bucket::Outcome::Limited => {
-            shared.hub.offend(address, Offense::Limited);
-            false
-        }
+        // Refused without a ban point: these are public pages, and the
+        // rate alone keeps a caller from going too fast.
+        crate::bucket::Outcome::Limited => false,
         crate::bucket::Outcome::Full => false,
     }
 }
@@ -172,7 +209,8 @@ async fn package(
     let hub = &shared.hub;
     let address = shared.address(peer, &headers);
     let Some((route, secret)) = parts(&route, &secret) else {
-        hub.offend(address, Offense::Probe);
+        // Not counted toward a ban: a public download link may be
+        // mistyped, and a page elsewhere must not earn its visitors bans.
         return not_found();
     };
     let Ok(permit) = hub.admit(address, Kind::Dial) else {

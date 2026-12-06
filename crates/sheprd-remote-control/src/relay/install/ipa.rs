@@ -273,14 +273,24 @@ mod binary {
         if kind != 0xd {
             return None;
         }
-        (0..count).find_map(|index| {
+        // Both reference lists must fit in the bytes there are, so a count
+        // the file merely claims cannot set how long the search runs.
+        let end = count
+            .checked_mul(2)?
+            .checked_mul(plist.ref_size)?
+            .checked_add(start)?;
+        if count > plist.objects || end > bytes.len() {
+            return None;
+        }
+        for index in 0..count {
             let key_ref = plist.reference(start + index * plist.ref_size)?;
-            if plist.text(key_ref)? != key {
-                return None;
+            // A key that is not text is skipped; a broken reference ends it.
+            if plist.text(key_ref).as_deref() == Some(key) {
+                let value_ref = plist.reference(start + (count + index) * plist.ref_size)?;
+                return plist.text(value_ref);
             }
-            let value_ref = plist.reference(start + (count + index) * plist.ref_size)?;
-            plist.text(value_ref)
-        })
+        }
+        None
     }
 }
 

@@ -72,9 +72,13 @@ pub(crate) fn open(state_dir: &Path, relays: Option<&Relays>, key: &str) -> Resu
     }
     let app = ipa::app(&path).map_err(|error| Refusal::NotAnApp(error.to_string()))?;
     relays
-        .and_then(|relays| relays.install_link(key, &app))
+        .and_then(|relays| relays.install_link(key, &app, LISTEN_WAIT))
         .ok_or(Refusal::NoRelay)
 }
+
+/// How long opening a link waits for a relay to serve it: a computer no
+/// phone reached lately stands by, and starts listening when the link opens.
+const LISTEN_WAIT: Duration = Duration::from_secs(15);
 
 /// Whether a shared file's name is an iOS app's.
 pub(crate) fn is_ipa(key: &str) -> bool {
@@ -165,10 +169,22 @@ impl Relays {
     }
 
     /// Opens the link of the shared file `key`, holding `app`, on the
-    /// nearest relay that serves links; `None` when none does.
-    pub(crate) fn install_link(&self, key: &str, app: &App) -> Option<Link> {
-        let relay = self.install_relay()?;
+    /// nearest relay that serves links, waiting up to `wait` for one: the
+    /// open link is what makes relays that stood by listen. `None` when
+    /// none serves them by then, and the link closes again.
+    pub(crate) fn install_link(&self, key: &str, app: &App, wait: Duration) -> Option<Link> {
         let (route, secret) = self.open_install(key);
+        let until = Instant::now() + wait;
+        let relay = loop {
+            if let Some(relay) = self.install_relay() {
+                break relay;
+            }
+            if Instant::now() >= until {
+                self.close_install(key);
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        };
         let secret = URL_SAFE_NO_PAD.encode(secret);
         let query = app.query();
         let manifest = relay.install_manifest(&route, &secret, &query);
@@ -178,6 +194,19 @@ impl Relays {
             title: app.title.clone(),
             version: app.version.clone(),
         })
+    }
+
+    /// Closes the link of the shared file `key`, if open.
+    fn close_install(&self, key: &str) {
+        let closed = {
+            let mut open = self.installs.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = open.0.len();
+            open.0.retain(|_, (file, _)| file != key);
+            open.0.len() != before
+        };
+        if closed {
+            self.devices_changed();
+        }
     }
 }
 

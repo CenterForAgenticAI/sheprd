@@ -216,3 +216,18 @@ fn what_is_not_an_installable_app_is_refused() {
     assert!(read(&zip(&[("Payload/A.app/Info.plist", &plist, false)])).is_err());
     assert!(read(&zip(&[("Payload/A.app/Info.plist", b"bplist00", false)])).is_err());
 }
+
+#[test]
+fn a_dictionary_claiming_more_entries_than_its_bytes_hold_reads_as_nothing_at_once() {
+    let mut plist = bplist(&[("CFBundleIdentifier", "so.pen.app")]);
+    // The top object is the dictionary right after the header: claim
+    // 2^62 entries with a 15-nibble length and an 8-byte integer after it.
+    let claimed = [0xdf, 0x13, 0x40, 0, 0, 0, 0, 0, 0, 0];
+    plist.splice(8..9, claimed);
+    let table = u64::from_be_bytes(plist[plist.len() - 8..].try_into().unwrap());
+    let len = plist.len();
+    plist[len - 8..].copy_from_slice(&(table + 9).to_be_bytes());
+    let started = std::time::Instant::now();
+    assert_eq!(string(&plist, "CFBundleIdentifier"), None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+}
