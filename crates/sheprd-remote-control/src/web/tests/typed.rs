@@ -109,6 +109,21 @@ fn a_prompt_keeps_only_spoken_from_what_the_phone_claims() {
     assert!(!TypedFrom::prompt(typed, Some(&claimed), &device).spoken);
 }
 
+#[test]
+fn a_prompt_keeps_whether_the_phone_shows_suggestions() {
+    let device = DeviceId("authenticated-phone".into());
+    let typed = Origin::new(Device::PhoneApp, Via::Relay);
+    let mut claimed = Origin::new(Device::Desktop, Via::Local);
+    claimed.suggests = true;
+    let origin = TypedFrom::prompt(typed.clone(), Some(&claimed), &device);
+    assert!(origin.suggests);
+    assert_eq!(origin.device, Device::PhoneApp);
+    assert!(!origin.spoken);
+    assert!(!TypedFrom::prompt(typed.clone(), None, &device).suggests);
+    claimed.suggests = false;
+    assert!(!TypedFrom::prompt(typed, Some(&claimed), &device).suggests);
+}
+
 #[tokio::test]
 async fn two_authenticated_phones_get_distinct_prompt_targets() {
     let dir = tempfile::tempdir().unwrap();

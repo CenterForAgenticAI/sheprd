@@ -134,3 +134,38 @@ impl SheprdWindow {
             )
     }
 }
+
+impl SheprdWindow {
+    /// Whether a remote control dialog is open, for the menu's layout.
+    pub(crate) fn remote_dialog_open(&self) -> bool {
+        matches!(
+            self.menu.page,
+            Some(
+                Page::RevokeDevice | Page::RemoteHostAsk | Page::ShareSession | Page::BorrowMachine
+            )
+        )
+    }
+
+    /// Settings > Remote control, in place of the open dialog.
+    pub(super) fn open_remote_dialog_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_menu(window, cx);
+        crate::settings_window::open_remote(cx.entity().downgrade(), cx);
+    }
+
+    /// The open remote control dialog's body. Pairing has a window of its
+    /// own (`dialog`).
+    pub(crate) fn remote_page(&self, cx: &mut Context<Self>) -> Option<Div> {
+        match self.menu.page {
+            Some(Page::RevokeDevice) => Some(self.render_revoke(cx)),
+            Some(Page::RemoteHostAsk) => Some(self.render_host_ask(cx)),
+            Some(Page::ShareSession) => Some(self.render_share_session(cx)),
+            // Another computer's virtual Mac, borrowed from here.
+            Some(Page::BorrowMachine) => Some(self.render_borrow_machine(cx)),
+            _ => None,
+        }
+    }
+}

@@ -25,6 +25,8 @@ struct SessionSheet: View {
     /// Claude, run once on its own, is reading the chat for a name.
     @State private var suggesting = false
     @FocusState private var naming: Bool
+    /// Share This Session is open.
+    @State private var sharing = false
 
     var body: some View {
         NavigationStack {
@@ -34,6 +36,7 @@ struct SessionSheet: View {
                     VStack(spacing: 14) {
                         nameCard()
                         contextCard(transcript)
+                        shareCard()
                         if let harnesses = transcript.harnesses, harnesses.available.count > 1 {
                             // A prompt this phone sent starts a turn before its echo arrives.
                             agentTiles(harnesses, idle: !transcript.answering && store.outgoing.isEmpty)
@@ -53,6 +56,13 @@ struct SessionSheet: View {
                 }
             }
             .navigationTitle("Session")
+            .navigationDestination(isPresented: $sharing) {
+                ShareSessionView(key: key).environment(model)
+            }
+            #if DEBUG
+            // `-session YES -share YES` opens it on the sample chat.
+            .onAppear { if UserDefaults.standard.bool(forKey: "share") { sharing = true } }
+            #endif
             .navigationBarTitleDisplayMode(.inline)
             .overlay(alignment: .top) { SyncBar().ignoresSafeArea(edges: .top) }
         }
@@ -117,6 +127,25 @@ struct SessionSheet: View {
             }
             Spacer(minLength: 0)
         }
+        .card()
+    }
+
+    /// Opens Share This Session: a read-only link to the chat, made by its
+    /// computer, as the desktop's chat header offers it.
+    private func shareCard() -> some View {
+        Button { sharing = true } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Share This Session", systemImage: "square.and.arrow.up").font(.headline)
+                    Text("A read-only link anyone can open in a browser.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
         .card()
     }
 

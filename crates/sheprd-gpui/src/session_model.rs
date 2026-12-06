@@ -7,6 +7,10 @@ use sheprd_client::protocol::{ClientShellSnapshot, ClientShellWorkspace};
 use sheprd_session::{Agent, Keeper, Session, Tab, Workspace, Worktree};
 use std::{borrow::Cow, cell::RefCell, collections::HashMap, sync::Arc};
 
+mod births;
+
+pub(crate) use births::Births;
+
 /// The checkouts Git found here for folders of Herdr 1 workspaces the daemon
 /// reports no worktree for, such as one made with `herdr workspace create`
 /// in a repository, by folder. The daemon's own report always wins.
@@ -136,6 +140,9 @@ impl SnapshotSession {
 /// [`Sessions::merged`].
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sessions {
+    /// When the host's linked worktrees were made, to list Herdr 1's and the
+    /// core's in that order: known on this computer only.
+    pub(crate) births: Births,
     pub(crate) core: Option<Arc<Session>>,
     /// Whether the core behind `core` answers, which a host with no Herdr 1
     /// installed is online by.
@@ -168,7 +175,8 @@ impl Sessions {
 
     /// Herdr 1's session, then herdr-core's, as one, so the sidebar lays out
     /// a repository's checkouts together whichever backend keeps each: a
-    /// worktree kept for Herdr 2 nests under its Herdr 1 checkout. Each
+    /// worktree kept for Herdr 2 nests under its Herdr 1 checkout, among
+    /// Herdr 1's worktrees by when it was made ([`Births`]). Each
     /// workspace still names its keeper; Herdr 1's focus stands for both,
     /// as [`Self::front_of`] reads it.
     pub(crate) fn merged(&self) -> Cow<'_, Session> {
@@ -177,7 +185,9 @@ impl Sessions {
                 if !core.workspaces.is_empty() || !core.agents.is_empty() =>
             {
                 let mut merged = herdr_1.clone();
+                let split = merged.workspaces.len();
                 merged.workspaces.extend(core.workspaces.iter().cloned());
+                self.births.interleave(&mut merged.workspaces, split);
                 merged.agents.extend(core.agents.iter().cloned());
                 Cow::Owned(merged)
             }

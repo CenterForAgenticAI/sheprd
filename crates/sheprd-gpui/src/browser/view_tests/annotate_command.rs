@@ -21,10 +21,10 @@ fn toggle_annotate_without_a_page_says_so(cx: &mut gpui::TestAppContext) {
     let (view, cx) = window(cx);
     draw(cx);
     run(&view, Command::ToggleAnnotate, cx);
-    let expected = if crate::browser::EMBEDDED {
+    let expected = if crate::browser::embedded() {
         "No page to annotate"
     } else {
-        "Annotating pages needs macOS or Windows"
+        "Annotating pages needs macOS, Windows, or Linux on X11"
     };
     assert_eq!(flash(&view, cx).as_deref(), Some(expected));
 }

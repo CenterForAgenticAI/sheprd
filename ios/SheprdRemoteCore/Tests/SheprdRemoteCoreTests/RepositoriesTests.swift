@@ -7,7 +7,9 @@ import Testing
 struct RepositoriesTests {
     @Test func decodesLoadAndWorktrees() throws {
         guard case let .home(home) = try WireTests.event("home") else { Issue.record("not home"); return }
-        #expect(home.load == Home.Load(cores: 10, cpu: 47, load5Tenths: 42, memory: 67))
+        #expect(home.load == Home.Load(cores: 10, cpu: 47, load5Tenths: 42, memory: 67, memoryBytes: 34_359_738_368))
+        #expect(home.load?.memoryTotal?.hasPrefix("32") == true)
+        #expect(Home.Load(cpu: 1, memory: 1).memoryTotal == nil)
         #expect(home.working == 2)
         let agents = home.workspaces.flatMap(\.terminals).compactMap(\.agent)
         #expect(agents.contains { $0.changedMs == 1_770_000_000_000 })
@@ -132,10 +134,27 @@ struct RepositoriesTests {
     @Test func tellsALoadChangeFromAWorkspaceChange() throws {
         guard case let .home(home) = try WireTests.event("home") else { Issue.record("not home"); return }
         var busier = home
-        busier.load = Home.Load(cpu: 90, memory: 67)
+        busier.load?.cpu = 90
+        busier.load?.load5Tenths = 80
+        busier.load?.memory = 70
         #expect(home.sameApartFromLoad(busier))
         busier.workspaces.removeLast()
         #expect(!home.sameApartFromLoad(busier))
+    }
+
+    /// The hardware sizes are kept for the computer's page offline, so a
+    /// home that first brings them, or changes them, is saved.
+    @Test func tellsAHardwareChangeFromAUsageChange() throws {
+        guard case let .home(home) = try WireTests.event("home") else { Issue.record("not home"); return }
+        var unread = home
+        unread.load = nil
+        #expect(!unread.sameApartFromLoad(home))
+        var resized = home
+        resized.load?.memoryBytes = 68_719_476_736
+        #expect(!home.sameApartFromLoad(resized))
+        resized = home
+        resized.load?.cores = 12
+        #expect(!home.sameApartFromLoad(resized))
     }
 
     static func home(_ workspaces: [Home.Workspace]) -> Home {

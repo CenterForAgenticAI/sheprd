@@ -6,17 +6,15 @@
 use super::*;
 use sheprd_remote_control::app::pairing::Link;
 
-impl SheprdWindow {
+impl PairingWindow {
     pub(super) fn copy_pairing_link(&mut self, cx: &mut Context<Self>) {
-        if let Some(dialog) = self.menu.remote_pairing.as_mut() {
-            dialog.pairing.ask_link();
-            cx.notify();
-        }
+        self.dialog.pairing.ask_link();
+        cx.notify();
     }
 
     /// The button and what became of the last click.
     pub(super) fn pairing_link(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let dialog = self.menu.remote_pairing.as_ref()?;
+        let dialog = &self.dialog;
         let theme = &self.theme;
         let now = cx.background_executor().now();
         let asked = matches!(dialog.pairing.link(), Link::Asked { .. });

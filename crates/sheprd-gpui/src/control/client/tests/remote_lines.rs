@@ -15,6 +15,7 @@ fn status() -> Status {
         address_details: Default::default(),
         version: "20261022.1".into(),
         port: 7443,
+        port_held_by: None,
         addresses: vec![
             "https://192.168.1.20:7443".into(),
             "https://100.64.0.3:7443".into(),
@@ -58,6 +59,24 @@ fn status_prints_where_it_serves_and_who_is_connected() {
         output.json["status"]["addresses"][1],
         "https://100.64.0.3:7443"
     );
+}
+
+#[test]
+fn status_names_who_holds_the_port_while_it_serves_through_relays() {
+    let held = Status {
+        port_held_by: Some("PID 74093 (python3)".into()),
+        ..status()
+    };
+    let output = remote::output(&Reply::Status {
+        enabled: true,
+        status: Some(Box::new(held)),
+        error: None,
+    })
+    .unwrap();
+    assert!(output.text.contains(
+        "Port 7443 is held by PID 74093 (python3): phones reach this computer through its relays until it frees"
+    ));
+    assert_eq!(output.json["status"]["port_held_by"], "PID 74093 (python3)");
 }
 
 #[test]

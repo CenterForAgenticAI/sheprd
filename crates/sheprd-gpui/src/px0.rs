@@ -52,7 +52,7 @@ impl Launcher {
 
     pub(crate) fn install(cx: &mut App) {
         Self::initialize(cx);
-        if crate::browser::EMBEDDED {
+        if crate::browser::embedded() {
             let watch = settings::watch(cx);
             cx.global_mut::<Self>().watch = Some(watch);
         }
@@ -101,7 +101,7 @@ impl Launcher {
     }
 
     pub(crate) fn want(cx: &mut App) {
-        if !crate::browser::EMBEDDED || !cx.has_global::<Self>() {
+        if !crate::browser::embedded() || !cx.has_global::<Self>() {
             return;
         }
         let launcher = cx.global_mut::<Self>();

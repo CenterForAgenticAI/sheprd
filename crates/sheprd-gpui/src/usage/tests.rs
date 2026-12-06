@@ -12,6 +12,7 @@ mod footer_fit;
 mod hosted;
 mod icons;
 mod keychain_grants;
+mod machines;
 mod report_messages;
 mod section;
 mod status_bar_room;

@@ -23,6 +23,7 @@ fn fixture_status() -> Status {
         address_details: Default::default(),
         version: "0.1.0".into(),
         port: 7443,
+        port_held_by: None,
         addresses: vec!["https://127.0.0.1:7443".into()],
         fingerprint: "AA:BB".into(),
         computer: "Studio".into(),

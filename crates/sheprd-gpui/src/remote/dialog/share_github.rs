@@ -5,11 +5,9 @@
 use super::*;
 use crate::toggles::switch;
 
-impl SheprdWindow {
+impl PairingWindow {
     pub(super) fn toggle_pairing_github(&mut self, cx: &mut Context<Self>) {
-        let Some(dialog) = self.menu.remote_pairing.as_mut() else {
-            return;
-        };
+        let dialog = &mut self.dialog;
         let share = !dialog.pairing.share_github();
         dialog.pairing.set_share_github(share);
         cx.notify();
@@ -21,7 +19,7 @@ impl SheprdWindow {
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let dialog = self.menu.remote_pairing.as_ref()?;
+        let dialog = &self.dialog;
         let theme = &self.theme;
         let on = dialog.pairing.share_github();
         let label = fl!("remote-github-share");

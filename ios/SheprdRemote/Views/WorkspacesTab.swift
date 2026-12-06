@@ -63,6 +63,11 @@ struct WorkspacesTab: View {
         .navigationDestination(for: WorkspaceKey.self) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .navigationDestination(item: $openedWorkspace) { WorkspaceScreen(key: $0).makesRoomForConnectionToast() }
         .navigationDestination(item: $details) { ComputerScreen(device: $0).makesRoomForConnectionToast() }
+        .onChange(of: model.pendingComputer, initial: true) { _, device in
+            guard let device else { return }
+            details = device
+            model.pendingComputer = nil
+        }
         .forgetConfirmation($forgetting)
         #if DEBUG
         .task { if UserDefaults.standard.bool(forKey: "openComputer") { details = model.computers.first?.device } }

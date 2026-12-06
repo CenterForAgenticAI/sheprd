@@ -19,7 +19,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How far back the chart can look.
@@ -221,6 +221,7 @@ fn run(
     let redactor = Redactor::new(Some(&home));
     // What was indexed before, shown while the first scan runs.
     mailbox.put(Status::Ready(Arc::new(snapshot(&reader)?)));
+    let mut activity = ActivityCache::default();
     let result = sheprd_traces::watch_with_writer(
         &reader,
         &handle,
@@ -235,7 +236,7 @@ fn run(
             }
             // Idle rescans also pick up writes made by an incoming exchange
             // in another process, even when no local agent file changed.
-            match snapshot(store) {
+            match snapshot_cached(store, &mut activity, Instant::now(), now()) {
                 Ok(snapshot) => mailbox.put(Status::Ready(Arc::new(snapshot))),
                 Err(error) => tracing::warn!(%error, "traces snapshot failed"),
             }
@@ -252,8 +253,15 @@ fn run(
 
 pub(super) fn snapshot(store: &Store) -> sheprd_traces::Result<Snapshot> {
     Ok(Snapshot {
-        sessions: store.sessions(None::<AgentKind>, sheprd_traces::MAX_LIMIT)?,
         activity: store.activity_for(now() - HISTORY_DAYS * DAY_MS, now(), None)?,
+        ..snapshot_without_activity(store)?
+    })
+}
+
+fn snapshot_without_activity(store: &Store) -> sheprd_traces::Result<Snapshot> {
+    Ok(Snapshot {
+        sessions: store.sessions(None::<AgentKind>, sheprd_traces::MAX_LIMIT)?,
+        activity: Vec::new(),
         hosts: store.hosts()?,
         local_host: store.local_host_id()?,
         routes: store
@@ -262,6 +270,62 @@ pub(super) fn snapshot(store: &Store) -> sheprd_traces::Result<Snapshot> {
             .filter_map(|peer| Some((peer.route, peer.host_id?)))
             .collect(),
     })
+}
+
+/// How often the year of activity is read whole. Between, a change reads
+/// only today's: an agent writing reran a year-long aggregate on every line.
+/// Replication can add earlier days, which show by the next full read.
+const ACTIVITY_REFRESH: Duration = Duration::from_secs(60);
+
+/// The last whole read of the activity, and when it was taken.
+#[derive(Default)]
+pub(super) struct ActivityCache {
+    year: Vec<Activity>,
+    read_at: Option<Instant>,
+}
+
+/// [`snapshot`], reading the activity through `cache`: whole every
+/// [`ACTIVITY_REFRESH`], today's alone in between.
+pub(super) fn snapshot_cached(
+    store: &Store,
+    cache: &mut ActivityCache,
+    at: Instant,
+    now_ms: i64,
+) -> sheprd_traces::Result<Snapshot> {
+    let activity = activity_cached(store, cache, at, now_ms)?;
+    Ok(Snapshot {
+        activity,
+        ..snapshot_without_activity(store)?
+    })
+}
+
+fn activity_cached(
+    store: &Store,
+    cache: &mut ActivityCache,
+    at: Instant,
+    now_ms: i64,
+) -> sheprd_traces::Result<Vec<Activity>> {
+    let fresh = cache
+        .read_at
+        .is_some_and(|read| at.saturating_duration_since(read) < ACTIVITY_REFRESH);
+    if !fresh {
+        cache.year = store.activity_for(now_ms - HISTORY_DAYS * DAY_MS, now_ms, None)?;
+        cache.read_at = Some(at);
+        return Ok(cache.year.clone());
+    }
+    let midnight = now_ms - now_ms.rem_euclid(DAY_MS);
+    let today = chrono::DateTime::from_timestamp_millis(midnight)
+        .map(|day| day.date_naive().to_string())
+        .unwrap_or_default();
+    // Days come in order, today last, so today's rows replace the tail.
+    let mut activity: Vec<Activity> = cache
+        .year
+        .iter()
+        .filter(|row| row.day != today)
+        .cloned()
+        .collect();
+    activity.extend(store.activity_for(midnight, now_ms, None)?);
+    Ok(activity)
 }
 
 fn now() -> i64 {

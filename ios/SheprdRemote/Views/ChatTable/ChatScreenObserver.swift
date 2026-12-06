@@ -21,6 +21,7 @@ final class ChatScreenObserver {
         let draft: Draft?
         let isWorking: Bool
         let commandNames: [String]
+        let nextStep: NextStep.Offer?
     }
 
     private(set) var hasTranscript = false
@@ -216,7 +217,8 @@ final class ChatScreenObserver {
             agent: live.agent,
             draft: live.draft,
             isWorking: live.status == .working,
-            commandNames: live.commands.map(\.name)
+            commandNames: live.commands.map(\.name),
+            nextStep: NextStep.offer(in: live)
         )
         if composerKey != nextComposerKey {
             composerKey = nextComposerKey

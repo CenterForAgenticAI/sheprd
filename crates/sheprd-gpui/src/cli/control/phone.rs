@@ -52,6 +52,16 @@ pub enum PhoneCommand {
         device: Option<String>,
         out: Option<PathBuf>,
     },
+    /// How the phone reaches its computers, or `computer` in full.
+    Links {
+        device: Option<String>,
+        computer: Option<String>,
+    },
+    /// The phone retries its links now, or `computer`'s.
+    Retry {
+        device: Option<String>,
+        computer: Option<String>,
+    },
 }
 
 /// What `phone open` shows. A pane or workspace left out is the caller's,
@@ -151,8 +161,28 @@ pub(super) fn phone(args: &mut Args) -> Result<PhoneCommand, CliError> {
             device,
             out: args.option("--out")?.map(PathBuf::from),
         },
+        Some("links") => PhoneCommand::Links {
+            device,
+            computer: computer(args)?,
+        },
+        Some("retry") => PhoneCommand::Retry {
+            device,
+            computer: computer(args)?,
+        },
         _ => return Err(unknown("phone", verb)),
     })
+}
+
+/// A paired computer as the phone names it, or its device id there.
+fn computer(args: &mut Args) -> Result<Option<String>, CliError> {
+    let computer = args.optional_text()?;
+    if computer
+        .as_deref()
+        .is_some_and(|name| !phone::valid_id(name))
+    {
+        return Err(CliError::InvalidValue("COMPUTER: a name or device id"));
+    }
+    Ok(computer)
 }
 
 fn target(args: &mut Args) -> Result<PhoneTarget, CliError> {
@@ -177,6 +207,12 @@ fn target(args: &mut Args) -> Result<PhoneTarget, CliError> {
             },
         }),
         "new-workspace" => PhoneTarget::Screen(Screen::NewWorkspace),
+        "computer" => PhoneTarget::Screen(Screen::Computer {
+            computer: computer(args)?.ok_or(CliError::MissingArgument {
+                command: "phone open computer",
+                what: "COMPUTER",
+            })?,
+        }),
         "chat" => PhoneTarget::Screen(Screen::Chat {
             pane: pane(args, "phone open chat")?,
         }),

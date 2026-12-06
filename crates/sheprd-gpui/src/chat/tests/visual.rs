@@ -58,6 +58,7 @@ pub(super) fn message(text: &str) -> (Prepared, Vec<String>) {
             Part::File { destination, .. } => format!("file:{destination}"),
             Part::Widget(_) => "widget".to_owned(),
             Part::Diagram { .. } => "diagram".to_owned(),
+            Part::Luau { .. } => "luau".to_owned(),
             Part::Html { .. } => "page".to_owned(),
             Part::Picture { alt } => format!("picture:{alt}"),
             Part::Remote { url, .. } => format!("remote:{}", url.as_str()),

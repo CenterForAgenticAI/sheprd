@@ -1,3 +1,4 @@
+import Foundation
 import SheprdRemoteCore
 
 /// What the phone asks a computer to do to its chats, tabs, and
@@ -46,6 +47,37 @@ extension Fleet {
         let pane = key.pane
         try await call(key.device) { client, token in
             try await client.summarize(pane: pane, bearer: token)
+        }
+    }
+
+    /// The relay a new share of `key`'s chat would use, and its shares.
+    func shareOverview(_ key: PaneKey) async throws -> SessionShare.Overview {
+        let pane = key.pane
+        return try await call(key.device) { client, token in
+            try await client.shareOverview(pane: pane, bearer: token)
+        }
+    }
+
+    /// What a guest of `key`'s chat would see under `choice`.
+    func sharePreview(_ key: PaneKey, choice: SessionShare.Choice) async throws -> SessionShare.Preview {
+        let pane = key.pane
+        return try await call(key.device) { client, token in
+            try await client.sharePreview(pane: pane, choice: choice, bearer: token)
+        }
+    }
+
+    /// Shares `key`'s chat read-only from its own computer.
+    func createShare(_ key: PaneKey, choice: SessionShare.Choice) async throws -> SessionShare.Created {
+        let pane = key.pane
+        return try await call(key.device) { client, token in
+            try await client.createShare(pane: pane, choice: choice, bearer: token)
+        }
+    }
+
+    /// Ends one of `device`'s shares.
+    func stopShare(_ share: UUID, on device: String) async throws {
+        try await call(device) { client, token in
+            try await client.stopShare(share, bearer: token)
         }
     }
 

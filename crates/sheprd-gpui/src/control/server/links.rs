@@ -19,7 +19,7 @@ pub(super) fn serve(call: Call<LinkOp>, cx: &mut App) -> Response {
     };
     if let Link::Notification { tag } = &link {
         // The notification knows its own window.
-        return if crate::window::system_notifications::open(tag, cx) {
+        return if crate::window::system_notifications::open_link(tag, cx) {
             Response::done("Opened the notification's pane")
         } else {
             not_found("That notification is no longer known")

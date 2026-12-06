@@ -94,3 +94,20 @@ fn a_terminal_of_the_same_name_on_another_host_does_not_keep_it() {
     store.end_terminals([queued("t1")]);
     assert_eq!(store.take_ending(), [queued("t1")], "each once");
 }
+
+/// Reading the queue writes nothing, so a window can check it every tick;
+/// what it would drop shows before anything is taken.
+#[test]
+fn the_ending_queue_reads_without_taking() {
+    let mut store = Store::default();
+    let tab = open(&mut store, Panes::single(id("t1")), false);
+    store.close(tab).unwrap();
+    assert_eq!(store.pending_ending(), [queued("t1")]);
+    assert!(!store.ending_drops());
+    assert!(store.has_ending(), "reading left it queued");
+
+    store.end_terminals([queued("t1")]);
+    assert!(store.ending_drops(), "queued twice, taken once");
+    assert_eq!(store.take_ending(), [queued("t1")]);
+    assert!(!store.has_ending());
+}

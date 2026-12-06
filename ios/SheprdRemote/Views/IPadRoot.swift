@@ -63,6 +63,11 @@ struct IPadRoot: View {
         .onChange(of: model.pendingTab) { _, wanted in
             guard let wanted else { return }
             // An agent's open shows the tab itself, not a page beside it.
+            // A computer's page opens in the tab, under any workspace sheet.
+            if model.pendingComputer != nil {
+                workspaceSheet = nil
+                sidebarShown = true
+            }
             if model.pendingTabRoot {
                 workspaceSheet = nil
                 selection = nil
