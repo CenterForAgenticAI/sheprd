@@ -54,6 +54,8 @@ pub(crate) enum Inline {
         id: VisualId,
         source: Arc<str>,
         mode: MathMode,
+        /// A step larger or smaller than the prose, as the span around it asks.
+        size: Option<Size>,
     },
     Break,
 }
@@ -102,7 +104,10 @@ impl Block {
     pub(super) fn request_visible(&self, visuals: &Visuals) {
         let inline = |content: &[Inline]| {
             for part in content {
-                if let Inline::Math { id, source, mode } = part {
+                if let Inline::Math {
+                    id, source, mode, ..
+                } = part
+                {
                     visuals.request_visible(
                         *id,
                         Source::Math {

@@ -86,3 +86,19 @@ fn spans_nest_to_a_bound() {
     assert!(text(&runs).contains('x'));
     assert!(runs.iter().any(|(_, size)| *size == Some(Size::Big)));
 }
+
+#[test]
+fn a_formula_in_a_span_takes_its_size() {
+    let blocks = parse(":big[$x^2$] and $y$", &mut Visuals::default()).unwrap();
+    let Block::Paragraph { content, .. } = &blocks[0] else {
+        panic!("paragraph");
+    };
+    let formulas: Vec<_> = content
+        .iter()
+        .filter_map(|part| match part {
+            Inline::Math { source, size, .. } => Some((source.as_ref(), *size)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(formulas, [("x^2", Some(Size::Big)), ("y", None)]);
+}

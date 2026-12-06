@@ -252,6 +252,7 @@ impl<'a> Builder<'a> {
                         id,
                         source,
                         mode: MathMode::Inline,
+                        size: self.style.size,
                     }),
                     None => self.text(&format!("${source}$")),
                 }
@@ -487,6 +488,7 @@ impl<'a> Builder<'a> {
                 id,
                 source,
                 mode: MathMode::Display,
+                size: self.style.size,
             });
         } else {
             self.flush();

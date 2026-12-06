@@ -166,24 +166,24 @@ impl SheprdWindow {
             Kind::Numbered(n) => Some(format!("{n}.")),
             _ => None,
         };
+        // Formulas and sized words in a heading scale from the heading's size.
+        let prose = context.size;
+        if let Some(level) = heading(kind) {
+            context.size = prose * rhythm::heading_scale(level);
+        }
+        let inline = self.rich_inline(
+            content,
+            context.selection.fragment(Cell::block(block)),
+            context,
+        );
+        context.size = prose;
         if let Some(marker) = marker {
             row.flex()
                 .gap(px(8.))
                 .child(div().flex_none().child(marker))
-                .child(
-                    self.rich_inline(
-                        content,
-                        context.selection.fragment(Cell::block(block)),
-                        context,
-                    )
-                    .flex_1(),
-                )
+                .child(inline.flex_1())
         } else {
-            row.child(self.rich_inline(
-                content,
-                context.selection.fragment(Cell::block(block)),
-                context,
-            ))
+            row.child(inline)
         }
     }
 
@@ -306,13 +306,15 @@ impl SheprdWindow {
                         runs.push(Piece::Word { spaced }, item.into_any_element());
                     }
                 }
-                Inline::Math { id, source, .. } => {
+                Inline::Math {
+                    id, source, size, ..
+                } => {
                     let formula = self.rich_math(
                         *id,
                         source,
                         context.visuals,
                         true,
-                        context.size,
+                        context.size * size.map_or(1., Size::scale),
                         context.cx,
                     );
                     let formula = match &fragment {
