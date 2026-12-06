@@ -39,7 +39,6 @@ fn click_copy(cx: &mut VisualTestContext) {
 #[gpui::test]
 fn copy_link_puts_the_daemons_link_on_the_clipboard(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, linking_daemon);
-    open(&view, cx);
     wait(cx);
     click_copy(cx);
     let copied = cx.read_from_clipboard().and_then(|item| item.text());
@@ -51,19 +50,10 @@ fn copy_link_puts_the_daemons_link_on_the_clipboard(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_computer_without_relays_copies_nothing(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, relayless_daemon);
-    open(&view, cx);
     wait(cx);
     click_copy(cx);
     assert_eq!(cx.read_from_clipboard().and_then(|item| item.text()), None);
     assert!(matches!(phase(&view, cx), Phase::Showing { .. }));
-    let link = view.read_with(cx, |view, _| {
-        view.menu
-            .remote_pairing
-            .as_ref()
-            .unwrap()
-            .pairing
-            .link()
-            .clone()
-    });
+    let link = view.read_with(cx, |view, _| view.dialog.pairing.link().clone());
     assert_eq!(link, sheprd_remote_control::app::pairing::Link::NoRelays);
 }

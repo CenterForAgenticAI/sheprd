@@ -110,8 +110,6 @@ pub(crate) enum Page {
     PrQueue,
     /// The open pull request's checks and review conversation.
     PrReview,
-    /// Pairing a phone for remote control: the QR, then the approval.
-    RemoteControl,
     /// The title bar's list of paired phones, to disconnect one or pair
     /// another.
     RemoteDevices,
