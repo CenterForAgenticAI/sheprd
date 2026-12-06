@@ -79,18 +79,27 @@ public struct Home: Codable, Hashable, Sendable {
     public var needsUpdate: Bool { (api ?? 0) < Self.requiredAPI }
 
     /// CPU and memory in whole percentages, 0 to 100. Older computers
-    /// send neither `cores` nor `load5Tenths`, and a computer whose OS
-    /// keeps no load average leaves that out.
+    /// send none of `cores`, `load5Tenths`, and `memoryBytes`, and a
+    /// computer whose OS keeps no load average leaves that out.
     public struct Load: Codable, Hashable, Sendable {
         public var cores: Int?
         public var cpu: Int
         /// The 5 minute load average, in tenths.
         public var load5Tenths: Int?
         public var memory: Int
+        /// Total memory in bytes.
+        public var memoryBytes: Int64? = nil
 
         enum CodingKeys: String, CodingKey {
             case cores, cpu, memory
             case load5Tenths = "load5_tenths"
+            case memoryBytes = "memory_bytes"
+        }
+
+        /// The total memory the way the system writes RAM sizes, such as
+        /// "32 GB"; nil when the computer did not send it.
+        public var memoryTotal: String? {
+            memoryBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .memory) }
         }
     }
 

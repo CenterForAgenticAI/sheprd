@@ -357,6 +357,9 @@ fn run(host: &Host, feed: &Feed<Sample>) {
             }
             sample
         });
+        if let Ok(sample) = &result {
+            crate::capacity::record(host, sample, std::time::SystemTime::now());
+        }
         let due = Instant::now() + if result.is_ok() { INTERVAL } else { RETRY };
         if !feed.publish(result) || !feed.wait(due) {
             return;

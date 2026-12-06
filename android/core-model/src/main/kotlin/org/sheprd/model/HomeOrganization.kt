@@ -350,7 +350,7 @@ object DemoData {
           "usage":{"cost":null,"size":200000,"used":44000},
           "entries":[
             {"id":1,"kind":{"type":"user","text":"Make sure the Glance widget updates after background fetches."}},
-            {"id":2,"kind":{"type":"agent","text":"Updated `NeedsYouWidget` to call `updateAll(context)` right after `Fleet` refreshes.\n\n- Added WorkManager periodic sync fallback\n- Preserved existing widget dimensions"}}
+            {"id":2,"kind":{"type":"agent","text":"Updated `NeedsYouWidget` to call `updateAll(context)` right after `Fleet` refreshes.\n\n- Added WorkManager periodic sync fallback\n- Preserved existing widget dimensions\n\n::next Commit and open a PR"}}
           ]}}
     """.trimIndent()
 

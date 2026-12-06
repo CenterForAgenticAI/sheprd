@@ -108,7 +108,7 @@ fn a_remote_launch_finds_the_hosts_program_and_preserves_endpoint_ownership() {
     assert_eq!(&request.argv[..2], ["/bin/sh", "-c"]);
     assert_eq!(
         request.argv[2],
-        super::super::super::remote_program_script("codex")
+        super::super::super::remote_interactive_program_script("codex")
     );
     assert_eq!(request.labels.get(TOKEN), Some(&A.to_owned()));
     assert!(request.env.contains(&(ENDPOINT_ENV.into(), A.into())));
@@ -120,7 +120,6 @@ fn a_remote_launch_finds_the_hosts_program_and_preserves_endpoint_ownership() {
     );
     assert!(request.cwd.is_none());
 }
-
 /// A remote Herdr 2 or tmux chat with a brief hands the host's program the
 /// copy its spawn's environment names, before the agent's name, so the
 /// script stays free of the copy's path.
@@ -144,7 +143,7 @@ fn a_remote_launch_hands_the_hosts_program_its_brief_copy() {
     let request = remote_spawn(Agent::Codex, Some(&brief), &endpoint, &extra);
     assert_eq!(
         request.argv[2],
-        super::super::super::remote_program_script(
+        super::super::super::remote_interactive_program_script(
             r#"--brief-file "$SHEPRD_BRIEF_FILE" --brief-from claude codex"#
         )
     );
@@ -153,4 +152,47 @@ fn a_remote_launch_hands_the_hosts_program_its_brief_copy() {
         crate::chat::brief::FILE_ENV.into(),
         "/tmp/herdr-upload.abcdefabcdef/sheprd-brief-1.md".into()
     )));
+}
+
+#[test]
+fn a_missing_remote_chat_helper_prints_the_hint_and_starts_a_shell() {
+    let script = super::super::super::remote_interactive_program_script("claude");
+    assert!(script.contains("exec \"$p\" claude"));
+    assert!(script.contains("exec \"$SHELL\" -l"));
+    assert!(!script.ends_with("exit 127"));
+
+    #[cfg(unix)]
+    if !Path::new("/Applications/Sheprd.app/Contents/MacOS/sheprd-acp").exists()
+        && !Path::new("/Applications/Herdr.app/Contents/MacOS/herdr-acp").exists()
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let fake_shell = dir.path().join("fake-shell");
+        std::fs::write(&fake_shell, "#!/bin/sh\necho \"fallback-shell:$*\"\n").unwrap();
+        std::fs::set_permissions(&fake_shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let empty_path = dir.path().join("empty-bin");
+        std::fs::create_dir(&empty_path).unwrap();
+
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PATH", &empty_path)
+            .env("SHELL", &fake_shell)
+            .output()
+            .unwrap();
+
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            "fallback-shell:-l\n"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("sheprd-acp is not installed here"),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 }

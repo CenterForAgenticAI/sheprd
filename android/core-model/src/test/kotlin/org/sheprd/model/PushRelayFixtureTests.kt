@@ -121,7 +121,7 @@ class PushRelayFixtureTests {
 
     @Test
     fun sealedAlertOpensAllDaemonFixtures() {
-        for (name in listOf("notify/alert.json", "notify/finished-pr.json", "notify/test.json")) {
+        for (name in listOf("notify/alert.json", "notify/finished-pr.json", "notify/finished-next.json", "notify/test.json")) {
             val fx = readJson(name)
             val devPriv = b64(fx["device_private_key"]!!.jsonPrimitive.content)
             val sealed = fx["apns"]!!.jsonObject["sealed"]!!.jsonPrimitive.content
@@ -147,6 +147,13 @@ class PushRelayFixtureTests {
                 val pr = alert.pullRequest
                 assertNotNull(pr)
                 assertEquals(1642, pr!!.number)
+                assertNull(alert.nextStep)
+            }
+            if (name == "notify/finished-next.json") {
+                assertEquals(SealedAlert.Kind.TURN_ENDED, alert.parsedKind)
+                assertEquals(expected["next"]!!.jsonPrimitive.content, alert.next)
+                assertEquals("Commit and open a PR", alert.nextStep)
+                assertFalse(alert.body.contains("::next"))
             }
             if (name == "notify/test.json") {
                 assertEquals(SealedAlert.Kind.TEST, alert.parsedKind)

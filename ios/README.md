@@ -521,8 +521,8 @@ the phone: Apple sees only "Sheprd", "New activity", and ciphertext.
    the app.
 6. **Test push from this iPhone.** With the push relay on, Settings >
    Notifications > Send Test Push from This iPhone needs no computer online.
-   The phone makes (or reuses) a push relay handle for its own alert token
-   and posts a test alert to `POST /v1/push` on this build's push relay
+   The phone makes (or reuses) a push relay handle for its own alert token,
+   separate from the ones it gives each computer, and posts a test alert to `POST /v1/push` on this build's push relay
    (`push-sandbox.sheprd.org` for Xcode builds, `push.sheprd.org`
    otherwise), shaped like a computer's test push: the same cover,
    `mutable-content`, and `sealed` field under the same seal.

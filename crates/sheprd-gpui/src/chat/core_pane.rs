@@ -166,7 +166,7 @@ fn remote_spawn(
     request.argv = vec![
         "/bin/sh".into(),
         "-c".into(),
-        super::remote_program_script(&format!(
+        super::remote_interactive_program_script(&format!(
             "{}{agent}",
             brief.map_or_else(String::new, super::brief::Brief::remote_words)
         )),
