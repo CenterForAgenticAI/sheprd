@@ -3,9 +3,9 @@
 //! and post input, answering the host over the machine's vsock transport: no
 //! network, and nothing outside the virtual machine can reach it.
 //!
-//! Transport opening stays behind [`super::vm::connect_agent`] (implemented by
-//! the host backend); framing and request/reply validation run on background
-//! threads in pure safe Rust.
+//! Transport opening and serialization stay behind
+//! [`super::vm::exchange_agent`] (implemented by the host backend); framing and
+//! request/reply validation run on background threads in pure safe Rust.
 
 mod error;
 mod wire;
@@ -15,102 +15,13 @@ pub(crate) use wire::{Exec, Hello, Refusal, Request};
 
 use super::{Name, vm};
 use base64::Engine as _;
-use gpui::{App, AsyncApp, Task};
+use gpui::{App, Task};
 use sheprd_control_protocol::protocol::tabs::{MACHINE_TYPE_GAP_MS, MACHINE_TYPE_SECONDS};
 use std::{
-    io::{self, Read, Write},
-    net::TcpStream,
-    os::unix::net::UnixStream,
+    io::{Read, Write},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
-
-/// Host-to-guest byte stream returned by [`super::vm::connect_agent`].
-///
-/// Wraps Apple's vsock fd (`UnixStream`), Linux KVM's serialized virtio-serial
-/// Unix socket, or a Custom VM's localhost TCP forward.
-pub(crate) struct AgentStream {
-    inner: AgentStreamInner,
-    #[allow(dead_code)] // Held while the stream is active to serialize virtio-serial frames.
-    _guard: Option<Arc<Mutex<()>>>,
-}
-
-enum AgentStreamInner {
-    Unix(UnixStream),
-    Tcp(TcpStream),
-}
-
-impl AgentStream {
-    #[cfg(target_os = "macos")]
-    pub(crate) fn unix(stream: UnixStream) -> Self {
-        Self {
-            inner: AgentStreamInner::Unix(stream),
-            _guard: None,
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(crate) fn unix_serialized(stream: UnixStream, lock: Arc<Mutex<()>>) -> Self {
-        Self {
-            inner: AgentStreamInner::Unix(stream),
-            _guard: Some(lock),
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    pub(crate) fn tcp(stream: TcpStream) -> Self {
-        Self {
-            inner: AgentStreamInner::Tcp(stream),
-            _guard: None,
-        }
-    }
-
-    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        match &self.inner {
-            AgentStreamInner::Unix(s) => s.set_read_timeout(timeout),
-            AgentStreamInner::Tcp(s) => s.set_read_timeout(timeout),
-        }
-    }
-
-    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
-        match &self.inner {
-            AgentStreamInner::Unix(s) => s.set_write_timeout(timeout),
-            AgentStreamInner::Tcp(s) => s.set_write_timeout(timeout),
-        }
-    }
-
-    fn lock_if_needed(&self) -> Option<MutexGuard<'_, ()>> {
-        self._guard
-            .as_ref()
-            .map(|m| m.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
-    }
-}
-
-impl Read for &AgentStream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        match &self.inner {
-            AgentStreamInner::Unix(s) => (&*s).read(buf),
-            AgentStreamInner::Tcp(s) => (&*s).read(buf),
-        }
-    }
-}
-
-impl Write for &AgentStream {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        match &self.inner {
-            AgentStreamInner::Unix(s) => (&*s).write(buf),
-            AgentStreamInner::Tcp(s) => (&*s).write(buf),
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        match &self.inner {
-            AgentStreamInner::Unix(s) => (&*s).flush(),
-            AgentStreamInner::Tcp(s) => (&*s).flush(),
-        }
-    }
-}
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -121,6 +32,15 @@ const SLACK: Duration = Duration::from_secs(20);
 /// The most `exec` hands back of each stream, as `cloud exec` does.
 const STDOUT_LIMIT: usize = 64 * 1024;
 const STDERR_LIMIT: usize = 32 * 1024;
+
+/// Exchanges one framed JSON request/reply over an already-connected stream.
+pub(crate) fn exchange_on(
+    stream: impl Read + Write,
+    request: &Request,
+    auth: Option<&str>,
+) -> Result<Vec<u8>> {
+    wire::exchange_with_auth(stream, request, auth)
+}
 
 /// What the agent in machine `name` reports.
 pub(crate) fn hello(name: &Name, cx: &mut App) -> Task<Result<Hello>> {
@@ -198,21 +118,7 @@ fn posting(request: &Request) -> Duration {
 /// Sends `request` to the agent in machine `name`, and hands back the reply
 /// it read, given `wait` beyond the usual time.
 fn call(name: &Name, request: Request, wait: Duration, cx: &mut App) -> Task<Result<Vec<u8>>> {
-    let connecting = vm::connect_agent(name, wire::PORT, cx);
-    let background = cx.background_executor().clone();
-    cx.spawn(async move |_: &mut AsyncApp| {
-        let stream = connecting.await?;
-        background
-            .spawn(async move {
-                let _held = stream.lock_if_needed();
-                stream
-                    .set_read_timeout(Some(wait + SLACK))
-                    .map_err(Error::Io)?;
-                stream.set_write_timeout(Some(SLACK)).map_err(Error::Io)?;
-                wire::exchange(&stream, &request)
-            })
-            .await
-    })
+    vm::exchange_agent(name, wire::PORT, request, wait + SLACK, SLACK, cx)
 }
 
 #[cfg(test)]

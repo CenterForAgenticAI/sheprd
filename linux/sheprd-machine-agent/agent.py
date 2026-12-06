@@ -10,6 +10,7 @@ and macos/sheprd-machine-agent/). Only accepts connections from VMADDR_CID_HOST
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import signal
@@ -204,8 +205,11 @@ def _kill_group(pid: int, sig: int) -> None:
 class AgentServer:
     """Dispatches framed requests with serialized input and graceful shutdown."""
 
-    def __init__(self, backend: WaylandBackend | None = None) -> None:
+    def __init__(
+        self, backend: WaylandBackend | None = None, auth_token: str | None = None
+    ) -> None:
         self.backend = backend or WaylandBackend()
+        self._auth_token = auth_token or None
         self._input_lock = threading.Lock()
         self._state_lock = threading.Lock()
         self._active = 0
@@ -243,6 +247,12 @@ class AgentServer:
             self._input_lock.release()
 
     def handle(self, request: dict[str, Any]) -> dict[str, Any]:
+        if self._auth_token is not None:
+            supplied = request.get("auth")
+            if not isinstance(supplied, str) or not hmac.compare_digest(
+                supplied, self._auth_token
+            ):
+                raise Refusal("invalid", "authentication required")
         op = request.get("op")
         if op == "hello":
             return self.backend.hello(AGENT_VERSION)
@@ -432,6 +442,7 @@ def serve_virtio_serial(path: str, server: AgentServer) -> int:
     signal.signal(signal.SIGTERM, _on_signal)
     signal.signal(signal.SIGINT, _on_signal)
 
+    last_error: str | None = None
     try:
         while not server._stopping:
             if not os.path.exists(path):
@@ -439,9 +450,17 @@ def serve_virtio_serial(path: str, server: AgentServer) -> int:
                 continue
             try:
                 fd = os.open(path, os.O_RDWR)
-            except OSError:
+            except OSError as exc:
+                msg = (
+                    f"cannot open virtio-serial {path}: {exc} "
+                    "(verify udev grants read/write access to the desktop user)"
+                )
+                if msg != last_error:
+                    print(msg, file=sys.stderr, flush=True)
+                    last_error = msg
                 time.sleep(0.5)
                 continue
+            last_error = None
             try:
                 while not server._stopping:
                     ok = serve_stream(
@@ -470,8 +489,13 @@ def main() -> int:
         default=None,
         help=f"virtio-serial device path (auto-detected at {VIRTIO_SERIAL_PATH})",
     )
+    parser.add_argument(
+        "--auth-token",
+        default=os.environ.get("SHEPRD_AGENT_AUTH_TOKEN"),
+        help="optional shared secret required in every request's 'auth' field",
+    )
     args = parser.parse_args()
-    server = AgentServer()
+    server = AgentServer(auth_token=args.auth_token)
     if args.virtio_serial:
         return serve_virtio_serial(args.virtio_serial, server)
     if os.path.exists(VIRTIO_SERIAL_PATH):

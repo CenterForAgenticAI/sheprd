@@ -28,6 +28,9 @@ use std::{
 struct Live {
     vm: HostVm,
     capabilities: MachineCapabilities,
+    /// Guest RAM allocation in GiB, used to enforce host memory headroom.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    memory_gib: u16,
     /// Whether the user asked for the display to follow the tab.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fit: bool,
@@ -140,6 +143,7 @@ pub(crate) fn status(name: &Name) -> Status {
 }
 
 /// Capabilities reported by a currently live machine, or `None` when stopped.
+#[cfg(target_os = "macos")]
 pub(super) fn live_capabilities(name: &Name) -> Option<MachineCapabilities> {
     MACHINES.with(|machines| {
         machines
@@ -150,12 +154,16 @@ pub(super) fn live_capabilities(name: &Name) -> Option<MachineCapabilities> {
     })
 }
 
-/// Opens a host-to-guest agent transport connection to running machine `name`.
-pub(super) fn connect_agent(
+/// Exchanges one framed JSON request/reply with the guest agent in running
+/// machine `name`, handling transport serialization inside the host backend.
+pub(super) fn exchange_agent(
     name: &Name,
     port: u32,
+    request: agent::Request,
+    read_timeout: std::time::Duration,
+    write_timeout: std::time::Duration,
     cx: &mut App,
-) -> Task<agent::Result<agent::AgentStream>> {
+) -> Task<agent::Result<Vec<u8>>> {
     let vm = MACHINES.with(
         |machines| match machines.borrow().get(name).map(|m| &m.phase) {
             Some(Phase::Running(live)) => Some(live.vm.clone()),
@@ -166,17 +174,27 @@ pub(super) fn connect_agent(
         #[cfg(target_os = "macos")]
         Some(vm) => {
             let task = vm.connect_vsock(name, port, cx);
+            let background = cx.background_executor().clone();
             cx.spawn(async move |_: &mut AsyncApp| {
                 let fd = task.await?;
-                Ok(agent::AgentStream::unix(
-                    std::os::unix::net::UnixStream::from(fd),
-                ))
+                background
+                    .spawn(async move {
+                        let stream = std::os::unix::net::UnixStream::from(fd);
+                        stream
+                            .set_read_timeout(Some(read_timeout))
+                            .map_err(agent::Error::Io)?;
+                        stream
+                            .set_write_timeout(Some(write_timeout))
+                            .map_err(agent::Error::Io)?;
+                        agent::exchange_on(&stream, &request, None)
+                    })
+                    .await
             })
         }
         #[cfg(target_os = "linux")]
         Some(vm) => {
             let _ = port;
-            vm.connect_agent(name, cx)
+            vm.exchange_agent(name, request, read_timeout, write_timeout, cx)
         }
         None => Task::ready(Err(agent::Error::NotRunning(name.clone()))),
     }
@@ -221,7 +239,7 @@ pub(crate) fn capacity() -> crate::control::protocol::tabs::MachineCapacity {
         .saturating_add(u32::from(crate::machine::install::occupies_slot()));
     #[cfg(target_os = "linux")]
     {
-        let limit = super::Limits::host_kvm_slot_limit(None);
+        let limit = super::Limits::host_kvm_slot_limit(super::settings::configured_max_active());
         crate::control::protocol::tabs::MachineCapacity::new_with_limit(in_use, limit)
     }
     #[cfg(not(target_os = "linux"))]
@@ -349,13 +367,34 @@ pub(crate) fn start(name: &Name, cx: &mut App) {
     .detach();
 }
 
+/// Total RAM (in GiB) committed to currently active guests other than `excluding`.
+#[cfg(target_os = "linux")]
+fn allocated_memory_gib(excluding: &Name) -> u32 {
+    MACHINES.with(|machines| {
+        machines
+            .borrow()
+            .iter()
+            .filter(|(other, _)| *other != excluding)
+            .filter_map(|(_, entry)| entry.phase.live())
+            .fold(0u32, |acc, live| {
+                acc.saturating_add(u32::from(live.memory_gib))
+            })
+    })
+}
+
 /// Builds machine `name` from `bundle`, shows it in the views waiting for it,
 /// and boots or resumes it.
 fn build(name: &Name, bundle: &Bundle, cx: &mut App) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    super::Limits::host_check_memory_budget(
+        allocated_memory_gib(name),
+        bundle.settings.memory_gib,
+    )?;
     let vm = HostVm::create(name.clone(), bundle)?;
     let live = Live {
         vm,
         capabilities: bundle.capabilities(),
+        memory_gib: bundle.settings.memory_gib,
         fit: bundle.settings.display == Display::Fit,
     };
     #[cfg(target_os = "macos")]
@@ -518,6 +557,7 @@ fn halt(live: &Live, cx: &mut App, then: impl FnOnce(Option<String>, &mut App) +
 }
 
 /// Stops a machine whose state is saved, or whose graceful shutdown timed out.
+#[cfg(target_os = "macos")]
 fn force_stop(name: &Name, live: &Live, cx: &mut App) {
     let name = name.clone();
     halt(live, cx, move |error, cx| {
@@ -530,6 +570,7 @@ fn force_stop(name: &Name, live: &Live, cx: &mut App) {
 
 /// Force-stops a running machine on app quit when save/restore is unavailable
 /// and graceful shutdown did not complete in time.
+#[cfg(target_os = "macos")]
 pub(super) fn force_stop_running(name: &Name, cx: &mut App) {
     let live = with(name, |machine| match &machine.phase {
         Phase::Running(live) => Some(live.clone()),
@@ -539,6 +580,28 @@ pub(super) fn force_stop_running(name: &Name, cx: &mut App) {
         set_phase(name, Phase::Saving(live.clone()), cx);
         force_stop(name, &live, cx);
     }
+}
+
+/// Synchronously terminates every active Linux KVM guest during app quit so no
+/// QEMU or `swtpm` process can outlive Sheprd.
+#[cfg(target_os = "linux")]
+pub(super) fn force_stop_all_sync() {
+    let vms: Vec<HostVm> = MACHINES.with(|machines| {
+        let mut map = machines.borrow_mut();
+        let mut live_vms = Vec::new();
+        for entry in map.values_mut() {
+            if let Some(live) = entry.phase.live() {
+                live_vms.push(live.vm.clone());
+                entry.phase = Phase::Stopped;
+            }
+        }
+        live_vms
+    });
+    std::thread::scope(|scope| {
+        for vm in &vms {
+            scope.spawn(move || vm.force_stop_sync());
+        }
+    });
 }
 
 /// Asks the guest to shut down, as its power button would. It may ask its

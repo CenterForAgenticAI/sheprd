@@ -1,5 +1,6 @@
 //! QEMU and optional `swtpm` process supervision and private `0700` runtime
 //! socket directory management on Linux.
+#![allow(unsafe_code)]
 
 use super::{
     args::{LaunchSpec, RuntimePaths},
@@ -10,10 +11,10 @@ use std::{
     fs,
     io::Read as _,
     net::TcpListener,
-    os::unix::fs::PermissionsExt as _,
+    os::unix::{fs::PermissionsExt as _, process::CommandExt as _},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     thread,
 };
 
@@ -84,43 +85,80 @@ pub(crate) struct QemuProcess {
 
 impl QemuProcess {
     /// Launches optional `swtpm` and then QEMU for `spec`.
+    ///
+    /// Both children are spawned from a dedicated supervisor thread that stays
+    /// alive reading QEMU's stderr pipe until QEMU exits, so Linux's
+    /// `PR_SET_PDEATHSIG(SIGTERM)` never fires early when a thread-pool worker
+    /// exits, yet still terminates QEMU and `swtpm` if Sheprd crashes.
     pub(crate) fn spawn(
         spec: &LaunchSpec,
         swtpm_bin: Option<&Path>,
         runtime: &RuntimePaths,
     ) -> Result<Self> {
-        let swtpm = if spec.needs_swtpm {
-            let bin = swtpm_bin.ok_or_else(|| {
-                Error::Framework("swtpm is required for this VM but was not found".to_owned())
-            })?;
-            Some(SwtpmProcess::spawn(
-                bin,
-                &spec.swtpm_state_dir,
-                &runtime.swtpm_sock,
-            )?)
-        } else {
-            None
-        };
-
-        let mut child = Command::new(&spec.qemu_binary)
-            .args(&spec.args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|source| {
-                Error::Framework(format!(
-                    "cannot start {}: {source}",
-                    spec.qemu_binary.display()
-                ))
-            })?;
-
+        let needs_swtpm = spec.needs_swtpm;
+        let swtpm_bin = swtpm_bin.map(Path::to_path_buf);
+        let swtpm_state_dir = spec.swtpm_state_dir.clone();
+        let swtpm_sock = runtime.swtpm_sock.clone();
+        let qemu_binary = spec.qemu_binary.clone();
+        let qemu_args = spec.args.clone();
         let stderr_tail = Arc::new(Mutex::new(String::new()));
-        if let Some(mut stderr) = child.stderr.take() {
-            let tail = stderr_tail.clone();
-            let _ = thread::Builder::new()
-                .name("sheprd-qemu-stderr".to_owned())
-                .spawn(move || {
+        let tail = stderr_tail.clone();
+        let (tx, rx) = mpsc::sync_channel::<Result<(Child, Option<SwtpmProcess>)>>(1);
+
+        thread::Builder::new()
+            .name("sheprd-qemu-supervisor".to_owned())
+            .spawn(move || {
+                let swtpm = if needs_swtpm {
+                    let Some(bin) = swtpm_bin.as_deref() else {
+                        let _ = tx.send(Err(Error::Framework(
+                            "swtpm is required for this VM but was not found".to_owned(),
+                        )));
+                        return;
+                    };
+                    match SwtpmProcess::spawn(bin, &swtpm_state_dir, &swtpm_sock) {
+                        Ok(proc) => Some(proc),
+                        Err(error) => {
+                            let _ = tx.send(Err(error));
+                            return;
+                        }
+                    }
+                } else {
+                    None
+                };
+
+                let mut cmd = Command::new(&qemu_binary);
+                cmd.args(&qemu_args)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::piped());
+                // SAFETY: `set_parent_process_death_signal` calls `prctl(PR_SET_PDEATHSIG, SIGTERM)`,
+                // which is async-signal-safe and ensures QEMU exits if this supervisor thread
+                // (or the Sheprd process) dies unexpectedly.
+                unsafe {
+                    cmd.pre_exec(|| {
+                        let _ = rustix::process::set_parent_process_death_signal(Some(
+                            rustix::process::Signal::TERM,
+                        ));
+                        Ok(())
+                    });
+                }
+                let mut child = match cmd.spawn() {
+                    Ok(child) => child,
+                    Err(source) => {
+                        let _ = tx.send(Err(Error::Framework(format!(
+                            "cannot start {}: {source}",
+                            qemu_binary.display()
+                        ))));
+                        return;
+                    }
+                };
+
+                let stderr = child.stderr.take();
+                if tx.send(Ok((child, swtpm))).is_err() {
+                    return;
+                }
+
+                if let Some(mut stderr) = stderr {
                     let mut buf = [0u8; 4096];
                     while let Ok(n) = stderr.read(&mut buf) {
                         if n == 0 {
@@ -138,8 +176,15 @@ impl QemuProcess {
                             }
                         }
                     }
-                });
-        }
+                }
+            })
+            .map_err(|source| {
+                Error::Framework(format!("cannot spawn QEMU supervisor thread: {source}"))
+            })?;
+
+        let (child, swtpm) = rx.recv().map_err(|_| {
+            Error::Framework("QEMU supervisor thread exited before spawning".to_owned())
+        })??;
 
         Ok(Self {
             child: Arc::new(Mutex::new(Some(child))),
@@ -204,5 +249,11 @@ impl QemuProcess {
             swtpm.stop();
         }
         let _ = fs::remove_dir_all(&self.runtime_dir);
+    }
+}
+
+impl Drop for QemuProcess {
+    fn drop(&mut self) {
+        self.force_stop();
     }
 }

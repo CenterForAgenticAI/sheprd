@@ -53,16 +53,46 @@ pub(crate) enum KvmProfile {
 }
 
 /// Host-to-guest transport used to reach `sheprd-machine-agent` on Linux KVM.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum AgentTransport {
     None,
     Tcp {
         guest_port: u16,
+        /// Per-machine shared secret (at least 32 printable ASCII chars) sent
+        /// on every framed request over the loopback TCP forward so other local
+        /// processes or sibling SLIRP VMs cannot drive the guest.
+        auth_token: String,
     },
     #[default]
     VirtioSerial,
     Vsock,
+}
+
+impl AgentTransport {
+    /// Minimum required length for a TCP agent authentication token.
+    pub(crate) const MIN_AUTH_TOKEN_LEN: usize = 32;
+
+    /// Validates that a TCP transport carries a strong printable auth token.
+    pub(crate) fn validate(&self) -> std::result::Result<(), &'static str> {
+        if let Self::Tcp {
+            guest_port,
+            auth_token,
+        } = self
+        {
+            if *guest_port == 0 {
+                return Err("tcp agent guest_port must be non-zero");
+            }
+            if auth_token.len() < Self::MIN_AUTH_TOKEN_LEN
+                || !auth_token.bytes().all(|b| b.is_ascii_graphic())
+            {
+                return Err(
+                    "tcp agent transport requires an auth_token of at least 32 printable ASCII characters",
+                );
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Versioned backend-specific boot metadata stored inside `guest.json`.
@@ -137,6 +167,7 @@ impl GuestMetadata {
     }
 
     /// Metadata for a Linux desktop guest on Linux QEMU/KVM.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn linux_kvm(
         arch: GuestArch,
         image: Option<ImageIdentity>,
@@ -158,6 +189,7 @@ impl GuestMetadata {
     }
 
     /// Metadata for a Windows 11 guest on Linux QEMU/KVM (Secure Boot + TPM 2.0).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn windows_kvm(arch: GuestArch, image: Option<ImageIdentity>) -> Self {
         Self {
             version: METADATA_VERSION,
@@ -175,6 +207,7 @@ impl GuestMetadata {
     }
 
     /// Metadata for a user-configured Custom QEMU/KVM guest (`qemu.json`).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn custom_kvm(arch: GuestArch, agent_transport: AgentTransport) -> Self {
         Self {
             version: METADATA_VERSION,
@@ -246,6 +279,16 @@ impl GuestMetadata {
             return Err(Error::InvalidMetadata {
                 path: path.to_owned(),
                 reason: format!("guest os `{}` does not match boot metadata", self.os), // i18n: data
+            });
+        }
+        if let BootMetadata::LinuxKvm {
+            agent_transport, ..
+        } = &self.boot
+            && let Err(reason) = agent_transport.validate()
+        {
+            return Err(Error::InvalidMetadata {
+                path: path.to_owned(),
+                reason: reason.to_owned(),
             });
         }
         Ok(())

@@ -186,6 +186,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         // Nor do they follow the user's saved SSH host choices.
         let ssh = cx.global::<InitialAppearance>().config.ssh.clone();
         crate::config::ssh_hosts::install(&ssh, cx);
+        #[cfg(target_os = "linux")]
+        {
+            let machine = cx.global::<InitialAppearance>().config.machine.clone();
+            crate::machine::install_config(&machine, cx);
+        }
     }
     let language = cx.global::<InitialAppearance>().config.language.clone();
     crate::i18n::install(&language, cx);

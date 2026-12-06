@@ -2,8 +2,9 @@
 //! virtual machines.
 //!
 //! Spawns one QEMU child process per running VM with QMP control (`qmp.sock`),
-//! local RFB display (`display.sock`), and virtio-serial/TCP guest-agent
-//! transport (`agent.sock`), requiring no root privileges or `libvirtd`.
+//! local RFB display (`display.sock`), and serialized virtio-serial or
+//! token-authenticated TCP guest-agent transport (`agent.sock`), requiring no
+//! root privileges or `libvirtd`.
 
 pub(crate) mod args;
 pub(crate) mod custom;
@@ -25,7 +26,7 @@ use std::{
     net::TcpStream,
     os::unix::net::UnixStream,
     path::Path,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -41,8 +42,8 @@ pub(crate) struct KvmVm {
     runtime: args::RuntimePaths,
     swtpm_bin: Option<std::path::PathBuf>,
     state: Arc<Mutex<RunningState>>,
-    /// Serializes virtio-serial agent requests so concurrent callers never
-    /// interleave frames on the single guest serial port.
+    /// Serializes virtio-serial connect + exchange + close so concurrent
+    /// callers never deadlock waiting on QEMU's single-client socket.
     agent_lock: Arc<Mutex<()>>,
 }
 
@@ -69,8 +70,8 @@ impl KvmVm {
         let needs_tcp = matches!(
             custom
                 .as_ref()
-                .map(|c| c.agent)
-                .or_else(|| match bundle.guest.boot {
+                .map(|c| &c.agent)
+                .or_else(|| match &bundle.guest.boot {
                     BootMetadata::LinuxKvm {
                         agent_transport, ..
                     } => Some(agent_transport),
@@ -100,18 +101,32 @@ impl KvmVm {
         let vm = self.clone();
         let name = self.name.clone();
         let state = self.state.clone();
-        let (stop_tx, stop_rx) = async_channel::bounded::<StopReason>(1);
-        let (frame_tx, frame_rx) = async_channel::bounded::<()>(1);
+        let (stop_tx, stop_rx) = mpsc::sync_channel::<StopReason>(1);
+        let (frame_tx, frame_rx) = mpsc::sync_channel::<()>(1);
 
-        // Foreground listeners safely bridge background QMP/RFB events to GPUI's main thread.
+        // Bridge background QMP stop and RFB frame signals onto GPUI's main thread
+        // without depending on optional feature-gated channel crates.
+        let stop_wait = app
+            .background_executor()
+            .spawn(async move { stop_rx.recv().ok() });
         app.spawn(async move |cx: &mut AsyncApp| {
-            if let Ok(reason) = stop_rx.recv().await {
+            if let Some(reason) = stop_wait.await {
                 let _ = cx.update(|_| vm::on_backend_stopped(name, reason));
             }
         })
         .detach();
+
+        let frame_bg = app.background_executor().clone();
+        let frame_rx = Arc::new(Mutex::new(frame_rx));
         app.spawn(async move |cx: &mut AsyncApp| {
-            while frame_rx.recv().await.is_ok() {
+            loop {
+                let rx = frame_rx.clone();
+                let next = frame_bg
+                    .spawn(async move { rx.lock().ok().and_then(|guard| guard.recv().ok()) })
+                    .await;
+                if next.is_none() {
+                    break;
+                }
                 let _ = cx.update(|cx| cx.refresh_windows());
             }
         })
@@ -186,30 +201,36 @@ impl KvmVm {
         qmp.system_powerdown()
     }
 
+    /// Synchronously force-stops QEMU and `swtpm`, used by app-quit cleanup
+    /// after the graceful ACPI budget expires so no guest can outlive Sheprd.
+    pub(crate) fn force_stop_sync(&self) {
+        let (qmp, rfb, proc) = match self.state.lock() {
+            Ok(mut guard) => {
+                guard.stopping_intentionally = true;
+                (guard.qmp.take(), guard.rfb.take(), guard.process.take())
+            }
+            Err(_) => return,
+        };
+        if let Some(rfb) = rfb {
+            rfb.close();
+        }
+        if let Some(qmp) = qmp {
+            let _ = qmp.quit();
+        }
+        if let Some(proc) = proc {
+            proc.force_stop();
+        }
+    }
+
     /// Forcefully stops QEMU and reaps its child process off the UI thread.
     pub(crate) fn stop(
         &self,
         app: AsyncApp,
         done: impl FnOnce(Option<String>, &mut App) + 'static,
     ) {
-        let state = self.state.clone();
+        let vm = self.clone();
         let task = app.background_executor().spawn(async move {
-            let (qmp, rfb, proc) = match state.lock() {
-                Ok(mut guard) => {
-                    guard.stopping_intentionally = true;
-                    (guard.qmp.take(), guard.rfb.take(), guard.process.take())
-                }
-                Err(_) => return,
-            };
-            if let Some(rfb) = rfb {
-                rfb.close();
-            }
-            if let Some(qmp) = qmp {
-                let _ = qmp.quit();
-            }
-            if let Some(proc) = proc {
-                proc.force_stop();
-            }
+            vm.force_stop_sync();
         });
         app.spawn(async move |cx: &mut AsyncApp| {
             task.await;
@@ -223,13 +244,18 @@ impl KvmVm {
         self.state.lock().ok().and_then(|guard| guard.rfb.clone())
     }
 
-    /// Opens a host-to-guest agent stream (virtio-serial Unix socket or localhost TCP).
-    pub(crate) fn connect_agent(
+    /// Connects, performs one framed JSON request/reply, and closes the socket
+    /// inside a single serialized operation so concurrent virtio-serial callers
+    /// never deadlock on QEMU's single-client Unix socket.
+    pub(crate) fn exchange_agent(
         &self,
         name: &Name,
+        request: agent::Request,
+        read_timeout: Duration,
+        write_timeout: Duration,
         cx: &mut App,
-    ) -> Task<agent::Result<agent::AgentStream>> {
-        let transport = self.spec.agent_transport;
+    ) -> Task<agent::Result<Vec<u8>>> {
+        let transport = self.spec.agent_transport.clone();
         let agent_sock = self.runtime.agent_sock.clone();
         let tcp_port = self.runtime.agent_tcp_host_port;
         let lock = self.agent_lock.clone();
@@ -238,6 +264,9 @@ impl KvmVm {
         cx.background_executor().spawn(async move {
             match transport {
                 AgentTransport::VirtioSerial => {
+                    let _held = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     let deadline = Instant::now() + agent::CONNECT;
                     let stream = loop {
                         match UnixStream::connect(&agent_sock) {
@@ -253,9 +282,26 @@ impl KvmVm {
                             }
                         }
                     };
-                    Ok(agent::AgentStream::unix_serialized(stream, lock))
+                    stream
+                        .set_read_timeout(Some(read_timeout))
+                        .map_err(agent::Error::Io)?;
+                    stream
+                        .set_write_timeout(Some(write_timeout))
+                        .map_err(agent::Error::Io)?;
+                    agent::exchange_on(&stream, &request, None)
                 }
-                AgentTransport::Tcp { .. } => {
+                AgentTransport::Tcp { auth_token, .. } => {
+                    if let Err(reason) = (AgentTransport::Tcp {
+                        guest_port: 1,
+                        auth_token: auth_token.clone(),
+                    })
+                    .validate()
+                    {
+                        return Err(agent::Error::Unreachable {
+                            name,
+                            reason: reason.to_owned(),
+                        });
+                    }
                     let Some(port) = tcp_port else {
                         return Err(agent::Error::Unreachable {
                             name,
@@ -268,7 +314,13 @@ impl KvmVm {
                                 name,
                                 reason: error.to_string(),
                             })?;
-                    Ok(agent::AgentStream::tcp(stream))
+                    stream
+                        .set_read_timeout(Some(read_timeout))
+                        .map_err(agent::Error::Io)?;
+                    stream
+                        .set_write_timeout(Some(write_timeout))
+                        .map_err(agent::Error::Io)?;
+                    agent::exchange_on(&stream, &request, Some(&auth_token))
                 }
                 AgentTransport::Vsock => Err(agent::Error::Unreachable {
                     name,

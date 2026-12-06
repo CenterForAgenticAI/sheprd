@@ -4,7 +4,28 @@
 use super::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sheprd_control_protocol::protocol::tabs::GuestOs;
+#[cfg(any(target_os = "linux", test))]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::{fmt, ops::RangeInclusive, str::FromStr};
+
+/// User-configured `[machine] max_active` cap (`0` means unset / automatic).
+#[cfg(any(target_os = "linux", test))]
+static CONFIGURED_MAX_ACTIVE: AtomicU32 = AtomicU32::new(0);
+
+/// Updates the process-wide `[machine] max_active` cap from loaded config.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn set_max_active(cap: Option<u32>) {
+    CONFIGURED_MAX_ACTIVE.store(cap.unwrap_or(0), Ordering::Relaxed);
+}
+
+/// Returns the user-configured `[machine] max_active` cap, if set.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn configured_max_active() -> Option<u32> {
+    match CONFIGURED_MAX_ACTIVE.load(Ordering::Relaxed) {
+        0 => None,
+        cap => Some(cap),
+    }
+}
 
 /// Minimum vCPUs a virtual machine takes.
 const MIN_CPUS: u16 = 2;
@@ -16,8 +37,10 @@ const MIN_LINUX_MEMORY_GIB: u16 = 2;
 const HOST_MEMORY_GIB: u16 = 4;
 /// Default memory footprint assumed per active VM when computing resource-based
 /// slot limits on Linux KVM.
+#[cfg(any(target_os = "linux", test))]
 const DEFAULT_KVM_SLOT_MEMORY_GIB: u16 = 4;
 /// Upper safety ceiling for Linux KVM slot reporting.
+#[cfg(any(target_os = "linux", test))]
 const MAX_KVM_SLOTS: u32 = 32;
 const MAX_DISPLAY_SIDE: u16 = 8192;
 const MIN_DISPLAY_SIDE: u16 = 640;
@@ -190,6 +213,7 @@ impl Limits {
     /// Computed from usable host memory (`total - HOST_MEMORY_GIB`) divided by
     /// `DEFAULT_KVM_SLOT_MEMORY_GIB`, clamped to `[1, MAX_KVM_SLOTS]`, and
     /// bounded by `configured_cap` when the user sets `[machine] max_active`.
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn kvm_slot_limit(memory_bytes: u64, configured_cap: Option<u32>) -> u32 {
         let total_gib = u32::try_from(memory_bytes >> 30).unwrap_or(u32::MAX);
         let usable_gib = total_gib.saturating_sub(u32::from(HOST_MEMORY_GIB));
@@ -206,6 +230,40 @@ impl Limits {
     pub(crate) fn host_kvm_slot_limit(configured_cap: Option<u32>) -> u32 {
         let (_, memory_bytes) = host_resources();
         Self::kvm_slot_limit(memory_bytes, configured_cap)
+    }
+
+    /// Checks whether starting a guest requesting `requested_gib` on top of
+    /// `allocated_gib` already committed to active guests fits within host RAM
+    /// (leaving [`HOST_MEMORY_GIB`] for the host OS and Sheprd UI).
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn check_memory_budget(
+        host_memory_bytes: u64,
+        allocated_gib: u32,
+        requested_gib: u16,
+    ) -> Result<()> {
+        let total_gib = u32::try_from(host_memory_bytes >> 30).unwrap_or(u32::MAX);
+        let usable_gib = total_gib.saturating_sub(u32::from(HOST_MEMORY_GIB));
+        let effective_budget = if allocated_gib == 0 {
+            usable_gib.max(u32::from(MIN_MEMORY_GIB))
+        } else {
+            usable_gib
+        };
+        let needed = allocated_gib.saturating_add(u32::from(requested_gib));
+        if needed > effective_budget {
+            return Err(Error::MemoryBudget {
+                allocated_gib,
+                requested_gib,
+                budget_gib: effective_budget,
+            });
+        }
+        Ok(())
+    }
+
+    /// Checks aggregate guest memory against this host's physical RAM.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn host_check_memory_budget(allocated_gib: u32, requested_gib: u16) -> Result<()> {
+        let (_, memory_bytes) = host_resources();
+        Self::check_memory_budget(memory_bytes, allocated_gib, requested_gib)
     }
 
     pub(crate) fn check(&self, settings: &Settings) -> Result<()> {

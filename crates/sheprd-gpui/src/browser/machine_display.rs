@@ -21,6 +21,8 @@ struct TabDisplay {
     bounds: Option<Bounds<Pixels>>,
     buttons: u8,
     capture_keys: bool,
+    modifiers: Modifiers,
+    pressed_keys: Vec<(u32, Option<u32>)>,
 }
 
 #[derive(Default)]
@@ -49,10 +51,12 @@ impl SheprdWindow {
                 bounds: None,
                 buttons: 0,
                 capture_keys: false,
+                modifiers: Modifiers::none(),
+                pressed_keys: Vec::new(),
             });
             (entry.focus.clone(), entry.capture_keys)
         };
-        session.set_active(true);
+        session.mark_drawn();
 
         let frame = session.frame();
         let resolution = frame
@@ -84,8 +88,10 @@ impl SheprdWindow {
         let s_up_mid = session.clone();
         let s_move = session.clone();
         let s_scroll = session.clone();
+        let s_mods = session.clone();
         let s_keydown = session.clone();
         let s_keyup = session.clone();
+        let s_blur = session.clone();
 
         let focus_click = focus.clone();
         let focus_right = focus.clone();
@@ -111,11 +117,44 @@ impl SheprdWindow {
             .relative()
             .bg(rgb(0x000000))
             .track_focus(&focus)
+            .on_modifiers_changed(cx.listener(
+                move |_, event: &ModifiersChangedEvent, window, cx| {
+                    let displays = cx.default_global::<LocalMachineDisplays>();
+                    let Some(entry) = displays.tabs.get_mut(&id) else {
+                        return;
+                    };
+                    if !entry.focus.is_focused(window) {
+                        return;
+                    }
+                    sync_modifiers(&mut entry.modifiers, event.modifiers, &mut |input| {
+                        s_mods.send_input(input);
+                    });
+                },
+            ))
             .on_key_down(cx.listener(move |_, event: &KeyDownEvent, _, cx| {
-                if !capture_keys && is_host_app_shortcut(&event.keystroke) {
-                    return;
-                }
-                if let Some((keysym, scancode)) = map_keystroke(&event.keystroke) {
+                let mapped = {
+                    let displays = cx.default_global::<LocalMachineDisplays>();
+                    let Some(entry) = displays.tabs.get_mut(&id) else {
+                        return;
+                    };
+                    if !entry.capture_keys && is_host_app_shortcut(&event.keystroke) {
+                        release_all_keys(entry, &mut |input| s_keydown.send_input(input));
+                        return;
+                    }
+                    sync_modifiers(
+                        &mut entry.modifiers,
+                        event.keystroke.modifiers,
+                        &mut |input| s_keydown.send_input(input),
+                    );
+                    let mapped = map_keystroke(&event.keystroke);
+                    if let Some((keysym, scancode)) = mapped
+                        && !entry.pressed_keys.contains(&(keysym, scancode))
+                    {
+                        entry.pressed_keys.push((keysym, scancode));
+                    }
+                    mapped
+                };
+                if let Some((keysym, scancode)) = mapped {
                     cx.stop_propagation();
                     s_keydown.send_input(RfbInput::Key {
                         keysym,
@@ -127,6 +166,15 @@ impl SheprdWindow {
             .on_key_up(cx.listener(move |_, event: &KeyUpEvent, _, cx| {
                 if let Some((keysym, scancode)) = map_keystroke(&event.keystroke) {
                     cx.stop_propagation();
+                    if let Some(entry) = cx
+                        .default_global::<LocalMachineDisplays>()
+                        .tabs
+                        .get_mut(&id)
+                    {
+                        entry.pressed_keys.retain(|&(ks, sc)| {
+                            ks != keysym && (scancode.is_none() || sc != scancode)
+                        });
+                    }
                     s_keyup.send_input(RfbInput::Key {
                         keysym,
                         xt_scancode: scancode,
@@ -209,13 +257,18 @@ impl SheprdWindow {
             .child(picture)
             .child(
                 canvas(
-                    move |bounds, _, cx| {
+                    move |bounds, window, cx| {
                         if let Some(entry) = cx
                             .default_global::<LocalMachineDisplays>()
                             .tabs
                             .get_mut(&id)
                         {
                             entry.bounds = Some(bounds);
+                            if !entry.focus.is_focused(window)
+                                && (!entry.pressed_keys.is_empty() || entry.modifiers.modified())
+                            {
+                                release_all_keys(entry, &mut |input| s_blur.send_input(input));
+                            }
                         }
                     },
                     |_, (), _, _| {},
@@ -341,6 +394,41 @@ fn is_host_app_shortcut(key: &Keystroke) -> bool {
     key.modifiers.control && key.modifiers.shift
 }
 
+/// Diffs modifier state and emits RFB key press/release events for Control,
+/// Shift, Alt, and Super/Platform so guest shortcuts and uppercase letters work.
+fn sync_modifiers(current: &mut Modifiers, target: Modifiers, emit: &mut impl FnMut(RfbInput)) {
+    const MODS: [(fn(&Modifiers) -> bool, u32, u32); 4] = [
+        (|m| m.control, 0xFFE3, 0x1D),    // Control_L
+        (|m| m.shift, 0xFFE1, 0x2A),      // Shift_L
+        (|m| m.alt, 0xFFE9, 0x38),        // Alt_L
+        (|m| m.platform, 0xFFEB, 0xE05B), // Super_L
+    ];
+    for (get, keysym, scancode) in MODS {
+        let was = get(current);
+        let now = get(&target);
+        if was != now {
+            emit(RfbInput::Key {
+                keysym,
+                xt_scancode: Some(scancode),
+                down: now,
+            });
+        }
+    }
+    *current = target;
+}
+
+/// Releases all held keys and modifiers on the guest when focus leaves the VM.
+fn release_all_keys(entry: &mut TabDisplay, emit: &mut impl FnMut(RfbInput)) {
+    for (keysym, scancode) in entry.pressed_keys.drain(..) {
+        emit(RfbInput::Key {
+            keysym,
+            xt_scancode: scancode,
+            down: false,
+        });
+    }
+    sync_modifiers(&mut entry.modifiers, Modifiers::none(), emit);
+}
+
 /// Maps a GPUI keystroke to an X11 keysym and optional XT Set-1 scancode for
 /// QEMU's Extended Key Event encoding.
 pub(crate) fn map_keystroke(key: &Keystroke) -> Option<(u32, Option<u32>)> {
@@ -349,6 +437,7 @@ pub(crate) fn map_keystroke(key: &Keystroke) -> Option<(u32, Option<u32>)> {
         "tab" => Some((0xFF09, Some(0x0F))),
         "backspace" => Some((0xFF08, Some(0x0E))),
         "escape" => Some((0xFF1B, Some(0x01))),
+        "capslock" => Some((0xFFE5, Some(0x3A))),
         "space" => Some((0x0020, Some(0x39))),
         "delete" => Some((0xFFFF, Some(0xE053))),
         "insert" => Some((0xFF63, Some(0xE052))),
@@ -396,18 +485,18 @@ pub(crate) fn map_keystroke(key: &Keystroke) -> Option<(u32, Option<u32>)> {
 
 fn ascii_xt_scancode(ch: char) -> Option<u32> {
     Some(match ch {
-        '1' => 0x02,
-        '2' => 0x03,
-        '3' => 0x04,
-        '4' => 0x05,
-        '5' => 0x06,
-        '6' => 0x07,
-        '7' => 0x08,
-        '8' => 0x09,
-        '9' => 0x0A,
-        '0' => 0x0B,
-        '-' => 0x0C,
-        '=' => 0x0D,
+        '1' | '!' => 0x02,
+        '2' | '@' => 0x03,
+        '3' | '#' => 0x04,
+        '4' | '$' => 0x05,
+        '5' | '%' => 0x06,
+        '6' | '^' => 0x07,
+        '7' | '&' => 0x08,
+        '8' | '*' => 0x09,
+        '9' | '(' => 0x0A,
+        '0' | ')' => 0x0B,
+        '-' | '_' => 0x0C,
+        '=' | '+' => 0x0D,
         'q' => 0x10,
         'w' => 0x11,
         'e' => 0x12,
@@ -418,8 +507,8 @@ fn ascii_xt_scancode(ch: char) -> Option<u32> {
         'i' => 0x17,
         'o' => 0x18,
         'p' => 0x19,
-        '[' => 0x1A,
-        ']' => 0x1B,
+        '[' | '{' => 0x1A,
+        ']' | '}' => 0x1B,
         'a' => 0x1E,
         's' => 0x1F,
         'd' => 0x20,
@@ -429,10 +518,10 @@ fn ascii_xt_scancode(ch: char) -> Option<u32> {
         'j' => 0x24,
         'k' => 0x25,
         'l' => 0x26,
-        ';' => 0x27,
-        '\'' => 0x28,
-        '`' => 0x29,
-        '\\' => 0x2B,
+        ';' | ':' => 0x27,
+        '\'' | '"' => 0x28,
+        '`' | '~' => 0x29,
+        '\\' | '|' => 0x2B,
         'z' => 0x2C,
         'x' => 0x2D,
         'c' => 0x2E,
@@ -440,17 +529,17 @@ fn ascii_xt_scancode(ch: char) -> Option<u32> {
         'b' => 0x30,
         'n' => 0x31,
         'm' => 0x32,
-        ',' => 0x33,
-        '.' => 0x34,
-        '/' => 0x35,
+        ',' | '<' => 0x33,
+        '.' | '>' => 0x34,
+        '/' | '?' => 0x35,
         _ => return None,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{map_contained_point, map_keystroke};
-    use gpui::Keystroke;
+    use super::{RfbInput, map_contained_point, map_keystroke, sync_modifiers};
+    use gpui::{Keystroke, Modifiers};
 
     #[test]
     fn letterboxed_pointer_mapping_hits_exact_center() {
@@ -470,5 +559,59 @@ mod tests {
             a.as_ref().and_then(map_keystroke),
             Some((b'a' as u32, Some(0x1E)))
         );
+        let bang = Keystroke::parse("!").ok();
+        assert_eq!(
+            bang.as_ref().and_then(map_keystroke),
+            Some((b'!' as u32, Some(0x02)))
+        );
+    }
+
+    #[test]
+    fn sync_modifiers_emits_press_and_release_transitions() {
+        let mut current = Modifiers::none();
+        let mut events = Vec::new();
+        let target = Modifiers {
+            control: true,
+            shift: true,
+            ..Modifiers::none()
+        };
+        sync_modifiers(&mut current, target, &mut |ev| events.push(ev));
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[0],
+            RfbInput::Key {
+                keysym: 0xFFE3,
+                xt_scancode: Some(0x1D),
+                down: true
+            }
+        ));
+        assert!(matches!(
+            events[1],
+            RfbInput::Key {
+                keysym: 0xFFE1,
+                xt_scancode: Some(0x2A),
+                down: true
+            }
+        ));
+
+        events.clear();
+        sync_modifiers(&mut current, Modifiers::none(), &mut |ev| events.push(ev));
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[0],
+            RfbInput::Key {
+                keysym: 0xFFE3,
+                down: false,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[1],
+            RfbInput::Key {
+                keysym: 0xFFE1,
+                down: false,
+                ..
+            }
+        ));
     }
 }

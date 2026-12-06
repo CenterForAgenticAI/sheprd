@@ -349,6 +349,7 @@ pub(super) fn new(
     incoming: socket::Incoming,
     cx: &mut App,
 ) {
+    #[cfg(target_os = "linux")]
     use sheprd_control_protocol::protocol::tabs::GuestOs;
     if let Some(from) = from {
         let Some(name) = name else {

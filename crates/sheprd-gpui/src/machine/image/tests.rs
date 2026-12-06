@@ -190,4 +190,86 @@ fn an_image_without_the_note_makes_a_quiet_guide() {
     assert!(!made.join(READY).exists());
 }
 
+#[test]
+fn windows_clone_preserves_swtpm_state() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("win");
+    fs::create_dir_all(source.join("swtpm")).unwrap();
+    fs::write(source.join(DISK), "disk").unwrap();
+    fs::write(source.join(EFI_VARS), "vars").unwrap();
+    fs::write(source.join("swtpm").join("tpm2-00.permall"), b"tpm-secrets").unwrap();
+    let guest = GuestMetadata::windows_kvm(metadata::GuestArch::X86_64, None);
+    metadata::write_in(&source, &guest).unwrap();
+
+    let images = root.path().join("images");
+    save_in(&source, &name("win"), &images, &name("win-img")).unwrap();
+    assert_eq!(
+        fs::read(images.join("win-img").join("swtpm").join("tpm2-00.permall")).unwrap(),
+        b"tpm-secrets"
+    );
+
+    let machines = root.path().join("machines");
+    create_in(
+        &images.join("win-img"),
+        &name("win-img"),
+        &machines,
+        &name("win-clone"),
+        b"new-id",
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read(
+            machines
+                .join("win-clone")
+                .join("swtpm")
+                .join("tpm2-00.permall")
+        )
+        .unwrap(),
+        b"tpm-secrets"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn custom_kvm_clone_preserves_attached_local_drives_and_firmware_vars() {
+    use crate::machine::backend::kvm::custom::{
+        CustomDrive, CustomFirmware, DiskFormat, DriveInterface, DriveMedia, QemuCustomConfig,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("custom");
+    fs::create_dir_all(source.join("disks")).unwrap();
+    fs::write(source.join(DISK), "main-disk").unwrap();
+    fs::write(source.join("disks").join("extra.qcow2"), "extra-disk").unwrap();
+    fs::write(source.join("custom-vars.fd"), "custom-nvram").unwrap();
+    let guest =
+        GuestMetadata::custom_kvm(metadata::GuestArch::X86_64, metadata::AgentTransport::None);
+    metadata::write_in(&source, &guest).unwrap();
+
+    let mut profile = QemuCustomConfig::default();
+    profile.firmware = Some(CustomFirmware {
+        code: None,
+        vars: Some("custom-vars.fd".to_owned()),
+    });
+    profile.drives.push(CustomDrive {
+        file: "disks/extra.qcow2".to_owned(),
+        format: DiskFormat::Qcow2,
+        interface: DriveInterface::Virtio,
+        media: DriveMedia::Disk,
+        readonly: false,
+    });
+    crate::machine::backend::kvm::custom::write_in(&source, &profile).unwrap();
+
+    let images = root.path().join("images");
+    save_in(&source, &name("custom"), &images, &name("custom-img")).unwrap();
+    let img = images.join("custom-img");
+    assert_eq!(
+        fs::read(img.join("disks").join("extra.qcow2")).unwrap(),
+        b"extra-disk"
+    );
+    assert_eq!(
+        fs::read(img.join("custom-vars.fd")).unwrap(),
+        b"custom-nvram"
+    );
+}
+
 mod linux_efi;

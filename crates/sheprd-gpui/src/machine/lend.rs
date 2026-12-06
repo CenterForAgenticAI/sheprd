@@ -48,7 +48,8 @@ impl Survey {
         let others = self.vms.saturating_sub(sheprd);
         #[cfg(target_os = "linux")]
         {
-            let limit = super::Limits::host_kvm_slot_limit(None);
+            let limit =
+                super::Limits::host_kvm_slot_limit(super::settings::configured_max_active());
             MachineCapacity::with_limit(sheprd, others, limit)
         }
         #[cfg(not(target_os = "linux"))]

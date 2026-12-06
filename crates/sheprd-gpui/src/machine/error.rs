@@ -43,6 +43,14 @@ pub enum Error {
     InvalidName,
     #[error("A machine takes {min} to {max} GB of memory on this Mac")]
     Memory { min: u16, max: u16 },
+    #[error(
+        "Not enough host memory to start this machine ({requested_gib} GB requested with {allocated_gib} GB already allocated out of {budget_gib} GB available)"
+    )]
+    MemoryBudget {
+        allocated_gib: u32,
+        requested_gib: u16,
+        budget_gib: u32,
+    },
     #[error("Open {installed} instead of {requested} to use the installed machine name")]
     NameMismatch { requested: Name, installed: Name },
     #[error("No state directory to keep machines in")]

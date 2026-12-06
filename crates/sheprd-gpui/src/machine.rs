@@ -44,6 +44,19 @@ mod vm;
 pub use error::{Error, Result};
 #[cfg(target_os = "linux")]
 pub(crate) use vm::display_session;
+
+/// Applies `[machine]` settings at startup and keeps them updated on config reload.
+#[cfg(target_os = "linux")]
+pub(crate) fn install_config(config: &crate::config::MachineConfig, cx: &mut gpui::App) {
+    settings::set_max_active(config.max_active);
+    crate::config::watch::follow(
+        cx,
+        "machine",
+        |config| config.machine,
+        |_, machine| settings::set_max_active(machine.max_active),
+    )
+    .detach();
+}
 #[cfg(target_os = "macos")]
 pub(crate) use vm::{release, view};
 #[cfg(any(target_os = "macos", target_os = "linux"))]

@@ -28,6 +28,8 @@ const MAX_RECTS: u16 = 4096;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_POLL: Duration = Duration::from_millis(25);
 const READ_POLL: Duration = Duration::from_millis(16);
+/// Pause background frame polling when no visible tab has drawn this VM recently.
+const ACTIVE_WINDOW: Duration = Duration::from_millis(250);
 
 // RFB encodings.
 const ENC_RAW: i32 = 0;
@@ -65,7 +67,7 @@ pub(crate) enum RfbInput {
 pub(crate) struct RfbSession {
     latest: Arc<Mutex<Option<RfbFrame>>>,
     input_tx: Sender<RfbInput>,
-    active: Arc<AtomicBool>,
+    last_drawn: Arc<Mutex<Option<Instant>>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -78,11 +80,11 @@ impl RfbSession {
     ) -> Result<Self> {
         let latest = Arc::new(Mutex::new(None));
         let (input_tx, input_rx) = mpsc::channel();
-        let active = Arc::new(AtomicBool::new(true));
+        let last_drawn = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
 
         let latest_worker = latest.clone();
-        let active_worker = active.clone();
+        let last_drawn_worker = last_drawn.clone();
         let stop_worker = stop.clone();
 
         thread::Builder::new()
@@ -92,7 +94,7 @@ impl RfbSession {
                     &display_sock,
                     latest_worker,
                     input_rx,
-                    active_worker,
+                    last_drawn_worker,
                     stop_worker,
                     on_frame,
                 );
@@ -102,7 +104,7 @@ impl RfbSession {
         Ok(Self {
             latest,
             input_tx,
-            active,
+            last_drawn,
             stop,
         })
     }
@@ -112,9 +114,12 @@ impl RfbSession {
         self.latest.lock().ok().and_then(|guard| guard.clone())
     }
 
-    /// Marks whether a tab is currently visible so frame requests pause when hidden.
-    pub(crate) fn set_active(&self, visible: bool) {
-        self.active.store(visible, Ordering::Relaxed);
+    /// Stamps that a visible tab just rendered this VM so RFB continues
+    /// fetching incremental updates; hidden or closed tabs pause automatically.
+    pub(crate) fn mark_drawn(&self) {
+        if let Ok(mut guard) = self.last_drawn.lock() {
+            *guard = Some(Instant::now());
+        }
     }
 
     /// Sends a pointer or keyboard event to the guest.
@@ -128,11 +133,19 @@ impl RfbSession {
     }
 }
 
+fn is_recently_drawn(last_drawn: &Arc<Mutex<Option<Instant>>>) -> bool {
+    last_drawn
+        .lock()
+        .ok()
+        .and_then(|guard| *guard)
+        .is_some_and(|at| at.elapsed() < ACTIVE_WINDOW)
+}
+
 fn run_session(
     sock: &Path,
     latest: Arc<Mutex<Option<RfbFrame>>>,
     input_rx: Receiver<RfbInput>,
-    active: Arc<AtomicBool>,
+    last_drawn: Arc<Mutex<Option<Instant>>>,
     stop: Arc<AtomicBool>,
     on_frame: impl Fn(),
 ) {
@@ -153,10 +166,7 @@ fn run_session(
     let mut seq: u64 = 0;
     let mut qemu_extended_keys = false;
     let mut update_in_flight = false;
-
-    if request_update(&mut stream, false, width, height).is_ok() {
-        update_in_flight = true;
-    }
+    let mut fetched_initial = false;
 
     while !stop.load(Ordering::Relaxed) {
         // Drain any queued interactive input events immediately.
@@ -166,10 +176,12 @@ fn run_session(
             }
         }
 
-        if !update_in_flight && active.load(Ordering::Relaxed) {
-            if request_update(&mut stream, true, width, height).is_err() {
+        if !update_in_flight && is_recently_drawn(&last_drawn) {
+            let incremental = fetched_initial;
+            if request_update(&mut stream, incremental, width, height).is_err() {
                 return;
             }
+            fetched_initial = true;
             update_in_flight = true;
         }
 
@@ -711,6 +723,7 @@ mod tests {
         });
         assert!(session.is_ok());
         let Ok(session) = session else { return };
+        session.mark_drawn();
 
         let deadline = Instant::now() + Duration::from_secs(3);
         while !notified.load(Ordering::Relaxed) && Instant::now() < deadline {

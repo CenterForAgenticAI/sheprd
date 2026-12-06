@@ -10,11 +10,12 @@
 //! never hangs and never leaks QEMU/`swtpm` child processes.
 #![cfg_attr(target_os = "macos", allow(unsafe_code))]
 
-use super::{
-    metadata::MachineCapabilities,
-    vm::{self, Status},
-};
-use gpui::{App, AsyncApp};
+use super::vm;
+#[cfg(any(target_os = "macos", test))]
+use super::{metadata::MachineCapabilities, vm::Status};
+use gpui::App;
+#[cfg(target_os = "macos")]
+use gpui::AsyncApp;
 #[cfg(target_os = "macos")]
 use objc2::{
     MainThreadMarker, ffi,
@@ -25,19 +26,28 @@ use objc2::{
 use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
 #[cfg(target_os = "macos")]
 use objc2_foundation::NSAppleEventManager;
+#[cfg(target_os = "macos")]
+use std::collections::{HashMap, HashSet};
 use std::{
     cell::Cell,
-    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
 /// How often the quit looks at the saves/shutdowns, and how long it waits for
 /// them. A save stuck past this loses that machine's state, not the user's quit.
 pub(super) const POLL: Duration = Duration::from_millis(100);
+#[cfg(target_os = "macos")]
 const LIMIT: Duration = Duration::from_secs(120);
 /// Maximum time a guest without save/restore gets to complete graceful ACPI
-/// shutdown before it is force-stopped so app quit never hangs indefinitely.
+/// shutdown on macOS before it is force-stopped so app quit never hangs.
+#[cfg(any(target_os = "macos", test))]
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
+/// Bounded ACPI wait on Linux inside GPUI's ~200 ms `on_app_quit` budget before
+/// synchronous force-stop ensures zero QEMU/`swtpm` children survive quit.
+#[cfg(target_os = "linux")]
+const LINUX_QUIT_GRACE: Duration = Duration::from_millis(120);
+#[cfg(target_os = "linux")]
+const LINUX_QUIT_POLL: Duration = Duration::from_millis(20);
 
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
@@ -78,7 +88,14 @@ fn install_linux(cx: &mut App) {
                 return;
             }
             vm::close();
-            drain_running(app, running).await;
+            for name in &running {
+                let _ = vm::shut_down(name);
+            }
+            let start = Instant::now();
+            while start.elapsed() < LINUX_QUIT_GRACE && !vm::running().is_empty() {
+                app.background_executor().timer(LINUX_QUIT_POLL).await;
+            }
+            vm::force_stop_all_sync();
         }
     })
     .detach();
@@ -154,6 +171,7 @@ enum Way {
 /// What the quit does about a machine it holds for, given its capabilities,
 /// whether it was already asked to save/stop, and how long a graceful shutdown
 /// has been running.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Done,
@@ -163,6 +181,7 @@ enum Step {
     Wait,
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn step(
     status: &Status,
     capabilities: MachineCapabilities,
@@ -198,6 +217,7 @@ fn step(
     }
 }
 
+#[cfg(target_os = "macos")]
 async fn drain_running(waiter: AsyncApp, names: Vec<super::Name>) {
     let start = Instant::now();
     let mut asked = HashSet::new();

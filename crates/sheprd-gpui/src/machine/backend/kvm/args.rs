@@ -56,7 +56,7 @@ pub(in crate::machine) fn build(
         serial_console,
         tpm,
         secure_boot,
-        agent_transport,
+        ref agent_transport,
     } = bundle.guest.boot
     else {
         return Err(Error::Framework(
@@ -112,7 +112,7 @@ pub(in crate::machine) fn build(
     match profile {
         KvmProfile::LinuxDesktop => {
             effective_tpm = tpm;
-            effective_transport = agent_transport;
+            effective_transport = agent_transport.clone();
             let ovmf = host
                 .ovmf
                 .as_ref()
@@ -155,7 +155,7 @@ pub(in crate::machine) fn build(
         }
         KvmProfile::Windows => {
             effective_tpm = true;
-            effective_transport = agent_transport;
+            effective_transport = agent_transport.clone();
             if !host.can_run_windows() {
                 return Err(Error::Framework(host.missing_for_windows().join("; ")));
             }
@@ -165,12 +165,31 @@ pub(in crate::machine) fn build(
                 .ok_or_else(|| Error::Framework(host.missing_for_windows().join("; ")))?;
             push_machine_and_cpu(&mut args, bundle.guest.arch, secure_boot);
             push_pflash(&mut args, &ovmf.code, efi_vars);
+            // Stock Windows 11 Setup includes inbox AHCI (SATA) and Intel e1000e
+            // drivers so installation sees the system disk and network without
+            // requiring an external virtio-win ISO; use virtio when virtio-win.iso
+            // is attached.
+            let has_virtio_win = extra_isos.iter().any(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.eq_ignore_ascii_case("virtio-win.iso"))
+            });
+            let disk_iface = if has_virtio_win {
+                DriveInterface::Virtio
+            } else {
+                DriveInterface::Sata
+            };
+            let net_model = if has_virtio_win {
+                NetworkModel::Virtio
+            } else {
+                NetworkModel::E1000e
+            };
             push_drive(
                 &mut args,
                 0,
                 &bundle.disk,
                 DiskFormat::Raw,
-                DriveInterface::Virtio,
+                disk_iface,
                 DriveMedia::Disk,
                 false,
             );
@@ -207,7 +226,7 @@ pub(in crate::machine) fn build(
                 height,
             );
             push_input_device(&mut args, bundle.guest.arch, InputDevice::UsbTablet);
-            push_network(&mut args, NetworkModel::Virtio, &mac, None);
+            push_network(&mut args, net_model, &mac, None);
             push_rng(&mut args);
         }
         KvmProfile::Custom => {
@@ -216,7 +235,7 @@ pub(in crate::machine) fn build(
             })?;
             custom.validate(folder)?;
             effective_tpm = custom.tpm || tpm;
-            effective_transport = custom.agent;
+            effective_transport = custom.agent.clone();
 
             let machine_spec = if custom.machine_opts.is_empty() {
                 custom.machine.clone()
@@ -268,10 +287,10 @@ pub(in crate::machine) fn build(
             }
             push_display_device(&mut args, custom.arch, custom.display, width, height);
             push_input_device(&mut args, custom.arch, custom.input);
-            let tcp_forward = match effective_transport {
-                AgentTransport::Tcp { guest_port } => runtime
+            let tcp_forward = match &effective_transport {
+                AgentTransport::Tcp { guest_port, .. } => runtime
                     .agent_tcp_host_port
-                    .map(|host_port| (host_port, guest_port)),
+                    .map(|host_port| (host_port, *guest_port)),
                 _ => None,
             };
             push_network(&mut args, custom.network, &mac, tcp_forward);
@@ -282,7 +301,7 @@ pub(in crate::machine) fn build(
     if effective_tpm {
         push_tpm(&mut args, &runtime.swtpm_sock);
     }
-    push_agent_transport(&mut args, effective_transport, &runtime.agent_sock, host);
+    push_agent_transport(&mut args, &effective_transport, &runtime.agent_sock, host);
 
     // Always enforce Sheprd-owned QMP and local Unix-socket RFB display last.
     args.push("-qmp".to_owned());
@@ -517,7 +536,7 @@ fn push_serial_log(args: &mut Vec<String>, serial_log: &Path) {
 
 fn push_agent_transport(
     args: &mut Vec<String>,
-    transport: AgentTransport,
+    transport: &AgentTransport,
     agent_sock: &Path,
     host: &HostCapabilities,
 ) {
@@ -668,11 +687,14 @@ mod tests {
         let Some(dir) = dir else { return };
         let mut custom = QemuCustomConfig::starter(GuestArch::X86_64, None);
         custom.network = NetworkModel::Vmxnet3;
-        custom.agent = AgentTransport::Tcp { guest_port: 7470 };
+        custom.agent = AgentTransport::Tcp {
+            guest_port: 7470,
+            auth_token: "0123456789abcdef0123456789abcdef".to_owned(),
+        };
         custom.extra_args = vec!["-smbios".to_owned(), "type=2".to_owned()];
 
         let bundle = Bundle {
-            guest: GuestMetadata::custom_kvm(GuestArch::X86_64, custom.agent),
+            guest: GuestMetadata::custom_kvm(GuestArch::X86_64, custom.agent.clone()),
             boot: BootFiles::Kvm {
                 identity: vec![5, 5, 5, 5],
                 efi_vars: dir.path().join("efi-vars.bin"),

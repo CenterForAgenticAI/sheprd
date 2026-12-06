@@ -36,6 +36,16 @@ impl Localize for Error {
             ),
             Self::InvalidName => fl!("error-machine-invalid-name"),
             Self::Memory { min, max } => fl!("error-machine-memory", min = *min, max = *max),
+            Self::MemoryBudget {
+                allocated_gib,
+                requested_gib,
+                budget_gib,
+            } => fl!(
+                "error-machine-memory-budget",
+                allocated = *allocated_gib,
+                requested = *requested_gib,
+                budget = *budget_gib
+            ),
             Self::NameMismatch {
                 requested,
                 installed,

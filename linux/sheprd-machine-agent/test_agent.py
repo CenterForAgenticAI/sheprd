@@ -379,6 +379,20 @@ class AgentProtocolTests(unittest.TestCase):
         self.assertEqual(len(replies), 2)
         self.assertTrue(all(reply["ok"] for reply in replies))
 
+    def test_auth_token_rejects_missing_or_wrong_secret_and_accepts_match(self) -> None:
+        token = "a" * 32
+        server = agent.AgentServer(StubWaylandBackend(), auth_token=token)
+        missing = exchange(server, {"op": "hello"})
+        self.assertFalse(missing["ok"])
+        self.assertEqual(missing["error"], "invalid")
+
+        wrong = exchange(server, {"op": "hello", "auth": "b" * 32})
+        self.assertFalse(wrong["ok"])
+        self.assertEqual(wrong["error"], "invalid")
+
+        ok = exchange(server, {"op": "hello", "auth": token})
+        self.assertTrue(ok["ok"])
+
 
 if __name__ == "__main__":
     unittest.main()

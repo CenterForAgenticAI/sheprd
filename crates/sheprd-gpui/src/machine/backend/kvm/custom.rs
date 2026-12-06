@@ -111,6 +111,7 @@ pub(crate) struct CustomFirmware {
 pub(crate) enum NetworkModel {
     #[serde(rename = "e1000-82545em")]
     E1000_82545em,
+    E1000e,
     None,
     #[default]
     Virtio,
@@ -123,6 +124,7 @@ impl NetworkModel {
             Self::None => None,
             Self::Virtio => Some("virtio-net-pci"),
             Self::Vmxnet3 => Some("vmxnet3"),
+            Self::E1000e => Some("e1000e"),
             Self::E1000_82545em => Some("e1000-82545em"),
         }
     }
@@ -288,6 +290,9 @@ impl QemuCustomConfig {
                 validate_no_parent_traversal(Path::new(code), &path)?;
             }
         }
+        if let Err(reason) = self.agent.validate() {
+            return Err(invalid(reason.to_owned()));
+        }
         if self.extra_args.len() > MAX_EXTRA_ARGS {
             return Err(invalid(format!(
                 "at most {MAX_EXTRA_ARGS} extra_args are allowed"
@@ -357,64 +362,79 @@ fn validate_no_parent_traversal(path: &Path, config_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Flags that are always forbidden in `extra_args` because they hijack Sheprd's
-/// QMP/display sockets, alter process privileges, or execute host commands.
-const FORBIDDEN_FLAGS: &[&str] = &[
-    "-qmp",
-    "-qmp-pretty",
-    "-hmp",
-    "-monitor",
-    "-vnc",
-    "-display",
-    "-nographic",
-    "-daemonize",
-    "-pidfile",
-    "-runas",
-    "-run-with",
-    "-chroot",
-    "-readconfig",
-    "-writeconfig",
-    "-plugin",
-    "-gdb",
-    "-S",
-    "-incoming",
-    "-loadvm",
+/// Strict allowlist of hardware/SMBIOS/boot QEMU flags permitted in `extra_args`.
+///
+/// Storage (`-drive`, `-blockdev`, `-fsdev`, `-virtfs`), networking (`-nic`,
+/// `-netdev`, `-net`), chardevs (`-chardev`), display/control sockets (`-qmp`,
+/// `-vnc`, `-display`, `-monitor`), and privilege flags must go through the
+/// validated structured fields of `qemu.json` or remain owned by Sheprd.
+const ALLOWED_VALUE_FLAGS: &[&str] = &[
+    "-smbios",
+    "-device",
+    "-global",
+    "-rtc",
+    "-boot",
+    "-uuid",
+    "-acpitable",
+    "-audiodev",
 ];
 
+const ALLOWED_BARE_FLAGS: &[&str] = &["-usb", "-no-hpet", "-no-reboot", "-no-shutdown"];
+
 fn validate_extra_args(args: &[String], config_path: &Path) -> Result<()> {
-    let mut prev: Option<&str> = None;
-    for arg in args {
+    let invalid = |reason: String| Error::InvalidMetadata {
+        path: config_path.to_owned(),
+        reason,
+    };
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
         if arg.contains('\0') || arg.contains('\n') || arg.contains('\r') {
-            return Err(Error::InvalidMetadata {
-                path: config_path.to_owned(),
-                reason: "extra_args entries must not contain control characters".to_owned(),
-            });
+            return Err(invalid(
+                "extra_args entries must not contain control characters".to_owned(),
+            ));
         }
-        let flag = arg.split('=').next().unwrap_or(arg.as_str());
-        if FORBIDDEN_FLAGS.contains(&flag) {
-            return Err(Error::InvalidMetadata {
-                path: config_path.to_owned(),
-                reason: format!("QEMU flag `{flag}` is managed or disallowed by Sheprd"),
-            });
+        if ALLOWED_BARE_FLAGS.contains(&arg.as_str()) {
+            i += 1;
+            continue;
         }
-        if matches!(prev, Some("-chardev" | "-netdev" | "-net"))
-            || flag == "-chardev"
-            || flag == "-netdev"
-        {
-            let lower = arg.to_ascii_lowercase();
-            if lower.contains("exec")
-                || lower.contains("script=")
-                || lower.contains("downscript=")
-                || lower.contains("helper=")
-                || lower.contains("pipe")
+        let (flag, inline_val) = match arg.split_once('=') {
+            Some((f, v)) => (f, Some(v)),
+            None => (arg.as_str(), None),
+        };
+        if !ALLOWED_VALUE_FLAGS.contains(&flag) {
+            return Err(invalid(format!(
+                "QEMU flag `{flag}` is not allowed in extra_args; use structured qemu.json fields"
+            )));
+        }
+        let value = match inline_val {
+            Some(v) => v,
+            None => {
+                i += 1;
+                let Some(next) = args.get(i) else {
+                    return Err(invalid(format!("QEMU flag `{flag}` is missing its value")));
+                };
+                if next.contains('\0') || next.contains('\n') || next.contains('\r') {
+                    return Err(invalid(
+                        "extra_args entries must not contain control characters".to_owned(),
+                    ));
+                }
+                next.as_str()
+            }
+        };
+        if flag == "-device" {
+            let lower = value.to_ascii_lowercase();
+            if lower.contains("virtio-9p")
+                || lower.contains("vhost-user")
+                || lower.contains("virtio-fs")
+                || lower.contains("fsdev=")
             {
-                return Err(Error::InvalidMetadata {
-                    path: config_path.to_owned(),
-                    reason: format!("QEMU option `{arg}` is disallowed for host safety"),
-                });
+                return Err(invalid(format!(
+                    "device `{value}` is disallowed in extra_args for host filesystem isolation"
+                )));
             }
         }
-        prev = Some(flag);
+        i += 1;
     }
     Ok(())
 }
@@ -477,12 +497,30 @@ mod tests {
                 "-netdev".to_owned(),
                 "tap,id=n,script=/tmp/pwn.sh".to_owned(),
             ],
+            vec!["-nic".to_owned(), "tap,script=/tmp/pwn.sh".to_owned()],
+            vec!["-drive".to_owned(), "file=/home/user/.bashrc".to_owned()],
+            vec!["-fsdev".to_owned(), "local,id=fs0,path=/".to_owned()],
+            vec![
+                "-virtfs".to_owned(),
+                "local,path=/,mount_tag=host".to_owned(),
+            ],
+            vec![
+                "-device".to_owned(),
+                "virtio-9p-pci,fsdev=fs0,mount_tag=host".to_owned(),
+            ],
             vec!["-daemonize".to_owned()],
         ] {
             let mut config = QemuCustomConfig::starter(GuestArch::X86_64, None);
             config.extra_args = bad;
             assert!(config.validate(dir.path()).is_err());
         }
+
+        let mut bad_tcp = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        bad_tcp.agent = AgentTransport::Tcp {
+            guest_port: 7470,
+            auth_token: "short".to_owned(),
+        };
+        assert!(bad_tcp.validate(dir.path()).is_err());
     }
 
     #[test]

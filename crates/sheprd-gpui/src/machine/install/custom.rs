@@ -84,7 +84,22 @@ pub(super) fn prepare_in(
     };
     store::write_settings(folder, &settings)?;
 
-    let iso_str = iso.and_then(|p| p.to_str().map(str::to_owned));
+    let iso_str = match iso {
+        Some(iso_path) => {
+            let canonical =
+                fs::canonicalize(iso_path).map_err(|source| store::read_error(iso_path, source))?;
+            Some(
+                canonical
+                    .to_str()
+                    .ok_or_else(|| Error::InvalidMetadata {
+                        path: canonical.clone(),
+                        reason: "ISO path must be valid UTF-8".to_owned(),
+                    })?
+                    .to_owned(),
+            )
+        }
+        None => None,
+    };
     let qemu_cfg = QemuCustomConfig::starter(arch, iso_str);
     kvm::custom::write_in(folder, &qemu_cfg)?;
 

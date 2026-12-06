@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 use super::wire::*;
 use super::*;
-use std::io::{Cursor, Read, Write};
+use std::io::{self, Cursor, Read, Write};
 
 /// A stream that hands back `reply` and keeps what was written.
 struct Peer {
@@ -44,6 +44,22 @@ fn a_request_is_framed_json_and_its_reply_is_read_whole() {
     assert_eq!(length, peer.sent.len() - 4);
     let sent: serde_json::Value = serde_json::from_slice(&peer.sent[4..]).unwrap();
     assert_eq!(sent, serde_json::json!({"op": "type", "text": "hi"}));
+}
+
+#[test]
+fn exchange_with_auth_attaches_token_field() {
+    let mut peer = Peer {
+        reply: Cursor::new(framed(br#"{"ok":true}"#)),
+        sent: Vec::new(),
+    };
+    let request = Request::Hello;
+    let reply = exchange_with_auth(&mut peer, &request, Some("secret-token-value")).unwrap();
+    assert_eq!(reply, br#"{"ok":true}"#);
+    let sent: serde_json::Value = serde_json::from_slice(&peer.sent[4..]).unwrap();
+    assert_eq!(
+        sent,
+        serde_json::json!({"op": "hello", "auth": "secret-token-value"})
+    );
 }
 
 #[test]

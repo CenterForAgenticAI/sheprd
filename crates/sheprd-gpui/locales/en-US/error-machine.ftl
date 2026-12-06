@@ -33,6 +33,7 @@ error-machine-invalid-display = A display is fit or a size such as 1920x1200.
 error-machine-invalid-metadata = Cannot read machine metadata at { $path }: { $reason }.
 error-machine-invalid-name = A machine name takes letters, digits, '-', and '_', and starts with a letter or digit.
 error-machine-memory = A machine takes { $min } to { $max } GB of memory on this Mac.
+error-machine-memory-budget = Not enough host memory to start this machine ({ $requested } GB requested with { $allocated } GB already allocated out of { $budget } GB available).
 error-machine-no-state-dir = There is no state directory to keep machines in.
 error-machine-not-installed = No machine is installed at { $path }.
 error-machine-read = Cannot read { $path }: { $error }

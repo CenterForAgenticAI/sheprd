@@ -1,9 +1,11 @@
 //! Per-VM `swtpm` TPM 2.0 emulator lifecycle for Windows 11 and TPM-enabled
 //! Custom QEMU/KVM guests.
+#![allow(unsafe_code)]
 
 use crate::machine::{Error, Result};
 use std::{
     fs,
+    os::unix::process::CommandExt as _,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     thread,
@@ -28,8 +30,8 @@ impl SwtpmProcess {
         })?;
         let _ = fs::remove_file(sock);
 
-        let mut child = Command::new(swtpm_bin)
-            .arg("socket")
+        let mut cmd = Command::new(swtpm_bin);
+        cmd.arg("socket")
             .arg("--tpm2")
             .arg("--tpmstate")
             .arg(format!("dir={}", state_dir.display()))
@@ -37,7 +39,18 @@ impl SwtpmProcess {
             .arg(format!("type=unixio,path={}", sock.display()))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        // SAFETY: `set_parent_process_death_signal` calls `prctl(PR_SET_PDEATHSIG, SIGTERM)`,
+        // which is async-signal-safe and ensures swtpm exits if Sheprd dies unexpectedly.
+        unsafe {
+            cmd.pre_exec(|| {
+                let _ = rustix::process::set_parent_process_death_signal(Some(
+                    rustix::process::Signal::TERM,
+                ));
+                Ok(())
+            });
+        }
+        let mut child = cmd
             .spawn()
             .map_err(|source| Error::Framework(format!("cannot start swtpm: {source}")))?;
 
