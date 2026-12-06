@@ -208,6 +208,27 @@ Use Share to keep a copy in Files. Closing the viewer releases its temporary
 copy. Only the link is stored in the chat. Desktop agents create these links
 with [`sheprd phone share FILE`](../docs/cli.md#phone).
 
+A shared iOS app (`.ipa`) is installed rather than previewed: the viewer
+asks the computer to open its install link (`GET /api/v2/files/{key}/install`)
+and Install hands the `itms-services` link to iOS.
+
+## Over-the-air builds
+
+`just ios-ota` builds the app signed for the team's registered devices
+(Development signing with the Xcode account signed in on the Mac; no App
+Store Connect key or YubiKey) and runs `sheprd phone share` on the `.ipa`.
+Tap the link in the chat, then Install: iOS fetches the app through a relay
+this computer listens on and installs it over the current copy, from any
+network. The relay must serve install links (`--install-links on`); the
+command prints why when none does, and the link's page, which also installs
+it from Safari, when one does. A link works for an hour after it is opened.
+
+Unlike every other relay session, the app crosses the relay readable: the
+relay, and anyone holding the link, can fetch it while it is open. A
+development build replaces a TestFlight one, gets push alerts through the
+sandbox, and needs Developer Mode on the phone; reinstall from TestFlight to
+go back.
+
 ## Speaking voices and dictation
 
 In Settings > Voice, tap Change to open the provider sheet. The active provider is marked In use. Choose Apple on-device speech or connect a personal ElevenLabs, OpenAI, Gemini, Deepgram or OpenRouter account. Preview uses a sample sentence and the provider bills your account. Cloud voices stream: playback starts with the first audio to arrive. Each provider uses its quickest model, and OpenAI, Deepgram and Gemini send bare 16-bit samples, which start sooner than MP3. Stop preview cancels the download and clears queued audio. OpenRouter sign-in opens the browser, then asks for the authorization code using PKCE. ElevenLabs can load the first 100 account voices, or accept a voice ID. Gemini offers its 30 prebuilt voices, with a key from Google AI Studio. Use This Voice saves the active account.

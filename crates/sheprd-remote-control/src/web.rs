@@ -303,6 +303,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/pair/voice", post(api::pair_voice))
         .route("/api/v2/github/token", get(crate::native::github::token))
         .route("/api/v2/files/{key}", get(shared_files::download))
+        .route("/api/v2/files/{key}/install", get(shared_files::install))
         .route("/api/v2/home", get(crate::native::get_home))
         .route(
             "/api/v2/browser/{tab}/page",

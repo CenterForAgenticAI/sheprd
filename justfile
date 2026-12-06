@@ -328,6 +328,11 @@ ios-testflight: ios-fleet-ffi
     echo "Credentials ready (key $ASC_KEY_ID, team $APPLE_TEAM_ID)."
     sh ios/tools/testflight.sh
 
+# Build Sheprd for the team's devices and share it with paired phones, to
+# install over the air through a relay that serves install links.
+ios-ota: ios-fleet-ffi
+    sh ios/tools/ota.sh
+
 # Render the native screen mockups in a headless simulator.
 ios-mockups appearance="dark" round="2":
     ios/Mockups/render.sh {{appearance}} {{round}}

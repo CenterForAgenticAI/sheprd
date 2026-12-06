@@ -17,13 +17,7 @@ mod luau;
 
 pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<Output> {
     let (ask, asked) = match command {
-        PhoneCommand::Share(path) => {
-            let url = sheprd_remote_control::app::shared_files::publish(
-                &crate::remote::state_dir()?,
-                &path,
-            )?;
-            return Output::data(&url, &serde_json::json!({"url": url}));
-        }
+        PhoneCommand::Share(path) => return share(&path),
         PhoneCommand::Luau {
             device,
             dir,
@@ -233,3 +227,42 @@ pub(super) fn label(screen: &Screen) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests;
+
+/// `phone share`: the file's chat link; for an iOS app, also its install
+/// link, which the daemon opens on a relay that serves them. An app whose
+/// install link cannot open is still shared, with the reason.
+fn share(path: &std::path::Path) -> crate::Result<Output> {
+    use sheprd_remote_control::{app::shared_files, control};
+    let state = crate::remote::state_dir()?;
+    let url = shared_files::publish(&state, path)?;
+    let file = shared_files::link_key(&url)
+        .filter(|key| key.to_ascii_lowercase().ends_with(".ipa"))
+        .map(str::to_owned);
+    let Some(file) = file else {
+        return Output::data(&url, &serde_json::json!({"url": url}));
+    };
+    let request = control::Request::InstallLink { file };
+    match control::request(&control::address(&state), &request) {
+        Ok(control::Response::InstallLink(link)) => Output::data(
+            format!(
+                "{url}\nInstall {} {} over the air for an hour: {}",
+                link.title, link.version, link.page
+            ),
+            &serde_json::json!({"url": url, "install": link}),
+        ),
+        Ok(_) => Output::data(
+            format!("{url}\nNo install link: the remote control daemon is older than this command"),
+            &serde_json::json!({"url": url, "install_error": "the daemon is too old"}),
+        ),
+        Err(error) => {
+            let why = match error {
+                control::Error::Daemon { message, .. } => message,
+                other => other.to_string(),
+            };
+            Output::data(
+                format!("{url}\nNo install link: {why}"),
+                &serde_json::json!({"url": url, "install_error": why}),
+            )
+        }
+    }
+}

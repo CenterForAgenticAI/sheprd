@@ -260,6 +260,15 @@ computers stop listening within half a minute. Emptying or deleting the
 file revokes every token. A file it cannot parse (a token under 16
 characters, say) is ignored and the last good one kept.
 
+## Install links
+
+`RELAY_INSTALL_LINKS=on` (in the droplet's `/opt/sheprd-relay/.env`, then
+`start.sh`) lets computers listening here install iOS apps they share on
+their owners' phones over the air (`just ios-ota`; `PROTOCOL.md`, Install
+links). It needs the public name the droplets already set. Unlike sessions,
+those apps cross the relay readable, so leave it off on a relay you share
+with people whose apps you should not carry.
+
 ## Toxic clients
 
 Addresses that misbehave are banned automatically, with nothing to set up:

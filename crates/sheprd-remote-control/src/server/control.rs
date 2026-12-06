@@ -136,6 +136,20 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             return Response::Done;
         }
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
+        Request::InstallLink { file } => {
+            use crate::relay::install::{Refusal, open};
+            return match open(state.auth().state_dir(), state.relay.as_deref(), &file) {
+                Ok(link) => Response::InstallLink(link),
+                Err(refusal) => Response::Error {
+                    code: match refusal {
+                        Refusal::Gone => ErrorCode::Other,
+                        Refusal::NotAnApp(_) => ErrorCode::NotAnApp,
+                        Refusal::NoRelay => ErrorCode::NoRelays,
+                    },
+                    message: refusal.to_string(),
+                },
+            };
+        }
         // `serve` answers these on the daemon's runtime; here there is none.
         Request::TestPush
         | Request::ShareList
