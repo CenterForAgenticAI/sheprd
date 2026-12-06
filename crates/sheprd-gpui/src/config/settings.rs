@@ -29,6 +29,7 @@ pub(super) struct Settings {
     pub(super) daytona: DaytonaConfig,
     pub(super) devices: BTreeMap<String, DeviceSettings>,
     pub(super) edge_light: EdgeLight,
+    pub(super) power: Power,
     pub(super) edge_rail: Option<bool>,
     pub(super) editor_command: Option<crate::editor::EditorCommand>,
     pub(super) favorite_themes: Vec<String>,

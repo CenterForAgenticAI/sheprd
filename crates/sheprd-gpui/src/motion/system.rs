@@ -11,8 +11,7 @@ use gpui::App;
 pub(crate) fn follow(cx: &mut App) {
     #[cfg(target_os = "macos")]
     macos::follow(cx);
-    #[cfg(not(target_os = "macos"))]
-    let _ = cx;
+    super::power::follow(cx);
 }
 
 /// System Settings > Accessibility > Display > Reduce motion.
@@ -32,7 +31,7 @@ mod macos {
     }
 
     pub(super) fn follow(cx: &mut App) {
-        cx.set_reduce_motion(reduced());
+        super::super::power::set_system(reduced(), cx);
         let app = cx.to_async();
         let changed = RcBlock::new(move |_: NonNull<NSNotification>| {
             // AppKit calls this from the run loop. Handing the change to
@@ -40,7 +39,9 @@ mod macos {
             // app is already borrowed.
             let update = app.clone();
             app.foreground_executor()
-                .spawn(async move { update.update(|cx| cx.set_reduce_motion(reduced())) })
+                .spawn(async move {
+                    update.update(|cx| super::super::power::set_system(reduced(), cx))
+                })
                 .detach();
         });
         // AppKit posts this when any display accessibility option changes,

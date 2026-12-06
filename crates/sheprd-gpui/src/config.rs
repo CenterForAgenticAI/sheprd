@@ -47,6 +47,7 @@ mod omarchy;
 mod opensandbox;
 mod option_as_alt;
 mod padding;
+mod power;
 pub(crate) mod preferences;
 pub(crate) use sheprd_remote_control::app::config as remote;
 mod settings;
@@ -115,6 +116,7 @@ use notifications::{ClipboardToastSettings, NotificationSettings};
 pub use option_as_alt::{OptionAsAlt, OptionKeys};
 pub use padding::Padding;
 pub(crate) use padding::{Axis, MAX_PADDING, Side, Sides};
+pub use power::{Power, StillMotion};
 pub use remote::RemoteConfig;
 use serde::Deserialize;
 pub use sheprd_backend::TerminalBackend;
@@ -219,6 +221,7 @@ pub struct Config {
     /// Per saved device, by catalog profile ID.
     pub(crate) devices: BTreeMap<String, DeviceSettings>,
     pub edge_light: EdgeLight,
+    pub power: Power,
     /// A bar on the leading edge of each working, blocked, or done row,
     /// whichever status icons are drawn.
     pub edge_rail: bool,
@@ -477,6 +480,7 @@ impl Default for Config {
             daytona: DaytonaConfig::default(),
             devices: BTreeMap::new(),
             edge_light: EdgeLight::default(),
+            power: Power::default(),
             edge_rail: false,
             editor_command: None,
             favorite_themes: Vec::new(),
@@ -886,6 +890,7 @@ impl Config {
         let (status_icons, legacy_rail) = status_icons::SavedIcons::resolve(settings.status_icons);
         config.status_icons = status_icons;
         config.edge_light = settings.edge_light;
+        config.power = settings.power;
         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
         config.zen = settings.zen.try_into()?;
         config.undo_close_tab = settings.undo_close_tab.try_into()?;
