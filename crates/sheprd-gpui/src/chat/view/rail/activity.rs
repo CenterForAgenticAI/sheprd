@@ -318,6 +318,7 @@ impl SheprdWindow {
                 what = safe_text(&activity.label, 200)
             ))
             .size(px(18.))
+            .flex_none()
             .flex()
             .items_center()
             .justify_center()

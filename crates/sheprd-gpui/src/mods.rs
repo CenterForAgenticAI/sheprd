@@ -368,6 +368,12 @@ impl SheprdWindow {
                     visible.push(pane_id);
                 }
             }
+            let live = self
+                .chats
+                .panes()
+                .filter(|chat| chat.available())
+                .map(|chat| chat.target.pane_id.clone())
+                .collect();
             let panes = visible
                 .into_iter()
                 .filter_map(|pane_id| {
@@ -375,7 +381,7 @@ impl SheprdWindow {
                     Some((pane_id, self.chat_mod_state(chat, now_ms, cx)))
                 })
                 .collect();
-            self.mods.chat_rail.offer(panes);
+            self.mods.chat_rail.offer(panes, live);
         }
         let polled = self.mods.chat_rail.poll();
         changed |= polled.changed;

@@ -6,7 +6,7 @@ use super::*;
 use crate::mods::chat_rail::{ChatRailHost, MAX_PANES, RailSource};
 use sheprd_mods::{Chat, Data};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -49,7 +49,10 @@ fn rail_timers_fire_and_refuse_app_effects_from_timers() {
 
     let mut host = ChatRailHost::default();
     host.sync(Some(RailSource::Dir(dir)));
-    host.offer(HashMap::from([("p1".to_owned(), Chat::default())]));
+    host.offer(
+        HashMap::from([("p1".to_owned(), Chat::default())]),
+        HashSet::new(),
+    );
     eventually(|| {
         host.poll();
         host.tree("p1")
@@ -99,13 +102,16 @@ fn failed_reload_stays_reported_after_subsequent_views() {
 
     let mut host = ChatRailHost::default();
     host.sync(Some(RailSource::Dir(dir.clone())));
-    host.offer(HashMap::from([(
-        "p1".to_owned(),
-        Chat {
-            pane: "p1".into(),
-            ..Chat::default()
-        },
-    )]));
+    host.offer(
+        HashMap::from([(
+            "p1".to_owned(),
+            Chat {
+                pane: "p1".into(),
+                ..Chat::default()
+            },
+        )]),
+        HashSet::new(),
+    );
     eventually(|| {
         host.poll();
         host.tree("p1").and_then(|t| t.as_ref()).map(|_| ())
@@ -121,13 +127,16 @@ fn failed_reload_stays_reported_after_subsequent_views() {
 
     // Trigger another successful view of the previously loaded mod; load_error
     // must NOT be cleared until the saved file itself loads cleanly.
-    host.offer(HashMap::from([(
-        "p1".to_owned(),
-        Chat {
-            pane: "p1-updated".into(),
-            ..Chat::default()
-        },
-    )]));
+    host.offer(
+        HashMap::from([(
+            "p1".to_owned(),
+            Chat {
+                pane: "p1-updated".into(),
+                ..Chat::default()
+            },
+        )]),
+        HashSet::new(),
+    );
     eventually(|| {
         host.poll();
         host.tree("p1")
@@ -155,7 +164,7 @@ fn rail_bounds_loaded_panes_to_max_panes() {
             },
         );
     }
-    host.offer(panes);
+    host.offer(panes, HashSet::new());
     eventually(|| {
         host.poll();
         (!host.is_pending()).then_some(())
@@ -167,4 +176,97 @@ fn rail_bounds_loaded_panes_to_max_panes() {
         drawn <= MAX_PANES,
         "drawn panes ({drawn}) must stay within MAX_PANES ({MAX_PANES})"
     );
+}
+
+#[test]
+fn hidden_tab_keeps_rail_state_until_closed() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = write_rail(
+        root.path(),
+        "stateful-rail",
+        "local ui = require('@herdr/ui')\n\
+         return herdr.mod {\n\
+           watch = { 'chat' },\n\
+           init = function() return { folded = false } end,\n\
+           update = function(state, msg)\n\
+             if msg == 'fold' then state.folded = true end\n\
+             return state\n\
+           end,\n\
+           view = function(state, app)\n\
+             return ui.text(app.chat.pane .. ':' .. (if state.folded then 'folded' else 'open'))\n\
+           end,\n\
+         }\n",
+    );
+
+    let mut host = ChatRailHost::default();
+    host.sync(Some(RailSource::Dir(dir)));
+    let both = HashSet::from(["p1".to_owned(), "p2".to_owned()]);
+    let p1 = || Chat {
+        pane: "p1".into(),
+        ..Chat::default()
+    };
+    let p2 = || Chat {
+        pane: "p2".into(),
+        ..Chat::default()
+    };
+
+    // Open tab p1 and fold a section.
+    host.offer(HashMap::from([("p1".to_owned(), p1())]), both.clone());
+    eventually(|| {
+        host.poll();
+        host.tree("p1")
+            .and_then(|t| t.as_ref())
+            .filter(|n| text(n) == "p1:open")
+            .map(|_| ())
+    });
+    host.send("p1", Data::from("fold")).unwrap();
+    eventually(|| {
+        host.poll();
+        host.tree("p1")
+            .and_then(|t| t.as_ref())
+            .filter(|n| text(n) == "p1:folded")
+            .map(|_| ())
+    });
+
+    // Switch to tab p2 (p1 leaves the screen but stays in `live`).
+    host.offer(HashMap::from([("p2".to_owned(), p2())]), both.clone());
+    eventually(|| {
+        host.poll();
+        host.tree("p2")
+            .and_then(|t| t.as_ref())
+            .filter(|n| text(n) == "p2:open")
+            .map(|_| ())
+    });
+
+    // Switch back to tab p1: its folded state must still be intact.
+    host.offer(HashMap::from([("p1".to_owned(), p1())]), both);
+    eventually(|| {
+        host.poll();
+        (!host.is_pending()).then_some(())
+    });
+    assert_eq!(
+        text(host.tree("p1").unwrap().as_ref().unwrap()),
+        "p1:folded"
+    );
+
+    // Close p1 (omit from `live`), then reopen p1: its state resets cleanly.
+    host.offer(
+        HashMap::from([("p2".to_owned(), p2())]),
+        HashSet::from(["p2".to_owned()]),
+    );
+    eventually(|| {
+        host.poll();
+        host.tree("p1").is_none().then_some(())
+    });
+    host.offer(
+        HashMap::from([("p1".to_owned(), p1())]),
+        HashSet::from(["p1".to_owned(), "p2".to_owned()]),
+    );
+    eventually(|| {
+        host.poll();
+        host.tree("p1")
+            .and_then(|t| t.as_ref())
+            .filter(|n| text(n) == "p1:open")
+            .map(|_| ())
+    });
 }

@@ -58,9 +58,19 @@ pub(crate) struct RailPolled {
 /// One pane's latest snapshot and its generation counter.
 type PaneOffer = HashMap<String, (u64, Arc<Chat>)>;
 
+/// Pane snapshots for currently visible chats, plus the set of all still-open
+/// chat panes whose VMs stay warm in the bounded LRU cache when off-screen.
+struct PaneSync {
+    visible: PaneOffer,
+    live: HashSet<String>,
+}
+
 #[derive(Default)]
 struct Inbox {
-    panes: Option<PaneOffer>,
+    panes: Option<PaneSync>,
+    /// Panes that left `live` since the worker last drained the inbox, kept
+    /// separately so an immediate reopen cannot overwrite the close.
+    closed: HashSet<String>,
     messages: VecDeque<(String, Data)>,
     reload: bool,
     stopped: bool,
@@ -117,8 +127,11 @@ impl RailHandle {
         Ok(Self { link })
     }
 
-    fn offer(&self, panes: PaneOffer) {
-        lock(&self.link.inbox).panes = Some(panes);
+    fn offer(&self, sync: PaneSync, closed: Vec<String>) {
+        let mut inbox = lock(&self.link.inbox);
+        inbox.closed.extend(closed);
+        inbox.panes = Some(sync);
+        drop(inbox);
         self.link.wake.notify_one();
     }
 
@@ -150,6 +163,7 @@ impl Drop for RailHandle {
 pub(crate) struct ChatRailHost {
     active: Option<(RailSource, RailHandle)>,
     offered: HashMap<String, (u64, Arc<Chat>)>,
+    live: HashSet<String>,
     trees: HashMap<String, Option<Node>>,
     pending: HashSet<String>,
     generation: u64,
@@ -166,6 +180,7 @@ impl ChatRailHost {
         }
         self.active = None;
         self.offered.clear();
+        self.live.clear();
         self.trees.clear();
         self.pending.clear();
         self.load_error = None;
@@ -180,15 +195,25 @@ impl ChatRailHost {
         true
     }
 
-    /// Offers updated chat snapshots for currently visible chat panes.
-    pub(crate) fn offer(&mut self, panes: HashMap<String, Chat>) {
+    /// Offers updated chat snapshots for currently visible chat panes while
+    /// keeping VMs warm (up to [`MAX_PANES`]) for off-screen panes in `live`.
+    pub(crate) fn offer(&mut self, panes: HashMap<String, Chat>, live: HashSet<String>) {
         let Some((_, handle)) = &self.active else {
             return;
         };
-        let mut changed = false;
+        let mut live = live;
+        live.extend(panes.keys().cloned());
+        let closed: Vec<String> = self
+            .live
+            .iter()
+            .filter(|pane| !live.contains(*pane))
+            .cloned()
+            .collect();
+        let mut changed = self.live != live;
+        self.live = live;
         let previous_len = self.offered.len();
         self.offered.retain(|pane, _| panes.contains_key(pane));
-        self.trees.retain(|pane, _| panes.contains_key(pane));
+        self.trees.retain(|pane, _| self.live.contains(pane));
         self.pending.retain(|pane| panes.contains_key(pane));
         if self.offered.len() != previous_len {
             changed = true;
@@ -207,7 +232,13 @@ impl ChatRailHost {
             }
         }
         if changed {
-            handle.offer(self.offered.clone());
+            handle.offer(
+                PaneSync {
+                    visible: self.offered.clone(),
+                    live: self.live.clone(),
+                },
+                closed,
+            );
         }
     }
 
@@ -345,30 +376,49 @@ impl RailWorker {
             let now = Instant::now();
             let mut dirty_panes: HashSet<String> = HashSet::new();
 
-            if let Some(panes) = inbox.panes {
+            if !inbox.closed.is_empty() {
                 let mut removed = Vec::new();
+                for pane in &inbox.closed {
+                    if self.mods.remove(pane).is_some() {
+                        removed.push(pane.clone());
+                    }
+                    self.touched.remove(pane);
+                    self.panes.remove(pane);
+                }
+                self.timers
+                    .retain(|(_, pane, _)| !inbox.closed.contains(pane));
+                if !removed.is_empty() {
+                    lock(&self.link.outbox).removed.extend(removed);
+                }
+            }
+
+            if let Some(PaneSync { visible, live }) = inbox.panes {
+                let mut removed = Vec::new();
+                // Drop VMs only when a chat pane closes; off-screen tabs keep
+                // their folded/expanded state in the LRU cache up to MAX_PANES.
                 self.mods.retain(|pane, _| {
-                    let keep = panes.contains_key(pane);
+                    let keep = live.contains(pane);
                     if !keep {
                         removed.push(pane.clone());
                     }
                     keep
                 });
-                self.touched.retain(|pane, _| panes.contains_key(pane));
-                self.timers.retain(|(_, pane, _)| panes.contains_key(pane));
+                self.touched.retain(|pane, _| live.contains(pane));
+                self.timers.retain(|(_, pane, _)| live.contains(pane));
                 if !removed.is_empty() {
                     lock(&self.link.outbox).removed.extend(removed);
                 }
-                for (pane, (revision, _chat)) in &panes {
-                    let changed = self
-                        .panes
-                        .get(pane)
-                        .is_none_or(|(prev_rev, _)| *prev_rev != *revision);
+                for (pane, (revision, _chat)) in &visible {
+                    let changed = !self.mods.contains_key(pane)
+                        || self
+                            .panes
+                            .get(pane)
+                            .is_none_or(|(prev_rev, _)| *prev_rev != *revision);
                     if changed {
                         dirty_panes.insert(pane.clone());
                     }
                 }
-                self.panes = panes;
+                self.panes = visible;
             }
 
             let reload_due = match self.source {
@@ -401,7 +451,10 @@ impl RailWorker {
                     .collect()
             };
             for (pane, msg) in fired {
-                if self.panes.contains_key(&pane) && self.update_pane(&pane, &msg, false) {
+                if self.mods.contains_key(&pane)
+                    && self.update_pane(&pane, &msg, false)
+                    && self.panes.contains_key(&pane)
+                {
                     dirty_panes.insert(pane);
                 }
             }
@@ -419,7 +472,12 @@ impl RailWorker {
                 return None;
             }
             let due_now = due.is_some_and(|at| Instant::now() >= at);
-            if inbox.panes.is_some() || !inbox.messages.is_empty() || inbox.reload || due_now {
+            if inbox.panes.is_some()
+                || !inbox.closed.is_empty()
+                || !inbox.messages.is_empty()
+                || inbox.reload
+                || due_now
+            {
                 return Some(std::mem::take(&mut *inbox));
             }
             inbox = match due {

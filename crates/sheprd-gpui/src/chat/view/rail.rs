@@ -400,16 +400,15 @@ impl SheprdWindow {
         let files = self.render_chat_rail_changed(chat, busy, cx);
         let pull_requests = self.render_chat_rail_pull_requests(chat, busy, cx);
         let mut sections: Vec<Div> = Vec::new();
-        // Plan leads with its progress bar, followed by pull requests (still
-        // above changed files), active work, and changed files, separated by
-        // hairline dividers matching the Luau Session rail.
-        if let Some(plan) = plan {
-            sections.push(plan);
-        }
+        // Pull requests and running work lead so auto-folding Plan/Changed on
+        // busy transitions never shifts active Stop controls under the cursor.
         if let Some(pull_requests) = pull_requests {
             sections.push(pull_requests);
         }
         sections.extend(work);
+        if let Some(plan) = plan {
+            sections.push(plan);
+        }
         if let Some(files) = files {
             sections.push(files);
         }
