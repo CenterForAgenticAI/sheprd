@@ -15,11 +15,10 @@ use crate::{
     settings_window::Section,
 };
 use gpui::{prelude::*, *};
-use secrecy::ExposeSecret;
 use sheprd_remote::server_deploy::{
     self, AccountCatalog, Client, ClientEnrollment, CodingAgent, DeployRequest, DeployStep,
-    DeployedServer, DropletRegion, DropletSize, ServerPreset, default_regions, default_server_name,
-    resolve_size_for_region, sizes_for_region,
+    DeployedServer, DropletRegion, DropletSize, OAuthClient, ServerPreset, StoredAuth,
+    default_regions, default_server_name, resolve_size_for_region, sizes_for_region,
 };
 use sheprd_remote_control::control::desktop::DesktopEnrolled;
 use std::{
@@ -40,6 +39,10 @@ pub(in crate::settings_window) struct ServerDeployState {
     pub(super) name_input: Option<Entity<SearchInput>>,
     pub(super) domain_input: Option<Entity<SearchInput>>,
     pub(super) token_saved: bool,
+    pub(super) signed_in_oauth: bool,
+    pub(super) active_bearer: Option<String>,
+    pub(super) signing_in_cancel: Option<Arc<AtomicBool>>,
+    pub(super) show_token_fallback: bool,
     pub(super) token_loaded: bool,
     pub(super) loading_catalog: bool,
     pub(super) catalog: AccountCatalog,
@@ -75,11 +78,16 @@ impl Default for ServerDeployState {
     fn default() -> Self {
         let mut agents = HashSet::new();
         agents.insert(CodingAgent::Claude);
+        agents.insert(CodingAgent::Codex);
         Self {
             token_input: None,
             name_input: None,
             domain_input: None,
             token_saved: false,
+            signed_in_oauth: false,
+            active_bearer: None,
+            signing_in_cancel: None,
+            show_token_fallback: false,
             token_loaded: false,
             loading_catalog: false,
             catalog: AccountCatalog {
@@ -145,24 +153,27 @@ impl SettingsWindow {
         cx.notify();
 
         let loaded = cx.background_executor().spawn(async move {
-            let token = server_deploy::load_token()
+            let resolved = server_deploy::resolve_bearer_token(&OAuthClient::default())
                 .ok()
-                .flatten()
-                .map(|s| s.expose_secret().to_owned());
-            let catalog = token
-                .as_deref()
-                .map(|tok| Client::default().fetch_catalog(tok));
-            (token, catalog)
+                .flatten();
+            let catalog = resolved
+                .as_ref()
+                .map(|(_, tok)| Client::default().fetch_catalog(tok));
+            (resolved, catalog)
         });
         cx.spawn(async move |this, cx| {
-            let (token, catalog) = loaded.await;
+            let (resolved, catalog) = loaded.await;
             let _ = this.update(cx, |this, cx| {
                 let sd = &mut this.remote.server_deploy;
                 sd.loading_catalog = false;
-                if let Some(tok) = token {
+                if let Some((auth, bearer)) = resolved {
                     sd.token_saved = true;
-                    if let Some(input) = &sd.token_input {
-                        input.update(cx, |input, cx| input.set_text_at(&tok, 0, cx));
+                    sd.signed_in_oauth = auth.is_oauth();
+                    sd.active_bearer = Some(bearer.clone());
+                    if !auth.is_oauth()
+                        && let Some(input) = &sd.token_input
+                    {
+                        input.update(cx, |input, cx| input.set_text_at(&bearer, 0, cx));
                     }
                 }
                 if let Some(result) = catalog {
@@ -211,6 +222,102 @@ impl SettingsWindow {
         }
     }
 
+    pub(super) fn sign_in_digitalocean(&mut self, cx: &mut Context<Self>) {
+        if self.remote.server_deploy.signing_in_cancel.is_some() {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.remote.server_deploy.signing_in_cancel = Some(Arc::clone(&cancel));
+        self.remote.server_deploy.error = None;
+        cx.notify();
+
+        let begin = cx
+            .background_executor()
+            .spawn(async move { OAuthClient::default().begin_loopback() });
+        cx.spawn(async move |this, cx| match begin.await {
+            Ok(pending) => {
+                let auth_url = pending.url.clone();
+                let _ = cx.update(|cx| cx.open_url(&auth_url));
+                let cancel_flag = Arc::clone(&cancel);
+                let finished = cx.background_executor().spawn(async move {
+                    let tokens = pending.finish(|| cancel_flag.load(Ordering::Acquire))?;
+                    let stored = StoredAuth::OAuth(tokens.clone());
+                    let _ = server_deploy::save_auth(Some(&stored));
+                    let catalog = Client::default().fetch_catalog(&tokens.access_token)?;
+                    Ok::<(String, AccountCatalog), server_deploy::Error>((
+                        tokens.access_token,
+                        catalog,
+                    ))
+                });
+                let result = finished.await;
+                let _ = this.update(cx, |this, cx| {
+                    this.remote.server_deploy.signing_in_cancel = None;
+                    match result {
+                        Ok((bearer, catalog)) => {
+                            this.remote.server_deploy.token_saved = true;
+                            this.remote.server_deploy.signed_in_oauth = true;
+                            this.remote.server_deploy.active_bearer = Some(bearer);
+                            this.remote.server_deploy.show_token_fallback = false;
+                            this.apply_server_deploy_catalog(Ok(catalog), cx);
+                        }
+                        Err(server_deploy::Error::Cancelled) => {}
+                        Err(err) => {
+                            this.remote.server_deploy.error = Some(err.to_string());
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+            Err(err) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.remote.server_deploy.signing_in_cancel = None;
+                    this.remote.server_deploy.error = Some(err.to_string());
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn cancel_do_sign_in(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.remote.server_deploy.signing_in_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn refresh_do_catalog(&mut self, cx: &mut Context<Self>) {
+        let Some(token) = self.current_do_bearer(cx) else {
+            return;
+        };
+        self.remote.server_deploy.error = None;
+        self.remote.server_deploy.loading_catalog = true;
+        cx.notify();
+        let task = cx
+            .background_executor()
+            .spawn(async move { Client::default().fetch_catalog(&token) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.remote.server_deploy.loading_catalog = false;
+                this.apply_server_deploy_catalog(result, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn current_do_bearer(&self, cx: &App) -> Option<String> {
+        let sd = &self.remote.server_deploy;
+        if let Some(bearer) = sd.active_bearer.as_deref().filter(|s| !s.is_empty()) {
+            return Some(bearer.to_owned());
+        }
+        sd.token_input
+            .as_ref()
+            .map(|i| i.read(cx).text().trim().to_owned())
+            .filter(|s| !s.is_empty())
+    }
+
     pub(super) fn save_do_token_and_refresh(&mut self, cx: &mut Context<Self>) {
         let Some(input) = self.remote.server_deploy.token_input.clone() else {
             return;
@@ -225,6 +332,7 @@ impl SettingsWindow {
         self.remote.server_deploy.loading_catalog = true;
         cx.notify();
 
+        let saved_raw = raw.clone();
         let task = cx.background_executor().spawn(async move {
             let catalog = Client::default().fetch_catalog(&raw)?;
             let _ = server_deploy::save_token(Some(&raw));
@@ -236,6 +344,8 @@ impl SettingsWindow {
                 this.remote.server_deploy.loading_catalog = false;
                 if result.is_ok() {
                     this.remote.server_deploy.token_saved = true;
+                    this.remote.server_deploy.signed_in_oauth = false;
+                    this.remote.server_deploy.active_bearer = Some(saved_raw);
                 }
                 this.apply_server_deploy_catalog(result, cx);
                 cx.notify();
@@ -245,7 +355,10 @@ impl SettingsWindow {
     }
 
     pub(super) fn forget_do_token(&mut self, cx: &mut Context<Self>) {
+        let old_bearer = self.remote.server_deploy.active_bearer.take();
+        let was_oauth = self.remote.server_deploy.signed_in_oauth;
         self.remote.server_deploy.token_saved = false;
+        self.remote.server_deploy.signed_in_oauth = false;
         self.remote.server_deploy.error = None;
         self.remote.server_deploy.catalog = AccountCatalog {
             regions: default_regions(),
@@ -256,7 +369,10 @@ impl SettingsWindow {
         }
         cx.background_executor()
             .spawn(async move {
-                let _ = server_deploy::save_token(None);
+                if was_oauth && let Some(tok) = old_bearer {
+                    let _ = OAuthClient::default().revoke(&tok);
+                }
+                let _ = server_deploy::save_auth(None);
             })
             .detach();
         cx.notify();
@@ -320,18 +436,11 @@ impl SettingsWindow {
         if self.remote.server_deploy.deploying.is_some() {
             return;
         }
-        let token = self
-            .remote
-            .server_deploy
-            .token_input
-            .as_ref()
-            .map(|i| i.read(cx).text().trim().to_owned())
-            .unwrap_or_default();
-        if token.is_empty() {
+        let Some(token) = self.current_do_bearer(cx) else {
             self.remote.server_deploy.error = Some(server_deploy::Error::InvalidToken.to_string());
             cx.notify();
             return;
-        }
+        };
         let server_name = self
             .remote
             .server_deploy
@@ -508,16 +617,9 @@ impl SettingsWindow {
     }
 
     pub(super) fn destroy_do_droplet(&mut self, id: u64, cx: &mut Context<Self>) {
-        let token = self
-            .remote
-            .server_deploy
-            .token_input
-            .as_ref()
-            .map(|i| i.read(cx).text().trim().to_owned())
-            .unwrap_or_default();
-        if token.is_empty() {
+        let Some(token) = self.current_do_bearer(cx) else {
             return;
-        }
+        };
         self.remote.server_deploy.confirming_destroy = None;
         self.remote.server_deploy.destroying.insert(id);
         cx.notify();

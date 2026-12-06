@@ -11,6 +11,7 @@ struct ServerDeployView: View {
     @State private var deploy = ServerDeployModel()
     @State private var showAllSizes = false
     @State private var showOptions = false
+    @State private var showTokenFallback = false
     @State private var confirmingDestroy: DropletSummary?
 
     var body: some View {
@@ -66,9 +67,9 @@ struct ServerDeployView: View {
                         }
                         .padding(.vertical, 4)
                     }
-                    .disabled(deploy.isDeploying || deploy.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(deploy.isDeploying || !deploy.hasAccount)
                     .listRowBackground(
-                        (deploy.isDeploying || deploy.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        (deploy.isDeploying || !deploy.hasAccount)
                             ? Color.accentColor.opacity(0.35)
                             : Color.accentColor
                     )
@@ -140,40 +141,84 @@ struct ServerDeployView: View {
 
     private var accountSection: some View {
         Section {
-            SecureField("dop_v1_…", text: $deploy.token)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .disabled(deploy.isDeploying)
-            HStack {
-                Button {
-                    Task { await deploy.saveTokenAndRefresh() }
-                } label: {
+            if deploy.tokenSaved {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(.green)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(deploy.isSignedInWithOAuth ? "Signed in to DigitalOcean" : "API Token Saved")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Saved in your iPhone Keychain.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
                     if deploy.loadingCatalog {
-                        HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
-                            Text("Loading sizes…")
-                        }
+                        ProgressView().controlSize(.small)
                     } else {
-                        Text(deploy.tokenSaved ? "Refresh Account" : "Save & Load Sizes")
+                        Button("Refresh") {
+                            Task { await deploy.refreshCatalog() }
+                        }
+                        .font(.subheadline)
+                        .disabled(deploy.isDeploying)
                     }
                 }
-                .disabled(deploy.loadingCatalog || deploy.isDeploying || deploy.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Sign Out", role: .destructive) {
+                    deploy.forgetToken()
+                }
+                .disabled(deploy.isDeploying)
+            } else {
+                Button {
+                    Task { await deploy.signInWithDigitalOcean() }
+                } label: {
+                    HStack {
+                        Spacer()
+                        if deploy.signingIn {
+                            ProgressView().controlSize(.small)
+                            Text("Signing in…").font(.headline)
+                        } else {
+                            Image(systemName: "person.badge.key.fill")
+                            Text("Sign in with DigitalOcean").font(.headline)
+                        }
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                }
+                .disabled(deploy.signingIn || deploy.isDeploying)
+            }
 
-                Spacer()
+            DisclosureGroup("Or use an API token", isExpanded: $showTokenFallback) {
+                SecureField("dop_v1_…", text: $deploy.token)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .disabled(deploy.isDeploying)
+                HStack {
+                    Button {
+                        Task { await deploy.saveTokenAndRefresh() }
+                    } label: {
+                        if deploy.loadingCatalog {
+                            HStack(spacing: 6) {
+                                ProgressView().controlSize(.small)
+                                Text("Loading sizes…")
+                            }
+                        } else {
+                            Text("Save & Load Sizes")
+                        }
+                    }
+                    .disabled(deploy.loadingCatalog || deploy.isDeploying || deploy.token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                if deploy.tokenSaved {
-                    Button("Forget", role: .destructive) { deploy.forgetToken() }
-                        .disabled(deploy.isDeploying)
-                } else {
+                    Spacer()
+
                     Button("Get Token") { openURL(DigitalOceanConstants.tokensURL) }
                 }
             }
+            .disabled(deploy.isDeploying)
         } header: {
-            Text("DigitalOcean Token")
+            Text("DigitalOcean Account")
         } footer: {
             Text(deploy.tokenSaved
-                 ? "Saved in your iPhone Keychain (this device only)."
-                 : "Create a Read & Write token in DigitalOcean API > Tokens. Saved in Keychain so next deploy is 1 tap.")
+                 ? "Ready to deploy with 1 tap. OAuth tokens refresh automatically."
+                 : "Signs in right inside Sheprd — no API tokens to copy or paste.")
         }
     }
 

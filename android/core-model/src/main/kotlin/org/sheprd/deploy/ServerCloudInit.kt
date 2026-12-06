@@ -237,18 +237,50 @@ object ServerCloudInit {
         appendLine("#!/bin/bash")
         appendLine("set -uo pipefail")
         appendLine("export HOME=/home/sheprd")
-        appendLine("export PATH=\"\$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"")
-        if (CodingAgentChoice.CODEX in agents || CodingAgentChoice.GEMINI in agents) {
+        appendLine("export PATH=\"\$HOME/.local/bin:\$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"")
+        val npmPackages = mutableListOf<String>()
+        for (agent in agents) {
+            when (agent) {
+                CodingAgentChoice.CLAUDE -> npmPackages.add("@agentclientprotocol/claude-agent-acp")
+                CodingAgentChoice.CODEX -> {
+                    npmPackages.add("@openai/codex")
+                    npmPackages.add("@agentclientprotocol/codex-acp")
+                }
+                CodingAgentChoice.COPILOT -> npmPackages.add("@github/copilot")
+                CodingAgentChoice.GEMINI -> npmPackages.add("@google/gemini-cli")
+                CodingAgentChoice.PI -> {
+                    npmPackages.add("@mariozechner/pi-coding-agent")
+                    npmPackages.add("pi-acp")
+                }
+                CodingAgentChoice.OPENCODE, CodingAgentChoice.KIMI -> Unit
+            }
+        }
+        if (npmPackages.isNotEmpty()) {
             appendLine("if ! command -v npm >/dev/null 2>&1; then curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y --no-install-recommends nodejs || true; fi")
+        }
+        appendLine("PIDS=()")
+        if (npmPackages.isNotEmpty()) {
+            appendLine("( if command -v npm >/dev/null 2>&1; then sudo npm install -g ${npmPackages.joinToString(" ")} || true; fi ) &")
+            appendLine("PIDS+=(\$!)")
         }
         for (agent in agents) {
             when (agent) {
-                CodingAgentChoice.CLAUDE -> appendLine("if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi")
-                CodingAgentChoice.CODEX -> appendLine("if ! command -v codex >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sudo npm install -g @openai/codex || true; fi")
-                CodingAgentChoice.GEMINI -> appendLine("if ! command -v gemini >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sudo npm install -g @google/gemini-cli || true; fi")
-                CodingAgentChoice.OPENCODE -> appendLine("if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi")
+                CodingAgentChoice.CLAUDE -> {
+                    appendLine("( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &")
+                    appendLine("PIDS+=(\$!)")
+                }
+                CodingAgentChoice.OPENCODE -> {
+                    appendLine("( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &")
+                    appendLine("PIDS+=(\$!)")
+                }
+                CodingAgentChoice.KIMI -> {
+                    appendLine("( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"\$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &")
+                    appendLine("PIDS+=(\$!)")
+                }
+                CodingAgentChoice.CODEX, CodingAgentChoice.COPILOT, CodingAgentChoice.GEMINI, CodingAgentChoice.PI -> Unit
             }
         }
+        appendLine("for pid in \"\${PIDS[@]}\"; do wait \"\$pid\" || true; done")
     }
 
     private fun setupScript(

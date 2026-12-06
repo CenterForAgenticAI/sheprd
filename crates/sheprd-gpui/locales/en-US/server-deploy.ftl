@@ -6,6 +6,14 @@ server-deploy-remote-row = Deploy full Sheprd server
 server-deploy-remote-row-note = Launch a beefy DigitalOcean droplet (up to 60 vCPU / 256+ GB RAM) with Sheprd + private relay ready in ~2 minutes.
 
 server-deploy-section-account = DigitalOcean account
+server-deploy-oauth-title = Sign in with DigitalOcean
+server-deploy-oauth-note = Connect your DigitalOcean account with one click — no API token needed.
+server-deploy-oauth-signed-in = Signed in to DigitalOcean (OAuth).
+server-deploy-oauth-button = Sign in with DigitalOcean
+server-deploy-oauth-signing-in = Waiting for browser…
+server-deploy-oauth-sign-out = Sign out
+server-deploy-oauth-token-toggle-show = Or use an API token
+server-deploy-oauth-token-toggle-hide = Hide API token
 server-deploy-token-label = API token
 server-deploy-token-placeholder = dop_v1_…
 server-deploy-token-saved = Saved securely in your system keychain.

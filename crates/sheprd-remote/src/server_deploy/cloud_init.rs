@@ -209,32 +209,52 @@ fn render_caddyfile() -> &'static str {
 
 fn render_agents_script(agents: &[CodingAgent]) -> String {
     let mut script = String::from(
-        "#!/bin/bash\nset -uo pipefail\nexport HOME=/home/sheprd\nexport PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"\n",
+        "#!/bin/bash\nset -uo pipefail\nexport HOME=/home/sheprd\nexport PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"\n",
     );
-    let needs_npm = agents
-        .iter()
-        .any(|a| matches!(a, CodingAgent::Codex | CodingAgent::Gemini));
-    if needs_npm {
+    let mut npm_packages: Vec<&'static str> = Vec::new();
+    for agent in agents {
+        match agent {
+            CodingAgent::Claude => npm_packages.push("@agentclientprotocol/claude-agent-acp"),
+            CodingAgent::Codex => {
+                npm_packages.push("@openai/codex");
+                npm_packages.push("@agentclientprotocol/codex-acp");
+            }
+            CodingAgent::Copilot => npm_packages.push("@github/copilot"),
+            CodingAgent::Gemini => npm_packages.push("@google/gemini-cli"),
+            CodingAgent::Pi => {
+                npm_packages.push("@mariozechner/pi-coding-agent");
+                npm_packages.push("pi-acp");
+            }
+            CodingAgent::OpenCode | CodingAgent::Kimi => {}
+        }
+    }
+    if !npm_packages.is_empty() {
         script.push_str(
             "if ! command -v npm >/dev/null 2>&1; then\n  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y --no-install-recommends nodejs || true\nfi\n",
         );
     }
+    script.push_str("PIDS=()\n");
+    if !npm_packages.is_empty() {
+        script.push_str(&format!(
+            "( if command -v npm >/dev/null 2>&1; then sudo npm install -g {} || true; fi ) &\nPIDS+=($!)\n",
+            npm_packages.join(" ")
+        ));
+    }
     for agent in agents {
         match agent {
             CodingAgent::Claude => script.push_str(
-                "if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi\n",
-            ),
-            CodingAgent::Codex => script.push_str(
-                "if ! command -v codex >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sudo npm install -g @openai/codex || true; fi\n",
-            ),
-            CodingAgent::Gemini => script.push_str(
-                "if ! command -v gemini >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sudo npm install -g @google/gemini-cli || true; fi\n",
+                "( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &\nPIDS+=($!)\n",
             ),
             CodingAgent::OpenCode => script.push_str(
-                "if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi\n",
+                "( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &\nPIDS+=($!)\n",
             ),
+            CodingAgent::Kimi => script.push_str(
+                "( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &\nPIDS+=($!)\n",
+            ),
+            CodingAgent::Codex | CodingAgent::Copilot | CodingAgent::Gemini | CodingAgent::Pi => {}
         }
     }
+    script.push_str("for pid in \"${PIDS[@]}\"; do wait \"$pid\" || true; done\n");
     script
 }
 

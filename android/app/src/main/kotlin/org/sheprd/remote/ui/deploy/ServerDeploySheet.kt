@@ -73,6 +73,7 @@ fun ServerDeploySheet(
     val context = LocalContext.current
     var showAllSizes by remember { mutableStateOf(false) }
     var showOptions by remember { mutableStateOf(false) }
+    var showTokenFallback by remember { mutableStateOf(false) }
     var sizeFilter by remember { mutableStateOf("") }
     var confirmingDestroy by remember { mutableStateOf<DropletSummary?>(null) }
 
@@ -214,7 +215,7 @@ fun ServerDeploySheet(
                 }
             }
 
-            // DigitalOcean Token section
+            // DigitalOcean Account section (in-app OAuth primary, API token fallback)
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -224,47 +225,97 @@ fun ServerDeploySheet(
                         modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("DigitalOcean API Token", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                        OutlinedTextField(
-                            value = ui.token,
-                            onValueChange = controller::updateToken,
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            enabled = !ui.isDeploying,
-                            placeholder = { Text("dop_v1_…") },
-                            visualTransformation = PasswordVisualTransformation(),
-                        )
-                        Text(
-                            if (ui.tokenSaved) {
-                                "Saved encrypted in Android Keystore on this device."
-                            } else {
-                                "Create a Read & Write token in DigitalOcean API > Tokens (saved encrypted for 1-tap deploys)."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            FilledTonalButton(
-                                onClick = { controller.saveTokenAndRefresh() },
-                                enabled = !ui.loadingCatalog && !ui.isDeploying && ui.token.isNotBlank(),
-                            ) {
-                                if (ui.loadingCatalog) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("DigitalOcean Account", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        if (ui.tokenSaved) {
+                            Text(
+                                if (ui.signedInWithOAuth) {
+                                    "Signed in to DigitalOcean (OAuth tokens refresh automatically)."
                                 } else {
-                                    Text(if (ui.tokenSaved) "Refresh" else "Save & Load Sizes")
+                                    "API token saved encrypted in Android Keystore."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { controller.refreshCatalog() },
+                                    enabled = !ui.loadingCatalog && !ui.isDeploying,
+                                ) {
+                                    if (ui.loadingCatalog) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Text("Refresh")
+                                    }
                                 }
-                            }
-                            if (ui.tokenSaved) {
                                 OutlinedButton(
                                     onClick = { controller.forgetToken() },
                                     enabled = !ui.isDeploying,
                                 ) {
-                                    Text("Forget")
+                                    Text("Sign Out")
                                 }
-                            } else {
+                            }
+                        } else {
+                            Text(
+                                "Sign in right inside Sheprd — no API tokens to copy or paste.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Button(
+                                onClick = { controller.signInWithDigitalOcean(context) },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = !ui.signingIn && !ui.isDeploying,
+                            ) {
+                                if (ui.signingIn) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Text(" Signing in…")
+                                } else {
+                                    Text("Sign in with DigitalOcean")
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !ui.isDeploying) { showTokenFallback = !showTokenFallback }
+                                .padding(vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "Or use an API token",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Icon(
+                                if (showTokenFallback) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                            )
+                        }
+
+                        if (showTokenFallback) {
+                            OutlinedTextField(
+                                value = ui.token,
+                                onValueChange = controller::updateToken,
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true,
+                                enabled = !ui.isDeploying,
+                                placeholder = { Text("dop_v1_…") },
+                                visualTransformation = PasswordVisualTransformation(),
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { controller.saveTokenAndRefresh() },
+                                    enabled = !ui.loadingCatalog && !ui.isDeploying && ui.token.isNotBlank(),
+                                ) {
+                                    Text("Save & Load Sizes")
+                                }
                                 OutlinedButton(
                                     onClick = {
                                         runCatching {
@@ -481,7 +532,7 @@ fun ServerDeploySheet(
                 Button(
                     onClick = { controller.deploy() },
                     modifier = Modifier.fillMaxWidth().height(50.dp),
-                    enabled = !ui.isDeploying && ui.token.isNotBlank(),
+                    enabled = !ui.isDeploying && ui.hasAccount,
                 ) {
                     Icon(Icons.Default.Bolt, contentDescription = null)
                     Text(

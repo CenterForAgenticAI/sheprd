@@ -23,57 +23,171 @@ impl SettingsWindow {
             .flex_col()
             .gap(px(4.));
 
-        // 1. Account / API token card
-        let token_desc = if sd.token_saved {
+        // 1. Account card: 1-click DigitalOcean OAuth + collapsible API token fallback
+        let signing_in = sd.signing_in_cancel.is_some();
+        let oauth_desc = if sd.signed_in_oauth {
+            fl!("server-deploy-oauth-signed-in")
+        } else if sd.token_saved {
             fl!("server-deploy-token-saved")
         } else {
-            fl!("server-deploy-token-needed")
+            fl!("server-deploy-oauth-note")
         };
-        let mut token_controls = div()
+
+        let mut oauth_controls = div()
             .row()
             .flex_wrap()
             .items_center()
             .gap(px(6.))
             .pb(px(10.));
-        if let Some(input) = &sd.token_input {
-            token_controls =
-                token_controls.child(div().flex_1().min_w(px(180.)).child(input.clone()));
-        }
-        token_controls = token_controls
-            .child(
-                ui::button(
-                    theme,
-                    "server-deploy-token-save",
-                    if sd.loading_catalog {
-                        fl!("server-deploy-token-loading")
-                    } else if sd.token_saved {
-                        fl!("server-deploy-token-refresh")
-                    } else {
-                        fl!("server-deploy-token-save")
-                    },
-                    !sd.loading_catalog && !busy,
-                )
-                .on_click(cx.listener(|this, _, _, cx| this.save_do_token_and_refresh(cx))),
-            )
-            .child(
-                ui::button(
-                    theme,
-                    "server-deploy-token-get",
-                    fl!("server-deploy-token-get"),
-                    true,
-                )
-                .on_click(|_, _, cx| cx.open_url(DO_TOKENS_URL)),
-            );
         if sd.token_saved {
-            token_controls = token_controls.child(
-                ui::button(
-                    theme,
-                    "server-deploy-token-forget",
-                    fl!("server-deploy-token-forget"),
-                    !busy,
+            oauth_controls = oauth_controls
+                .child(
+                    ui::button(
+                        theme,
+                        "server-deploy-oauth-refresh",
+                        if sd.loading_catalog {
+                            fl!("server-deploy-token-loading")
+                        } else {
+                            fl!("server-deploy-token-refresh")
+                        },
+                        !sd.loading_catalog && !busy,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.refresh_do_catalog(cx))),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.forget_do_token(cx))),
+                .child(
+                    ui::button(
+                        theme,
+                        "server-deploy-oauth-sign-out",
+                        fl!("server-deploy-oauth-sign-out"),
+                        !busy,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.forget_do_token(cx))),
+                );
+        } else if signing_in {
+            oauth_controls = oauth_controls
+                .child(ui::button(
+                    theme,
+                    "server-deploy-oauth-busy",
+                    fl!("server-deploy-oauth-signing-in"),
+                    false,
+                ))
+                .child(
+                    ui::button(
+                        theme,
+                        "server-deploy-oauth-cancel",
+                        fl!("server-deploy-cancel"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel_do_sign_in(cx))),
+                );
+        } else {
+            oauth_controls = oauth_controls.child(
+                div()
+                    .id("server-deploy-oauth-btn")
+                    .px(px(12.))
+                    .py(px(6.))
+                    .rounded(px(corners::CONTROL))
+                    .bg(crate::menu::accent(theme))
+                    .text_color(rgb(theme.background))
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.9))
+                    .on_click(cx.listener(|this, _, _, cx| this.sign_in_digitalocean(cx)))
+                    .child(fl!("server-deploy-oauth-button")),
             );
+        }
+        oauth_controls = oauth_controls.child(
+            ui::button(
+                theme,
+                "server-deploy-token-toggle",
+                if sd.show_token_fallback {
+                    fl!("server-deploy-oauth-token-toggle-hide")
+                } else {
+                    fl!("server-deploy-oauth-token-toggle-show")
+                },
+                !busy && !signing_in,
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.remote.server_deploy.show_token_fallback =
+                    !this.remote.server_deploy.show_token_fallback;
+                cx.notify();
+            })),
+        );
+
+        let mut account_card = ui::card(theme)
+            .child(
+                ui::row(
+                    theme,
+                    "server-deploy-oauth",
+                    fl!("server-deploy-oauth-title"),
+                )
+                .description(oauth_desc)
+                .last(),
+            )
+            .child(oauth_controls);
+
+        if sd.show_token_fallback {
+            let token_desc = if sd.token_saved && !sd.signed_in_oauth {
+                fl!("server-deploy-token-saved")
+            } else {
+                fl!("server-deploy-token-needed")
+            };
+            let mut token_controls = div()
+                .row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .pb(px(10.));
+            if let Some(input) = &sd.token_input {
+                token_controls =
+                    token_controls.child(div().flex_1().min_w(px(180.)).child(input.clone()));
+            }
+            token_controls = token_controls
+                .child(
+                    ui::button(
+                        theme,
+                        "server-deploy-token-save",
+                        if sd.loading_catalog {
+                            fl!("server-deploy-token-loading")
+                        } else {
+                            fl!("server-deploy-token-save")
+                        },
+                        !sd.loading_catalog && !busy,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.save_do_token_and_refresh(cx))),
+                )
+                .child(
+                    ui::button(
+                        theme,
+                        "server-deploy-token-get",
+                        fl!("server-deploy-token-get"),
+                        true,
+                    )
+                    .on_click(|_, _, cx| cx.open_url(DO_TOKENS_URL)),
+                );
+            if sd.token_saved && !sd.signed_in_oauth {
+                token_controls = token_controls.child(
+                    ui::button(
+                        theme,
+                        "server-deploy-token-forget",
+                        fl!("server-deploy-token-forget"),
+                        !busy,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.forget_do_token(cx))),
+                );
+            }
+            account_card = account_card
+                .child(
+                    ui::row(
+                        theme,
+                        "server-deploy-token",
+                        fl!("server-deploy-token-label"),
+                    )
+                    .description(token_desc)
+                    .last(),
+                )
+                .child(token_controls);
         }
 
         page = page
@@ -82,19 +196,7 @@ impl SettingsWindow {
                 &fl!("server-deploy-section-account"),
                 None,
             ))
-            .child(
-                ui::card(theme)
-                    .child(
-                        ui::row(
-                            theme,
-                            "server-deploy-token",
-                            fl!("server-deploy-token-label"),
-                        )
-                        .description(token_desc)
-                        .last(),
-                    )
-                    .child(token_controls),
-            );
+            .child(account_card);
 
         // 2. Beefy presets + all sizes up to the biggest droplets + region
         let sizes = self.available_server_sizes();

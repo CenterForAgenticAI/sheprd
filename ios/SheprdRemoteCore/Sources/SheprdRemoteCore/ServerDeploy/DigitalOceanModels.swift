@@ -327,12 +327,15 @@ public struct DigitalOceanCatalog: Equatable, Sendable {
     }
 }
 
-/// Coding agents installed asynchronously after Sheprd + relay are online.
+/// ACP coding agents installed automatically on the droplet.
 public enum CodingAgentChoice: String, CaseIterable, Identifiable, Codable, Sendable {
     case claude
     case codex
     case opencode
     case gemini
+    case copilot
+    case pi
+    case kimi
 
     public var id: String { rawValue }
 
@@ -342,6 +345,9 @@ public enum CodingAgentChoice: String, CaseIterable, Identifiable, Codable, Send
         case .codex: "Codex"
         case .opencode: "OpenCode"
         case .gemini: "Gemini CLI"
+        case .copilot: "Copilot"
+        case .pi: "Pi"
+        case .kimi: "Kimi Code"
         }
     }
 }

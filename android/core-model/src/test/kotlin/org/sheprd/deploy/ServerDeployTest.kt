@@ -85,4 +85,30 @@ class ServerDeployTest {
         assertEquals("dev-android-1", info.device)
         assertEquals(listOf("https://203-0-113-10.sslip.io"), info.relays)
     }
+
+    @Test
+    fun oauthPkceAndCallbackValidation() {
+        val challenge = DigitalOceanOAuth.pkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        assertEquals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", challenge)
+
+        val code = DigitalOceanOAuth.parseCallback(
+            "herdr-remote://oauth/digitalocean?code=abc123&state=st42",
+            expectedState = "st42",
+        ).getOrThrow()
+        assertEquals("abc123", code)
+
+        val stored = DigitalOceanStoredAuth.OAuth(
+            DigitalOceanOAuthTokens(
+                clientId = "cid-1",
+                accessToken = "doo_v1_tok",
+                refreshToken = "dor_v1_ref",
+                expiresAtUnix = 9_999_999_999L,
+            ),
+        )
+        assertEquals(stored, DigitalOceanStoredAuth.decodeStored(stored.encodeStored()))
+        assertEquals(
+            DigitalOceanStoredAuth.PersonalToken("dop_v1_legacy"),
+            DigitalOceanStoredAuth.decodeStored("dop_v1_legacy"),
+        )
+    }
 }

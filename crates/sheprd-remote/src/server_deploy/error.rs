@@ -23,6 +23,8 @@ pub enum Error {
     Network(String),
     #[error("No public IPv4 address was assigned to the droplet in time.")]
     NoPublicIp,
+    #[error("DigitalOcean sign-in failed: {0}")]
+    OAuth(String),
     #[error("Could not read pinned herdr-core release metadata.")]
     PinnedCore(#[from] crate::core_install::Error),
     #[error("DigitalOcean API error ({status}): {message}")]

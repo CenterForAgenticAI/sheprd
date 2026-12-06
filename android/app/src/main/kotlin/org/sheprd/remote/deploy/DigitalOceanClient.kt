@@ -9,12 +9,15 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
+import okhttp3.FormBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.sheprd.deploy.DigitalOceanCatalog
 import org.sheprd.deploy.DigitalOceanConstants
+import org.sheprd.deploy.DigitalOceanOAuth
+import org.sheprd.deploy.DigitalOceanOAuthTokens
 import org.sheprd.deploy.DigitalOceanSshKey
 import org.sheprd.deploy.DropletRegion
 import org.sheprd.deploy.DropletSize
@@ -313,4 +316,123 @@ class DigitalOceanClient(
             createdAt = createdAt,
         )
     }
+
+    /** Registers a public PKCE DigitalOcean OAuth client via RFC 7591. */
+    suspend fun registerPublicOAuthClient(
+        redirectUri: String = DigitalOceanOAuth.MOBILE_REDIRECT_URI,
+    ): String = withContext(Dispatchers.IO) {
+        val bodyJson = SheprdJson.encodeToString(
+            OAuthRegisterBody(
+                clientName = "Sheprd",
+                redirectUris = listOf(redirectUri),
+                grantTypes = listOf("authorization_code", "refresh_token"),
+                responseTypes = listOf("code"),
+                tokenEndpointAuthMethod = "none",
+            ),
+        )
+        val req = Request.Builder()
+            .url("${DigitalOceanOAuth.BASE_URL}/v1/oauth/register")
+            .header("Accept", "application/json")
+            .header("User-Agent", "Sheprd/1")
+            .post(bodyJson.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw DigitalOceanApiException("DigitalOcean OAuth registration failed (HTTP ${resp.code})")
+            }
+            val parsed = SheprdJson.decodeFromString<OAuthRegisterResponse>(raw)
+            if (parsed.clientId.isBlank()) {
+                throw DigitalOceanApiException("DigitalOcean OAuth registration omitted client_id")
+            }
+            parsed.clientId
+        }
+    }
+
+    suspend fun exchangeOAuthCode(
+        clientId: String,
+        code: String,
+        redirectUri: String,
+        codeVerifier: String,
+    ): DigitalOceanOAuthTokens = postOAuthTokenForm(
+        clientId = clientId,
+        form = FormBody.Builder()
+            .add("grant_type", "authorization_code")
+            .add("client_id", clientId)
+            .add("code", code)
+            .add("redirect_uri", redirectUri)
+            .add("code_verifier", codeVerifier)
+            .build(),
+    )
+
+    suspend fun refreshOAuthToken(
+        clientId: String,
+        refreshToken: String,
+    ): DigitalOceanOAuthTokens = postOAuthTokenForm(
+        clientId = clientId,
+        form = FormBody.Builder()
+            .add("grant_type", "refresh_token")
+            .add("client_id", clientId)
+            .add("refresh_token", refreshToken)
+            .build(),
+    )
+
+    suspend fun revokeOAuthToken(token: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder()
+                .url("${DigitalOceanOAuth.BASE_URL}/v1/oauth/revoke")
+                .header("Authorization", "Bearer $token")
+                .header("User-Agent", "Sheprd/1")
+                .post(FormBody.Builder().add("token", token).build())
+                .build()
+            http.newCall(req).execute().close()
+        }
+    }
+
+    private suspend fun postOAuthTokenForm(
+        clientId: String,
+        form: FormBody,
+    ): DigitalOceanOAuthTokens = withContext(Dispatchers.IO) {
+        val req = Request.Builder()
+            .url("${DigitalOceanOAuth.BASE_URL}/v1/oauth/token")
+            .header("Accept", "application/json")
+            .header("User-Agent", "Sheprd/1")
+            .post(form)
+            .build()
+        http.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                throw DigitalOceanApiException("DigitalOcean OAuth failed (HTTP ${resp.code})")
+            }
+            val parsed = SheprdJson.decodeFromString<OAuthTokenResponse>(raw)
+            val expiresAt = parsed.expiresIn?.let { (System.currentTimeMillis() / 1000L) + it }
+            DigitalOceanOAuthTokens(
+                clientId = clientId,
+                accessToken = parsed.accessToken,
+                refreshToken = parsed.refreshToken?.takeIf { it.isNotBlank() },
+                expiresAtUnix = expiresAt,
+            )
+        }
+    }
+
+    @Serializable
+    private data class OAuthRegisterBody(
+        @SerialName("client_name") val clientName: String,
+        @SerialName("redirect_uris") val redirectUris: List<String>,
+        @SerialName("grant_types") val grantTypes: List<String>,
+        @SerialName("response_types") val responseTypes: List<String>,
+        @SerialName("token_endpoint_auth_method") val tokenEndpointAuthMethod: String,
+    )
+
+    @Serializable
+    private data class OAuthRegisterResponse(
+        @SerialName("client_id") val clientId: String = "",
+    )
+
+    @Serializable
+    private data class OAuthTokenResponse(
+        @SerialName("access_token") val accessToken: String,
+        @SerialName("refresh_token") val refreshToken: String? = null,
+        @SerialName("expires_in") val expiresIn: Long? = null,
+    )
 }

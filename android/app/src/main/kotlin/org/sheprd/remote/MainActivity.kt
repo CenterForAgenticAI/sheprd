@@ -60,6 +60,9 @@ class MainActivity : FragmentActivity() {
         val data = intent?.data?.toString() ?: return
         val app = SheprdApp.from(this)
         when {
+            data.startsWith("herdr-remote://oauth/digitalocean") || data.startsWith("sheprd://oauth/digitalocean") -> {
+                app.serverDeploy.handleOAuthCallback(data)
+            }
             data.startsWith("herdr-remote://voice") || data.startsWith("sheprd://voice") -> {
                 pendingLink.value = PendingDeepLink(openVoice = true)
             }

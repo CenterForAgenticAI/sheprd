@@ -80,4 +80,43 @@ struct ServerDeployTests {
         #expect(info.device == "dev-phone-1")
         #expect(info.relays == ["https://203-0-113-10.sslip.io"])
     }
+
+    @Test func oauthPKCEAndCallbackValidation() throws {
+        let challenge = DigitalOceanOAuth.pkceChallenge(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        #expect(challenge == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+
+        let callback = URL(string: "herdr-remote://oauth/digitalocean?code=abc123&state=st42")!
+        let code = try DigitalOceanOAuth.parseCallback(url: callback, expectedState: "st42")
+        #expect(code == "abc123")
+
+        let stored = DigitalOceanStoredAuth.oauth(DigitalOceanOAuthTokens(
+            clientID: "cid-1",
+            accessToken: "doo_v1_tok",
+            refreshToken: "dor_v1_ref",
+            expiresAtUnix: 9_999_999_999
+        ))
+        let encoded = try #require(stored.encodeStored())
+        #expect(DigitalOceanStoredAuth.decodeStored(encoded) == stored)
+        #expect(DigitalOceanStoredAuth.decodeStored("dop_v1_legacy") == .personalToken("dop_v1_legacy"))
+    }
+
+    @Test func authPromptAndCommandsRoundTrip() throws {
+        let json = """
+        {"change":"auth","auth":{"agent":"codex","agent_name":"Codex","methods":[{"id":"device_auth","name":"Sign in with ChatGPT","kind":"device_code"}],"state":{"phase":"in_progress","method_id":"device_auth","url":"https://auth.openai.com/codex/device","user_code":"WDJB-MJHT","instructions":"Enter code","expects_code":false}}}
+        """
+        let change = try JSONDecoder().decode(Change.self, from: Data(json.utf8))
+        var transcript = Transcript(agent: "Codex")
+        try transcript.apply(change)
+        #expect(transcript.auth?.agent == "codex")
+        if case let .inProgress(_, url, userCode, _, _, _) = transcript.auth?.state {
+            #expect(url == "https://auth.openai.com/codex/device")
+            #expect(userCode == "WDJB-MJHT")
+        } else {
+            Issue.record("Expected inProgress auth state")
+        }
+
+        let startData = try JSONEncoder().encode(ChatCommand.startAuth(methodID: "device_auth"))
+        let startObj = try JSONDecoder().decode([String: String].self, from: startData)
+        #expect(startObj == ["command": "start_auth", "method_id": "device_auth"])
+    }
 }

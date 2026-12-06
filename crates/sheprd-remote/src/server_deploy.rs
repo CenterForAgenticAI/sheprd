@@ -6,6 +6,7 @@ pub mod api;
 pub mod cloud_init;
 pub mod credentials;
 pub mod error;
+pub mod oauth;
 pub mod sizes;
 
 pub use api::{AccountCatalog, BootstrapInfo, Client, CreateDropletRequest};
@@ -13,8 +14,11 @@ pub use cloud_init::{
     ClientEnrollment, CloudInitParams, default_server_name, normalize_domain,
     normalize_server_name, random_secret, render_cloud_init,
 };
-pub use credentials::{load_token, save_token, validate_token};
+pub use credentials::{
+    StoredAuth, load_auth, load_token, resolve_bearer_token, save_auth, save_token, validate_token,
+};
 pub use error::{Error, Result};
+pub use oauth::{OAuthClient, OAuthTokens, PendingSignIn};
 pub use sizes::{
     CodingAgent, DROPLET_IMAGE, DropletRegion, DropletSize, DropletSummary, RELAY_TAG, SERVER_TAG,
     ServerPreset, SshKeySummary, default_regions, resolve_size_for_region, sizes_for_region,

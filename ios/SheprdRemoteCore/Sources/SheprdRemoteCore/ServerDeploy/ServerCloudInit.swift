@@ -280,23 +280,47 @@ public enum ServerCloudInit {
             "#!/bin/bash",
             "set -uo pipefail",
             "export HOME=/home/sheprd",
-            "export PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"",
+            "export PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"",
         ]
-        if agents.contains(.codex) || agents.contains(.gemini) {
+        var npmPackages: [String] = []
+        for agent in agents {
+            switch agent {
+            case .claude: npmPackages.append("@agentclientprotocol/claude-agent-acp")
+            case .codex:
+                npmPackages.append("@openai/codex")
+                npmPackages.append("@agentclientprotocol/codex-acp")
+            case .copilot: npmPackages.append("@github/copilot")
+            case .gemini: npmPackages.append("@google/gemini-cli")
+            case .pi:
+                npmPackages.append("@mariozechner/pi-coding-agent")
+                npmPackages.append("pi-acp")
+            case .opencode, .kimi: break
+            }
+        }
+        if !npmPackages.isEmpty {
             lines.append("if ! command -v npm >/dev/null 2>&1; then curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y --no-install-recommends nodejs || true; fi")
+        }
+        lines.append("PIDS=()")
+        if !npmPackages.isEmpty {
+            lines.append("( if command -v npm >/dev/null 2>&1; then sudo npm install -g \(npmPackages.joined(separator: " ")) || true; fi ) &")
+            lines.append("PIDS+=($!)")
         }
         for agent in agents {
             switch agent {
             case .claude:
-                lines.append("if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi")
-            case .codex:
-                lines.append("if ! command -v codex >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sudo npm install -g @openai/codex || true; fi")
-            case .gemini:
-                lines.append("if ! command -v gemini >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sudo npm install -g @google/gemini-cli || true; fi")
+                lines.append("( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &")
+                lines.append("PIDS+=($!)")
             case .opencode:
-                lines.append("if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi")
+                lines.append("( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &")
+                lines.append("PIDS+=($!)")
+            case .kimi:
+                lines.append("( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &")
+                lines.append("PIDS+=($!)")
+            case .codex, .copilot, .gemini, .pi:
+                break
             }
         }
+        lines.append("for pid in \"${PIDS[@]}\"; do wait \"$pid\" || true; done")
         return lines.joined(separator: "\n") + "\n"
     }
 

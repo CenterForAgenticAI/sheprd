@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DoneAll
@@ -96,6 +97,7 @@ fun HomeScreen(
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenPair: () -> Unit,
+    onOpenDeployServer: () -> Unit,
     onOpenVoice: () -> Unit,
     onNewWorkspace: () -> Unit,
 ) {
@@ -215,6 +217,7 @@ fun HomeScreen(
             EmptyOnboardingView(
                 nearbyCount = nearbyComputers.count { it.pairing },
                 onPair = onOpenPair,
+                onDeployServer = onOpenDeployServer,
                 onExploreDemo = { fleet.startDemo() },
             )
             return
@@ -549,6 +552,7 @@ private fun AgentTerminalCard(
 private fun EmptyOnboardingView(
     nearbyCount: Int,
     onPair: () -> Unit,
+    onDeployServer: () -> Unit,
     onExploreDemo: () -> Unit,
 ) {
     Column(
@@ -566,18 +570,24 @@ private fun EmptyOnboardingView(
             }
         }
         Spacer(Modifier.height(20.dp))
-        Text("Control Sheprd from Android", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("Get started with Sheprd", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Pair with Sheprd on your Mac, Linux, or Windows computer to monitor agents, approve permissions, review diffs, and run terminals over end-to-end encrypted connections.",
+            "Deploy a Sheprd server on DigitalOcean in ~2 minutes with no existing computer, or pair one that already runs Sheprd.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onPair, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onDeployServer, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Bolt, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Deploy a Sheprd Server")
+        }
+        Spacer(Modifier.height(10.dp))
+        FilledTonalButton(onClick = onPair, modifier = Modifier.fillMaxWidth()) {
             Icon(Icons.Default.QrCodeScanner, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(if (nearbyCount > 0) "Pair Nearby Computer ($nearbyCount found)" else "Pair a Computer")
+            Text(if (nearbyCount > 0) "Pair Nearby Computer ($nearbyCount found)" else "Pair an Existing Computer")
         }
         Spacer(Modifier.height(10.dp))
         OutlinedCard(modifier = Modifier.fillMaxWidth().clickable(onClick = onExploreDemo)) {

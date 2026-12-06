@@ -177,6 +177,9 @@ enum class CodingAgentChoice(val key: String, val label: String) {
     CODEX("codex", "Codex"),
     OPENCODE("opencode", "OpenCode"),
     GEMINI("gemini", "Gemini CLI"),
+    COPILOT("copilot", "Copilot"),
+    PI("pi", "Pi"),
+    KIMI("kimi", "Kimi Code"),
 }
 
 @Serializable

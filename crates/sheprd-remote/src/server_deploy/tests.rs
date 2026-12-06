@@ -243,3 +243,75 @@ fn poll_bootstrap_reads_authenticated_info_and_respects_cancel() {
     assert_eq!(info.route, "route1");
     server.join().unwrap();
 }
+
+#[test]
+fn oauth_dcr_pkce_loopback_and_refresh_flow() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 8192];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first = req.lines().next().unwrap_or("");
+            let (status, body) = if first.starts_with("POST /v1/oauth/register") {
+                ("201 Created", r#"{"client_id":"cid-public-123"}"#)
+            } else if first.starts_with("POST /v1/oauth/token")
+                && req.contains("grant_type=authorization_code")
+            {
+                (
+                    "200 OK",
+                    r#"{"access_token":"doo_v1_initial","refresh_token":"dor_v1_r1","expires_in":3600}"#,
+                )
+            } else if first.starts_with("POST /v1/oauth/token")
+                && req.contains("grant_type=refresh_token")
+                && req.contains("refresh_token=dor_v1_r1")
+            {
+                (
+                    "200 OK",
+                    r#"{"access_token":"doo_v1_refreshed","refresh_token":"dor_v1_r2","expires_in":3600}"#,
+                )
+            } else {
+                ("400 Bad Request", r#"{"error":"unexpected"}"#)
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        }
+    });
+
+    let oauth = OAuthClient::new(format!("http://{addr}"));
+    let pending = oauth.begin_loopback().unwrap();
+    let parsed_auth = url::Url::parse(&pending.url).unwrap();
+    let params: std::collections::HashMap<_, _> = parsed_auth.query_pairs().into_owned().collect();
+    assert_eq!(
+        params.get("client_id").map(String::as_str),
+        Some("cid-public-123")
+    );
+    assert_eq!(
+        params.get("code_challenge_method").map(String::as_str),
+        Some("S256")
+    );
+    let state = params["state"].clone();
+    let callback_uri = pending.redirect_uri.clone();
+
+    let browser = thread::spawn(move || {
+        let url = format!("{callback_uri}?code=authcode99&state={state}");
+        let resp = ureq::get(&url).call().unwrap();
+        assert_eq!(resp.status().as_u16(), 200);
+    });
+
+    let tokens = pending.finish(|| false).unwrap();
+    browser.join().unwrap();
+    assert_eq!(tokens.access_token, "doo_v1_initial");
+    assert_eq!(tokens.refresh_token.as_deref(), Some("dor_v1_r1"));
+
+    let refreshed = oauth.refresh("cid-public-123", "dor_v1_r1").unwrap();
+    assert_eq!(refreshed.access_token, "doo_v1_refreshed");
+    assert_eq!(refreshed.refresh_token.as_deref(), Some("dor_v1_r2"));
+    server.join().unwrap();
+}

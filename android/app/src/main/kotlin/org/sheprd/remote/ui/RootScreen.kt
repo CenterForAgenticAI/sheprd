@@ -411,6 +411,7 @@ private fun TabRootContent(
             onOpenTerm = onOpenTerm,
             onOpenWorkspace = onOpenWorkspace,
             onOpenPair = onOpenPair,
+            onOpenDeployServer = onOpenDeployServer,
             onOpenVoice = onOpenVoice,
             onNewWorkspace = { onNewWorkspace(null, null) },
         )

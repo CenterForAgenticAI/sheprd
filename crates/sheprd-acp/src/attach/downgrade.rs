@@ -22,6 +22,10 @@ const DRAFTS: u32 = 7;
 /// The revision that added history pagination: `Command::LoadHistory` and
 /// `ServerMessage::History`.
 const HISTORY: u32 = 8;
+/// The revision that added interactive agent authentication: `Change::Auth`,
+/// `Transcript::auth`, `Command::StartAuth`, `Command::SubmitAuthCode`, and
+/// `Command::CancelAuth`.
+const AUTH: u32 = 9;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
@@ -68,6 +72,9 @@ impl Downgrade {
                 if !self.drafts {
                     transcript.draft = None;
                 }
+                if !self.drafts && self.revision < AUTH {
+                    transcript.auth = None;
+                }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
             ServerMessage::Change { change, cursor } => {
@@ -76,7 +83,7 @@ impl Downgrade {
                         self.clients = Some(count);
                         Change::Clients { count }
                     }
-                    change @ Change::Draft { .. } if self.drafts => change,
+                    change @ (Change::Draft { .. } | Change::Auth { .. }) if self.drafts => change,
                     change if self.revision < since(&change) => Change::Clients {
                         count: self.clients?,
                     },
@@ -110,6 +117,7 @@ fn since(change: &Change) -> u32 {
         Change::Brief { .. } => 4,
         Change::Thread { .. } => THREADS,
         Change::Draft { .. } => DRAFTS,
+        Change::Auth { .. } => AUTH,
         _ => 0,
     }
 }

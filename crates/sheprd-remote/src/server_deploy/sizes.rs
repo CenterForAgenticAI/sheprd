@@ -327,25 +327,39 @@ impl DropletSummary {
     }
 }
 
-/// Coding agents installed in the background once Sheprd + relay are online.
+/// ACP coding agents installed automatically on the droplet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CodingAgent {
     Claude,
     Codex,
+    Copilot,
     Gemini,
+    Kimi,
     OpenCode,
+    Pi,
 }
 
 impl CodingAgent {
-    pub const ALL: &[Self] = &[Self::Claude, Self::Codex, Self::OpenCode, Self::Gemini];
+    pub const ALL: &[Self] = &[
+        Self::Claude,
+        Self::Codex,
+        Self::OpenCode,
+        Self::Gemini,
+        Self::Copilot,
+        Self::Pi,
+        Self::Kimi,
+    ];
 
     pub const fn key(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Copilot => "copilot",
             Self::Gemini => "gemini",
+            Self::Kimi => "kimi",
             Self::OpenCode => "opencode",
+            Self::Pi => "pi",
         }
     }
 
@@ -353,8 +367,11 @@ impl CodingAgent {
         match self {
             Self::Claude => "Claude Code",
             Self::Codex => "Codex",
+            Self::Copilot => "Copilot",
             Self::Gemini => "Gemini CLI",
+            Self::Kimi => "Kimi Code",
             Self::OpenCode => "OpenCode",
+            Self::Pi => "Pi",
         }
     }
 }

@@ -1,18 +1,20 @@
+import AuthenticationServices
 import Foundation
 import SheprdRemoteCore
 import UIKit
 
-/// Coordinates DigitalOcean token storage (in Keychain, app-only access group),
-/// live droplet catalog loading (all the way up to the biggest droplets),
-/// blazing-fast parallel deployment of full Sheprd + private relay, and
-/// automatic zero-touch pairing into `AppModel`.
+/// Coordinates DigitalOcean authentication (OAuth 2.0 PKCE + DCR via in-app
+/// `ASWebAuthenticationSession`, or Keychain-stored API token fallback), live
+/// droplet catalog loading up to the largest droplets, parallel server + relay
+/// deployment, and zero-touch encrypted pairing into `AppModel`.
 @MainActor
 @Observable
 final class ServerDeployModel {
     private static let tokenAccount = "digitalocean.api.token"
 
     var token = ""
-    private(set) var tokenSaved = false
+    private(set) var storedAuth: DigitalOceanStoredAuth?
+    private(set) var signingIn = false
     private(set) var loadingCatalog = false
     private(set) var catalog = DigitalOceanCatalog()
 
@@ -21,7 +23,7 @@ final class ServerDeployModel {
     var region = "nyc3"
     var serverName = ServerCloudInit.defaultServerName(region: "nyc3")
     var customDomain = ""
-    var selectedAgents: Set<CodingAgentChoice> = [.claude]
+    var selectedAgents: Set<CodingAgentChoice> = [.claude, .codex]
     var addRelayToPhone = true
 
     private(set) var activeStep: ServerDeployStep?
@@ -33,9 +35,16 @@ final class ServerDeployModel {
 
     private var deployTask: Task<Void, Never>?
     private var timerTask: Task<Void, Never>?
+    private var authAnchor: WebAuthAnchor?
     private let client = DigitalOceanClient()
+    private let oauth = DigitalOceanOAuth()
 
     var isDeploying: Bool { activeStep != nil }
+    var tokenSaved: Bool { storedAuth != nil }
+    var isSignedInWithOAuth: Bool { storedAuth?.isOAuth == true }
+    var hasAccount: Bool {
+        storedAuth != nil || !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var availableSizes: [DropletSize] {
         let live = DropletSizing.sizes(in: region, from: catalog.sizes)
@@ -49,12 +58,41 @@ final class ServerDeployModel {
     func loadSavedTokenAndCatalog() async {
         if let data = try? Keychain.read(Self.tokenAccount, group: nil),
            let saved = String(data: data, encoding: .utf8),
-           !saved.isEmpty
+           let auth = DigitalOceanStoredAuth.decodeStored(saved)
         {
-            token = saved
-            tokenSaved = true
+            storedAuth = auth
+            if !auth.isOAuth {
+                token = auth.bearer
+            }
             await refreshCatalog()
         }
+    }
+
+    /// Launches in-app DigitalOcean OAuth 2.0 PKCE sign-in via `ASWebAuthenticationSession`.
+    func signInWithDigitalOcean() async {
+        guard !signingIn, !isDeploying else { return }
+        signingIn = true
+        errorMessage = nil
+        do {
+            let authRequest = try await oauth.beginAuthorization()
+            let callbackURL = try await runWebAuthSession(url: authRequest.authorizeURL)
+            let code = try DigitalOceanOAuth.parseCallback(url: callbackURL, expectedState: authRequest.state)
+            let tokens = try await oauth.exchangeCode(request: authRequest, code: code)
+            let auth = DigitalOceanStoredAuth.oauth(tokens)
+            persistAuth(auth)
+            storedAuth = auth
+            token = ""
+            loadingCatalog = true
+            let loaded = try await client.fetchCatalog(token: tokens.accessToken)
+            applyCatalog(loaded)
+        } catch let err as ASWebAuthenticationSessionError where err.code == .canceledLogin {
+            // User dismissed the in-app auth sheet.
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        loadingCatalog = false
+        signingIn = false
+        authAnchor = nil
     }
 
     func saveTokenAndRefresh() async {
@@ -64,8 +102,9 @@ final class ServerDeployModel {
             token = cleaned
             loadingCatalog = true
             let loaded = try await client.fetchCatalog(token: cleaned)
-            try? Keychain.write(Data(cleaned.utf8), account: Self.tokenAccount, group: nil)
-            tokenSaved = true
+            let auth = DigitalOceanStoredAuth.personalToken(cleaned)
+            persistAuth(auth)
+            storedAuth = auth
             applyCatalog(loaded)
         } catch {
             errorMessage = error.localizedDescription
@@ -74,11 +113,12 @@ final class ServerDeployModel {
     }
 
     func refreshCatalog() async {
-        guard !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard hasAccount else { return }
         loadingCatalog = true
         errorMessage = nil
         do {
-            let loaded = try await client.fetchCatalog(token: token)
+            let bearer = try await resolveBearerToken()
+            let loaded = try await client.fetchCatalog(token: bearer)
             applyCatalog(loaded)
         } catch {
             errorMessage = error.localizedDescription
@@ -87,11 +127,69 @@ final class ServerDeployModel {
     }
 
     func forgetToken() {
+        let oldAuth = storedAuth
         try? Keychain.delete(Self.tokenAccount, group: nil)
+        storedAuth = nil
         token = ""
-        tokenSaved = false
         catalog = DigitalOceanCatalog()
         errorMessage = nil
+        if case let .oauth(tokens) = oldAuth {
+            let oauthClient = oauth
+            Task { await oauthClient.revoke(token: tokens.accessToken) }
+        }
+    }
+
+    private func persistAuth(_ auth: DigitalOceanStoredAuth) {
+        if let encoded = auth.encodeStored() {
+            try? Keychain.write(Data(encoded.utf8), account: Self.tokenAccount, group: nil)
+        }
+    }
+
+    private func resolveBearerToken() async throws -> String {
+        if let current = storedAuth {
+            switch current {
+            case let .personalToken(pat):
+                return try DigitalOceanClient.cleanToken(pat)
+            case let .oauth(tokens):
+                if tokens.isExpiring(), let refresh = tokens.refreshToken {
+                    let refreshed = try await oauth.refresh(clientID: tokens.clientID, refreshToken: refresh)
+                    let updated = DigitalOceanStoredAuth.oauth(refreshed)
+                    persistAuth(updated)
+                    storedAuth = updated
+                    return refreshed.accessToken
+                }
+                return tokens.accessToken
+            }
+        }
+        let cleaned = try DigitalOceanClient.cleanToken(token)
+        let auth = DigitalOceanStoredAuth.personalToken(cleaned)
+        persistAuth(auth)
+        storedAuth = auth
+        return cleaned
+    }
+
+    private func runWebAuthSession(url: URL) async throws -> URL {
+        let anchor = WebAuthAnchor()
+        authAnchor = anchor
+        return try await withCheckedThrowingContinuation { continuation in
+            let session = ASWebAuthenticationSession(
+                url: url,
+                callback: .customScheme(DigitalOceanOAuth.mobileCallbackScheme)
+            ) { callbackURL, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let callbackURL {
+                    continuation.resume(returning: callbackURL)
+                } else {
+                    continuation.resume(throwing: DigitalOceanOAuthError.invalidResponse("Sign-in did not complete."))
+                }
+            }
+            session.presentationContextProvider = anchor
+            session.prefersEphemeralWebBrowserSession = false
+            if !session.start() {
+                continuation.resume(throwing: DigitalOceanOAuthError.invalidResponse("Could not start DigitalOcean sign-in sheet."))
+            }
+        }
     }
 
     func selectPreset(_ preset: ServerPreset) {
@@ -118,7 +216,6 @@ final class ServerDeployModel {
         elapsedSeconds = 0
         startElapsedTimer()
 
-        let currentToken = token
         let currentRegion = region
         let currentSize = selectedSizeSlug
         let currentName = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,9 +230,7 @@ final class ServerDeployModel {
         deployTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let cleanedToken = try DigitalOceanClient.cleanToken(currentToken)
-                try? Keychain.write(Data(cleanedToken.utf8), account: Self.tokenAccount, group: nil)
-                self.tokenSaved = true
+                let cleanedToken = try await self.resolveBearerToken()
 
                 // Generate phone keys locally; private halves NEVER leave this phone.
                 let deviceKey = try DeviceKey.create()
@@ -250,7 +345,8 @@ final class ServerDeployModel {
         destroyingIDs.insert(droplet.id)
         errorMessage = nil
         do {
-            try await client.destroyDroplet(token: token, id: droplet.id)
+            let bearer = try await resolveBearerToken()
+            try await client.destroyDroplet(token: bearer, id: droplet.id)
             catalog.droplets.removeAll { $0.id == droplet.id }
         } catch {
             errorMessage = error.localizedDescription
@@ -283,5 +379,15 @@ final class ServerDeployModel {
         timerTask?.cancel()
         timerTask = nil
         activeStep = nil
+    }
+}
+
+private final class WebAuthAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        if let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.flatMap(\.windows).first {
+            return window
+        }
+        return scenes.first.map(UIWindow.init(windowScene:)) ?? ASPresentationAnchor()
     }
 }
