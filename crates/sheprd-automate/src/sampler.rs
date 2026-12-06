@@ -93,17 +93,19 @@ impl Sampler {
             Drive::Herdr(herdr) => Some(herdr),
             _ => None,
         });
-        let core = drives.iter().rev().find_map(|drive| match drive {
-            Drive::HerdrCore(core) => Some(core),
+        // Only the drive the host uses now may start a core to look; an
+        // earlier one reads a core that still runs, or nothing.
+        let core = match drives.last() {
+            Some(Drive::HerdrCore(core)) => Some(core),
             _ => None,
-        });
+        };
         let now = now();
         let day = start_of_day();
         let agents = store.agents(true)?;
         let has = |terminals| agents.iter().any(|agent| agent.terminals == terminals);
         // One list serves every herdr-core agent; failing, it proves nothing.
-        // On a host that never drove herdr-core since the daemon started, a
-        // core that still runs is read, but none is started just to look.
+        // On a host that drives another backend now, a core that still runs
+        // is read, but none is started just to look.
         let terminals = match core {
             _ if !has(Terminals::HerdrCore) => None,
             Some(core) => listed(core),
