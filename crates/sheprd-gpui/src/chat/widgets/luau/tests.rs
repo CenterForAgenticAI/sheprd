@@ -219,3 +219,14 @@ return herdr.mod {
     }
     assert!(sent.is_empty(), "a timer's send is dropped: {sent:?}");
 }
+
+#[test]
+fn chat_components_run_under_tighter_budgets_than_user_mods() {
+    let chat = worker::chat_limits();
+    let mods = sheprd_mods::Limits::default();
+    assert!(chat.luau.interrupts < mods.luau.interrupts);
+    assert!(chat.luau.memory < mods.luau.memory);
+    assert!(chat.nodes < mods.nodes);
+    const { assert!(worker::MAX_TIMERS == 1) };
+    const { assert!(worker::MAX_RUNNING <= 16) };
+}

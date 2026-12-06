@@ -17,9 +17,19 @@ use std::{
 
 /// Components loaded at once across the app; loading another pauses the
 /// one loaded longest ago.
-const MAX_RUNNING: usize = 32;
+pub(super) const MAX_RUNNING: usize = 16;
 /// Timers one component may have waiting.
-const MAX_TIMERS: usize = 8;
+pub(super) const MAX_TIMERS: usize = 1;
+/// Tighter budgets for untrusted agent-written chat components than for
+/// user-installed mods, keeping total memory and per-call CPU work small
+/// while chats stay open.
+pub(super) fn chat_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.luau.interrupts = 100_000;
+    limits.luau.memory = 2 * 1024 * 1024;
+    limits.nodes = 120;
+    limits
+}
 /// The manifest every component runs under: no places, no app state.
 const MANIFEST: &str = "name = \"chat\"\napi = 1\n";
 
@@ -163,7 +173,7 @@ impl Worker {
         ];
         let now = SystemTime::now();
         let loaded = Sources::new(files).and_then(|sources| {
-            let mut module = Mod::load(&sources, Limits::default(), now)?;
+            let mut module = Mod::load(&sources, chat_limits(), now)?;
             let tree = module.view(&State::default(), now)?;
             Ok((module, tree))
         });
@@ -199,6 +209,7 @@ impl Worker {
         let effects = match running.module.update(msg, now) {
             Ok(effects) => effects,
             Err(error) => {
+                running.timers.clear();
                 let failed = Outcome::Drawn(run, Err(error.to_string()));
                 let _ = running.reply.send(failed);
                 return;
@@ -233,6 +244,9 @@ impl Worker {
             .module
             .view(&State::default(), now)
             .map_err(|error| error.to_string());
+        if tree.is_err() {
+            running.timers.clear();
+        }
         let _ = running.reply.send(Outcome::Drawn(run, tree));
     }
 }

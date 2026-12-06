@@ -44,7 +44,7 @@ struct Owner {
 }
 
 /// What a component shows now.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Shown {
     /// Loading, before its first view.
     Starting,
@@ -180,7 +180,9 @@ impl Components {
                     continue;
                 }
             };
-            if let Some(slot) = slots.get_mut(&key) {
+            if let Some(slot) = slots.get_mut(&key)
+                && slot.shown != shown
+            {
                 slot.shown = shown;
                 if !drawn.contains(&key.0) {
                     drawn.push(key.0);
