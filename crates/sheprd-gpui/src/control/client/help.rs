@@ -135,6 +135,23 @@ sheprd lock hooks install claude|codex|opencode
         "worktree" => {
             "sheprd worktree groups\n    List the local Moonframe project groups with their IDs.\nsheprd worktree list\n    List app-kept Git workspaces on the caller's host; one sharing a main\n    checkout with another shows shared:checkout or shared:contended.\nsheprd worktree create [BRANCH] [--backend herdr|herdr-core|tmux|t3code] [--base BRANCH|HEAD] [--yes]\nsheprd worktree open\nsheprd worktree delete\n    Open the create, existing-checkout, or delete dialog for the caller's\n    Herdr 2 workspace; the user confirms in Sheprd. --base preselects the\n    local branch the new branch starts from.\n    With --yes, create creates at once instead, without the dialog, and\n    waits: the new worktree's workspace opens behind the caller's, and its\n    host, workspace, path, and branch print once it is kept. Without\n    BRANCH, a branch is generated, as the dialog proposes one. Works from a\n    terminal on this computer, and not with --backend herdr; a setup script\n    not yet trusted still asks.\nsheprd worktree [status]\n    Whether the caller's worktree is muted. JSON also reports its backend when known.\nsheprd worktree mute|unmute\n    Silence its notifications, or let them through again. Mutes stay in\n    this app; nothing reaches the daemon."
         }
+        "space" => {
+            "sheprd space closed [list] [--repo PATH] [--gone] [--merged]
+    The closed spaces the window's hosts keep: the dotted Spaces rows of
+    folders whose last tab closed, kept so they can reopen. One line each:
+    ID, folder (exists, gone, or unknown off this computer), last pull
+    request, branch, label, and folder. --repo keeps one repository's (its
+    main checkout, its Git directory, or a space's folder), --gone those
+    whose folder no longer exists, --merged those whose pull request was
+    merged; filters narrow together. Exits 4 when none match.
+sheprd space closed forget ID... | --gone | --merged | --repo PATH | --all [--dry-run]
+    Forget closed spaces, so their rows leave the sidebar: those named by
+    ID (each must exist), those matching every filter given, or with --all
+    every one. Only the way back is forgotten: no folder, branch, or
+    terminal is touched, so nothing asks to confirm. --dry-run prints what
+    would go and forgets nothing. Exits 4 when none match, 5 for an
+    unknown ID."
+        }
         "progress" => {
             "sheprd progress PERCENT [--label TEXT]\n    Show how far your work has come on your space's row in the sidebar:\n    PERCENT is 0 to 100 (15 or 15%), TEXT a short line such as\n    \"Running tests\". Report again as it moves; each layout draws it its\n    own way.\nsheprd progress busy|done [--label TEXT]\nsheprd progress failed [PERCENT] [--label TEXT]\n    Work with no known end, finished work (cleared after a few seconds),\n    or work that stopped short.\nsheprd progress clear\n    Remove it. A report nobody updates for 30 minutes goes by itself.\nsheprd progress [status]\n    What your space shows now. Reports stay in this app; nothing reaches\n    the daemon."
         }

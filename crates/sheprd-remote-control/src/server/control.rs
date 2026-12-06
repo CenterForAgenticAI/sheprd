@@ -12,7 +12,10 @@ use std::{
     io::{BufReader, BufWriter, Write},
     net::IpAddr,
     path::Path,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -25,6 +28,17 @@ pub(super) mod test_push;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the check for a daemon already serving waits.
 const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+/// Pause after a failed `accept` so the control listener thread does not spin.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Clears the liveness flag if the control accept thread exits or unwinds.
+struct AliveGuard(Arc<AtomicBool>);
+
+impl Drop for AliveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 /// The version Sheprd compares to restart an older daemon.
 pub(crate) fn version() -> &'static str {
@@ -40,7 +54,7 @@ pub(super) fn serve(
     state_dir: &Path,
     state: Arc<State>,
     stop: watch::Sender<bool>,
-) -> std::io::Result<()> {
+) -> std::io::Result<Arc<AtomicBool>> {
     let address = control::address(state_dir);
     // A daemon already serving this state answers here; taking its socket
     // would leave it running where Sheprd can no longer reach it.
@@ -55,13 +69,21 @@ pub(super) fn serve(
     // Test pushes are sent on the daemon's runtime; a socket served
     // without one, as some tests do, refuses them.
     let runtime = Handle::try_current().ok();
+    let alive = Arc::new(AtomicBool::new(true));
+    let thread_alive = Arc::clone(&alive);
     // Accepts for the life of the process; not joined.
     thread::Builder::new()
         .name("herdr-remote-control".into())
         .spawn(move || {
+            let _alive = AliveGuard(thread_alive);
             loop {
-                let Ok(connection) = listener.accept() else {
-                    continue;
+                let connection = match listener.accept() {
+                    Ok(connection) => connection,
+                    Err(error) => {
+                        tracing::warn!(%error, "Control socket accept failed");
+                        thread::sleep(ACCEPT_BACKOFF);
+                        continue;
+                    }
                 };
                 let (state, stop, runtime) = (state.clone(), stop.clone(), runtime.clone());
                 let _ = thread::Builder::new()
@@ -91,7 +113,7 @@ pub(super) fn serve(
                     });
             }
         })?;
-    Ok(())
+    Ok(alive)
 }
 
 pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request) -> Response {
