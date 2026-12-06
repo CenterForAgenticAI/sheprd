@@ -619,6 +619,48 @@ fn confirm_does_not_deliver_to_different_host_sharing_pane_id(cx: &mut gpui::Tes
 }
 
 #[test]
+fn slow_request_does_not_delay_server_shutdown() {
+    use std::{
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Instant,
+    };
+
+    let server = super::server::Server::start(String::new()).unwrap();
+    let port = server.port();
+
+    // Open a slow-drip connection that keeps trickling header bytes without
+    // finishing the request, mimicking a client trying to stall shutdown.
+    let mut stalled = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stalled.write_all(b"GET /p/").unwrap();
+    stalled.flush().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let drip_stop = stop.clone();
+    let drip = std::thread::spawn(move || {
+        while !drip_stop.load(Ordering::Relaxed) {
+            if stalled.write_all(b"a").is_err() {
+                break;
+            }
+            let _ = stalled.flush();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    std::thread::sleep(Duration::from_millis(50));
+
+    let started = Instant::now();
+    drop(server);
+    let elapsed = started.elapsed();
+    stop.store(true, Ordering::Relaxed);
+    let _ = drip.join();
+    assert!(
+        elapsed < Duration::from_secs(2),
+        "Server::drop waited {elapsed:?} for a slow-drip peer"
+    );
+}
+
+#[test]
 fn inject_bridge_places_script_cleanly() {
     let with_head = String::from_utf8(inject_bridge(
         b"<!doctype html><html><HEAD lang=\"en\"><title>T</title></HEAD></html>".to_vec(),

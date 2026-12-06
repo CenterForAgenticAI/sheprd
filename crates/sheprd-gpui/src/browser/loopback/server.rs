@@ -11,7 +11,7 @@ use super::{
 use crate::browser::{annotate::Report, kit, local_files};
 use std::{
     collections::{HashMap, VecDeque},
-    io::BufReader,
+    io::{BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     sync::{
         Arc, Mutex, RwLock,
@@ -19,7 +19,7 @@ use std::{
         mpsc::{self, Receiver, SyncSender, TrySendError},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const BRIDGE_JS: &str = include_str!("bridge.js");
@@ -32,8 +32,10 @@ const CONNECTION_QUEUE: usize = 64;
 const WORKERS: usize = 4;
 /// Bounded queue of page results waiting for the UI thread to pull them.
 const RESULT_QUEUE: usize = 16;
-/// Socket read/write timeout so a stalled peer cannot tie up a worker.
+/// Total deadline for an entire HTTP request/response (blocks slow-drip peers).
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+/// Per-I/O poll slice so active workers notice server shutdown promptly.
+const IO_POLL_SLICE: Duration = Duration::from_millis(100);
 
 struct PageTable {
     entries: HashMap<String, ServedPage>,
@@ -255,43 +257,129 @@ fn worker_loop(shared: &Shared, rx: &Mutex<Receiver<TcpStream>>) {
         if shared.shutdown.load(Ordering::SeqCst) {
             break;
         }
-        let _ = stream.set_read_timeout(Some(IO_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(IO_TIMEOUT));
         handle_connection(&mut stream, shared);
     }
 }
 
+/// Wraps a `TcpStream` to enforce a single total deadline across a request and
+/// response and abort I/O promptly when `shutdown` is set.
+struct DeadlineStream<'a> {
+    stream: &'a mut TcpStream,
+    shutdown: &'a AtomicBool,
+    deadline: Instant,
+}
+
+impl DeadlineStream<'_> {
+    fn next_slice(&self) -> std::io::Result<Duration> {
+        if self.shutdown.load(Ordering::SeqCst) {
+            // `ConnectionAborted` (not `Interrupted`) so `read_until`,
+            // `read_exact`, and `write_all` stop immediately instead of retrying.
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::ConnectionAborted,
+                // i18n: data
+                "loopback server shutting down",
+            ));
+        }
+        let Some(remaining) = self.deadline.checked_duration_since(Instant::now()) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                // i18n: data
+                "request deadline exceeded",
+            ));
+        };
+        Ok(remaining.min(IO_POLL_SLICE).max(Duration::from_millis(1)))
+    }
+}
+
+impl Read for DeadlineStream<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let slice = self.next_slice()?;
+            let _ = self.stream.set_read_timeout(Some(slice));
+            match self.stream.read(buf) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                other => return other,
+            }
+        }
+    }
+}
+
+impl Write for DeadlineStream<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        loop {
+            let slice = self.next_slice()?;
+            let _ = self.stream.set_write_timeout(Some(slice));
+            match self.stream.write(buf) {
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::WouldBlock
+                            | std::io::ErrorKind::TimedOut
+                            | std::io::ErrorKind::Interrupted
+                    ) =>
+                {
+                    continue;
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 fn handle_connection(stream: &mut TcpStream, shared: &Shared) {
+    let mut conn = DeadlineStream {
+        stream,
+        shutdown: &shared.shutdown,
+        deadline: Instant::now() + IO_TIMEOUT,
+    };
     let request = {
-        let mut reader = BufReader::new(&mut *stream);
+        let mut reader = BufReader::new(&mut conn);
         match parse_request(&mut reader) {
             Ok(request) => request,
             Err(status) => {
-                let _ = write_response(stream, status, "text/plain", &[], b"", false);
+                if !shared.shutdown.load(Ordering::SeqCst) {
+                    let _ = write_response(&mut conn, status, "text/plain", &[], b"", false);
+                }
                 return;
             }
         }
     };
+    if shared.shutdown.load(Ordering::SeqCst) {
+        return;
+    }
 
     let expected_host = shared.expected_host();
     if !valid_host(&request, &expected_host) {
-        let _ = write_response(stream, 403, "text/plain", &[], b"", false);
+        let _ = write_response(&mut conn, 403, "text/plain", &[], b"", false);
         return;
     }
 
     let expected_origin = shared.expected_origin();
     let allow_null_origin = matches!(request.method, Method::Get | Method::Head);
     if from_the_web(&request, &expected_origin, allow_null_origin) {
-        let _ = write_response(stream, 403, "text/plain", &[], b"", false);
+        let _ = write_response(&mut conn, 403, "text/plain", &[], b"", false);
         return;
     }
 
     match request.method {
-        Method::Get | Method::Head => handle_get(stream, &request.path, request.method, shared),
-        Method::Post => handle_post(stream, &request, shared),
+        Method::Get | Method::Head => handle_get(&mut conn, &request.path, request.method, shared),
+        Method::Post => handle_post(&mut conn, &request, shared),
         Method::Other => {
             let _ = write_response(
-                stream,
+                &mut conn,
                 405,
                 "text/plain",
                 // i18n: data
@@ -313,7 +401,7 @@ fn kit_or_bridge_asset(path: &str, shared: &Shared) -> Option<(Vec<u8>, &'static
     kit::asset(path, &shared.theme_css())
 }
 
-fn handle_get(stream: &mut TcpStream, path: &str, method: Method, shared: &Shared) {
+fn handle_get(stream: &mut impl Write, path: &str, method: Method, shared: &Shared) {
     let head_only = method == Method::Head;
 
     // Root-relative kit & bridge paths (`/.herdr/kit.css`, `/.herdr/kit.js`,
@@ -372,7 +460,7 @@ fn handle_get(stream: &mut TcpStream, path: &str, method: Method, shared: &Share
     }
 }
 
-fn handle_post(stream: &mut TcpStream, request: &super::http::Request, shared: &Shared) {
+fn handle_post(stream: &mut impl Write, request: &super::http::Request, shared: &Shared) {
     let Some(rest) = request.path.strip_prefix("/p/") else {
         let _ = write_response(stream, 404, "text/plain", &[], b"", false);
         return;
