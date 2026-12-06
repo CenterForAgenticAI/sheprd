@@ -326,11 +326,13 @@ pub async fn run(options: Options) -> Result<()> {
     let mut shutdown = stopped.clone();
     let https_listener = listener::TlsListener::new(tcp, config, resolver);
     let https_alive = https_listener.alive();
+    let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watchdog = watchdog::start(
         &options.state_dir,
         tokio::runtime::Handle::current(),
         https_alive,
         control_alive,
+        Arc::clone(&released),
         stop.clone(),
         stopped.clone(),
     )?;
@@ -343,7 +345,9 @@ pub async fn run(options: Options) -> Result<()> {
     if let Some(sharing) = &state.sharing {
         sharing.shutdown_routes();
     }
-    crate::control::release(&options.state_dir);
+    if !released.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        crate::control::release(&options.state_dir);
+    }
     let failure = watchdog.failure();
     drop(watchdog);
     served?;

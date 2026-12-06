@@ -40,9 +40,14 @@ pub(super) struct Watcher {
 }
 
 impl Watcher {
-    /// The daemon answered `Status`: clear any outage and backoff state.
+    /// The daemon answered `Status`: clear any outage and backoff state, while
+    /// keeping `paused` intact until a manual retry/restart or config change
+    /// clears a failed settings reconcile.
     pub(super) fn note_healthy(&mut self) {
-        self.reset();
+        self.attempts = 0;
+        self.grace_until = None;
+        self.misses = 0;
+        self.next_at = None;
     }
 
     /// Remote control is off or the app is quitting: clear all state.

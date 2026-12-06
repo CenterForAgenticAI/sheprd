@@ -100,3 +100,24 @@ fn config_failure_and_missing_program_pause_until_reset() {
     watcher.note_miss(now + Duration::from_secs(65));
     assert!(!watcher.should_heal(now + Duration::from_secs(120)));
 }
+
+#[test]
+fn healthy_polls_do_not_clear_pause_after_a_failed_settings_change() {
+    let mut watcher = Watcher::default();
+    let now = Instant::now();
+
+    // A settings change failed before stopping the running daemon.
+    watcher.note_reconciled(false, ReconcileKind::Config, false, now);
+    // The old daemon keeps answering polls cleanly.
+    watcher.note_healthy();
+    // Later, the old daemon stops answering: the pause must remain in place
+    // until Retry, Restart, or a new settings change clears it.
+    watcher.note_miss(now + Duration::from_secs(5));
+    watcher.note_miss(now + Duration::from_secs(8));
+    assert!(!watcher.should_heal(now + Duration::from_secs(60)));
+
+    watcher.reset();
+    watcher.note_miss(now + Duration::from_secs(65));
+    watcher.note_miss(now + Duration::from_secs(68));
+    assert!(watcher.should_heal(now + Duration::from_secs(68)));
+}

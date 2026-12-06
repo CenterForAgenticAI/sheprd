@@ -38,6 +38,10 @@ const WATCHED: Duration = Duration::from_secs(2);
 /// How often it is asked for the title bar's indicator alone: often
 /// enough that a phone connecting or leaving shows without a click.
 const UNWATCHED: Duration = Duration::from_secs(3);
+/// How many times quit retries `Shutdown` after an in-flight start or restart
+/// finishes, while a newly launched daemon finishes binding its control socket.
+const QUIT_SHUTDOWN_ATTEMPTS: u32 = 15;
+const QUIT_SHUTDOWN_RETRY: Duration = Duration::from_millis(200);
 
 /// Sends one control request and waits for the answer. Blocking.
 pub(crate) type Send = fn(&Path, &Request) -> Result<Response, control::Error>;
@@ -140,6 +144,9 @@ pub(crate) struct Supervisor {
     push_status: Option<control::push::PushStatus>,
     quitting: bool,
     reconcile: Reconcile,
+    /// In-flight service reconcile or restart, awaited on quit before the final
+    /// `Shutdown` so a replacement cannot start after quit already ran.
+    reconcile_task: Option<Task<bool>>,
     reconciling: bool,
     restart: Restart,
     send: Send,
@@ -185,6 +192,7 @@ impl Default for Supervisor {
             push_status: None,
             quitting: false,
             reconcile: reconcile_host,
+            reconcile_task: None,
             reconciling: false,
             restart: restart_host,
             send: control::request,
@@ -254,6 +262,37 @@ fn approval_after(
     }
 }
 
+/// Sends `Shutdown` to the daemon on quit. When an in-flight start or restart
+/// just launched a replacement, retries briefly while the new process binds its
+/// control socket so `keep_running = false` does not leave it running.
+async fn shutdown_daemon(
+    executor: &BackgroundExecutor,
+    address: PathBuf,
+    send: Send,
+    launched: bool,
+) {
+    let attempts = if launched { QUIT_SHUTDOWN_ATTEMPTS } else { 1 };
+    for attempt in 0..attempts {
+        let target = address.clone();
+        let result = executor
+            .spawn(async move { send(&target, &Request::Shutdown) })
+            .await;
+        match result {
+            Ok(_) => return,
+            Err(control::Error::Connect(_) | control::Error::NoAnswer)
+                if attempt + 1 < attempts =>
+            {
+                executor.timer(QUIT_SHUTDOWN_RETRY).await;
+            }
+            Err(error) => {
+                tracing::debug!(%error, "Remote control daemon did not take the shutdown");
+                return;
+            }
+        }
+    }
+    tracing::debug!("Remote control daemon did not answer shutdown after restart");
+}
+
 impl Supervisor {
     /// Installs the app's supervisor. Native test modes never do, so they
     /// never touch a service.
@@ -273,21 +312,7 @@ impl Supervisor {
             Self::apply_indicators,
         )
         .detach();
-        cx.on_app_quit(|cx| {
-            let supervisor = cx.global_mut::<Self>();
-            supervisor.quitting = true;
-            supervisor.heal.note_off();
-            let stop = supervisor.config.enabled && !supervisor.config.keep_running;
-            let (address, send) = (supervisor.address.clone(), supervisor.send);
-            cx.background_executor().spawn(async move {
-                if let (true, Some(address)) = (stop, address)
-                    && let Err(error) = send(&address, &Request::Shutdown)
-                {
-                    tracing::debug!(%error, "Remote control daemon did not take the shutdown");
-                }
-            })
-        })
-        .detach();
+        cx.on_app_quit(Self::quit).detach();
         cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
@@ -295,6 +320,31 @@ impl Supervisor {
             }
         })
         .detach();
+    }
+
+    /// Stops further supervision and waits for any in-flight reconcile or
+    /// restart before sending the final `Shutdown` (when `keep_running` is
+    /// off), so an automatic restart cannot launch a replacement after quit.
+    pub(super) fn quit(cx: &mut App) -> Task<()> {
+        let supervisor = cx.global_mut::<Self>();
+        supervisor.quitting = true;
+        supervisor.heal.note_off();
+        let pending = supervisor
+            .reconciling
+            .then(|| supervisor.reconcile_task.take())
+            .flatten();
+        let stop = supervisor.config.enabled && !supervisor.config.keep_running;
+        let (address, send) = (supervisor.address.clone(), supervisor.send);
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |_| {
+            let launched = match pending {
+                Some(pending) => pending.await,
+                None => false,
+            };
+            if let (true, Some(address)) = (stop, address) {
+                shutdown_daemon(&executor, address, send, launched).await;
+            }
+        })
     }
 
     fn apply_config(cx: &mut App, config: RemoteConfig) {
@@ -353,8 +403,9 @@ impl Supervisor {
                 let approval = approval_after(&config, &result, check);
                 (config, result, approval)
             });
-            cx.spawn(async move |cx| {
+            let pending = cx.spawn(async move |cx| {
                 let (config, result, approval) = task.await;
+                let launched = matches!(result, Ok(Outcome::Installed | Outcome::Started));
                 cx.update(|cx| {
                     cx.global_mut::<Self>().reconciled(
                         config,
@@ -364,8 +415,9 @@ impl Supervisor {
                     );
                     cx.refresh_windows();
                 });
-            })
-            .detach();
+                launched
+            });
+            cx.global_mut::<Self>().reconcile_task = Some(pending);
         }
         let supervisor = cx.global_mut::<Self>();
         if !supervisor.config.enabled {
@@ -536,7 +588,7 @@ impl Supervisor {
     ) {
         self.reconciling = false;
         self.approval = approval;
-        self.poke = true;
+        self.poke = !self.quitting;
         let program_missing = matches!(
             &result,
             Err(crate::Error::RemoteControl(
@@ -556,7 +608,7 @@ impl Supervisor {
                 self.failure = Some(Arc::new(error));
             }
         }
-        if config.enabled {
+        if config.enabled && !self.quitting {
             self.heal
                 .note_reconciled(ok, kind, program_missing, Instant::now());
         } else {
@@ -754,15 +806,17 @@ impl Supervisor {
             let approval = approval_after(&config, &result, check);
             (result, config, approval)
         });
-        cx.spawn(async move |cx| {
+        let pending = cx.spawn(async move |cx| {
             let (result, config, approval) = task.await;
+            let launched = matches!(result, Ok(Outcome::Installed | Outcome::Started));
             cx.update(|cx| {
                 cx.global_mut::<Self>()
                     .reconciled(config, result, approval, kind);
                 cx.refresh_windows();
             });
-        })
-        .detach();
+            launched
+        });
+        cx.global_mut::<Self>().reconcile_task = Some(pending);
         cx.refresh_windows();
         true
     }

@@ -28,12 +28,14 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Consecutive failed checks before exiting: long enough (~45s+) that sleep
 /// or transient load spikes never cause false restarts.
 pub(super) const FAILURES_BEFORE_EXIT: u32 = 3;
-/// How long the watchdog waits for graceful shutdown to exit before forcing a
-/// non-zero exit (for example when the Tokio runtime itself is deadlocked).
-const EXIT_GRACE: Duration = Duration::from_secs(4);
+/// How long the watchdog waits for graceful shutdown and Tokio runtime teardown
+/// to finish before forcing a non-zero exit (must exceed `SHUTDOWN_GRACE` plus
+/// `RUNTIME_SHUTDOWN_TIMEOUT` in `main.rs`).
+const EXIT_GRACE: Duration = Duration::from_secs(6);
 
-/// Keeps the watchdog running until dropped. Dropping it wakes the thread so
-/// normal shutdown returns promptly.
+/// Keeps the watchdog running until dropped. Dropping it wakes the thread
+/// during a normal shutdown so it exits promptly, while leaving any already-armed
+/// forced-exit timer running after a health failure until the process exits.
 pub(super) struct Guard {
     _shutdown: mpsc::SyncSender<()>,
     unhealthy: Arc<Mutex<Option<Error>>>,
@@ -56,6 +58,7 @@ pub(super) fn start(
     runtime: Handle,
     https_alive: Arc<AtomicBool>,
     control_alive: Arc<AtomicBool>,
+    released: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     stopped: watch::Receiver<bool>,
 ) -> std::io::Result<Guard> {
@@ -86,18 +89,20 @@ pub(super) fn start(
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner) = Some(failure);
                     stop.send_replace(true);
-                    // Wait for `server::run` to drop `Guard` and exit with
-                    // `Err(failure.into())`. If the runtime is deadlocked and
-                    // cannot exit within `EXIT_GRACE`, force a non-zero exit
-                    // so the service manager starts a fresh daemon.
-                    if wait_or_shutdown(&shutdown_rx, EXIT_GRACE) {
-                        tracing::error!(
-                            %failure,
-                            "Remote control daemon did not exit in time after self-check failure; forcing exit"
-                        );
+                    // Keep the forced exit armed past `drop(Guard)` through
+                    // Tokio runtime shutdown: if the process exits cleanly
+                    // before `EXIT_GRACE`, the OS ends this thread with it;
+                    // otherwise a stuck worker or blocking task cannot prevent
+                    // the service manager from restarting the daemon.
+                    thread::sleep(EXIT_GRACE);
+                    tracing::error!(
+                        %failure,
+                        "Remote control daemon did not exit in time after self-check failure; forcing exit"
+                    );
+                    if !released.swap(true, Ordering::AcqRel) {
                         control::release(&state_dir);
-                        std::process::exit(1);
                     }
+                    std::process::exit(1);
                 },
             );
         })?;

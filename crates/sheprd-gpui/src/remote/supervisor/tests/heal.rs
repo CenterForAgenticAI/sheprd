@@ -148,3 +148,65 @@ fn missing_program_pauses_auto_heal_until_manual_retry(cx: &mut TestAppContext) 
     }
     assert_eq!(MISSING_RESTARTS.load(Ordering::SeqCst), 1);
 }
+
+static QUIT_EVENTS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+static QUIT_SHUTDOWNS: AtomicUsize = AtomicUsize::new(0);
+
+fn quit_race_daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
+    match request {
+        Request::Shutdown => {
+            QUIT_EVENTS.lock().unwrap().push("shutdown");
+            if QUIT_SHUTDOWNS.fetch_add(1, Ordering::SeqCst) == 0 {
+                // Simulate the replacement daemon still binding its socket on
+                // the first shutdown attempt.
+                return Err(control::Error::NoAnswer);
+            }
+            Ok(Response::Done)
+        }
+        _ => Err(control::Error::NoAnswer),
+    }
+}
+
+#[gpui::test]
+fn quitting_waits_for_an_in_flight_auto_restart_before_shutting_down(cx: &mut TestAppContext) {
+    QUIT_EVENTS.lock().unwrap().clear();
+    QUIT_SHUTDOWNS.store(0, Ordering::SeqCst);
+
+    let config = RemoteConfig {
+        keep_running: false,
+        ..on()
+    };
+    cx.update(|cx| {
+        Supervisor::fixture(cx, config, quit_race_daemon);
+        cx.global_mut::<Supervisor>().restart = |_| {
+            QUIT_EVENTS.lock().unwrap().push("restart-begin");
+            QUIT_EVENTS.lock().unwrap().push("restart-end");
+            Ok(Outcome::Started)
+        };
+    });
+
+    // Two misses arm auto-heal; the third tick starts the restart in flight.
+    for _ in 0..2 {
+        cx.update(|cx| cx.global_mut::<Supervisor>().poke = true);
+        cx.update(Supervisor::tick);
+        cx.run_until_parked();
+    }
+    cx.update(Supervisor::tick);
+    cx.update(|cx| assert!(Supervisor::busy(cx)));
+
+    // Quit while the automatic restart is still in flight.
+    let _quit = cx.update(Supervisor::quit);
+    cx.run_until_parked();
+    assert_eq!(
+        *QUIT_EVENTS.lock().unwrap(),
+        vec!["restart-begin", "restart-end", "shutdown"]
+    );
+
+    // After the retry delay, quit delivers Shutdown to the newly bound daemon.
+    cx.executor().advance_clock(QUIT_SHUTDOWN_RETRY);
+    cx.run_until_parked();
+    assert_eq!(
+        *QUIT_EVENTS.lock().unwrap(),
+        vec!["restart-begin", "restart-end", "shutdown", "shutdown"]
+    );
+}
