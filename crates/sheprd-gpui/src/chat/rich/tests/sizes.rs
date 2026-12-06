@@ -87,18 +87,58 @@ fn spans_nest_to_a_bound() {
     assert!(runs.iter().any(|(_, size)| *size == Some(Size::Big)));
 }
 
+/// Each formula in the message, with the scale it is drawn at.
+fn formulas(source: &str) -> Vec<(String, Scale)> {
+    let blocks = parse(source, &mut Visuals::default()).unwrap();
+    blocks
+        .iter()
+        .flat_map(|block| match block {
+            Block::Paragraph { content, .. } => content.as_slice(),
+            _ => &[],
+        })
+        .filter_map(|part| match part {
+            Inline::Math { source, scale, .. } => Some((source.to_string(), *scale)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
-fn a_formula_in_a_span_takes_its_size() {
-    let blocks = parse(":big[$x^2$] and $y$", &mut Visuals::default()).unwrap();
+fn a_formula_is_drawn_at_its_span_and_headings_scale() {
+    assert_eq!(
+        formulas(":big[$x$] and $y$ and :giant[$z$]"),
+        [
+            ("x".into(), Scale::of(None, Some(Size::Big))),
+            ("y".into(), Scale::ONE),
+            ("z".into(), Scale::of(None, Some(Size::Giant))),
+        ]
+    );
+    let h1 = HeadingLevel::H1;
+    assert_eq!(
+        formulas("# A $x$ and :big[$y$]"),
+        [
+            ("x".into(), Scale::of(Some(h1), None)),
+            ("y".into(), Scale::of(Some(h1), Some(Size::Big))),
+        ]
+    );
+    // 1.35 for a first heading, times 1.35 for big, and 3 for giant.
+    assert_eq!(Scale::of(Some(h1), Some(Size::Big)).factor(), 1.82);
+    assert_eq!(Scale::of(None, Some(Size::Giant)).factor(), 3.);
+}
+
+#[test]
+fn one_formula_at_two_scales_is_two_drawings() {
+    let blocks = parse("$x$ :huge[$x$]", &mut Visuals::default()).unwrap();
     let Block::Paragraph { content, .. } = &blocks[0] else {
         panic!("paragraph");
     };
-    let formulas: Vec<_> = content
+    let ids: Vec<_> = content
         .iter()
         .filter_map(|part| match part {
-            Inline::Math { source, size, .. } => Some((source.as_ref(), *size)),
+            Inline::Math { id, .. } => Some(*id),
             _ => None,
         })
         .collect();
-    assert_eq!(formulas, [("x^2", Some(Size::Big)), ("y", None)]);
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
 }
