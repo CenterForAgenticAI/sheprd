@@ -89,6 +89,11 @@ pub enum ClientMessage {
         /// remote control daemon reads them for the phones that ask.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         drafts: bool,
+        /// Interactive agent authentication prompts (`Change::Auth` and
+        /// `Transcript::auth`) are sent to this client whatever its revision:
+        /// the remote control daemon reads them for phones that ask.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        auth: bool,
     },
     Command {
         command: Command,

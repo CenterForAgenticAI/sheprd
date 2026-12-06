@@ -94,6 +94,8 @@ class ServerDeployController(
 
     private var storedAuth: DigitalOceanStoredAuth? = null
     private var pendingOAuth: DigitalOceanPendingOAuth? = null
+    private var signInJob: Job? = null
+    private var customTabLaunched = false
     private var deployJob: Job? = null
     private var deployGeneration = 0L
     private var timerJob: Job? = null
@@ -117,8 +119,10 @@ class ServerDeployController(
     /** Starts in-app DigitalOcean OAuth 2.0 PKCE sign-in via Chrome Custom Tabs. */
     fun signInWithDigitalOcean(context: Context) {
         if (_ui.value.signingIn || _ui.value.isDeploying) return
+        signInJob?.cancel()
+        customTabLaunched = false
         _ui.update { it.copy(signingIn = true, errorMessage = null) }
-        scope.launch {
+        signInJob = scope.launch {
             runCatching {
                 val clientId = client.registerPublicOAuthClient()
                 val state = DigitalOceanOAuth.randomUrlSafe(16)
@@ -138,18 +142,29 @@ class ServerDeployController(
                 )
             }.onSuccess { pending ->
                 pendingOAuth = pending
+                customTabLaunched = true
                 runCatching {
                     CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(pending.authorizeUrl))
                 }.onFailure { err ->
                     pendingOAuth = null
+                    customTabLaunched = false
                     _ui.update {
                         it.copy(
                             signingIn = false,
                             errorMessage = err.message ?: "Could not open DigitalOcean sign-in.",
                         )
                     }
+                    return@launch
+                }
+                // Safety timeout if the browser tab is abandoned without returning to this activity.
+                delay(5 * 60_000L)
+                if (pendingOAuth?.state == pending.state && _ui.value.signingIn) {
+                    cancelSignIn()
                 }
             }.onFailure { err ->
+                if (err is CancellationException) throw err
+                pendingOAuth = null
+                customTabLaunched = false
                 _ui.update {
                     it.copy(
                         signingIn = false,
@@ -160,10 +175,34 @@ class ServerDeployController(
         }
     }
 
+    /** Cancels an in-flight or abandoned DigitalOcean OAuth sign-in so the user can retry. */
+    fun cancelSignIn() {
+        signInJob?.cancel()
+        signInJob = null
+        pendingOAuth = null
+        customTabLaunched = false
+        _ui.update { it.copy(signingIn = false, loadingCatalog = false) }
+    }
+
+    /**
+     * Called from [org.sheprd.remote.MainActivity.onResume]. Because Android delivers
+     * `onNewIntent` (which consumes [pendingOAuth] synchronously) before `onResume`,
+     * reaching `onResume` with [customTabLaunched] and [pendingOAuth] still set means
+     * the user dismissed the Custom Tab without finishing sign-in.
+     */
+    fun onActivityResumed() {
+        if (customTabLaunched && pendingOAuth != null && _ui.value.signingIn) {
+            cancelSignIn()
+        }
+    }
+
     /** Completes the PKCE code exchange when `herdr-remote://oauth/digitalocean` returns. */
     fun handleOAuthCallback(callbackUrl: String) {
         val pending = pendingOAuth ?: return
         pendingOAuth = null
+        customTabLaunched = false
+        signInJob?.cancel()
+        signInJob = null
         val codeResult = DigitalOceanOAuth.parseCallback(callbackUrl, pending.state)
         val code = codeResult.getOrElse { err ->
             _ui.update { it.copy(signingIn = false, errorMessage = err.message ?: "Sign-in failed.") }

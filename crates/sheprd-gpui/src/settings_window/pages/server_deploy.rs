@@ -287,20 +287,31 @@ impl SettingsWindow {
     }
 
     pub(super) fn refresh_do_catalog(&mut self, cx: &mut Context<Self>) {
-        let Some(token) = self.current_do_bearer(cx) else {
+        let Some(fallback) = self.current_do_bearer(cx) else {
             return;
         };
+        let signed_in_oauth = self.remote.server_deploy.signed_in_oauth;
         self.remote.server_deploy.error = None;
         self.remote.server_deploy.loading_catalog = true;
         cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async move { Client::default().fetch_catalog(&token) });
+        let task = cx.background_executor().spawn(async move {
+            let token = resolve_fresh_bearer(signed_in_oauth, fallback)?;
+            let catalog = Client::default().fetch_catalog(&token)?;
+            Ok::<(String, AccountCatalog), server_deploy::Error>((token, catalog))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.remote.server_deploy.loading_catalog = false;
-                this.apply_server_deploy_catalog(result, cx);
+                match result {
+                    Ok((fresh_token, catalog)) => {
+                        this.remote.server_deploy.active_bearer = Some(fresh_token);
+                        this.apply_server_deploy_catalog(Ok(catalog), cx);
+                    }
+                    Err(error) => {
+                        this.apply_server_deploy_catalog(Err(error), cx);
+                    }
+                }
                 cx.notify();
             });
         })
@@ -508,11 +519,12 @@ impl SettingsWindow {
         let step_bg = Arc::clone(&step);
         let created_bg = Arc::clone(&created_droplet);
         let cancel_bg = Arc::clone(&cancel);
-        let tok_for_save = token.clone();
         let work = cx.background_executor().spawn(async move {
+            let token = resolve_fresh_bearer(signed_in_oauth, token)?;
             if !signed_in_oauth {
-                let _ = server_deploy::save_token(Some(&tok_for_save));
+                let _ = server_deploy::save_token(Some(&token));
             }
+            let fresh_token = token.clone();
             let enrollment = desktop::keys().ok().map(|keys| {
                 let host = crate::remote::nearby::host_name();
                 ClientEnrollment::Desktop {
@@ -567,7 +579,11 @@ impl SettingsWindow {
             {
                 let _ = relay_token::save(&deployed.relay_url, Some(parsed_token));
             }
-            Ok::<(DeployedServer, bool), server_deploy::Error>((deployed, desktop_saved))
+            Ok::<(String, DeployedServer, bool), server_deploy::Error>((
+                fresh_token,
+                deployed,
+                desktop_saved,
+            ))
         });
 
         let created_tick = Arc::clone(&created_droplet);
@@ -601,7 +617,8 @@ impl SettingsWindow {
             let _ = this.update(cx, |this, cx| {
                 let is_current = this.remote.server_deploy.deploy_generation == generation;
                 match outcome {
-                    Ok((deployed, desktop_saved)) => {
+                    Ok((fresh_token, deployed, desktop_saved)) => {
+                        this.remote.server_deploy.active_bearer = Some(fresh_token);
                         this.upsert_do_droplet(deployed.droplet.clone());
                         if !is_current {
                             cx.notify();
@@ -680,22 +697,26 @@ impl SettingsWindow {
     }
 
     pub(super) fn destroy_do_droplet(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(token) = self.current_do_bearer(cx) else {
+        let Some(fallback) = self.current_do_bearer(cx) else {
             return;
         };
+        let signed_in_oauth = self.remote.server_deploy.signed_in_oauth;
         self.remote.server_deploy.confirming_destroy = None;
         self.remote.server_deploy.destroying.insert(id);
         cx.notify();
 
-        let task = cx
-            .background_executor()
-            .spawn(async move { Client::default().destroy_droplet(&token, id) });
+        let task = cx.background_executor().spawn(async move {
+            let token = resolve_fresh_bearer(signed_in_oauth, fallback)?;
+            Client::default().destroy_droplet(&token, id)?;
+            Ok::<String, server_deploy::Error>(token)
+        });
         cx.spawn(async move |this, cx| {
             let outcome = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.remote.server_deploy.destroying.remove(&id);
                 match outcome {
-                    Ok(()) => {
+                    Ok(fresh_token) => {
+                        this.remote.server_deploy.active_bearer = Some(fresh_token);
                         this.remote
                             .server_deploy
                             .catalog
@@ -733,4 +754,16 @@ impl SettingsWindow {
             regions.clone()
         }
     }
+}
+
+fn resolve_fresh_bearer(signed_in_oauth: bool, fallback: String) -> server_deploy::Result<String> {
+    if signed_in_oauth {
+        let resolved = server_deploy::resolve_bearer_token(&OAuthClient::default())
+            .map_err(|err| server_deploy::Error::OAuth(err.to_string()))?;
+        if let Some((_, token)) = resolved {
+            return Ok(token);
+        }
+        return Err(server_deploy::Error::Auth);
+    }
+    Ok(fallback)
 }

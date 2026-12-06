@@ -29,6 +29,8 @@ const AUTH: u32 = 9;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
+    /// The client asked for interactive agent auth prompts whatever its revision.
+    auth: bool,
     /// The attached-client count the client holds, known from its snapshot.
     clients: Option<u32>,
     /// The client asked for drafts whatever its revision.
@@ -37,8 +39,9 @@ pub(crate) struct Downgrade {
 }
 
 impl Downgrade {
-    pub(crate) fn new(revision: u32, drafts: bool) -> Self {
+    pub(crate) fn new(revision: u32, drafts: bool, auth: bool) -> Self {
         Self {
+            auth: auth || revision >= AUTH,
             clients: None,
             drafts: drafts || revision >= DRAFTS,
             revision,
@@ -72,7 +75,7 @@ impl Downgrade {
                 if !self.drafts {
                     transcript.draft = None;
                 }
-                if !self.drafts && self.revision < AUTH {
+                if !self.auth {
                     transcript.auth = None;
                 }
                 Some(ServerMessage::Snapshot { cursor, transcript })
@@ -83,7 +86,8 @@ impl Downgrade {
                         self.clients = Some(count);
                         Change::Clients { count }
                     }
-                    change @ (Change::Draft { .. } | Change::Auth { .. }) if self.drafts => change,
+                    change @ Change::Draft { .. } if self.drafts => change,
+                    change @ Change::Auth { .. } if self.auth => change,
                     change if self.revision < since(&change) => Change::Clients {
                         count: self.clients?,
                     },

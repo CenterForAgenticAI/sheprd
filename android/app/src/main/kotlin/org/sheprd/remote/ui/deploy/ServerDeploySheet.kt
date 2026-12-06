@@ -312,15 +312,30 @@ fun ServerDeploySheet(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Button(
-                                onClick = { controller.signInWithDigitalOcean(context) },
-                                modifier = Modifier.fillMaxWidth(),
-                                enabled = !ui.signingIn && !ui.isDeploying,
-                            ) {
-                                if (ui.signingIn) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    Text(" Signing in…")
-                                } else {
+                            if (ui.signingIn) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Button(
+                                        onClick = {},
+                                        modifier = Modifier.weight(1f),
+                                        enabled = false,
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        Text(" Signing in…")
+                                    }
+                                    OutlinedButton(onClick = { controller.cancelSignIn() }) {
+                                        Text("Cancel")
+                                    }
+                                }
+                            } else {
+                                Button(
+                                    onClick = { controller.signInWithDigitalOcean(context) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    enabled = !ui.isDeploying,
+                                ) {
                                     Text("Sign in with DigitalOcean")
                                 }
                             }
