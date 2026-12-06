@@ -237,7 +237,7 @@ impl SettingsWindow {
         cx.spawn(async move |this, cx| match begin.await {
             Ok(pending) => {
                 let auth_url = pending.url.clone();
-                let _ = cx.update(|cx| cx.open_url(&auth_url));
+                cx.update(|cx| cx.open_url(&auth_url));
                 let cancel_flag = Arc::clone(&cancel);
                 let finished = cx.background_executor().spawn(async move {
                     let tokens = pending.finish(|| cancel_flag.load(Ordering::Acquire))?;

@@ -422,15 +422,14 @@ fn extract_oauth_error(body: &str, status: u16) -> String {
         #[serde(default)]
         message: Option<String>,
     }
-    if let Ok(parsed) = serde_json::from_str::<ErrBody>(body) {
-        if let Some(msg) = parsed
+    if let Ok(parsed) = serde_json::from_str::<ErrBody>(body)
+        && let Some(msg) = parsed
             .error_description
             .or(parsed.message)
             .or(parsed.error)
             .filter(|s| !s.trim().is_empty())
-        {
-            return msg;
-        }
+    {
+        return msg;
     }
     format!("HTTP {status}")
 }

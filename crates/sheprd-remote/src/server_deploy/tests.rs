@@ -317,9 +317,17 @@ fn poll_bootstrap_fails_fast_when_status_reports_failure() {
     let client = Client::new(format!("http://{addr}"));
     let cancel = AtomicBool::new(false);
     let err = client
-        .poll_bootstrap(&format!("http://{addr}"), "secret123", &cancel, || {}, |_| {})
+        .poll_bootstrap(
+            &format!("http://{addr}"),
+            "secret123",
+            &cancel,
+            || {},
+            |_| {},
+        )
         .unwrap_err();
-    assert!(matches!(err, Error::BootstrapFailed(msg) if msg.contains("cosign verification failed")));
+    assert!(
+        matches!(err, Error::BootstrapFailed(msg) if msg.contains("cosign verification failed"))
+    );
     server.join().unwrap();
 }
 

@@ -200,10 +200,11 @@ class ServerDeployController(
             return when (current) {
                 is DigitalOceanStoredAuth.PersonalToken -> client.cleanToken(current.token)
                 is DigitalOceanStoredAuth.OAuth -> {
-                    if (current.tokens.isExpiring() && current.tokens.refreshToken != null) {
+                    val refreshToken = current.tokens.refreshToken
+                    if (current.tokens.isExpiring() && refreshToken != null) {
                         val refreshed = client.refreshOAuthToken(
                             current.tokens.clientId,
-                            current.tokens.refreshToken,
+                            refreshToken,
                         )
                         val updated = DigitalOceanStoredAuth.OAuth(refreshed)
                         tokenStore.save(updated.encodeStored())

@@ -624,16 +624,17 @@ mod tests {
     }
 
     #[test]
-    fn saves_and_reloads_api_key_privately() {
-        let tmp = tempfile::tempdir().unwrap();
+    fn saves_and_reloads_api_key_privately() -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
         let path = tmp.path().join("claude.env");
-        let var = save_api_key_to(tmp.path(), &path, Agent::Claude, "sk-ant-test-123").unwrap();
+        let var = save_api_key_to(tmp.path(), &path, Agent::Claude, "sk-ant-test-123")?;
         assert_eq!(var, "ANTHROPIC_API_KEY");
         let loaded = load_env_file(&path);
         assert_eq!(
             loaded,
             vec![("ANTHROPIC_API_KEY".to_owned(), "sk-ant-test-123".to_owned())]
         );
+        Ok(())
     }
 
     #[test]

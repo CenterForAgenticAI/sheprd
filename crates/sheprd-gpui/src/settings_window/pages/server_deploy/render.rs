@@ -801,26 +801,16 @@ fn progress_card(theme: &Theme, step: &DeployStep, elapsed_secs: u64) -> Div {
         let mut list = div().flex().flex_col().gap(px(4.)).pt(px(2.));
         for item in &status.steps {
             let (glyph, glyph_color, text_color) = match item.state {
-                BootstrapStepState::Done => (
-                    "✓",
-                    theme.ink(theme.palette[2]),
-                    theme.subtext(),
-                ),
-                BootstrapStepState::Running => (
-                    "●",
-                    theme.primary(),
-                    theme.foreground,
-                ),
+                BootstrapStepState::Done => ("✓", theme.ink(theme.palette[2]), theme.subtext()),
+                BootstrapStepState::Running => ("●", theme.primary(), theme.foreground),
                 BootstrapStepState::Failed => (
                     "✕",
                     theme.ink(theme.palette[1]),
                     theme.ink(theme.palette[1]),
                 ),
-                BootstrapStepState::Pending | BootstrapStepState::Unknown => (
-                    "○",
-                    theme.subtext(),
-                    theme.subtext(),
-                ),
+                BootstrapStepState::Pending | BootstrapStepState::Unknown => {
+                    ("○", theme.subtext(), theme.subtext())
+                }
             };
             list = list.child(
                 div()
