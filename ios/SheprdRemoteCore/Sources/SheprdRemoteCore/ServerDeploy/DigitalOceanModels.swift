@@ -381,36 +381,119 @@ public struct ServerBootstrapInfo: Codable, Equatable, Sendable {
     }
 }
 
+/// Execution state of one server-side bootstrap step reported by `/bootstrap/status`.
+public enum BootstrapStepState: String, Codable, Equatable, Sendable {
+    case pending
+    case running
+    case done
+    case failed
+    case unknown
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: raw) ?? .unknown
+    }
+}
+
+/// One server-side setup step reported directly by the droplet's cloud-init.
+public struct BootstrapStep: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let label: String
+    public let state: BootstrapStepState
+
+    public init(id: String, label: String, state: BootstrapStepState) {
+        self.id = id
+        self.label = label
+        self.state = state
+    }
+}
+
+/// Provider-agnostic live provisioning status fetched from
+/// `GET https://<domain>/bootstrap/status` with `Authorization: Bearer <secret>`.
+public struct ServerBootstrapStatus: Codable, Equatable, Sendable {
+    public let phase: String
+    public let message: String
+    public let progress: Int
+    public let steps: [BootstrapStep]
+    public let error: String?
+
+    public init(
+        phase: String,
+        message: String = "",
+        progress: Int = 0,
+        steps: [BootstrapStep] = [],
+        error: String? = nil
+    ) {
+        self.phase = phase
+        self.message = message
+        self.progress = progress
+        self.steps = steps
+        self.error = error
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.phase = try container.decode(String.self, forKey: .phase)
+        self.message = try container.decodeIfPresent(String.self, forKey: .message) ?? ""
+        self.progress = try container.decodeIfPresent(Int.self, forKey: .progress) ?? 0
+        self.steps = try container.decodeIfPresent([BootstrapStep].self, forKey: .steps) ?? []
+        self.error = try container.decodeIfPresent(String.self, forKey: .error)
+    }
+}
+
 /// Named step shown while deploying a Sheprd server.
 public enum ServerDeployStep: Equatable, Sendable {
     case creatingDroplet
     case waitingForIP(name: String)
-    case bootingAndInstalling(ip: String, relayURL: String)
-    case waitingForServer(ip: String, relayURL: String)
+    case bootingAndInstalling(ip: String, relayURL: String, status: ServerBootstrapStatus? = nil)
+    case waitingForServer(ip: String, relayURL: String, status: ServerBootstrapStatus? = nil)
     case connecting
 
+    public var bootstrapStatus: ServerBootstrapStatus? {
+        switch self {
+        case let .bootingAndInstalling(_, _, status), let .waitingForServer(_, _, status):
+            status
+        default:
+            nil
+        }
+    }
+
     public var title: String {
+        if let msg = bootstrapStatus?.message.trimmingCharacters(in: .whitespacesAndNewlines), !msg.isEmpty {
+            return msg
+        }
         switch self {
         case .creatingDroplet:
-            "Creating DigitalOcean droplet…"
+            return "Creating DigitalOcean droplet…"
         case let .waitingForIP(name):
-            "Waiting for \(name) public IP…"
-        case let .bootingAndInstalling(ip, _):
-            "Installing Sheprd & relay on \(ip)…"
+            return "Waiting for \(name) public IP…"
+        case let .bootingAndInstalling(ip, _, _):
+            return "Installing Sheprd & relay on \(ip)…"
         case .waitingForServer:
-            "Relay is online — finishing Sheprd startup…"
+            return "Relay is online — finishing Sheprd startup…"
         case .connecting:
-            "Saving encrypted tunnel & connecting…"
+            return "Saving encrypted tunnel & connecting…"
         }
     }
 
     public var progress: Double {
         switch self {
-        case .creatingDroplet: 0.14
-        case .waitingForIP: 0.30
-        case .bootingAndInstalling: 0.58
-        case .waitingForServer: 0.82
-        case .connecting: 0.94
+        case .creatingDroplet:
+            return 0.14
+        case .waitingForIP:
+            return 0.28
+        case let .bootingAndInstalling(_, _, status):
+            if let status {
+                return 0.30 + 0.62 * (Double(min(max(status.progress, 0), 100)) / 100.0)
+            }
+            return 0.42
+        case let .waitingForServer(_, _, status):
+            if let status {
+                return max(0.75, 0.30 + 0.62 * (Double(min(max(status.progress, 0), 100)) / 100.0))
+            }
+            return 0.82
+        case .connecting:
+            return 0.94
         }
     }
 }

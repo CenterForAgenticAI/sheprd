@@ -9,7 +9,9 @@ use crate::{
     settings_window::ui,
 };
 use gpui::{prelude::*, *};
-use sheprd_remote::server_deploy::{CodingAgent, DeployStep, DropletSummary, ServerPreset};
+use sheprd_remote::server_deploy::{
+    BootstrapStepState, CodingAgent, DeployStep, DropletSummary, ServerPreset,
+};
 
 impl SettingsWindow {
     pub(in crate::settings_window) fn render_server_deploy(&self, cx: &mut Context<Self>) -> Div {
@@ -733,19 +735,24 @@ fn primary_button(theme: &Theme, id: &'static str, label: String, enabled: bool)
 }
 
 fn progress_card(theme: &Theme, step: &DeployStep, elapsed_secs: u64) -> Div {
-    let label = match step {
-        DeployStep::CreatingDroplet => fl!("server-deploy-step-creating"),
-        DeployStep::WaitingForIp { name, .. } => {
-            fl!("server-deploy-step-waiting-ip", name = name.as_str())
-        }
-        DeployStep::BootingAndInstalling { ip, .. } => {
-            fl!("server-deploy-step-booting", ip = ip.as_str())
-        }
-        DeployStep::WaitingForServer { .. } => fl!("server-deploy-step-waiting-server"),
-        DeployStep::Finishing => fl!("server-deploy-step-finishing"),
-    };
+    let status = step.bootstrap_status();
+    let label = status
+        .map(|s| s.message.trim())
+        .filter(|m| !m.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| match step {
+            DeployStep::CreatingDroplet => fl!("server-deploy-step-creating"),
+            DeployStep::WaitingForIp { name, .. } => {
+                fl!("server-deploy-step-waiting-ip", name = name.as_str())
+            }
+            DeployStep::BootingAndInstalling { ip, .. } => {
+                fl!("server-deploy-step-booting", ip = ip.as_str())
+            }
+            DeployStep::WaitingForServer { .. } => fl!("server-deploy-step-waiting-server"),
+            DeployStep::Finishing => fl!("server-deploy-step-finishing"),
+        });
     let pct = (step.progress() * 100.0).clamp(5.0, 100.0);
-    div()
+    let mut card = div()
         .mt(px(10.))
         .p(px(12.))
         .rounded(px(corners::PANEL))
@@ -786,5 +793,47 @@ fn progress_card(theme: &Theme, step: &DeployStep, elapsed_secs: u64) -> Div {
                         .rounded(px(2.))
                         .bg(rgb(theme.primary())),
                 ),
-        )
+        );
+
+    if let Some(status) = status
+        && !status.steps.is_empty()
+    {
+        let mut list = div().flex().flex_col().gap(px(4.)).pt(px(2.));
+        for item in &status.steps {
+            let (glyph, glyph_color, text_color) = match item.state {
+                BootstrapStepState::Done => (
+                    "✓",
+                    theme.ink(theme.palette[2]),
+                    theme.subtext(),
+                ),
+                BootstrapStepState::Running => (
+                    "●",
+                    theme.primary(),
+                    theme.foreground,
+                ),
+                BootstrapStepState::Failed => (
+                    "✕",
+                    theme.ink(theme.palette[1]),
+                    theme.ink(theme.palette[1]),
+                ),
+                BootstrapStepState::Pending | BootstrapStepState::Unknown => (
+                    "○",
+                    theme.subtext(),
+                    theme.subtext(),
+                ),
+            };
+            list = list.child(
+                div()
+                    .row()
+                    .items_center()
+                    .gap(px(8.))
+                    .text_size(px(11.))
+                    .child(div().w(px(12.)).text_color(rgb(glyph_color)).child(glyph))
+                    .child(div().text_color(rgb(text_color)).child(item.label.clone())),
+            );
+        }
+        card = card.child(list);
+    }
+
+    card
 }

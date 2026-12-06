@@ -9,7 +9,10 @@ pub mod error;
 pub mod oauth;
 pub mod sizes;
 
-pub use api::{AccountCatalog, BootstrapInfo, Client, CreateDropletRequest};
+pub use api::{
+    AccountCatalog, BootstrapInfo, BootstrapStatus, BootstrapStep, BootstrapStepState, Client,
+    CreateDropletRequest,
+};
 pub use cloud_init::{
     ClientEnrollment, CloudInitParams, default_server_name, normalize_domain,
     normalize_server_name, random_secret, render_cloud_init,
@@ -39,12 +42,14 @@ pub enum DeployStep {
         name: String,
         ip: String,
         relay_url: String,
+        status: Option<BootstrapStatus>,
     },
     WaitingForServer {
         droplet_id: u64,
         name: String,
         ip: String,
         relay_url: String,
+        status: Option<BootstrapStatus>,
     },
     Finishing,
 }
@@ -53,10 +58,25 @@ impl DeployStep {
     pub fn progress(&self) -> f32 {
         match self {
             Self::CreatingDroplet => 0.12,
-            Self::WaitingForIp { .. } => 0.30,
-            Self::BootingAndInstalling { .. } => 0.58,
-            Self::WaitingForServer { .. } => 0.82,
+            Self::WaitingForIp { .. } => 0.28,
+            Self::BootingAndInstalling { status, .. } => match status {
+                Some(s) => 0.30 + 0.62 * (f32::from(s.progress.min(100)) / 100.0),
+                None => 0.42,
+            },
+            Self::WaitingForServer { status, .. } => match status {
+                Some(s) => (0.30 + 0.62 * (f32::from(s.progress.min(100)) / 100.0)).max(0.75),
+                None => 0.82,
+            },
             Self::Finishing => 0.94,
+        }
+    }
+
+    pub fn bootstrap_status(&self) -> Option<&BootstrapStatus> {
+        match self {
+            Self::BootingAndInstalling { status, .. } | Self::WaitingForServer { status, .. } => {
+                status.as_ref()
+            }
+            _ => None,
         }
     }
 }
@@ -149,20 +169,53 @@ pub fn deploy_server(
         name: active.name.clone(),
         ip: ip.clone(),
         relay_url: relay_url.clone(),
+        status: None,
     });
 
     let step_id = active.id;
     let step_name = active.name.clone();
     let step_ip = ip.clone();
     let step_relay = relay_url.clone();
-    let bootstrap = client.poll_bootstrap(&relay_url, &bootstrap_secret, cancelled, || {
-        on_step(DeployStep::WaitingForServer {
-            droplet_id: step_id,
-            name: step_name.clone(),
-            ip: step_ip.clone(),
-            relay_url: step_relay.clone(),
-        });
-    })?;
+    let relay_up = AtomicBool::new(false);
+    let last_status: std::sync::Mutex<Option<BootstrapStatus>> = std::sync::Mutex::new(None);
+    let bootstrap = client.poll_bootstrap(
+        &relay_url,
+        &bootstrap_secret,
+        cancelled,
+        || {
+            relay_up.store(true, Ordering::Release);
+            let current = last_status.lock().ok().and_then(|g| g.clone());
+            on_step(DeployStep::WaitingForServer {
+                droplet_id: step_id,
+                name: step_name.clone(),
+                ip: step_ip.clone(),
+                relay_url: step_relay.clone(),
+                status: current,
+            });
+        },
+        |status| {
+            if let Ok(mut guard) = last_status.lock() {
+                *guard = Some(status.clone());
+            }
+            if relay_up.load(Ordering::Acquire) {
+                on_step(DeployStep::WaitingForServer {
+                    droplet_id: step_id,
+                    name: step_name.clone(),
+                    ip: step_ip.clone(),
+                    relay_url: step_relay.clone(),
+                    status: Some(status),
+                });
+            } else {
+                on_step(DeployStep::BootingAndInstalling {
+                    droplet_id: step_id,
+                    name: step_name.clone(),
+                    ip: step_ip.clone(),
+                    relay_url: step_relay.clone(),
+                    status: Some(status),
+                });
+            }
+        },
+    )?;
 
     on_step(DeployStep::Finishing);
     Ok(DeployedServer {

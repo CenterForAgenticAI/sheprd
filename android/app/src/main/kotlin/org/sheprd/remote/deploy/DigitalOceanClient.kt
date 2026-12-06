@@ -23,6 +23,7 @@ import org.sheprd.deploy.DropletRegion
 import org.sheprd.deploy.DropletSize
 import org.sheprd.deploy.DropletSummary
 import org.sheprd.deploy.ServerBootstrapInfo
+import org.sheprd.deploy.ServerBootstrapStatus
 import org.sheprd.model.SheprdJson
 import java.io.File
 import java.security.KeyStore
@@ -182,27 +183,17 @@ class DigitalOceanClient(
         relayUrl: String,
         bootstrapSecret: String,
         onRelayUp: () -> Unit,
+        onStatus: (ServerBootstrapStatus) -> Unit = {},
     ): ServerBootstrapInfo {
         val base = relayUrl.trimEnd('/')
+        val authHeader = "Bearer $bootstrapSecret"
         var relaySeen = false
+        var lastStatus: ServerBootstrapStatus? = null
         repeat(140) {
-            withContext(Dispatchers.IO) {
-                if (!relaySeen) {
-                    val healthReq = Request.Builder().url("$base/healthz").get().build()
-                    runCatching {
-                        http.newCall(healthReq).execute().use { resp ->
-                            if (resp.code == 200 && resp.body?.string()?.trim() == "ok") {
-                                relaySeen = true
-                                onRelayUp()
-                            }
-                        }
-                    }
-                }
-            }
             val parsed = withContext(Dispatchers.IO) {
                 val infoReq = Request.Builder()
                     .url("$base/bootstrap/info")
-                    .header("Authorization", "Bearer $bootstrapSecret")
+                    .header("Authorization", authHeader)
                     .get()
                     .build()
                 runCatching {
@@ -219,6 +210,47 @@ class DigitalOceanClient(
                 }.getOrNull()
             }
             if (parsed != null) return parsed
+
+            val status = withContext(Dispatchers.IO) {
+                val statusReq = Request.Builder()
+                    .url("$base/bootstrap/status")
+                    .header("Authorization", authHeader)
+                    .get()
+                    .build()
+                runCatching {
+                    http.newCall(statusReq).execute().use { resp ->
+                        if (resp.code != 200) return@use null
+                        val body = resp.body?.string().orEmpty()
+                        SheprdJson.decodeFromString<ServerBootstrapStatus>(body)
+                    }
+                }.getOrNull()
+            }
+            if (status != null) {
+                if (status.phase == "failed") {
+                    val detail = status.error?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: status.message.trim().takeIf { it.isNotEmpty() }
+                        ?: "cloud-init reported a failure"
+                    throw DigitalOceanApiException("Server setup failed: $detail")
+                }
+                if (lastStatus != status) {
+                    lastStatus = status
+                    onStatus(status)
+                }
+            }
+
+            withContext(Dispatchers.IO) {
+                if (!relaySeen) {
+                    val healthReq = Request.Builder().url("$base/healthz").get().build()
+                    runCatching {
+                        http.newCall(healthReq).execute().use { resp ->
+                            if (resp.code == 200 && resp.body?.string()?.trim() == "ok") {
+                                relaySeen = true
+                                onRelayUp()
+                            }
+                        }
+                    }
+                }
+            }
             delay(3_000)
         }
         throw DigitalOceanApiException("The server did not finish bootstrapping in time.")

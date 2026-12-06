@@ -396,9 +396,31 @@ class ServerDeployController(
                     ?: "https://${ip.replace('.', '-')}.sslip.io"
 
                 _ui.update { it.copy(activeStep = ServerDeployStep.BootingAndInstalling(ip, relayUrl)) }
-                val info = client.pollBootstrap(relayUrl, bootstrapSecret) {
-                    _ui.update { it.copy(activeStep = ServerDeployStep.WaitingForServer(ip, relayUrl)) }
-                }
+                val info = client.pollBootstrap(
+                    relayUrl = relayUrl,
+                    bootstrapSecret = bootstrapSecret,
+                    onRelayUp = {
+                        _ui.update { cur ->
+                            cur.copy(
+                                activeStep = ServerDeployStep.WaitingForServer(
+                                    ip = ip,
+                                    relayUrl = relayUrl,
+                                    bootstrapStatus = cur.activeStep?.bootstrapStatus,
+                                ),
+                            )
+                        }
+                    },
+                    onStatus = { status ->
+                        _ui.update { cur ->
+                            val next = if (cur.activeStep is ServerDeployStep.WaitingForServer) {
+                                ServerDeployStep.WaitingForServer(ip, relayUrl, status)
+                            } else {
+                                ServerDeployStep.BootingAndInstalling(ip, relayUrl, status)
+                            }
+                            cur.copy(activeStep = next)
+                        }
+                    },
+                )
 
                 _ui.update { it.copy(activeStep = ServerDeployStep.Connecting) }
                 val fingerprint = Fingerprint.parse(info.fingerprint)

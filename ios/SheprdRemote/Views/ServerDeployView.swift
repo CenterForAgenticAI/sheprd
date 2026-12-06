@@ -125,10 +125,23 @@ struct ServerDeployView: View {
                         .foregroundStyle(.secondary)
                 }
                 ProgressView(value: step.progress)
-                if case let .bootingAndInstalling(ip, relayURL) = step {
+                if case let .bootingAndInstalling(ip, relayURL, _) = step {
                     Text("IP \(ip) · \(relayURL)").font(.caption).foregroundStyle(.secondary)
-                } else if case let .waitingForServer(ip, relayURL) = step {
+                } else if case let .waitingForServer(ip, relayURL, _) = step {
                     Text("IP \(ip) · \(relayURL)").font(.caption).foregroundStyle(.secondary)
+                }
+                if let status = step.bootstrapStatus, !status.steps.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(status.steps, id: \.id) { (item: BootstrapStep) in
+                            HStack(spacing: 8) {
+                                bootstrapStepIcon(item.state)
+                                Text(item.label)
+                                    .font(.caption)
+                                    .foregroundStyle(bootstrapStepColor(item.state))
+                            }
+                        }
+                    }
+                    .padding(.top, 2)
                 }
                 Button("Cancel Deploy", role: .destructive) {
                     deploy.cancelDeploy()
@@ -136,6 +149,36 @@ struct ServerDeployView: View {
                 .font(.footnote)
             }
             .padding(.vertical, 4)
+        }
+    }
+
+    private func bootstrapStepColor(_ state: BootstrapStepState) -> Color {
+        switch state {
+        case .running: .primary
+        case .failed: .red
+        case .done, .pending, .unknown: .secondary
+        }
+    }
+
+    @ViewBuilder
+    private func bootstrapStepIcon(_ state: BootstrapStepState) -> some View {
+        switch state {
+        case .done:
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case .running:
+            ProgressView()
+                .controlSize(.mini)
+                .frame(width: 14, height: 14)
+        case .failed:
+            Image(systemName: "xmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+        case .pending, .unknown:
+            Image(systemName: "circle")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
         }
     }
 

@@ -134,6 +134,20 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(setup.contains("sheprd-bootstrap-shred"));
     assert!(setup.contains("listen_tok_123"));
     assert!(setup.contains("boot_sec_456"));
+    assert!(setup.contains("write_status"));
+    assert!(setup.contains("up -d caddy"));
+    assert!(setup.contains("api.ipify.org"));
+
+    let caddy_b64 = rendered
+        .split("path: /opt/sheprd-relay/Caddyfile\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("content: "))
+        .unwrap();
+    let caddy = String::from_utf8(STANDARD.decode(caddy_b64).unwrap()).unwrap();
+    assert!(caddy.contains("/bootstrap/status"));
+    assert!(caddy.contains("/status.json"));
 }
 
 #[test]
@@ -197,28 +211,40 @@ fn client_fetches_catalog_and_destroys_against_mock_server() {
 }
 
 #[test]
-fn poll_bootstrap_reads_authenticated_info_and_respects_cancel() {
+fn poll_bootstrap_streams_live_status_and_reads_authenticated_info() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
 
     let server = thread::spawn(move || {
-        for _ in 0..2 {
+        // Poll 1: /bootstrap/info -> 404, /bootstrap/status -> 200 (in progress), /healthz -> 200 ok
+        // Poll 2: /bootstrap/info -> 200 (complete)
+        let mut info_hits = 0usize;
+        for _ in 0..4 {
             let (mut stream, _) = listener.accept().unwrap();
             let mut buf = [0u8; 4096];
             let n = stream.read(&mut buf).unwrap();
             let req = String::from_utf8_lossy(&buf[..n]);
             let first = req.lines().next().unwrap_or("");
+            let authed = req
+                .to_ascii_lowercase()
+                .contains("authorization: bearer secret123");
             let (status, body) = if first.starts_with("GET /healthz") {
                 ("200 OK", "ok")
-            } else if first.starts_with("GET /bootstrap/info")
-                && req
-                    .to_ascii_lowercase()
-                    .contains("authorization: bearer secret123")
-            {
+            } else if first.starts_with("GET /bootstrap/status") && authed {
                 (
                     "200 OK",
-                    r#"{"computer":"sheprd-nyc3-ab12","relay":"https://203-0-113-10.sslip.io","fingerprint":"AA:BB","route":"route1","identity":"ident1","relays":["https://203-0-113-10.sslip.io"]}"#,
+                    r#"{"phase":"installing","message":"Verifying private relay...","progress":58,"steps":[{"id":"firewall","label":"Configure firewall & network","state":"done"},{"id":"relay","label":"Verify & start private relay","state":"running"}]}"#,
                 )
+            } else if first.starts_with("GET /bootstrap/info") && authed {
+                info_hits += 1;
+                if info_hits == 1 {
+                    ("404 Not Found", "")
+                } else {
+                    (
+                        "200 OK",
+                        r#"{"computer":"sheprd-nyc3-ab12","relay":"https://203-0-113-10.sslip.io","fingerprint":"AA:BB","route":"route1","identity":"ident1","relays":["https://203-0-113-10.sslip.io"]}"#,
+                    )
+                }
             } else {
                 ("404 Not Found", "")
             };
@@ -233,14 +259,67 @@ fn poll_bootstrap_reads_authenticated_info_and_respects_cancel() {
     let client = Client::new(format!("http://{addr}"));
     let cancel = AtomicBool::new(false);
     let relay_seen = AtomicBool::new(false);
+    let statuses = std::sync::Mutex::new(Vec::<BootstrapStatus>::new());
     let info = client
-        .poll_bootstrap(&format!("http://{addr}"), "secret123", &cancel, || {
-            relay_seen.store(true, Ordering::Release);
-        })
+        .poll_bootstrap(
+            &format!("http://{addr}"),
+            "secret123",
+            &cancel,
+            || {
+                relay_seen.store(true, Ordering::Release);
+            },
+            |status| {
+                statuses.lock().unwrap().push(status);
+            },
+        )
         .unwrap();
     assert!(relay_seen.load(Ordering::Acquire));
     assert_eq!(info.computer, "sheprd-nyc3-ab12");
     assert_eq!(info.route, "route1");
+    let seen = statuses.lock().unwrap();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].phase, "installing");
+    assert_eq!(seen[0].progress, 58);
+    assert_eq!(seen[0].steps.len(), 2);
+    assert_eq!(seen[0].steps[0].state, BootstrapStepState::Done);
+    assert_eq!(seen[0].steps[1].state, BootstrapStepState::Running);
+    server.join().unwrap();
+}
+
+#[test]
+fn poll_bootstrap_fails_fast_when_status_reports_failure() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first = req.lines().next().unwrap_or("");
+            let (status, body) = if first.starts_with("GET /bootstrap/status") {
+                (
+                    "200 OK",
+                    r#"{"phase":"failed","message":"Setup failed","progress":40,"steps":[],"error":"cosign verification failed"}"#,
+                )
+            } else {
+                ("404 Not Found", "")
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        }
+    });
+
+    let client = Client::new(format!("http://{addr}"));
+    let cancel = AtomicBool::new(false);
+    let err = client
+        .poll_bootstrap(&format!("http://{addr}"), "secret123", &cancel, || {}, |_| {})
+        .unwrap_err();
+    assert!(matches!(err, Error::BootstrapFailed(msg) if msg.contains("cosign verification failed")));
     server.join().unwrap();
 }
 

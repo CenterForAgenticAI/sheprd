@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import org.sheprd.deploy.BootstrapStepState
 import org.sheprd.deploy.CodingAgentChoice
 import org.sheprd.deploy.DigitalOceanConstants
 import org.sheprd.deploy.DropletSummary
@@ -149,6 +150,54 @@ fun ServerDeploySheet(
                             }
                             if (detail != null) {
                                 Text(detail, style = MaterialTheme.typography.bodySmall)
+                            }
+                            step.bootstrapStatus?.steps?.takeIf { it.isNotEmpty() }?.let { steps ->
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(top = 4.dp),
+                                ) {
+                                    steps.forEach { item ->
+                                        val state = item.parsedState
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            when (state) {
+                                                BootstrapStepState.DONE -> Icon(
+                                                    Icons.Default.CheckCircle,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                )
+                                                BootstrapStepState.RUNNING -> CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 2.dp,
+                                                )
+                                                BootstrapStepState.FAILED -> Icon(
+                                                    Icons.Default.Close,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(14.dp),
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                )
+                                                BootstrapStepState.PENDING, BootstrapStepState.UNKNOWN -> Text(
+                                                    "○",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f),
+                                                )
+                                            }
+                                            Text(
+                                                item.label,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = if (state == BootstrapStepState.RUNNING) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = when (state) {
+                                                    BootstrapStepState.FAILED -> MaterialTheme.colorScheme.error
+                                                    BootstrapStepState.RUNNING -> MaterialTheme.colorScheme.onPrimaryContainer
+                                                    else -> MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.78f)
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             TextButton(onClick = { controller.cancelDeploy() }) {
                                 Text("Cancel deploy")

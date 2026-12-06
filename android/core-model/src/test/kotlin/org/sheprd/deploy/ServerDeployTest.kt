@@ -111,4 +111,22 @@ class ServerDeployTest {
             DigitalOceanStoredAuth.decodeStored("dop_v1_legacy"),
         )
     }
+
+    @Test
+    fun bootstrapStatusDecodesAndAdvancesProgress() {
+        val raw = """
+            {"phase":"installing","message":"Verifying private relay...","progress":60,"steps":[{"id":"firewall","label":"Configure firewall & network","state":"done"},{"id":"relay","label":"Verify & start private relay","state":"running"},{"id":"future","label":"Future step","state":"custom_state"}]}
+        """.trimIndent()
+        val status = SheprdJson.decodeFromString<ServerBootstrapStatus>(raw)
+        assertEquals("installing", status.phase)
+        assertEquals(60, status.progress)
+        assertEquals(3, status.steps.size)
+        assertEquals(BootstrapStepState.DONE, status.steps[0].parsedState)
+        assertEquals(BootstrapStepState.RUNNING, status.steps[1].parsedState)
+        assertEquals(BootstrapStepState.UNKNOWN, status.steps[2].parsedState)
+
+        val step = ServerDeployStep.BootingAndInstalling("1.2.3.4", "https://1-2-3-4.sslip.io", status)
+        assertEquals("Verifying private relay...", step.title)
+        assertTrue(step.progress > 0.65f && step.progress < 0.70f)
+    }
 }

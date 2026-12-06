@@ -5,6 +5,8 @@ pub enum Error {
     // keep-sorted start
     #[error("DigitalOcean rejected the API token. Check its permissions and try again.")]
     Auth,
+    #[error("Server setup failed: {0}")]
+    BootstrapFailed(String),
     #[error("The server did not finish bootstrapping within {minutes} minutes.")]
     BootstrapTimeout { minutes: u64 },
     #[error("Cancelled.")]

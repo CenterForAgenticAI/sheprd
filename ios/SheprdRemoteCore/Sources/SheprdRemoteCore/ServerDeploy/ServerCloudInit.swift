@@ -220,7 +220,6 @@ public enum ServerCloudInit {
           caddy:
             image: \(caddyImage)
             restart: unless-stopped
-            depends_on: [relay]
             ports:
               - "80:80"
               - "443:443"
@@ -265,6 +264,17 @@ public enum ServerCloudInit {
     \t\theader Cache-Control "no-store"
     \t\theader Content-Type "application/json"
     \t\trewrite * /info.json
+    \t\troot * /bootstrap
+    \t\tfile_server
+    \t}
+    \t@bootstrap_status {
+    \t\tpath /bootstrap/status
+    \t\theader Authorization "Bearer {$BOOTSTRAP_SECRET}"
+    \t}
+    \thandle @bootstrap_status {
+    \t\theader Cache-Control "no-store"
+    \t\theader Content-Type "application/json"
+    \t\trewrite * /status.json
     \t\troot * /bootstrap
     \t\tfile_server
     \t}
@@ -332,7 +342,7 @@ public enum ServerCloudInit {
     ) -> String {
         """
         #!/bin/bash
-        set -euo pipefail
+        set -Eeuo pipefail
         export HOME=/root
         export DEBIAN_FRONTEND=noninteractive
 
@@ -348,14 +358,94 @@ public enum ServerCloudInit {
         COSIGN_SHA256_AMD64='\(cosignSha256Amd64)'
         COSIGN_SHA256_ARM64='\(cosignSha256Arm64)'
 
+        mkdir -p /opt/sheprd-relay/bootstrap/steps
+        chmod 755 /opt/sheprd-relay /opt/sheprd-relay/bootstrap /opt/sheprd-relay/bootstrap/steps
+
+        write_status() {
+          (
+            flock -x 9
+            python3 - "${1:-}" "${2:-}" "${3:-}" "${4:-}" <<'PY'
+        import json, os, sys
+        step_id, step_state, msg, err = sys.argv[1:5]
+        steps_dir = "/opt/sheprd-relay/bootstrap/steps"
+        order = [
+            ("firewall", "Configure firewall & network"),
+            ("https", "Install Docker & start HTTPS"),
+            ("sheprd", "Download & verify Sheprd"),
+            ("relay", "Verify & start private relay"),
+            ("services", "Start Sheprd & enroll device"),
+            ("ready", "Publish connection info"),
+        ]
+        if step_id:
+            with open(os.path.join(steps_dir, step_id + ".state"), "w") as f:
+                f.write(step_state)
+        if msg:
+            with open(os.path.join(steps_dir, "_message"), "w") as f:
+                f.write(msg)
+        if err:
+            with open(os.path.join(steps_dir, "_error"), "w") as f:
+                f.write(err)
+        def read_file(name, default=""):
+            p = os.path.join(steps_dir, name)
+            return open(p).read().strip() if os.path.exists(p) else default
+        steps = []
+        done_count = 0
+        running_count = 0
+        failed = False
+        for sid, label in order:
+            st = read_file(sid + ".state", "pending")
+            if st == "done":
+                done_count += 1
+            elif st == "running":
+                running_count += 1
+            elif st == "failed":
+                failed = True
+            steps.append({"id": sid, "label": label, "state": st})
+        err_text = read_file("_error") or None
+        if err_text:
+            failed = True
+        pct = min(100, int((done_count * 100 + running_count * 35) / len(order)))
+        if failed:
+            phase = "failed"
+        elif done_count == len(order):
+            phase = "ready"
+            pct = 100
+        elif read_file("services.state") == "running":
+            phase = "starting_services"
+        else:
+            phase = "installing"
+        payload = {
+            "phase": phase,
+            "message": read_file("_message", "Setting up server..."),
+            "progress": pct,
+            "steps": steps,
+            "error": err_text,
+        }
+        tmp = "/opt/sheprd-relay/bootstrap/status.json.tmp"
+        dst = "/opt/sheprd-relay/bootstrap/status.json"
+        with open(tmp, "w") as f:
+            json.dump(payload, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dst)
+        PY
+          ) 9>/opt/sheprd-relay/bootstrap/.status.lock
+        }
+
+        STEP_ID="firewall"
+        trap 'write_status "${STEP_ID:-setup}" failed "" "Server setup failed during ${STEP_ID:-setup} (line $LINENO)" || true' ERR
+
         hostnamectl set-hostname "$SERVER_NAME" || hostname "$SERVER_NAME" || true
         if [ -n "$CUSTOM_DOMAIN" ]; then
           DOMAIN="$CUSTOM_DOMAIN"
         else
-          IP=$(curl -fsS http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address)
-          DOMAIN="$(echo "$IP" | tr . -).sslip.io"
+          IP=$(curl -fsS --max-time 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null \\
+            || curl -fsS --max-time 3 http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null \\
+            || curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null \\
+            || curl -fsS --max-time 5 https://ifconfig.me/ip)
+          DOMAIN="$(echo "$IP" | tr -d '[:space:]' | tr . -).sslip.io"
         fi
         RELAY_URL="https://${DOMAIN}"
+        write_status firewall running "Configuring firewall & network..."
         ARCH=$(dpkg --print-architecture)
         case "$ARCH" in
           amd64) RUST_TARGET="x86_64-unknown-linux-musl"; CORE_URL="$CORE_AMD64_URL"; CORE_SHA="$CORE_AMD64_SHA"; COSIGN_SHA="$COSIGN_SHA256_AMD64" ;;
@@ -364,6 +454,8 @@ public enum ServerCloudInit {
         esac
 
         install_sheprd() {
+          STEP_ID="sheprd"
+          write_status sheprd running "Downloading & verifying Sheprd binaries..."
           id -u sheprd >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo sheprd
           echo 'sheprd ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-sheprd
           chmod 440 /etc/sudoers.d/90-sheprd
@@ -405,6 +497,9 @@ public enum ServerCloudInit {
           tar -xzf "$WORK/$ACP_TGZ" -C "$WORK/acp"
           ACP_FOUND=$(find "$WORK/acp" -type f -name "sheprd-acp*${RUST_TARGET}*" -o -type f -name "sheprd-acp" | head -n 1)
           [ -n "$ACP_FOUND" ] && install -m 755 "$ACP_FOUND" /usr/local/bin/sheprd-acp
+          write_status sheprd done "Sheprd binaries verified"
+          STEP_ID="services"
+          write_status services running "Starting Sheprd daemons..."
 
           STATE_DIR="/home/sheprd/.local/state/sheprd/remote"
           python3 - "$STATE_DIR" "$RELAY_URL" "$LISTEN_TOKEN" <<'PY'
@@ -483,6 +578,7 @@ public enum ServerCloudInit {
         }
 
         install_relay() {
+          STEP_ID="firewall"
           sysctl --system >/dev/null 2>&1 || true
           ufw default deny incoming >/dev/null 2>&1 || true
           ufw allow 22/tcp >/dev/null 2>&1 || true
@@ -490,7 +586,10 @@ public enum ServerCloudInit {
           ufw allow 443/tcp >/dev/null 2>&1 || true
           ufw allow 443/udp >/dev/null 2>&1 || true
           ufw --force enable >/dev/null 2>&1 || true
+          write_status firewall done "Installing Docker & starting HTTPS..."
 
+          STEP_ID="https"
+          write_status https running "Installing Docker & starting HTTPS..."
           apt-get update -qq
           apt-get install -y --no-install-recommends docker.io docker-compose-v2 git tmux
           systemctl enable --now docker
@@ -507,6 +606,13 @@ public enum ServerCloudInit {
           chown 65532:65532 quic
           chmod 700 quic
 
+          printf 'RELAY_DOMAIN=%s\nBOOTSTRAP_SECRET=%s\n' "$DOMAIN" "$BOOTSTRAP_SECRET" > compose.env
+          chmod 600 compose.env
+          docker compose --env-file compose.env up -d caddy
+          write_status https done "HTTPS ready; verifying private relay..."
+
+          STEP_ID="relay"
+          write_status relay running "Verifying private relay image with cosign..."
           COSIGN="/usr/local/bin/cosign-${COSIGN_VERSION}"
           if ! printf '%s  %s\n' "$COSIGN_SHA" "$COSIGN" | sha256sum -c --status 2>/dev/null; then
             curl -fsSL -o "${COSIGN}.dl" "https://github.com/sigstore/cosign/releases/download/${COSIGN_VERSION}/cosign-linux-${ARCH}"
@@ -516,8 +622,8 @@ public enum ServerCloudInit {
           fi
 
           IMAGE_REPO="ghcr.io/sheprd-labs/sheprd-relay"
-          PAYLOAD=$("$COSIGN" verify "${IMAGE_REPO}:latest" \
-            --certificate-identity-regexp '^https://github\\.com/sheprd-labs/(sheprd|relay)/\\.github/workflows/relay-image\\.yml@refs/heads/main$' \
+          PAYLOAD=$("$COSIGN" verify "${IMAGE_REPO}:latest" \\
+            --certificate-identity-regexp '^https://github\\.com/sheprd-labs/(sheprd|relay)/\\.github/workflows/relay-image\\.yml@refs/heads/main$' \\
             --certificate-oidc-issuer https://token.actions.githubusercontent.com)
           DIGEST=$(python3 -c 'import json,sys; d=json.load(sys.stdin); s=sorted({x["critical"]["image"]["docker-manifest-digest"] for x in d}); print(s[0] if len(s)==1 else "")' <<<"$PAYLOAD")
           if ! printf '%s' "$DIGEST" | grep -Eqx 'sha256:[0-9a-f]{64}'; then
@@ -527,13 +633,23 @@ public enum ServerCloudInit {
           VERIFIED="${IMAGE_REPO}@${DIGEST}"
           printf 'RELAY_DOMAIN=%s\nRELAY_IMAGE=%s\nBOOTSTRAP_SECRET=%s\n' "$DOMAIN" "$VERIFIED" "$BOOTSTRAP_SECRET" > compose.env
           chmod 600 compose.env
-          RELAY_IMAGE="$VERIFIED" docker compose --env-file compose.env up -d
+          RELAY_IMAGE="$VERIFIED" docker compose --env-file compose.env up -d relay
+          write_status relay done "Private relay running"
         }
 
         install_sheprd & PID_SHEPRD=$!
         install_relay & PID_RELAY=$!
-        wait "$PID_SHEPRD"
-        wait "$PID_RELAY"
+        SHEPRD_RC=0
+        RELAY_RC=0
+        wait "$PID_SHEPRD" || SHEPRD_RC=$?
+        wait "$PID_RELAY" || RELAY_RC=$?
+        if [ "$SHEPRD_RC" -ne 0 ] || [ "$RELAY_RC" -ne 0 ]; then
+          write_status "" "" "" "Server setup failed (sheprd=${SHEPRD_RC}, relay=${RELAY_RC})" || true
+          exit 1
+        fi
+
+        STEP_ID="services"
+        write_status services running "Enrolling device & generating server keys..."
 
         STATE_DIR="/home/sheprd/.local/state/sheprd/remote"
         FINGERPRINT=$(openssl x509 -in "$STATE_DIR/tls/ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//')
@@ -564,6 +680,10 @@ public enum ServerCloudInit {
           rm -rf "$PROBE_DIR"
         fi
 
+        write_status services done "Publishing encrypted bootstrap info..."
+        STEP_ID="ready"
+        write_status ready running "Publishing encrypted bootstrap info..."
+
         python3 - "$SERVER_NAME" "$RELAY_URL" "$FINGERPRINT" "$RELAY_INFO_JSON" <<'PY'
         import json, os, sys
         computer, relay_url, fingerprint, relay_raw = sys.argv[1:5]
@@ -585,6 +705,8 @@ public enum ServerCloudInit {
         os.chmod(tmp, 0o644)
         os.replace(tmp, dst)
         PY
+
+        write_status ready done "Server ready to connect"
 
         systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true
         if [ -s /opt/sheprd-server/install-agents.sh ]; then

@@ -8,6 +8,7 @@ public struct DigitalOceanClient: Sendable {
         case unauthorized
         case api(status: Int, message: String)
         case noPublicIP
+        case bootstrapFailed(String)
         case bootstrapTimeout
         case invalidResponse
 
@@ -21,6 +22,8 @@ public struct DigitalOceanClient: Sendable {
                 "DigitalOcean error (\(status)): \(message)"
             case .noPublicIP:
                 "The droplet did not receive a public IP address in time."
+            case let .bootstrapFailed(message):
+                "Server setup failed: \(message)"
             case .bootstrapTimeout:
                 "The server did not finish bootstrapping in time. Check the droplet console."
             case .invalidResponse:
@@ -109,16 +112,54 @@ public struct DigitalOceanClient: Sendable {
     public func pollBootstrap(
         relayURL: String,
         bootstrapSecret: String,
-        onRelayUp: @Sendable () -> Void
+        onRelayUp: @Sendable () -> Void,
+        onStatus: @Sendable (ServerBootstrapStatus) -> Void = { _ in }
     ) async throws -> ServerBootstrapInfo {
         let trimmed = relayURL.hasSuffix("/") ? String(relayURL.dropLast()) : relayURL
         guard let healthURL = URL(string: "\(trimmed)/healthz"),
-              let infoURL = URL(string: "\(trimmed)/bootstrap/info")
+              let infoURL = URL(string: "\(trimmed)/bootstrap/info"),
+              let statusURL = URL(string: "\(trimmed)/bootstrap/status")
         else { throw Failure.invalidResponse }
 
+        let authHeader = "Bearer \(bootstrapSecret)"
         var relaySeen = false
+        var lastStatus: ServerBootstrapStatus?
         for _ in 0..<140 {
             try Task.checkCancellation()
+            var infoReq = URLRequest(url: infoURL)
+            infoReq.timeoutInterval = 8
+            infoReq.setValue(authHeader, forHTTPHeaderField: "Authorization")
+            if let (data, resp) = try? await session.data(for: infoReq),
+               let http = resp as? HTTPURLResponse,
+               http.statusCode == 200,
+               let info = try? JSONDecoder().decode(ServerBootstrapInfo.self, from: data),
+               !info.route.isEmpty,
+               !info.identity.isEmpty,
+               !info.fingerprint.isEmpty
+            {
+                return info
+            }
+            var statusReq = URLRequest(url: statusURL)
+            statusReq.timeoutInterval = 8
+            statusReq.setValue(authHeader, forHTTPHeaderField: "Authorization")
+            if let (data, resp) = try? await session.data(for: statusReq),
+               let http = resp as? HTTPURLResponse,
+               http.statusCode == 200,
+               let status = try? JSONDecoder().decode(ServerBootstrapStatus.self, from: data)
+            {
+                if status.phase == "failed" {
+                    let errMsg = status.error?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fallback = status.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                    throw Failure.bootstrapFailed(
+                        (errMsg?.isEmpty == false ? errMsg : nil)
+                            ?? (fallback.isEmpty ? "cloud-init reported a failure" : fallback)
+                    )
+                }
+                if lastStatus != status {
+                    lastStatus = status
+                    onStatus(status)
+                }
+            }
             if !relaySeen {
                 var healthReq = URLRequest(url: healthURL)
                 healthReq.timeoutInterval = 8
@@ -130,19 +171,6 @@ public struct DigitalOceanClient: Sendable {
                     relaySeen = true
                     onRelayUp()
                 }
-            }
-            var infoReq = URLRequest(url: infoURL)
-            infoReq.timeoutInterval = 8
-            infoReq.setValue("Bearer \(bootstrapSecret)", forHTTPHeaderField: "Authorization")
-            if let (data, resp) = try? await session.data(for: infoReq),
-               let http = resp as? HTTPURLResponse,
-               http.statusCode == 200,
-               let info = try? JSONDecoder().decode(ServerBootstrapInfo.self, from: data),
-               !info.route.isEmpty,
-               !info.identity.isEmpty,
-               !info.fingerprint.isEmpty
-            {
-                return info
             }
             try await Task.sleep(for: .seconds(3))
         }

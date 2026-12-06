@@ -193,9 +193,48 @@ data class ServerBootstrapInfo(
     val device: String? = null,
 )
 
+enum class BootstrapStepState {
+    PENDING,
+    RUNNING,
+    DONE,
+    FAILED,
+    UNKNOWN;
+
+    companion object {
+        fun parse(raw: String): BootstrapStepState = when (raw) {
+            "pending" -> PENDING
+            "running" -> RUNNING
+            "done" -> DONE
+            "failed" -> FAILED
+            else -> UNKNOWN
+        }
+    }
+}
+
+@Serializable
+data class BootstrapStep(
+    val id: String,
+    val label: String,
+    val state: String = "pending",
+) {
+    val parsedState: BootstrapStepState
+        get() = BootstrapStepState.parse(state)
+}
+
+@Serializable
+data class ServerBootstrapStatus(
+    val phase: String,
+    val message: String = "",
+    val progress: Int = 0,
+    val steps: List<BootstrapStep> = emptyList(),
+    val error: String? = null,
+)
+
 sealed interface ServerDeployStep {
     val title: String
     val progress: Float
+    val bootstrapStatus: ServerBootstrapStatus?
+        get() = null
 
     data object CreatingDroplet : ServerDeployStep {
         override val title: String = "Creating DigitalOcean droplet…"
@@ -204,17 +243,35 @@ sealed interface ServerDeployStep {
 
     data class WaitingForIp(val name: String) : ServerDeployStep {
         override val title: String = "Waiting for $name public IP…"
-        override val progress: Float = 0.30f
+        override val progress: Float = 0.28f
     }
 
-    data class BootingAndInstalling(val ip: String, val relayUrl: String) : ServerDeployStep {
-        override val title: String = "Installing Sheprd & relay on $ip…"
-        override val progress: Float = 0.58f
+    data class BootingAndInstalling(
+        val ip: String,
+        val relayUrl: String,
+        override val bootstrapStatus: ServerBootstrapStatus? = null,
+    ) : ServerDeployStep {
+        override val title: String
+            get() = bootstrapStatus?.message?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "Installing Sheprd & relay on $ip…"
+        override val progress: Float
+            get() = bootstrapStatus?.let {
+                0.30f + 0.62f * (it.progress.coerceIn(0, 100) / 100f)
+            } ?: 0.42f
     }
 
-    data class WaitingForServer(val ip: String, val relayUrl: String) : ServerDeployStep {
-        override val title: String = "Relay is online — finishing Sheprd startup…"
-        override val progress: Float = 0.82f
+    data class WaitingForServer(
+        val ip: String,
+        val relayUrl: String,
+        override val bootstrapStatus: ServerBootstrapStatus? = null,
+    ) : ServerDeployStep {
+        override val title: String
+            get() = bootstrapStatus?.message?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "Relay is online — finishing Sheprd startup…"
+        override val progress: Float
+            get() = bootstrapStatus?.let {
+                maxOf(0.75f, 0.30f + 0.62f * (it.progress.coerceIn(0, 100) / 100f))
+            } ?: 0.82f
     }
 
     data object Connecting : ServerDeployStep {

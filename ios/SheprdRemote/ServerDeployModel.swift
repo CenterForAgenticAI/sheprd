@@ -285,15 +285,26 @@ final class ServerDeployModel {
                 let relayURL = resolvedDomain.map { "https://\($0)" }
                     ?? "https://\(ip.replacingOccurrences(of: ".", with: "-")).sslip.io"
 
-                self.activeStep = .bootingAndInstalling(ip: ip, relayURL: relayURL)
+                self.activeStep = .bootingAndInstalling(ip: ip, relayURL: relayURL, status: nil)
                 let info = try await client.pollBootstrap(
                     relayURL: relayURL,
-                    bootstrapSecret: bootstrapSecret
-                ) { [weak self] in
-                    Task { @MainActor in
-                        self?.activeStep = .waitingForServer(ip: ip, relayURL: relayURL)
+                    bootstrapSecret: bootstrapSecret,
+                    onRelayUp: { [weak self] in
+                        Task { @MainActor in
+                            let currentStatus = self?.activeStep?.bootstrapStatus
+                            self?.activeStep = .waitingForServer(ip: ip, relayURL: relayURL, status: currentStatus)
+                        }
+                    },
+                    onStatus: { [weak self] status in
+                        Task { @MainActor in
+                            if case .waitingForServer = self?.activeStep {
+                                self?.activeStep = .waitingForServer(ip: ip, relayURL: relayURL, status: status)
+                            } else {
+                                self?.activeStep = .bootingAndInstalling(ip: ip, relayURL: relayURL, status: status)
+                            }
+                        }
                     }
-                }
+                )
 
                 self.activeStep = .connecting
                 guard let fingerprint = Fingerprint(info.fingerprint) else {

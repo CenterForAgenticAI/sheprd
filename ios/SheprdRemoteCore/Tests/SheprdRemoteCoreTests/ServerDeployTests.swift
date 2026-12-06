@@ -119,4 +119,21 @@ struct ServerDeployTests {
         let startObj = try JSONDecoder().decode([String: String].self, from: startData)
         #expect(startObj == ["command": "start_auth", "method_id": "device_auth"])
     }
+
+    @Test func bootstrapStatusDecodesAndAdvancesProgress() throws {
+        let json = """
+        {"phase":"installing","message":"Verifying private relay...","progress":60,"steps":[{"id":"firewall","label":"Configure firewall & network","state":"done"},{"id":"relay","label":"Verify & start private relay","state":"running"},{"id":"future","label":"Future step","state":"custom_future_state"}]}
+        """
+        let status = try JSONDecoder().decode(ServerBootstrapStatus.self, from: Data(json.utf8))
+        #expect(status.phase == "installing")
+        #expect(status.progress == 60)
+        #expect(status.steps.count == 3)
+        #expect(status.steps[0].state == .done)
+        #expect(status.steps[1].state == .running)
+        #expect(status.steps[2].state == .unknown)
+
+        let step = ServerDeployStep.bootingAndInstalling(ip: "1.2.3.4", relayURL: "https://1-2-3-4.sslip.io", status: status)
+        #expect(step.title == "Verifying private relay...")
+        #expect(step.progress > 0.65 && step.progress < 0.70)
+    }
 }

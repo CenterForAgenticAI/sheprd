@@ -83,6 +83,42 @@ pub struct BootstrapInfo {
     pub desktop: Option<serde_json::Value>,
 }
 
+/// Execution state of a single server-side bootstrap step reported by
+/// `GET https://<domain>/bootstrap/status`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BootstrapStepState {
+    Pending,
+    Running,
+    Done,
+    Failed,
+    #[serde(other)]
+    Unknown,
+}
+
+/// One server-side setup step reported directly by the droplet's cloud-init.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BootstrapStep {
+    pub id: String,
+    pub label: String,
+    pub state: BootstrapStepState,
+}
+
+/// Provider-agnostic live provisioning status fetched from
+/// `GET https://<domain>/bootstrap/status` with `Authorization: Bearer <secret>`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BootstrapStatus {
+    pub phase: String,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub progress: u8,
+    #[serde(default)]
+    pub steps: Vec<BootstrapStep>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
 /// Minimal DigitalOcean client with injectable base URL for tests.
 #[derive(Clone, Debug)]
 pub struct Client {
@@ -246,40 +282,35 @@ impl Client {
         }
     }
 
-    /// Polls `GET {relay_url}/bootstrap/info` with `Authorization: Bearer {secret}`
-    /// until the server finishes installing Sheprd + relay and publishes its
-    /// public bootstrap payload.
+    /// Polls `GET {relay_url}/bootstrap/info` and `/bootstrap/status` with
+    /// `Authorization: Bearer {secret}` until the server finishes installing
+    /// Sheprd + relay and publishes its public bootstrap payload. Works with
+    /// any cloud provider or bare-metal server running our cloud-init.
     pub fn poll_bootstrap(
         &self,
         relay_url: &str,
         bootstrap_secret: &str,
         cancelled: &AtomicBool,
         on_relay_up: impl Fn(),
+        on_status: impl Fn(BootstrapStatus),
     ) -> Result<BootstrapInfo> {
         let base = relay_url.trim_end_matches('/');
         let info_url = format!("{base}/bootstrap/info");
+        let status_url = format!("{base}/bootstrap/status");
         let health_url = format!("{base}/healthz");
         let deadline = Instant::now() + BOOTSTRAP_POLL_TIMEOUT;
+        let auth_header = format!("Bearer {bootstrap_secret}");
         let mut relay_notified = false;
+        let mut last_status: Option<BootstrapStatus> = None;
 
         loop {
             if cancelled.load(Ordering::Acquire) {
                 return Err(Error::Cancelled);
             }
-            if !relay_notified
-                && let Ok(mut resp) = self.agent.get(&health_url).call()
-                && resp.status().as_u16() == 200
-            {
-                let text = read_body(&mut resp);
-                if text.trim() == "ok" {
-                    relay_notified = true;
-                    on_relay_up();
-                }
-            }
             if let Ok(mut resp) = self
                 .agent
                 .get(&info_url)
-                .header("Authorization", &format!("Bearer {bootstrap_secret}"))
+                .header("Authorization", &auth_header)
                 .call()
                 && resp.status().as_u16() == 200
             {
@@ -290,6 +321,44 @@ impl Client {
                     && !info.fingerprint.is_empty()
                 {
                     return Ok(info);
+                }
+            }
+            if let Ok(mut resp) = self
+                .agent
+                .get(&status_url)
+                .header("Authorization", &auth_header)
+                .call()
+                && resp.status().as_u16() == 200
+            {
+                let body = read_body(&mut resp);
+                if let Ok(status) = serde_json::from_str::<BootstrapStatus>(&body) {
+                    if status.phase == "failed" {
+                        let detail = status
+                            .error
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or_else(|| {
+                                if status.message.trim().is_empty() {
+                                    "cloud-init reported a failure".to_owned()
+                                } else {
+                                    status.message.clone()
+                                }
+                            });
+                        return Err(Error::BootstrapFailed(detail));
+                    }
+                    if last_status.as_ref() != Some(&status) {
+                        last_status = Some(status.clone());
+                        on_status(status);
+                    }
+                }
+            }
+            if !relay_notified
+                && let Ok(mut resp) = self.agent.get(&health_url).call()
+                && resp.status().as_u16() == 200
+            {
+                let text = read_body(&mut resp);
+                if text.trim() == "ok" {
+                    relay_notified = true;
+                    on_relay_up();
                 }
             }
             if Instant::now() >= deadline {
