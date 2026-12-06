@@ -259,7 +259,13 @@ extension RootView {
         let defaults = UserDefaults.standard
         // `-demo YES` explores the demo, as its button does, and
         // `-demoChat PANE` then opens one of its chats (`DemoData`).
-        if defaults.bool(forKey: "demo") { model.startDemo() }
+        if defaults.bool(forKey: "demo") {
+            model.startDemo()
+            if defaults.bool(forKey: "demoRelayRequest") {
+                model.agents.perform(1, .addRelay(endpoint: "https://relay.example.org", token: "simulated-listen-token"),
+                                     from: DemoData.studio, model: model)
+            }
+        }
         // `-demoChurn YES` has its computers report every 0.3 s, as live
         // ones do with each agent's status (`MenuScrollTests`).
         if defaults.bool(forKey: "demoChurn") {

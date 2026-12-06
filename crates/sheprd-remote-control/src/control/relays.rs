@@ -59,6 +59,12 @@ pub struct Shared {
     tokens: BTreeMap<String, BTreeMap<String, ListenToken>>,
 }
 
+// Phone offers are advertised as HTTPS-only for credentials. Preserve the
+// existing desktop-to-desktop policy for explicitly configured LAN relays.
+fn accepts_token(source: &str, endpoint: &Endpoint) -> bool {
+    !source.starts_with(PHONE_SOURCE) || endpoint.is_secure()
+}
+
 impl Shared {
     /// Takes `offer`'s relays in place of what its source shared before.
     /// Returns whether anything changed; refuses an offer it cannot keep
@@ -75,7 +81,7 @@ impl Shared {
                 relay: relay.clone(),
                 source,
             })?;
-            if !endpoint.is_secure() && offer.tokens.contains_key(&relay) {
+            if !accepts_token(source, &endpoint) && offer.tokens.contains_key(&relay) {
                 return Err(Error::InsecureToken);
             }
             if relays.len() < MAX_RELAYS && !relays.contains(&endpoint) {
@@ -151,9 +157,9 @@ impl Shared {
                 let tokens: BTreeMap<_, _> = tokens
                     .into_iter()
                     .filter(|(endpoint, _)| {
-                        relays
-                            .iter()
-                            .any(|relay| relay.is_secure() && relay.to_string() == *endpoint)
+                        relays.iter().any(|relay| {
+                            accepts_token(&source, relay) && relay.to_string() == *endpoint
+                        })
                     })
                     .collect();
                 (!tokens.is_empty()).then_some((source, tokens))
