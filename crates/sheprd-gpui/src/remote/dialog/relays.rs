@@ -203,8 +203,10 @@ impl PairingWindow {
         let save = move || Config::save_preference(Preference::Remote(Edit::Relays(relays)));
         // The window it was opened from writes and reloads the settings;
         // without one, the write alone, which the config watcher picks up.
+        // Never `save_preference`: it drops the write while a theme saves,
+        // and the pairing goes on as if the answer were saved.
         match self.owner.upgrade() {
-            Some(owner) => owner.update(cx, |view, cx| view.save_preference(save, cx)),
+            Some(owner) => owner.update(cx, |view, cx| view.write_preference(save, cx)),
             None => cx
                 .background_spawn(async move {
                     if let Err(error) = save() {
