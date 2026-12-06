@@ -77,7 +77,9 @@ final class NotificationService: UNNotificationServiceExtension {
         let alert = opened.alert
         content.title = alert.title
         content.subtitle = alert.subtitle
-        content.body = alert.body
+        // A suggested next message shows under the text, as its action only
+        // says "Send next step".
+        content.body = alert.shownBody
         content.threadIdentifier = AlertKeys.thread(computer: opened.computer.hex, pane: alert.pane)
         // The count is this computer's; the badge is every computer's.
         if let badge = alert.badge {
@@ -102,6 +104,7 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         if alert.kind.isTerminal { info[AlertKeys.terminal] = true }
         if let pull = alert.pullRequest { info[AlertKeys.pullRequest] = pull.url.absoluteString }
+        if let next = alert.nextStep { info[AlertKeys.next] = next }
         content.userInfo = info
         if alert.wizz {
             content.interruptionLevel = .timeSensitive
