@@ -115,7 +115,7 @@ settings-fleet-invite-card-description = { $machines } · { $count }대를 초�
 settings-fleet-invite-card-invite = { $count }대 초대
 settings-fleet-invite-card-later = 나중에
 settings-fleet-share-plain-card = 연결할 수 있는 일반 SSH 호스트 { $count }대가 플릿에 없습니다
-settings-fleet-share-plain-card-description = { $machines }. 공유하면 이 컴퓨터의 릴레이에서 사용자 서비스로 sheprd-relay-agent를 설치해, 플릿이 SSH로 연결할 수 있게 합니다.
+settings-fleet-share-plain-card-description = { $machines }. 공유하면 해당 호스트에 sheprd-relay-agent를 사용자 서비스로 설치해, 플릿이 이 컴퓨터의 릴레이를 거쳐 SSH로 연결할 수 있게 합니다.
 settings-fleet-share-plain-card-share = { $count ->
     [1] 공유
    *[other] { $count }대 모두 공유
