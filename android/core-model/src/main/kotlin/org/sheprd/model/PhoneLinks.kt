@@ -43,7 +43,7 @@ data class PhoneLink(
         // A reason in free text may name a host: only fixed words leave.
         reason = when (status) {
             "relay_banned" -> "A relay banned this phone's network address"
-            "offline" -> reason?.takeIf { it.startsWith("No address answered") } ?: "No address answered"
+            "offline" -> reason?.let(::offlineCategory) ?: "Connection failed"
             else -> null
         },
     )
@@ -56,6 +56,13 @@ data class PhoneLink(
         )
 
         fun category(reason: String): String = if (reason in CATEGORIES) reason else "Failed"
+
+        private val OFFLINE_FIXED = setOf("The connection closed", "The connection failed")
+        private val TRIED = Regex("""No address answered \(\d+ tried\)""")
+
+        /** An offline reason as it may go out to another computer: a fixed phrase, matched whole, else a neutral word. */
+        fun offlineCategory(reason: String): String =
+            if (reason in OFFLINE_FIXED || TRIED.matches(reason)) reason else "Connection failed"
     }
 }
 

@@ -169,6 +169,8 @@ class PhoneLinksTests {
         assertEquals("A relay banned this phone's network address", banned.reason)
         assertEquals("Failed", banned.attempts.first().reason)
         val offline = PhoneLink(name = "m4max", status = "offline", reason = "10.0.0.19: refused").redacted()
-        assertEquals("No address answered", offline.reason)
+        assertEquals("Connection failed", offline.reason)
+        assertEquals("No address answered (5 tried)", PhoneLink(name = "a", status = "offline", reason = "No address answered (5 tried)").redacted().reason)
+        assertEquals("Connection failed", PhoneLink(name = "a", status = "offline", reason = "No address answered (5 tried): 10.0.0.19").redacted().reason)
     }
 }

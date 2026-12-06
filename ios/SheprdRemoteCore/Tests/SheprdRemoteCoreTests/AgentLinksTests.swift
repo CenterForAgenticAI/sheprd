@@ -94,6 +94,12 @@ struct AgentLinksRedactionTests {
         #expect(banned.reason == "A relay banned this phone's network address")
         #expect(banned.attempts.first?.reason == "Failed")
         let offline = AgentLink(name: "m4max", device: "d1", status: .offline(reason: "The connection to 10.0.0.19 failed")).redacted()
-        #expect(offline.reason == "No address answered")
+        #expect(offline.reason == "Connection failed")
+        let closed = AgentLink(name: "m4max", device: "d1", status: .offline(reason: "The connection closed")).redacted()
+        #expect(closed.reason == "The connection closed")
+        let tried = AgentLink(name: "m4max", device: "d1", status: .offline(reason: "No address answered (5 tried)")).redacted()
+        #expect(tried.reason == "No address answered (5 tried)")
+        let enriched = AgentLink(name: "m4max", device: "d1", status: .offline(reason: "No address answered (5 tried): 10.0.0.19")).redacted()
+        #expect(enriched.reason == "Connection failed")
     }
 }

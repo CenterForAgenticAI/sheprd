@@ -86,7 +86,7 @@ public struct AgentLink: Codable, Hashable, Sendable {
         // A reason in free text may name a host: only fixed words leave.
         link.reason = switch status {
         case "relay_banned": "A relay banned this phone's network address"
-        case "offline": reason.flatMap { $0.hasPrefix("No address answered") ? $0 : nil } ?? "No address answered"
+        case "offline": reason.map(Self.offlineCategory) ?? "Connection failed"
         default: nil
         }
         return link
@@ -97,6 +97,14 @@ public struct AgentLink: Codable, Hashable, Sendable {
         "Timed out", "Refused", "Name not found", "No network", "Connection lost", "Certificate refused",
         AddressAttempt.anotherComputer,
     ]
+
+    /// An offline reason as it may go out to another computer: one of the
+    /// link's own fixed phrases, matched whole, else a neutral word.
+    static func offlineCategory(_ reason: String) -> String {
+        let fixed: Set = ["The connection closed", "The connection failed"]
+        if fixed.contains(reason) || reason.wholeMatch(of: /No address answered \(\d+ tried\)/) != nil { return reason }
+        return "Connection failed"
+    }
 
     static func category(_ reason: String) -> String {
         categories.contains(reason) ? reason : "Failed"
