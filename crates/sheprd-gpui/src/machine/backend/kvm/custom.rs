@@ -265,13 +265,19 @@ impl QemuCustomConfig {
         }
         if self.machine.trim().is_empty()
             || self.machine.contains(',')
+            || self.machine.contains('=')
             || self.machine.contains(' ')
+            || self.machine.chars().any(char::is_control)
         {
             return Err(invalid(
                 "machine type must be a single QEMU machine name".to_owned(),
             ));
         }
-        if self.cpu.trim().is_empty() || self.cpu.contains(' ') {
+        validate_machine_opts(&self.machine_opts, &path)?;
+        if self.cpu.trim().is_empty()
+            || self.cpu.contains(' ')
+            || self.cpu.chars().any(char::is_control)
+        {
             return Err(invalid(
                 "cpu must be a single QEMU CPU specification".to_owned(),
             ));
@@ -301,6 +307,66 @@ impl QemuCustomConfig {
         validate_extra_args(&self.extra_args, &path)?;
         Ok(())
     }
+}
+
+/// Strict allowlist of hardware/acceleration option keys permitted in
+/// `machine_opts` (blocking file/backend-loading machine options such as
+/// `kernel=`, `initrd=`, `dtb=`, `firmware=`, and `memory-backend=`).
+const ALLOWED_MACHINE_OPT_KEYS: &[&str] = &[
+    "accel",
+    "acpi",
+    "gic-version",
+    "highmem",
+    "hpet",
+    "iommu",
+    "kernel-irqchip",
+    "sata",
+    "smm",
+    "usb",
+    "vmport",
+];
+const MAX_MACHINE_OPTS: usize = 16;
+
+fn validate_machine_opts(opts: &[String], config_path: &Path) -> Result<()> {
+    let invalid = |reason: String| Error::InvalidMetadata {
+        path: config_path.to_owned(),
+        reason,
+    };
+    if opts.len() > MAX_MACHINE_OPTS {
+        return Err(invalid(format!(
+            "at most {MAX_MACHINE_OPTS} machine_opts are allowed"
+        )));
+    }
+    for opt in opts {
+        if opt.trim().is_empty()
+            || opt.contains(',')
+            || opt.contains(' ')
+            || opt.contains('/')
+            || opt.contains('\\')
+            || opt.chars().any(char::is_control)
+        {
+            return Err(invalid(format!(
+                "machine_opts entry `{opt}` contains disallowed characters"
+            )));
+        }
+        let Some((key, val)) = opt.split_once('=') else {
+            return Err(invalid(format!(
+                "machine_opts entry `{opt}` must be a key=value option"
+            )));
+        };
+        let key_lower = key.to_ascii_lowercase();
+        if !ALLOWED_MACHINE_OPT_KEYS.contains(&key_lower.as_str()) {
+            return Err(invalid(format!(
+                "machine option `{key}` is not allowed in machine_opts"
+            )));
+        }
+        if val.is_empty() {
+            return Err(invalid(format!(
+                "machine option `{key}` is missing a value"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Allowed extensions for absolute read-only media paths (installer ISOs and
@@ -345,10 +411,32 @@ pub(crate) fn resolve_firmware_code_path(
         });
     }
     if raw.is_absolute() {
+        validate_canonical_extension(raw, ALLOWED_FIRMWARE_EXTS, config_path, "firmware.code")?;
         Ok(raw.to_path_buf())
     } else {
         resolve_relative_in_folder(folder, code, config_path)
     }
+}
+
+fn validate_canonical_extension(
+    path: &Path,
+    allowed: &[&str],
+    config_path: &Path,
+    label: &str,
+) -> Result<()> {
+    if let Ok(resolved) = fs::canonicalize(path)
+        && !has_allowed_extension(&resolved, allowed)
+    {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: format!(
+                "{label} `{}` resolves to `{}` without an allowed image extension",
+                path.display(),
+                resolved.display()
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Resolves a drive path from `qemu.json`. Writable drives must stay inside
@@ -388,6 +476,12 @@ pub(crate) fn resolve_drive_path(
                 ),
             });
         }
+        validate_canonical_extension(
+            raw,
+            ALLOWED_ABSOLUTE_MEDIA_EXTS,
+            config_path,
+            "absolute read-only drive",
+        )?;
         return Ok(raw.to_path_buf());
     }
     resolve_relative_in_folder(folder, &drive.file, config_path)
@@ -406,7 +500,32 @@ pub(crate) fn resolve_relative_in_folder(
         });
     }
     validate_no_parent_traversal(raw, config_path)?;
-    Ok(folder.join(raw))
+    // Reject symlinks on any existing component inside the machine folder so
+    // an imported VM bundle cannot point a drive or NVRAM file outside `folder`.
+    let mut cursor = folder.to_path_buf();
+    for component in raw.components() {
+        cursor.push(component);
+        if let Ok(meta) = fs::symlink_metadata(&cursor)
+            && meta.file_type().is_symlink()
+        {
+            return Err(Error::InvalidMetadata {
+                path: config_path.to_owned(),
+                reason: format!("path `{relative}` must not traverse or target a symlink"),
+            });
+        }
+    }
+    let joined = folder.join(raw);
+    if joined.exists()
+        && let (Ok(canon_folder), Ok(canon_target)) =
+            (fs::canonicalize(folder), fs::canonicalize(&joined))
+        && !canon_target.starts_with(&canon_folder)
+    {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: format!("path `{relative}` resolves outside the machine folder"),
+        });
+    }
+    Ok(joined)
 }
 
 fn validate_no_parent_traversal(path: &Path, config_path: &Path) -> Result<()> {
@@ -699,5 +818,41 @@ mod tests {
         let resolved_rel =
             resolve_firmware_code_path(dir.path(), "OVMF_CODE.fd", &dir.path().join(FILE));
         assert_eq!(resolved_rel.ok(), Some(dir.path().join("OVMF_CODE.fd")));
+
+        // `machine_opts` rejects file-loading options while allowing safe hardware flags.
+        for bad_opt in [
+            "kernel=/home/user/.ssh/id_rsa",
+            "initrd=/etc/passwd",
+            "dtb=/tmp/evil.dtb",
+            "memory-backend=mem0",
+            "smm=on,kernel=/etc/passwd",
+        ] {
+            let mut bad = QemuCustomConfig::starter(GuestArch::X86_64, None);
+            bad.machine_opts = vec![bad_opt.to_owned()];
+            assert!(bad.validate(dir.path()).is_err(), "{bad_opt}");
+        }
+        let mut good_opts = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        good_opts.machine_opts = vec!["smm=on".to_owned(), "vmport=off".to_owned()];
+        assert!(good_opts.validate(dir.path()).is_ok());
+
+        // Symlinked drive and firmware vars escaping the VM folder are rejected.
+        let outside = tempfile::tempdir().ok();
+        let Some(outside) = outside else { return };
+        let secret = outside.path().join("id_rsa");
+        assert!(fs::write(&secret, b"secret").is_ok());
+        let link_disk = dir.path().join("disk.img");
+        assert!(std::os::unix::fs::symlink(&secret, &link_disk).is_ok());
+        let symlink_cfg = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        assert!(symlink_cfg.validate(dir.path()).is_err());
+        let _ = fs::remove_file(&link_disk);
+
+        // Symlinked absolute `.iso` pointing to a non-image secret file is rejected.
+        let fake_iso = outside.path().join("fake.iso");
+        assert!(std::os::unix::fs::symlink(&secret, &fake_iso).is_ok());
+        let fake_iso_cfg = QemuCustomConfig::starter(
+            GuestArch::X86_64,
+            Some(fake_iso.to_string_lossy().into_owned()),
+        );
+        assert!(fake_iso_cfg.validate(dir.path()).is_err());
     }
 }
