@@ -62,14 +62,6 @@ impl super::CoreTerminals {
             ..Self::default()
         }
     }
-
-    /// Whether the tab numbered `number` runs tmux terminals, so it is
-    /// tmux's rather than herdr-core's; false for a tab this window lacks.
-    pub(crate) fn tab_runs_tmux(&self, number: u64) -> bool {
-        self.tabs.iter().any(|(tab, shown)| {
-            tab.number() == number && shown.panes.terminals().into_iter().any(TerminalId::is_tmux)
-        })
-    }
 }
 
 /// Whether a failed kill did not reach its backend and should be retried once

@@ -4,6 +4,7 @@
 //! Usage and the pull request are not offered yet, so those topics read as
 //! empty.
 
+use crate::browser::{Location, Store};
 use crate::{
     SheprdWindow,
     chat::{
@@ -40,6 +41,7 @@ pub(crate) const MAX_CHAT_ITEMS: usize = 512;
 impl SheprdWindow {
     pub(crate) fn mods_state(&self, window: &Window, cx: &App) -> State {
         let mut state = State::default();
+        let store = cx.try_global::<Store>();
         // A kept workspace's tabs are the app's: the one shown is the
         // active group's.
         let kept_tab = self
@@ -96,7 +98,7 @@ impl SheprdWindow {
                                 id: tab.id.clone(),
                                 name: tab.label.clone(),
                                 focused: tab.focused || shown == Some(tab.id.as_str()),
-                                backend: self.tab_backend(keeper, &tab.id),
+                                backend: tab_backend(store, keeper, &tab.id),
                             })
                             .collect(),
                     });
@@ -317,17 +319,24 @@ fn pr_tone_name(tone: PrTone) -> String {
     .to_owned()
 }
 
-impl SheprdWindow {
-    /// What runs a tab's terminals: Herdr 1 for its own tabs; for the
-    /// app's, tmux when its panes are tmux's, else herdr-core.
-    fn tab_backend(&self, keeper: SessionKeeper, tab: &str) -> Backend {
-        match keeper {
-            SessionKeeper::Herdr1 => Backend::Herdr,
-            SessionKeeper::App => match tab.parse() {
-                Ok(number) if self.core_terminals.tab_runs_tmux(number) => Backend::Tmux,
-                _ => Backend::Core,
-            },
+/// What runs a tab's terminals: Herdr 1 for its own tabs; for the app's,
+/// tmux when its saved panes are tmux's, else herdr-core. Read from the
+/// saved tab, so a workspace this window has not opened yet reads right.
+pub(super) fn tab_backend(store: Option<&Store>, keeper: SessionKeeper, tab: &str) -> Backend {
+    let runs_tmux = || {
+        let number: u64 = tab.parse().ok()?;
+        let saved = store?.tabs().find(|saved| saved.id.number() == number)?;
+        match saved.location.as_ref()? {
+            Location::CoreTerminal { panes, .. } => {
+                Some(panes.terminals().into_iter().any(TerminalId::is_tmux))
+            }
+            _ => None,
         }
+    };
+    match keeper {
+        SessionKeeper::Herdr1 => Backend::Herdr,
+        SessionKeeper::App if runs_tmux() == Some(true) => Backend::Tmux,
+        SessionKeeper::App => Backend::Core,
     }
 }
 
