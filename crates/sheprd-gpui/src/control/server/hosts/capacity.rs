@@ -38,7 +38,7 @@ pub(super) fn reply(view: &SheprdWindow, range: Range, now: SystemTime) -> Respo
         Some("This app keeps no capacity history".to_owned())
     } else if hosts.is_empty() {
         Some("No device has a host to sample".to_owned())
-    } else if !view.config.record_capacity && !view.config.show_system_load {
+    } else if !view.config.record_capacity {
         Some("Recording is off (record_capacity = false); this is what was saved".to_owned())
     } else if !recorded {
         Some(

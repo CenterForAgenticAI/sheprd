@@ -99,9 +99,11 @@ pub(crate) fn judge(track: &Track, now: u64) -> Judgement {
         .count();
     let recent = |values: &[Option<u8>]| mean(&values[values.len().saturating_sub(14)..]);
     let (cpu, memory) = (recent(&days.cpu), recent(&days.memory));
-    let seen_recently = days.cpu[days.cpu.len().saturating_sub(14)..]
+    let from = days.cpu.len().saturating_sub(14);
+    let seen_recently = days.cpu[from..]
         .iter()
-        .flatten()
+        .zip(&days.memory[from..])
+        .filter(|(c, m)| c.is_some() || m.is_some())
         .count();
     if seen_recently < LEAST_DAYS {
         return Judgement {

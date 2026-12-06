@@ -40,6 +40,7 @@ impl SheprdWindow {
     /// while they are shown, recorded for the capacity history, a Devices
     /// overview is open, or a host picker ranks hosts by them.
     pub(super) fn update_system_load(&mut self) -> bool {
+        crate::capacity::set_recording(self.config.record_capacity);
         if !self.config.show_system_load
             && !self.config.record_capacity
             && !self.config.gpu_sampled()

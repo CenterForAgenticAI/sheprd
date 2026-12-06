@@ -27,7 +27,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::PathBuf,
-    sync::{Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{
+        Mutex, MutexGuard, OnceLock, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -70,6 +73,15 @@ pub(crate) struct Capacity {
 
 static STORE: OnceLock<Mutex<Capacity>> = OnceLock::new();
 
+/// Whether samples are kept: `record_capacity`, as the windows last set it.
+/// Hosts can still be sampled for the status bar or Devices with it off.
+static RECORDING: AtomicBool = AtomicBool::new(true);
+
+/// Turns recording on or off; samples taken while off are dropped.
+pub(crate) fn set_recording(on: bool) {
+    RECORDING.store(on, Ordering::Relaxed);
+}
+
 /// The store, once installed; tests and fixtures have none, and record
 /// nothing.
 fn store() -> Option<MutexGuard<'static, Capacity>> {
@@ -97,6 +109,9 @@ pub(crate) fn key(host: &Host) -> String {
 
 /// Records one sample of `host`, on its worker's thread.
 pub(crate) fn record(host: &Host, sample: &crate::system_load::Sample, now: SystemTime) {
+    if !RECORDING.load(Ordering::Relaxed) {
+        return;
+    }
     let Some(mut store) = store() else {
         return;
     };

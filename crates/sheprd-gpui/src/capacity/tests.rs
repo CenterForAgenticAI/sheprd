@@ -148,6 +148,24 @@ fn a_climbing_host_is_tight_and_projected_to_fill() {
 }
 
 #[test]
+fn a_host_reporting_only_memory_is_still_judged() {
+    let mut track = Track::default();
+    for day in 0..10u64 {
+        track.record(NOW - (9 - day) * SLOTS_PER_DAY, None, Some(95.));
+    }
+    let judgement = judge(&track, NOW);
+    assert_eq!(judgement.verdict, Verdict::Upgrade);
+    assert_eq!(
+        judgement.reason,
+        Reason::Full {
+            metric: Metric::Memory,
+            days: 10,
+            of: 10,
+        }
+    );
+}
+
+#[test]
 fn a_quiet_host_has_headroom() {
     let days: Vec<(f32, f32)> = (0..10).map(|_| (20., 30.)).collect();
     let judgement = judge(&daily(&days), NOW);

@@ -94,7 +94,7 @@ impl SheprdWindow {
             });
         let mut body = div().p_5().flex().flex_col().gap_5();
         if machines_shown {
-            let recording = self.config.record_capacity || self.config.show_system_load;
+            let recording = self.config.record_capacity;
             body = body.child(machines::body(&look, &self.machines, recording));
         } else if !self.config.usage.show {
             body = body.child(

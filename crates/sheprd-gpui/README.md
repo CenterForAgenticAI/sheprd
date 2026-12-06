@@ -2878,10 +2878,11 @@ days are recorded, it adds how many months the climb of the last 90 days
 leaves before 95%. **Headroom** is below both. A device with fewer than three
 days recorded in the last two weeks shows **Collecting**.
 
-Recording follows the load sampling, which `show_system_load` keeps on for
-every connected host; top-level `record_capacity = true`, the default, keeps
-it on with the status bar's load hidden. `record_capacity = false` stops
-recording and keeps what is saved. `sheprd capacity` prints the same
+Top-level `record_capacity` turns recording on or off. Unset, it follows
+`show_system_load`, so turning the load display off still stops all
+sampling. `record_capacity = true` keeps every connected host sampled and
+recorded with the load hidden; `record_capacity = false` stops recording,
+keeps what is saved, and leaves the load display as it is. `sheprd capacity` prints the same
 history for scripts.
 
 ## Orchestrator

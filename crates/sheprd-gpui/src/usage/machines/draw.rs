@@ -248,6 +248,18 @@ fn line_chart(theme: &Theme, series: Vec<(Vec<Option<u8>>, u32)>, height: f32) -
                         builder.move_to(at);
                         pen = true;
                     }
+                    // A reading with no neighbor has no line: a dot shows it.
+                    let next = values.get(index + 1).copied().flatten();
+                    let previous = index.checked_sub(1).and_then(|i| values[i]);
+                    if next.is_none() && previous.is_none() {
+                        window.paint_quad(
+                            fill(
+                                Bounds::new(at - point(px(1.5), px(1.5)), size(px(3.), px(3.))),
+                                rgb(*color),
+                            )
+                            .corner_radii(px(1.5)),
+                        );
+                    }
                 }
                 if drawn && let Ok(path) = builder.build() {
                     window.paint_path(path, rgb(*color));
