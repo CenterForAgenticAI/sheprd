@@ -201,7 +201,7 @@ fn an_html_file_a_tool_wrote_offers_a_preview(cx: &mut TestAppContext) {
 
 #[cfg(any(target_os = "macos", windows))]
 #[gpui::test]
-fn a_live_page_fits_its_content_and_puts_its_results_in_the_message_box(cx: &mut TestAppContext) {
+fn a_live_page_fits_its_content_and_holds_its_result_for_a_click(cx: &mut TestAppContext) {
     use crate::browser::PostedFrom;
     let (view, _peer, cx) = open(cx, ConnectTarget::Local);
     let program = Program::new();
@@ -218,9 +218,7 @@ fn a_live_page_fits_its_content_and_puts_its_results_in_the_message_box(cx: &mut
         chat.remeasure(key.entry);
     });
     let post = |body: &str, from: PostedFrom, cx: &mut VisualTestContext| {
-        view.update_in(cx, |view, window, cx| {
-            view.chat_page_posted(id, body, from, window, cx);
-        });
+        view.update(cx, |view, cx| view.chat_page_posted(id, body, from, cx));
     };
     let height = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| {
@@ -254,24 +252,25 @@ fn a_live_page_fits_its_content_and_puts_its_results_in_the_message_box(cx: &mut
         "a frame it embeds is not heard"
     );
 
+    // A result waits on the page's bar, a newer in place of an older, and
+    // reaches the message box only from the person's click.
+    post(r#"{"kind":"size","height":150}"#, PostedFrom::Preview, cx);
+    poll(&view, &program, cx);
     let sent = r#"{"kind":"send","summary":"Picked B","data":{"variant":"B"}}"#;
     post(sent, PostedFrom::Elsewhere, cx);
-    assert_eq!(composer(cx), "");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-page-add-result").is_none());
     post(sent, PostedFrom::Preview, cx);
-    let typed = composer(cx);
-    assert!(
-        typed.starts_with("The page sent a result: \"Picked B\""),
-        "{typed}"
-    );
-    assert!(typed.contains(r#"{"variant":"B"}"#), "{typed}");
     post(
         r#"{"kind":"send","summary":"Then C"}"#,
         PostedFrom::Preview,
         cx,
     );
-    let typed = composer(cx);
-    assert!(
-        typed.contains("Picked B") && typed.ends_with("\"Then C\""),
-        "{typed}"
-    );
+    poll(&view, &program, cx);
+    assert_eq!(composer(cx), "", "nothing is typed for the person");
+    let add = cx.debug_bounds("chat-page-add-result").unwrap();
+    cx.simulate_click(add.center(), Modifiers::default());
+    assert_eq!(composer(cx), "The page sent a result: \"Then C\"");
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("chat-page-add-result").is_none());
 }

@@ -226,6 +226,7 @@ chat-page-opened = Opened the page in your browser
 # $host is an SSH host's name.
 chat-page-remote = That page is on { $host }; open it there to see it
 chat-page-failed = The page could not be shown: { $error }
+chat-page-add-result = Add result to message
 chat-result-added = Added a result to your message; send it when ready
 chat-result-no-composer = A result came in, but this chat has no message box to put it in
 chat-luau-title = Luau component

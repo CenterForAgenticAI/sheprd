@@ -148,6 +148,7 @@ chat-page-opening = 正在打开页面…
 chat-page-opened = 已在浏览器中打开页面
 chat-page-remote = 此页面位于{ $host }，请在该主机上打开
 chat-page-failed = 无法显示页面：{ $error }
+chat-page-add-result = 将结果添加到消息
 chat-result-added = 已把结果放入你的消息，准备好后发送
 chat-result-no-composer = 收到了结果，但此聊天没有可放入结果的消息框
 chat-luau-title = Luau 组件

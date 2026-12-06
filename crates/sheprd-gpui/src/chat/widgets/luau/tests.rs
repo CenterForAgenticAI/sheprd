@@ -166,3 +166,37 @@ fn a_reload_ignores_what_the_earlier_run_still_reports() {
     assert!(sent.is_empty(), "{sent:?}");
     assert_eq!(text_of(&settle(&mut components, key(0)).0), "count 0");
 }
+
+#[test]
+fn only_a_click_sends_a_result_not_a_timer() {
+    let ticking: Arc<str> = r#"local ui = require("@herdr/ui")
+return herdr.mod {
+  update = function(state, msg)
+    if msg == "start" then return state, { herdr.timer(1, "tick") } end
+    state.ticked = true
+    return state, { herdr.send("tick") }
+  end,
+  view = function(state) return ui.text(state.ticked and "ticked" or "idle") end,
+}"#
+    .into();
+    let mut components = Components::default();
+    components.show(key(0), &ticking);
+    settle(&mut components, key(0));
+    message(&mut components, key(0), "start");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut sent = Vec::new();
+    loop {
+        let (_, more) = components.poll();
+        sent.extend(more);
+        let ticked = matches!(
+            &components.slots.borrow()[&key(0)].shown,
+            Shown::Drawn(Some(Node::Text(text))) if text.text == "ticked"
+        );
+        if ticked {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the timer never fired");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(sent.is_empty(), "a timer's send is dropped: {sent:?}");
+}

@@ -1,12 +1,15 @@
 //! What a page live in a chat message posts: how tall its content is, which
-//! the message fits, and results it sends with `herdr.send`, which go in the
-//! chat's message box (`super::super::results`).
+//! the message fits, and results it sends with `herdr.send`. A result waits
+//! on the page's bar, a newer one in place of an older, until the person
+//! adds it to the message box (`super::super::results`): a page's script
+//! may send without anyone clicking, and must not take the keyboard or fill
+//! the message box by itself.
 
 use crate::{
     SheprdWindow,
     browser::{ChatPagePost, PostedFrom, TabId},
 };
-use gpui::{Context, Window};
+use gpui::Context;
 
 impl SheprdWindow {
     /// Applies what the chat page `id` posted. Only the local page's own
@@ -17,7 +20,6 @@ impl SheprdWindow {
         id: TabId,
         body: &str,
         from: PostedFrom,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if from != PostedFrom::Preview {
@@ -46,8 +48,10 @@ impl SheprdWindow {
                 }
             }
             ChatPagePost::Sent(result) => {
-                let pane_id = pane.target.pane_id.clone();
-                self.add_chat_result(&pane_id, result, window, cx);
+                if let Some(page) = pane.pages.iter_mut().find(|page| page.id == id) {
+                    page.result = Some(result);
+                    cx.notify();
+                }
             }
         }
     }

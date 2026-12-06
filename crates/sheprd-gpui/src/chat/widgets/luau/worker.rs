@@ -107,7 +107,7 @@ impl Worker {
                     source,
                     reply,
                 }) => self.load((owner, run), &source, reply),
-                Some(Job::Message { owner, msg }) => self.update(&owner, &msg),
+                Some(Job::Message { owner, msg }) => self.update(&owner, &msg, true),
                 Some(Job::Forget { chat }) => self.running.retain(|owner, _| owner.chat != chat),
                 None => {}
             }
@@ -136,7 +136,7 @@ impl Worker {
             })
             .collect();
         for (owner, msg) in due {
-            self.update(&owner, &msg);
+            self.update(&owner, &msg, false);
         }
     }
 
@@ -183,7 +183,9 @@ impl Worker {
         }
     }
 
-    fn update(&mut self, owner: &Owner, msg: &Data) {
+    /// Runs `update` with `msg`; `from_user` when a click in the chat sent
+    /// it rather than a timer.
+    fn update(&mut self, owner: &Owner, msg: &Data, from_user: bool) {
         let Some(running) = self.running.get_mut(owner) else {
             return;
         };
@@ -202,13 +204,15 @@ impl Worker {
                 Effect::Timer { after, msg } if running.timers.len() < MAX_TIMERS => {
                     running.timers.push((Instant::now() + after, msg));
                 }
-                Effect::Send { summary, data } => {
+                // Only a click sends, so a timer cannot fill the message
+                // box or take the keyboard while the person is elsewhere.
+                Effect::Send { summary, data } if from_user => {
                     let sent = Outcome::Sent { run, summary, data };
                     let _ = running.reply.send(sent);
                 }
                 // A component only draws in its message: it cannot run the
                 // app's commands, and its spare timers are dropped.
-                Effect::Run(_) | Effect::Timer { .. } => {}
+                Effect::Run(_) | Effect::Timer { .. } | Effect::Send { .. } => {}
             }
         }
         let tree = running

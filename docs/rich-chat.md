@@ -651,9 +651,11 @@ the app quits.
 A live page starts 420 points tall, then fits its content between 96 and 900
 points and scrolls past that. A script Sheprd adds reports the height. When
 the page calls `herdr.send(summary, data)`, for example to report the variant
-the person picked, the result goes in the chat's message box below anything
-already typed, for the person to review and send. A page cannot prompt the
-agent by itself, and frames it embeds from the web cannot send at all.
+the person picked, **Add result to message** appears on the page's bar, a
+newer result replacing an older one. Clicking it puts the result in the chat's
+message box below anything already typed, for the person to review and send.
+A page cannot type into the message box or prompt the agent by itself, and
+frames it embeds from the web cannot send at all.
 
 ```sh
 sheprd config set chat.wrap_code true
@@ -762,7 +764,8 @@ a mod's main chunk, `herdr.mod { init, update, view }`, drawn with the
 [mod elements](mods.md) (rows, text, buttons, toggles, meters, and the rest).
 A button's or toggle's `msg` goes to the component's `update`, and
 `herdr.timer` works as it does in mods. `herdr.send(summary, data)` returned
-from `update` puts a result in the chat's message box for the person to send.
+from `update` after a click puts a result in the chat's message box for the
+person to send; one returned after a timer is dropped.
 A component runs in the mods' sandbox with the same budgets per call, on one
 shared thread, and sees no app state; `herdr.run` does nothing there. A message
 holds at most four cards and components together, and a component's source

@@ -105,7 +105,8 @@ return herdr.mod({
     palette command may run one; from a timer it is ignored and logged.
   - `herdr.timer(seconds, msg)` sends `msg` once, after 1 to 86400 seconds.
   - `herdr.send(summary, data)` hands the chat a result. Only a component an
-    agent draws in a chat message has a chat to send to (see `sheprd-luau` in
+    agent draws in a chat message has a chat to send to, and only after a
+    click (see `sheprd-luau` in
     [Rich chat](rich-chat.md)); in a mod it is ignored and logged.
 - `view(state, app)` returns the tree to draw, or `nil` to draw nothing. It runs when a watched topic
   changes or `update` ran, at most ten times a second.

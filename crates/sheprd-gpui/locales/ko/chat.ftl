@@ -140,6 +140,7 @@ chat-page-opening = 페이지를 여는 중…
 chat-page-opened = 브라우저에서 페이지를 열었습니다
 chat-page-remote = 이 페이지는 { $host }에 있습니다. 보려면 그곳에서 여세요
 chat-page-failed = 페이지를 보여 주지 못했습니다: { $error }
+chat-page-add-result = 결과를 메시지에 추가
 chat-result-added = 결과를 메시지에 넣었습니다. 준비되면 보내세요
 chat-result-no-composer = 결과가 왔지만, 이 채팅에는 결과를 넣을 메시지 상자가 없습니다
 chat-luau-title = Luau 컴포넌트
