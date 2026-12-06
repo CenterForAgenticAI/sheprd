@@ -226,10 +226,11 @@ fn the_shipped_chat_rail_works() {
             .any(|node| matches!(node, Node::Divider))
     );
 
-    // Pull requests auto-folds while busy; the first click must unfold it immediately
-    // and expose localized aria_label and expanded state for screen readers.
-    let Node::Column(pr_col) = &root.children[2] else {
-        panic!("expected pull requests section");
+    // Pull requests leads the rail and auto-folds while busy; the first click
+    // must unfold it immediately and expose localized aria_label and expanded
+    // state for screen readers.
+    let Node::Column(pr_col) = &root.children[0] else {
+        panic!("expected pull requests section first");
     };
     assert_eq!(pr_col.children.len(), 1, "folded while busy");
     let Node::Row(pr_header) = &pr_col.children[0] else {
@@ -244,8 +245,8 @@ fn the_shipped_chat_rail_works() {
     let Some(Node::Column(unfolded_root)) = module.view(&full, now).unwrap() else {
         panic!("expected unfolded root");
     };
-    let Node::Column(pr_col_open) = &unfolded_root.children[2] else {
-        panic!("expected pull requests section");
+    let Node::Column(pr_col_open) = &unfolded_root.children[0] else {
+        panic!("expected pull requests section first");
     };
     assert_eq!(pr_col_open.children.len(), 2, "unfolded on first click");
     let Node::Row(pr_header_open) = &pr_col_open.children[0] else {

@@ -400,15 +400,16 @@ impl SheprdWindow {
         let files = self.render_chat_rail_changed(chat, busy, cx);
         let pull_requests = self.render_chat_rail_pull_requests(chat, busy, cx);
         let mut sections: Vec<Div> = Vec::new();
-        // Pull requests and running work lead so auto-folding Plan/Changed on
-        // busy transitions never shifts active Stop controls under the cursor.
+        // Match the Session (Luau) rail order: PR -> Plan -> Work -> Changed.
+        // Plan stays open while busy, so Work and its Stop controls never
+        // shift under the cursor on busy transitions.
         if let Some(pull_requests) = pull_requests {
             sections.push(pull_requests);
         }
-        sections.extend(work);
         if let Some(plan) = plan {
             sections.push(plan);
         }
+        sections.extend(work);
         if let Some(files) = files {
             sections.push(files);
         }

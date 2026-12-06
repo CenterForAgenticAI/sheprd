@@ -258,3 +258,71 @@ fn huge_agent_plans_are_capped_in_chat_mod_state(cx: &mut TestAppContext) {
         });
     });
 }
+
+#[gpui::test]
+fn both_luau_and_classic_rails_order_pr_plan_work_changed(cx: &mut TestAppContext) {
+    use sheprd_chat_protocol::{
+        PlanEntry, PlanStatus, PullRequest, PullRequestAction, Tool, ToolContent, ToolKind,
+        ToolStatus,
+    };
+
+    for mode in [
+        crate::config::ChatRailMode::Luau,
+        crate::config::ChatRailMode::Classic,
+    ] {
+        let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+        view.update(cx, |window, _| {
+            window.config.chat.rail = mode.clone();
+        });
+        let program = Program::new();
+        let edit = Entry {
+            id: EntryId(2),
+            kind: EntryKind::Tool(Tool {
+                call_id: "edit-1".into(),
+                content: vec![ToolContent::Diff {
+                    path: "/work/src/lib.rs".into(),
+                    old: Some("a\n".into()),
+                    new: "b\n".into(),
+                }],
+                kind: ToolKind::Edit,
+                locations: Vec::new(),
+                parent: None,
+                started_ms: None,
+                status: ToolStatus::Completed,
+                title: "Edit".into(),
+            }),
+        };
+        let work = vec![activity("shell", ActivityKind::Shell, false)];
+        let ServerMessage::Snapshot {
+            cursor,
+            mut transcript,
+        } = snapshot(work, false)
+        else {
+            unreachable!("snapshot returns a Snapshot");
+        };
+        transcript.entries.push(edit);
+        transcript.plan = vec![PlanEntry {
+            content: "Ship unified order".into(),
+            priority: Default::default(),
+            status: PlanStatus::InProgress,
+        }];
+        let mut pull =
+            PullRequest::parse("https://github.com/sheprd-labs/sheprd/pull/1955").unwrap();
+        pull.actions = vec![PullRequestAction::Created];
+        transcript.pull_requests = vec![pull];
+        let _stream = attach_with(
+            &view,
+            &program,
+            ServerMessage::Snapshot { cursor, transcript },
+            cx,
+        );
+
+        let pr = cx.debug_bounds("chat-rail-section-5").unwrap();
+        let plan = cx.debug_bounds("chat-rail-section-3").unwrap();
+        let shells = cx.debug_bounds("chat-rail-section-1").unwrap();
+        let changed = cx.debug_bounds("chat-rail-section-4").unwrap();
+        assert!(pr.top() < plan.top(), "{mode:?}: PR above Plan");
+        assert!(plan.top() < shells.top(), "{mode:?}: Plan above Work");
+        assert!(shells.top() < changed.top(), "{mode:?}: Work above Changed");
+    }
+}

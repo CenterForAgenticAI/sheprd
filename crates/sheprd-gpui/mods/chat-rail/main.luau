@@ -430,8 +430,8 @@ return herdr.mod({
 			end
 		end
 
-		add(plan_section(state, chat))
 		add(pull_requests_section(state, chat))
+		add(plan_section(state, chat))
 		add(
 			work_section(
 				state,
