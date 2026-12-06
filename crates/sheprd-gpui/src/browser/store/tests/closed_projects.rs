@@ -265,3 +265,72 @@ fn closed_projects_persist_and_validate_merged_pr_links() {
     assert!(!bad.valid());
     assert!(!store.update_closed_project_pr(&scope, &id, bad.pr.unwrap()));
 }
+
+#[test]
+fn closed_projects_are_forgotten_by_scope_and_id_only() {
+    let scope = Scope::local("/tmp/herdr.sock".as_ref());
+    let other = Scope::local("/tmp/other.sock".as_ref());
+    let mut store = Store::default();
+    store.remember_closed_project(&scope, "boot", &workspace("/work/trees/a", "a"), None);
+    store.remember_closed_project(&scope, "boot", &workspace("/work/trees/b", "b"), None);
+    store.remember_closed_project(&other, "boot", &workspace("/work/trees/a", "a"), None);
+    let ids: Vec<String> = store
+        .closed_projects(&scope)
+        .map(|project| project.id.clone())
+        .collect();
+    let other_id = store.closed_projects(&other).next().unwrap().id.clone();
+
+    // The other daemon's id under this scope names nothing here.
+    assert_eq!(
+        store.forget_closed_projects(&[(scope.clone(), other_id), (scope.clone(), "x".into())]),
+        0
+    );
+    assert_eq!(
+        store.forget_closed_projects(&[(scope.clone(), ids[0].clone())]),
+        1
+    );
+    let left: Vec<_> = store
+        .closed_projects(&scope)
+        .map(|project| project.cwd.as_str())
+        .collect();
+    assert_eq!(left, ["/work/trees/b"]);
+    assert_eq!(
+        store.closed_projects(&other).count(),
+        1,
+        "other scopes stay"
+    );
+}
+
+#[test]
+fn closed_projects_match_their_repository_by_git_dir_main_checkout_or_folder() {
+    let scope = Scope::local("/tmp/herdr.sock".as_ref());
+    let mut store = Store::default();
+    store.remember_closed_project(&scope, "boot", &workspace("/work/trees/a", "a"), None);
+    let mut plain = workspace("/work/plain", "plain");
+    plain.worktree = None;
+    store.remember_closed_project(&scope, "boot", &plain, None);
+    let mut bare = workspace("/work/trees/c", "c");
+    bare.worktree.as_mut().unwrap().key = "/work/bare.git".into();
+    store.remember_closed_project(&scope, "boot", &bare, None);
+    let projects: Vec<_> = store.closed_projects(&scope).collect();
+    let (linked, plain, bare) = (projects[0], projects[1], projects[2]);
+
+    for repo in [
+        "/work/repo",
+        "/work/repo/.git",
+        "/work/repo/",
+        "/work/trees/a",
+    ] {
+        assert!(linked.in_repository(repo.as_ref()), "{repo}");
+    }
+    for repo in ["/work", "/work/trees", "/work/repo/.git/worktrees"] {
+        assert!(!linked.in_repository(repo.as_ref()), "{repo}");
+    }
+    assert!(plain.in_repository("/work/plain".as_ref()));
+    assert!(!plain.in_repository("/work/repo".as_ref()));
+    assert!(bare.in_repository("/work/bare.git".as_ref()));
+    assert!(
+        !bare.in_repository("/work".as_ref()),
+        "a bare repository's parent is not the repository"
+    );
+}

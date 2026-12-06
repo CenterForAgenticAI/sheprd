@@ -1,5 +1,5 @@
-//! `notes`, `progress`, `worktree`, `checkpoint restore`, `scripts`, `teleport`, and
-//! `fan-out`.
+//! `notes`, `progress`, `worktree`, `space closed`, `checkpoint restore`,
+//! `scripts`, `teleport`, and `fan-out`.
 //!
 //! Every command acts on the caller's checkout: the workspace of the caller's
 //! pane on the caller's daemon, else the workspace the window focuses. A
@@ -7,6 +7,7 @@
 //! branch, never by workspace ID, which does not survive a daemon restart.
 //! Flows that change things for real only open the app's own dialog, already
 //! pointed at that checkout; the user confirms them there.
+mod closed;
 mod flows;
 mod mute;
 mod notes;
@@ -54,9 +55,21 @@ pub(super) fn serve(
         super::tabs::finished::close_finished_local(caller, ids, dry_run, incoming, watches, cx);
         return;
     }
+    let ask = match op {
+        WorkOp::ClosedList { filter } => closed::Ask::List(filter),
+        WorkOp::ClosedForget(forget) => closed::Ask::Forget(forget),
+        op => return serve_now(caller, op, incoming, cx),
+    };
+    closed::serve(caller, ask, incoming, watches, cx);
+}
+
+/// Requests answered at once, without parking.
+fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut App) {
     let response = match op {
         WorkOp::Tabs {}
         | WorkOp::CloseFinishedTabs { .. }
+        | WorkOp::ClosedList { .. }
+        | WorkOp::ClosedForget(_)
         | WorkOp::KeptCreate { yes: true, .. } => unreachable!(),
         WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
             let found = match find(view, &caller) {
