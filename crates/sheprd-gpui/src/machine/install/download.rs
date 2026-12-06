@@ -164,7 +164,10 @@ fn check_room(target: &Path, growth: u64, room: u64) -> Result<(), Error> {
 /// What the volume holding `folder` has free.
 fn free_bytes(folder: &Path) -> Option<u64> {
     let stat = nix::sys::statvfs::statvfs(folder).ok()?;
-    u64::from(stat.blocks_available()).checked_mul(stat.fragment_size())
+    // `fsblkcnt_t` is `u32` on macOS and `u64` on 64-bit Linux.
+    #[allow(clippy::useless_conversion)]
+    let blocks = u64::from(stat.blocks_available());
+    blocks.checked_mul(stat.fragment_size())
 }
 
 fn open(path: &Path, append: bool) -> Result<File, Error> {

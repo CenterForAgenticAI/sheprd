@@ -4,22 +4,22 @@
 use super::{Error, Result};
 use serde::{Deserialize, Serialize};
 use sheprd_control_protocol::protocol::tabs::GuestOs;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{fmt, ops::RangeInclusive, str::FromStr};
 
 /// User-configured `[machine] max_active` cap (`0` means unset / automatic).
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 static CONFIGURED_MAX_ACTIVE: AtomicU32 = AtomicU32::new(0);
 
 /// Updates the process-wide `[machine] max_active` cap from loaded config.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) fn set_max_active(cap: Option<u32>) {
     CONFIGURED_MAX_ACTIVE.store(cap.unwrap_or(0), Ordering::Relaxed);
 }
 
 /// Returns the user-configured `[machine] max_active` cap, if set.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 pub(crate) fn configured_max_active() -> Option<u32> {
     match CONFIGURED_MAX_ACTIVE.load(Ordering::Relaxed) {
         0 => None,

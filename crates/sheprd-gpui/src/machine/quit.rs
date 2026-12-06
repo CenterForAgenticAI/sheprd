@@ -4,18 +4,19 @@
 //! `applicationShouldTerminate:` to AppKit's delegate to hold quit until
 //! machines finish saving or shutting down.
 //!
-//! On Linux, GPUI's `on_app_quit` async hook closes admission (`vm::close`),
-//! gracefully shuts down running KVM guests via ACPI (with a bounded grace
-//! period), and force-stops any guest that does not exit in time so app quit
-//! never hangs and never leaks QEMU/`swtpm` child processes.
+//! On Linux, [`request_quit`] intercepts normal app quit before `cx.quit()` so
+//! running KVM guests receive a full graceful ACPI shutdown window
+//! ([`SHUTDOWN_GRACE`]) to flush writes before being force-stopped. As a final
+//! safety net for direct `cx.quit()` calls, GPUI's `on_app_quit` hook also
+//! synchronously stops any remaining QEMU/`swtpm` child processes before the
+//! app exits.
 #![cfg_attr(target_os = "macos", allow(unsafe_code))]
 
-use super::vm;
-#[cfg(any(target_os = "macos", test))]
-use super::{metadata::MachineCapabilities, vm::Status};
-use gpui::App;
-#[cfg(target_os = "macos")]
-use gpui::AsyncApp;
+use super::{
+    metadata::MachineCapabilities,
+    vm::{self, Status},
+};
+use gpui::{App, AsyncApp};
 #[cfg(target_os = "macos")]
 use objc2::{
     MainThreadMarker, ffi,
@@ -26,39 +27,34 @@ use objc2::{
 use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
 #[cfg(target_os = "macos")]
 use objc2_foundation::NSAppleEventManager;
-#[cfg(target_os = "macos")]
-use std::collections::{HashMap, HashSet};
 use std::{
     cell::Cell,
+    collections::{HashMap, HashSet},
     time::{Duration, Instant},
 };
 
 /// How often the quit looks at the saves/shutdowns, and how long it waits for
 /// them. A save stuck past this loses that machine's state, not the user's quit.
 pub(super) const POLL: Duration = Duration::from_millis(100);
-#[cfg(target_os = "macos")]
 const LIMIT: Duration = Duration::from_secs(120);
 /// Maximum time a guest without save/restore gets to complete graceful ACPI
-/// shutdown on macOS before it is force-stopped so app quit never hangs.
-#[cfg(any(target_os = "macos", test))]
+/// shutdown before it is force-stopped so app quit never hangs indefinitely.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(15);
-/// Bounded ACPI wait on Linux inside GPUI's ~200 ms `on_app_quit` budget before
-/// synchronous force-stop ensures zero QEMU/`swtpm` children survive quit.
+/// Bounded fallback wait in GPUI's ~200 ms `on_app_quit` hook if `cx.quit()`
+/// was called directly without going through [`request_quit`].
 #[cfg(target_os = "linux")]
-const LINUX_QUIT_GRACE: Duration = Duration::from_millis(120);
+const LINUX_FALLBACK_GRACE: Duration = Duration::from_millis(120);
 #[cfg(target_os = "linux")]
-const LINUX_QUIT_POLL: Duration = Duration::from_millis(20);
+const LINUX_FALLBACK_POLL: Duration = Duration::from_millis(20);
 
 thread_local! {
     static INSTALLED: Cell<bool> = const { Cell::new(false) };
     /// Set while saves/shutdowns hold the quit back, so a second quit does not
     /// start a second wait.
-    #[cfg(target_os = "macos")]
     static WAITING: Cell<bool> = const { Cell::new(false) };
     /// Set once the quit wait is over, so the quit goes through whatever became
     /// of them: a machine whose save or shutdown failed must not hold the app
     /// forever.
-    #[cfg(target_os = "macos")]
     static LEAVING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -78,6 +74,29 @@ pub(super) fn install(cx: &mut App) {
     }
 }
 
+/// Gracefully drains any running Linux KVM guests (giving them up to
+/// [`SHUTDOWN_GRACE`] to complete ACPI shutdown) before calling `cx.quit()`.
+#[cfg(target_os = "linux")]
+pub(crate) fn request_quit(cx: &mut App) {
+    let running = vm::running();
+    if running.is_empty() || LEAVING.get() {
+        cx.quit();
+        return;
+    }
+    if WAITING.replace(true) {
+        return;
+    }
+    vm::close();
+    let waiter = cx.to_async();
+    cx.spawn(async move |_: &mut AsyncApp| {
+        drain_running(waiter.clone(), running).await;
+        WAITING.set(false);
+        LEAVING.set(true);
+        waiter.update(|cx| cx.quit());
+    })
+    .detach();
+}
+
 #[cfg(target_os = "linux")]
 fn install_linux(cx: &mut App) {
     cx.on_app_quit(|cx| {
@@ -92,8 +111,8 @@ fn install_linux(cx: &mut App) {
                 let _ = vm::shut_down(name);
             }
             let start = Instant::now();
-            while start.elapsed() < LINUX_QUIT_GRACE && !vm::running().is_empty() {
-                app.background_executor().timer(LINUX_QUIT_POLL).await;
+            while start.elapsed() < LINUX_FALLBACK_GRACE && !vm::running().is_empty() {
+                app.background_executor().timer(LINUX_FALLBACK_POLL).await;
             }
             vm::force_stop_all_sync();
         }
@@ -171,7 +190,6 @@ enum Way {
 /// What the quit does about a machine it holds for, given its capabilities,
 /// whether it was already asked to save/stop, and how long a graceful shutdown
 /// has been running.
-#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Done,
@@ -181,7 +199,6 @@ enum Step {
     Wait,
 }
 
-#[cfg(any(target_os = "macos", test))]
 fn step(
     status: &Status,
     capabilities: MachineCapabilities,
@@ -217,7 +234,6 @@ fn step(
     }
 }
 
-#[cfg(target_os = "macos")]
 async fn drain_running(waiter: AsyncApp, names: Vec<super::Name>) {
     let start = Instant::now();
     let mut asked = HashSet::new();
@@ -238,7 +254,7 @@ async fn drain_running(waiter: AsyncApp, names: Vec<super::Name>) {
                 Step::Done => {}
                 Step::Suspend => {
                     asked.insert(name.clone());
-                    let _ = waiter.update(|cx| {
+                    waiter.update(|cx| {
                         if let Err(error) = vm::suspend(name, cx) {
                             tracing::warn!(%name, %error, "Cannot suspend machine on quit");
                         }
@@ -250,13 +266,13 @@ async fn drain_running(waiter: AsyncApp, names: Vec<super::Name>) {
                     if let Err(error) = vm::shut_down(name) {
                         tracing::warn!(%name, %error, "Graceful shutdown failed on quit; force stopping");
                         forced.insert(name.clone());
-                        let _ = waiter.update(|cx| vm::force_stop_running(name, cx));
+                        waiter.update(|cx| vm::force_stop_running(name, cx));
                     }
                     held = true;
                 }
                 Step::ForceStop => {
                     forced.insert(name.clone());
-                    let _ = waiter.update(|cx| vm::force_stop_running(name, cx));
+                    waiter.update(|cx| vm::force_stop_running(name, cx));
                     held = true;
                 }
                 Step::Wait => held = true,
@@ -281,7 +297,7 @@ fn wait_macos(app: AsyncApp, names: Vec<super::Name>, way: Way) {
         LEAVING.set(true);
         match way {
             Way::Again => {
-                let _ = waiter.update(|cx| cx.quit());
+                waiter.update(|cx| cx.quit());
             }
             Way::Reply => {
                 if let Some(mtm) = MainThreadMarker::new() {

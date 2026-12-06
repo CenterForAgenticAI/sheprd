@@ -143,7 +143,6 @@ pub(crate) fn status(name: &Name) -> Status {
 }
 
 /// Capabilities reported by a currently live machine, or `None` when stopped.
-#[cfg(target_os = "macos")]
 pub(super) fn live_capabilities(name: &Name) -> Option<MachineCapabilities> {
     MACHINES.with(|machines| {
         machines
@@ -557,7 +556,6 @@ fn halt(live: &Live, cx: &mut App, then: impl FnOnce(Option<String>, &mut App) +
 }
 
 /// Stops a machine whose state is saved, or whose graceful shutdown timed out.
-#[cfg(target_os = "macos")]
 fn force_stop(name: &Name, live: &Live, cx: &mut App) {
     let name = name.clone();
     halt(live, cx, move |error, cx| {
@@ -570,7 +568,6 @@ fn force_stop(name: &Name, live: &Live, cx: &mut App) {
 
 /// Force-stops a running machine on app quit when save/restore is unavailable
 /// and graceful shutdown did not complete in time.
-#[cfg(target_os = "macos")]
 pub(super) fn force_stop_running(name: &Name, cx: &mut App) {
     let live = with(name, |machine| match &machine.phase {
         Phase::Running(live) => Some(live.clone()),

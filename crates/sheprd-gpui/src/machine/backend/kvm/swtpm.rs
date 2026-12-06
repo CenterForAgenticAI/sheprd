@@ -7,7 +7,7 @@ use std::{
     fs,
     os::unix::process::CommandExt as _,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -30,7 +30,7 @@ impl SwtpmProcess {
         })?;
         let _ = fs::remove_file(sock);
 
-        let mut cmd = Command::new(swtpm_bin);
+        let mut cmd = sheprd_client::new_command(swtpm_bin);
         cmd.arg("socket")
             .arg("--tpm2")
             .arg("--tpmstate")

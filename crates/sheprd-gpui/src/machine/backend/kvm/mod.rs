@@ -71,7 +71,7 @@ impl KvmVm {
             custom
                 .as_ref()
                 .map(|c| &c.agent)
-                .or_else(|| match &bundle.guest.boot {
+                .or(match &bundle.guest.boot {
                     BootMetadata::LinuxKvm {
                         agent_transport, ..
                     } => Some(agent_transport),
@@ -111,7 +111,7 @@ impl KvmVm {
             .spawn(async move { stop_rx.recv().ok() });
         app.spawn(async move |cx: &mut AsyncApp| {
             if let Some(reason) = stop_wait.await {
-                let _ = cx.update(|_| vm::on_backend_stopped(name, reason));
+                cx.update(|_| vm::on_backend_stopped(name, reason));
             }
         })
         .detach();
@@ -127,7 +127,7 @@ impl KvmVm {
                 if next.is_none() {
                     break;
                 }
-                let _ = cx.update(|cx| cx.refresh_windows());
+                cx.update(|cx| cx.refresh_windows());
             }
         })
         .detach();
@@ -185,7 +185,7 @@ impl KvmVm {
 
         app.spawn(async move |cx: &mut AsyncApp| {
             let result = task.await;
-            let _ = cx.update(|cx| done(result.err(), cx));
+            cx.update(|cx| done(result.err(), cx));
         })
         .detach();
     }
@@ -234,7 +234,7 @@ impl KvmVm {
         });
         app.spawn(async move |cx: &mut AsyncApp| {
             task.await;
-            let _ = cx.update(|cx| done(None, cx));
+            cx.update(|cx| done(None, cx));
         })
         .detach();
     }

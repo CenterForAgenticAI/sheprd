@@ -213,7 +213,7 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     crate::endpoint::watch_network();
     #[cfg(any(target_os = "macos", windows))]
     crate::app_badge::install(cx);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| crate::machine::request_quit(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -518,7 +518,7 @@ pub(crate) fn run() -> std::process::ExitCode {
                     if performance_test {
                         std::process::exit(1);
                     }
-                    cx.quit();
+                    crate::machine::request_quit(cx);
                 }
             })
             .detach();

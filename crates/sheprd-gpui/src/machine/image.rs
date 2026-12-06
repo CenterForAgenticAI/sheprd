@@ -303,17 +303,14 @@ fn try_reflink_linux(from: &Path, to: &Path) -> Result<bool> {
     let dst = fs::File::create(to).map_err(|source| store::write_error(to, source))?;
     match rustix::fs::ioctl_ficlone(&dst, &src) {
         Ok(()) => Ok(true),
-        Err(errno)
-            if matches!(
-                errno,
-                rustix::io::Errno::OPNOTSUPP
-                    | rustix::io::Errno::XDEV
-                    | rustix::io::Errno::INVAL
-                    | rustix::io::Errno::NOSYS
-                    | rustix::io::Errno::ISDIR
-                    | rustix::io::Errno::BADF
-            ) =>
-        {
+        Err(
+            rustix::io::Errno::OPNOTSUPP
+            | rustix::io::Errno::XDEV
+            | rustix::io::Errno::INVAL
+            | rustix::io::Errno::NOSYS
+            | rustix::io::Errno::ISDIR
+            | rustix::io::Errno::BADF,
+        ) => {
             drop(dst);
             let _ = fs::remove_file(to);
             Ok(false)

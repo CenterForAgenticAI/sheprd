@@ -133,6 +133,10 @@ impl RfbSession {
     }
 }
 
+fn has_ever_been_drawn(last_drawn: &Arc<Mutex<Option<Instant>>>) -> bool {
+    last_drawn.lock().ok().is_some_and(|guard| guard.is_some())
+}
+
 fn is_recently_drawn(last_drawn: &Arc<Mutex<Option<Instant>>>) -> bool {
     last_drawn
         .lock()
@@ -176,7 +180,14 @@ fn run_session(
             }
         }
 
-        if !update_in_flight && is_recently_drawn(&last_drawn) {
+        // Always deliver the first frame once any tab has drawn this VM
+        // (even if the RFB handshake took longer than `ACTIVE_WINDOW`), then
+        // gate subsequent incremental polls on recent tab draws so hidden tabs
+        // stay idle.
+        if !update_in_flight
+            && ((!fetched_initial && has_ever_been_drawn(&last_drawn))
+                || is_recently_drawn(&last_drawn))
+        {
             let incremental = fetched_initial;
             if request_update(&mut stream, incremental, width, height).is_err() {
                 return;
@@ -516,7 +527,7 @@ fn read_framebuffer_update(
 fn allocate_framebuffer(width: u16, height: u16) -> Vec<u8> {
     let pixels = usize::from(width).saturating_mul(usize::from(height));
     let mut buf = vec![0u8; pixels.saturating_mul(4)];
-    for px in buf.chunks_exact_mut(4) {
+    for px in buf.as_chunks_mut::<4>().0 {
         px[3] = 0xFF;
     }
     buf
@@ -549,7 +560,7 @@ fn blit_raw(dst: &mut [u8], fb_w: u16, fb_h: u16, rx: u16, ry: u16, rw: u16, rh:
             dst.get_mut(dst_start..dst_start + copy_bytes),
         ) {
             dst_slice.copy_from_slice(src_slice);
-            for pixel in dst_slice.chunks_exact_mut(4) {
+            for pixel in dst_slice.as_chunks_mut::<4>().0 {
                 pixel[3] = 0xFF;
             }
         }
@@ -740,6 +751,76 @@ mod tests {
             y: 1,
             button_mask: 1,
         });
+        session.close();
+        let _ = server.join();
+    }
+
+    #[test]
+    fn slow_handshake_past_active_window_still_delivers_first_frame() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        let sock = dir.path().join("slow.sock");
+        let listener = UnixListener::bind(&sock).ok();
+        let Some(listener) = listener else { return };
+
+        let server = thread::spawn(move || {
+            let Ok((mut s, _)) = listener.accept() else {
+                return;
+            };
+            // Delay longer than ACTIVE_WINDOW before completing the handshake.
+            thread::sleep(ACTIVE_WINDOW + Duration::from_millis(80));
+            let _ = s.write_all(b"RFB 003.008\n");
+            let mut client_ver = [0u8; 12];
+            let _ = s.read_exact(&mut client_ver);
+            let _ = s.write_all(&[1, 1]);
+            let mut chosen = [0u8; 1];
+            let _ = s.read_exact(&mut chosen);
+            let _ = s.write_all(&0u32.to_be_bytes());
+            let mut shared = [0u8; 1];
+            let _ = s.read_exact(&mut shared);
+            let mut init = vec![0u8; 26];
+            init[0..2].copy_from_slice(&2u16.to_be_bytes());
+            init[2..4].copy_from_slice(&2u16.to_be_bytes());
+            init[20..24].copy_from_slice(&2u32.to_be_bytes());
+            init[24..26].copy_from_slice(b"vm");
+            let _ = s.write_all(&init);
+
+            let mut setup = [0u8; 50];
+            if s.read_exact(&mut setup).is_err() {
+                return;
+            }
+            let mut update = Vec::new();
+            update.push(0);
+            update.push(0);
+            update.extend_from_slice(&1u16.to_be_bytes());
+            update.extend_from_slice(&0u16.to_be_bytes());
+            update.extend_from_slice(&0u16.to_be_bytes());
+            update.extend_from_slice(&2u16.to_be_bytes());
+            update.extend_from_slice(&2u16.to_be_bytes());
+            update.extend_from_slice(&ENC_RAW.to_be_bytes());
+            for _ in 0..4 {
+                update.extend_from_slice(&[0x11, 0x22, 0x33, 0x00]);
+            }
+            let _ = s.write_all(&update);
+            let _ = s.flush();
+            thread::sleep(Duration::from_millis(50));
+        });
+
+        let notified = Arc::new(AtomicBool::new(false));
+        let notified_cb = notified.clone();
+        let session = RfbSession::start(sock, move || {
+            notified_cb.store(true, Ordering::Relaxed);
+        });
+        let Ok(session) = session else { return };
+        // Tab draws once while connecting, before the slow handshake finishes.
+        session.mark_drawn();
+
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !notified.load(Ordering::Relaxed) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(notified.load(Ordering::Relaxed));
+        assert!(session.frame().is_some());
         session.close();
         let _ = server.join();
     }

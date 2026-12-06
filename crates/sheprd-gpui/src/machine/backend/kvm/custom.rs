@@ -422,15 +422,41 @@ fn validate_extra_args(args: &[String], config_path: &Path) -> Result<()> {
                 next.as_str()
             }
         };
-        if flag == "-device" {
-            let lower = value.to_ascii_lowercase();
-            if lower.contains("virtio-9p")
-                || lower.contains("vhost-user")
-                || lower.contains("virtio-fs")
-                || lower.contains("fsdev=")
+        let lower = value.to_ascii_lowercase();
+        for token in lower.split(',') {
+            let trimmed = token.trim();
+            if trimmed.starts_with("file=")
+                || trimmed.starts_with("path=")
+                || trimmed.starts_with("data=")
+                || trimmed.starts_with("fsdev=")
+                || trimmed.starts_with("chardev=")
+                || trimmed.starts_with("netdev=")
+                || trimmed.starts_with("blockdev=")
             {
                 return Err(invalid(format!(
-                    "device `{value}` is disallowed in extra_args for host filesystem isolation"
+                    "option `{trimmed}` is disallowed in extra_args to prevent host file or backend access"
+                )));
+            }
+        }
+        if flag == "-device" {
+            let driver = lower
+                .split(',')
+                .find_map(|tok| tok.trim().strip_prefix("driver="))
+                .or_else(|| lower.split(',').next().map(str::trim))
+                .unwrap_or("");
+            if driver == "loader"
+                || driver == "guest-loader"
+                || driver == "usb-host"
+                || driver == "usb-mtp"
+                || driver.starts_with("vfio-")
+                || driver.starts_with("pci-assign")
+                || driver.starts_with("xen-")
+                || lower.contains("virtio-9p")
+                || lower.contains("vhost-user")
+                || lower.contains("virtio-fs")
+            {
+                return Err(invalid(format!(
+                    "device `{value}` is disallowed in extra_args for host filesystem and device isolation"
                 )));
             }
         }
@@ -508,6 +534,18 @@ mod tests {
                 "-device".to_owned(),
                 "virtio-9p-pci,fsdev=fs0,mount_tag=host".to_owned(),
             ],
+            vec![
+                "-device".to_owned(),
+                "loader,file=/home/user/.ssh/id_rsa,addr=0x100000".to_owned(),
+            ],
+            vec![
+                "-device".to_owned(),
+                "usb-host,hostbus=1,hostaddr=2".to_owned(),
+            ],
+            vec!["-device".to_owned(), "vfio-pci,host=01:00.0".to_owned()],
+            vec!["-smbios".to_owned(), "file=/etc/passwd".to_owned()],
+            vec!["-acpitable".to_owned(), "file=/etc/shadow".to_owned()],
+            vec!["-acpitable".to_owned(), "data=/etc/shadow".to_owned()],
             vec!["-daemonize".to_owned()],
         ] {
             let mut config = QemuCustomConfig::starter(GuestArch::X86_64, None);

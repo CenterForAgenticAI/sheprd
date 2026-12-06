@@ -165,25 +165,13 @@ pub(in crate::machine) fn build(
                 .ok_or_else(|| Error::Framework(host.missing_for_windows().join("; ")))?;
             push_machine_and_cpu(&mut args, bundle.guest.arch, secure_boot);
             push_pflash(&mut args, &ovmf.code, efi_vars);
-            // Stock Windows 11 Setup includes inbox AHCI (SATA) and Intel e1000e
-            // drivers so installation sees the system disk and network without
-            // requiring an external virtio-win ISO; use virtio when virtio-win.iso
-            // is attached.
-            let has_virtio_win = extra_isos.iter().any(|p| {
-                p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.eq_ignore_ascii_case("virtio-win.iso"))
-            });
-            let disk_iface = if has_virtio_win {
-                DriveInterface::Virtio
-            } else {
-                DriveInterface::Sata
-            };
-            let net_model = if has_virtio_win {
-                NetworkModel::Virtio
-            } else {
-                NetworkModel::E1000e
-            };
+            // Managed Windows 11 guests always use inbox AHCI (SATA) storage
+            // and Intel e1000e networking so boot hardware stays identical
+            // whether or not `virtio-win.iso` is attached or the image is
+            // cloned. `virtio-win.iso` remains available as a secondary CD-ROM
+            // for installing the `vioserial` guest agent driver.
+            let disk_iface = DriveInterface::Sata;
+            let net_model = NetworkModel::E1000e;
             push_drive(
                 &mut args,
                 0,
@@ -679,6 +667,28 @@ mod tests {
         assert!(joined.contains("smm=on"));
         assert!(joined.contains("OVMF_CODE_4M.secboot.fd"));
         assert!(joined.contains("tpm-crb"));
+        assert!(joined.contains("ide-hd,drive=drive0"));
+        assert!(joined.contains("e1000e"));
+
+        // Attaching virtio-win.iso must NOT flip the boot disk controller or NIC.
+        let mut with_virtio = bundle;
+        if let BootFiles::Kvm { extra_isos, .. } = &mut with_virtio.boot {
+            extra_isos.push(PathBuf::from("/tmp/virtio-win.iso"));
+        }
+        let spec_virtio = build(
+            dir.path(),
+            &with_virtio,
+            &fake_host(),
+            &fake_runtime(dir.path()),
+            None,
+        );
+        assert!(spec_virtio.is_ok());
+        if let Ok(spec_virtio) = spec_virtio {
+            let joined_v = spec_virtio.args.join(" ");
+            assert!(joined_v.contains("ide-hd,drive=drive0"));
+            assert!(joined_v.contains("e1000e"));
+            assert!(!joined_v.contains("virtio-blk-pci"));
+        }
     }
 
     #[test]

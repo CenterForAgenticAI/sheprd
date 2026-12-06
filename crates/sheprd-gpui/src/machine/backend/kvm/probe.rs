@@ -151,18 +151,16 @@ pub(crate) fn find_ovmf(arch: GuestArch, secure_boot: bool) -> Option<FirmwarePa
                 "/usr/share/qemu/ovmf-x86_64-4m-vars.bin",
             ),
         ],
+        // Only accept Secure Boot pairs with pre-enrolled UEFI/Microsoft keys
+        // so Windows 11 never silently boots in unenrolled setup mode.
         (GuestArch::X86_64, true) => &[
             (
                 "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd",
                 "/usr/share/OVMF/OVMF_VARS_4M.ms.fd",
             ),
             (
-                "/usr/share/OVMF/OVMF_CODE_4M.secboot.fd",
-                "/usr/share/OVMF/OVMF_VARS_4M.fd",
-            ),
-            (
-                "/usr/share/edk2/x64/OVMF_CODE.secboot.4m.fd",
-                "/usr/share/edk2/x64/OVMF_VARS.4m.fd",
+                "/usr/share/OVMF/OVMF_CODE_4M.ms.fd",
+                "/usr/share/OVMF/OVMF_VARS_4M.ms.fd",
             ),
             (
                 "/usr/share/edk2/ovmf/OVMF_CODE.secboot.fd",
@@ -191,14 +189,16 @@ pub(crate) fn find_ovmf(arch: GuestArch, secure_boot: bool) -> Option<FirmwarePa
                 "/usr/share/AAVMF/AAVMF_VARS.fd",
             ),
         ],
+        // Only accept enrolled Secure Boot AAVMF pairs on ARM64; never fall
+        // back to unenrolled AAVMF_CODE.fd/AAVMF_VARS.fd.
         (GuestArch::Arm64, true) => &[
             (
                 "/usr/share/AAVMF/AAVMF_CODE.ms.fd",
                 "/usr/share/AAVMF/AAVMF_VARS.ms.fd",
             ),
             (
-                "/usr/share/AAVMF/AAVMF_CODE.fd",
-                "/usr/share/AAVMF/AAVMF_VARS.fd",
+                "/usr/share/edk2/aarch64/QEMU_EFI.secboot.fd",
+                "/usr/share/edk2/aarch64/vars-template-pflash.secboot.raw",
             ),
         ],
     };

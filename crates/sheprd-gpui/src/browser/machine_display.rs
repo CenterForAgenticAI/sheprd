@@ -397,7 +397,8 @@ fn is_host_app_shortcut(key: &Keystroke) -> bool {
 /// Diffs modifier state and emits RFB key press/release events for Control,
 /// Shift, Alt, and Super/Platform so guest shortcuts and uppercase letters work.
 fn sync_modifiers(current: &mut Modifiers, target: Modifiers, emit: &mut impl FnMut(RfbInput)) {
-    const MODS: [(fn(&Modifiers) -> bool, u32, u32); 4] = [
+    type ModifierSpec = (fn(&Modifiers) -> bool, u32, u32);
+    const MODS: [ModifierSpec; 4] = [
         (|m| m.control, 0xFFE3, 0x1D),    // Control_L
         (|m| m.shift, 0xFFE1, 0x2A),      // Shift_L
         (|m| m.alt, 0xFFE9, 0x38),        // Alt_L

@@ -13,7 +13,7 @@ use std::{
     net::TcpListener,
     os::unix::{fs::PermissionsExt as _, process::CommandExt as _},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::{Arc, Mutex, mpsc},
     thread,
 };
@@ -126,7 +126,7 @@ impl QemuProcess {
                     None
                 };
 
-                let mut cmd = Command::new(&qemu_binary);
+                let mut cmd = sheprd_client::new_command(&qemu_binary);
                 cmd.args(&qemu_args)
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())

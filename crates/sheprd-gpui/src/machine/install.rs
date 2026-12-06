@@ -139,6 +139,7 @@ pub(crate) fn making(name: &Name) -> bool {
 enum Target {
     #[cfg(target_os = "macos")]
     Macos,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Linux(String),
     #[cfg(target_os = "linux")]
     #[allow(dead_code)]
@@ -164,6 +165,7 @@ pub(crate) fn begin(name: Name, source: WeakEntity<SheprdWindow>, cx: &mut App) 
 /// Starts making a Linux Wayland desktop machine `name` from pinned catalog
 /// image `image_id`, and opens it in window `source` once staged and published.
 /// Returns `false` while another install runs.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn begin_linux(
     name: Name,
     image_id: String,

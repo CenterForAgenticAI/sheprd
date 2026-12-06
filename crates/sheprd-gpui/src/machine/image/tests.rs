@@ -245,11 +245,13 @@ fn custom_kvm_clone_preserves_attached_local_drives_and_firmware_vars() {
         GuestMetadata::custom_kvm(metadata::GuestArch::X86_64, metadata::AgentTransport::None);
     metadata::write_in(&source, &guest).unwrap();
 
-    let mut profile = QemuCustomConfig::default();
-    profile.firmware = Some(CustomFirmware {
-        code: None,
-        vars: Some("custom-vars.fd".to_owned()),
-    });
+    let mut profile = QemuCustomConfig {
+        firmware: Some(CustomFirmware {
+            code: None,
+            vars: Some("custom-vars.fd".to_owned()),
+        }),
+        ..QemuCustomConfig::default()
+    };
     profile.drives.push(CustomDrive {
         file: "disks/extra.qcow2".to_owned(),
         format: DiskFormat::Qcow2,
