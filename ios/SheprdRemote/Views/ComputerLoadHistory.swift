@@ -11,7 +11,8 @@ struct ComputerLoadHistorySection: View {
     @State private var read: [LoadHistory.Range: LoadHistory] = [:]
     /// The computer has no history API.
     @State private var tooOld = false
-    @State private var problem: String?
+    /// Why a range could not be read, while nothing of it was.
+    @State private var problems: [LoadHistory.Range: String] = [:]
 
     private var machine: Fleet.Machine? { model.fleet.machines.first { $0.id == device } }
     private var online: Bool {
@@ -31,7 +32,7 @@ struct ComputerLoadHistorySection: View {
                 if let history = read[range] {
                     LoadBars(label: "CPU", values: history.cpu, history: history)
                     LoadBars(label: "Memory", values: history.memory, history: history)
-                } else if let problem {
+                } else if let problem = problems[range] {
                     Text(problem).font(.footnote).foregroundStyle(.secondary)
                 } else {
                     HStack {
@@ -71,12 +72,12 @@ struct ComputerLoadHistorySection: View {
             read[range] = try await model.fleet.call(device) { client, token in
                 try await client.loadHistory(range, bearer: token)
             }
-            problem = nil
+            problems[range] = nil
         } catch RemoteError.status(404, _) {
             tooOld = true
         } catch {
             // What was read stands; with nothing read, say why.
-            if read[range] == nil { problem = error.localizedDescription }
+            if read[range] == nil { problems[range] = error.localizedDescription }
         }
     }
 }

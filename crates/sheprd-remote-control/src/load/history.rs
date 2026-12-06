@@ -6,7 +6,9 @@
 //! directory; the open one is lost on restart.
 //!
 //! `GET /api/v2/load/history?range=7d` answers at most [`MOST`] steps, each
-//! the busiest bucket in it, sized from [`LADDER`] to fit the range.
+//! the busiest bucket in it, sized from [`LADDER`] to fit the range. Steps
+//! start at whole multiples of their size since the Unix epoch, so a day
+//! runs from midnight UTC, whatever the phone's time zone.
 
 use serde::{Deserialize, Serialize};
 use std::{

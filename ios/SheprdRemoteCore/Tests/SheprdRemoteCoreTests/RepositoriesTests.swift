@@ -134,10 +134,27 @@ struct RepositoriesTests {
     @Test func tellsALoadChangeFromAWorkspaceChange() throws {
         guard case let .home(home) = try WireTests.event("home") else { Issue.record("not home"); return }
         var busier = home
-        busier.load = Home.Load(cpu: 90, memory: 67)
+        busier.load?.cpu = 90
+        busier.load?.load5Tenths = 80
+        busier.load?.memory = 70
         #expect(home.sameApartFromLoad(busier))
         busier.workspaces.removeLast()
         #expect(!home.sameApartFromLoad(busier))
+    }
+
+    /// The hardware sizes are kept for the computer's page offline, so a
+    /// home that first brings them, or changes them, is saved.
+    @Test func tellsAHardwareChangeFromAUsageChange() throws {
+        guard case let .home(home) = try WireTests.event("home") else { Issue.record("not home"); return }
+        var unread = home
+        unread.load = nil
+        #expect(!unread.sameApartFromLoad(home))
+        var resized = home
+        resized.load?.memoryBytes = 68_719_476_736
+        #expect(!home.sameApartFromLoad(resized))
+        resized = home
+        resized.load?.cores = 12
+        #expect(!home.sameApartFromLoad(resized))
     }
 
     static func home(_ workspaces: [Home.Workspace]) -> Home {

@@ -519,7 +519,8 @@ app learns the pane it should open:
   "end_ms", "cpu", "memory"}`: per step, oldest first, the busiest half hour
   in it (its 95th percentile share), or null where the daemon kept no
   samples. Steps grow with the range so an answer holds 48 at most (30 min,
-  4 h, 1 day, 2 days). The daemon keeps 90 days of half hours in
+  4 h, 1 day, 2 days), aligned to the Unix epoch, so a day step starts at
+  midnight UTC. The daemon keeps 90 days of half hours in
   `load-history.json` in its state directory (`load/history.rs`). An older
   daemon answers 404, and the computer's page leaves the chart out.
 - Both wait up to 10 s for the chat's program to report in, then send the
