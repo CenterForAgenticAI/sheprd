@@ -40,7 +40,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
-        if !super::EMBEDDED {
+        if !super::embedded() {
             self.show_flash(Flash::warning(fl!("browser-px0-unsupported")), cx);
             return None;
         }
@@ -52,7 +52,7 @@ impl SheprdWindow {
     }
 
     pub(super) fn ensure_px0_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !super::EMBEDDED {
+        if !super::embedded() {
             return;
         }
         let state = Launcher::state(cx);
@@ -91,7 +91,6 @@ impl SheprdWindow {
                     return;
                 }
             };
-            #[cfg(any(target_os = "macos", windows))]
             self.browser.pages.close(tab.id);
             self.browser.failed.remove(&tab.id);
             tab.location = Some(Location::Web { url });
@@ -110,7 +109,7 @@ impl SheprdWindow {
     ) -> AnyElement {
         let text = if let Some(failure) = failure {
             failure.to_string()
-        } else if !super::EMBEDDED {
+        } else if !super::embedded() {
             fl!("browser-px0-unsupported")
         } else if self.px0_root().is_none() {
             fl!("browser-px0-no-workspace")
