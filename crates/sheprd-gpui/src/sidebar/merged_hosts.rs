@@ -313,14 +313,14 @@ mod tests {
     fn merges_same_remote_across_different_folder_names_hosts_and_backends() {
         let local_h1 = ws(
             "w1",
-            "/Users/me/herdr-gpui/.git",
+            "/Users/me/herdr-gpui/.git", // i18n: data
             "herdr-gpui",
             false,
             Keeper::Herdr1,
         );
         let local_h2 = ws(
             "w2",
-            "/Users/me/herdr-gpui/.git",
+            "/Users/me/herdr-gpui/.git", // i18n: data
             "herdr-gpui",
             true,
             Keeper::App,

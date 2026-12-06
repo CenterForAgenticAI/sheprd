@@ -51,11 +51,15 @@ impl SheprdWindow {
         let theme = &self.theme;
         let height = line_height(font) + 2. * look.density.header_padding();
         let pill_h = scaled(font, 18.).min(height - 4.);
-        let label = if merged { "Merged" } else { "By host" };
-        let hint: SharedString = if merged {
-            "Showing unique projects across all hosts (click to group by host)"
+        let label = if merged {
+            fl!("sidebar-merge-hosts-merged")
         } else {
-            "Grouping by host (click to merge all hosts by project)"
+            fl!("sidebar-merge-hosts-by-host")
+        };
+        let hint: SharedString = if merged {
+            fl!("sidebar-merge-hosts-merged-hint")
+        } else {
+            fl!("sidebar-merge-hosts-by-host-hint")
         }
         .into();
         let (foreground, surface) = (theme.foreground, theme.surface);
@@ -63,7 +67,7 @@ impl SheprdWindow {
             .id("sidebar-merge-hosts")
             .debug_selector(|| "sidebar-merge-hosts".into());
         Some(
-            self.sidebar_button(button, label)
+            self.sidebar_button(button, &label)
                 .flex_none()
                 .h(px(pill_h))
                 .px(px(6.))

@@ -134,3 +134,9 @@ sidebar-agent-watching = { $count ->
 # Hovering the lock mark on a workspace row that comes from the Herdr desktop
 # app's read-only document.
 sidebar-herdr-app-read-only-hint = Owned by the Herdr app (read-only). Open new tabs and splits there.
+
+# The Spaces header toggle switching between merged projects across hosts and grouped by host.
+sidebar-merge-hosts-merged = Merged
+sidebar-merge-hosts-by-host = By host
+sidebar-merge-hosts-merged-hint = Showing unique projects across all hosts (click to group by host)
+sidebar-merge-hosts-by-host-hint = Grouping by host (click to merge all hosts by project)
