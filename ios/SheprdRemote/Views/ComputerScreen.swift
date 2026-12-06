@@ -128,7 +128,7 @@ struct ComputerScreen: View {
                     set: { model.agents.set($0, for: computer, fleet: model.fleet) }
                 ))
             } footer: {
-                Text("Agents on \(name) can open chats, terminals, and other screens in this app, say which one is in front, and show you notes, while the app is open and unlocked. Nothing else.")
+                Text("Agents on \(name) can open chats, terminals, and other screens in this app, say which one is in front, show you notes, and see how this \(UIDevice.current.model) connects to each computer: only \(name)'s own addresses, the others' just by kind. While the app is open and unlocked; a retry also works locked. Nothing else.")
             }
             ComputerUpdateSection(device: device, name: name)
             Section("Certificate") {

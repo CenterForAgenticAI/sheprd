@@ -66,3 +66,22 @@ struct AgentLinksTests {
         #expect(log.lines.last?.hasSuffix("line 19") == true)
     }
 }
+
+/// Another computer's agents learn how each kind of address fared, never
+/// where that computer is.
+struct AgentLinksRedactionTests {
+    @Test func anotherComputersLinkKeepsOnlyKindsAndResults() throws {
+        let link = AgentLink(
+            name: "m4max", device: "d1", status: .online(origin: "https://100.84.59.116:7443"),
+            address: "100.84.59.116",
+            attempts: [AgentAttempt(address: "10.0.0.19", kind: "Local network", attempt: .failed("Refused"))],
+            log: ["12:00:00 100.84.59.116: timed out"]
+        ).redacted()
+        let json = try #require(String(data: JSONEncoder().encode(link), encoding: .utf8))
+        #expect(!json.contains("10.0.0.19") && !json.contains("100.84") && !json.contains("d1"))
+        #expect(link.address == "direct")
+        #expect(link.attempts.first?.kind == "Local network")
+        #expect(link.attempts.first?.reason == "Refused")
+        #expect(link.log.isEmpty)
+    }
+}

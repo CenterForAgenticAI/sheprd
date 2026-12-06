@@ -84,7 +84,7 @@ final class AgentControl {
 
     /// Does what `computer`'s agent asked and answers it.
     func perform(_ id: UInt64, _ command: AgentCommand, from computer: Computer, model: AppModel) {
-        let answer = { (outcome: AgentOutcome) in model.fleet.driven(id, outcome, device: computer.device) }
+        let answer = { (outcome: AgentOutcome) in _ = model.fleet.driven(id, outcome, device: computer.device) }
         guard allows(computer) else { return answer(.refused(.off)) }
         let locked = LockState.shared.hidesNames
         switch command {
@@ -92,19 +92,23 @@ final class AgentControl {
             answer(.done(state(for: computer, model: model)))
         case .unknown:
             answer(.refused(.other))
-        // Retrying shows nothing, so it is allowed behind the lock too.
+        // Retrying shows nothing, so it is allowed behind the lock too;
+        // there a name is not looked up, so the answer never says which
+        // computers are paired: every link not online retries instead.
         case let .retry(name):
             var device: String?
-            if let name {
+            if let name, !locked {
                 guard let named = Self.device(named: name, model: model) else { return answer(.refused(.notFound)) }
                 device = named
             }
-            model.fleet.retry(only: device)
             log.notice("an agent on \(computer.name, privacy: .public) asked to retry links")
             if !locked {
                 banner = Banner(computer: model.displayName(computer), text: "Reconnecting, asked by an agent on \(model.displayName(computer))", note: false)
             }
-            answer(.done(state(for: computer, model: model)))
+            // Answered first: restarting the asking computer's own link
+            // would drop the answer.
+            let reply = model.fleet.driven(id, .done(state(for: computer, model: model)), device: computer.device)
+            model.fleet.retry(only: device, after: reply)
         case _ where locked:
             answer(.refused(.locked))
         case .clearGuide:
@@ -156,7 +160,7 @@ final class AgentControl {
             answer(.refused(.other))
             #endif
         case let .links(name):
-            guard let links = Self.links(name, model: model) else { return answer(.refused(.notFound)) }
+            guard let links = Self.links(name, asking: computer.device, model: model) else { return answer(.refused(.notFound)) }
             log.notice("an agent on \(computer.name, privacy: .public) read the links")
             answer(.links(links))
         case let .open(screen):

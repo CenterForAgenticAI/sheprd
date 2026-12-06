@@ -19,7 +19,8 @@ import java.time.format.DateTimeFormatter
 @Serializable
 data class PhoneLink(
     val name: String,
-    val device: String,
+    /** Empty, and left out, for a computer other than the asking one. */
+    val device: String = "",
     /** online, connecting, offline, relay_banned, revoked, or outdated. */
     val status: String,
     val reason: String? = null,
@@ -28,13 +29,25 @@ data class PhoneLink(
     @SerialName("seen_ms") val seenMs: Long? = null,
     val attempts: List<PhoneAttempt> = emptyList(),
     val log: List<String> = emptyList(),
-)
+) {
+    /**
+     * The link as another computer's agents may see it: no device id,
+     * address, or log (whose failures name hosts), each try by its kind of
+     * address alone, as iOS does.
+     */
+    fun redacted(): PhoneLink = copy(
+        device = "",
+        address = address?.let { if (it == "relay") it else "direct" },
+        attempts = attempts.map { it.copy(address = "") },
+        log = emptyList(),
+    )
+}
 
 /** How one address's latest try went (`control::phone::Attempt`). */
 @Serializable
 data class PhoneAttempt(
-    /** Its host, or `relay`. */
-    val address: String,
+    /** Its host, or `relay`; empty, and left out, for another computer's. */
+    val address: String = "",
     val kind: String = "",
     /** trying, answered, or failed; absent before it was tried. */
     val result: String? = null,

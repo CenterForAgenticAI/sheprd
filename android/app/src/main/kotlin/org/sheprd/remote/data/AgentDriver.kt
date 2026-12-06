@@ -86,16 +86,23 @@ class AgentDriver {
         if (asker == null || asker.agentsOff) return refused("off") to none
         return when (drive.command) {
             "state" -> done(asking, locked) to none
-            // Retrying shows nothing, so it is allowed behind the lock too.
+            // Retrying shows nothing, so it is allowed behind the lock too;
+            // there a name is not looked up, so the answer never says which
+            // computers are paired: every link not online retries instead.
             "retry" -> {
-                val targets = drive.computer?.let { listOf(find(it) ?: return refused("not_found") to none) }
+                val targets = drive.computer?.takeIf { !locked }
+                    ?.let { listOf(find(it) ?: return refused("not_found") to none) }
                     ?: machines.filter { it.status != MachineLinkState.ONLINE }
                 done(asking, locked) to targets.map { it.computer.device }
             }
             "links" -> {
                 if (locked) return refused("locked") to none
                 val chosen = drive.computer?.let { listOf(find(it) ?: return refused("not_found") to none) } ?: machines
-                val links = chosen.map { link(it, attempts[it.computer.device]) }
+                // Only the asking computer's own link names where it is.
+                val links = chosen.map {
+                    val link = link(it, attempts[it.computer.device])
+                    if (it.computer.device == asking) link else link.redacted()
+                }
                 PhoneLinks.outcome(PhoneLinks.fit(drive.id, links)) to none
             }
             "open" -> {

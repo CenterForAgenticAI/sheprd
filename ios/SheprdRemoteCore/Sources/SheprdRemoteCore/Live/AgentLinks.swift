@@ -36,7 +36,7 @@ public struct AgentLink: Codable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(name, forKey: .name)
-        try c.encode(device, forKey: .device)
+        if !device.isEmpty { try c.encode(device, forKey: .device) }
         try c.encode(status, forKey: .status)
         try c.encodeIfPresent(reason, forKey: .reason)
         try c.encodeIfPresent(address, forKey: .address)
@@ -48,7 +48,7 @@ public struct AgentLink: Codable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         name = try c.decode(String.self, forKey: .name)
-        device = try c.decode(String.self, forKey: .device)
+        device = try c.decodeIfPresent(String.self, forKey: .device) ?? ""
         status = try c.decode(String.self, forKey: .status)
         reason = try c.decodeIfPresent(String.self, forKey: .reason)
         address = try c.decodeIfPresent(String.self, forKey: .address)
@@ -67,6 +67,22 @@ public struct AgentLink: Codable, Hashable, Sendable {
         case .revoked: ("revoked", nil)
         case .outdated: ("outdated", nil)
         }
+    }
+
+    /// The link as another computer's agents may see it: no device id,
+    /// address, or log (whose failures name hosts), and each try by its
+    /// kind of address alone.
+    public func redacted() -> AgentLink {
+        var link = self
+        link.device = ""
+        if link.address != nil, link.address != "relay" { link.address = "direct" }
+        link.attempts = attempts.map { attempt in
+            var attempt = attempt
+            attempt.address = ""
+            return attempt
+        }
+        link.log = []
+        return link
     }
 
     /// Whether `query` names this computer: its device id, or its name

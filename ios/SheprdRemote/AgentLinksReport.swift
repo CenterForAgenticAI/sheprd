@@ -12,14 +12,20 @@ extension AgentControl {
     }
 
     /// Every paired computer's link, or `query`'s alone; `nil` when no
-    /// computer is by that name.
-    static func links(_ query: String?, model: AppModel) -> [AgentLink]? {
+    /// computer is by that name. Only the asking computer's names its
+    /// addresses, device id, and log: another's says how each kind of
+    /// address fared, which diagnoses it without telling the asker where
+    /// that computer is.
+    static func links(_ query: String?, asking: String, model: AppModel) -> [AgentLink]? {
         var computers = model.computers
         if let query {
             guard let device = device(named: query, model: model) else { return nil }
             computers = computers.filter { $0.device == device }
         }
-        return AgentLink.fit(computers.map { link($0, model: model) })
+        return AgentLink.fit(computers.map { computer in
+            let link = link(computer, model: model)
+            return computer.device == asking ? link : link.redacted()
+        })
     }
 
     private static func link(_ computer: Computer, model: AppModel) -> AgentLink {

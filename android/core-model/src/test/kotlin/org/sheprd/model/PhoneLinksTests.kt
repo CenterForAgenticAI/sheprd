@@ -148,4 +148,15 @@ class PhoneLinksTests {
         assertEquals(OriginKind.OTHER, OriginKind.of("https://example.com"))
         assertEquals("fd7a:115c:a1e0::1", OriginKind.host("https://[fd7a:115c:a1e0::1]:8443"))
     }
+
+    @Test
+    fun anotherComputersLinkKeepsOnlyKindsAndResults() {
+        val redacted = link("m4max", "online").copy(log = listOf("12:00:00 100.64.0.1: Timed out")).redacted()
+        val json = SheprdJson.encodeToString(PhoneLink.serializer(), redacted)
+        assertFalse(json, json.contains("100.64") || json.contains("192.168") || json.contains("dev-m4max"))
+        assertEquals("direct", redacted.address)
+        assertEquals("Tailscale", redacted.attempts.first().kind)
+        assertEquals("Timed out", redacted.attempts.first().reason)
+        assertTrue(redacted.log.isEmpty())
+    }
 }

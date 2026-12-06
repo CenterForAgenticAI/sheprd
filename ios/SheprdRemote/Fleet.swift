@@ -803,9 +803,14 @@ final class Fleet {
 
     /// Reconnects `device`'s link now, even one that looks online, or
     /// retries every link not online.
-    func retry(only device: String?) {
+    /// Waits for `reply` first, which a restart of its own link would drop.
+    func retry(only device: String?, after reply: Task<Void, Never>? = nil) {
         for machine in machines where device.map({ $0 == machine.id }) ?? !Self.isOnline(machine.status) {
-            if let link = links[machine.id] { Task { device == nil ? await link.networkChanged() : await link.restart() } }
+            guard let link = links[machine.id] else { continue }
+            Task {
+                await reply?.value
+                device == nil ? await link.networkChanged() : await link.restart()
+            }
         }
     }
 
@@ -817,7 +822,8 @@ final class Fleet {
     }
 
     /// Answers `device`'s `drive` numbered `id`.
-    func driven(_ id: UInt64, _ outcome: AgentOutcome, device: String) {
+    @discardableResult
+    func driven(_ id: UInt64, _ outcome: AgentOutcome, device: String) -> Task<Void, Never> {
         Task { await links[device]?.reply(id: id, outcome: outcome) }
     }
 

@@ -55,7 +55,10 @@ fn attempt(attempt: &Attempt) -> String {
         (Some(result), Some(reason)) => format!("{}: {reason}", result.name()),
         (Some(result), None) => result.name().to_string(),
     };
-    format!("  {kind}{}\t{result}", attempt.address)
+    format!(
+        "  {}\t{result}",
+        format!("{kind}{}", attempt.address).trim_end()
+    )
 }
 
 /// A duration in its largest whole unit.

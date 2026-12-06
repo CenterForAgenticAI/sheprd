@@ -1,8 +1,10 @@
 //! How a phone reaches its paired computers, as it tells an agent
 //! (`sheprd phone links`): each one's link, the address in use, how its
 //! addresses' last tries went, and its recent link log. Only how the
-//! phone connects, never what a computer shows. The phone cuts the list
-//! to fit the live socket's message limit.
+//! phone connects, never what a computer shows. Only the asking
+//! computer's own link names its addresses, device id, and log; another
+//! computer's gives each try by its kind of address alone. The phone cuts
+//! the list to fit the live socket's message limit.
 
 use serde::{Deserialize, Serialize};
 
@@ -11,13 +13,16 @@ use serde::{Deserialize, Serialize};
 pub struct Link {
     /// The name the phone shows for it.
     pub name: String,
-    /// Its device id on the phone, which `links` and `retry` take too.
+    /// Its device id on the phone, which `links` and `retry` take too;
+    /// empty for a computer other than the asking one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub device: String,
     pub status: LinkStatus,
     /// Why it is offline, or the relay that banned the phone's address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// The address its live socket is open at, or `relay`.
+    /// The address its live socket is open at, or `relay`; `direct` for
+    /// another computer's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<String>,
     /// When it last sent its workspaces, in milliseconds since the Unix
@@ -66,7 +71,8 @@ impl LinkStatus {
 /// How one address's latest try went.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Attempt {
-    /// Its host, or `relay`.
+    /// Its host, or `relay`; empty for another computer's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub address: String,
     /// What kind of address it is: Tailscale, Local network, and so on.
     #[serde(default, skip_serializing_if = "String::is_empty")]
