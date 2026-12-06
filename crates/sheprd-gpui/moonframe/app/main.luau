@@ -62,6 +62,7 @@ return mod {
 			agents = previous and previous.agents,
 			devices = 0,
 			header = 34,
+			header_right = 0,
 			header_top = 0,
 			height = 780,
 			left = 300,
@@ -79,6 +80,7 @@ return mod {
 			state.build = msg.build
 			state.devices = msg.devices or 0
 			state.header = msg.header
+			state.header_right = msg.header_right or 0
 			state.header_top = msg.header_top or 0
 			state.full_header = msg.full_header
 			state.height = msg.height or state.height
@@ -240,9 +242,10 @@ return mod {
 									else false,
 								-- Drawn before Sheprd has measured it, so it can. Beside
 								-- the tab strip, under the menu bar Linux and Windows
-								-- show, whose end holds the window controls.
+								-- show, whose end holds the window controls, and left of
+								-- the right mod or changes panel while it is open.
 								if not state.full_header and not state.zen then ui.row {
-									float = { top = state.header_top, right = 0 },
+									float = { top = state.header_top, right = state.header_right },
 									width = math.max(state.titlebar, 1),
 									height = state.header,
 									gap = "none",

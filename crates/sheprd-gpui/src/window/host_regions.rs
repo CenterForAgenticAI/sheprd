@@ -47,6 +47,9 @@ pub struct Sizes {
     /// The device picker's height, or zero while it is hidden.
     pub devices: f32,
     pub header: f32,
+    /// Room kept on the main view's right for the mod or changes panel, so
+    /// the floated title bar end stays over the tab strip instead of covering it.
+    pub header_right: f32,
     /// How far down the main view the tab strip starts: under the in-window
     /// menu bar, whose end carries the window controls, where it is shown.
     pub header_top: f32,
@@ -85,6 +88,7 @@ impl SheprdWindow {
                 0.
             },
             header: crate::titlebar::HEIGHT,
+            header_right: self.mod_panel_inset(width),
             header_top: if self.menu_bar_shown() && !self.zen_layout() {
                 self.application_bar_height(window)
             } else {
