@@ -245,6 +245,20 @@ impl SheprdWindow {
         taken
     }
 
+    /// Whether this window's live endpoint or driving core tab matches
+    /// `recipient.scope`, preventing delivery to a different host that happens
+    /// to share `recipient.pane_id` when `page.daemon` was absent.
+    fn matches_loopback_recipient(&self, recipient: &super::FeedbackKey) -> bool {
+        if let Some(core_scope) = self.core_pane_scope(&recipient.pane_id) {
+            return core_scope == recipient.scope;
+        }
+        !recipient.pane_id.starts_with("core@")
+            && self
+                .endpoints
+                .get(self.selected_endpoint)
+                .is_some_and(|endpoint| super::scope(endpoint) == recipient.scope)
+    }
+
     pub(crate) fn confirm_loopback_result(
         &mut self,
         id: u64,
@@ -266,7 +280,10 @@ impl SheprdWindow {
             pane: Some(&recipient.pane_id),
             terminal: None,
         };
-        let mut delivered = self.deliver_requested_notes(&target, &text, cx);
+        let mut delivered = self
+            .matches_loopback_recipient(&recipient)
+            .then(|| self.deliver_requested_notes(&target, &text, cx))
+            .flatten();
         if delivered.is_none() {
             let my_id = window.window_handle().window_id();
             for handle in crate::control::main_windows(cx) {
@@ -274,7 +291,9 @@ impl SheprdWindow {
                     continue;
                 }
                 if let Ok(Some(to)) = handle.update(cx, |view, _, cx| {
-                    view.deliver_requested_notes(&target, &text, cx)
+                    view.matches_loopback_recipient(&recipient)
+                        .then(|| view.deliver_requested_notes(&target, &text, cx))
+                        .flatten()
                 }) {
                     delivered = Some(to);
                     break;

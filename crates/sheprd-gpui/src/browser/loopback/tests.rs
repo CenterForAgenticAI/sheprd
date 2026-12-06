@@ -539,6 +539,85 @@ fn end_to_end_send_requires_explicit_confirmation_in_window(cx: &mut gpui::TestA
     assert!(notes.contains(r#"{"variant":"B"}"#));
 }
 
+#[gpui::test]
+fn confirm_does_not_deliver_to_different_host_sharing_pane_id(cx: &mut gpui::TestAppContext) {
+    use crate::sidebar::layout_tests::{fixture_window, snapshot};
+    use std::sync::Arc;
+
+    let dir = plain_tempdir();
+    let site = dir.path().join("site");
+    std::fs::create_dir_all(&site).unwrap();
+    std::fs::write(site.join("mockup.html"), "<!doctype html><h1>hi</h1>").unwrap();
+    let file = LocalFile::new(&site.join("mockup.html").canonicalize().unwrap(), None).unwrap();
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let mut view = fixture_window(window, cx);
+        // Simulate switching to a different host that also has pane `p1`.
+        let mut shown = snapshot(10);
+        shown.panes = serde_json::from_value(serde_json::json!([{
+            "pane_id": "p1", "workspace_id": "w0", "tab_id": "t0", "label": "shell",
+            "cwd": "/tmp", "foreground_cwd": null, "focused": true, "right_click_passthrough": false
+        }]))
+        .unwrap();
+        view.live.snapshot = Some(Arc::new(shown));
+        view
+    });
+    let active_scope = view.read_with(cx, |view, _| {
+        crate::browser::scope(&view.endpoints[view.selected_endpoint])
+    });
+    let original_scope = Scope::local(Path::new("/tmp/original-herdr.sock"));
+    assert_ne!(active_scope, original_scope);
+    let original_recipient = FeedbackKey {
+        scope: original_scope,
+        pane_id: "p1".into(),
+    };
+    let wrong_host_recipient = FeedbackKey {
+        scope: active_scope,
+        pane_id: "p1".into(),
+    };
+
+    let (url, port) = cx.update(|_, cx| {
+        let loopback = cx.default_global::<Loopback>();
+        let url = loopback
+            .register(ServedPage {
+                file,
+                recipient: Some(original_recipient.clone()),
+                // Absent daemon path (default Herdr 1 session) must still bind
+                // confirmation strictly to `recipient.scope`.
+                daemon: None,
+                window: None,
+            })
+            .unwrap();
+        (url, loopback.port().unwrap())
+    });
+    let token = extract_token(&url);
+    let posted = post_json(
+        port,
+        &format!("/p/{token}/.herdr/send"),
+        r#"{"kind":"send","summary":"Scoped result","data":{"ok":true}}"#,
+        &format!("Origin: http://127.0.0.1:{port}\r\n"),
+    );
+    assert_eq!(posted.status, 202);
+
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.poll_browser(window, cx);
+            let id = view.browser.loopback_result.as_ref().unwrap().0.id;
+            view.confirm_loopback_result(id, window, cx);
+        });
+    });
+
+    cx.update(|_, cx| {
+        let feedback = cx.default_global::<Feedback>();
+        assert_eq!(
+            feedback.take(&wrong_host_recipient),
+            None,
+            "result must never be delivered to a different host sharing pane_id"
+        );
+        let kept = feedback.take(&original_recipient).unwrap();
+        assert!(kept.contains("Scoped result"));
+    });
+}
+
 #[test]
 fn inject_bridge_places_script_cleanly() {
     let with_head = String::from_utf8(inject_bridge(
