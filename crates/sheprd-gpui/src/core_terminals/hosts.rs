@@ -337,11 +337,29 @@ impl CoreTerminals {
         host: Host,
         outcome: Result<TerminalInfo, sheprd_core_client::Error>,
     ) {
+        self.start_with_fallback_for_test(purpose, host, None, outcome);
+    }
+
+    /// [`Self::start_for_test`] with a fallback shell for a non-shell program
+    /// whose spawn fails on an empty kept workspace.
+    #[cfg(test)]
+    pub(crate) fn start_with_fallback_for_test(
+        &mut self,
+        purpose: Purpose,
+        host: Host,
+        fallback_shell: Option<(crate::config::TerminalBackend, Option<std::path::PathBuf>)>,
+        outcome: Result<TerminalInfo, sheprd_core_client::Error>,
+    ) {
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         let _ = send.send(super::start::Outcome::unwatched(
             outcome.map_err(Into::into),
         ));
-        self.starting = Some((purpose, host, receive));
+        self.starting = Some(super::start::Starting {
+            purpose,
+            host,
+            fallback_shell,
+            outcome: receive,
+        });
     }
 
     /// Whether a started terminal waits to be placed.
@@ -414,7 +432,7 @@ impl CoreTerminals {
         if self
             .starting
             .as_ref()
-            .is_some_and(|(_, starting, _)| starting == host)
+            .is_some_and(|starting| &starting.host == host)
         {
             self.starting = None;
         }

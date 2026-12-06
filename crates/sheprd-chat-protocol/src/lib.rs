@@ -19,6 +19,7 @@ mod media;
 mod model;
 pub mod mux;
 pub mod naming;
+pub mod next_step;
 mod origin;
 pub mod picks;
 mod private;

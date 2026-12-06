@@ -98,6 +98,9 @@ struct After {
     reuse: Option<Reuse>,
     /// How bringing a reused checkout up to date went.
     notice: Option<String>,
+    /// A command line waiting to hear how it ended, which never moves the
+    /// window to the new checkout (`sheprd worktree create --yes`).
+    asked: Option<super::kept_request::Asked>,
 }
 
 /// Where the user is in the window: an app-kept workspace shown over Herdr
@@ -178,6 +181,9 @@ impl Creation {
             "Worktree creation failed"
         );
         self.request.id = None;
+        if let Some(asked) = self.after.asked.take() {
+            asked.refused(error.clone());
+        }
         self.phase = Phase::Failed(error);
     }
 }
@@ -199,17 +205,42 @@ impl SheprdWindow {
     pub(in crate::menu) fn create_in_background(
         &mut self,
         boot: &str,
-        mut params: serde_json::Value,
+        params: serde_json::Value,
     ) -> crate::Result<()> {
-        let endpoint = &self.endpoints[self.selected_endpoint];
-        if self.creations.waiting_on(&endpoint.id) {
-            return Err(crate::Error::CreationBusy);
-        }
         let target = self
             .menu
             .target
             .clone()
             .ok_or(crate::Error::StaleWorkspace)?;
+        self.start_creation(target, boot, params, None)
+    }
+
+    /// Ask the selected Herdr 1 for a new checkout of `target` for a command
+    /// line, with no dialog: `asked` hears how it ended, and the window stays
+    /// where the user is. Its row shows in the sidebar like the dialog's.
+    pub(in crate::menu) fn create_for_command(
+        &mut self,
+        target: WorkspaceTarget,
+        boot: &str,
+        params: serde_json::Value,
+        asked: super::kept_request::Asked,
+    ) -> crate::Result<()> {
+        self.start_creation(target, boot, params, Some(asked))
+    }
+
+    fn start_creation(
+        &mut self,
+        target: WorkspaceTarget,
+        boot: &str,
+        mut params: serde_json::Value,
+        asked: Option<super::kept_request::Asked>,
+    ) -> crate::Result<()> {
+        let endpoint = &self.endpoints[self.selected_endpoint];
+        if self.creations.waiting_on(&endpoint.id) {
+            return Err(crate::Error::CreationBusy);
+        }
+        // A command line's creation takes nothing from a dialog open meanwhile.
+        let dialog = asked.is_none();
         // Herdr keeps its own focus; this window follows once it is ready.
         params["focus"] = false.into();
         let id =
@@ -222,7 +253,7 @@ impl SheprdWindow {
                 .filter(|text| !text.is_empty())
                 .map(str::to_owned)
         };
-        let source = self.menu.worktree.as_ref();
+        let source = self.menu.worktree.as_ref().filter(|_| dialog);
         let reuse = text("branch").map(|branch| Reuse {
             branch,
             pull: reuse::pull_remote(source.and_then(|source| source.pending.as_ref())),
@@ -234,13 +265,19 @@ impl SheprdWindow {
             .map(|tree| tree.key.clone())
             .or_else(|| target.fold_key.clone());
         let after = After {
-            note: self.worktree_note(),
-            history: self.menu.dispatch_repo(),
-            landing: self.menu.landing.as_ref().map(Launch::new),
+            note: self.worktree_note().filter(|_| dialog),
+            history: self.menu.dispatch_repo().filter(|_| dialog),
+            landing: self
+                .menu
+                .landing
+                .as_ref()
+                .map(Launch::new)
+                .filter(|_| dialog),
             front: self.front(),
             group: group.clone(),
             reuse,
             notice: None,
+            asked,
             target,
         };
         let label = text("label")

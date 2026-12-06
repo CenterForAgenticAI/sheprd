@@ -1,4 +1,4 @@
-use crate::framing::{MAX_MESSAGE, MIN_CHUNK, Outcome, Reassembly, chunks};
+use crate::framing::{MAX_CHUNK, MAX_MESSAGE, MIN_CHUNK, Outcome, Reassembly, chunks};
 
 #[test]
 fn a_message_is_framed_with_its_length_and_cut_to_the_link() {
@@ -18,6 +18,19 @@ fn chunks_are_never_below_what_any_link_carries() {
             .all(|chunk| chunk.len() == MIN_CHUNK || chunk.len() == 42 - MIN_CHUNK * 2)
     );
     assert_eq!(chunks(&[1; 40], 3)[0].len(), MIN_CHUNK);
+}
+
+#[test]
+fn chunks_never_exceed_an_attribute_value_whatever_the_mtu() {
+    // A Linux peripheral's reveal answer to a Mac: about 3 KB over a
+    // 517-byte MTU, which BlueZ reports as 514-byte chunks.
+    let message = vec![9u8; 3065];
+    let cut = chunks(&message, 517 - 3);
+    assert!(cut.iter().all(|chunk| chunk.len() <= MAX_CHUNK));
+    assert_eq!(cut[0].len(), MAX_CHUNK);
+    let mut reassembly = Reassembly::default();
+    let outcomes: Vec<Outcome> = cut.iter().map(|chunk| reassembly.add(chunk)).collect();
+    assert_eq!(outcomes.last(), Some(&Outcome::Complete(message)));
 }
 
 #[test]

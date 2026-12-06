@@ -22,6 +22,7 @@ SHIPPED = (
     "sheprd-acp",
     "sheprd-automate",
     "sheprd-nearby",
+    "sheprd-notify",
     "sheprd-remote-control",
 )
 # keep-sorted end

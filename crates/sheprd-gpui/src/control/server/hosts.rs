@@ -6,6 +6,7 @@
 //! exception is `ports all`, which keeps the Ports section's scan of this
 //! computer running for a minute (see `local_ports`).
 mod automation;
+mod capacity;
 mod local_ports;
 mod mute;
 mod pause;
@@ -63,6 +64,9 @@ pub(super) fn serve(
         HostOp::UpdateAll => in_free_window(caller, cx, |view, window, cx| {
             update::ask_all(view, window, cx)
         }),
+        HostOp::Setup => in_free_window(caller, cx, |view, window, cx| {
+            update::ask_setup(view, window, cx)
+        }),
         HostOp::Pr => in_window(caller, cx, |view, _, _| pr::status(view, caller)),
         HostOp::PrQuota => in_window(caller, cx, |view, _, _| pr::quota(view)),
         HostOp::PrComments => return pr::comments(call.caller, incoming, watches, cx),
@@ -101,6 +105,9 @@ pub(super) fn serve(
             usage_pick::pick(view, SystemTime::now())
         }),
         HostOp::System => in_window(caller, cx, |view, _, _| system(view)),
+        HostOp::Capacity { range } => in_window(caller, cx, |view, _, _| {
+            capacity::reply(view, range.unwrap_or_default(), SystemTime::now())
+        }),
         HostOp::Security => in_window(caller, cx, |view, _, _| security::alerts(view)),
         HostOp::SecurityOpen { repository, item } => in_window(caller, cx, |view, window, cx| {
             security::open(view, &repository, &item, window, cx)

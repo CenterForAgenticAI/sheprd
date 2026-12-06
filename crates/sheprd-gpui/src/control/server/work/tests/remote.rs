@@ -185,7 +185,8 @@ fn a_remote_caller_creates_a_worktree_without_the_dialog(cx: &mut gpui::TestAppC
                     yes: true,
                 },
             };
-            // A Herdr 1 worktree still needs the dialog, as it does locally.
+            // Requesting Herdr 1 on a host without a connected Herdr 1 daemon
+            // fails immediately, as it does locally.
             let refused = view.serve_remote_work_deferred(
                 caller,
                 create(Some(sheprd_backend::WorktreeBackend::HERDR)),
@@ -195,7 +196,7 @@ fn a_remote_caller_creates_a_worktree_without_the_dialog(cx: &mut gpui::TestAppC
             );
             assert!(
                 matches!(&refused, RemoteServed::Now(response)
-                    if error_code(response) == Some(ErrorCode::Unsupported)),
+                    if error_code(response) == Some(ErrorCode::Failed)),
                 "{refused:?}"
             );
             let served = view.serve_remote_work_deferred(caller, create(None), None, window, cx);

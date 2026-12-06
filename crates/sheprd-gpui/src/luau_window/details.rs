@@ -13,6 +13,11 @@ use std::{
 
 pub(super) type Scope = Arc<Mutex<Option<String>>>;
 
+/// How often an unchanged folder is read again. The provider ticks more often
+/// (its `provider.toml` interval) only to notice another focused worktree,
+/// which nothing else tells it about: that is read at once.
+const REFRESH: Duration = Duration::from_secs(5);
+
 #[derive(Clone, Default)]
 pub(super) struct Details {
     pub(super) scope: Scope,
@@ -20,6 +25,7 @@ pub(super) struct Details {
     repository: String,
     directory: String,
     last: Option<Value>,
+    read_at: Option<Instant>,
 }
 
 impl Native for Details {
@@ -30,18 +36,8 @@ impl Native for Details {
 
     fn tick(&mut self, host: &Handle) {
         let scope = self.scope.lock().ok().and_then(|scope| scope.clone());
-        if scope != self.current {
-            self.current.clone_from(&scope);
-            self.repository.clear();
-            self.directory.clear();
-        }
-        let mut value = scope.as_deref().map_or(Value::Null, |root| {
-            snapshot(root, &self.repository, &self.directory)
-        });
-        super::budget::fit(&mut value);
-        if self.last.as_ref() != Some(&value) {
-            host.publish_json(&value);
-            self.last = Some(value);
+        if self.due(scope, Instant::now()) {
+            self.read(host);
         }
     }
 
@@ -78,7 +74,35 @@ impl Native for Details {
         } else {
             return;
         }
-        self.tick(host);
+        self.read(host);
+    }
+}
+
+impl Details {
+    /// Whether to read the folder now: at once for another folder (whose
+    /// browsing starts over), and otherwise every [`REFRESH`].
+    fn due(&mut self, scope: Option<String>, now: Instant) -> bool {
+        if scope != self.current {
+            self.current = scope;
+            self.repository.clear();
+            self.directory.clear();
+            return true;
+        }
+        self.read_at
+            .is_none_or(|at| now.saturating_duration_since(at) >= REFRESH)
+    }
+
+    /// Reads the current folder, and publishes it if anything changed.
+    fn read(&mut self, host: &Handle) {
+        let mut value = self.current.as_deref().map_or(Value::Null, |root| {
+            snapshot(root, &self.repository, &self.directory)
+        });
+        self.read_at = Some(Instant::now());
+        super::budget::fit(&mut value);
+        if self.last.as_ref() != Some(&value) {
+            host.publish_json(&value);
+            self.last = Some(value);
+        }
     }
 }
 

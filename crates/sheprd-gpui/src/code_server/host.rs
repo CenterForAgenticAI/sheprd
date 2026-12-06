@@ -25,7 +25,7 @@ use super::{
     token,
 };
 use crate::{
-    browser::EMBEDDED,
+    browser::embedded,
     config::{CodeConfig, CodeMode},
 };
 use gpui::{App, Global};
@@ -55,7 +55,7 @@ pub(crate) fn serves(code: &CodeConfig) -> bool {
     } else {
         CodeMode::Start
     });
-    EMBEDDED && mode == CodeMode::Start
+    embedded() && mode == CodeMode::Start
 }
 
 /// FNV-1a, which names a host the same way on every launch.
@@ -210,7 +210,7 @@ impl Hosts {
             })
         })
         .detach();
-        if !EMBEDDED {
+        if !embedded() {
             return;
         }
         cx.spawn(async move |cx| {

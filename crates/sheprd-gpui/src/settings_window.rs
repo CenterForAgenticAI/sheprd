@@ -788,6 +788,9 @@ impl SettingsWindow {
         self.dropdown = None;
         self.dismiss_control_font_picker(window, cx);
         self.clear_search(cx);
+        if section == Section::Notifications {
+            crate::window::system_notifications::refresh_service_state(cx);
+        }
         if self.section == Section::Voice {
             self.dismiss_voice_sheet(cx);
         }

@@ -21,9 +21,15 @@ fn a_clear_drops_waiting_banners_but_keeps_sounds_and_status() {
             names(&heard.take_due(after(start, 1000), DELAY)),
             [("t1", News::NeedsYou)]
         );
-        assert_eq!(
-            heard.agents.get(&id("t1")).map(|agent| agent.status),
-            Some(AgentStatus::Blocked)
+        // Still known as blocked: hearing it so again is no news.
+        assert!(
+            heard
+                .hear(
+                    after(start, 1001),
+                    [(&id("t1"), AgentStatus::Blocked, None)],
+                    |_| true
+                )
+                .is_empty()
         );
     });
 }

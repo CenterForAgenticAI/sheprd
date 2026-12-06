@@ -240,6 +240,10 @@ impl SheprdWindow {
             WorkOp::KeptDelete {} => {
                 worktrees::dialog(self, source, worktrees::Dialog::Delete, window, cx)
             }
+            WorkOp::ClosedList { .. } | WorkOp::ClosedForget(_) => Response::error(
+                ErrorCode::Unsupported,
+                "Closed spaces belong to the desktop; run `sheprd space closed` there",
+            ),
             WorkOp::Tabs {} | WorkOp::CloseFinishedTabs { .. } => unreachable!(),
         };
         response.into()

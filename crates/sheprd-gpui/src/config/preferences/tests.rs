@@ -23,7 +23,8 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
         Preference::ShowRepositoryIcons(false),
         Preference::ShowDeviceIcons(false),
         Preference::SmoothScroll(false),
-        Preference::NotificationEnabled(Some(true)),
+        Preference::NotificationDelivery(Some(NotificationDelivery::App)),
+        Preference::NotificationWhenClosed(false),
         Preference::NotificationDelay(Some(3600)),
         Preference::NotificationPosition(Some(ToastHerdrPosition::TopLeft)),
         Preference::ClipboardEnabled(Some(false)),
@@ -37,12 +38,15 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
         Config::save_preference_path(edit, &path)?;
     }
     let text = fs::read_to_string(&path)?;
-    for comment in ["# personal", "# mode", "enabled = true # enabled"] {
+    // The key from before `delivery` stays as written; `delivery` wins.
+    for comment in ["# personal", "# mode", "enabled = false # enabled"] {
         assert!(text.contains(comment));
     }
     let table: toml::Table = toml::from_str(&text)?;
     assert_eq!(table["future"].as_str(), Some("keep"));
     assert_eq!(table["notifications"]["future"].as_integer(), Some(42));
+    assert_eq!(table["notifications"]["delivery"].as_str(), Some("app"));
+    assert_eq!(table["notifications"]["when_closed"].as_bool(), Some(false));
     assert_eq!(table["confirm_close_tab"].as_bool(), Some(false));
     assert_eq!(table["confirm_close_pane"].as_bool(), Some(false));
     assert_eq!(table["confirm_close_workspace"].as_bool(), Some(false));
@@ -82,7 +86,7 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
         Some("top-center")
     );
     for edit in [
-        Preference::NotificationEnabled(None),
+        Preference::NotificationDelivery(None),
         Preference::NotificationDelay(None),
         Preference::NotificationPosition(None),
         Preference::ClipboardEnabled(None),
@@ -91,9 +95,10 @@ fn targeted_preferences_round_trip_and_reset_without_erasing_unknown_toml() -> a
         Config::save_preference_path(edit, &path)?;
     }
     let table: toml::Table = toml::from_str(&fs::read_to_string(&path)?)?;
+    // `future`, the older `enabled`, and `when_closed`, which has no reset.
     assert_eq!(
         table["notifications"].as_table().map(|table| table.len()),
-        Some(1)
+        Some(3)
     );
     assert_eq!(
         table["clipboard_toast"].as_table().map(|table| table.len()),
@@ -124,8 +129,7 @@ fn preference_validation_is_atomic_and_preserves_typed_causes() -> anyhow::Resul
     for original in ["notifications = false\n", "[invalid"] {
         fs::write(&path, original)?;
         assert!(
-            Config::save_preference_path(Preference::NotificationEnabled(Some(true)), &path)
-                .is_err()
+            Config::save_preference_path(Preference::NotificationWhenClosed(true), &path).is_err()
         );
         assert_eq!(fs::read_to_string(&path)?, original);
     }

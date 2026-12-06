@@ -17,7 +17,7 @@ fn daemon(_: &Path, request: &Request) -> Result<Response, control::Error> {
     })
 }
 
-fn selected(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, index: usize) {
+fn selected(view: &Entity<PairingWindow>, cx: &mut VisualTestContext, index: usize) {
     let Phase::Showing { offer, qr, .. } = phase(view, cx) else {
         panic!("not showing");
     };
@@ -33,7 +33,7 @@ fn selected(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, index: usiz
     }
     let list = cx.debug_bounds("remote-pair-addresses").unwrap();
     let row = view.read_with(cx, |view, _| {
-        let scroll = &view.menu.remote_pairing.as_ref().unwrap().addresses_scroll;
+        let scroll = &view.dialog.addresses_scroll;
         let row = scroll.bounds_for_item(index - 1).unwrap();
         Bounds::new(row.origin + scroll.offset(), row.size)
     });
@@ -42,9 +42,8 @@ fn selected(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext, index: usiz
 }
 
 #[gpui::test]
-fn keyboard_selects_and_reveals_addresses_without_leaving_the_dialog(cx: &mut TestAppContext) {
+fn keyboard_selects_and_reveals_addresses_without_leaving_the_window(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, daemon);
-    open(&view, cx);
     cx.run_until_parked();
     cx.update(|window, _| window.resize(size(px(640.), px(700.))));
     draw(cx);
@@ -64,8 +63,7 @@ fn keyboard_selects_and_reveals_addresses_without_leaving_the_dialog(cx: &mut Te
         selected(&view, cx, index);
         cx.update(|window, cx| {
             let view = view.read(cx);
-            assert_eq!(view.menu.page, Some(Page::RemoteControl));
-            assert!(view.menu.focus.is_focused(window));
+            assert!(view.focus.is_focused(window));
         });
     }
     // Mouse and keyboard use the same selection, rather than separate cursors.
@@ -75,21 +73,18 @@ fn keyboard_selects_and_reveals_addresses_without_leaving_the_dialog(cx: &mut Te
     selected(&view, cx, 2);
     cx.simulate_keystrokes("ctrl-down");
     selected(&view, cx, 2);
+    let released = released(view);
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
-    view.read_with(cx, |view, _| {
-        assert!(view.menu.page.is_none());
-        assert!(view.menu.remote_pairing.is_none());
-    });
+    assert!(released());
 }
 
 #[gpui::test]
 fn address_keys_do_not_act_on_a_claimed_pairing(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, true, daemon);
-    open(&view, cx);
     cx.run_until_parked();
     view.update(cx, |view, cx| {
-        let pairing = &mut view.menu.remote_pairing.as_mut().unwrap().pairing;
+        let pairing = &mut view.dialog.pairing;
         let now = Instant::now() + Duration::from_secs(2);
         let ticket = pairing.next(now).unwrap();
         pairing.receive(

@@ -93,15 +93,15 @@ public enum ScreenEffect: String, CaseIterable, Codable, Hashable, Sendable {
 
 /// A line trimmed, if it may hold a directive: indented by three spaces at
 /// most, as a line indented further is code.
-private func directive(_ line: String) -> String? {
+func directive(_ line: String) -> String? {
     let indent = line.prefix { $0 == " " || $0 == "\t" }
     guard indent.count <= 3, !indent.contains("\t") else { return nil }
     return line.trimmingCharacters(in: .whitespaces)
 }
 
 /// An agent's message split at its effects: Markdown, the Markdown its
-/// bubbles wrap, and the screen effect it asks for. No directive is left in
-/// the Markdown, so none shows as written.
+/// bubbles wrap, the screen effect it asks for, and the next message it
+/// suggests. No directive is left in the Markdown, so none shows as written.
 public struct AgentMessage: Hashable, Sendable {
     public enum Part: Hashable, Sendable {
         case markdown([MarkdownBlock])
@@ -113,6 +113,9 @@ public struct AgentMessage: Hashable, Sendable {
     public var parts: [Part]
     /// The first screen effect the message asks for; later ones are dropped.
     public var screen: ScreenEffect?
+    /// The message the agent suggests the person send next: the last
+    /// `::next` line's with text (`NextDirective`).
+    public var next: String?
 
     /// All persistent interactions parsed from this message, in order.
     public var interactions: [AgentInteraction] {
@@ -144,9 +147,10 @@ public struct AgentMessage: Hashable, Sendable {
     /// Bubbles per message; later ones show their Markdown without effect.
     public static let maxBubbles = 8
 
-    public init(parts: [Part], screen: ScreenEffect? = nil) {
+    public init(parts: [Part], screen: ScreenEffect? = nil, next: String? = nil) {
         self.parts = parts
         self.screen = screen
+        self.next = next
     }
 
     /// How many bubbles play in the message.
@@ -179,16 +183,19 @@ public struct AgentMessage: Hashable, Sendable {
 
     /// A reply flattened to one line, as a list row shows the computer's
     /// excerpt of it, without the directives the chat plays: effect names
-    /// and `:::` are dropped, and size spans keep only their words.
+    /// and `:::` are dropped, size spans keep only their words, and a
+    /// suggested next message, which ends a reply, goes with its `::next`.
     public static func rowLine(_ line: String) -> String {
-        let words = line.split(separator: " ", omittingEmptySubsequences: true).filter { word in
-            let token = String(word)
-            return token != ":::"
-                && token != "::cue"
-                && BubbleEffect(opening: token) == nil
-                && ScreenEffect(line: token) == nil
-                && AgentInteraction.opening(token) == nil
-        }
+        let words = line.split(separator: " ", omittingEmptySubsequences: true)
+            .prefix { $0 != "::next" }
+            .filter { word in
+                let token = String(word)
+                return token != ":::"
+                    && token != "::cue"
+                    && BubbleEffect(opening: token) == nil
+                    && ScreenEffect(line: token) == nil
+                    && AgentInteraction.opening(token) == nil
+            }
         return String(InlineMarkdown.plainSized(words.joined(separator: " ")).characters)
     }
 
@@ -218,6 +225,8 @@ public struct AgentMessage: Hashable, Sendable {
             } else if let open = OpenFence(opening: line) {
                 fence = open
                 markdown.append(line)
+            } else if let next = NextDirective(line: line) {
+                message.next = next.text ?? message.next
             } else if let effect = ScreenEffect(line: line) {
                 message.screen = message.screen ?? effect
             } else if let cue = InteractionCue(line: line) {
@@ -234,6 +243,9 @@ public struct AgentMessage: Hashable, Sendable {
                         if open.closes(line) { code = nil }
                     } else if BubbleEffect.closes(line) {
                         break
+                    } else if let next = NextDirective(line: line) {
+                        message.next = next.text ?? message.next
+                        continue
                     } else {
                         code = OpenFence(opening: line)
                     }
@@ -258,6 +270,9 @@ public struct AgentMessage: Hashable, Sendable {
                         break
                     } else if let screen = ScreenEffect(line: line) {
                         message.screen = message.screen ?? screen
+                        continue
+                    } else if let next = NextDirective(line: line) {
+                        message.next = next.text ?? message.next
                         continue
                     } else {
                         code = OpenFence(opening: line)

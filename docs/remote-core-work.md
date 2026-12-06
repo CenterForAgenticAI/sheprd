@@ -28,8 +28,8 @@ and scripts list require the full binary on the host.
 - Restore, Teleport, fan-out, create, open, and delete prepare the normal app
   dialogs. The user still confirms. `worktree create --yes` instead creates
   the worktree at once, as it does from a local terminal, on the caller's
-  host, and answers with the new workspace once Git is done, or with Git's
-  refusal; it refuses `--backend herdr` as the full CLI does. Scripts retain repository-content trust;
+  host and any backend available there, and answers with the new workspace
+  once it exists, or with the refusal. Scripts retain repository-content trust;
   a previously trusted script runs only on the caller's captured host.
 - `tab list` returns only tabs in the caller's workspace and host, with stable
   IDs, labels, per-pane authoritative agent/lifecycle state, and close-finished

@@ -73,6 +73,8 @@ final class AppModel {
     /// The workspace a tab on Home asked to go to; the root view shows it
     /// and clears it.
     var pendingWorkspace: WorkspaceKey?
+    /// A computer whose page the Workspaces tab opens, as an agent asked.
+    var pendingComputer: String?
     /// The computer of the workspace or tab last opened, which a new
     /// workspace starts on. Kept on this phone across launches.
     @ObservationIgnored var recentDevice = UserDefaults.standard.string(forKey: "recentDevice") {
@@ -127,6 +129,10 @@ final class AppModel {
     /// What each chat's composer held when the person left it, kept
     /// until they come back, for as long as the app runs.
     @ObservationIgnored var drafts: [PaneKey: ComposerDraft] = [:]
+    /// The agent message whose suggested next message (`NextStep`) each
+    /// chat's composer no longer offers: dismissed, edited, or sent. Kept
+    /// for as long as the app runs.
+    var spentNextSteps: [PaneKey: EntryId] = [:]
 
     private static func savedStartChoices() -> [String: StartChoice] {
         UserDefaults.standard.data(forKey: "startChoices")
@@ -538,6 +544,17 @@ final class AppModel {
             message = error.localizedDescription
             return false
         }
+    }
+
+    /// Whether the person is reading the chat or terminal of `pane` on the
+    /// computer whose CA has the hex fingerprint `computer`: a screen shows
+    /// it and the app lock does not cover it.
+    func shows(computer: String, pane: String) -> Bool {
+        guard !LockState.shared.hidesNames,
+              let fingerprint = Fingerprint(computer),
+              let device = computers.first(where: { $0.fingerprint == fingerprint })?.device
+        else { return false }
+        return fleet.shows(PaneKey(device: device, pane: pane))
     }
 
     /// Opens a Live Activity's or notification's link in the app. When a
