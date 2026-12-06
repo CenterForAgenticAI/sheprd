@@ -31,8 +31,27 @@ data class Home(
     val tags: Tags? = null,
     @SerialName("shortcuts_ms") val shortcutsMs: Long? = null,
     @SerialName("github_hosts") val githubHosts: List<GitHubAccount>? = null,
+    val machines: List<Machine> = emptyList(),
 ) {
     val needsUpdate: Boolean get() = (api ?: 0) < REQUIRED_API
+
+    fun machineFor(pane: String, workspaceId: String?): Machine? =
+        machines.firstOrNull { pane in it.panes }
+            ?: workspaceId?.let { ws -> machines.firstOrNull { ws in it.workspaces } }
+
+    @Serializable
+    data class Machine(
+        val name: String,
+        val os: String,
+        val state: String,
+        val host: String? = null,
+        val panes: List<String> = emptyList(),
+        val workspaces: List<String> = emptyList(),
+        @SerialName("action_seq") val actionSeq: Long = 0L,
+        @SerialName("last_action") val lastAction: String? = null,
+    ) {
+        val isRunning: Boolean get() = state == "running"
+    }
 
     @Serializable
     data class Tags(

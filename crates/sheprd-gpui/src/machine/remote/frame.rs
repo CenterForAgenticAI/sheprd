@@ -24,6 +24,18 @@ pub(crate) struct Frame {
 
 /// The frame of the screen in `png`, at most `width` pixels wide.
 pub(crate) fn make(png: &[u8], width: u32, since: Option<&str>) -> Result<Frame, Error> {
+    make_with_quality(png, width, QUALITY, since)
+}
+
+/// The frame of the screen in `png`, at most `width` pixels wide, encoded at
+/// JPEG `quality` (20..=95), or without bytes when unchanged since `since`.
+pub(crate) fn make_with_quality(
+    png: &[u8],
+    width: u32,
+    quality: u8,
+    since: Option<&str>,
+) -> Result<Frame, Error> {
+    let quality = quality.clamp(20, 95);
     let screen = image::load_from_memory_with_format(png, ImageFormat::Png)
         .map_err(Error::Decode)?
         .into_rgb8();
@@ -50,7 +62,7 @@ pub(crate) fn make(png: &[u8], width: u32, since: Option<&str>) -> Result<Frame,
         image::imageops::resize(&screen, size.0, size.1, FilterType::Triangle)
     };
     let mut jpeg = Vec::new();
-    JpegEncoder::new_with_quality(&mut jpeg, QUALITY)
+    JpegEncoder::new_with_quality(&mut jpeg, quality)
         .encode_image(&scaled)
         .map_err(Error::Encode)?;
     Ok(Frame {

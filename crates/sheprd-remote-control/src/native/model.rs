@@ -68,6 +68,10 @@ pub(crate) struct Home {
     /// Older servers leave it out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) shortcuts_ms: Option<u64>,
+    /// Active virtual machine sessions on or borrowed by this computer, and
+    /// which chats are using them; older servers leave it out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) machines: Vec<super::machines::Machine>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -654,6 +658,7 @@ impl Home {
             working: Some(layout.working),
             tags: Some(tags),
             shortcuts_ms: Some(shortcuts_ms),
+            machines: Vec::new(),
             version: Some(version.to_owned()),
             workspaces,
         }

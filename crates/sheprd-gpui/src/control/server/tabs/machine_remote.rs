@@ -102,6 +102,32 @@ pub(super) fn serve(
         label: label.clone(),
         endpoint: id.clone(),
     };
+    let name = machine_name(&request);
+    if !name.is_empty() {
+        let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
+            .map(std::borrow::Cow::into_owned);
+        if matches!(request, TabOp::MachineRelease { .. }) {
+            crate::machine::live::note_pane_release(pane, name, cx);
+        } else if let Some((kind, action_label)) = crate::machine::live::describe_tab_op(&request) {
+            crate::machine::live::note_action(
+                pane,
+                name.to_owned(),
+                Some((id.clone(), label.clone())),
+                kind,
+                action_label,
+                cx,
+            );
+        } else {
+            let claimed = matches!(request, TabOp::MachineClaim { .. });
+            crate::machine::live::note_pane_use(
+                pane,
+                name.to_owned(),
+                Some((id.clone(), label.clone())),
+                claimed,
+                cx,
+            );
+        }
+    }
     let wait = Duration::from_secs(
         TabOp::MachineOn {
             host,

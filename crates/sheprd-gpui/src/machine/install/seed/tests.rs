@@ -87,6 +87,7 @@ fn provision_user_data_hardens_grub_and_configures_wayland_desktop() {
     assert!(user.contains("org.gnome.Epiphany ask-for-default false"));
     // Embeds Linux guest agent and runs it in the graphical systemd user session.
     assert!(user.contains("/usr/local/lib/sheprd-machine-agent/agent.py"));
+    assert!(user.contains("/usr/local/lib/sheprd-machine-agent/stream.py"));
     assert!(user.contains("/usr/local/lib/sheprd-machine-agent/wayland.py"));
     assert!(user.contains("sheprd-machine-agent.service"));
     assert!(user.contains("import-environment DISPLAY WAYLAND_DISPLAY SWAYSOCK"));

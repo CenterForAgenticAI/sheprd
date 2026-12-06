@@ -14,6 +14,9 @@ struct ChatScreen: View {
     @State private var store: ChatStore?
     @State private var showingSession = false
     @State private var showingPanel = false
+    @State private var showingMachine = false
+    @State private var expandedMachine = false
+    @State private var machineStream = LiveMachineStream()
     @State private var panelDetent = PresentationDetent.medium
     @State private var filter = TurnFilterState()
     @State private var dismissedQuestion: PermissionId?
@@ -42,6 +45,14 @@ struct ChatScreen: View {
     /// The computer the chat runs on.
     private var computer: Computer? {
         item?.computer ?? terminal?.computer
+    }
+
+    /// The active Sheprd VM bound to this chat (or its workspace), if any.
+    private var activeMachine: Home.Machine? {
+        model.fleet.machines
+            .first { $0.id == key.device }?
+            .home?
+            .machine(forPane: key.pane, workspace: workspace?.id)
     }
 
     /// The phone's stay near the chat's computer (presence); `nil` away.
@@ -100,7 +111,11 @@ struct ChatScreen: View {
                     canOpenSession: terminal == nil,
                     openSession: { showingSession = true },
                     filter: $filter,
-                    nearby: nearby
+                    nearby: nearby,
+                    activeMachine: activeMachine,
+                    showingMachine: $showingMachine,
+                    expandedMachine: $expandedMachine,
+                    machineStream: machineStream
                 )
             } else if let problem = store?.problem {
                 ContentUnavailableView {
@@ -152,6 +167,13 @@ struct ChatScreen: View {
                         .accessibilityLabel("Open the terminal")
                 }
             }
+            if let machine = activeMachine {
+                ToolbarItem(placement: .topBarTrailing) {
+                    LiveMachineButton(machine: machine, active: showingMachine) {
+                        withAnimation(.snappy) { showingMachine.toggle() }
+                    }
+                }
+            }
             if promptCount > 0 {
                 ToolbarItem(placement: .topBarTrailing) {
                     PromptsFilterButton(active: filter.promptsOnly, count: promptCount) {
@@ -190,6 +212,12 @@ struct ChatScreen: View {
                     .environment(model)
                     .presentationDetents([.medium, .large], selection: $panelDetent)
                     .presentationBackground(Color(.systemGroupedBackground))
+            }
+        }
+        .fullScreenCover(isPresented: $expandedMachine) {
+            if let machine = activeMachine {
+                LiveMachineSheet(device: key.device, machine: machine, stream: machineStream)
+                    .environment(model)
             }
         }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
@@ -352,6 +380,10 @@ private struct ChatDocument: View {
     let openSession: () -> Void
     @Binding var filter: TurnFilterState
     let nearby: OpenNearbyModel
+    let activeMachine: Home.Machine?
+    @Binding var showingMachine: Bool
+    @Binding var expandedMachine: Bool
+    let machineStream: LiveMachineStream
     @State private var problem: String?
     @State private var position = ScrollPosition(edge: .bottom)
     /// Scrolled away from the latest, so the jump back shows.
@@ -523,6 +555,17 @@ private struct ChatDocument: View {
                     canOpenSession: canOpenSession,
                     openSession: openSession
                 )
+                if showingMachine, !expandedMachine, let machine = activeMachine {
+                    LiveMachineBanner(
+                        device: key.device,
+                        machine: machine,
+                        stream: machineStream,
+                        onExpand: { expandedMachine = true },
+                        onClose: { withAnimation(.snappy) { showingMachine = false } }
+                    )
+                    .frame(maxWidth: Self.readableWidth)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
                 if !filter.promptsOnly, let prompt, promptAbove, let latestId = latestTurnId {
                     PinnedPrompt(text: String(InlineMarkdown.plainSized(prompt).characters)) {
                         pendingJump = latestId

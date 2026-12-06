@@ -129,12 +129,19 @@ fun ChatScreen(
     val item = fleetState.chatItems.firstOrNull { it.key == key }
     val terminal = fleetState.terminalItems.firstOrNull { it.computer.device == key.device && it.agent?.pane == key.pane }
     val workspace = item?.workspace ?: terminal?.workspace
+    val activeMachine = fleetState.machines
+        .firstOrNull { it.computer.device == key.device }
+        ?.home
+        ?.machineFor(key.pane, workspace?.id)
     val title = item?.chat?.title?.takeIf { it.isNotBlank() } ?: terminal?.title ?: fallbackTitle
     val transcript = chatState.transcript
 
     var promptsOnly by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
     var showActivityPanel by remember { mutableStateOf(false) }
+    var showLiveMachine by remember { mutableStateOf(false) }
+    var expandLiveMachine by remember { mutableStateOf(false) }
+    val liveMachineState = remember(key) { LiveMachineViewerState() }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var draft by remember { mutableStateOf("") }
     var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
@@ -180,6 +187,13 @@ fun ChatScreen(
                         IconButton(onClick = { onOpenTerm(key, terminal.title) }) {
                             Icon(Icons.Default.Terminal, contentDescription = "Open terminal")
                         }
+                    }
+                    if (activeMachine != null) {
+                        LiveMachineToolbarAction(
+                            machine = activeMachine,
+                            active = showLiveMachine,
+                            onClick = { showLiveMachine = !showLiveMachine },
+                        )
                     }
                     if (turns.isNotEmpty()) {
                         IconButton(onClick = { promptsOnly = !promptsOnly }) {
@@ -230,6 +244,31 @@ fun ChatScreen(
                         }
                     }
                 }
+            }
+
+            // Live VM session preview card (zero frames fetched while collapsed)
+            if (showLiveMachine && activeMachine != null) {
+                LiveMachineCard(
+                    fleet = fleet,
+                    device = key.device,
+                    machine = activeMachine,
+                    state = liveMachineState,
+                    expanded = expandLiveMachine,
+                    onExpand = { expandLiveMachine = true },
+                    onClose = {
+                        expandLiveMachine = false
+                        showLiveMachine = false
+                    },
+                )
+            }
+            if (expandLiveMachine && activeMachine != null) {
+                LiveMachineFullScreenDialog(
+                    fleet = fleet,
+                    device = key.device,
+                    machine = activeMachine,
+                    state = liveMachineState,
+                    onDismiss = { expandLiveMachine = false },
+                )
             }
 
             // Transcript document body

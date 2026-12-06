@@ -17,6 +17,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import agent  # noqa: E402
+import stream  # noqa: E402
 import wayland  # noqa: E402
 
 
@@ -58,6 +59,7 @@ class StubWaylandBackend(wayland.WaylandBackend):
         has_grim: bool = True,
         has_wtype: bool = True,
         png_bytes: bytes | None = None,
+        jpeg_bytes: bytes | None = None,
     ) -> None:
         super().__init__(base_env={"PATH": os.environ.get("PATH", "/usr/bin:/bin")})
         self.desktop_ready = desktop_ready
@@ -68,6 +70,7 @@ class StubWaylandBackend(wayland.WaylandBackend):
         self.has_grim = has_grim
         self.has_wtype = has_wtype
         self.png_bytes = png_bytes if png_bytes is not None else make_png(width, height)
+        self.jpeg_bytes = jpeg_bytes if jpeg_bytes is not None else b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\xff\xd9"
         self.commands: list[list[str]] = []
         self.fail_on_cmd_substring: str | None = None
 
@@ -95,6 +98,8 @@ class StubWaylandBackend(wayland.WaylandBackend):
         if self.fail_on_cmd_substring and self.fail_on_cmd_substring in joined:
             return subprocess.CompletedProcess(argv, 1, b"", b"simulated failure")
         if argv[0] == "grim":
+            if "jpeg" in argv:
+                return subprocess.CompletedProcess(argv, 0, self.jpeg_bytes, b"")
             return subprocess.CompletedProcess(argv, 0, self.png_bytes, b"")
         return subprocess.CompletedProcess(argv, 0, b"[]", b"")
 
@@ -358,6 +363,79 @@ class AgentProtocolTests(unittest.TestCase):
         reply = exchange(server, {"op": "hello"})
         self.assertFalse(reply["ok"])
         self.assertEqual(reply["error"], "failed")
+
+    def test_frame_returns_scaled_jpeg_and_omits_when_unchanged(self) -> None:
+        backend = StubWaylandBackend(width=1280, height=800)
+        server = agent.AgentServer(backend)
+        first = exchange(server, {"op": "frame", "width": 640, "quality": 55})
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["width"], 1280)
+        self.assertEqual(first["height"], 800)
+        self.assertIn("jpeg", first)
+        self.assertEqual(base64.b64decode(first["jpeg"]), backend.jpeg_bytes)
+        self.assertIn("-t", backend.commands[-1])
+        self.assertIn("jpeg", backend.commands[-1])
+        self.assertIn("55", backend.commands[-1])
+        self.assertIn("0.5000", backend.commands[-1])
+
+        second = exchange(server, {"op": "frame", "width": 640, "quality": 55, "since": first["hash"]})
+        self.assertTrue(second["ok"])
+        self.assertEqual(second["hash"], first["hash"])
+        self.assertNotIn("jpeg", second)
+
+        bad = exchange(server, {"op": "frame", "width": "wide"})
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["error"], "invalid")
+
+    def test_stream_sends_binary_frames_reconfigures_and_stops_on_eof(self) -> None:
+        backend = StubWaylandBackend(width=1280, height=800)
+        server = agent.AgentServer(backend)
+        client, peer = socket.socketpair()
+        thread = threading.Thread(target=server.serve_connection, args=(peer,), daemon=True)
+        thread.start()
+        try:
+            req = json.dumps({"op": "stream", "width": 640, "quality": 60, "max_fps": 10}).encode("utf-8")
+            client.sendall(struct.pack(">I", len(req)) + req)
+            client.settimeout(3.0)
+
+            hdr = agent.read_exactly(client, 4)
+            self.assertIsNotNone(hdr)
+            (length,) = struct.unpack(">I", hdr)
+            reply = json.loads(agent.read_exactly(client, length).decode("utf-8"))
+            self.assertTrue(reply["ok"])
+            self.assertTrue(reply["stream"])
+            self.assertEqual((reply["width"], reply["height"]), (1280, 800))
+
+            # First frame arrives as a binary SHFM header + raw JPEG.
+            frame_hdr = agent.read_exactly(client, stream.HEADER_STRUCT.size)
+            self.assertIsNotNone(frame_hdr)
+            magic, w, h, hash1, flags, jpeg_len = stream.HEADER_STRUCT.unpack(frame_hdr)
+            self.assertEqual(magic, stream.FRAME_MAGIC)
+            self.assertEqual((w, h), (1280, 800))
+            self.assertEqual(flags, 0)
+            jpeg1 = agent.read_exactly(client, jpeg_len)
+            self.assertEqual(jpeg1, backend.jpeg_bytes)
+
+            # Live reconfigure via SHCF triggers a fresh frame with updated parameters.
+            new_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x02\xff\xd9"
+            backend.jpeg_bytes = new_jpeg
+            client.sendall(stream.CONFIG_STRUCT.pack(stream.CONFIG_MAGIC, 960, 75, 20, 0))
+            server._stream_wake.set()
+
+            frame_hdr2 = agent.read_exactly(client, stream.HEADER_STRUCT.size)
+            self.assertIsNotNone(frame_hdr2)
+            magic2, w2, h2, hash2, flags2, jpeg_len2 = stream.HEADER_STRUCT.unpack(frame_hdr2)
+            self.assertEqual(magic2, stream.FRAME_MAGIC)
+            self.assertEqual((w2, h2), (1280, 800))
+            self.assertEqual(flags2, 0)
+            self.assertNotEqual(hash2, hash1)
+            jpeg2 = agent.read_exactly(client, jpeg_len2)
+            self.assertEqual(jpeg2, new_jpeg)
+            self.assertIn("75", backend.commands[-1])
+        finally:
+            client.close()
+            thread.join(timeout=5.0)
+        self.assertFalse(thread.is_alive())
 
 
 if __name__ == "__main__":

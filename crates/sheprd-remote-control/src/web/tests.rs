@@ -34,6 +34,7 @@ mod hosts;
 mod indicators;
 mod layout;
 mod lend;
+mod machines;
 mod nearby;
 mod new_terminal;
 mod origins;
@@ -123,6 +124,8 @@ pub(crate) fn state_lending(
         privacy: Privacy::Generic,
         pull_requests,
         browser_tabs,
+        machines: tokio::sync::watch::channel(Arc::new(Default::default())).0,
+        machine_frames: Default::default(),
         push: None,
         launches: Default::default(),
         pushes: Default::default(),

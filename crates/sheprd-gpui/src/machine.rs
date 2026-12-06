@@ -26,6 +26,7 @@ pub(crate) mod install;
 pub(crate) mod known;
 #[cfg(target_os = "macos")]
 pub(crate) mod lend;
+pub(crate) mod live;
 pub(crate) mod metadata;
 #[cfg(target_os = "macos")]
 mod quit;
@@ -38,6 +39,7 @@ mod settings;
 pub(crate) mod settings_request;
 #[cfg(target_os = "macos")]
 mod store;
+pub(crate) mod stream;
 #[cfg(target_os = "macos")]
 mod vm;
 
@@ -50,8 +52,8 @@ pub(crate) use {
         resolve_name, update_settings,
     },
     vm::{
-        Status, capacity, check_capacity, check_capacity_in, delete, release, running, save_image,
-        shut_down, start, status, suspend, view,
+        Status, capacity, check_capacity, check_capacity_in, delete, guest_os, release, running,
+        save_image, shut_down, start, status, suspend, view,
     },
 };
 

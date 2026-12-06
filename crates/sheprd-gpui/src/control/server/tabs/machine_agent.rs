@@ -33,6 +33,11 @@ pub(super) fn serve(_: &Caller, _: TabOp, incoming: socket::Incoming, _: &mut Ap
 #[cfg(target_os = "macos")]
 pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: &mut App) {
     let peek = !needs_claim(caller, &op);
+    let action = if peek {
+        None
+    } else {
+        crate::machine::live::describe_tab_op(&op)
+    };
     let (name, work) = match op {
         TabOp::MachinePeek { name, path } => (name, Work::Screenshot(path.into())),
         TabOp::MachineAgent { name } => (name, Work::Hello),
@@ -85,6 +90,15 @@ pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: 
     }
     if !peek && let Some(response) = machine_claims::check(caller, name.as_str(), cx) {
         return incoming.respond(response);
+    }
+    if !peek {
+        let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
+            .map(std::borrow::Cow::into_owned);
+        if let Some((kind, label)) = action {
+            crate::machine::live::note_action(pane, name.to_string(), None, kind, label, cx);
+        } else {
+            crate::machine::live::note_pane_use(pane, name.to_string(), None, false, cx);
+        }
     }
     work.run(name, incoming, cx);
 }

@@ -20,6 +20,7 @@ pub mod host_relay;
 pub mod hosts;
 pub mod labels;
 pub mod layout;
+pub mod machines;
 pub mod pairing_link;
 pub mod phone;
 pub mod pull_requests;
@@ -208,6 +209,18 @@ pub enum Request {
     /// in their workspaces and open through this daemon.
     BrowserTabs {
         snapshot: browser_tabs::BrowserTabs,
+    },
+    /// Active virtual machine sessions on or borrowed by this computer, fenced
+    /// by daemon boot, so paired phones know which chats are using a VM.
+    Machines {
+        snapshot: machines::MachineSessions,
+    },
+    /// Long-polls up to [`ASK_WAIT`] for phones' on-demand live VM frame requests.
+    MachineFrameAsks,
+    /// Sheprd's answer to a phone's [`machines::FrameAsk`].
+    MachineFrameAnswer {
+        id: changes::AskId,
+        answer: machines::FrameAnswer,
     },
     /// A phone nearby starts pairing over Bluetooth, which Sheprd relays:
     /// the first step of the code exchange (`docs/ios-app-plan.md`,
@@ -533,6 +546,9 @@ pub enum Response {
     },
     SharePreview(sharing::SharePreview),
     ShareCreated(sharing::ShareCreated),
+    MachineFrameAsks {
+        asks: Vec<machines::FrameAsk>,
+    },
 }
 
 /// The daemon's answer to a nearby phone's first step, the same JSON over

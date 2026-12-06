@@ -567,6 +567,9 @@ function handleEvent(block) {
       fitTerminal();
       echoScreen();
     }
+    if (id === "chat-head") {
+      syncVmAction();
+    }
   }
   // New chat entries: the server sends only what changed after the
   // stream's first patch, so these follow the entries already shown.
@@ -1854,8 +1857,208 @@ if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js", { s
 // gone at once rather than when a keep-alive finally fails; iOS suspends
 // it soon anyway. Coming back reopens only the stream, whose first patch
 // catches the view up without touching a composer holding a draft.
+const VM_MODES = ["live", "slow", "action"];
+const VM_MODE_LABELS = { live: "Live", slow: "Eco", action: "On action" };
+const savedVmMode = (() => {
+  try {
+    const raw = localStorage.getItem("sheprd-vm-mode");
+    return VM_MODES.includes(raw) ? raw : "live";
+  } catch {
+    return "live";
+  }
+})();
+
+const vmLive = {
+  open: false,
+  name: "",
+  mode: savedVmMode,
+  paused: false,
+  hash: "",
+  streak: 0,
+  width: 640,
+  actionSeq: 0,
+  timer: null,
+  abort: null,
+  blobUrl: "",
+};
+
+function stopVmLive() {
+  if (vmLive.timer) clearTimeout(vmLive.timer);
+  vmLive.timer = null;
+  if (vmLive.abort) vmLive.abort.abort();
+  vmLive.abort = null;
+}
+
+function setVmStatus(text) {
+  const el = document.querySelector("#chat-vm-panel [data-vm-status]");
+  if (el) el.textContent = text;
+}
+
+function updateVmControls() {
+  const panel = document.getElementById("chat-vm-panel");
+  if (!panel) return;
+  const speed = panel.querySelector("[data-vm-speed]");
+  if (speed) speed.textContent = VM_MODE_LABELS[vmLive.mode] || "Live";
+  const refresh = panel.querySelector("[data-vm-refresh]");
+  if (refresh) refresh.classList.toggle("hidden", vmLive.mode !== "action" && !vmLive.paused);
+  const pause = panel.querySelector("[data-vm-pause]");
+  if (pause) pause.textContent = vmLive.paused ? "Resume" : "Pause";
+}
+
+function syncVmAction() {
+  const toggle = document.querySelector("[data-vm-toggle]");
+  const panel = document.getElementById("chat-vm-panel");
+  if (!toggle || !panel) return;
+  const seq = Number(toggle.getAttribute("data-vm-action-seq") || "0") || 0;
+  const action = toggle.getAttribute("data-vm-action") || "";
+  const pill = panel.querySelector("[data-vm-action-pill]");
+  if (pill) {
+    pill.textContent = action;
+    pill.classList.toggle("hidden", !action);
+  }
+  if (seq > vmLive.actionSeq) {
+    const hadSeq = vmLive.actionSeq > 0;
+    vmLive.actionSeq = seq;
+    if (vmLive.open && !vmLive.paused && hadSeq) {
+      vmLive.streak = 0;
+      if (vmLive.mode === "action") {
+        stopVmLive();
+        vmLive.timer = setTimeout(() => pollVmFrame(true), 220);
+      }
+    }
+  }
+}
+
+async function pollVmFrame(singleShot = false) {
+  if (!vmLive.open || document.visibilityState === "hidden") return;
+  if (vmLive.paused && !singleShot) return;
+  const panel = document.getElementById("chat-vm-panel");
+  if (!panel || !vmLive.name || !app.session?.token) return stopVmLive();
+  const width = vmLive.mode === "slow" ? Math.min(vmLive.width, 480) : vmLive.width;
+  const quality = vmLive.mode === "slow" ? 45 : vmLive.mode === "action" ? 65 : 55;
+  const params = new URLSearchParams({ width: String(width), quality: String(quality) });
+  if (vmLive.hash) params.set("since", vmLive.hash);
+  const ctrl = new AbortController();
+  vmLive.abort = ctrl;
+  const started = performance.now();
+  let changed = false;
+  try {
+    const res = await fetch(`${app.origin}/api/v2/machines/${encodeURIComponent(vmLive.name)}/frame?${params}`, {
+      headers: { Authorization: `Bearer ${app.session.token}` },
+      signal: ctrl.signal,
+    });
+    const rtt = performance.now() - started;
+    if (rtt > 600) vmLive.width = Math.max(256, Math.floor((vmLive.width * 3) / 4));
+    else if (rtt < 200) vmLive.width = Math.min(640, vmLive.width + 64);
+    const etag = (res.headers.get("etag") || "").replaceAll('"', "").trim();
+    if (etag) vmLive.hash = etag;
+    const modeLabel = VM_MODE_LABELS[vmLive.mode] || "Live";
+    if (res.status === 200) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const img = panel.querySelector("[data-vm-img]");
+      const placeholder = panel.querySelector("[data-vm-placeholder]");
+      if (img) {
+        if (vmLive.blobUrl) URL.revokeObjectURL(vmLive.blobUrl);
+        vmLive.blobUrl = url;
+        img.src = url;
+        img.classList.remove("hidden");
+      }
+      if (placeholder) placeholder.classList.add("hidden");
+      changed = true;
+      const kb = Math.max(1, Math.ceil(blob.size / 1024));
+      setVmStatus(`${modeLabel} · ${kb} KB`);
+    } else if (res.status === 304) {
+      setVmStatus(`${modeLabel} · idle`);
+    } else {
+      setVmStatus(`Unavailable (${res.status})`);
+    }
+  } catch (err) {
+    if (err?.name === "AbortError") return;
+    setVmStatus("Reconnecting…");
+  }
+  if (vmLive.mode === "action" || singleShot || vmLive.paused) {
+    return;
+  }
+  vmLive.streak = changed ? 0 : Math.min(vmLive.streak + 1, 4);
+  const base = vmLive.mode === "slow" ? 2500 : 500;
+  const max = vmLive.mode === "slow" ? 5000 : 3000;
+  const delay = Math.min(base << vmLive.streak, max);
+  vmLive.timer = setTimeout(pollVmFrame, delay);
+}
+
+document.addEventListener("click", (event) => {
+  const toggle = event.target.closest?.("[data-vm-toggle]");
+  if (toggle) {
+    const name = toggle.getAttribute("data-vm-toggle") || "";
+    const panel = document.getElementById("chat-vm-panel");
+    if (!panel || !name) return;
+    if (vmLive.open && vmLive.name === name) {
+      vmLive.open = false;
+      stopVmLive();
+      panel.classList.add("hidden");
+      return;
+    }
+    stopVmLive();
+    vmLive.open = true;
+    vmLive.name = name;
+    vmLive.paused = false;
+    vmLive.hash = "";
+    vmLive.streak = 0;
+    vmLive.actionSeq = Number(toggle.getAttribute("data-vm-action-seq") || "0") || 0;
+    const title = panel.querySelector("[data-vm-title]");
+    if (title) title.textContent = name;
+    updateVmControls();
+    syncVmAction();
+    panel.classList.remove("hidden");
+    pollVmFrame(vmLive.mode === "action");
+    return;
+  }
+  if (event.target.closest?.("[data-vm-close]")) {
+    vmLive.open = false;
+    stopVmLive();
+    document.getElementById("chat-vm-panel")?.classList.add("hidden");
+    return;
+  }
+  const speed = event.target.closest?.("[data-vm-speed]");
+  if (speed) {
+    const idx = VM_MODES.indexOf(vmLive.mode);
+    vmLive.mode = VM_MODES[(idx + 1) % VM_MODES.length];
+    try {
+      localStorage.setItem("sheprd-vm-mode", vmLive.mode);
+    } catch {}
+    vmLive.streak = 0;
+    vmLive.paused = false;
+    updateVmControls();
+    stopVmLive();
+    pollVmFrame(vmLive.mode === "action");
+    return;
+  }
+  if (event.target.closest?.("[data-vm-refresh]")) {
+    stopVmLive();
+    pollVmFrame(true);
+    return;
+  }
+  const pause = event.target.closest?.("[data-vm-pause]");
+  if (pause) {
+    vmLive.paused = !vmLive.paused;
+    updateVmControls();
+    if (vmLive.paused) {
+      stopVmLive();
+      setVmStatus("Paused");
+    } else {
+      vmLive.streak = 0;
+      pollVmFrame(vmLive.mode === "action");
+    }
+  }
+});
+
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") return stopStream();
+  if (document.visibilityState === "hidden") {
+    stopVmLive();
+    return stopStream();
+  }
+  if (vmLive.open && !vmLive.paused) pollVmFrame();
   if (!app.device || app.stream) return;
   const target = app.path === location.pathname && routeOf(location.pathname, location.search);
   if (target?.stream && app.session?.expires > Date.now() + 60_000) startStream(target.stream);

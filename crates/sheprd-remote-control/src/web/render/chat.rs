@@ -4,7 +4,10 @@
 //! Each region has an id the stream replaces as the chat changes.
 
 use super::{icons, markdown, ring, session, status_word};
-use crate::hub::{ChatRow, View, Workspace};
+use crate::{
+    control::machines::MachineSession,
+    hub::{ChatRow, View, Workspace},
+};
 use maud::{Markup, PreEscaped, html};
 use sheprd_chat_protocol::{
     Author, Entry, EntryKind, NoticeLevel, Permission, PermissionKind, PlanStatus, Status, Tool,
@@ -24,10 +27,23 @@ fn latest_turn(transcript: &Transcript) -> usize {
 }
 
 /// The whole chat fragment.
+#[cfg(test)]
 pub(crate) fn chat(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u64) -> Markup {
+    chat_with_machine(workspace, row, view, now_ms, None)
+}
+
+/// The whole chat fragment, with an optional active Sheprd VM session for live viewing.
+pub(crate) fn chat_with_machine(
+    workspace: &Workspace,
+    row: &ChatRow,
+    view: &View,
+    now_ms: u64,
+    machine: Option<&MachineSession>,
+) -> Markup {
     html! {
         div id="chat" class="flex flex-col min-h-full" data-pane=(row.pane) {
-            (head(workspace, row, view, now_ms))
+            (head(workspace, row, view, now_ms, machine))
+            (vm_panel(machine))
             (PreEscaped(Turn::new(row, view).whole()))
             (sheet(row, &view.transcript))
             (session::sheet(workspace, row, &view.transcript))
@@ -38,14 +54,25 @@ pub(crate) fn chat(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u6
 
 /// The regions the stream replaces after a change, by id, apart from the
 /// turn, which [`Turn::patch`] sends in pieces.
+#[cfg(test)]
 pub(crate) fn chat_patches(
     workspace: &Workspace,
     row: &ChatRow,
     view: &View,
     now_ms: u64,
 ) -> Vec<(&'static str, Markup)> {
+    chat_patches_with_machine(workspace, row, view, now_ms, None)
+}
+
+pub(crate) fn chat_patches_with_machine(
+    workspace: &Workspace,
+    row: &ChatRow,
+    view: &View,
+    now_ms: u64,
+    machine: Option<&MachineSession>,
+) -> Vec<(&'static str, Markup)> {
     vec![
-        ("chat-head", head(workspace, row, view, now_ms)),
+        ("chat-head", head(workspace, row, view, now_ms, machine)),
         ("chat-sheet", sheet(row, &view.transcript)),
         (
             "chat-settings",
@@ -55,7 +82,36 @@ pub(crate) fn chat_patches(
     ]
 }
 
-fn head(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u64) -> Markup {
+fn vm_panel(machine: Option<&MachineSession>) -> Markup {
+    let name = machine.map(|m| m.name.as_str()).unwrap_or("");
+    let action = machine.and_then(|m| m.last_action.as_deref()).unwrap_or("");
+    html! {
+        div id="chat-vm-panel" class="hidden mx-3 mt-2 rounded-xl border border-line bg-raised overflow-hidden" data-vm-name=(name) {
+            div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-line text-xs" {
+                span class="inline-block w-2 h-2 rounded-full bg-ok shrink-0" data-vm-dot {}
+                b class="truncate" data-vm-title { (name) }
+                span class="text-muted truncate flex-1" data-vm-status { "Live" }
+                button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-speed { "Live" }
+                button type="button" class="hidden px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-refresh { "Snap" }
+                button type="button" class="px-2 py-0.5 rounded-full bg-bg text-xs shrink-0" data-vm-pause { "Pause" }
+                button type="button" class="px-1.5 py-0.5 text-muted text-xs shrink-0" data-vm-close aria-label="Close live session" { "×" }
+            }
+            div class="relative bg-black flex items-center justify-center min-h-[180px] max-h-[55vh]" {
+                img class="hidden max-w-full max-h-[55vh] object-contain" alt="Live VM session" data-vm-img;
+                span class="text-xs text-muted px-3 py-8 text-center" data-vm-placeholder { "Connecting…" }
+                div class={ "absolute bottom-2 left-2 max-w-[85%] truncate px-2.5 py-1 rounded-full bg-black/75 text-white text-[11px] pointer-events-none " @if action.is_empty() { "hidden" } } data-vm-action-pill { (action) }
+            }
+        }
+    }
+}
+
+fn head(
+    workspace: &Workspace,
+    row: &ChatRow,
+    view: &View,
+    now_ms: u64,
+    machine: Option<&MachineSession>,
+) -> Markup {
     let transcript = &view.transcript;
     let (word, tone) = status_word(&transcript.status, transcript.permissions.len());
     let summary = session::summary(transcript);
@@ -87,6 +143,16 @@ fn head(workspace: &Workspace, row: &ChatRow, view: &View, now_ms: u64) -> Marku
                     span class="flex flex-col min-w-0 flex-1" {
                         b class="truncate" { (row.title) }
                         (status)
+                    }
+                }
+                @if let Some(m) = machine {
+                    button type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-raised border border-line text-xs shrink-0"
+                        data-vm-toggle=(m.name)
+                        data-vm-action-seq=(m.action_seq)
+                        data-vm-action=(m.last_action.as_deref().unwrap_or(""))
+                        aria-label={ "Show live session for " (m.name) } {
+                        span class="inline-block w-2 h-2 rounded-full bg-ok" {}
+                        span class="max-w-[96px] truncate" { (m.name) }
                     }
                 }
                 @if let Some(usage) = &transcript.usage {

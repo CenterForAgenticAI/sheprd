@@ -29,6 +29,7 @@ use std::{
 #[derive(Clone)]
 struct Live {
     vm: AppleVm,
+    os: super::metadata::GuestOs,
     capabilities: MachineCapabilities,
     /// Whether the user asked for the display to follow the tab.
     fit: bool,
@@ -145,6 +146,17 @@ pub(super) fn live_capabilities(name: &Name) -> Option<MachineCapabilities> {
             .get(name)
             .and_then(|entry| entry.phase.live())
             .map(|live| live.capabilities)
+    })
+}
+
+/// Guest OS of a currently live machine, or `None` when stopped.
+pub(crate) fn guest_os(name: &Name) -> Option<super::metadata::GuestOs> {
+    MACHINES.with(|machines| {
+        machines
+            .borrow()
+            .get(name)
+            .and_then(|entry| entry.phase.live())
+            .map(|live| live.os)
     })
 }
 
@@ -310,9 +322,12 @@ pub(crate) fn start(name: &Name, cx: &mut App) {
 /// Builds machine `name` from `bundle`, shows it in the views waiting for it,
 /// and boots or resumes it.
 fn build(name: &Name, bundle: &Bundle, cx: &mut App) -> Result<()> {
+    agent::reset_frame_capability(name);
+    super::stream::reset_capability(name.as_str(), cx);
     let vm = AppleVm::create(name.clone(), bundle)?;
     let live = Live {
         vm,
+        os: bundle.guest.os,
         capabilities: bundle.capabilities(),
         fit: bundle.settings.display == Display::Fit,
     };

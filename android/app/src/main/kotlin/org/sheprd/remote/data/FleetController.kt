@@ -37,6 +37,7 @@ import org.sheprd.model.LiveEvent
 import org.sheprd.model.LiveHome
 import org.sheprd.model.LiveRequest
 import org.sheprd.model.LiveView
+import org.sheprd.model.MachineFrameResult
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.NewOptions
 import org.sheprd.model.NewProjectRequest
@@ -629,6 +630,14 @@ class FleetController(
             val (client, bearer) = sessionFor(device)
             client.checks(workspaceId, bearer)
         }.getOrNull()
+    }
+
+    suspend fun loadMachineFrame(device: String, name: String, width: Int, quality: Int, since: String?): Result<MachineFrameResult> {
+        if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
+        return runCatching {
+            val (client, bearer) = sessionFor(device)
+            client.getMachineFrame(name, width, quality, since, bearer)
+        }
     }
 
     suspend fun sendFailingCheckLog(device: String, workspaceId: String, job: Long, targetPane: String): Result<Unit> {

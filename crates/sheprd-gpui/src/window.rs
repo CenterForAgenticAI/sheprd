@@ -811,6 +811,7 @@ impl SheprdWindow {
         }
         self.publish_remote_pull_requests(cx);
         self.publish_remote_browser_tabs(cx);
+        self.publish_remote_machines(cx);
         self.publish_github_account(cx);
         self.sync_remote_hosts(window, cx);
         self.reach_device_tags(cx);

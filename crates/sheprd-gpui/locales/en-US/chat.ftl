@@ -40,6 +40,24 @@ chat-reconnecting = Reconnecting…
 chat-share = Share
 chat-sharing = Sharing
 chat-sharing-watching = Sharing · { $count } watching
+chat-vm-live = Live
+# $kb is the size of the latest compressed frame in kilobytes.
+chat-vm-live-size = Live · { $kb } KB
+chat-vm-idle = Live · idle
+chat-vm-slow = Eco
+chat-vm-slow-size = Eco · { $kb } KB
+chat-vm-paused = Paused
+chat-vm-starting = Starting…
+chat-vm-stopped = Stopped
+chat-vm-mode-live = Live
+chat-vm-mode-slow = Eco
+chat-vm-pause = Pause
+chat-vm-resume = Resume
+chat-vm-expand = Expand
+chat-vm-compact = Compact
+chat-vm-open-tab = Open Tab
+# $name is the virtual machine's name.
+chat-vm-connecting = Connecting to { $name }…
 chat-show-chat = Chat
 chat-jump-to-end = Scroll to the latest message
 chat-jump-waiting = New output below
