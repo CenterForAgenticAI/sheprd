@@ -294,7 +294,7 @@ pub(super) fn machine(
     if !key.0.is_local() {
         return incoming.respond(Response::error(
             ErrorCode::InvalidRequest,
-            "A virtual Mac runs on this computer; open it from a workspace on this computer",
+            "A virtual machine runs on this computer; open it from a workspace on this computer",
         ));
     }
     let resolved = std::rc::Rc::new(std::cell::RefCell::new(None));

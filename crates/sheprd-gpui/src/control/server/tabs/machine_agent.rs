@@ -26,7 +26,7 @@ use std::{path::PathBuf, time::Duration};
 pub(super) fn serve(_: &Caller, _: TabOp, incoming: socket::Incoming, _: &mut App) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
-        "Virtual Macs need an Apple silicon Mac",
+        "Virtual machines require Apple silicon macOS or Linux with KVM",
     ));
 }
 

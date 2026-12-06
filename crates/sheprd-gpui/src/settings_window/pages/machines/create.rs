@@ -81,8 +81,12 @@ impl SettingsWindow {
                 Some(name) => fl!("settings-machines-create-named", name = name.as_str()),
                 None => fl!("settings-machines-create"),
             };
+            #[cfg(target_os = "linux")]
+            let description = fl!("settings-machines-create-description-linux");
+            #[cfg(not(target_os = "linux"))]
+            let description = fl!("settings-machines-create-description");
             let row = ui::row(&self.theme, "machine-create-row", title)
-                .description(fl!("settings-machines-create-description"))
+                .description(description)
                 .last()
                 .control(start(fl!("settings-machines-create-start")));
             #[cfg(target_os = "linux")]

@@ -469,7 +469,7 @@ inside a running virtual Mac through Sheprd Agent, a small app in the guest
 that answers the app over the machine's vsock device: no network, and
 nothing outside the machine can reach it. A new machine's tab shows a
 setup guide beside it that walks through what follows and checks each
-step through the agent; `machine setup NAME` or Settings > Virtual Macs >
+step through the agent; `machine setup NAME` or Settings > Virtual machines >
 Set up for agents shows it again. Every machine boots with a
 read-only disk from the app, Sheprd Agent, which shows on its desktop.
 Install the agent once by double-clicking Install Sheprd Agent.pkg there:

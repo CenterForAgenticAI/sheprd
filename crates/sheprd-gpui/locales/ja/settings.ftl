@@ -75,7 +75,7 @@ settings-section-notifications = 通知
 settings-section-integrations = 連携
 settings-section-plugins = プラグイン
 settings-section-cloud-devices = クラウドデバイス
-settings-section-machines = 仮想 Mac
+settings-section-machines = 仮想マシン
 settings-section-remote-control = リモートコントロール
 settings-section-configuration = 構成
 settings-lead-theme = テーマにポインタを合わせるとアプリで試せます。クリックすると適用されます。
@@ -88,7 +88,7 @@ settings-lead-code = Visual Studio Code サーバーを使って、ターミナ�
 settings-lead-integrations = Herdr が起動・追跡できるエージェントです。
 settings-lead-plugins = プラグインが報告する内容をサイドバーに表示します。
 settings-lead-cloud-devices = クラウドアカウントからマシンを作成し、デバイスとして使用します。
-settings-lead-machines = タブ内で動作する Mac です。タブを閉じても一時停止するまで動作し続け、アプリを終了すると状態が保存されます。
+settings-lead-machines = タブ内で動作する仮想マシンです。タブを閉じても停止または一時停止するまで動作し続け、アプリを終了すると状態を保存または安全に終了します。
 settings-lead-remote-control = スマートフォンからこのコンピュータのチャット、ターミナル、通知を、ネットワーク、Tailscale、またはリレー経由で使用できます。Fleet はこの機能の上で動作します。
 settings-lead-configuration = これらの設定の元になるファイルです。保存した編集は自動的に再読み込みされます。
 

@@ -70,4 +70,4 @@ menu-page-workspace = 워크스페이스
 menu-page-trust-worktree-script = 워크트리 스크립트 신뢰
 menu-page-usage = { $provider } 사용량
 menu-page-share-session = 세션 공유
-menu-page-borrow-machine = 가상 Mac 빌리기
+menu-page-borrow-machine = 가상 머신 빌리기

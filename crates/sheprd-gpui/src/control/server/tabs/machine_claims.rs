@@ -9,7 +9,7 @@ use gpui::App;
 pub(super) fn serve(_: Caller, _: TabOp, incoming: socket::Incoming, _: &mut App) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
-        "Virtual Macs need an Apple silicon Mac",
+        "Virtual machines require Apple silicon macOS or Linux with KVM",
     ));
 }
 
@@ -55,7 +55,7 @@ pub(super) fn serve(caller: Caller, op: TabOp, incoming: socket::Incoming, cx: &
                     machine::check_capacity_in(&name, capacity),
                 )
             }
-            Ok(_) => Response::error(ErrorCode::NotFound, "No such virtual Mac"),
+            Ok(_) => Response::error(ErrorCode::NotFound, "No such virtual machine"),
             Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
         });
         incoming.respond(response);
@@ -78,7 +78,7 @@ pub(super) fn not_lending(
         .reason()?;
     Some(Response::error(
         ErrorCode::Unsupported,
-        format!("This computer does not lend its virtual Macs: {reason}"),
+        format!("This computer does not lend its virtual machines: {reason}"),
     ))
 }
 
@@ -134,7 +134,7 @@ pub(super) fn guarded(
 ) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
-        "Virtual Macs need an Apple silicon Mac",
+        "Virtual machines require Apple silicon macOS or Linux with KVM",
     ));
 }
 

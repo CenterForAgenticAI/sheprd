@@ -24,7 +24,7 @@ type Changes = (Option<u16>, Option<u16>, Option<String>);
 fn unsupported(incoming: socket::Incoming) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
-        "Virtual Macs need an Apple silicon Mac",
+        "Virtual machines require Apple silicon macOS or Linux with KVM",
     ));
 }
 
@@ -275,7 +275,7 @@ pub(super) fn delete(caller: &Caller, name: String, incoming: socket::Incoming, 
         if !found {
             return incoming.respond(Response::error(
                 ErrorCode::NotFound,
-                format!("No virtual Mac is called {name}"), // i18n: data
+                format!("No virtual machine is called {name}"), // i18n: data
             ));
         }
         incoming.respond(
@@ -288,10 +288,12 @@ pub(super) fn delete(caller: &Caller, name: String, incoming: socket::Incoming, 
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn offer_settings(handle: MainWindow, request: Request, cx: &mut App) -> Response {
     match handle.update(cx, |view, _, cx| view.offer_machine_request(request, cx)) {
-        Ok(true) => Response::done("Added a notice to review the request in Virtual Macs settings"),
+        Ok(true) => {
+            Response::done("Added a notice to review the request in Virtual machines settings")
+        }
         Ok(false) => Response::error(
             ErrorCode::WindowBusy,
-            "Another virtual Mac settings request is waiting",
+            "Another virtual machine settings request is waiting",
         ),
         Err(_) => closed(),
     }

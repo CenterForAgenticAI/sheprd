@@ -1,16 +1,17 @@
-# Settings > Virtual Macs.
+# Settings > Virtual machines.
 
 settings-machines-applies-later = Changes apply the next time this machine boots, after it shuts down.
 settings-machines-cpus = CPUs
-settings-machines-create = New virtual Mac
+settings-machines-create = New virtual machine
 settings-machines-create-cancel = Stop
 settings-machines-create-description = Downloads the newest macOS this Mac runs from Apple, over 20 GB, and installs it on a new machine. It takes a while; Settings can close meanwhile. The machine then opens with a guide to set it up for agents.
+settings-machines-create-description-linux = Downloads Ubuntu 24.04.5 LTS (Wayland) and provisions a new KVM virtual machine, or creates a custom QEMU profile. Settings can close while it downloads.
 settings-machines-create-dismiss = Dismiss
-settings-machines-create-downloading = Downloading macOS { $version }: { $done } of { $total } GB
-settings-machines-create-fetching = Asking Apple which macOS this Mac runs…
-settings-machines-create-installing = Installing macOS { $version }: { $percent }%
+settings-machines-create-downloading = Downloading { $version }: { $done } of { $total } GB
+settings-machines-create-fetching = Checking available system image…
+settings-machines-create-installing = Installing { $version }: { $percent }%
 settings-machines-create-making = Making { $name }
-settings-machines-create-named = New virtual Mac: { $name }
+settings-machines-create-named = New virtual machine: { $name }
 settings-machines-create-preparing = Preparing a machine for { $version }…
 settings-machines-create-retry = Try again
 settings-machines-create-start = Download and install
