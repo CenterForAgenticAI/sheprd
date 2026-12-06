@@ -84,8 +84,6 @@ async fn live_health_check_detects_control_and_listener_failures_without_marking
     let control_alive = super::control::serve(dir.path(), state.clone(), stop).unwrap();
     let https_alive = AtomicBool::new(true);
     let address = crate::control::address(dir.path());
-    let missing_dir = tempfile::tempdir().unwrap();
-    let missing_address = crate::control::address(missing_dir.path());
     let handle = tokio::runtime::Handle::current();
 
     let result = tokio::task::spawn_blocking({
@@ -118,20 +116,20 @@ async fn live_health_check_detects_control_and_listener_failures_without_marking
                 Duration::from_secs(2),
             );
             control_alive.store(true, Ordering::Release);
-            // On Unix, `release` unlinks the control socket file so the live
-            // address stops answering; on Windows, named pipes live as long as
-            // the detached listener holds its handle, so probe an unbound pipe.
-            let unreachable = if cfg!(windows) {
-                &missing_address
+            crate::control::release(dir.path());
+            // On Windows the control endpoint is a named pipe (`release` is a
+            // no-op while the listener is open), so probe a missing pipe name
+            // to verify an unreachable control endpoint fails health checks.
+            let gone_address = if cfg!(windows) {
+                crate::control::address(&dir.path().join("missing"))
             } else {
-                crate::control::release(dir.path());
-                &address
+                address.clone()
             };
             let socket_gone = check_health(
                 &https_alive,
                 &control_alive,
                 &handle,
-                unreachable,
+                &gone_address,
                 Duration::from_secs(2),
             );
             (healthy, https_down, control_thread_down, socket_gone)

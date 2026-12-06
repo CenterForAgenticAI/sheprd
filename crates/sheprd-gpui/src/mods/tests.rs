@@ -2,6 +2,7 @@ use super::*;
 use std::{fs, path::Path};
 
 mod activity;
+mod chat_rail;
 mod config;
 mod example;
 mod mods;

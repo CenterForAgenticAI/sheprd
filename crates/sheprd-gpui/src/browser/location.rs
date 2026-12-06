@@ -6,11 +6,9 @@ use crate::i18n::fl;
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 
-#[cfg(any(target_os = "macos", windows))]
 /// The private scheme local pages load through. On Windows, WebView2 spells
 /// it `http://herdr-preview.localhost/`.
 pub(crate) const PREVIEW_SCHEME: &str = "herdr-preview";
-#[cfg(any(target_os = "macos", windows, test))]
 const PREVIEW_ORIGINS: [&str; 3] = [
     "herdr-preview://localhost/",
     "http://herdr-preview.localhost/",
@@ -20,7 +18,6 @@ const PREVIEW_ORIGINS: [&str; 3] = [
 /// The frame a page's message came from, by its address. wry gives every
 /// frame of every page `window.ipc`, so only this tells a local page's own
 /// script from a web page it embeds or is navigating to.
-#[cfg(any(target_os = "macos", windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PostedFrom {
     /// A frame showing a local file through the preview scheme.
@@ -29,7 +26,6 @@ pub(crate) enum PostedFrom {
     Elsewhere,
 }
 
-#[cfg(any(target_os = "macos", windows, test))]
 impl PostedFrom {
     pub(crate) fn of(frame_url: &str) -> Self {
         if PREVIEW_ORIGINS
@@ -43,7 +39,6 @@ impl PostedFrom {
     }
 }
 
-#[cfg(any(target_os = "macos", windows, test))]
 /// Everything but unreserved characters is escaped in a path segment.
 const SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
     .remove(b'-')
@@ -246,7 +241,6 @@ impl Location {
     }
 
     /// The address the page is loaded from.
-    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) fn page_url(&self) -> String {
         match self {
             Self::Web { url } => url.as_str().to_owned(),
@@ -334,7 +328,6 @@ impl Location {
         }
     }
 
-    #[cfg(any(target_os = "macos", windows, test))]
     /// Where a page reported it went, relative to this tab: a local page
     /// stays in its folder, so another file there keeps the same root.
     pub(crate) fn visited(&self, reported: &str) -> Option<Self> {
@@ -396,7 +389,6 @@ fn plain_component(name: &str) -> bool {
         && !name.chars().any(char::is_control)
 }
 
-#[cfg(any(target_os = "macos", windows, test))]
 fn decode_entry(encoded: &str) -> Option<String> {
     let mut parts = Vec::new();
     for part in encoded.split('/') {
@@ -456,7 +448,6 @@ impl LocalFile {
         Ok(())
     }
 
-    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
@@ -472,18 +463,20 @@ impl LocalFile {
             .fold(self.root.clone(), |path, part| path.join(part))
     }
 
-    #[cfg(any(target_os = "macos", windows, test))]
-    fn page_url(&self) -> String {
-        let path: Vec<String> = self
-            .entry
+    /// Percent-encoded `/`-separated entry path, for URLs serving this file.
+    pub(crate) fn encoded_entry(&self) -> String {
+        self.entry
             .split('/')
             .map(|part| percent_encoding::utf8_percent_encode(part, SEGMENT).to_string())
-            .collect();
-        format!("{}{}", PREVIEW_ORIGINS[0], path.join("/"))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    fn page_url(&self) -> String {
+        format!("{}{}", PREVIEW_ORIGINS[0], self.encoded_entry())
     }
 }
 
-#[cfg(any(target_os = "macos", windows, test))]
 /// The file a preview request names under `root`, or `None` when the name
 /// is not a plain relative path. The caller still resolves links on disk.
 pub(crate) fn requested_file(root: &Path, request_path: &str) -> Option<PathBuf> {

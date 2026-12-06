@@ -5,6 +5,8 @@ use super::*;
 
 #[gpui::test]
 fn the_transfer_card_covers_the_pages_it_reaches_while_it_shows(cx: &mut TestAppContext) {
+    #[cfg(target_os = "linux")]
+    let _embedded = crate::browser::linux::set_embedded_for_test(true);
     let (fixture, cx) = cx.add_window_view(fixture);
     let view = fixture.read_with(cx, |fixture, _| fixture.view.clone().unwrap());
     let peer = Peer::new();

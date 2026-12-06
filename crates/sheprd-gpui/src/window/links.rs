@@ -640,7 +640,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if in_tab && crate::browser::EMBEDDED {
+        if in_tab && crate::browser::embedded() {
             self.open_browser_tab(Some(url), window, cx);
         } else {
             cx.open_url(&String::from(url));
