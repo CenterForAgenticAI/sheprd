@@ -349,7 +349,18 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             case let .agentMessage(entryId, text, message):
                 let id = Self.idString(row.id)
                 var h = Hasher()
-                h.combine(text); h.combine(interactionStates[entryId] != nil)
+                h.combine(text)
+                switch interactionStates[entryId] {
+                case nil:
+                    h.combine(0)
+                case let .answered(replyText):
+                    h.combine(1)
+                    h.combine(replyText)
+                case let .queued(qid, replyText):
+                    h.combine(2)
+                    h.combine(qid)
+                    h.combine(replyText)
+                }
                 append(id, .agentMessage(id: entryId, text: text, message: message), signature: h.finalize())
             case let .showFullHere(turnId):
                 append("showFull/\(turnId)", .showFullHere(turnId: turnId), signature: 1)
@@ -372,10 +383,15 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
 
         let oldIDs = orderedIDs
         let oldRows = rowsByID
-        var changedIDs: [String] = []
+        var reconfigureIDs: [String] = []
+        var reloadIDs: [String] = []
         for id in nextIDs {
             if let old = oldRows[id], let next = nextRows[id], old.signature != next.signature {
-                changedIDs.append(id)
+                if Self.reuseID(for: old.kind) != Self.reuseID(for: next.kind) {
+                    reloadIDs.append(id)
+                } else {
+                    reconfigureIDs.append(id)
+                }
                 cachedHeights.removeValue(forKey: id)
                 hostedHeights.removeValue(forKey: id)
             }
@@ -384,7 +400,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         latestPromptRowID = nextLatestPromptID
 
         // Fast path: churn tick with identical transcript rows does ZERO table work!
-        guard rearranged || !changedIDs.isEmpty || (dataSource?.snapshot().numberOfItems ?? 0) == 0 else {
+        guard rearranged || !reconfigureIDs.isEmpty || !reloadIDs.isEmpty || (dataSource?.snapshot().numberOfItems ?? 0) == 0 else {
             return
         }
 
@@ -398,12 +414,16 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             ds.appendSections([0])
             ds.appendItems(orderedIDs, toSection: 0)
             let present = Set(orderedIDs)
-            ds.reconfigureItems(changedIDs.filter(present.contains))
+            let toReload = reloadIDs.filter(present.contains)
+            let toReconfigure = reconfigureIDs.filter(present.contains)
+            if !toReload.isEmpty { ds.reloadItems(toReload) }
+            if !toReconfigure.isEmpty { ds.reconfigureItems(toReconfigure) }
             let animate = didInitialScroll && table.window != nil && !UIAccessibility.isReduceMotionEnabled
             dataSource.apply(ds, animatingDifferences: animate)
-        } else if !changedIDs.isEmpty {
+        } else if !reconfigureIDs.isEmpty || !reloadIDs.isEmpty {
             var ds = dataSource.snapshot()
-            ds.reconfigureItems(changedIDs)
+            if !reloadIDs.isEmpty { ds.reloadItems(reloadIDs) }
+            if !reconfigureIDs.isEmpty { ds.reconfigureItems(reconfigureIDs) }
             dataSource.apply(ds, animatingDifferences: false)
             table.performBatchUpdates(nil)
         }
@@ -445,6 +465,36 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         case let .divider(e), let .prompt(e), let .steps(e), let .entry(e),
              let .markdownBlock(e, _), let .changes(e), let .showFullHere(e):
             return e
+        }
+    }
+
+    private static func reuseID(for kind: ItemKind) -> String {
+        switch kind {
+        case .divider:
+            ChatDividerCell.reuseID
+        case let .prompt(_, _, _, _, _, brief, _):
+            brief == nil ? ChatPromptCell.reuseID : Self.hostedID
+        case .steps:
+            ChatStepsCell.reuseID
+        case .tool, .agentMessage, .showFullHere, .loadMore, .truncated, .queued, .outgoing:
+            Self.hostedID
+        case let .markdownBlock(block):
+            switch block {
+            case .paragraph, .heading, .list: ChatTextBlockCell.reuseID
+            case .quote: ChatQuoteCell.reuseID
+            case .code: ChatCodeCell.reuseID
+            case .rule: ChatDividerCell.reuseID
+            case .table: Self.hostedID
+            }
+        case let .changes(_, _, expanded):
+            expanded ? Self.hostedID : ChatChangesCollapsedCell.reuseID
+        case let .entry(entry):
+            switch entry.kind {
+            case .turn, .thought: ChatLabelCell.reuseID
+            default: Self.hostedID
+            }
+        case .problem:
+            ChatTextBlockCell.reuseID
         }
     }
 
@@ -499,10 +549,10 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
                 (cell as? ChatTextBlockCell)?.show(attributed: attr, topPadding: 0, bottomPadding: gap, copySource: text, onOpenURL: openURL)
                 return cell
             case let .heading(level, text):
-                let cell = table.dequeueReusableCell(withIdentifier: ChatLabelCell.reuseID, for: indexPath)
+                let cell = table.dequeueReusableCell(withIdentifier: ChatTextBlockCell.reuseID, for: indexPath)
                 let h = style.headingStyle(level)
                 let attr = style.attributedMarkdown(text, textStyle: h.textStyle, weight: h.weight, color: .label)
-                (cell as? ChatLabelCell)?.show(attributed: attr, topPadding: h.topPadding, bottomPadding: gap, isHeader: true)
+                (cell as? ChatTextBlockCell)?.show(attributed: attr, topPadding: h.topPadding, bottomPadding: gap, isHeader: true, copySource: text, onOpenURL: openURL)
                 return cell
             case let .list(ordered, start, items):
                 let cell = table.dequeueReusableCell(withIdentifier: ChatTextBlockCell.reuseID, for: indexPath)

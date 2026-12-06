@@ -328,12 +328,25 @@ final class PullRequestsTableController: UIViewController, UITableViewDelegate {
                     self?.actions.openURL(url)
                 })
                 items.append(UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { _ in
-                    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                    self?.present(sheet, animated: true)
+                    self?.presentShare(url, from: indexPath)
                 })
             }
             return UIMenu(children: items)
         }
+    }
+
+    private func presentShare(_ url: URL, from indexPath: IndexPath) {
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            if let cell = table.cellForRow(at: indexPath) {
+                popover.sourceView = cell
+                popover.sourceRect = cell.bounds
+            } else {
+                popover.sourceView = view
+                popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            }
+        }
+        present(sheet, animated: true)
     }
 
     private func jump(to target: String) {
@@ -698,12 +711,25 @@ final class IssuesTableController: UIViewController, UITableViewDelegate {
                     self?.actions.openURL(url)
                 })
                 items.append(UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { _ in
-                    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
-                    self?.present(sheet, animated: true)
+                    self?.presentShare(url, from: indexPath)
                 })
             }
             return UIMenu(children: items)
         }
+    }
+
+    private func presentShare(_ url: URL, from indexPath: IndexPath) {
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        if let popover = sheet.popoverPresentationController {
+            if let cell = table.cellForRow(at: indexPath) {
+                popover.sourceView = cell
+                popover.sourceRect = cell.bounds
+            } else {
+                popover.sourceView = view
+                popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+            }
+        }
+        present(sheet, animated: true)
     }
 
     private func jump(to target: String) {

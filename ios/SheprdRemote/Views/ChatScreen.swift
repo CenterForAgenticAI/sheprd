@@ -56,6 +56,11 @@ struct ChatScreen: View {
                     filter: $filter,
                     nearby: nearby
                 )
+                // Installed outside `ChatDocument` so its `@Environment(\.openURL)`
+                // routes UIKit text/heading/quote links through screen/file
+                // link handling and the http/https-only allowlist.
+                .opensScreenLinks(on: key.device)
+                .browsesLinks(schemes: MarkdownView.webSchemes)
             } else if let problem = observer.problem {
                 ContentUnavailableView {
                     Label("Can't show this conversation", systemImage: "text.bubble")
@@ -382,8 +387,6 @@ private struct ChatDocument: View {
             }
             .animation(.snappy, value: observer.isWorking)
         }
-        .opensScreenLinks(on: key.device)
-        .browsesLinks(schemes: MarkdownView.webSchemes)
     }
 
     private var tableActions: ChatTableController.Actions {

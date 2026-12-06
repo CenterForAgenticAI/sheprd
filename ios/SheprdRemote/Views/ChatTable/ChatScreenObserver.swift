@@ -159,6 +159,18 @@ final class ChatScreenObserver {
         if problem != snap.problem { problem = snap.problem }
         if stale != snap.stale { stale = snap.stale }
 
+        // Compute notification-pushed questions even before the transcript loads,
+        // so tapping a push notification while the computer reconnects still
+        // presents the question sheet.
+        let nextQuestion: Permission? = if let pushed = snap.pushedQuestion,
+                                           pushed.id != dismissedQuestion,
+                                           !snap.pushedAnswered {
+            pushed
+        } else {
+            snap.live?.permissions.first(where: { $0.id != dismissedQuestion })
+        }
+        if activeQuestion?.id != nextQuestion?.id { activeQuestion = nextQuestion }
+
         guard let raw = snap.raw, let live = snap.live else {
             if hasTranscript { hasTranscript = false }
             if composerTranscript != nil { composerTranscript = nil; composerKey = nil }
@@ -198,15 +210,6 @@ final class ChatScreenObserver {
             if !workingTools.isEmpty { workingTools = [] }
             if turnStartedMs != nil { turnStartedMs = nil }
         }
-
-        let nextQuestion: Permission? = if let pushed = snap.pushedQuestion,
-                                           pushed.id != dismissedQuestion,
-                                           !snap.pushedAnswered {
-            pushed
-        } else {
-            live.permissions.first(where: { $0.id != dismissedQuestion })
-        }
-        if activeQuestion?.id != nextQuestion?.id { activeQuestion = nextQuestion }
 
         let nextComposerKey = ComposerKey(
             readOnly: live.readOnly,

@@ -211,4 +211,23 @@ final class UIKitListTests: XCTestCase {
         XCTAssertTrue(LabelLinkHitTest.hasLinks(withLink))
         XCTAssertFalse(LabelLinkHitTest.hasLinks(plain))
     }
+
+    func testChatScreenObserverShowsPushedQuestionWithoutTranscript() {
+        let model = AppModel()
+        let key = PaneKey(device: "offline-mac", pane: "pane-1")
+        let store = ChatStore(key: key, cached: nil)
+        let pushed = Permission(
+            id: PermissionId(42),
+            title: "Run tests?",
+            options: [PermissionOption(id: "allow", kind: .allowOnce, name: "Allow")]
+        )
+        store.seedQuestion(pushed, live: false)
+        XCTAssertNil(store.transcript)
+
+        let observer = ChatScreenObserver(key: key, fallbackTitle: "Chat")
+        observer.attach(store: store, model: model)
+        XCTAssertEqual(observer.activeQuestion?.id, pushed.id)
+        XCTAssertFalse(observer.hasTranscript)
+        observer.detach()
+    }
 }

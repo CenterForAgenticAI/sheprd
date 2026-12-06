@@ -45,6 +45,7 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
     private var messages: [MessageHit] = []
     private var searching = false
     private var searchTask: Task<Void, Never>?
+    private var messageSearchDone = false
 
     private var sections: [SectionModel] = []
     private var rowsByID: [String: RowKind] = [:]
@@ -111,12 +112,16 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
         super.viewWillAppear(animated)
         claimBars(for: table)
         follower.resume()
+        if !query.isEmpty, !messageSearchDone, searchTask == nil {
+            startMessageSearch(for: query)
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         follower.pause()
         searchTask?.cancel()
+        searchTask = nil
     }
 
     override func didMove(toParent parent: UIViewController?) {
@@ -127,16 +132,30 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
     func setQuery(_ next: String) {
         guard next != query else { return }
         query = next
+        messages = []
+        messageSearchDone = next.isEmpty
+        searchTask?.cancel()
+        searchTask = nil
+        if next.isEmpty {
+            searching = false
+            follower.changed()
+            return
+        }
+        startMessageSearch(for: next)
+    }
+
+    private func startMessageSearch(for q: String) {
         searchTask?.cancel()
         searching = true
         follower.changed()
-        let q = next
         let fleet = model.fleet
         searchTask = Task { @MainActor [weak self] in
             let found = await fleet.searchMessages(q)
             guard !Task.isCancelled, let self, self.query == q else { return }
             self.messages = found
             self.searching = false
+            self.messageSearchDone = true
+            self.searchTask = nil
             self.follower.changed()
         }
     }

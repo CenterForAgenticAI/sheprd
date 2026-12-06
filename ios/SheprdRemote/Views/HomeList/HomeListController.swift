@@ -293,23 +293,34 @@ final class HomeListController: UIViewController, UITableViewDelegate {
 
     private var scrolling: Bool { isScrolling() }
 
-    /// The rows `next` draws differently, and whether any is now taller or
-    /// shorter.
-    private func changed(_ next: HomeListState) -> (ids: [String], heights: Bool) {
-        var ids: [String] = []
+    private static func usesCardCell(_ content: HomeRowContent) -> Bool {
+        content.card?.question != nil
+    }
+
+    /// The rows `next` draws differently, partitioned into same-cell-type
+    /// reconfigurations vs cell-type changes (row <-> question card) that must
+    /// reload instead of reconfigure, plus whether any row changed height.
+    private func changed(_ next: HomeListState) -> (reconfigure: [String], reload: [String], heights: Bool) {
+        var reconfigure: [String] = []
+        var reload: [String] = []
         var heights = false
         for (id, content) in next.contents {
             guard let old = state.contents[id], old !== content, !old.looks(like: content) else { continue }
-            ids.append(id)
-            if !heights, let style = currentStyle, let geometry {
-                heights = height(old, style, geometry) != height(content, style, geometry)
+            if Self.usesCardCell(old) != Self.usesCardCell(content) {
+                reload.append(id)
+                heights = true
+            } else {
+                reconfigure.append(id)
+                if !heights, let style = currentStyle, let geometry {
+                    heights = height(old, style, geometry) != height(content, style, geometry)
+                }
             }
         }
-        return (ids, heights)
+        return (reconfigure, reload, heights)
     }
 
     private func apply(_ next: HomeListState) {
-        let (ids, heights) = changed(next)
+        let (reconfigure, reload, heights) = changed(next)
         let rearranged = next.arrangement != state.arrangement
         state = next
         unseparated = next.unseparated
@@ -317,11 +328,15 @@ final class HomeListController: UIViewController, UITableViewDelegate {
         if rearranged || dataSource.snapshot().numberOfSections == 0 {
             var snapshot = snapshot()
             let present = Set(snapshot.itemIdentifiers)
-            snapshot.reconfigureItems(ids.filter(present.contains))
+            let toReload = reload.filter(present.contains)
+            let toReconfigure = reconfigure.filter(present.contains)
+            if !toReload.isEmpty { snapshot.reloadItems(toReload) }
+            if !toReconfigure.isEmpty { snapshot.reconfigureItems(toReconfigure) }
             dataSource.apply(snapshot, animatingDifferences: table.window != nil && !UIAccessibility.isReduceMotionEnabled)
-        } else if !ids.isEmpty {
+        } else if !reconfigure.isEmpty || !reload.isEmpty {
             var snapshot = dataSource.snapshot()
-            snapshot.reconfigureItems(ids)
+            if !reload.isEmpty { snapshot.reloadItems(reload) }
+            if !reconfigure.isEmpty { snapshot.reconfigureItems(reconfigure) }
             dataSource.apply(snapshot, animatingDifferences: false)
             // Rows asked their heights again, animating the change.
             if heights { table.performBatchUpdates(nil) }
@@ -558,7 +573,8 @@ final class HomeListController: UIViewController, UITableViewDelegate {
     /// Shows card `id` as it stands now, taller or shorter if its problem
     /// came or went.
     private func redrawCard(_ id: String) {
-        guard let dataSource, dataSource.indexPath(for: id) != nil else { return }
+        guard let dataSource, dataSource.indexPath(for: id) != nil,
+              let content = state.contents[id], Self.usesCardCell(content) else { return }
         var snapshot = dataSource.snapshot()
         snapshot.reconfigureItems([id])
         dataSource.apply(snapshot, animatingDifferences: false)
