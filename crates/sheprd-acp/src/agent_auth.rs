@@ -100,10 +100,22 @@ impl AuthRunner {
 
         let shared_state = Arc::new(Mutex::new(ExtractedAuth::new(spec.expects_code)));
         if let Some(out) = stdout {
-            spawn_reader("acp-auth-out", out, tx.clone(), Arc::clone(&shared_state));
+            spawn_reader(
+                "acp-auth-out",
+                agent,
+                out,
+                tx.clone(),
+                Arc::clone(&shared_state),
+            );
         }
         if let Some(err) = stderr {
-            spawn_reader("acp-auth-err", err, tx.clone(), Arc::clone(&shared_state));
+            spawn_reader(
+                "acp-auth-err",
+                agent,
+                err,
+                tx.clone(),
+                Arc::clone(&shared_state),
+            );
         }
         let waiter_child = Arc::clone(&child_arc);
         let waiter_state = Arc::clone(&shared_state);
@@ -277,6 +289,7 @@ impl ExtractedAuth {
 
 fn spawn_reader<R: std::io::Read + Send + 'static>(
     name: &str,
+    agent: Agent,
     stream: R,
     tx: Sender<AuthEvent>,
     shared: Arc<Mutex<ExtractedAuth>>,
@@ -301,7 +314,7 @@ fn spawn_reader<R: std::io::Read + Send + 'static>(
                 let mut guard = shared.lock().unwrap_or_else(PoisonError::into_inner);
                 guard.last_line = clean.chars().take(OUTPUT_LINE_LIMIT).collect();
                 let mut changed = false;
-                if let Some(url) = extract_url(&clean)
+                if let Some(url) = extract_url_for_agent(agent, &clean)
                     && guard.url.as_deref() != Some(url.as_str())
                 {
                     guard.url = Some(url);
@@ -570,19 +583,80 @@ pub(crate) fn strip_ansi(input: &str) -> String {
     out
 }
 
-/// Extracts the first `https://` URL from a cleaned terminal line.
-pub(crate) fn extract_url(line: &str) -> Option<String> {
-    let start = line.find("https://")?;
-    let tail = &line[start..];
-    let end = tail
-        .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
-        .unwrap_or(tail.len());
-    let candidate = tail[..end].trim_end_matches(['.', ',', ';']);
-    if candidate.len() > "https://x.y".len() {
-        Some(candidate.to_owned())
-    } else {
-        None
+/// Official OAuth/device-auth domain allowlist for each built-in coding agent.
+/// Terminal output is untrusted; URLs outside these domains are never surfaced
+/// as tappable sign-in links on mobile clients.
+fn allowed_auth_domains(agent: Agent) -> &'static [&'static str] {
+    match agent {
+        Agent::Claude => &["claude.ai", "anthropic.com"],
+        Agent::Codex => &["openai.com", "chatgpt.com"],
+        Agent::Copilot => &["github.com"],
+        Agent::Gemini | Agent::Antigravity => &["accounts.google.com", "google.com"],
+        Agent::Kimi => &["kimi.com", "moonshot.cn", "moonshot.ai"],
+        Agent::Muse => &["muse.ai"],
+        Agent::Opencode => &[
+            "opencode.ai",
+            "claude.ai",
+            "anthropic.com",
+            "openai.com",
+            "chatgpt.com",
+            "github.com",
+            "accounts.google.com",
+        ],
+        Agent::Pi => &[
+            "claude.ai",
+            "anthropic.com",
+            "openai.com",
+            "chatgpt.com",
+            "github.com",
+            "accounts.google.com",
+        ],
     }
+}
+
+/// Returns true iff `candidate` is an HTTPS URL without userinfo or custom port
+/// whose hostname is an exact or subdomain match of `agent`'s allowed auth domains.
+pub(crate) fn is_allowed_auth_url(agent: Agent, candidate: &str) -> bool {
+    let Some(rest) = candidate.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return false;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, "443")) => h,
+        Some(_) => return false,
+        None => authority,
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    allowed_auth_domains(agent).iter().any(|allowed| {
+        host == *allowed
+            || (host.len() > allowed.len()
+                && host.ends_with(allowed)
+                && host.as_bytes()[host.len() - allowed.len() - 1] == b'.')
+    })
+}
+
+/// Extracts the first `https://` URL on `line` whose host belongs to `agent`'s
+/// official sign-in domain allowlist.
+pub(crate) fn extract_url_for_agent(agent: Agent, line: &str) -> Option<String> {
+    let mut rest = line;
+    while let Some(start) = rest.find("https://") {
+        let tail = &rest[start..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | ')'))
+            .unwrap_or(tail.len());
+        let candidate = tail[..end].trim_end_matches(['.', ',', ';']);
+        if is_allowed_auth_url(agent, candidate) {
+            return Some(candidate.to_owned());
+        }
+        rest = &tail[end.max("https://".len())..];
+    }
+    None
 }
 
 /// Extracts a device authorization user code like `ABCD-1234` or `WDJB-MJHT`.
@@ -617,10 +691,46 @@ mod tests {
         let raw = "\x1b[1mOpen https://auth.openai.com/codex/device and enter code \x1b[32mWDJB-MJHT\x1b[0m.\n";
         let clean = strip_ansi(raw);
         assert_eq!(
-            extract_url(&clean).as_deref(),
+            extract_url_for_agent(Agent::Codex, &clean).as_deref(),
             Some("https://auth.openai.com/codex/device")
         );
         assert_eq!(extract_device_code(&clean).as_deref(), Some("WDJB-MJHT"));
+    }
+
+    #[test]
+    fn rejects_untrusted_or_lookalike_sign_in_urls() {
+        assert_eq!(
+            extract_url_for_agent(Agent::Claude, "Sign in at https://attacker.example/login"),
+            None
+        );
+        assert_eq!(
+            extract_url_for_agent(Agent::Codex, "https://openai.com.evil.example/codex/device"),
+            None
+        );
+        assert_eq!(
+            extract_url_for_agent(Agent::Codex, "https://auth.openai.com@evil.example/login"),
+            None
+        );
+        assert_eq!(
+            extract_url_for_agent(Agent::Copilot, "https://claude.ai/login"),
+            None
+        );
+        assert_eq!(
+            extract_url_for_agent(
+                Agent::Copilot,
+                "Visit https://github.com/login/device to continue"
+            )
+            .as_deref(),
+            Some("https://github.com/login/device")
+        );
+        assert_eq!(
+            extract_url_for_agent(
+                Agent::Claude,
+                "Open https://claude.ai/oauth/authorize?client_id=123"
+            )
+            .as_deref(),
+            Some("https://claude.ai/oauth/authorize?client_id=123")
+        );
     }
 
     #[test]

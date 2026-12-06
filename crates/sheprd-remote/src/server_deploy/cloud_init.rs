@@ -221,7 +221,7 @@ fn render_caddyfile() -> &'static str {
 
 fn render_agents_script(agents: &[CodingAgent]) -> String {
     let mut script = String::from(
-        "#!/bin/bash\nset -uo pipefail\nexport HOME=/home/sheprd\nexport PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"\n",
+        "#!/bin/bash\nset -uo pipefail\nexport DEBIAN_FRONTEND=noninteractive\nUSER_PATH=\"/home/sheprd/.local/bin:/home/sheprd/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"\n",
     );
     let mut npm_packages: Vec<&'static str> = Vec::new();
     for agent in agents {
@@ -242,26 +242,26 @@ fn render_agents_script(agents: &[CodingAgent]) -> String {
     }
     if !npm_packages.is_empty() {
         script.push_str(
-            "if ! command -v npm >/dev/null 2>&1; then\n  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y --no-install-recommends nodejs || true\nfi\n",
+            "if ! command -v npm >/dev/null 2>&1; then\n  curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y --no-install-recommends nodejs || true\nfi\n",
         );
     }
     script.push_str("PIDS=()\n");
     if !npm_packages.is_empty() {
         script.push_str(&format!(
-            "( if command -v npm >/dev/null 2>&1; then sudo npm install -g {} || true; fi ) &\nPIDS+=($!)\n",
+            "( if command -v npm >/dev/null 2>&1; then npm install -g {} || true; fi ) &\nPIDS+=($!)\n",
             npm_packages.join(" ")
         ));
     }
     for agent in agents {
         match agent {
             CodingAgent::Claude => script.push_str(
-                "( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &\nPIDS+=($!)\n",
+                "( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"$USER_PATH\" bash -c 'command -v claude >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash' || true ) &\nPIDS+=($!)\n",
             ),
             CodingAgent::OpenCode => script.push_str(
-                "( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &\nPIDS+=($!)\n",
+                "( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"$USER_PATH\" bash -c 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash' || true ) &\nPIDS+=($!)\n",
             ),
             CodingAgent::Kimi => script.push_str(
-                "( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &\nPIDS+=($!)\n",
+                "( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"$USER_PATH\" bash -c 'command -v kimi >/dev/null 2>&1 || ((command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli)' || true ) &\nPIDS+=($!)\n",
             ),
             CodingAgent::Codex | CodingAgent::Copilot | CodingAgent::Gemini | CodingAgent::Pi => {}
         }
@@ -467,9 +467,8 @@ ensure_cosign
 install_sheprd() {{
   STEP_ID="sheprd"
   write_status sheprd running "Downloading & verifying Sheprd binaries..."
-  id -u sheprd >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo sheprd
-  echo 'sheprd ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-sheprd
-  chmod 440 /etc/sudoers.d/90-sheprd
+  id -u sheprd >/dev/null 2>&1 || useradd -m -s /bin/bash sheprd
+  rm -f /etc/sudoers.d/90-sheprd
   mkdir -p /home/sheprd/projects /home/sheprd/.local/bin /home/sheprd/.local/state/sheprd/remote/relay /home/sheprd/.ssh
   if [ -f /root/.ssh/authorized_keys ] && [ ! -f /home/sheprd/.ssh/authorized_keys ]; then
     cp /root/.ssh/authorized_keys /home/sheprd/.ssh/authorized_keys
@@ -769,9 +768,10 @@ write_status ready done "Server ready to connect"
 # Auto-shred bootstrap metadata after 30 minutes.
 systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true
 
-# Install coding agents asynchronously so the server is already live & usable.
+# Install coding agents asynchronously as root (dropping to `sheprd` for user-space CLIs)
+# so the `sheprd` runtime account never needs root sudo privileges.
 if [ -s /opt/sheprd-server/install-agents.sh ]; then
-  nohup sudo -u sheprd /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
+  nohup /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
 fi
 "#,
         listen_token = params.listen_token,

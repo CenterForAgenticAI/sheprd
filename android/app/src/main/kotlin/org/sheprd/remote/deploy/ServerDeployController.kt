@@ -95,6 +95,7 @@ class ServerDeployController(
     private var storedAuth: DigitalOceanStoredAuth? = null
     private var pendingOAuth: DigitalOceanPendingOAuth? = null
     private var signInJob: Job? = null
+    private var signInGeneration = 0L
     private var customTabLaunched = false
     private var deployJob: Job? = null
     private var deployGeneration = 0L
@@ -120,6 +121,7 @@ class ServerDeployController(
     fun signInWithDigitalOcean(context: Context) {
         if (_ui.value.signingIn || _ui.value.isDeploying) return
         signInJob?.cancel()
+        val gen = ++signInGeneration
         customTabLaunched = false
         _ui.update { it.copy(signingIn = true, errorMessage = null) }
         signInJob = scope.launch {
@@ -141,11 +143,13 @@ class ServerDeployController(
                     authorizeUrl = authorizeUrl,
                 )
             }.onSuccess { pending ->
+                if (signInGeneration != gen) return@launch
                 pendingOAuth = pending
                 customTabLaunched = true
                 runCatching {
                     CustomTabsIntent.Builder().build().launchUrl(context, Uri.parse(pending.authorizeUrl))
                 }.onFailure { err ->
+                    if (signInGeneration != gen) return@launch
                     pendingOAuth = null
                     customTabLaunched = false
                     _ui.update {
@@ -158,11 +162,12 @@ class ServerDeployController(
                 }
                 // Safety timeout if the browser tab is abandoned without returning to this activity.
                 delay(5 * 60_000L)
-                if (pendingOAuth?.state == pending.state && _ui.value.signingIn) {
+                if (signInGeneration == gen && pendingOAuth?.state == pending.state && _ui.value.signingIn) {
                     cancelSignIn()
                 }
             }.onFailure { err ->
                 if (err is CancellationException) throw err
+                if (signInGeneration != gen) return@launch
                 pendingOAuth = null
                 customTabLaunched = false
                 _ui.update {
@@ -177,6 +182,7 @@ class ServerDeployController(
 
     /** Cancels an in-flight or abandoned DigitalOcean OAuth sign-in so the user can retry. */
     fun cancelSignIn() {
+        signInGeneration += 1
         signInJob?.cancel()
         signInJob = null
         pendingOAuth = null
@@ -202,14 +208,15 @@ class ServerDeployController(
         pendingOAuth = null
         customTabLaunched = false
         signInJob?.cancel()
-        signInJob = null
+        val gen = ++signInGeneration
         val codeResult = DigitalOceanOAuth.parseCallback(callbackUrl, pending.state)
         val code = codeResult.getOrElse { err ->
+            signInJob = null
             _ui.update { it.copy(signingIn = false, errorMessage = err.message ?: "Sign-in failed.") }
             return
         }
-        _ui.update { it.copy(loadingCatalog = true, errorMessage = null) }
-        scope.launch {
+        _ui.update { it.copy(signingIn = true, loadingCatalog = true, errorMessage = null) }
+        signInJob = scope.launch {
             runCatching {
                 val tokens = client.exchangeOAuthCode(
                     clientId = pending.clientId,
@@ -217,15 +224,21 @@ class ServerDeployController(
                     redirectUri = pending.redirectUri,
                     codeVerifier = pending.codeVerifier,
                 )
-                val auth = DigitalOceanStoredAuth.OAuth(tokens)
+                ensureActive()
+                val catalog = client.fetchCatalog(tokens.accessToken)
+                ensureActive()
+                DigitalOceanStoredAuth.OAuth(tokens) to catalog
+            }.onSuccess { (auth, catalog) ->
+                if (signInGeneration != gen) return@launch
                 tokenStore.save(auth.encodeStored())
                 storedAuth = auth
-                val catalog = client.fetchCatalog(tokens.accessToken)
-                auth to catalog
-            }.onSuccess { (_, catalog) ->
+                signInJob = null
                 _ui.update { it.copy(signingIn = false, signedInWithOAuth = true) }
                 applyCatalog(token = "", catalog = catalog, saved = true)
             }.onFailure { err ->
+                if (err is CancellationException) throw err
+                if (signInGeneration != gen) return@launch
+                signInJob = null
                 _ui.update {
                     it.copy(
                         signingIn = false,
@@ -318,19 +331,23 @@ class ServerDeployController(
             _ui.update { it.copy(errorMessage = "Enter a valid DigitalOcean API token.") }
             return
         }
+        cancelSignIn()
+        val gen = signInGeneration
         _ui.update { it.copy(loadingCatalog = true, errorMessage = null) }
         scope.launch {
             runCatching {
                 val cleaned = client.cleanToken(raw)
                 val catalog = client.fetchCatalog(cleaned)
                 val auth = DigitalOceanStoredAuth.PersonalToken(cleaned)
+                Triple(auth, cleaned, catalog)
+            }.onSuccess { (auth, cleaned, catalog) ->
+                if (signInGeneration != gen) return@launch
                 tokenStore.save(auth.encodeStored())
                 storedAuth = auth
-                cleaned to catalog
-            }.onSuccess { (cleaned, catalog) ->
                 _ui.update { it.copy(signedInWithOAuth = false) }
                 applyCatalog(cleaned, catalog, saved = true)
             }.onFailure { err ->
+                if (signInGeneration != gen) return@launch
                 _ui.update { it.copy(loadingCatalog = false, errorMessage = err.message ?: "Failed to load account.") }
             }
         }
@@ -353,8 +370,8 @@ class ServerDeployController(
 
     fun forgetToken() {
         val old = storedAuth
+        cancelSignIn()
         storedAuth = null
-        pendingOAuth = null
         tokenStore.clear()
         _ui.update {
             it.copy(

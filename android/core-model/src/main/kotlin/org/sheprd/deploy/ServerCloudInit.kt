@@ -248,8 +248,8 @@ object ServerCloudInit {
     private fun agentsScript(agents: List<CodingAgentChoice>): String = buildString {
         appendLine("#!/bin/bash")
         appendLine("set -uo pipefail")
-        appendLine("export HOME=/home/sheprd")
-        appendLine("export PATH=\"\$HOME/.local/bin:\$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"")
+        appendLine("export DEBIAN_FRONTEND=noninteractive")
+        appendLine("USER_PATH=\"/home/sheprd/.local/bin:/home/sheprd/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"")
         val npmPackages = mutableListOf<String>()
         for (agent in agents) {
             when (agent) {
@@ -268,25 +268,25 @@ object ServerCloudInit {
             }
         }
         if (npmPackages.isNotEmpty()) {
-            appendLine("if ! command -v npm >/dev/null 2>&1; then curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y --no-install-recommends nodejs || true; fi")
+            appendLine("if ! command -v npm >/dev/null 2>&1; then curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y --no-install-recommends nodejs || true; fi")
         }
         appendLine("PIDS=()")
         if (npmPackages.isNotEmpty()) {
-            appendLine("( if command -v npm >/dev/null 2>&1; then sudo npm install -g ${npmPackages.joinToString(" ")} || true; fi ) &")
+            appendLine("( if command -v npm >/dev/null 2>&1; then npm install -g ${npmPackages.joinToString(" ")} || true; fi ) &")
             appendLine("PIDS+=(\$!)")
         }
         for (agent in agents) {
             when (agent) {
                 CodingAgentChoice.CLAUDE -> {
-                    appendLine("( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &")
+                    appendLine("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"\$USER_PATH\" bash -c 'command -v claude >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash' || true ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.OPENCODE -> {
-                    appendLine("( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &")
+                    appendLine("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"\$USER_PATH\" bash -c 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash' || true ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.KIMI -> {
-                    appendLine("( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"\$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &")
+                    appendLine("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"\$USER_PATH\" bash -c 'command -v kimi >/dev/null 2>&1 || ((command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"\$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli)' || true ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.CODEX, CodingAgentChoice.COPILOT, CodingAgentChoice.GEMINI, CodingAgentChoice.PI -> Unit
@@ -429,9 +429,8 @@ object ServerCloudInit {
         install_sheprd() {
           STEP_ID="sheprd"
           write_status sheprd running "Downloading & verifying Sheprd binaries..."
-          id -u sheprd >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo sheprd
-          echo 'sheprd ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-sheprd
-          chmod 440 /etc/sudoers.d/90-sheprd
+          id -u sheprd >/dev/null 2>&1 || useradd -m -s /bin/bash sheprd
+          rm -f /etc/sudoers.d/90-sheprd
           mkdir -p /home/sheprd/projects /home/sheprd/.local/bin /home/sheprd/.local/state/sheprd/remote/relay /home/sheprd/.ssh
           if [ -f /root/.ssh/authorized_keys ] && [ ! -f /home/sheprd/.ssh/authorized_keys ]; then
             cp /root/.ssh/authorized_keys /home/sheprd/.ssh/authorized_keys
@@ -693,7 +692,7 @@ object ServerCloudInit {
 
         systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true
         if [ -s /opt/sheprd-server/install-agents.sh ]; then
-          nohup sudo -u sheprd /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
+          nohup /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
         fi
         """.trimIndent() + "\n"
     }

@@ -291,8 +291,8 @@ public enum ServerCloudInit {
         var lines = [
             "#!/bin/bash",
             "set -uo pipefail",
-            "export HOME=/home/sheprd",
-            "export PATH=\"$HOME/.local/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"",
+            "export DEBIAN_FRONTEND=noninteractive",
+            "USER_PATH=\"/home/sheprd/.local/bin:/home/sheprd/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"",
         ]
         var npmPackages: [String] = []
         for agent in agents {
@@ -310,23 +310,23 @@ public enum ServerCloudInit {
             }
         }
         if !npmPackages.isEmpty {
-            lines.append("if ! command -v npm >/dev/null 2>&1; then curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y --no-install-recommends nodejs || true; fi")
+            lines.append("if ! command -v npm >/dev/null 2>&1; then curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y --no-install-recommends nodejs || true; fi")
         }
         lines.append("PIDS=()")
         if !npmPackages.isEmpty {
-            lines.append("( if command -v npm >/dev/null 2>&1; then sudo npm install -g \(npmPackages.joined(separator: " ")) || true; fi ) &")
+            lines.append("( if command -v npm >/dev/null 2>&1; then npm install -g \(npmPackages.joined(separator: " ")) || true; fi ) &")
             lines.append("PIDS+=($!)")
         }
         for agent in agents {
             switch agent {
             case .claude:
-                lines.append("( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &")
+                lines.append("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"$USER_PATH\" bash -c 'command -v claude >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash' || true ) &")
                 lines.append("PIDS+=($!)")
             case .opencode:
-                lines.append("( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &")
+                lines.append("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"$USER_PATH\" bash -c 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash' || true ) &")
                 lines.append("PIDS+=($!)")
             case .kimi:
-                lines.append("( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &")
+                lines.append("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"$USER_PATH\" bash -c 'command -v kimi >/dev/null 2>&1 || ((command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli)' || true ) &")
                 lines.append("PIDS+=($!)")
             case .codex, .copilot, .gemini, .pi:
                 break
@@ -441,6 +441,7 @@ public enum ServerCloudInit {
           DOMAIN="$CUSTOM_DOMAIN"
         else
           IP=$(curl -fsS --max-time 3 http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address 2>/dev/null \\
+            || curl -fsS --max-time 3 http://169.254.169.254/hetzner/v1/metadata/public-ipv4 2>/dev/null | cut -d/ -f1 \\
             || curl -fsS --max-time 3 http://169.254.169.254/latest/meta-data/public-ipv4 2>/dev/null \\
             || curl -fsS --max-time 5 https://api.ipify.org 2>/dev/null \\
             || curl -fsS --max-time 5 https://ifconfig.me/ip)
@@ -469,9 +470,8 @@ public enum ServerCloudInit {
         install_sheprd() {
           STEP_ID="sheprd"
           write_status sheprd running "Downloading & verifying Sheprd binaries..."
-          id -u sheprd >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo sheprd
-          echo 'sheprd ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-sheprd
-          chmod 440 /etc/sudoers.d/90-sheprd
+          id -u sheprd >/dev/null 2>&1 || useradd -m -s /bin/bash sheprd
+          rm -f /etc/sudoers.d/90-sheprd
           mkdir -p /home/sheprd/projects /home/sheprd/.local/bin /home/sheprd/.local/state/sheprd/remote/relay /home/sheprd/.ssh
           if [ -f /root/.ssh/authorized_keys ] && [ ! -f /home/sheprd/.ssh/authorized_keys ]; then
             cp /root/.ssh/authorized_keys /home/sheprd/.ssh/authorized_keys
@@ -733,7 +733,7 @@ public enum ServerCloudInit {
 
         systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true
         if [ -s /opt/sheprd-server/install-agents.sh ]; then
-          nohup sudo -u sheprd /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
+          nohup /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
         fi
         """
     }

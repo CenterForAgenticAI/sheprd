@@ -176,6 +176,7 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(setup.contains("\"$COSIGN\" verify-blob"));
     assert!(setup.contains("${RC_BIN}.sig"));
     assert!(setup.contains("${ACP_TGZ}.sig"));
+    assert!(!setup.contains("NOPASSWD"));
 
     let caddy_b64 = rendered
         .split("path: /opt/sheprd-relay/Caddyfile\n")
