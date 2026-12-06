@@ -117,3 +117,22 @@ quiet wait. Complete safety needs an upstream compare-and-act precondition
 checked at actual key/text delivery, tied to terminal generation, process birth,
 and expected state/selection. Teleport retirement needs an equivalent conditional
 kill. This blocker is separate from remaining Sheprd implementation work.
+
+## tmux panes
+
+tmux reports neither an agent's status nor its session, and its panes have
+no document store. `sheprd_tmux::Tmux::convert` reads on the pane's host
+instead: the pane's shell (`#{pane_pid}`), the process group in front of its
+terminal, which must be the agent started by that shell, the agent's PID and
+birth on every read, and the record Claude Code keeps of that process
+(`~/.claude/sessions/<pid>.json`, its `procStart` matched to the process).
+That record names the session and says whether Claude is `idle`; any other
+status, a missing record, or a record without a status refuses the move.
+Codex, Copilot and OpenCode have no such record, and the session reporters
+above report to herdr-core only, so tmux conversion refuses them before
+anything is touched. They need a per-pane turn-status source before it can
+interrupt one safely. On another host, the desktop runs
+`sheprd-acp session-convert tmux-… AGENT` there, with no core fence; the
+saved host must stay unchanged until it answers. tmux's `send-keys` has no
+compare-and-act precondition either, so the evidence is read again before
+every interrupt and before the line is typed.

@@ -47,6 +47,7 @@ mod omarchy;
 mod opensandbox;
 mod option_as_alt;
 mod padding;
+mod power;
 pub(crate) mod preferences;
 pub(crate) use sheprd_remote_control::app::config as remote;
 mod settings;
@@ -115,6 +116,7 @@ use notifications::{ClipboardToastSettings, NotificationSettings};
 pub use option_as_alt::{OptionAsAlt, OptionKeys};
 pub use padding::Padding;
 pub(crate) use padding::{Axis, MAX_PADDING, Side, Sides};
+pub use power::{Power, StillMotion};
 pub use remote::RemoteConfig;
 use serde::Deserialize;
 pub use sheprd_backend::TerminalBackend;
@@ -276,6 +278,7 @@ pub struct Config {
     /// The `[pane_keys]` table `keybindings` was built from, for the same
     /// reason.
     pub(crate) pane_keys: PaneKeys,
+    pub power: Power,
     pub(crate) px0: crate::px0::Config,
     /// Record each connected host's CPU and memory for the 90 days of history
     /// the Usage section's Machines page shows, keeping hosts sampled even
@@ -512,6 +515,7 @@ impl Default for Config {
             option_as_alt: OptionAsAlt::default(),
             palette: crate::palette::PaletteConfig::default(),
             pane_keys: PaneKeys::new(),
+            power: Power::default(),
             px0: crate::px0::Config::default(),
             record_capacity: true,
             remote: RemoteConfig::default(),
@@ -896,6 +900,7 @@ impl Config {
         let (status_icons, legacy_rail) = status_icons::SavedIcons::resolve(settings.status_icons);
         config.status_icons = status_icons;
         config.edge_light = settings.edge_light;
+        config.power = settings.power;
         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
         config.zen = settings.zen.try_into()?;
         config.undo_close_tab = settings.undo_close_tab.try_into()?;

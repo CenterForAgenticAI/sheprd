@@ -183,3 +183,25 @@ fn reveal_paths_stay_inside_the_focused_folder() -> anyhow::Result<()> {
     assert_eq!(reveal_target(&root, "../outside.txt"), None);
     Ok(())
 }
+
+#[test]
+fn another_focused_folder_is_read_at_once_and_an_unchanged_one_every_refresh() {
+    let mut details = Details::default();
+    let start = Instant::now();
+    let alpha = Some("/alpha".to_owned());
+    assert!(details.due(alpha.clone(), start));
+    details.read_at = Some(start);
+    details.repository = "/alpha/repo".into();
+    details.directory = "src".into();
+
+    let soon = start + Duration::from_millis(250);
+    assert!(!details.due(alpha.clone(), soon));
+    // A click on another worktree must not wait for the refresh.
+    assert!(details.due(Some("/beta".to_owned()), soon));
+    assert_eq!(details.current.as_deref(), Some("/beta"));
+    assert!(details.repository.is_empty() && details.directory.is_empty());
+
+    details.read_at = Some(soon);
+    assert!(!details.due(Some("/beta".to_owned()), soon + REFRESH / 2));
+    assert!(details.due(Some("/beta".to_owned()), soon + REFRESH));
+}

@@ -119,8 +119,26 @@ fence. The catalog supports native controls on Linux as well as macOS/Windows:
 The fixed catalog contains `text`, `card`, `metric`, `choice`, `toggle`, `slider`,
 `input`, `table`, `chart` (nonnegative horizontal bars) and `action`. Use `draft`
 actions by default; the user reviews the resulting message in the composer.
-Controls have no JavaScript, network or tool execution. Do not output arbitrary
-HTML and promise it will run on Linux: the embedded webview is platform-dependent.
+Controls have no JavaScript, network or tool execution.
+
+To show a mockup, demo, or explainer in the chat itself, put a whole,
+self-contained page (inline CSS and JS) in a closed `html` fence in your reply:
+a page that loads by itself has no network, so CDN scripts, web fonts, and
+`fetch` calls fail until the person reloads it with a click. On macOS, Windows, and Linux under X11 it
+runs live in the message, sized to its content (at most 900 points tall,
+scrolling past that), and the person can hover, click, and type in it; under
+Wayland it opens in the browser on request. Its script can call `herdr.send(summary, data)`: the page
+offers **Add result to message**, and the person's click puts it in their
+message box for them to send. Do not promise a page runs
+inline on Linux. Use `sheprd browser open` instead for a page that loads its own files.
+
+For a small live control in Sheprd's own look that works on every desktop
+platform, put a mod's main chunk in a closed `sheprd-luau` fence: it runs in
+the message with the mod elements (`ui.row`, `ui.text`, `ui.button`,
+`ui.toggle`, `ui.meter`, ...), sends button and toggle messages to its
+`update`, and can return `herdr.send(summary, data)` as an effect after a
+click (not from a timer). It sees no
+app state and cannot run app commands. See `docs/rich-chat.md`.
 Existing CLI transcript mirrors are read-only; their controls can be explored,
 but actions cannot submit a prompt.
 
@@ -226,7 +244,9 @@ herdr.send("Picked the compact header", { variant: "B" });
 outside Sheprd copy the result instead. The result lands in the page's
 notes panel; the user presses **Send to agent** and it reaches you like any
 note: "The page sent a result", the summary, and the data as JSON. A newer
-result replaces an unsent older one. Only local pages have `herdr.send`.
+result replaces an unsent older one. Only local pages have `herdr.send`. A
+page in an `html` fence in the chat offers its result on its bar instead, for
+the person to add to the message box.
 It returns false, and sends nothing, when the result has neither a summary
 nor data or its data is over 8 KB as JSON: send a short summary and the few
 fields you need, not the page's state.
@@ -565,6 +585,7 @@ what Sheprd shows or keeps.
 | Bring the user to a screen in the Sheprd phone app (your chat, a terminal, a workspace or its changes, a tab), read which screen it shows, or put a note in front of them there; only while the app is open and they allowed agents on this computer | `sheprd phone open`, `sheprd phone open changes`, `sheprd phone state --json`, `sheprd phone show TEXT` |
 | Request relay approval in Settings > Relays on the phone, with a private relay's listen token (this computer's own, or piped in); the phone shares both with its computers | `sheprd phone relay add URL --device ID`, `... \| sheprd phone relay add URL --token-stdin --device ID` |
 | Put text on the phone's clipboard for the person to paste there (a command, a URL, a token); it stays on that phone alone for 10 minutes | `sheprd phone paste TEXT --device ID`, or pipe a secret: `... \| sheprd phone paste --device ID` |
+| Find out why the phone app shows a computer offline, from any computer the phone still reaches (each address's last try and the phone's link log), make it retry, or show the person that computer's page | `sheprd phone links --json`, `sheprd phone links COMPUTER`, `sheprd phone retry [COMPUTER]`, `sheprd phone open computer COMPUTER` |
 | Change a Luau screen of the phone app while it runs and check it landed (a debug build of the app only) | `sheprd phone luau ios/Luau/pull-requests --watch`, `sheprd phone luau DIR --reset`, `sheprd phone snapshot --out /tmp/phone.jpg` then read the picture |
 | Add another computer running Sheprd on any network from its pairing link (piped on stdin, never an argument); the user clicks Pair | `sheprd remote add-link < FILE` |
 | Keep this computer's listen token for a private relay (piped on stdin, never an argument), or forget it | `sheprd remote relays token ENDPOINT < FILE`, `sheprd remote relays token ENDPOINT --clear` |

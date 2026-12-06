@@ -239,13 +239,15 @@ impl SheprdWindow {
             }
         }
         let connected = self.github_auth().connected();
-        let mut changed = self.menu.github.poll();
+        // The quota's counts show only on the GitHub page.
+        let quota = self.menu.page == Some(super::Page::GitHub);
+        let mut changed = self.menu.github.poll_showing_quota(quota);
         changed |= self.menu.pr_cache.poll_countdown(now);
         for auth in self.menu.github_hosts.values_mut() {
-            changed |= auth.poll();
+            changed |= auth.poll_showing_quota(quota);
         }
         for account in &mut self.menu.github_accounts {
-            changed |= account.auth.poll();
+            changed |= account.auth.poll_showing_quota(quota);
         }
         let menu = &mut self.menu;
         let avatars = std::iter::once(&menu.github)

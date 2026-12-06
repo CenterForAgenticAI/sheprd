@@ -22,4 +22,10 @@ pub(crate) enum Error {
     TerminalEncoding,
     #[error("session report exceeds {limit} bytes")]
     TooLarge { limit: usize },
+    #[cfg(feature = "tmux")]
+    #[error(transparent)]
+    Tmux(#[from] sheprd_tmux::Error),
+    #[cfg(not(feature = "tmux"))]
+    #[error("this sheprd-acp was built without tmux")]
+    TmuxDisabled,
 }

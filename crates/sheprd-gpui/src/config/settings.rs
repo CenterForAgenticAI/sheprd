@@ -54,6 +54,7 @@ pub(super) struct Settings {
     pub(super) option_as_alt: OptionAsAlt,
     pub(super) palette: crate::palette::PaletteConfig,
     pub(super) pane_keys: PaneKeys,
+    pub(super) power: Power,
     pub(super) px0: crate::px0::Config,
     pub(super) record_capacity: Option<bool>,
     pub(super) remote: RemoteConfig,

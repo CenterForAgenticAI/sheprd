@@ -28,10 +28,18 @@ pub(crate) enum PostedFrom {
 
 impl PostedFrom {
     pub(crate) fn of(frame_url: &str) -> Self {
-        if PREVIEW_ORIGINS
-            .iter()
-            .any(|origin| frame_url.starts_with(origin))
-        {
+        let Ok(parsed) = url::Url::parse(frame_url) else {
+            return Self::Elsewhere;
+        };
+        if !parsed.username().is_empty() || parsed.password().is_some() || parsed.port().is_some() {
+            return Self::Elsewhere;
+        }
+        let is_preview = match parsed.scheme() {
+            PREVIEW_SCHEME => parsed.host_str() == Some("localhost"),
+            "http" | "https" => parsed.host_str() == Some("herdr-preview.localhost"),
+            _ => false,
+        };
+        if is_preview {
             Self::Preview
         } else {
             Self::Elsewhere

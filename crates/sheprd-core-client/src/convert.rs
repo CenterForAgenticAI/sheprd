@@ -63,6 +63,17 @@ pub fn movable(info: &TerminalInfo) -> Result<Agent, convert::Error> {
     Ok(agent)
 }
 
+/// [`movable`] for a tmux pane, where only Claude Code moves: tmux reports
+/// no agent status, and only Claude keeps a record of its own that says
+/// whether it is between turns.
+pub fn movable_in_tmux(info: &TerminalInfo) -> Result<Agent, convert::Error> {
+    let agent = movable(info)?;
+    if agent != Agent::Claude {
+        return Err(convert::Error::Unsupported(agent));
+    }
+    Ok(agent)
+}
+
 /// Whether the terminal's agent may move now: movable, and between turns.
 pub fn check(info: &TerminalInfo) -> Result<Agent, convert::Error> {
     let agent = movable(info)?;
@@ -112,6 +123,13 @@ fn agent_is_program(record: &Terminal, agent: Agent) -> bool {
         .pid
         .zip(record.foreground.as_ref())
         .is_some_and(|(pid, front)| front.pid == pid && front_runs(front, agent))
+}
+
+/// The flags a chat keeps of `kind`'s CLI command line `argv`: Claude's own,
+/// and the server flags others' CLI flags map to. A flag no chat can carry
+/// refuses the move before anything is touched.
+pub fn chat_flags(kind: AgentKind, argv: &[String]) -> Result<Vec<String>, convert::Error> {
+    flags::chat(kind, argv)
 }
 
 /// The line that starts `program` on `resume`'s session at `endpoint` in a

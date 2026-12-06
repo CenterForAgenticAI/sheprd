@@ -431,8 +431,10 @@ struct Composer: View {
     }
 
     /// Sends the shortcut at once when nothing is drafted; otherwise adds
-    /// it to the draft, so pictures and typed words go with it.
+    /// it to the draft, so pictures and typed words go with it. Records the
+    /// use so most-used shortcuts stay first.
     private func use(_ shortcut: TextShortcut) {
+        model.shortcuts.recordUse(shortcut.id)
         if draft.isEmpty && pictures.isEmpty {
             draft = shortcut.text
             sendPrompt()
@@ -648,7 +650,7 @@ private struct AttachMenu: View {
         if !shortcuts.isEmpty {
             let use = self.use
             entries.append(.section("Shortcuts", shortcuts.map { shortcut in
-                .button(shortcut.label, systemImage: "text.bubble") { use(shortcut) }
+                .button(shortcut.label, systemImage: shortcut.pinned ? "pin" : "text.bubble") { use(shortcut) }
             }))
         }
         return entries

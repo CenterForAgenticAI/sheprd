@@ -28,6 +28,8 @@ struct ComputerScreen: View {
         let addresses = Self.addresses(computer)
         let connected: String? = if case let .online(origin) = status, addresses.contains(where: { $0.origin == origin }) { origin } else { nil }
         let relayed = model.fleet.throughRelay(device)
+        let attempts = model.fleet.attempts[device] ?? AddressAttempts()
+        let relayAttempt = model.fleet.relayOrigin(device).flatMap { attempts[$0] }
         return List {
             Section {
                 VStack(spacing: 6) {
@@ -63,7 +65,10 @@ struct ComputerScreen: View {
                                 .labelStyle(.titleAndIcon).foregroundStyle(.green)
                                 .accessibilityLabel("\(address.kind.label), connected")
                         } else {
-                            Text(address.kind.label)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(address.kind.label)
+                                if let attempt = attempts[address.origin] { AddressAttemptLine(attempt: attempt) }
+                            }
                         }
                     }
                 }
@@ -72,6 +77,8 @@ struct ComputerScreen: View {
             } footer: {
                 if connected != nil {
                     Text("Connected through the checked address. When it stops answering, this phone tries the others.")
+                } else if !attempts.byOrigin.isEmpty {
+                    Text("This \(UIDevice.current.model) tries these in order, then the relay, and keeps retrying on its own.")
                 }
             }
             if !computer.relayHosts.isEmpty {
@@ -81,6 +88,8 @@ struct ComputerScreen: View {
                     if relayed {
                         Label("Connected through a relay", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
+                    } else if connected == nil, let relayAttempt {
+                        LabeledContent("Through a relay") { AddressAttemptLine(attempt: relayAttempt) }
                     }
                     if let record = computer.relay {
                         // By position: a list written by hand may name a
@@ -132,7 +141,7 @@ struct ComputerScreen: View {
                     set: { model.agents.set($0, for: computer, fleet: model.fleet) }
                 ))
             } footer: {
-                Text("Agents on \(name) can open chats, terminals, and other screens in this app, say which one is in front, and show you notes, while the app is open and unlocked. Nothing else.")
+                Text("Agents on \(name) can open chats, terminals, and other screens in this app, say which one is in front, show you notes, and see how this \(UIDevice.current.model) connects to each computer: only \(name)'s own addresses, the others' just by kind. While the app is open and unlocked; a retry also works locked. Nothing else.")
             }
             ComputerUpdateSection(device: device, name: name)
             Section("Certificate") {
@@ -153,10 +162,10 @@ struct ComputerScreen: View {
         .forgetConfirmation($forgetting) { dismiss() }
     }
 
-    /// The addresses a phone can use, labelled; loopback ones are the
-    /// computer's own and are left out.
+    /// The addresses a phone can use, labelled, in the order its link
+    /// tries them; loopback ones are the computer's own and are left out.
     private static func addresses(_ computer: Computer) -> [(origin: String, kind: OriginKind, host: String)] {
-        computer.origins.compactMap { origin in
+        AddressOrder.preferred(computer.origins).compactMap { origin in
             let kind = OriginKind(origin: origin)
             guard kind != .loopback, let url = URL(string: origin), let host = url.host(percentEncoded: false) else { return nil }
             return (origin, kind, host)
@@ -169,6 +178,26 @@ struct ComputerScreen: View {
         return stride(from: 0, to: characters.count, by: 4)
             .map { String(characters[$0..<min($0 + 4, characters.count)]) }
             .joined(separator: " ")
+    }
+}
+
+/// How the phone's latest try at one address went.
+struct AddressAttemptLine: View {
+    var attempt: AddressAttempt
+
+    var body: some View {
+        switch attempt {
+        case .trying:
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("Trying…")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        case .answered:
+            Label("Answered", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary)
+        case let .failed(reason):
+            Label(reason, systemImage: "xmark.circle").font(.caption).foregroundStyle(.orange)
+        }
     }
 }
 

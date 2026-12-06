@@ -15,7 +15,7 @@ fn chats_reuse_the_exact_acp_build_installed_for_phone_pairing() {
     std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
     for line in [
         remote_program_script("agents"),
-        crate::chat::start::remote_command_line(sheprd_chat_protocol::Agent::Codex),
+        crate::chat::start::remote_command_line(sheprd_chat_protocol::Agent::Codex, None),
     ] {
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &line])

@@ -50,3 +50,24 @@ fn the_longest_brief_fits_a_message_even_escaped() {
     let text = serde_json::to_string(&request).unwrap();
     assert!(text.len() < crate::protocol::MAX_MESSAGE, "{}", text.len());
 }
+
+/// A briefed `chat new` may wait for its brief to reach another host, so the
+/// socket keeps waiting that long; a plain one answers at once.
+#[test]
+fn a_briefed_chat_new_waits_for_its_copy() {
+    let new = |prompt: Option<&str>| {
+        Request::Chat(Call {
+            caller: Caller::default(),
+            op: ChatOp::New {
+                agent: None,
+                pane: None,
+                prompt: prompt.map(str::to_owned),
+            },
+        })
+    };
+    assert_eq!(
+        new(Some("Fix the relay")).wait_seconds(),
+        BRIEF_WAIT_SECONDS
+    );
+    assert_eq!(new(None).wait_seconds(), 0);
+}
