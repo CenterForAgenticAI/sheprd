@@ -1,7 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
 use super::*;
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn git_in(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -303,6 +306,155 @@ fn preserves_untracked_file_on_collision_and_allows_unrelated_untracked_file() {
 }
 
 #[test]
+fn preserves_ignored_file_when_incoming_commit_tracks_same_path() {
+    let fixture = Fixture::new();
+    let old_main = git_in(&fixture.main_tree, &["rev-parse", "HEAD"]);
+    // Add `.gitignore` ignoring `secret.env` on main and pull it into main_tree.
+    fixture.push_remote_commit("main", ".gitignore", "secret.env\n", "ignore secret");
+    let after_ignore = sync_repository(&fixture.seed_main(), &[], &[], &|| false).unwrap();
+    assert_eq!(after_ignore.pulled, vec!["main"]);
+    let head_with_ignore = git_in(&fixture.main_tree, &["rev-parse", "HEAD"]);
+    assert_ne!(head_with_ignore, old_main);
+
+    // Local ignored file in `main_tree`.
+    std::fs::write(fixture.main_tree.join("secret.env"), "local secret\n").unwrap();
+
+    // Remote force-adds `secret.env` into tracking.
+    git_in(&fixture.peer, &["checkout", "main"]);
+    std::fs::write(fixture.peer.join("secret.env"), "remote secret\n").unwrap();
+    git_in(&fixture.peer, &["add", "-f", "secret.env"]);
+    git_in(&fixture.peer, &["commit", "-m", "track secret.env"]);
+    git_in(&fixture.peer, &["push", "origin", "main"]);
+
+    let outcome = sync_repository(&fixture.seed_main(), &[], &[], &|| false).unwrap();
+    assert!(outcome.pulled.is_empty());
+    assert_eq!(outcome.skipped, 1);
+    assert_eq!(
+        git_in(&fixture.main_tree, &["rev-parse", "HEAD"]),
+        head_with_ignore
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.main_tree.join("secret.env")).unwrap(),
+        "local secret\n"
+    );
+}
+
+#[test]
+fn skips_branch_owned_by_paused_rebase_on_detached_head() {
+    let fixture = Fixture::new();
+    // Create a local commit on `feature-checked-out` that conflicts with `main`,
+    // then start a rebase onto `main` so the worktree pauses in detached HEAD
+    // with `rebase-merge/head-name` naming `refs/heads/feature-checked-out`.
+    fixture.push_remote_commit("main", "shared.txt", "from main\n", "main shared");
+    let outcome = sync_repository(&fixture.seed_main(), &[], &[], &|| false).unwrap();
+    assert_eq!(outcome.pulled, vec!["main"]);
+
+    let branch_tip = commit(
+        &fixture.linked_tree,
+        "shared.txt",
+        "from feature\n",
+        "feature shared",
+    );
+    git_in(
+        &fixture.linked_tree,
+        &["push", "origin", "feature-checked-out"],
+    );
+    // Advance remote `feature-checked-out` so the local branch ref is strictly behind.
+    git_in(&fixture.peer, &["fetch", "origin"]);
+    git_in(&fixture.peer, &["checkout", "feature-checked-out"]);
+    git_in(
+        &fixture.peer,
+        &["reset", "--hard", "origin/feature-checked-out"],
+    );
+    commit(&fixture.peer, "extra.txt", "extra\n", "remote extra");
+    git_in(&fixture.peer, &["push", "origin", "feature-checked-out"]);
+
+    // Start a conflicting rebase in `linked_tree` (expected to pause nonzero).
+    let rebase = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.linked_tree)
+        .args(["rebase", "main"])
+        .output()
+        .unwrap();
+    assert!(
+        !rebase.status.success(),
+        "rebase should pause on conflict in detached HEAD"
+    );
+
+    let outcome = sync_repository(&fixture.seed_main(), &[], &[], &|| false).unwrap();
+    assert!(outcome.pulled.is_empty());
+    assert_eq!(outcome.skipped, 1);
+    assert_eq!(
+        git_in(
+            &fixture.main_tree,
+            &["rev-parse", "refs/heads/feature-checked-out"]
+        ),
+        branch_tip
+    );
+}
+
+#[test]
+fn rechecks_live_busy_state_after_fetch_before_merging() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let fixture = Fixture::new();
+    let old_main = git_in(&fixture.main_tree, &["rev-parse", "HEAD"]);
+    fixture.push_remote_commit("main", "base.txt", "v2\n", "main v2");
+
+    // Simulate an agent becoming busy after the fetch completes, right before
+    // the merge check runs.
+    let became_busy = AtomicBool::new(false);
+    let outcome = sync_repository_with(&fixture.seed_main(), &|| false, &|_, _, branch| {
+        if branch == "main" {
+            // First check sees idle, second check (right before merge) sees busy.
+            became_busy.swap(true, Ordering::SeqCst)
+        } else {
+            false
+        }
+    })
+    .unwrap();
+    assert!(outcome.pulled.is_empty());
+    assert_eq!(outcome.skipped, 1);
+    assert_eq!(git_in(&fixture.main_tree, &["rev-parse", "HEAD"]), old_main);
+}
+
+#[test]
+fn slow_in_flight_pass_is_not_requeued_or_redispatched_before_due() {
+    let mut auto_pull = AutoPull::default();
+    let t0 = Instant::now();
+    let item = Checkout {
+        input: Input {
+            repo_key: Some("/fake/repo/.git".into()),
+            branch: "main".into(),
+            checkout: Some("/fake/repo".into()),
+        },
+        busy: false,
+    };
+
+    auto_pull.sync([item.clone()], t0);
+    assert_eq!(auto_pull.queue.len(), 1);
+
+    // Simulate the key being dispatched and remaining in flight past SCAN_INTERVAL.
+    let key = auto_pull.queue.pop_front().unwrap();
+    auto_pull.in_flight = Some(key.clone());
+
+    auto_pull.sync([item.clone()], t0 + SCAN_INTERVAL + Duration::from_secs(2));
+    assert!(
+        auto_pull.queue.is_empty(),
+        "in-flight repository must not be re-queued on later scans"
+    );
+
+    // Even if a stale entry were queued with a future `due`, `poll` must not dispatch it.
+    auto_pull.in_flight = None;
+    auto_pull.entries[0].due = t0 + REFRESH;
+    auto_pull.queue.push_back(key);
+    let pulled = auto_pull.poll(t0 + Duration::from_secs(5));
+    assert!(pulled.is_empty());
+    assert!(auto_pull.in_flight.is_none());
+    assert!(auto_pull.queue.is_empty());
+}
+
+#[test]
 fn skips_branches_without_upstream_and_reports_unreachable_remote() {
     let fixture = Fixture::new();
     git_in(&fixture.main_tree, &["branch", "local-only"]);
@@ -351,8 +503,11 @@ fn scheduler_deduplicates_worktrees_and_polls_worker() {
     );
     assert_eq!(auto_pull.entries.len(), 1);
     assert_eq!(
-        auto_pull.entries[0].busy_branches,
-        vec!["feature-checked-out"]
+        auto_pull.live_busy.lock().unwrap().branches,
+        vec![(
+            auto_pull.entries[0].key.clone(),
+            "feature-checked-out".into()
+        )]
     );
 
     let deadline = Instant::now() + Duration::from_secs(10);

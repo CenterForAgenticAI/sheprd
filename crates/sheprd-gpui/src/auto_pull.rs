@@ -1,9 +1,11 @@
 //! App-wide background automatic Git pull across open local repositories.
 //!
 //! One [`sheprd_vcs::git::AutoPull`] worker serves every window so multiple
-//! windows never fetch or fast-forward the same repository concurrently. Like
-//! [`crate::network_quality`], the worker stops after [`RELEASE`] once no
-//! window has `auto_pull` enabled.
+//! windows never fetch or fast-forward the same repository concurrently. Each
+//! window reports its own checkouts and busy state keyed by [`EntityId`], and
+//! the service merges busy state across all live windows so one window's idle
+//! report can never erase another window's busy check. Once no window has
+//! `auto_pull` enabled for [`RELEASE`], the worker stops.
 // i18n: migrated
 
 use crate::{
@@ -13,49 +15,107 @@ use crate::{
     pull_request::{Input, Origin, kept_input, workspace_input},
     window::Flash,
 };
-use gpui::{App, Context, Global};
+use gpui::{App, Context, EntityId, Global};
 use sheprd_client::protocol::AgentStatus;
 use std::{
+    collections::HashMap,
     path::Path,
     time::{Duration, Instant},
 };
 
-/// How long the shared worker outlives the last window that had `auto_pull` on,
-/// so staggered config reloads across windows never interrupt an active pass.
+/// How long a window's contribution and the shared worker outlive its last
+/// tick, so staggered config reloads across windows never interrupt a pass and
+/// closed windows drop their state automatically.
 const RELEASE: Duration = Duration::from_secs(1);
+
+struct WindowReport {
+    enabled: bool,
+    checkouts: Vec<AutoPullCheckout>,
+    seen: Instant,
+}
 
 #[derive(Default)]
 struct AutoPullService {
     worker: AutoPull,
+    windows: HashMap<EntityId, WindowReport>,
     wanted: Option<Instant>,
 }
 
 impl Global for AutoPullService {}
 
 impl AutoPullService {
+    fn active(&self, now: Instant) -> bool {
+        self.wanted
+            .is_some_and(|at| now.saturating_duration_since(at) < RELEASE)
+    }
+
     fn poll(
         &mut self,
+        window_id: EntityId,
         enabled: bool,
         checkouts: Vec<AutoPullCheckout>,
         now: Instant,
     ) -> Vec<Pulled> {
         if enabled {
             self.wanted = Some(now);
+            self.windows.insert(
+                window_id,
+                WindowReport {
+                    enabled: true,
+                    checkouts,
+                    seen: now,
+                },
+            );
+        } else if self.active(now) {
+            // Keep reporting busy checkouts from this window while another
+            // window still has `auto_pull` enabled during a staggered reload.
+            let busy_only: Vec<AutoPullCheckout> =
+                checkouts.into_iter().filter(|c| c.busy).collect();
+            self.windows.insert(
+                window_id,
+                WindowReport {
+                    enabled: false,
+                    checkouts: busy_only,
+                    seen: now,
+                },
+            );
+        } else {
+            self.windows.remove(&window_id);
         }
-        let wanted = self
-            .wanted
-            .is_some_and(|at| now.saturating_duration_since(at) < RELEASE);
-        if !wanted {
-            if self.wanted.is_some() {
+
+        self.windows
+            .retain(|_, report| now.saturating_duration_since(report.seen) < RELEASE);
+
+        let any_enabled = self.windows.values().any(|report| report.enabled);
+        if any_enabled {
+            self.wanted = Some(now);
+        }
+        if !self.active(now) {
+            if self.wanted.is_some() || !self.windows.is_empty() {
                 self.worker.reset();
+                self.windows.clear();
                 self.wanted = None;
             }
             return Vec::new();
         }
-        if enabled {
-            self.worker.sync(checkouts, now);
+
+        if any_enabled {
+            let combined = self.combined_checkouts();
+            self.worker.sync(combined, now);
         }
         self.worker.poll(now)
+    }
+
+    fn combined_checkouts(&self) -> Vec<AutoPullCheckout> {
+        let mut combined = Vec::new();
+        for report in self.windows.values() {
+            if report.enabled {
+                combined.extend(report.checkouts.iter().cloned());
+            } else {
+                combined.extend(report.checkouts.iter().filter(|c| c.busy).cloned());
+            }
+        }
+        combined
     }
 }
 
@@ -82,13 +142,15 @@ impl SheprdWindow {
     /// when `auto_pull` is enabled, refreshing Git status and flashing a brief
     /// notice whenever branches advance.
     pub(crate) fn update_auto_pull(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
         let enabled = self.config.auto_pull;
-        let checkouts = if enabled {
+        let checkouts = if enabled || service_active(now, cx) {
             self.auto_pull_checkouts()
         } else {
             Vec::new()
         };
-        let pulled = poll_service(enabled, checkouts, Instant::now(), cx);
+        let window_id = cx.entity_id();
+        let pulled = poll_service(window_id, enabled, checkouts, now, cx);
         if pulled.is_empty() {
             return;
         }
@@ -193,14 +255,20 @@ impl SheprdWindow {
     }
 }
 
+fn service_active(now: Instant, cx: &App) -> bool {
+    cx.try_global::<AutoPullService>()
+        .is_some_and(|service| service.active(now))
+}
+
 fn poll_service(
+    window_id: EntityId,
     enabled: bool,
     checkouts: Vec<AutoPullCheckout>,
     now: Instant,
     cx: &mut App,
 ) -> Vec<Pulled> {
     let service = cx.default_global::<AutoPullService>();
-    service.poll(enabled, checkouts, now)
+    service.poll(window_id, enabled, checkouts, now)
 }
 
 #[cfg(test)]

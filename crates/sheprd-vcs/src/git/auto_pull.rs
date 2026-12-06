@@ -8,24 +8,32 @@
 //! its local branches' configured upstreams and fast-forwards every behind local
 //! branch — the main/default branch and all other branches alike:
 //! - Checked-out branches (in the main checkout or any linked worktree) are
-//!   fast-forwarded in place with `git merge --ff-only` only when the worktree
-//!   is idle, has no tracked uncommitted/staged/submodule changes, has no
-//!   merge/rebase/cherry-pick/revert/bisect in progress, and still sits on the
-//!   expected branch and commit.
+//!   fast-forwarded in place with `git merge --ff-only --no-overwrite-ignore`
+//!   only when the worktree is idle (checked against live busy state right
+//!   before writing), has no tracked uncommitted/staged/submodule changes, has
+//!   no merge/rebase/cherry-pick/revert/bisect in progress, and still sits on
+//!   the expected branch and commit.
 //! - Non-checked-out local branches are fast-forwarded atomically with
-//!   `git update-ref` compare-and-swap against their previous OID.
+//!   `git update-ref` compare-and-swap against their previous OID, excluding
+//!   any branch owned by a paused detached-HEAD rebase or bisect.
 //!
 //! Diverged branches, branches with local unpushed commits, dirty worktrees,
 //! and worktrees with a working or blocked agent are left untouched.
 
-use super::{Error, restack::commit_id};
-use sheprd_github::pull_request::{Input, clean, run, run_bytes};
+mod ops;
+
+use super::restack::commit_id;
+use ops::{
+    LocalBranch, cancelled_error, fast_forward_ref, fast_forward_worktree, fetch_remote,
+    is_ancestor, list_local_branches, list_worktrees, resolve_common_dir, resolve_remote_refs,
+    valid_remote_name,
+};
+use sheprd_github::pull_request::Input;
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    path::{Path, PathBuf},
-    process::Command,
+    collections::{HashSet, VecDeque},
+    path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU64, Ordering},
         mpsc,
     },
@@ -43,26 +51,12 @@ const SCAN_INTERVAL: Duration = Duration::from_secs(1);
 const REPO_LIMIT: usize = 32;
 /// Maximum number of distinct remotes fetched in one repository pass.
 const REMOTE_LIMIT: usize = 8;
-/// Maximum number of local branches inspected in one repository pass.
-const BRANCH_LIMIT: usize = 256;
 /// Maximum number of busy checkout hints forwarded to the worker.
 const BUSY_LIMIT: usize = 128;
 /// Network deadline for fetching one remote.
 const FETCH_TIMEOUT: Duration = Duration::from_secs(60);
-/// Local Git command deadline.
+/// Local read-only Git command deadline.
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(15);
-
-/// Files or directories inside a worktree's own `git-dir` that indicate an
-/// in-progress Git state machine (merge, rebase, cherry-pick, revert, bisect).
-const IN_PROGRESS_MARKERS: &[&str] = &[
-    "MERGE_HEAD",
-    "REBASE_HEAD",
-    "CHERRY_PICK_HEAD",
-    "REVERT_HEAD",
-    "BISECT_LOG",
-    "rebase-merge",
-    "rebase-apply",
-];
 
 /// One local checkout observed by the UI.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,18 +82,54 @@ pub struct Outcome {
     pub fetch_failed: bool,
 }
 
+/// Live busy state shared between the UI thread and the worker thread so an
+/// agent or manual Git action that starts during a fetch is observed before any
+/// working tree is written.
+#[derive(Clone, Debug, Default)]
+struct LiveBusy {
+    /// Raw checkout paths currently busy in any window.
+    checkouts: Vec<String>,
+    /// `(repo_group_key, branch)` pairs currently busy in any window.
+    branches: Vec<(String, String)>,
+}
+
+impl LiveBusy {
+    fn is_busy(&self, job_key: &str, common_dir: &str, worktree: &str, branch: &str) -> bool {
+        let canonical_common = std::fs::canonicalize(common_dir).ok();
+        let branch_busy = self.branches.iter().any(|(repo_key, busy_branch)| {
+            busy_branch == branch
+                && (repo_key == job_key
+                    || repo_key == common_dir
+                    || canonical_common.as_ref().is_some_and(|expected| {
+                        std::fs::canonicalize(repo_key)
+                            .ok()
+                            .is_some_and(|actual| actual == *expected)
+                    }))
+        });
+        if branch_busy {
+            return true;
+        }
+        let canonical_wt = std::fs::canonicalize(worktree).ok();
+        self.checkouts.iter().any(|busy_path| {
+            busy_path == worktree
+                || canonical_wt.as_ref().is_some_and(|expected| {
+                    std::fs::canonicalize(busy_path)
+                        .ok()
+                        .is_some_and(|actual| actual == *expected)
+                })
+        })
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Job {
     key: String,
     seed: Input,
-    busy_checkouts: Vec<String>,
-    busy_branches: Vec<String>,
 }
 
 struct Entry {
     key: String,
     seed: Input,
-    busy_branches: Vec<String>,
     due: Instant,
 }
 
@@ -115,9 +145,9 @@ struct Worker {
 pub struct AutoPull {
     worker: Option<Worker>,
     generation: Arc<AtomicU64>,
-    busy: bool,
+    live_busy: Arc<Mutex<LiveBusy>>,
+    in_flight: Option<String>,
     entries: Vec<Entry>,
-    busy_checkouts: Vec<String>,
     queue: VecDeque<String>,
     next_scan: Option<Instant>,
 }
@@ -130,11 +160,13 @@ impl Drop for AutoPull {
 
 impl AutoPull {
     /// Update the tracked local checkouts without performing disk or Git I/O on
-    /// the caller's thread. Deduplicates repositories by key and schedules due
-    /// passes on [`SCAN_INTERVAL`].
+    /// the caller's thread. Deduplicates repositories by key, publishes fresh
+    /// live busy state to the worker, and schedules due passes on [`SCAN_INTERVAL`].
     pub fn sync(&mut self, checkouts: impl IntoIterator<Item = Checkout>, now: Instant) {
-        let mut grouped: Vec<(String, Input, Vec<String>)> = Vec::new();
+        let mut grouped: Vec<(String, Input)> = Vec::new();
         let mut busy_checkouts: Vec<String> = Vec::new();
+        let mut busy_branches: Vec<(String, String)> = Vec::new();
+
         for checkout in checkouts {
             if checkout.busy
                 && let Some(path) = checkout.input.checkout.as_deref()
@@ -147,39 +179,40 @@ impl AutoPull {
             let Some(key) = repo_group_key(&checkout.input) else {
                 continue;
             };
-            if let Some((_, seed, branches)) = grouped.iter_mut().find(|(k, _, _)| k == key) {
+            if checkout.busy
+                && !checkout.input.branch.is_empty()
+                && busy_branches.len() < BUSY_LIMIT
+                && !busy_branches
+                    .iter()
+                    .any(|(k, b)| k == key && b == &checkout.input.branch)
+            {
+                busy_branches.push((key.to_owned(), checkout.input.branch.clone()));
+            }
+            if let Some((_, seed)) = grouped.iter_mut().find(|(k, _)| k == key) {
                 if seed.repo_key.is_none() && checkout.input.repo_key.is_some() {
-                    *seed = checkout.input.clone();
-                }
-                if checkout.busy
-                    && !checkout.input.branch.is_empty()
-                    && branches.len() < BUSY_LIMIT
-                    && !branches.iter().any(|b| b == &checkout.input.branch)
-                {
-                    branches.push(checkout.input.branch);
+                    *seed = checkout.input;
                 }
             } else if grouped.len() < REPO_LIMIT {
-                let mut branches = Vec::new();
-                if checkout.busy && !checkout.input.branch.is_empty() {
-                    branches.push(checkout.input.branch.clone());
-                }
-                grouped.push((key.to_owned(), checkout.input, branches));
+                grouped.push((key.to_owned(), checkout.input));
             }
         }
-        self.busy_checkouts = busy_checkouts;
+
+        if let Ok(mut live) = self.live_busy.lock() {
+            live.checkouts = busy_checkouts;
+            live.branches = busy_branches;
+        }
+
         self.entries
-            .retain(|entry| grouped.iter().any(|(key, _, _)| key == &entry.key));
+            .retain(|entry| grouped.iter().any(|(key, _)| key == &entry.key));
         self.queue
-            .retain(|key| grouped.iter().any(|(k, _, _)| k == key));
-        for (key, seed, busy_branches) in grouped {
+            .retain(|key| grouped.iter().any(|(k, _)| k == key));
+        for (key, seed) in grouped {
             if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
                 entry.seed = seed;
-                entry.busy_branches = busy_branches;
             } else {
                 self.entries.push(Entry {
                     key,
                     seed,
-                    busy_branches,
                     due: now,
                 });
             }
@@ -189,7 +222,10 @@ impl AutoPull {
         }
         self.next_scan = Some(now + SCAN_INTERVAL);
         for entry in &self.entries {
-            if now >= entry.due && !self.queue.contains(&entry.key) {
+            if now >= entry.due
+                && self.in_flight.as_deref() != Some(entry.key.as_str())
+                && !self.queue.contains(&entry.key)
+            {
                 self.queue.push_back(entry.key.clone());
             }
         }
@@ -202,7 +238,7 @@ impl AutoPull {
         if let Some(worker) = &self.worker {
             match worker.results.try_recv() {
                 Ok((key, result)) => {
-                    self.busy = false;
+                    self.in_flight = None;
                     let wait = match result {
                         Ok(outcome) => {
                             if !outcome.pulled.is_empty() {
@@ -222,43 +258,54 @@ impl AutoPull {
                     if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
                         entry.due = now + wait;
                     }
+                    self.queue.retain(|queued| queued != &key);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    self.busy = false;
+                    self.in_flight = None;
                     self.worker = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if self.busy {
+        if self.in_flight.is_some() {
             return pulled;
         }
-        let Some(key) = self.queue.pop_front() else {
-            return pulled;
-        };
-        let Some(entry) = self.entries.iter().find(|entry| entry.key == key) else {
-            return pulled;
-        };
-        let job = Job {
-            key: entry.key.clone(),
-            seed: entry.seed.clone(),
-            busy_checkouts: self.busy_checkouts.clone(),
-            busy_branches: entry.busy_branches.clone(),
+        let job = loop {
+            let Some(key) = self.queue.pop_front() else {
+                return pulled;
+            };
+            let Some(entry) = self.entries.iter().find(|entry| entry.key == key) else {
+                continue;
+            };
+            if now < entry.due {
+                continue;
+            }
+            break Job {
+                key: entry.key.clone(),
+                seed: entry.seed.clone(),
+            };
         };
         if self.worker.is_none() {
             let (requests, incoming) = mpsc::sync_channel::<(u64, Job)>(1);
             let (outgoing, results) = mpsc::sync_channel(1);
             let current = self.generation.clone();
+            let live_busy = self.live_busy.clone();
             match thread::Builder::new()
                 .name("herdr-auto-pull".into())
                 .spawn(move || {
                     for (generation, job) in incoming {
                         let cancelled = || current.load(Ordering::Relaxed) != generation;
-                        let result = sync_repository(
+                        let key = job.key.clone();
+                        let busy_ref = &live_busy;
+                        let result = sync_repository_with(
                             &job.seed,
-                            &job.busy_checkouts,
-                            &job.busy_branches,
                             &cancelled,
+                            &|common_dir, worktree, branch| {
+                                let snapshot = busy_ref.lock().ok().map(|live| live.clone());
+                                snapshot.is_some_and(|live| {
+                                    live.is_busy(&key, common_dir, worktree, branch)
+                                })
+                            },
                         );
                         if outgoing.send((job.key, result)).is_err() {
                             break;
@@ -277,8 +324,9 @@ impl AutoPull {
         }
         if let Some(worker) = &self.worker {
             let generation = self.generation.load(Ordering::Relaxed);
+            let key = job.key.clone();
             match worker.requests.try_send((generation, job)) {
-                Ok(()) => self.busy = true,
+                Ok(()) => self.in_flight = Some(key),
                 Err(mpsc::TrySendError::Full((_, job))) => {
                     self.queue.push_front(job.key);
                 }
@@ -294,11 +342,14 @@ impl AutoPull {
     pub fn reset(&mut self) {
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.worker = None;
-        self.busy = false;
+        self.in_flight = None;
         self.entries.clear();
-        self.busy_checkouts.clear();
         self.queue.clear();
         self.next_scan = None;
+        if let Ok(mut live) = self.live_busy.lock() {
+            live.checkouts.clear();
+            live.branches.clear();
+        }
     }
 }
 
@@ -310,21 +361,6 @@ fn repo_group_key(input: &Input) -> Option<&str> {
         .or_else(|| input.checkout.as_deref().filter(|path| !path.is_empty()))
 }
 
-#[derive(Clone, Debug)]
-struct LocalBranch {
-    name: String,
-    local_oid: String,
-    upstream_ref: String,
-    remote: String,
-}
-
-#[derive(Clone, Debug)]
-struct Worktree {
-    path: String,
-    bare: bool,
-    prunable: bool,
-}
-
 /// Fetch all remotes referenced by local branches in `seed`'s repository, then
 /// fast-forward every behind local branch (main/default and all other branches).
 pub fn sync_repository(
@@ -332,6 +368,26 @@ pub fn sync_repository(
     busy_checkouts: &[String],
     busy_branches: &[String],
     cancelled: &impl Fn() -> bool,
+) -> crate::Result<Outcome> {
+    let busy_paths: HashSet<_> = busy_checkouts
+        .iter()
+        .filter_map(|path| std::fs::canonicalize(path).ok())
+        .collect();
+    sync_repository_with(seed, cancelled, &|_common_dir, worktree, branch| {
+        busy_branches.iter().any(|b| b == branch)
+            || busy_checkouts.iter().any(|p| p == worktree)
+            || std::fs::canonicalize(worktree)
+                .ok()
+                .is_some_and(|canonical| busy_paths.contains(&canonical))
+    })
+}
+
+/// [`sync_repository`] with a live `is_busy(common_dir, worktree, branch)`
+/// predicate checked after fetching and immediately before writing.
+pub fn sync_repository_with(
+    seed: &Input,
+    cancelled: &impl Fn() -> bool,
+    is_busy: &impl Fn(&str, &str, &str) -> bool,
 ) -> crate::Result<Outcome> {
     let common_dir = resolve_common_dir(seed, Instant::now() + LOCAL_TIMEOUT, cancelled)?;
     let mut outcome = Outcome {
@@ -421,14 +477,14 @@ pub fn sync_repository(
     }
 
     let worktrees = list_worktrees(&common_dir, Instant::now() + LOCAL_TIMEOUT, cancelled)?;
-    let busy_paths: HashSet<PathBuf> = busy_checkouts
-        .iter()
-        .filter_map(|path| std::fs::canonicalize(path).ok())
-        .collect();
 
     for (branch, upstream_oid) in behind_candidates {
         if cancelled() {
             return Err(cancelled_error());
+        }
+        if worktrees.in_progress_branches.contains(&branch.name) {
+            outcome.skipped += 1;
+            continue;
         }
         let fast_forwardable = is_ancestor(
             &common_dir,
@@ -441,24 +497,20 @@ pub fn sync_repository(
             outcome.skipped += 1;
             continue;
         }
-        let pulled = match worktrees.get(&branch.name) {
+        let pulled = match worktrees.by_branch.get(&branch.name) {
             Some(trees) => {
                 if trees.len() != 1 {
                     false
                 } else {
                     let tree = &trees[0];
-                    let path_busy = std::fs::canonicalize(&tree.path)
-                        .ok()
-                        .is_some_and(|canonical| busy_paths.contains(&canonical));
-                    let branch_busy = busy_branches.iter().any(|b| b == &branch.name);
                     if tree.bare
                         || tree.prunable
-                        || path_busy
-                        || branch_busy
                         || !Path::new(&tree.path).is_dir()
+                        || is_busy(&common_dir, &tree.path, &branch.name)
                     {
                         false
                     } else {
+                        let check_busy = |wt: &str, b: &str| is_busy(&common_dir, wt, b);
                         fast_forward_worktree(
                             &tree.path,
                             &branch.name,
@@ -466,17 +518,12 @@ pub fn sync_repository(
                             &upstream_oid,
                             Instant::now() + LOCAL_TIMEOUT,
                             cancelled,
+                            &check_busy,
                         )?
                     }
                 }
             }
-            None => fast_forward_ref(
-                &common_dir,
-                &branch.name,
-                &branch.local_oid,
-                &upstream_oid,
-                Instant::now() + LOCAL_TIMEOUT,
-            )?,
+            None => fast_forward_ref(&common_dir, &branch.name, &branch.local_oid, &upstream_oid)?,
         };
         if pulled {
             outcome.pulled.push(branch.name);
@@ -486,346 +533,6 @@ pub fn sync_repository(
     }
 
     Ok(outcome)
-}
-
-fn resolve_common_dir(
-    seed: &Input,
-    deadline: Instant,
-    cancelled: &impl Fn() -> bool,
-) -> crate::Result<String> {
-    let mut command = sheprd_client::new_command("git");
-    command.args(["-c", "core.fsmonitor=false", "--no-optional-locks"]);
-    if let Some(checkout) = seed.checkout.as_deref().filter(|path| !path.is_empty()) {
-        if !Path::new(checkout).is_absolute() {
-            return Err(sheprd_github::Error::from(
-                sheprd_github::pull_request::Error::AbsolutePath,
-            )
-            .into());
-        }
-        command.args(["-C", checkout]);
-    } else if let Some(key) = seed.repo_key.as_deref().filter(|key| !key.is_empty()) {
-        if !Path::new(key).is_absolute() {
-            return Err(sheprd_github::Error::from(
-                sheprd_github::pull_request::Error::AbsolutePath,
-            )
-            .into());
-        }
-        command.args(["--git-dir", key]);
-    } else {
-        return Err(Error::NoCheckout.into());
-    }
-    command.args(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-    let (ok, output) = run(&mut command, deadline, cancelled)?;
-    if !ok {
-        return Err(Error::Failed {
-            operation: "resolve repository",
-            details: clean(output.trim()),
-        }
-        .into());
-    }
-    let raw = output.trim_end_matches(['\r', '\n']);
-    let canonical = std::fs::canonicalize(raw)
-        .ok()
-        .and_then(|path| path.to_str().map(str::to_owned))
-        .unwrap_or_else(|| raw.to_owned());
-    Ok(canonical)
-}
-
-fn read_git_dir_cmd(common_dir: &str, args: &[&str]) -> Command {
-    let mut command = sheprd_client::new_command("git");
-    command
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "--no-optional-locks",
-            "--git-dir",
-            common_dir,
-        ])
-        .args(args);
-    command
-}
-
-fn list_local_branches(
-    common_dir: &str,
-    deadline: Instant,
-    cancelled: &impl Fn() -> bool,
-) -> crate::Result<Vec<LocalBranch>> {
-    let count = format!("--count={BRANCH_LIMIT}");
-    let mut command = read_git_dir_cmd(
-        common_dir,
-        &[
-            "for-each-ref",
-            &count,
-            "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)",
-            "--",
-            "refs/heads",
-        ],
-    );
-    let (ok, output) = run(&mut command, deadline, cancelled)?;
-    if !ok {
-        return Err(Error::Failed {
-            operation: "list local branches",
-            details: clean(output.trim()),
-        }
-        .into());
-    }
-    let mut branches = Vec::new();
-    for line in output.lines() {
-        let mut fields = line.split('\0');
-        let (Some(full_ref), Some(local_oid), Some(upstream_ref), Some(remote)) =
-            (fields.next(), fields.next(), fields.next(), fields.next())
-        else {
-            continue;
-        };
-        let Some(name) = full_ref.strip_prefix("refs/heads/") else {
-            continue;
-        };
-        if name.is_empty() {
-            continue;
-        }
-        branches.push(LocalBranch {
-            name: name.to_owned(),
-            local_oid: local_oid.to_owned(),
-            upstream_ref: upstream_ref.to_owned(),
-            remote: remote.to_owned(),
-        });
-    }
-    Ok(branches)
-}
-
-fn resolve_remote_refs(
-    common_dir: &str,
-    refs: &[&str],
-    deadline: Instant,
-    cancelled: &impl Fn() -> bool,
-) -> crate::Result<HashMap<String, String>> {
-    let mut args = vec!["for-each-ref", "--format=%(refname)%00%(objectname)", "--"];
-    args.extend_from_slice(refs);
-    let mut command = read_git_dir_cmd(common_dir, &args);
-    let (ok, output) = run(&mut command, deadline, cancelled)?;
-    if !ok {
-        return Err(Error::Failed {
-            operation: "read remote-tracking refs",
-            details: clean(output.trim()),
-        }
-        .into());
-    }
-    let mut map = HashMap::new();
-    for line in output.lines() {
-        let Some((name, oid)) = line.split_once('\0') else {
-            continue;
-        };
-        if !name.is_empty() && !oid.is_empty() {
-            map.insert(name.to_owned(), oid.to_owned());
-        }
-    }
-    Ok(map)
-}
-
-fn fetch_remote(
-    common_dir: &str,
-    remote: &str,
-    deadline: Instant,
-    cancelled: &impl Fn() -> bool,
-) -> crate::Result<bool> {
-    let mut command = sheprd_client::new_command("git");
-    command
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "credential.interactive=never",
-            "--git-dir",
-            common_dir,
-            "fetch",
-            "--no-tags",
-            "--quiet",
-            remote,
-        ])
-        .env("GCM_INTERACTIVE", "never")
-        .env("SSH_ASKPASS_REQUIRE", "never");
-    let (ok, _) = run(&mut command, deadline, cancelled)?;
-    Ok(ok)
-}
-
-fn list_worktrees(
-    common_dir: &str,
-    deadline: Instant,
-    cancelled: &impl Fn() -> bool,
-) -> crate::Result<HashMap<String, Vec<Worktree>>> {
-    let mut command = read_git_dir_cmd(common_dir, &["worktree", "list", "--porcelain", "-z"]);
-    let (ok, output) = run(&mut command, deadline, cancelled)?;
-    if !ok {
-        return Err(Error::Failed {
-            operation: "list worktrees",
-            details: clean(output.trim()),
-        }
-        .into());
-    }
-    let mut by_branch: HashMap<String, Vec<Worktree>> = HashMap::new();
-    for record in output.split("\0\0") {
-        let mut fields = record.split('\0');
-        let Some(path) = fields
-            .next()
-            .and_then(|line| line.strip_prefix("worktree "))
-        else {
-            continue;
-        };
-        let mut branch: Option<String> = None;
-        let mut bare = false;
-        let mut prunable = false;
-        for field in fields {
-            if let Some(name) = field.strip_prefix("branch refs/heads/") {
-                branch = Some(name.to_owned());
-            } else if field == "bare" {
-                bare = true;
-            } else if field == "prunable" || field.starts_with("prunable ") {
-                prunable = true;
-            }
-        }
-        if let Some(branch) = branch {
-            by_branch.entry(branch).or_default().push(Worktree {
-                path: path.to_owned(),
-                bare,
-                prunable,
-            });
-        }
-    }
-    Ok(by_branch)
-}
-
-fn is_ancestor(
-    common_dir: &str,
-    older: &str,
-    newer: &str,
-    deadline: Instant,
-    cancelled: &impl Fn() -> bool,
-) -> crate::Result<bool> {
-    let mut command = read_git_dir_cmd(common_dir, &["merge-base", "--is-ancestor", older, newer]);
-    let (ok, _) = run(&mut command, deadline, cancelled)?;
-    Ok(ok)
-}
-
-fn in_progress_operation(
-    worktree: &str,
-    deadline: Instant,
-    cancelled: &impl Fn() -> bool,
-) -> crate::Result<bool> {
-    let mut command = super::command(
-        worktree,
-        &["rev-parse", "--path-format=absolute", "--git-dir"],
-    );
-    let (ok, output) = run(&mut command, deadline, cancelled)?;
-    if !ok {
-        return Ok(true);
-    }
-    let git_dir = Path::new(output.trim_end_matches(['\r', '\n']));
-    Ok(IN_PROGRESS_MARKERS
-        .iter()
-        .any(|marker| git_dir.join(marker).exists()))
-}
-
-fn fast_forward_worktree(
-    worktree: &str,
-    branch: &str,
-    local_oid: &str,
-    upstream_oid: &str,
-    deadline: Instant,
-    cancelled: &impl Fn() -> bool,
-) -> crate::Result<bool> {
-    if in_progress_operation(worktree, deadline, cancelled)? {
-        return Ok(false);
-    }
-    let (on_branch, current_ref) = run(
-        &mut super::command(worktree, &["symbolic-ref", "--quiet", "HEAD"]),
-        deadline,
-        cancelled,
-    )?;
-    if !on_branch || current_ref.trim_end_matches(['\r', '\n']) != format!("refs/heads/{branch}") {
-        return Ok(false);
-    }
-    let (has_head, head_oid) = run(
-        &mut super::command(worktree, &["rev-parse", "--verify", "HEAD"]),
-        deadline,
-        cancelled,
-    )?;
-    if !has_head || head_oid.trim_end_matches(['\r', '\n']) != local_oid {
-        return Ok(false);
-    }
-    let (status_ok, status_bytes) = run_bytes(
-        &mut super::command(
-            worktree,
-            &[
-                "status",
-                "--porcelain=v1",
-                "--untracked-files=no",
-                "--ignore-submodules=none",
-                "-z",
-            ],
-        ),
-        deadline,
-        cancelled,
-        2 * 1024 * 1024,
-    )?;
-    if !status_ok || !status_bytes.is_empty() {
-        return Ok(false);
-    }
-    if cancelled() {
-        return Err(cancelled_error());
-    }
-    // Writes are never cancelled mid-flight so the index and refs stay intact.
-    let mut merge = sheprd_client::new_command("git");
-    merge.args([
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.editor=true",
-        "-c",
-        "merge.ff=only",
-        "-C",
-        worktree,
-        "merge",
-        "--ff-only",
-        "--quiet",
-        upstream_oid,
-    ]);
-    let (ok, _) = run(&mut merge, deadline, &|| false)?;
-    Ok(ok)
-}
-
-fn fast_forward_ref(
-    common_dir: &str,
-    branch: &str,
-    local_oid: &str,
-    upstream_oid: &str,
-    deadline: Instant,
-) -> crate::Result<bool> {
-    let full_ref = format!("refs/heads/{branch}");
-    // Compare-and-swap on `local_oid`: refuses if the branch moved meanwhile.
-    // Writes are never cancelled mid-flight.
-    let mut update = sheprd_client::new_command("git");
-    update.args([
-        "-c",
-        "core.fsmonitor=false",
-        "--git-dir",
-        common_dir,
-        "update-ref",
-        "-m",
-        "sheprd auto-pull",
-        &full_ref,
-        upstream_oid,
-        local_oid,
-    ]);
-    let (ok, _) = run(&mut update, deadline, &|| false)?;
-    Ok(ok)
-}
-
-fn cancelled_error() -> crate::Error {
-    sheprd_github::Error::from(sheprd_github::pull_request::Error::Cancelled).into()
-}
-
-fn valid_remote_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && !name.starts_with('-') && !name.chars().any(char::is_control)
 }
 
 #[cfg(test)]
