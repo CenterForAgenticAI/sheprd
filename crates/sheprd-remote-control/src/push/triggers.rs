@@ -88,6 +88,9 @@ pub(crate) struct Notification {
     /// One per chat, so a newer push replaces the older one.
     pub tag: String,
     pub title: String,
+    /// Whether a terminal agent's conversation opens as a read-only chat on
+    /// its pane, beside the terminal.
+    pub transcript: bool,
     pub urgency: Urgency,
     /// The agent asked for the person's attention with `::wizz`: the
     /// alert interrupts as a question does, and the phone buzzes.
@@ -107,6 +110,7 @@ impl Notification {
             subtitle: place(chat),
             tag: tag(chat.pane),
             title,
+            transcript: false,
             urgency: if kind.asks() {
                 Urgency::High
             } else {
@@ -133,6 +137,7 @@ impl Notification {
             subtitle: String::new(),
             tag: tag(pane),
             title: String::new(),
+            transcript: false,
             urgency: Urgency::High,
             wizz: false,
         }

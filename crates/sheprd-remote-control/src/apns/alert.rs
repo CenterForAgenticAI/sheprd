@@ -94,6 +94,11 @@ pub(crate) struct Sealed {
     /// open. Left out otherwise, and dropped before the payload fails to fit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pr: Option<String>,
+    /// Whether a terminal agent's conversation opens as a read-only chat on
+    /// its pane, beside the terminal. Left out otherwise, as older phones
+    /// expect.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) transcript: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -164,6 +169,7 @@ impl Sealed {
             event: Some(notification.event.as_str().to_owned()),
             subtitle: notification.subtitle.clone(),
             pr: notification.pr.clone().filter(|url| pull_request_url(url)),
+            transcript: notification.transcript,
         }
     }
 
@@ -186,6 +192,7 @@ impl Sealed {
             event: Some(EventId::new().as_str().to_owned()),
             subtitle: String::new(),
             pr: None,
+            transcript: false,
         }
     }
 }

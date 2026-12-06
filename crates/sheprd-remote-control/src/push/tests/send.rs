@@ -53,6 +53,7 @@ fn delivery_follows_the_notification() {
         pr: None,
         tag: "chat-p".to_owned(),
         title: String::new(),
+        transcript: false,
         urgency: Urgency::High,
         wizz: false,
     };
