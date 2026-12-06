@@ -248,8 +248,8 @@ object ServerCloudInit {
     private fun agentsScript(agents: List<CodingAgentChoice>): String = buildString {
         appendLine("#!/bin/bash")
         appendLine("set -uo pipefail")
-        appendLine("export DEBIAN_FRONTEND=noninteractive")
-        appendLine("USER_PATH=\"/home/sheprd/.local/bin:/home/sheprd/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"")
+        appendLine("export HOME=/home/sheprd")
+        appendLine("export PATH=\"\$HOME/.local/bin:\$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin\"")
         val npmPackages = mutableListOf<String>()
         for (agent in agents) {
             when (agent) {
@@ -268,25 +268,41 @@ object ServerCloudInit {
             }
         }
         if (npmPackages.isNotEmpty()) {
-            appendLine("if ! command -v npm >/dev/null 2>&1; then curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y --no-install-recommends nodejs || true; fi")
+            appendLine("if ! command -v npm >/dev/null 2>&1; then")
+            appendLine("  NODE_VER=\"v22.23.5\"")
+            appendLine("  case \"\$(uname -m)\" in")
+            appendLine("    x86_64|amd64) NODE_ARCH=\"x64\"; NODE_SHA=\"c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1\" ;;")
+            appendLine("    aarch64|arm64) NODE_ARCH=\"arm64\"; NODE_SHA=\"8bd3dc69eee8f3f226315a80d7d1d4faccf217a4c8fae500168ac2e38f3bdba3\" ;;")
+            appendLine("    *) NODE_ARCH=\"\"; NODE_SHA=\"\" ;;")
+            appendLine("  esac")
+            appendLine("  if [ -n \"\$NODE_ARCH\" ]; then")
+            appendLine("    NODE_TGZ=\"\$(mktemp)\"")
+            appendLine("    if curl -fsSL \"https://nodejs.org/dist/\${NODE_VER}/node-\${NODE_VER}-linux-\${NODE_ARCH}.tar.gz\" -o \"\$NODE_TGZ\" \\")
+            appendLine("      && printf '%s  %s\\n' \"\$NODE_SHA\" \"\$NODE_TGZ\" | sha256sum -c - >/dev/null 2>&1; then")
+            appendLine("      mkdir -p \"\$HOME/.local\"")
+            appendLine("      tar -xzf \"\$NODE_TGZ\" -C \"\$HOME/.local\" --strip-components=1")
+            appendLine("    fi")
+            appendLine("    rm -f \"\$NODE_TGZ\"")
+            appendLine("  fi")
+            appendLine("fi")
         }
         appendLine("PIDS=()")
         if (npmPackages.isNotEmpty()) {
-            appendLine("( if command -v npm >/dev/null 2>&1; then npm install -g ${npmPackages.joinToString(" ")} || true; fi ) &")
+            appendLine("( if command -v npm >/dev/null 2>&1; then npm install --ignore-scripts -g --prefix \"\$HOME/.local\" ${npmPackages.joinToString(" ")} || true; fi ) &")
             appendLine("PIDS+=(\$!)")
         }
         for (agent in agents) {
             when (agent) {
                 CodingAgentChoice.CLAUDE -> {
-                    appendLine("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"\$USER_PATH\" bash -c 'command -v claude >/dev/null 2>&1 || curl -fsSL https://claude.ai/install.sh | bash' || true ) &")
+                    appendLine("( if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.OPENCODE -> {
-                    appendLine("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"\$USER_PATH\" bash -c 'command -v opencode >/dev/null 2>&1 || curl -fsSL https://opencode.ai/install | bash' || true ) &")
+                    appendLine("( if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.KIMI -> {
-                    appendLine("( sudo -u sheprd -H env HOME=/home/sheprd PATH=\"\$USER_PATH\" bash -c 'command -v kimi >/dev/null 2>&1 || ((command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"\$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli)' || true ) &")
+                    appendLine("( if ! command -v kimi >/dev/null 2>&1; then (command -v uv >/dev/null 2>&1 || curl -LsSf https://astral.sh/uv/install.sh | sh) && \"\$HOME/.local/bin/uv\" tool install --python 3.12 kimi-cli || true; fi ) &")
                     appendLine("PIDS+=(\$!)")
                 }
                 CodingAgentChoice.CODEX, CodingAgentChoice.COPILOT, CodingAgentChoice.GEMINI, CodingAgentChoice.PI -> Unit
@@ -692,7 +708,7 @@ object ServerCloudInit {
 
         systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true
         if [ -s /opt/sheprd-server/install-agents.sh ]; then
-          nohup /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
+          nohup sudo -u sheprd -H /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
         fi
         """.trimIndent() + "\n"
     }

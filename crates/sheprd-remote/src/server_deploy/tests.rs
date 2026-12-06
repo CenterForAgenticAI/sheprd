@@ -177,6 +177,19 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(setup.contains("${RC_BIN}.sig"));
     assert!(setup.contains("${ACP_TGZ}.sig"));
     assert!(!setup.contains("NOPASSWD"));
+    assert!(setup.contains("sudo -u sheprd -H /opt/sheprd-server/install-agents.sh"));
+
+    let agents_b64 = rendered
+        .split("path: /opt/sheprd-server/install-agents.sh\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("content: "))
+        .unwrap();
+    let agents_script = String::from_utf8(STANDARD.decode(agents_b64).unwrap()).unwrap();
+    assert!(!agents_script.contains("nodesource"));
+    assert!(agents_script.contains("sha256sum -c -"));
+    assert!(agents_script.contains("npm install --ignore-scripts -g --prefix \"$HOME/.local\""));
 
     let caddy_b64 = rendered
         .split("path: /opt/sheprd-relay/Caddyfile\n")
