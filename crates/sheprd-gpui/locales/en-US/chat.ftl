@@ -249,6 +249,8 @@ chat-summary-hide = Hide
 
 # The side rail: the agent's plan, the files it changed, and the pull
 # requests it worked on.
+chat-rail-mode-luau = Session (Luau)
+chat-rail-mode-classic = Classic
 chat-rail-plan = Plan
 chat-rail-changed = Changed
 chat-rail-pull-requests = Pull requests
@@ -258,6 +260,10 @@ chat-rail-tasks = Tasks
 chat-rail-monitors = Monitors
 chat-rail-running = { $count } running
 chat-rail-ended = { $count } ended
+chat-rail-status-working = working
+chat-rail-status-running = running
+chat-rail-status-watching = watching
+chat-rail-status-done = done
 chat-rail-stop = Stop { $what }
 chat-rail-files = { $count ->
     [one] { $count } file

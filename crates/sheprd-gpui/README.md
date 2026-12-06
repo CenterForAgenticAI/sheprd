@@ -862,6 +862,12 @@ memory only, at most eight at once; one that never ran, or a later run, is
 started from **Run setup script** in the device's sidebar menu or with
 `sheprd cloud setup ID`. Reconnecting never runs it again by itself.
 
+To bring hosts you already have up to what this computer has, SSH hosts
+included, use **Set Up All Hosts…** in the app menu or `sheprd host setup`.
+Its own window reads each host, installs what you tick, then asks for each
+agent's sign-in one host at a time, while the main window stays in use (see
+`docs/cli.md`, Setting up every host).
+
 Each provider is a Cargo feature of `herdr-gpui`, on by default: `boat`, `coder`,
 `daytona`, and `railway`. A build with `--no-default-features` has no Cloud
 Devices section and no provider rows in the device picker; it still accepts

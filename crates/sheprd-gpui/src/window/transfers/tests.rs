@@ -26,7 +26,7 @@ use std::{
 
 mod cancellation;
 mod completion;
-#[cfg(windows)]
+#[cfg(not(target_os = "macos"))]
 mod covered_pages;
 mod en_xa;
 mod hidden_pane;

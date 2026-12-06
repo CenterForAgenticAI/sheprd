@@ -52,6 +52,8 @@ impl SheprdWindow {
         };
         // Found by what looks for main windows, whatever the window's root.
         super::main_window::MainWindow::register(window, cx);
+        #[cfg(target_os = "linux")]
+        crate::browser::linux::observe_window(window);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // Created by the first window; each later one shares its PR answers.
@@ -126,6 +128,8 @@ impl SheprdWindow {
             this.active = window.is_window_active();
             if this.active {
                 this.publish_server_keymap(cx);
+                // Checkouts removed while another app was in front.
+                this.recheck_removed_closed_projects(cx);
             } else {
                 this.shift_taps.cancel();
                 this.recent_panes.finish();

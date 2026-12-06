@@ -474,5 +474,6 @@ private struct MiniTerminal: View {
         }
         .onAppear { store = model.fleet.openTerm(key) }
         .onDisappear { if let store { model.fleet.closeTerm(store) } }
+        .readsPane(key)
     }
 }

@@ -7,6 +7,8 @@ use gpui::{Bounds, Modifiers, point, px, size};
 
 #[gpui::test]
 fn hovering_the_status_bar_covers_the_band_above_it(cx: &mut gpui::TestAppContext) {
+    #[cfg(target_os = "linux")]
+    let _embedded = crate::browser::linux::set_embedded_for_test(true);
     let (view, cx) = window(cx);
     draw(cx);
     let bar = cx.debug_bounds("connection-status").unwrap();

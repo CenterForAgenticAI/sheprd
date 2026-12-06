@@ -227,3 +227,123 @@ fn a_worktree_the_app_removed_leaves_no_row_in_any_window(cx: &mut TestAppContex
         });
     });
 }
+
+#[test]
+fn a_recheck_waits_out_the_rest_of_its_interval() {
+    let now = Instant::now();
+    assert_eq!(Recheck::default().wait(now), None);
+    let recheck = Recheck {
+        last: Some(now),
+        next: None,
+    };
+    assert_eq!(recheck.wait(now), Some(RECHECK_EVERY));
+    let later = now + Duration::from_secs(4);
+    assert_eq!(
+        recheck.wait(later),
+        Some(RECHECK_EVERY - Duration::from_secs(4))
+    );
+    assert_eq!(recheck.wait(now + RECHECK_EVERY), None);
+}
+
+/// A new session for the same snapshot, as any change on the daemon gives.
+fn touch_session(view: &Entity<SheprdWindow>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            let snapshot = (**view.live.snapshot.as_ref().unwrap()).clone();
+            view.live.snapshot = Some(Arc::new(snapshot));
+            view.forget_closed_workspaces(cx);
+        })
+    });
+}
+
+fn retained(scope: &Scope, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            store
+                .closed_projects(scope)
+                .map(|project| project.cwd.clone())
+                .collect()
+        })
+    })
+}
+
+#[gpui::test]
+fn checkouts_removed_while_the_app_runs_are_dropped_on_the_next_session_change(
+    cx: &mut TestAppContext,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let key = repo(root.path());
+    let live = path(&root.path().join("live"));
+    let first = path(&root.path().join("first"));
+    let second = path(&root.path().join("second"));
+    for folder in [&first, &second] {
+        std::fs::create_dir(folder).unwrap();
+    }
+    let (view, cx) = window(cx, &live, &key);
+    let scope = local_scope(&view, cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.forget_closed_workspaces(cx)));
+    cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            for cwd in [&first, &second] {
+                store.remember_closed_project(&scope, "old", &closed_workspace(cwd, &key), None);
+            }
+        })
+    });
+    cx.run_until_parked();
+    // `git worktree remove` in a terminal closes no workspace.
+    std::fs::remove_dir(&first).unwrap();
+    touch_session(&view, cx);
+    cx.run_until_parked();
+    assert_eq!(retained(&scope, cx), vec![second.clone()]);
+
+    // A second removal right after waits out the interval, then goes.
+    std::fs::remove_dir(&second).unwrap();
+    touch_session(&view, cx);
+    cx.run_until_parked();
+    assert_eq!(retained(&scope, cx), vec![second.clone()]);
+    cx.executor().advance_clock(RECHECK_EVERY);
+    cx.run_until_parked();
+    assert!(retained(&scope, cx).is_empty());
+}
+
+#[test]
+fn only_a_sooner_recheck_replaces_the_one_waited_for() {
+    let now = Instant::now();
+    assert!(Recheck::default().sooner(now));
+    let recheck = Recheck {
+        last: Some(now),
+        next: Some(now + POLL_EVERY),
+    };
+    assert!(recheck.sooner(now + RECHECK_EVERY));
+    assert!(!recheck.sooner(now + POLL_EVERY));
+}
+
+#[gpui::test]
+fn a_window_in_front_drops_removed_checkouts_without_any_session_change(cx: &mut TestAppContext) {
+    let root = tempfile::tempdir().unwrap();
+    let key = repo(root.path());
+    let live = path(&root.path().join("live"));
+    let removed = path(&root.path().join("removed"));
+    std::fs::create_dir(&removed).unwrap();
+    let (view, cx) = window(cx, &live, &key);
+    let scope = local_scope(&view, cx);
+    cx.update(|_, cx| view.update(cx, |view, cx| view.forget_closed_workspaces(cx)));
+    cx.update(|_, cx| {
+        Store::update(cx, |store| {
+            store.remember_closed_project(&scope, "old", &closed_workspace(&removed, &key), None);
+        })
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.active = true;
+            view.recheck_removed_closed_projects(cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(retained(&scope, cx), vec![removed.clone()]);
+    // A plain shell in one of the window's own terminals removes it.
+    std::fs::remove_dir(&removed).unwrap();
+    cx.executor().advance_clock(POLL_EVERY);
+    cx.run_until_parked();
+    assert!(retained(&scope, cx).is_empty());
+}
