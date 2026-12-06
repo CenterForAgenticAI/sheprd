@@ -134,6 +134,7 @@ impl SettingsWindow {
             "chat-agents" => c.chat.agents != d.chat.agents || !c.chat.host_agents.is_empty(),
             "chat-launcher" => c.chat.launcher != d.chat.launcher,
             "chat-auto-convert" => c.chat.auto_convert != d.chat.auto_convert,
+            "chat-auto-rename-spaces" => c.chat.auto_rename_spaces != d.chat.auto_rename_spaces,
             "chat-glide" => c.chat.glide != d.chat.glide,
             "chat-message-effects" => c.chat.message_effects != d.chat.message_effects,
             "chat-wizz-shake" => c.chat.wizz_shake != d.chat.wizz_shake,
@@ -339,6 +340,10 @@ impl SettingsWindow {
                     "chat-auto-convert" => (
                         c.chat.auto_convert,
                         Preference::ChatAutoConvert(!c.chat.auto_convert),
+                    ),
+                    "chat-auto-rename-spaces" => (
+                        c.chat.auto_rename_spaces,
+                        Preference::ChatAutoRenameSpaces(!c.chat.auto_rename_spaces),
                     ),
                     "chat-glide" => (c.chat.glide, Preference::ChatGlide(!c.chat.glide)),
                     "chat-message-effects" => (

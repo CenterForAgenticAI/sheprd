@@ -5,6 +5,7 @@
 //! agents = ["pi"] # offer only these installed agents locally; left out, all of them
 //! auto_accept = false # opt in to allow permission requests in attached chats
 //! auto_convert = false
+//! auto_rename_spaces = false
 //! glide = true
 //! launcher = "plus"
 //! layout = "cards"
@@ -97,6 +98,8 @@ pub struct ChatConfig {
     pub auto_accept: bool,
     /// Newly started terminal agents move into chats once settled.
     pub auto_convert: bool,
+    /// Automatically rename unnamed spaces in the background after 3 agent round trips.
+    pub auto_rename_spaces: bool,
     /// Code blocks number their lines unless a block's own button says otherwise.
     pub code_line_numbers: bool,
     /// Code blocks alternate their lines' background.
@@ -166,6 +169,7 @@ impl Default for ChatConfig {
             host_agents: BTreeMap::new(),
             auto_accept: false,
             auto_convert: false,
+            auto_rename_spaces: false,
             code_line_numbers: false,
             code_stripes: false,
             env: BTreeMap::new(),

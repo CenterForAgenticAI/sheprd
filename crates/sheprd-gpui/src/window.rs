@@ -160,6 +160,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) app_update_notes_scroll: ScrollHandle,
     /// A tab torn off another window, waiting for its host to be listed.
     pub(crate) arrival: Option<tab_tear::TornTab>,
+    /// Automatic background renaming of unnamed spaces after 3 agent round trips.
+    pub(crate) auto_rename: crate::naming::AutoRename,
     /// The activity bar's Automations section: every host's
     /// `herdr-automate` scripts and runs.
     pub(crate) automations: crate::automations::Automations,
@@ -741,6 +743,7 @@ impl SheprdWindow {
         self.poll_remote_browser(window, cx);
         self.poll_remote_work(window, cx);
         self.poll_chats(window, cx);
+        self.poll_auto_rename_spaces(cx);
         self.offer_app_rename(window, cx);
         self.offer_browser_skill(window, cx);
         self.poll_sessions(cx);

@@ -635,6 +635,12 @@ pub(super) const CATALOG: &[Entry] = &[
     ),
     entry(
         Section::Chat,
+        "chat-auto-rename-spaces",
+        "settings-chat-auto-rename-spaces",
+        "settings-chat-auto-rename-spaces-description",
+    ),
+    entry(
+        Section::Chat,
         "chat-glide",
         "settings-chat-glide",
         "settings-chat-glide-description",

@@ -177,6 +177,28 @@ pub(super) fn prompt(terminal: &Terminal, prompt: &str) -> Result<(), Error> {
 /// Blocking: Claude's name for what `reading` holds. A terminal that cannot
 /// be read is left out; when nothing at all could be, its failure is told.
 pub(super) fn ask_claude(reading: Reading, cancelled: &AtomicBool) -> Result<String, Error> {
+    let input = reading_input(reading, cancelled)?;
+    let answer = one_shot::ask(naming::TITLE_PROMPT, &input, cancelled)?;
+    naming::title_from(&answer).ok_or(Error::Claude(one_shot::Error::Empty))
+}
+
+/// Blocking: Claude's name for a space, using the customizable
+/// `~/.config/sheprd/chat-prompts/space-name.md` prompt (or the built-in
+/// [`naming::SPACE_PROMPT`]) with `{{ context }}` filled from `reading`.
+pub(super) fn ask_claude_for_space(
+    reading: Reading,
+    cancelled: &AtomicBool,
+) -> Result<String, Error> {
+    let context = reading_input(reading, cancelled)?;
+    let template = super::prompt::load();
+    let prompt = naming::render_space_prompt(&template, &context);
+    let answer = one_shot::ask_stdin(&prompt, cancelled)?;
+    naming::title_from(&answer).ok_or(Error::Claude(one_shot::Error::Empty))
+}
+
+/// Blocking: the bounded session context built from `reading`'s chats and
+/// terminals.
+fn reading_input(reading: Reading, cancelled: &AtomicBool) -> Result<String, Error> {
     let mut parts = Vec::new();
     for (agent, excerpt) in reading.chats {
         if !excerpt.is_empty() {
@@ -211,8 +233,7 @@ pub(super) fn ask_claude(reading: Reading, cancelled: &AtomicBool) -> Result<Str
     if cancelled.load(Ordering::Acquire) {
         return Err(Error::Gone);
     }
-    let answer = one_shot::ask(naming::TITLE_PROMPT, &input, cancelled)?;
-    naming::title_from(&answer).ok_or(Error::Claude(one_shot::Error::Empty))
+    Ok(input)
 }
 
 /// The end of `text`, at most [`MAX_SOURCE_CHARS`].

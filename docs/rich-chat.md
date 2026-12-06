@@ -259,6 +259,26 @@ change. It is off by default.
   other's claims.
 - A tool that must keep an agent in its terminal can mark the pane:
   `herdr pane report-metadata PANE --source ID --token sheprd_terminal=keep`.
+
+### Automatically renaming spaces
+
+Turn on **Automatically rename spaces** in Settings > Chat, or run
+`sheprd config set chat.auto_rename_spaces true`, to rename an unnamed space in
+the background once its attached agent chats complete 3 round trips. It is off
+by default.
+
+- Naming runs a standalone background Claude process (`sheprd_client::one_shot::ask_stdin`)
+  over a bounded excerpt of the space's chat transcripts. Nothing is sent to
+  the ACP agent or its conversation.
+- Spaces that already have a custom name, spaces that already had 3 or more
+  round trips when first observed, and spaces renamed manually while the
+  background request is in flight are left alone.
+- The prompt template is customizable just like the other chat prompts: place a
+  file at `~/.config/sheprd/chat-prompts/space-name.md` (migrated from
+  `~/.config/herdr/chat-prompts/` when present) using `{{ context }}` for the
+  session excerpt. The built-in prompt lives in
+  `crates/sheprd-chat-protocol/prompts/space-name.md`; an empty file restores
+  the built-in prompt.
 - Agents move one at a time, so ten started together move one after another.
 - The moved agent runs as a chat, which Herdr reports as an `acp` agent with
   the original agent's display name. A tool that later finds the pane's agent
