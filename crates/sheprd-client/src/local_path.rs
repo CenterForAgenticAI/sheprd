@@ -165,7 +165,7 @@ pub fn herdr_config_path(get: impl Fn(&str) -> Option<OsString>) -> PathBuf {
                 get("HOME")
                     .or_else(|| get("USERPROFILE"))
                     .map(PathBuf::from)
-                                    .map(|home| home.join("AppData/Roaming"))
+                    .map(|home| home.join("AppData/Roaming"))
                     .unwrap_or_else(std::env::temp_dir)
             }
             #[cfg(not(windows))]
