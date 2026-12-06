@@ -135,7 +135,13 @@ impl SheprdWindow {
         let drawn = width.map_or(0., |width| width * shown);
         if self.hosted && self.mods.panel.last_drawn_width != drawn {
             self.mods.panel.last_drawn_width = drawn;
-            cx.notify();
+            // `cx.notify()` during a draw phase does not emit `Effect::Notify`
+            // to observers; defer until the frame ends so `Host::observe_sizes`
+            // delivers the updated `header_right`.
+            let view = cx.entity().downgrade();
+            window.defer(cx, move |_, cx| {
+                let _ = view.update(cx, |_, cx| cx.notify());
+            });
         }
         let Some(width) = width else {
             return content;
