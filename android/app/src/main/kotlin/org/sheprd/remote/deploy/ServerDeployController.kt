@@ -217,7 +217,7 @@ class ServerDeployController(
         }
         _ui.update { it.copy(signingIn = true, loadingCatalog = true, errorMessage = null) }
         signInJob = scope.launch {
-            runCatching {
+            val auth = runCatching {
                 val tokens = client.exchangeOAuthCode(
                     clientId = pending.clientId,
                     code = code,
@@ -225,15 +225,42 @@ class ServerDeployController(
                     codeVerifier = pending.codeVerifier,
                 )
                 ensureActive()
-                val catalog = client.fetchCatalog(tokens.accessToken)
-                ensureActive()
-                DigitalOceanStoredAuth.OAuth(tokens) to catalog
-            }.onSuccess { (auth, catalog) ->
+                if (signInGeneration != gen) return@runCatching null
+                val saved = DigitalOceanStoredAuth.OAuth(tokens)
+                tokenStore.save(saved.encodeStored())
+                saved
+            }.getOrElse { err ->
+                if (err is CancellationException) throw err
+                if (signInGeneration == gen) {
+                    signInJob = null
+                    _ui.update {
+                        it.copy(
+                            signingIn = false,
+                            loadingCatalog = false,
+                            errorMessage = err.message ?: "DigitalOcean sign-in failed.",
+                        )
+                    }
+                }
+                return@launch
+            } ?: return@launch
+
+            if (signInGeneration != gen) return@launch
+            storedAuth = auth
+            _ui.update {
+                it.copy(
+                    token = "",
+                    tokenSaved = true,
+                    signingIn = false,
+                    signedInWithOAuth = true,
+                    errorMessage = null,
+                )
+            }
+
+            runCatching {
+                client.fetchCatalog(auth.tokens.accessToken)
+            }.onSuccess { catalog ->
                 if (signInGeneration != gen) return@launch
-                tokenStore.save(auth.encodeStored())
-                storedAuth = auth
                 signInJob = null
-                _ui.update { it.copy(signingIn = false, signedInWithOAuth = true) }
                 applyCatalog(token = "", catalog = catalog, saved = true)
             }.onFailure { err ->
                 if (err is CancellationException) throw err
@@ -241,9 +268,8 @@ class ServerDeployController(
                 signInJob = null
                 _ui.update {
                     it.copy(
-                        signingIn = false,
                         loadingCatalog = false,
-                        errorMessage = err.message ?: "DigitalOcean sign-in failed.",
+                        errorMessage = err.message ?: "Failed to load account.",
                     )
                 }
             }
@@ -338,15 +364,19 @@ class ServerDeployController(
             runCatching {
                 val cleaned = client.cleanToken(raw)
                 val catalog = client.fetchCatalog(cleaned)
+                ensureActive()
+                if (signInGeneration != gen) return@runCatching null
                 val auth = DigitalOceanStoredAuth.PersonalToken(cleaned)
-                Triple(auth, cleaned, catalog)
-            }.onSuccess { (auth, cleaned, catalog) ->
-                if (signInGeneration != gen) return@launch
                 tokenStore.save(auth.encodeStored())
+                Triple(auth, cleaned, catalog)
+            }.onSuccess { result ->
+                val (auth, cleaned, catalog) = result ?: return@launch
+                if (signInGeneration != gen) return@launch
                 storedAuth = auth
                 _ui.update { it.copy(signedInWithOAuth = false) }
                 applyCatalog(cleaned, catalog, saved = true)
             }.onFailure { err ->
+                if (err is CancellationException) throw err
                 if (signInGeneration != gen) return@launch
                 _ui.update { it.copy(loadingCatalog = false, errorMessage = err.message ?: "Failed to load account.") }
             }
