@@ -11,3 +11,10 @@ fn the_computer_takes_the_name_given_else_its_host_name() {
     );
     assert!(USAGE.contains("--name NAME"));
 }
+
+#[test]
+fn a_daemon_may_end_with_the_process_that_started_it() {
+    assert!(!serve(&["serve", "--state-dir", "/s"]).exit_with_parent);
+    assert!(serve(&["serve", "--state-dir", "/s", "--exit-with-parent"]).exit_with_parent);
+    assert!(USAGE.contains("--exit-with-parent"));
+}

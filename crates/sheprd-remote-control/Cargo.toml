@@ -85,7 +85,7 @@ sha2.workspace                 = true
 # The pairing dialog's QR code, drawn by Sheprd.
 qrcode.workspace              = true
 # The macOS user ID the LaunchAgent loads under, and the server's host name.
-rustix                        = { features = ["system"], workspace = true }
+rustix                        = { features = ["process", "system"], workspace = true }
 serde.workspace               = true
 serde_json.workspace          = true
 # `enroll` replaces a host's Sheprd settings whole, as Sheprd does.

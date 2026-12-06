@@ -113,7 +113,14 @@ pub(super) fn start(profile: &Profile) -> Result<(), Error> {
         .arg(root.join("herdr-absent.sock"))
         .arg("--core-socket")
         .arg(profile.core_socket())
-        .args(["--core-session", "demo", "--no-push-relay"])
+        // It ends with the demo app even when the app crashes or is
+        // killed, when no quit hook runs.
+        .args([
+            "--core-session",
+            "demo",
+            "--no-push-relay",
+            "--exit-with-parent",
+        ])
         // Phones show the demo's computer, never this one's host name.
         .args([
             "--name",

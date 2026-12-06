@@ -96,12 +96,15 @@ fn started(profile: &demo::Profile) -> crate::Result<Output> {
     )
 }
 
-/// Asks every running demo to quit; the profiles asked.
+/// Asks every running demo to quit; the profiles asked. A phone daemon a
+/// demo left behind, its app gone, is asked to stop too.
 fn stop(home: &std::path::Path) -> crate::Result<Vec<String>> {
-    let running: Vec<_> = demo::profiles(home)
+    let (running, gone): (Vec<_>, Vec<_>) = demo::profiles(home)
         .into_iter()
-        .filter(demo::Profile::running)
-        .collect();
+        .partition(demo::Profile::running);
+    for profile in &gone {
+        profile.stop_phone();
+    }
     if running.is_empty() {
         return Err(demo::Error::NotRunning.into());
     }
