@@ -688,14 +688,11 @@ pub(crate) struct Chats {
     measured_locale: Option<sheprd_i18n::Locale>,
     measured_width: (u16, bool),
     /// Chat pages opened so far, which numbers the next one.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) opened_pages: u64,
     /// Pages of panes no longer attached, for the window to close.
-    #[cfg(any(target_os = "macos", windows))]
     closed_pages: Vec<crate::browser::TabId>,
     /// The chat pages the window presented this frame, for the check that
     /// asks for a frame when they moved.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) presented: std::rc::Rc<std::cell::RefCell<Vec<crate::browser::TabId>>>,
     panes: Vec<ChatPane>,
     /// Chats let go only for room, kept to show again at once.
@@ -941,7 +938,6 @@ impl Chats {
     }
 
     /// Chat pages whose panes went away.
-    #[cfg(any(target_os = "macos", windows))]
     pub(crate) fn take_closed_pages(&mut self) -> Vec<crate::browser::TabId> {
         std::mem::take(&mut self.closed_pages)
     }

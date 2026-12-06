@@ -315,6 +315,21 @@ impl Emulator {
         self
     }
 
+    /// An emulator for the viewer that drives its terminal, which answers
+    /// the program's kitty graphics commands, its `a=q` support checks
+    /// first: herdr-core hands those to that viewer and waits for it.
+    pub fn answering_graphics(mut self) -> Self {
+        self.graphics.answer();
+        self
+    }
+
+    /// The bytes to write back to the program for its kitty graphics
+    /// commands since the last take, in order; always empty unless
+    /// [`Self::answering_graphics`]. At most a few dozen wait.
+    pub fn take_replies(&mut self) -> Vec<u8> {
+        self.graphics.take_replies().concat()
+    }
+
     /// The cell size in pixels programs are told, which sizes an image
     /// placed without a size in cells.
     pub fn set_cell_pixels(&mut self, width: u32, height: u32) {

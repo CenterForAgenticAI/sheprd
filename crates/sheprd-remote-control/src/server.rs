@@ -11,6 +11,7 @@ pub(crate) mod live;
 mod notifier;
 pub(crate) use notifier::forget;
 mod options;
+pub(crate) mod port;
 pub(crate) mod watchdog;
 
 pub use crate::push::Privacy;
@@ -192,7 +193,8 @@ pub async fn run(options: Options) -> Result<()> {
     )?;
     let (pull_requests, _) = watch::channel(Arc::new(Default::default()));
     let (browser_tabs, _) = watch::channel(Arc::new(Default::default()));
-    let load = crate::load::start();
+    let load_history = Arc::new(crate::load::history::Store::open(&options.state_dir));
+    let load = crate::load::start(load_history.clone());
     // Kept even with no relay set, for ones another computer shares later.
     // Only a computer told to listen on relays fails without its keys.
     let relay = match crate::relay::Relays::load(&options.state_dir, options.relays.clone()) {
@@ -237,11 +239,13 @@ pub async fn run(options: Options) -> Result<()> {
         ),
         live_activities: options.live_activities,
         load,
+        load_history,
         look: web::Look::load(&options.state_dir),
         names: RwLock::new(names),
         near: Mutex::default(),
         opened: web::attention::Opened::load(crate::app::read::file(&options.state_dir)),
         port: options.port,
+        port_held: Default::default(),
         previews: Default::default(),
         privacy: options.privacy,
         pull_requests,
@@ -260,9 +264,34 @@ pub async fn run(options: Options) -> Result<()> {
         uploads: web::Uploads::new(&options.state_dir),
     });
     remember_origins(&state);
-    // The port first: a second daemon fails here before it touches the
-    // first one's control socket.
-    let tcp = listener::bind(options.bind, options.port)?;
+    // The port first: a second daemon on this state fails here before it
+    // touches the first one's control socket. Anything else holding it
+    // leaves this daemon serving through its relays until the port frees.
+    let tcp = match listener::bind(options.bind, options.port) {
+        Ok(tcp) => Some(tcp),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            let (port, own) = (options.port, options.state_dir.clone());
+            let holder = tokio::task::spawn_blocking(move || port::holder(port, &own))
+                .await
+                .ok()
+                .flatten();
+            if holder
+                .as_ref()
+                .is_some_and(|holder| holder.kind == port::Kind::Same)
+            {
+                return Err(error.into());
+            }
+            let named =
+                holder.map_or_else(|| "another process".to_owned(), |holder| holder.describe());
+            tracing::warn!(port = options.port, holder = %named, "the HTTPS port is held; serving through relays until it frees");
+            *state
+                .port_held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(named);
+            None
+        }
+        Err(error) => return Err(error.into()),
+    };
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         port = options.port,
@@ -324,7 +353,17 @@ pub async fn run(options: Options) -> Result<()> {
     }
     let app = router.into_make_service_with_connect_info::<web::Peer>();
     let mut shutdown = stopped.clone();
-    let https_listener = listener::TlsListener::new(tcp, config, resolver);
+    let local = std::net::SocketAddr::new(bind, options.port);
+    let ready: std::pin::Pin<Box<dyn Future<Output = tokio::net::TcpListener> + Send>> = match tcp {
+        Some(tcp) => Box::pin(async move { tcp }),
+        None => Box::pin(port::wait(
+            bind,
+            options.port,
+            options.state_dir.clone(),
+            state.port_held.clone(),
+        )),
+    };
+    let https_listener = listener::TlsListener::new(ready, local, config, resolver);
     let https_alive = https_listener.alive();
     let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watchdog = watchdog::start(

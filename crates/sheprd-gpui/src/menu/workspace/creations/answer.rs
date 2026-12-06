@@ -93,13 +93,25 @@ impl SheprdWindow {
             }
             return cx.notify();
         }
-        // Only the selected device's answers are projected; another one's
-        // waits in its mailbox until it is selected again.
-        if index != self.selected_endpoint {
-            return;
-        }
         let step = item.request.step;
-        let Some(answer) = self.take_answer(Answer::Creation, &request) else {
+        let commanded = item.after.asked.is_some();
+        let answer = if index == self.selected_endpoint {
+            self.take_answer(Answer::Creation, &request)
+        } else if commanded && step == Step::Create {
+            // A command waits on its own device, shown or not, so it is
+            // read from that device's mailbox directly.
+            self.endpoints[index]
+                .connection
+                .inbox
+                .try_lock()
+                .ok()
+                .and_then(|mut inbox| inbox.take_answer(Answer::Creation, &request))
+        } else {
+            // Only the selected device's answers are projected; another
+            // one's waits in its mailbox until it is selected again.
+            return;
+        };
+        let Some(answer) = answer else {
             return;
         };
         if let Some(item) = self.creations.get_mut(key) {
@@ -121,12 +133,27 @@ impl SheprdWindow {
         if let Some(error) = response.get("error") {
             let (code, message) = endpoint_error(error);
             let refusal = format!("{code}: {message}");
-            if code == "worktree_create_failed" && self.reuse_checkout(key, &refusal) {
+            // Reusing asks the shown device, so a creation on another one
+            // reports Git's refusal instead.
+            if code == "worktree_create_failed"
+                && self.creation_shown(key)
+                && self.reuse_checkout(key, &refusal)
+            {
                 return;
             }
             return self.creation_failed(key, refusal);
         }
         self.creation_ready(key, &response, "worktree_created", cx);
+    }
+
+    /// Whether creation `key` runs on the device the window shows, whose
+    /// connection the follow-up requests and setup script use.
+    fn creation_shown(&self, key: u64) -> bool {
+        self.creations
+            .items
+            .iter()
+            .find(|item| item.key == key)
+            .is_some_and(|item| item.endpoint_id == self.endpoints[self.selected_endpoint].id)
     }
 
     fn creation_failed(&mut self, key: u64, error: String) {
@@ -168,6 +195,7 @@ impl SheprdWindow {
             created,
         };
         let endpoint = item.endpoint_id.clone();
+        let shown = endpoint == self.endpoints[self.selected_endpoint].id;
         let note = item.after.note.take().filter(|_| created);
         let landing = item.after.landing.take().filter(|_| created);
         let history = item.after.history.take();
@@ -178,7 +206,7 @@ impl SheprdWindow {
             self.selection_epoch,
             self.endpoints[self.selected_endpoint].generation,
         );
-        let setup = created
+        let setup = (created && shown)
             .then(|| {
                 let item = self.creations.items.iter().find(|item| item.key == key)?;
                 self.setup_launch(&item.after.target, fence, result, &workspace)
@@ -205,7 +233,17 @@ impl SheprdWindow {
         // Follow the new checkout only from where it was asked for, an
         // app-kept workspace included: by now the user may be typing
         // somewhere else.
-        let still_there = self.menu.page.is_none() && self.front() == front;
+        let asked = self
+            .creations
+            .get_mut(key)
+            .and_then(|item| item.after.asked.take());
+        let still_there = asked.is_none() && self.menu.page.is_none() && self.front() == front;
+        if let Some(asked) = asked {
+            let path = result["workspace"]["worktree"]["checkout_path"]
+                .as_str()
+                .unwrap_or_default();
+            asked.made(&endpoint, &workspace, path);
+        }
         if still_there {
             match result["root_pane"]["pane_id"]
                 .as_str()

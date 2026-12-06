@@ -20,11 +20,12 @@ mod history;
 mod jump;
 mod layout;
 mod loading;
+mod luau;
 mod pane_menu;
 mod panels;
 mod pinned;
 mod poll;
-mod rail;
+pub(crate) mod rail;
 mod resume;
 mod rich;
 pub(crate) mod running;
@@ -313,7 +314,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = place.bounds();
-        let rail_shows = Self::chat_rail_shows(chat, bounds);
+        let rail_shows = self.chat_rail_shows(chat, bounds);
         let theme = &self.theme;
         let pane_id = chat.target.pane_id.clone();
         chat.text_geometry.begin_frame();
@@ -652,22 +653,18 @@ impl SheprdWindow {
     /// The check that asks for another frame when this chat's pages moved
     /// into or out of view; see [`super::page`].
     fn chat_pages_check(&self, chat: &ChatPane) -> Option<AnyElement> {
-        #[cfg(any(target_os = "macos", windows))]
-        {
-            if chat.pages.is_empty() {
-                return None;
-            }
-            let ids = chat.pages.iter().map(|page| page.id).collect();
-            Some(
-                self.chat_pages_settle(ids, self.chats.presented.clone(), super::page::PAGE_HEIGHT)
-                    .into_any_element(),
-            )
+        if chat.pages.is_empty() {
+            return None;
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = chat;
-            None
-        }
+        let pages = chat
+            .pages
+            .iter()
+            .map(|page| (page.id, page.height))
+            .collect();
+        Some(
+            self.chat_pages_settle(pages, self.chats.presented.clone())
+                .into_any_element(),
+        )
     }
 
     /// The terminal's background where no page shows, for the window's

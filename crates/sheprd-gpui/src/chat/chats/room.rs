@@ -110,7 +110,6 @@ impl super::Chats {
             }
             pane.prepared.visuals.clear();
             self.released.extend(pane.prepared.visuals.take_released());
-            #[cfg(any(target_os = "macos", windows))]
             self.closed_pages
                 .extend(pane.pages.drain(..).map(|page| page.id));
             if known.contains(&pane.target) {

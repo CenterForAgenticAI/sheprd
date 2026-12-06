@@ -9,13 +9,26 @@ struct SpokenPromptTests {
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         let origin = try #require(json["origin"] as? [String: Any])
         #expect(origin["spoken"] as? Bool == true)
+        #expect(origin["suggests"] as? Bool == true)
         #expect(origin["device"] as? String == "phone_app")
     }
 
-    @Test func aTypedPromptSendsNoOrigin() throws {
+    /// Every prompt says the app shows a `::next` suggestion as a button,
+    /// typed ones too, which say nothing of being spoken.
+    @Test func aTypedPromptsOriginOnlySaysItSuggests() throws {
         let data = try JSONEncoder().encode(ChatCommand.prompt(text: "hi"))
         let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(json["origin"] == nil)
+        let origin = try #require(json["origin"] as? [String: Any])
+        #expect(origin as NSDictionary == ["device": "phone_app", "via": "other", "suggests": true] as NSDictionary)
+    }
+
+    /// A Reply from a finished turn's notification goes out the same way.
+    @Test func aNotificationReplySaysItSuggests() throws {
+        let command = try #require(AlertPresentation.command(action: "reply", permission: nil, text: "ship it"))
+        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(command)) as? [String: Any])
+        let origin = try #require(json["origin"] as? [String: Any])
+        #expect(origin["suggests"] as? Bool == true)
+        #expect(origin["spoken"] == nil)
     }
 
     @Test func theNoteTagMarksAnEntrySpokenAndTheCacheKeepsIt() throws {

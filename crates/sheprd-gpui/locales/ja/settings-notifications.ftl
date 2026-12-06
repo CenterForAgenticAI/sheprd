@@ -12,7 +12,6 @@ settings-notifications-section-sound = サウンド
 # terminal, or the system's notifications.
 settings-notifications-delivery-off = オフ
 settings-notifications-delivery-herdr = Sheprd
-settings-notifications-delivery-terminal = ターミナル
 settings-notifications-delivery-system = システム
 settings-notifications-finished-description = オフにすると、エージェントの各ターン終了時の通知を、アプリ内でもシステムでも出しません。対応が必要なときの通知は引き続き表示されます。
 settings-notifications-position-description = コントロールには実際に適用される値が表示されます。管理ファイルによる上書きは引き続き優先されます。

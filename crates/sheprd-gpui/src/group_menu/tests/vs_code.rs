@@ -19,7 +19,7 @@ fn the_menu_opens_vs_code_in_its_group_once_there_is_a_server(cx: &mut TestAppCo
         view.config.code.url = Some(WebUrl::try_from("http://127.0.0.1:8000/").unwrap());
     });
     let listed = actions(&view, cx, group);
-    if !crate::browser::EMBEDDED {
+    if !crate::browser::embedded() {
         assert!(vs_code(&listed).is_none(), "this build shows no pages");
         return;
     }
@@ -61,7 +61,7 @@ fn split_with_vs_code(
     GroupId,
     GroupId,
 )> {
-    if !crate::browser::EMBEDDED {
+    if !crate::browser::embedded() {
         return None;
     }
     let (view, cx) = window(cx);

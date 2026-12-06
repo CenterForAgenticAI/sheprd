@@ -32,8 +32,8 @@ class SignStandalone(unittest.TestCase):
         }
         self.app = self.work / "unsigned.app"
         (self.app / "Contents/MacOS").mkdir(parents=True)
-        for name in ("sheprd", "sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-nearby",
-                     "herdr-core", "herdr-acp", "herdr-remote-control", "herdr-automate", "herdr-nearby"):
+        for name in ("sheprd", "sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-notify",
+                     "sheprd-nearby", "herdr-core", "herdr-acp", "herdr-remote-control", "herdr-automate", "herdr-nearby"):
             (self.app / "Contents/MacOS" / name).write_text("never run")
         (self.app / "Contents/MacOS/sheprd").chmod(0o755)
         (self.app / "Contents/Resources").mkdir()

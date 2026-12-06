@@ -74,6 +74,23 @@ impl Marks {
         self.forget(root);
     }
 
+    /// Lets `host`, a cached view drawn beside the root rather than inside
+    /// it (a region a Moonframe layout places), reserve slots afresh as it
+    /// renders. The layer is drawn deferred, after every region, so its
+    /// frame is still open whichever of them renders first.
+    pub(crate) fn begin_host(&self, host: EntityId) {
+        if !self.hosts(host) {
+            self.hosts.borrow_mut().push(host);
+        }
+        self.begin_frame(host);
+    }
+
+    /// Stops drawing the marks of `host`, a view that is gone.
+    pub(crate) fn end_host(&self, host: EntityId) {
+        self.hosts.borrow_mut().retain(|view| *view != host);
+        self.forget(host);
+    }
+
     /// Drops the slots `host` reserved, before it reserves them again or
     /// when it is not drawn at all. A cached view that is not re-rendered
     /// keeps its slots, as GPUI keeps its paint.
