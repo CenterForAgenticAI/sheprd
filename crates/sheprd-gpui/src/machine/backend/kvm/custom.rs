@@ -287,7 +287,7 @@ impl QemuCustomConfig {
                 resolve_relative_in_folder(folder, vars, &path)?;
             }
             if let Some(code) = &fw.code {
-                validate_firmware_code_path(code, &path)?;
+                resolve_firmware_code_path(folder, code, &path)?;
             }
         }
         if let Err(reason) = self.agent.validate() {
@@ -323,7 +323,11 @@ fn has_allowed_extension(path: &Path, allowed: &[&str]) -> bool {
         })
 }
 
-fn validate_firmware_code_path(code: &str, config_path: &Path) -> Result<()> {
+pub(crate) fn resolve_firmware_code_path(
+    folder: &Path,
+    code: &str,
+    config_path: &Path,
+) -> Result<PathBuf> {
     if code.trim().is_empty() {
         return Err(Error::InvalidMetadata {
             path: config_path.to_owned(),
@@ -332,15 +336,19 @@ fn validate_firmware_code_path(code: &str, config_path: &Path) -> Result<()> {
     }
     let raw = Path::new(code);
     validate_no_parent_traversal(raw, config_path)?;
-    if raw.is_absolute() && !has_allowed_extension(raw, ALLOWED_FIRMWARE_EXTS) {
+    if !has_allowed_extension(raw, ALLOWED_FIRMWARE_EXTS) {
         return Err(Error::InvalidMetadata {
             path: config_path.to_owned(),
             reason: format!(
-                "absolute firmware.code `{code}` must be a firmware image (.fd, .rom, .bin, or .raw)"
+                "firmware.code `{code}` must be a firmware image (.fd, .rom, .bin, or .raw)"
             ),
         });
     }
-    Ok(())
+    if raw.is_absolute() {
+        Ok(raw.to_path_buf())
+    } else {
+        resolve_relative_in_folder(folder, code, config_path)
+    }
 }
 
 /// Resolves a drive path from `qemu.json`. Writable drives must stay inside
@@ -674,11 +682,22 @@ mod tests {
         });
         assert!(abs_secret_fw.validate(dir.path()).is_err());
 
+        let mut rel_secret_fw = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        rel_secret_fw.firmware = Some(CustomFirmware {
+            code: Some(".ssh/id_rsa".to_owned()),
+            vars: None,
+        });
+        assert!(rel_secret_fw.validate(dir.path()).is_err());
+
         let mut valid_fw = QemuCustomConfig::starter(GuestArch::X86_64, None);
         valid_fw.firmware = Some(CustomFirmware {
             code: Some("/usr/share/OVMF/OVMF_CODE_4M.fd".to_owned()),
             vars: None,
         });
         assert!(valid_fw.validate(dir.path()).is_ok());
+
+        let resolved_rel =
+            resolve_firmware_code_path(dir.path(), "OVMF_CODE.fd", &dir.path().join(FILE));
+        assert_eq!(resolved_rel.ok(), Some(dir.path().join("OVMF_CODE.fd")));
     }
 }

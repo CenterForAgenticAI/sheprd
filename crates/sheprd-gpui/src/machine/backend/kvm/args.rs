@@ -7,7 +7,8 @@
 use super::{
     custom::{
         CustomDrive, DiskFormat, DisplayDevice, DriveInterface, DriveMedia, InputDevice,
-        NetworkModel, QemuCustomConfig, resolve_drive_path, resolve_relative_in_folder,
+        NetworkModel, QemuCustomConfig, resolve_drive_path, resolve_firmware_code_path,
+        resolve_relative_in_folder,
     },
     probe::{FirmwarePair, HostCapabilities},
 };
@@ -236,16 +237,13 @@ pub(in crate::machine) fn build(
             args.push(custom.cpu.clone());
 
             let config_path = folder.join(super::custom::FILE);
-            let fw_code = custom
-                .firmware
-                .as_ref()
-                .and_then(|fw| fw.code.as_deref())
-                .map(PathBuf::from)
-                .or_else(|| {
-                    host.ovmf
-                        .as_ref()
-                        .map(|pair: &FirmwarePair| pair.code.clone())
-                });
+            let fw_code = match custom.firmware.as_ref().and_then(|fw| fw.code.as_deref()) {
+                Some(code) => Some(resolve_firmware_code_path(folder, code, &config_path)?),
+                None => host
+                    .ovmf
+                    .as_ref()
+                    .map(|pair: &FirmwarePair| pair.code.clone()),
+            };
             let fw_vars = custom
                 .firmware
                 .as_ref()
