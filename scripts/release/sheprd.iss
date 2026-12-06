@@ -362,17 +362,48 @@ begin
     SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
 end;
 
+{ Ends every process running the executable at Path, found by its exact
+  path, never by name: a copy from another installation is left alone.
+  sheprd-notify keeps nothing worth a clean shutdown. Ending its task stops
+  it where the task started it; this also covers a copy the task does not
+  own, as in a session that cannot end it. }
+procedure EndProcessesAt(Path: String);
+var
+  Locator, Service, Found, Process: Variant;
+  Query: String;
+  I, Waited: Integer;
+begin
+  Query := Path;
+  StringChangeEx(Query, '\', '\\', True);
+  StringChangeEx(Query, '''', '\''', True);
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Found := Service.ExecQuery('SELECT * FROM Win32_Process WHERE ExecutablePath = ''' + Query + '''');
+    for I := 0 to Found.Count - 1 do
+    begin
+      Process := Found.ItemIndex(I);
+      Process.Terminate(0);
+    end;
+  except
+    Log('Could not end ' + Path + ': ' + GetExceptionMessage);
+  end;
+  Waited := 0;
+  while AutomateRunsFrom(Path) and (Waited < 10000) do
+  begin
+    Sleep(200);
+    Waited := Waited + 200;
+  end;
+end;
+
 procedure EndNotify();
 var
   Code: Integer;
 begin
-  if not NotifyTaskExists() then
-    exit;
-  if Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN "{#NotifyTask}"', '',
+  if NotifyTaskExists() and Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN "{#NotifyTask}"', '',
     SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
     EndedNotify := True;
-  { The task's program exits once ended; give it a moment to let go. }
-  Sleep(500);
+  EndProcessesAt(ExpandConstant('{app}\{#Notify}'));
 end;
 
 procedure RemoveNotify();
@@ -386,6 +417,7 @@ begin
   else if NotifyTaskExists() then
     Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "{#NotifyTask}" /F', '',
       SW_HIDE, ewWaitUntilTerminated, Code);
+  EndProcessesAt(Exe);
 end;
 
 function NotifyEnded(): Boolean;

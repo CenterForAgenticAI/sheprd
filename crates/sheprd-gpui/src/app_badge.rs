@@ -398,6 +398,7 @@ fn request_permission() {}
 /// Asks for notification permission now, as the first badge would: the
 /// user chose system notifications, which `sheprd-notify` posts while the
 /// app is closed and cannot ask for itself.
+#[cfg(any(target_os = "macos", windows))]
 pub(crate) fn ask_permission() {
     request_permission();
 }
