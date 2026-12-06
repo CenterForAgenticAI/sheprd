@@ -84,4 +84,16 @@ struct AgentLinksRedactionTests {
         #expect(link.attempts.first?.reason == "Refused")
         #expect(link.log.isEmpty)
     }
+
+    @Test func freeTextReasonsBecomeFixedWords() throws {
+        let relay = try #require(RelayEndpoint("relay.example"))
+        let banned = AgentLink(
+            name: "m4max", device: "d1", status: .relayBanned(relay),
+            attempts: [AgentAttempt(address: "h", kind: "Tailscale", attempt: .failed("Could not reach m4max.local"))]
+        ).redacted()
+        #expect(banned.reason == "A relay banned this phone's network address")
+        #expect(banned.attempts.first?.reason == "Failed")
+        let offline = AgentLink(name: "m4max", device: "d1", status: .offline(reason: "The connection to 10.0.0.19 failed")).redacted()
+        #expect(offline.reason == "No address answered")
+    }
 }

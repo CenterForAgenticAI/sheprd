@@ -79,10 +79,27 @@ public struct AgentLink: Codable, Hashable, Sendable {
         link.attempts = attempts.map { attempt in
             var attempt = attempt
             attempt.address = ""
+            attempt.reason = attempt.reason.map(Self.category)
             return attempt
         }
         link.log = []
+        // A reason in free text may name a host: only fixed words leave.
+        link.reason = switch status {
+        case "relay_banned": "A relay banned this phone's network address"
+        case "offline": reason.flatMap { $0.hasPrefix("No address answered") ? $0 : nil } ?? "No address answered"
+        default: nil
+        }
         return link
+    }
+
+    /// The fixed words a failure may go out as to another computer.
+    static let categories: Set<String> = [
+        "Timed out", "Refused", "Name not found", "No network", "Connection lost", "Certificate refused",
+        AddressAttempt.anotherComputer,
+    ]
+
+    static func category(_ reason: String) -> String {
+        categories.contains(reason) ? reason : "Failed"
     }
 
     /// Whether `query` names this computer: its device id, or its name

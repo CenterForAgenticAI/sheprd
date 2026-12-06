@@ -38,9 +38,25 @@ data class PhoneLink(
     fun redacted(): PhoneLink = copy(
         device = "",
         address = address?.let { if (it == "relay") it else "direct" },
-        attempts = attempts.map { it.copy(address = "") },
+        attempts = attempts.map { it.copy(address = "", reason = it.reason?.let(::category)) },
         log = emptyList(),
+        // A reason in free text may name a host: only fixed words leave.
+        reason = when (status) {
+            "relay_banned" -> "A relay banned this phone's network address"
+            "offline" -> reason?.takeIf { it.startsWith("No address answered") } ?: "No address answered"
+            else -> null
+        },
     )
+
+    companion object {
+        /** The fixed words a failure may go out as to another computer. */
+        val CATEGORIES = setOf(
+            "Timed out", "Refused", "Name not found", "No network", "Connection lost", "Certificate refused",
+            AddressAttempt.ANOTHER_COMPUTER,
+        )
+
+        fun category(reason: String): String = if (reason in CATEGORIES) reason else "Failed"
+    }
 }
 
 /** How one address's latest try went (`control::phone::Attempt`). */

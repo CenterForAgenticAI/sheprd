@@ -159,4 +159,16 @@ class PhoneLinksTests {
         assertEquals("Timed out", redacted.attempts.first().reason)
         assertTrue(redacted.log.isEmpty())
     }
+
+    @Test
+    fun freeTextReasonsBecomeFixedWords() {
+        val banned = PhoneLink(
+            name = "m4max", status = "relay_banned", reason = "relay.example banned this phone",
+            attempts = listOf(PhoneAttempt("h", "Tailscale", "failed", "failed to connect to m4max.local")),
+        ).redacted()
+        assertEquals("A relay banned this phone's network address", banned.reason)
+        assertEquals("Failed", banned.attempts.first().reason)
+        val offline = PhoneLink(name = "m4max", status = "offline", reason = "10.0.0.19: refused").redacted()
+        assertEquals("No address answered", offline.reason)
+    }
 }
