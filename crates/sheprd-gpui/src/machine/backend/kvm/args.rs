@@ -298,10 +298,13 @@ pub(in crate::machine) fn build(
     args.push("-qmp".to_owned());
     args.push(format!(
         "unix:{},server=on,wait=off",
-        runtime.qmp_sock.display()
+        escape_qemu_opt_value(&runtime.qmp_sock)
     ));
     args.push("-vnc".to_owned());
-    args.push(format!("unix:{},lossy=off", runtime.display_sock.display()));
+    args.push(format!(
+        "unix:{},lossy=off",
+        escape_qemu_opt_value(&runtime.display_sock)
+    ));
 
     Ok(LaunchSpec {
         qemu_binary,
@@ -349,14 +352,23 @@ fn push_machine_and_cpu(args: &mut Vec<String>, arch: GuestArch, secure_boot: bo
     }
 }
 
+/// Escapes commas for QEMU's comma-delimited QemuOpts values (`a,b` -> `a,,b`)
+/// so no path can inject additional option keys even as defense-in-depth.
+fn escape_qemu_opt_value(path: &Path) -> String {
+    path.display().to_string().replace(',', ",,")
+}
+
 fn push_pflash(args: &mut Vec<String>, code: &Path, vars: &Path) {
     args.push("-drive".to_owned());
     args.push(format!(
         "if=pflash,format=raw,readonly=on,file={}",
-        code.display()
+        escape_qemu_opt_value(code)
     ));
     args.push("-drive".to_owned());
-    args.push(format!("if=pflash,format=raw,file={}", vars.display()));
+    args.push(format!(
+        "if=pflash,format=raw,file={}",
+        escape_qemu_opt_value(vars)
+    ));
 }
 
 fn push_custom_drive(args: &mut Vec<String>, index: usize, drive: &CustomDrive, resolved: &Path) {
@@ -383,22 +395,17 @@ fn push_drive(
     let id = format!("drive{index}");
     let ro = if readonly { ",readonly=on" } else { "" };
     let fmt = format.as_qemu_str();
+    let escaped = escape_qemu_opt_value(path);
     match interface {
         DriveInterface::Virtio => {
             args.push("-drive".to_owned());
-            args.push(format!(
-                "id={id},if=none,format={fmt},file={}{ro}",
-                path.display()
-            ));
+            args.push(format!("id={id},if=none,format={fmt},file={escaped}{ro}"));
             args.push("-device".to_owned());
             args.push(format!("virtio-blk-pci,drive={id}"));
         }
         DriveInterface::Sata => {
             args.push("-drive".to_owned());
-            args.push(format!(
-                "id={id},if=none,format={fmt},file={}{ro}",
-                path.display()
-            ));
+            args.push(format!("id={id},if=none,format={fmt},file={escaped}{ro}"));
             let dev = match media {
                 DriveMedia::Cdrom => "ide-cd",
                 DriveMedia::Disk => "ide-hd",
@@ -408,10 +415,7 @@ fn push_drive(
         }
         DriveInterface::Nvme => {
             args.push("-drive".to_owned());
-            args.push(format!(
-                "id={id},if=none,format={fmt},file={}{ro}",
-                path.display()
-            ));
+            args.push(format!("id={id},if=none,format={fmt},file={escaped}{ro}"));
             args.push("-device".to_owned());
             args.push(format!("nvme,serial=sheprd{index},drive={id}"));
         }
@@ -422,16 +426,12 @@ fn push_drive(
             };
             args.push("-drive".to_owned());
             args.push(format!(
-                "if=ide,media={media_str},format={fmt},file={}{ro}",
-                path.display()
+                "if=ide,media={media_str},format={fmt},file={escaped}{ro}"
             ));
         }
         DriveInterface::Usb => {
             args.push("-drive".to_owned());
-            args.push(format!(
-                "id={id},if=none,format={fmt},file={}{ro}",
-                path.display()
-            ));
+            args.push(format!("id={id},if=none,format={fmt},file={escaped}{ro}"));
             args.push("-device".to_owned());
             args.push(format!("usb-storage,drive={id}"));
         }
@@ -510,7 +510,7 @@ fn push_tpm(args: &mut Vec<String>, swtpm_sock: &Path) {
     args.push("-chardev".to_owned());
     args.push(format!(
         "socket,id=sheprd-tpm,path={}",
-        swtpm_sock.display()
+        escape_qemu_opt_value(swtpm_sock)
     ));
     args.push("-tpmdev".to_owned());
     args.push("emulator,id=sheprd-tpm0,chardev=sheprd-tpm".to_owned());
@@ -522,7 +522,7 @@ fn push_serial_log(args: &mut Vec<String>, serial_log: &Path) {
     args.push("-chardev".to_owned());
     args.push(format!(
         "file,id=sheprd-serial,path={},append=on",
-        serial_log.display()
+        escape_qemu_opt_value(serial_log)
     ));
     args.push("-serial".to_owned());
     args.push("chardev:sheprd-serial".to_owned());
@@ -541,7 +541,7 @@ fn push_agent_transport(
             args.push("-chardev".to_owned());
             args.push(format!(
                 "socket,id=sheprd-agent,path={},server=on,wait=off",
-                agent_sock.display()
+                escape_qemu_opt_value(agent_sock)
             ));
             args.push("-device".to_owned());
             args.push(
@@ -740,5 +740,13 @@ mod tests {
         assert!(joined.contains("hostfwd=tcp:127.0.0.1:0-:7470"));
         assert_eq!(spec.tcp_agent_guest_port, Some(7470));
         assert!(joined.contains("-smbios type=2"));
+    }
+
+    #[test]
+    fn escapes_commas_in_qemu_option_paths() {
+        assert_eq!(
+            escape_qemu_opt_value(Path::new("/tmp/a,b/c,file=evil.img")),
+            "/tmp/a,,b/c,,file=evil.img"
+        );
     }
 }

@@ -205,23 +205,30 @@ impl Bundle {
                 )
             }
             BootMetadata::LinuxKvm { serial_console, .. } => {
+                require_regular_non_symlink(&disk, &folder)?;
+                let identity_path = folder.join(IDENTITY);
+                require_regular_non_symlink(&identity_path, &folder)?;
                 let efi_vars = folder.join(EFI_VARS);
-                if !efi_vars.is_file() {
-                    return Err(Error::NotInstalled(folder));
-                }
-                let seed_iso = folder.join(SEED_ISO);
-                let seed_iso = seed_iso.is_file().then_some(seed_iso);
-                let serial_log = serial_console.then(|| folder.join(SERIAL_LOG));
+                require_regular_non_symlink(&efi_vars, &folder)?;
+                let seed_iso = optional_regular_non_symlink(&folder.join(SEED_ISO))?;
+                let serial_log = if *serial_console {
+                    let candidate = folder.join(SERIAL_LOG);
+                    // Reject a pre-planted symlinked serial.log so an imported
+                    // bundle cannot make QEMU append to an arbitrary host file.
+                    let _ = optional_regular_non_symlink(&candidate)?;
+                    Some(candidate)
+                } else {
+                    None
+                };
                 let mut extra_isos = Vec::new();
                 for name in ["install.iso", "virtio-win.iso"] {
-                    let candidate = folder.join(name);
-                    if candidate.is_file() {
-                        extra_isos.push(candidate);
+                    if let Some(iso) = optional_validated_iso(&folder.join(name))? {
+                        extra_isos.push(iso);
                     }
                 }
                 (
                     BootFiles::Kvm {
-                        identity: read(&folder.join(IDENTITY))?,
+                        identity: read(&identity_path)?,
                         efi_vars,
                         seed_iso,
                         serial_log,
@@ -263,6 +270,102 @@ fn read(path: &Path) -> Result<Vec<u8>> {
         }
         _ => store::read_error(path, source),
     })
+}
+
+/// Requires `path` to exist as a regular file directly inside the machine
+/// folder without traversing a symlink (preventing imported VM bundles from
+/// exposing or overwriting arbitrary host files).
+fn require_regular_non_symlink(path: &Path, folder: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(Error::InvalidMetadata {
+            path: path.to_owned(),
+            reason: format!(
+                "VM artifact `{}` must not be a symlink",
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file")
+            ),
+        }),
+        Ok(meta) if meta.file_type().is_file() => Ok(()),
+        Ok(_) => Err(Error::InvalidMetadata {
+            path: path.to_owned(),
+            reason: format!("VM artifact `{}` must be a regular file", path.display()),
+        }),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
+            Err(Error::NotInstalled(folder.to_owned()))
+        }
+        Err(source) => Err(store::read_error(path, source)),
+    }
+}
+
+/// Returns `Ok(Some(path))` if `path` exists as a non-symlink regular file,
+/// `Ok(None)` if absent, or an error if it is a symlink or non-regular file.
+fn optional_regular_non_symlink(path: &Path) -> Result<Option<PathBuf>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(Error::InvalidMetadata {
+            path: path.to_owned(),
+            reason: format!(
+                "VM artifact `{}` must not be a symlink",
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("file")
+            ),
+        }),
+        Ok(meta) if meta.file_type().is_file() => Ok(Some(path.to_owned())),
+        Ok(_) => Err(Error::InvalidMetadata {
+            path: path.to_owned(),
+            reason: format!("VM artifact `{}` must be a regular file", path.display()),
+        }),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(store::read_error(path, source)),
+    }
+}
+
+/// Validates an optional read-only installer ISO (`install.iso`,
+/// `virtio-win.iso`). Symlinks are allowed only when they canonicalize to a
+/// regular `.iso` or `.img` file without QEMU option metacharacters, matching
+/// Windows installer staging while blocking symlinked host secret files.
+fn optional_validated_iso(path: &Path) -> Result<Option<PathBuf>> {
+    match fs::symlink_metadata(path) {
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(store::read_error(path, source)),
+        Ok(_) => {}
+    }
+    let canonical = fs::canonicalize(path).map_err(|source| store::read_error(path, source))?;
+    if !canonical.is_file() {
+        return Err(Error::InvalidMetadata {
+            path: path.to_owned(),
+            reason: format!(
+                "installer media `{}` must be a regular file",
+                path.display()
+            ),
+        });
+    }
+    let has_iso_ext = canonical
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("iso") || ext.eq_ignore_ascii_case("img"));
+    if !has_iso_ext {
+        return Err(Error::InvalidMetadata {
+            path: path.to_owned(),
+            reason: format!(
+                "installer media `{}` resolves to `{}` without an .iso or .img extension",
+                path.display(),
+                canonical.display()
+            ),
+        });
+    }
+    let text = canonical.to_string_lossy();
+    if text.contains(',') || text.contains('=') || text.chars().any(char::is_control) {
+        return Err(Error::InvalidMetadata {
+            path: path.to_owned(),
+            reason: format!(
+                "installer media path `{}` contains disallowed QEMU option characters",
+                canonical.display()
+            ),
+        });
+    }
+    Ok(Some(canonical))
 }
 
 #[cfg(test)]
