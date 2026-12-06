@@ -617,7 +617,7 @@ private struct AttachMenu: View {
         if !shortcuts.isEmpty {
             let use = self.use
             entries.append(.section("Shortcuts", shortcuts.map { shortcut in
-                .button(shortcut.label, systemImage: "text.bubble") { use(shortcut) }
+                .button(shortcut.label, systemImage: shortcut.pinned ? "pin" : "text.bubble") { use(shortcut) }
             }))
         }
         return entries

@@ -123,9 +123,29 @@ impl SheprdWindow {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
-                            .truncate()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(safe_text(&shortcut.label(), 80)),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(safe_text(&shortcut.label(), 80)),
+                            )
+                            .when(shortcut.pinned, |row| {
+                                row.child(
+                                    div()
+                                        .flex_none()
+                                        .px(px(5.))
+                                        .py(px(1.))
+                                        .rounded(px(corners::SMALL))
+                                        .bg(rgb(theme.active))
+                                        .text_size(px(10.))
+                                        .text_color(rgb(theme.subtext()))
+                                        .child(fl!("chat-shortcuts-pinned")),
+                                )
+                            }),
                     )
                     .child(
                         div()

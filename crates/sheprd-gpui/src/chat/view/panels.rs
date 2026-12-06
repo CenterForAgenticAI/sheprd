@@ -300,6 +300,19 @@ impl SheprdWindow {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(safe_text(&shortcut.label(), 60)),
                         )
+                        .when(shortcut.pinned, |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .px(px(5.))
+                                    .py(px(1.))
+                                    .rounded(px(corners::SMALL))
+                                    .bg(rgb(theme.active))
+                                    .text_size(px(10.))
+                                    .text_color(rgb(theme.subtext()))
+                                    .child(fl!("chat-shortcuts-pinned")),
+                            )
+                        })
                         .child(
                             div()
                                 .min_w_0()

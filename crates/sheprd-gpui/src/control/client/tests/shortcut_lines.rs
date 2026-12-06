@@ -10,6 +10,7 @@ fn shortcuts_read_as_labels_with_their_text_beneath() {
             title: "Carry on".into(),
             text: "Please continue".into(),
             uses: 0,
+            pinned: false,
         },
         ShortcutInfo {
             id: "b".into(),
@@ -17,6 +18,7 @@ fn shortcuts_read_as_labels_with_their_text_beneath() {
             title: String::new(),
             text: "Review the diff\nthen stop".into(),
             uses: 0,
+            pinned: false,
         },
     ];
     assert_eq!(

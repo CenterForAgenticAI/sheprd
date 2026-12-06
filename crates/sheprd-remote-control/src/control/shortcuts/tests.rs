@@ -6,6 +6,7 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         title: title.into(),
         text: text.into(),
         uses: 0,
+        pinned: false,
     }
 }
 
@@ -15,6 +16,17 @@ fn used(id: &str, title: &str, text: &str, uses: u64) -> TextShortcut {
         title: title.into(),
         text: text.into(),
         uses,
+        pinned: false,
+    }
+}
+
+fn pinned(id: &str, title: &str, text: &str, uses: u64) -> TextShortcut {
+    TextShortcut {
+        id: id.into(),
+        title: title.into(),
+        text: text.into(),
+        uses,
+        pinned: true,
     }
 }
 
@@ -140,17 +152,21 @@ fn shortcuts_order_most_used_first_and_record_use_breaks_ties_by_recency() {
     let ids = |items: &[TextShortcut]| items.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&list.shortcuts), ["b", "a", "c", "d"]);
 
-    let after_d = record_use(&list.shortcuts, "d").unwrap();
+    let after_d = record_use(&list.shortcuts, ShortcutSort::MostUsed, "d").unwrap();
     assert_eq!(ids(&after_d), ["b", "d", "a", "c"]);
     assert_eq!(after_d[1].uses, 1);
 
-    let after_c = record_use(&after_d, "c").unwrap();
+    let after_c = record_use(&after_d, ShortcutSort::MostUsed, "c").unwrap();
     assert_eq!(ids(&after_c), ["b", "c", "d", "a"]);
     assert_eq!(after_c[1].uses, 2);
 
-    assert_eq!(record_use(&after_c, "missing"), None);
+    assert_eq!(
+        record_use(&after_c, ShortcutSort::MostUsed, "missing"),
+        None
+    );
 
-    // Zero uses stays omitted on the wire; non-zero round-trips.
+    // Zero uses, false pinned, and default sort stay omitted on the wire;
+    // non-default values round-trip.
     let encoded = serde_json::to_string(&TextShortcuts::new(
         [used("a", "", "go", 0), used("b", "", "stay", 3)],
         7,
@@ -158,20 +174,102 @@ fn shortcuts_order_most_used_first_and_record_use_breaks_ties_by_recency() {
     .unwrap();
     assert!(encoded.contains(r#""uses":3"#));
     assert!(!encoded.contains(r#""uses":0"#));
+    assert!(!encoded.contains(r#""pinned""#));
+    assert!(!encoded.contains(r#""sort""#));
     let decoded: TextShortcuts = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded.sort, ShortcutSort::MostUsed);
     assert_eq!(decoded.shortcuts[0].id, "b");
     assert_eq!(decoded.shortcuts[0].uses, 3);
     assert_eq!(decoded.shortcuts[1].uses, 0);
 }
 
 #[test]
-fn older_daemon_without_uses_still_matches_same_ordered_entries() {
-    let local = [used("b", "B", "two", 3), used("a", "A", "one", 1)];
-    let stripped = [shortcut("b", "B", "two"), shortcut("a", "A", "one")];
-    let reordered = [shortcut("a", "A", "one"), shortcut("b", "B", "two")];
-    let nonzero = [used("b", "B", "two", 2), used("a", "A", "one", 1)];
-    assert!(same_or_stripped_uses(&local, &local));
-    assert!(same_or_stripped_uses(&stripped, &local));
-    assert!(!same_or_stripped_uses(&reordered, &local));
-    assert!(!same_or_stripped_uses(&nonzero, &local));
+fn pinned_shortcuts_stay_at_the_top_under_both_sorts() {
+    let ids = |items: &[TextShortcut]| items.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+    // Under MostUsed: pinned come first (sorted by uses desc), then unpinned
+    // (sorted by uses desc), even when an unpinned shortcut has more uses.
+    let most_used = TextShortcuts::with_sort(
+        [
+            used("u1", "High", "high", 10),
+            pinned("p1", "Pin Low", "pl", 1),
+            used("u2", "Zero", "zero", 0),
+            pinned("p2", "Pin Mid", "pm", 3),
+        ],
+        ShortcutSort::MostUsed,
+        10,
+    );
+    assert_eq!(ids(&most_used.shortcuts), ["p2", "p1", "u1", "u2"]);
+
+    // Using an unpinned shortcut never pushes it above pinned ones.
+    let after_u2 = record_use(&most_used.shortcuts, ShortcutSort::MostUsed, "u2").unwrap();
+    assert_eq!(ids(&after_u2), ["p2", "p1", "u1", "u2"]);
+    assert_eq!(after_u2[3].uses, 1);
+
+    // Under Manual: pinned stay at top in manual order; unpinned follow in
+    // manual order; record_use bumps count without reordering.
+    let manual = TextShortcuts::with_sort(
+        [
+            used("u1", "First", "one", 1),
+            pinned("p1", "Pin A", "pa", 0),
+            used("u2", "Second", "two", 9),
+            pinned("p2", "Pin B", "pb", 5),
+        ],
+        ShortcutSort::Manual,
+        20,
+    );
+    assert_eq!(ids(&manual.shortcuts), ["p1", "p2", "u1", "u2"]);
+    let after_manual_use = record_use(&manual.shortcuts, ShortcutSort::Manual, "u2").unwrap();
+    assert_eq!(ids(&after_manual_use), ["p1", "p2", "u1", "u2"]);
+    assert_eq!(after_manual_use[3].uses, 10);
+
+    // Moving stays within each pinned/unpinned group.
+    assert_eq!(
+        ids(&move_shortcut(&manual.shortcuts, "p2", true)),
+        ["p2", "p1", "u1", "u2"]
+    );
+    assert_eq!(
+        ids(&move_shortcut(&manual.shortcuts, "p2", false)),
+        ["p1", "p2", "u1", "u2"],
+        "cannot move pinned below unpinned"
+    );
+    assert_eq!(
+        ids(&move_shortcut(&manual.shortcuts, "u1", true)),
+        ["p1", "p2", "u1", "u2"],
+        "cannot move unpinned above pinned"
+    );
+    assert_eq!(
+        ids(&move_shortcut(&manual.shortcuts, "u2", true)),
+        ["p1", "p2", "u2", "u1"]
+    );
+
+    // Toggling pin moves the shortcut across the boundary cleanly.
+    let after_pin = toggle_pin(&manual.shortcuts, ShortcutSort::Manual, "u2").unwrap();
+    assert_eq!(ids(&after_pin), ["p1", "p2", "u2", "u1"]);
+    assert!(after_pin[2].pinned);
+    let after_unpin = toggle_pin(&after_pin, ShortcutSort::Manual, "p1").unwrap();
+    assert_eq!(ids(&after_unpin), ["p2", "u2", "p1", "u1"]);
+    assert!(!after_unpin[2].pinned);
+
+    // Manual sort and pinned flags round-trip on the wire.
+    let encoded = serde_json::to_string(&manual).unwrap();
+    assert!(encoded.contains(r#""sort":"manual""#));
+    assert!(encoded.contains(r#""pinned":true"#));
+    let decoded: TextShortcuts = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, manual);
+}
+
+#[test]
+fn older_daemon_without_metadata_still_matches_same_ordered_entries() {
+    let local = TextShortcuts::with_sort(
+        [pinned("b", "B", "two", 3), used("a", "A", "one", 1)],
+        ShortcutSort::Manual,
+        10,
+    );
+    let stripped = TextShortcuts::new([shortcut("b", "B", "two"), shortcut("a", "A", "one")], 10);
+    let reordered = TextShortcuts::new([shortcut("a", "A", "one"), shortcut("b", "B", "two")], 10);
+    let nonzero = TextShortcuts::new([used("b", "B", "two", 2), used("a", "A", "one", 1)], 10);
+    assert!(same_or_stripped(&local, &local));
+    assert!(same_or_stripped(&stripped, &local));
+    assert!(!same_or_stripped(&reordered, &local));
+    assert!(!same_or_stripped(&nonzero, &local));
 }

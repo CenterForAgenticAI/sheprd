@@ -7,6 +7,7 @@ fn info(id: &str, text: &str) -> ShortcutInfo {
         title: String::new(),
         text: text.into(),
         uses: 0,
+        pinned: false,
     }
 }
 
@@ -24,6 +25,7 @@ fn the_shortcuts_request_and_reply_have_a_stable_wire_form() {
     let reply = Response::Chat {
         reply: Reply::Shortcuts {
             shortcuts: vec![info("a", "Carry on")],
+            sort: sheprd_remote_control::control::shortcuts::ShortcutSort::MostUsed,
             updated_ms: 7,
             complete: true,
         },
@@ -61,6 +63,7 @@ fn escaped_text_is_counted_as_encoded_so_a_reply_fits_the_socket() {
     let reply = Response::Chat {
         reply: Reply::Shortcuts {
             shortcuts: listed,
+            sort: sheprd_remote_control::control::shortcuts::ShortcutSort::MostUsed,
             updated_ms: u64::MAX,
             complete,
         },

@@ -1,29 +1,62 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Settings for the composer's text shortcuts: add, edit, and delete them.
-/// They are ordered automatically with the most used first.
+/// Settings for the composer's text shortcuts: add, edit, pin, sort, and
+/// delete them. Pinned shortcuts stay at the top whatever the sort order.
 struct TextShortcutsView: View {
     @Environment(AppModel.self) private var model
     @State private var editing: TextShortcut?
 
     var body: some View {
         let store = model.shortcuts
+        let pinned = store.shortcuts.filter(\.pinned)
+        let unpinned = store.shortcuts.filter { !$0.pinned }
+        let sortBinding = Binding<ShortcutSort>(
+            get: { store.sort },
+            set: { store.setSort($0) }
+        )
         List {
-            Section {
-                ForEach(store.shortcuts) { shortcut in
-                    Button {
-                        editing = shortcut
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(shortcut.label).foregroundStyle(.primary)
-                            Text(shortcut.text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
+            if !store.shortcuts.isEmpty {
+                Section {
+                    Picker("Order", selection: sortBinding) {
+                        Text("Most Used").tag(ShortcutSort.mostUsed)
+                        Text("Manual").tag(ShortcutSort.manual)
                     }
+                    .pickerStyle(.segmented)
+                } header: {
+                    Text("Order")
+                } footer: {
+                    Text("Pinned shortcuts always stay at the top.")
                 }
-                .onDelete { store.delete(at: $0) }
-            } footer: {
-                Text("Shortcuts appear under + in a chat, ordered with the most used first. One sends at once when the message is empty, or is added to what you are writing. Your computers keep the same list, so Sheprd and your other devices share it.")
+            }
+            if !pinned.isEmpty {
+                Section("Pinned") {
+                    ForEach(pinned) { shortcut in
+                        row(shortcut, store: store)
+                    }
+                    .onDelete { store.delete(pinned: true, at: $0) }
+                    .onMove { store.move(pinned: true, from: $0, to: $1) }
+                    .moveDisabled(store.sort != .manual)
+                }
+            }
+            if !unpinned.isEmpty {
+                Section {
+                    ForEach(unpinned) { shortcut in
+                        row(shortcut, store: store)
+                    }
+                    .onDelete { store.delete(pinned: false, at: $0) }
+                    .onMove { store.move(pinned: false, from: $0, to: $1) }
+                    .moveDisabled(store.sort != .manual)
+                } header: {
+                    if !pinned.isEmpty { Text("Shortcuts") }
+                } footer: {
+                    Text("Shortcuts appear under + in a chat. One sends at once when the message is empty, or is added to what you are writing. Swipe right to pin or unpin. Your computers keep the same list, so Sheprd and your other devices share it.")
+                }
+            } else if !pinned.isEmpty {
+                Section {
+                } footer: {
+                    Text("Shortcuts appear under + in a chat. One sends at once when the message is empty, or is added to what you are writing. Swipe right to pin or unpin. Your computers keep the same list, so Sheprd and your other devices share it.")
+                }
             }
         }
         .overlay {
@@ -47,9 +80,36 @@ struct TextShortcutsView: View {
             ShortcutEditor(shortcut: shortcut, isNew: !store.shortcuts.contains { $0.id == shortcut.id }) { store.save($0) }
         }
     }
+
+    @ViewBuilder
+    private func row(_ shortcut: TextShortcut, store: ShortcutStore) -> some View {
+        Button {
+            editing = shortcut
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    if shortcut.pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text(shortcut.label).foregroundStyle(.primary)
+                }
+                Text(shortcut.text).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button {
+                store.togglePin(shortcut.id)
+            } label: {
+                Label(shortcut.pinned ? "Unpin" : "Pin", systemImage: shortcut.pinned ? "pin.slash" : "pin")
+            }
+            .tint(.orange)
+        }
+    }
 }
 
-/// One shortcut's title and text.
+/// One shortcut's title, text, and pin state.
 private struct ShortcutEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var shortcut: TextShortcut
@@ -73,6 +133,11 @@ private struct ShortcutEditor: View {
                         Text("\(shortcut.textLength) of \(TextShortcut.maxText) characters")
                             .foregroundStyle(shortcut.isTooLong ? .red : .secondary)
                     }
+                }
+                Section {
+                    Toggle("Pin to top", isOn: $shortcut.pinned)
+                } footer: {
+                    Text("Pinned shortcuts stay at the top whatever the sort order.")
                 }
             }
             .navigationTitle(isNew ? "New Shortcut" : "Edit Shortcut")

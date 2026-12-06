@@ -8,6 +8,7 @@ fn one(id: &str, text: &str, updated_ms: u64) -> TextShortcuts {
             title: String::new(),
             text: text.into(),
             uses: 0,
+            pinned: false,
         }],
         updated_ms,
     )

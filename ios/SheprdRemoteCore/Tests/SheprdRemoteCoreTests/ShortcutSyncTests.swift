@@ -282,6 +282,12 @@ import Testing
         let secondActions = sync.edit(afterSecond, now: 300)
         #expect(secondActions == [.offer(sync.local, device: "a")])
         #expect(sync.local.shortcuts.map(\.uses) == [2, 0])
+        #expect(sync.answered(sync.local, offered: sync.local, by: "a", now: Self.now).isEmpty)
+
+        // Switching sort mode syncs even when the shortcut order does not change.
+        let sortActions = sync.edit(sync.local.shortcuts, sort: .manual, now: 400)
+        #expect(sortActions == [.offer(sync.local, device: "a")])
+        #expect(sync.local.sort == .manual)
     }
 
     @Test func anOlderComputerStrippingUsesDoesNotLoseCountsOrLoop() throws {

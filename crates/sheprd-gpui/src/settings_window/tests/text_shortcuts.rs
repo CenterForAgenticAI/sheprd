@@ -3,7 +3,7 @@
 use super::*;
 use crate::text_shortcuts::Store;
 use gpui::{px, size};
-use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
+use sheprd_remote_control::control::shortcuts::{ShortcutSort, TextShortcut, TextShortcuts};
 
 fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
     TextShortcut {
@@ -11,6 +11,7 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         title: title.into(),
         text: text.into(),
         uses: 0,
+        pinned: false,
     }
 }
 
@@ -25,6 +26,7 @@ fn page(cx: &mut TestAppContext) -> (Entity<SettingsWindow>, &mut VisualTestCont
                         title: "Carry on".into(),
                         text: "Please continue".into(),
                         uses: 3,
+                        pinned: false,
                     },
                     shortcut("b", "", "Review the diff"),
                 ],
@@ -82,6 +84,37 @@ fn deleting_edits_the_shared_list(cx: &mut TestAppContext) {
     assert_eq!(ids(cx), ["b"]);
     let stamped = cx.update(|_, cx| Store::current(cx).updated_ms);
     assert!(stamped > 10, "an edit here is stamped now");
+}
+
+#[gpui::test]
+fn pinning_keeps_a_shortcut_at_the_top_and_manual_sort_enables_moving(cx: &mut TestAppContext) {
+    let (_view, cx) = page(cx);
+    // In MostUsed mode, Up/Down buttons are hidden.
+    assert!(cx.debug_bounds("text-shortcut-up-0").is_none());
+    assert!(cx.debug_bounds("text-shortcut-down-0").is_none());
+
+    // Pinning the second shortcut (`b`, 0 uses) moves it above `a` (3 uses).
+    click(cx, "text-shortcut-pin-1");
+    assert_eq!(ids(cx), ["b", "a"]);
+    assert!(cx.debug_bounds("text-shortcut-pinned-0").is_some());
+
+    // Switching to Manual sort shows Up/Down buttons; pinned `b` still stays
+    // above unpinned `a` and cannot move below it.
+    cx.update(|_, cx| Store::set_sort(cx, ShortcutSort::Manual));
+    draw(cx);
+    assert_eq!(
+        cx.update(|_, cx| Store::current(cx).sort),
+        ShortcutSort::Manual
+    );
+    assert!(cx.debug_bounds("text-shortcut-down-0").is_some());
+    click(cx, "text-shortcut-down-0");
+    assert_eq!(ids(cx), ["b", "a"], "pinned stays above unpinned");
+
+    // Unpinning `b` lets manual reordering move `b` and `a` freely.
+    click(cx, "text-shortcut-pin-0");
+    assert_eq!(ids(cx), ["b", "a"]);
+    click(cx, "text-shortcut-down-0");
+    assert_eq!(ids(cx), ["a", "b"]);
 }
 
 #[gpui::test]

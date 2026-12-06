@@ -1,6 +1,7 @@
-//! Text Shortcuts: add, edit, and delete the prompts a chat's composer
-//! offers (`crate::text_shortcuts`), ordered automatically with the most used
-//! first. An edit saves at once to the shared list, which goes to this
+//! Text Shortcuts: add, edit, pin, sort, and delete the prompts a chat's
+//! composer offers (`crate::text_shortcuts`). Pinned shortcuts always stay at
+//! the top; the rest follow either automatic most-used ordering or manual
+//! order. An edit saves at once to the shared list, which goes to this
 //! computer's daemon and every connected computer that keeps one, and from
 //! there to the phones.
 // i18n: migrated
@@ -14,7 +15,9 @@ use crate::{
     text_shortcuts::{self, Store},
 };
 use gpui::{prelude::*, *};
-use sheprd_remote_control::control::shortcuts::{MAX_SHORTCUTS, MAX_TEXT_CHARS, TextShortcut};
+use sheprd_remote_control::control::shortcuts::{
+    MAX_SHORTCUTS, MAX_TEXT_CHARS, ShortcutSort, TextShortcut,
+};
 
 /// The page's state: the shortcut being written, if any.
 #[derive(Default)]
@@ -76,6 +79,7 @@ impl SettingsWindow {
             title: String::new(),
             text: String::new(),
             uses: 0,
+            pinned: false,
         });
         let (font, theme) = (self.config.ui.clone(), self.theme.clone());
         let title = cx.new(|cx| {
@@ -118,6 +122,7 @@ impl SettingsWindow {
             title: editing.title.read(cx).text().to_owned(),
             text: editing.text.read(cx).text().to_owned(),
             uses: 0,
+            pinned: false,
         };
         // Text past the limit would be cut by every computer: refused here,
         // so a long prompt is never shortened unseen.
@@ -172,6 +177,29 @@ impl SettingsWindow {
                 }))
             }),
         );
+        let sort = ui::row(
+            theme,
+            "text-shortcuts-sort",
+            fl!("settings-text-shortcuts-sort"),
+        )
+        .description(fl!("settings-text-shortcuts-sort-description"))
+        .control(ui::segmented(
+            theme,
+            "text-shortcuts-sort-choice",
+            &[
+                (
+                    ShortcutSort::MostUsed,
+                    fl!("settings-text-shortcuts-sort-most-used"),
+                ),
+                (
+                    ShortcutSort::Manual,
+                    fl!("settings-text-shortcuts-sort-manual"),
+                ),
+            ],
+            Some(list.sort),
+            editing.is_none(),
+            |sort, _, cx| Store::set_sort(cx, sort),
+        ));
         let new = editing.filter(|editing| list.shortcuts.iter().all(|own| own.id != editing.id));
         let form = new.map(|editing| self.text_shortcut_form(editing, cx));
         let rows: Vec<AnyElement> = list
@@ -181,9 +209,22 @@ impl SettingsWindow {
             .map(
                 |(index, shortcut)| match editing.filter(|editing| editing.id == shortcut.id) {
                     Some(editing) => self.text_shortcut_form(editing, cx).into_any_element(),
-                    None => self
-                        .text_shortcut_row(index, shortcut, editing.is_none(), cx)
-                        .into_any_element(),
+                    None => {
+                        let can_up =
+                            index > 0 && list.shortcuts[index - 1].pinned == shortcut.pinned;
+                        let can_down = index + 1 < count
+                            && list.shortcuts[index + 1].pinned == shortcut.pinned;
+                        self.text_shortcut_row(
+                            index,
+                            shortcut,
+                            list.sort == ShortcutSort::Manual,
+                            can_up,
+                            can_down,
+                            editing.is_none(),
+                            cx,
+                        )
+                        .into_any_element()
+                    }
                 },
             )
             .collect();
@@ -192,6 +233,7 @@ impl SettingsWindow {
             .flex_col()
             .min_w_0()
             .child(add)
+            .child(sort)
             .children(form)
             .child(ui::section(
                 theme,
@@ -209,12 +251,17 @@ impl SettingsWindow {
             .children(rows)
     }
 
-    /// One shortcut: its label and the start of its text, and the buttons
-    /// that edit and delete it.
+    /// One shortcut: its label (with a Pinned badge when pinned), the start of
+    /// its text, and the buttons that pin, reorder (when manual), edit, and
+    /// delete it.
+    #[allow(clippy::too_many_arguments)]
     fn text_shortcut_row(
         &self,
         index: usize,
         shortcut: &TextShortcut,
+        manual: bool,
+        can_up: bool,
+        can_down: bool,
         enabled: bool,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -223,6 +270,37 @@ impl SettingsWindow {
         let button = |name: &str, label: String, on: bool| {
             ui::button(theme, format!("text-shortcut-{name}-{index}"), label, on)
         };
+        let pin = {
+            let id = id.clone();
+            let label = if shortcut.pinned {
+                fl!("settings-text-shortcuts-unpin")
+            } else {
+                fl!("settings-text-shortcuts-pin")
+            };
+            button("pin", label, enabled).when(enabled, |button| {
+                button.on_click(cx.listener(move |_, _, _, cx| {
+                    Store::toggle_pin(cx, &id);
+                }))
+            })
+        };
+        let up = manual.then(|| {
+            let id = id.clone();
+            let on = enabled && can_up;
+            button("up", fl!("settings-text-shortcuts-up"), on).when(on, |button| {
+                button.on_click(cx.listener(move |_, _, _, cx| {
+                    Store::move_shortcut(cx, &id, true);
+                }))
+            })
+        });
+        let down = manual.then(|| {
+            let id = id.clone();
+            let on = enabled && can_down;
+            button("down", fl!("settings-text-shortcuts-down"), on).when(on, |button| {
+                button.on_click(cx.listener(move |_, _, _, cx| {
+                    Store::move_shortcut(cx, &id, false);
+                }))
+            })
+        });
         let edit = {
             let shortcut = shortcut.clone();
             button("edit", fl!("settings-text-shortcuts-edit"), enabled).when(enabled, |button| {
@@ -257,10 +335,33 @@ impl SettingsWindow {
                     .gap(px(2.))
                     .child(
                         div()
-                            .truncate()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(safe_text(&shortcut.label(), 80)),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(safe_text(&shortcut.label(), 80)),
+                            )
+                            .when(shortcut.pinned, |row| {
+                                row.child(
+                                    div()
+                                        .debug_selector(move || {
+                                            format!("text-shortcut-pinned-{index}")
+                                        })
+                                        .flex_none()
+                                        .px(px(5.))
+                                        .py(px(1.))
+                                        .rounded(px(corners::SMALL))
+                                        .bg(rgb(theme.active))
+                                        .text_size(px(10.))
+                                        .text_color(rgb(theme.subtext()))
+                                        .child(fl!("settings-text-shortcuts-pinned")),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -276,6 +377,9 @@ impl SettingsWindow {
                     .flex_none()
                     .flex()
                     .gap(px(6.))
+                    .child(pin)
+                    .children(up)
+                    .children(down)
                     .child(edit)
                     .child(delete),
             )

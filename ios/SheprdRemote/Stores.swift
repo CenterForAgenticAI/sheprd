@@ -366,6 +366,7 @@ final class ShortcutStore {
     private static let legacyKey = "textShortcuts"
 
     private(set) var shortcuts: [TextShortcut]
+    private(set) var sort: ShortcutSort
     @ObservationIgnored private var sync: ShortcutSync
     /// Fetches from and offers to the computers; the app model sets it.
     @ObservationIgnored var perform: (([ShortcutSync.Action]) -> Void)?
@@ -377,6 +378,7 @@ final class ShortcutStore {
         )
         sync = ShortcutSync(local: saved)
         shortcuts = saved.shortcuts
+        sort = saved.sort
         if migrated { persist() }
     }
 
@@ -397,17 +399,46 @@ final class ShortcutStore {
         edit(edited)
     }
 
+    /// Switches how shortcuts are ordered below pinned items.
+    func setSort(_ next: ShortcutSort) {
+        run { $0.edit(shortcuts, sort: next, now: Self.nowMs) }
+    }
+
     /// Records that the shortcut with `id` was used, raising its count and
-    /// moving it ahead of shortcuts used no more often.
+    /// (under `.mostUsed`) moving it ahead of shortcuts in the same pin group
+    /// used no more often.
     func recordUse(_ id: String) {
-        guard let edited = TextShortcuts.recordingUse(of: id, in: shortcuts) else { return }
+        guard let edited = TextShortcuts.recordingUse(of: id, in: shortcuts, sort: sort) else { return }
         edit(edited)
     }
 
-    func delete(at offsets: IndexSet) {
-        var edited = shortcuts
-        edited.remove(atOffsets: offsets)
+    /// Pins or unpins the shortcut with `id`, keeping pinned shortcuts at the
+    /// top whatever the sort order.
+    func togglePin(_ id: String) {
+        guard let edited = TextShortcuts.togglingPin(of: id, in: shortcuts, sort: sort) else { return }
         edit(edited)
+    }
+
+    func delete(pinned: Bool, at offsets: IndexSet) {
+        var pinnedItems = shortcuts.filter(\.pinned)
+        var unpinnedItems = shortcuts.filter { !$0.pinned }
+        if pinned {
+            pinnedItems.remove(atOffsets: offsets)
+        } else {
+            unpinnedItems.remove(atOffsets: offsets)
+        }
+        edit(pinnedItems + unpinnedItems)
+    }
+
+    func move(pinned: Bool, from offsets: IndexSet, to destination: Int) {
+        var pinnedItems = shortcuts.filter(\.pinned)
+        var unpinnedItems = shortcuts.filter { !$0.pinned }
+        if pinned {
+            pinnedItems.move(fromOffsets: offsets, toOffset: destination)
+        } else {
+            unpinnedItems.move(fromOffsets: offsets, toOffset: destination)
+        }
+        edit(pinnedItems + unpinnedItems)
     }
 
     /// A computer's home reported when its copy was edited.
@@ -443,6 +474,7 @@ final class ShortcutStore {
         let actions = step(&sync)
         if sync.local != before {
             if shortcuts != sync.local.shortcuts { shortcuts = sync.local.shortcuts }
+            if sort != sync.local.sort { sort = sync.local.sort }
             persist()
         }
         if !actions.isEmpty { perform?(actions) }

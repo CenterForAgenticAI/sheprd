@@ -9,6 +9,7 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         title: title.into(),
         text: text.into(),
         uses: 0,
+        pinned: false,
     }
 }
 
@@ -18,6 +19,17 @@ fn used(id: &str, title: &str, text: &str, uses: u64) -> TextShortcut {
         title: title.into(),
         text: text.into(),
         uses,
+        pinned: false,
+    }
+}
+
+fn pinned(id: &str, title: &str, text: &str, uses: u64) -> TextShortcut {
+    TextShortcut {
+        id: id.into(),
+        title: title.into(),
+        text: text.into(),
+        uses,
+        pinned: true,
     }
 }
 
@@ -89,17 +101,18 @@ fn the_host_script_runs_the_subcommand_without_installing() {
 }
 
 #[test]
-fn the_editor_saves_in_place_preserving_uses_and_deletes() {
+fn the_editor_saves_in_place_preserving_uses_and_pin_and_deletes() {
     let list = vec![
-        used("a", "", "one", 3),
+        pinned("a", "", "one", 3),
         used("b", "", "two", 2),
         used("c", "", "three", 0),
     ];
     let ids = |list: &[TextShortcut]| list.iter().map(|own| own.id.clone()).collect::<Vec<_>>();
-    let saved = with_saved(&list, shortcut("b", "Two", "two!"));
+    let saved = with_saved(&list, shortcut("a", "One", "one!"));
     assert_eq!(ids(&saved), ["a", "b", "c"]);
-    assert_eq!(saved[1].title, "Two");
-    assert_eq!(saved[1].uses, 2, "editing keeps the shortcut's use count");
+    assert_eq!(saved[0].title, "One");
+    assert_eq!(saved[0].uses, 3, "editing keeps the shortcut's use count");
+    assert!(saved[0].pinned, "editing keeps the shortcut's pinned state");
     assert_eq!(
         ids(&with_saved(&list, shortcut("d", "", "four"))),
         ["a", "b", "c", "d"]
@@ -109,48 +122,54 @@ fn the_editor_saves_in_place_preserving_uses_and_deletes() {
 }
 
 #[test]
-fn an_older_daemon_stripping_uses_keeps_local_counts_only_after_proven() {
-    let offered = TextShortcuts::new([used("b", "", "two", 4), used("a", "", "one", 1)], 100);
+fn an_older_daemon_stripping_metadata_keeps_local_state_only_after_proven() {
+    let offered = TextShortcuts::with_sort(
+        [pinned("b", "", "two", 4), used("a", "", "one", 1)],
+        ShortcutSort::Manual,
+        100,
+    );
     let stripped_same =
         TextShortcuts::new([shortcut("b", "", "two"), shortcut("a", "", "one")], 100);
-    // Before proving the daemon drops uses, an in-flight all-zero reply from
-    // an older exchange must re-offer a newer local count rather than
+    // Before proving the daemon drops metadata, an in-flight stripped reply
+    // from an older exchange must re-offer a newer local edit rather than
     // acknowledging it.
-    let newer_local = TextShortcuts::new([used("b", "", "two", 5), used("a", "", "one", 1)], 200);
-    assert!(!update_drops_uses(false, None, &stripped_same));
+    let newer_local = TextShortcuts::with_sort(
+        [pinned("b", "", "two", 5), used("a", "", "one", 1)],
+        ShortcutSort::Manual,
+        200,
+    );
+    assert!(!update_drops_metadata(false, None, &stripped_same));
     assert_eq!(
         settle(&newer_local, 100, stripped_same.clone(), None, false, NOW),
         Settled::Again
     );
-    assert!(!acknowledges(
-        &stripped_same.shortcuts,
-        &newer_local.shortcuts,
-        false,
-        false
-    ));
+    assert!(!acknowledges(&stripped_same, &newer_local, false, false));
 
-    // A refusal with a strictly newer timestamp does not prove `drops_uses`.
+    // A refusal with a strictly newer timestamp does not prove `drops_metadata`.
     let stripped_newer =
         TextShortcuts::new([shortcut("b", "", "two"), shortcut("a", "", "one")], 200);
-    assert!(!update_drops_uses(false, Some(&offered), &stripped_newer));
+    assert!(!update_drops_metadata(
+        false,
+        Some(&offered),
+        &stripped_newer
+    ));
 
-    // Accepting an offer with non-zero uses and answering with stripped zeros
-    // proves the daemon drops uses.
-    let drops = update_drops_uses(false, Some(&offered), &stripped_same);
+    // Accepting an offer with metadata and answering with stripped entries
+    // proves the daemon drops metadata.
+    let drops = update_drops_metadata(false, Some(&offered), &stripped_same);
     assert!(drops);
     assert_eq!(
         settle(&offered, 100, stripped_same.clone(), None, drops, NOW),
         Settled::Keep
     );
-    assert!(acknowledges(
-        &stripped_same.shortcuts,
-        &offered.shortcuts,
-        true,
-        drops
-    ));
+    assert!(acknowledges(&stripped_same, &offered, true, drops));
     assert_eq!(
         settle(&offered, 100, stripped_newer, None, drops, NOW),
-        Settled::Raise(TextShortcuts::new(offered.shortcuts.clone(), 200))
+        Settled::Raise(TextShortcuts::with_sort(
+            offered.shortcuts.clone(),
+            ShortcutSort::Manual,
+            200,
+        ))
     );
 
     // Even once proven, an older reply from `offered_ms = 100` cannot settle
@@ -159,15 +178,10 @@ fn an_older_daemon_stripping_uses_keeps_local_counts_only_after_proven() {
         settle(&newer_local, 100, stripped_same.clone(), None, drops, NOW),
         Settled::Again
     );
-    assert!(!acknowledges(
-        &stripped_same.shortcuts,
-        &newer_local.shortcuts,
-        false,
-        drops
-    ));
+    assert!(!acknowledges(&stripped_same, &newer_local, false, drops));
 
-    // Seeing non-zero uses clears `drops_uses` (e.g. after daemon upgrade).
-    assert!(!update_drops_uses(true, Some(&offered), &offered));
+    // Seeing metadata clears `drops_metadata` (e.g. after daemon upgrade).
+    assert!(!update_drops_metadata(true, Some(&offered), &offered));
 }
 
 #[test]

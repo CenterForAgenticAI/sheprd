@@ -64,11 +64,13 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                         title: shortcut.title.clone(),
                         text: shortcut.text.clone(),
                         uses: shortcut.uses,
+                        pinned: shortcut.pinned,
                     },
                 ));
             Response::Chat {
                 reply: Reply::Shortcuts {
                     shortcuts,
+                    sort: list.sort,
                     updated_ms: list.updated_ms,
                     complete,
                 },
