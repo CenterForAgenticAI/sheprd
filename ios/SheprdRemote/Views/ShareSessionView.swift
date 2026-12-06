@@ -8,27 +8,43 @@ import UIKit
 /// can stop any share of the chat.
 struct ShareSessionView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     let key: PaneKey
 
     @State private var choice = SessionShare.Choice()
     @State private var overview: SessionShare.Overview?
+    @State private var overviewGeneration = 0
     @State private var preview: SessionShare.Preview?
+    @State private var cardApproval: SessionShare.CardApproval?
+    @State private var previewNonce = 0
     @State private var previewing = false
     @State private var created: SessionShare.Created?
+    @State private var createdCardRequested: SessionShare.Card = .none
     @State private var creating = false
     @State private var stopping: Set<UUID> = []
     @State private var copied = false
     @State private var problem: String?
+    @State private var previewProblem: String?
 
-    /// The parts of the choice the preview depends on; the card token is
-    /// what the preview answers, not part of the question.
+    /// The parts of the choice the preview depends on, plus a nonce to force a
+    /// fresh preview after a single-use card token is consumed or expires.
     private var previewKey: [String] {
-        [choice.history.rawValue, "\(choice.includeTools)", choice.card.rawValue, "\(choice.lifetimeSecs)"]
+        [
+            choice.history.rawValue,
+            "\(choice.includeTools)",
+            choice.card.rawValue,
+            "\(choice.lifetimeSecs)",
+            "\(previewNonce)",
+        ]
     }
 
     private var canCreate: Bool {
         overview?.relay != nil && !creating && !previewing
-            && (choice.card == .none || preview?.card?.token != nil)
+            && (choice.card == .none || cardApproval?.usableToken() != nil)
+    }
+
+    private var displayedProblem: String? {
+        problem ?? previewProblem
     }
 
     var body: some View {
@@ -101,13 +117,32 @@ struct ShareSessionView: View {
                 }
             }
 
-            if let problem {
-                Section { Text(problem).font(.footnote).foregroundStyle(.red) }
+            if let displayedProblem {
+                Section { Text(displayedProblem).font(.footnote).foregroundStyle(.red) }
             }
         }
         .navigationTitle("Share This Session")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await loadOverview() }
+        .refreshable {
+            await refreshOverview(reportErrors: true)
+            if preview == nil || (choice.card != .none && cardApproval?.usableToken() == nil) {
+                refreshPreview()
+            }
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            await refreshOverview(reportErrors: overview == nil)
+            refreshCardIfExpired()
+            #if DEBUG
+            if key == .sample { return }
+            #endif
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                if Task.isCancelled { break }
+                await refreshOverview(reportErrors: false)
+                refreshCardIfExpired()
+            }
+        }
         .task(id: previewKey) { await loadPreview() }
     }
 
@@ -135,7 +170,11 @@ struct ShareSessionView: View {
         } header: {
             Text("One-time invitation link")
         } footer: {
-            Text("Anyone with this link can view this session until it expires.")
+            if createdCardRequested != .none, created.share.card == .none {
+                Text("This link was created without a preview image. Anyone with this link can view this session until it expires.")
+            } else {
+                Text("Anyone with this link can view this session until it expires.")
+            }
         }
     }
 
@@ -146,7 +185,11 @@ struct ShareSessionView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(share.viewers == 1 ? "1 watching" : "\(share.viewers) watching")
                         Text(Self.describe(share)).font(.caption).foregroundStyle(.secondary)
-                        Text("Ends \(share.expires, style: .relative)").font(.caption).foregroundStyle(.secondary)
+                        if share.expires > Date() {
+                            Text("Ends \(share.expires, style: .relative)").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text("Expiring…").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     if stopping.contains(share.share) {
@@ -178,6 +221,9 @@ struct ShareSessionView: View {
                         .aspectRatio(contentMode: .fit)
                         .clipShape(.rect(cornerRadius: 10))
                         .accessibilityLabel("Link preview image")
+                    if previewing {
+                        HStack { ProgressView(); Text("Refreshing link preview…").foregroundStyle(.secondary) }
+                    }
                 } else if previewing {
                     HStack { ProgressView(); Text("Drawing the link preview…").foregroundStyle(.secondary) }
                 } else if preview != nil {
@@ -226,22 +272,54 @@ struct ShareSessionView: View {
 
     // MARK: Actions
 
-    private func loadOverview() async {
+    private func refreshOverview(reportErrors: Bool) async {
         #if DEBUG
         if key == .sample { overview = .sample; return }
         #endif
+        overviewGeneration += 1
+        let generation = overviewGeneration
         do {
-            overview = try await model.fleet.shareOverview(key)
+            let loaded = try await model.fleet.shareOverview(key)
+            guard generation == overviewGeneration, !Task.isCancelled else { return }
+            overview = loaded
+            if !creating, let current = created,
+               !loaded.active.contains(where: { $0.share == current.share.share }) {
+                created = nil
+            }
+            if reportErrors { problem = nil }
         } catch {
-            problem = error.localizedDescription
+            guard generation == overviewGeneration, !Task.isCancelled else { return }
+            if reportErrors { problem = error.localizedDescription }
         }
+    }
+
+    private func refreshCardIfExpired() {
+        guard choice.card != .none, !creating, !previewing,
+              let approval = cardApproval, approval.usableToken() == nil else {
+            return
+        }
+        refreshPreview()
+    }
+
+    private func refreshPreview() {
+        cardApproval = nil
+        previewNonce += 1
     }
 
     private func loadPreview() async {
         #if DEBUG
-        if key == .sample { preview = .sample(choice); return }
+        if key == .sample {
+            preview = .sample(choice)
+            cardApproval = choice.card == .none
+                ? nil
+                : SessionShare.CardApproval(token: "sample", fetchedAt: .now)
+            previewProblem = nil
+            previewing = false
+            return
+        }
         #endif
         previewing = true
+        cardApproval = nil
         // Waits for the picks to settle before asking the computer.
         try? await Task.sleep(for: .milliseconds(150))
         if Task.isCancelled { return }
@@ -251,39 +329,66 @@ struct ShareSessionView: View {
             let answer = try await model.fleet.sharePreview(key, choice: asked)
             if Task.isCancelled { return }
             preview = answer
-            problem = nil
+            cardApproval = answer.card?.token.flatMap { token in
+                token.isEmpty ? nil : SessionShare.CardApproval(token: token, fetchedAt: .now)
+            }
+            previewProblem = nil
         } catch {
             if Task.isCancelled { return }
             preview = nil
-            problem = error.localizedDescription
+            cardApproval = nil
+            previewProblem = error.localizedDescription
         }
         previewing = false
     }
 
     private func create() {
+        guard !creating else { return }
+        let requestedCard = choice.card
+        let cardToken: String?
+        if requestedCard != .none {
+            guard let token = cardApproval?.usableToken() else {
+                // Token aged past its lifetime before the tap; fetch a fresh preview first.
+                refreshPreview()
+                return
+            }
+            cardApproval?.consumed = true
+            cardToken = token
+        } else {
+            cardToken = nil
+        }
         creating = true
         copied = false
+        problem = nil
         var asked = choice
-        asked.cardToken = choice.card == .none ? nil : preview?.card?.token
+        asked.cardToken = cardToken
         Task {
             do {
                 created = try await model.fleet.createShare(key, choice: asked)
+                createdCardRequested = requestedCard
                 problem = nil
-                await loadOverview()
+                await refreshOverview(reportErrors: false)
             } catch {
                 problem = error.localizedDescription
             }
             creating = false
+            // The daemon consumes each card token once; refresh the preview so a
+            // second link with the same choices gets a fresh approved image.
+            if cardToken != nil, choice.card == requestedCard, cardApproval?.consumed == true {
+                refreshPreview()
+            }
         }
     }
 
     private func stop(_ share: SessionShare.Summary) {
+        guard !stopping.contains(share.share) else { return }
         stopping.insert(share.share)
+        problem = nil
         Task {
             do {
                 try await model.fleet.stopShare(share.share, on: key.device)
                 if created?.share.share == share.share { created = nil }
-                await loadOverview()
+                await refreshOverview(reportErrors: false)
             } catch {
                 problem = error.localizedDescription
             }

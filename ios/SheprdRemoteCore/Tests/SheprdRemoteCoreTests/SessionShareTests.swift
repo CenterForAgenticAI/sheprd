@@ -53,4 +53,18 @@ import Testing
         let link = try JSONDecoder().decode(SessionShare.Created.self, from: Data(created.utf8))
         #expect(link.link == "https://relay.example/share/x#s")
     }
+
+    @Test func aCardTokenIsUsableOnceAndExpiresBeforeDaemonTtl() {
+        let fetched = Date(timeIntervalSince1970: 1_000)
+        var approval = SessionShare.CardApproval(token: "tok-1", fetchedAt: fetched)
+        #expect(approval.usableToken(at: fetched) == "tok-1")
+        #expect(approval.usableToken(at: fetched.addingTimeInterval(SessionShare.cardTokenLifetime - 1)) == "tok-1")
+        #expect(approval.usableToken(at: fetched.addingTimeInterval(SessionShare.cardTokenLifetime)) == nil)
+
+        approval.consumed = true
+        #expect(approval.usableToken(at: fetched) == nil)
+
+        let empty = SessionShare.CardApproval(token: "", fetchedAt: fetched)
+        #expect(empty.usableToken(at: fetched) == nil)
+    }
 }

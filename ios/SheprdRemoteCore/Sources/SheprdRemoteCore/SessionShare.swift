@@ -20,6 +20,34 @@ public enum SessionShare {
     /// The lengths the desktop offers, in seconds.
     public static let lifetimes: [Int] = [15 * 60, 60 * 60, 6 * 60 * 60, 12 * 60 * 60]
 
+    /// How long a previewed card token stays usable before the client refreshes it.
+    /// The daemon holds approved tokens for 15 minutes; refreshing a minute early
+    /// avoids submitting a token that expires in transit.
+    public static let cardTokenLifetime: TimeInterval = 14 * 60
+
+    /// Tracks a single-use, time-limited card token returned by a preview.
+    public struct CardApproval: Equatable, Sendable {
+        public let token: String
+        public let fetchedAt: Date
+        public var consumed: Bool
+
+        public init(token: String, fetchedAt: Date, consumed: Bool = false) {
+            self.token = token
+            self.fetchedAt = fetchedAt
+            self.consumed = consumed
+        }
+
+        /// The token to send when creating a share, or `nil` once it has been
+        /// consumed or aged past `SessionShare.cardTokenLifetime`.
+        public func usableToken(at now: Date = .now) -> String? {
+            guard !consumed, !token.isEmpty,
+                  now.timeIntervalSince(fetchedAt) < SessionShare.cardTokenLifetime else {
+                return nil
+            }
+            return token
+        }
+    }
+
     /// What the person chose for a share, sent for its preview and to create it.
     public struct Choice: Codable, Equatable, Sendable {
         public var history: History
