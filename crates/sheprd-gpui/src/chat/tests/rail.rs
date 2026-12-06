@@ -111,8 +111,33 @@ fn classic_rail_mode_keeps_the_native_rust_rail(cx: &mut TestAppContext) {
     });
     let program = Program::new();
     let work = vec![activity("shell", ActivityKind::Shell, true)];
-    let mut stream = attach_with(&view, &program, snapshot(work, false), cx);
+    let ServerMessage::Snapshot {
+        cursor,
+        mut transcript,
+    } = snapshot(work, false)
+    else {
+        unreachable!("snapshot returns a Snapshot");
+    };
+    transcript.plan = vec![
+        sheprd_chat_protocol::PlanEntry {
+            content: "Audit rail".into(),
+            priority: Default::default(),
+            status: sheprd_chat_protocol::PlanStatus::Completed,
+        },
+        sheprd_chat_protocol::PlanEntry {
+            content: "Polish badges".into(),
+            priority: Default::default(),
+            status: sheprd_chat_protocol::PlanStatus::InProgress,
+        },
+    ];
+    let mut stream = attach_with(
+        &view,
+        &program,
+        ServerMessage::Snapshot { cursor, transcript },
+        cx,
+    );
     assert!(cx.debug_bounds("chat-rail").is_some());
+    assert!(cx.debug_bounds("chat-plan-progress").is_some());
     assert!(cx.debug_bounds("chat-rail-section-1").is_some());
     let stop = cx.debug_bounds("chat-rail-stop-shell").unwrap();
     cx.simulate_click(stop.center(), Modifiers::default());
@@ -157,4 +182,46 @@ fn a_custom_luau_chat_rail_mod_replaces_the_rail(cx: &mut TestAppContext) {
     let _stream = attach_with(&view, &program, snapshot(work, false), cx);
     assert!(cx.debug_bounds("chat-rail").is_some());
     assert!(cx.debug_bounds("custom-rail-marker").is_some());
+
+    // Disabling that custom mod stops its worker and falls back to classic.
+    view.update(cx, |window, _| {
+        window.config.mods.disabled.push("custom-rail".into());
+    });
+    poll(&view, &program, cx);
+    assert!(cx.debug_bounds("custom-rail-marker").is_none());
+    assert!(cx.debug_bounds("chat-rail").is_some());
+}
+
+#[gpui::test]
+fn a_custom_rail_returning_nil_keeps_the_running_table_accessible(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let custom = dir.path().join("quiet-rail");
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(
+        custom.join("mod.toml"),
+        "name = \"quiet-rail\"\napi = 1\nplaces = [\"chat_rail\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        custom.join("main.luau"),
+        "return herdr.mod { watch = { \"chat\" }, view = function() return nil end }\n",
+    )
+    .unwrap();
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |window, _| {
+        window.mods = crate::mods::Mods::in_dir(dir.path().to_path_buf());
+        window.config.chat.rail = crate::config::ChatRailMode::Mod("quiet-rail".into());
+    });
+    let program = Program::new();
+    let work = vec![activity("shell", ActivityKind::Shell, false)];
+    let _stream = attach_with(&view, &program, snapshot(work, false), cx);
+    assert!(cx.debug_bounds("chat-rail").is_none());
+    let row = cx.debug_bounds("chat-running").unwrap();
+    cx.simulate_click(row.center(), Modifiers::default());
+    poll(&view, &program, cx);
+    assert!(
+        cx.debug_bounds("chat-running-table").is_some(),
+        "when a custom rail hides itself, the running-work fallback table stays accessible"
+    );
 }

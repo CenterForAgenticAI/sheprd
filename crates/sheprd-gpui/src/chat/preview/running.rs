@@ -16,8 +16,7 @@ pub(super) fn rail_mode() -> crate::config::ChatRailMode {
 }
 
 pub(super) fn rail_ready(view: &crate::SheprdWindow, pane: &str) -> bool {
-    view.config.chat.rail == crate::config::ChatRailMode::Classic
-        || view.mods.chat_rail.tree(pane).is_some()
+    !view.chat_rail_uses_luau() || view.mods.chat_rail.tree(pane).is_some()
 }
 
 pub(super) fn configure_theme(view: &mut crate::SheprdWindow, light: bool) -> anyhow::Result<()> {

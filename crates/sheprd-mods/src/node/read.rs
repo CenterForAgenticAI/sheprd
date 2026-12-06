@@ -86,6 +86,8 @@ impl Reader {
                         .unwrap_or(Align::Stretch),
                     id: props.element_id()?,
                     action: props.optional_action()?,
+                    expanded: props.bool("expanded")?,
+                    aria_label: props.text("aria_label", MAX_TEXT)?,
                     children: Vec::new(),
                 };
                 let children = self.children(&mut props, depth)?;
@@ -136,6 +138,7 @@ impl Reader {
                     action: props.action()?,
                     disabled: props.bool("disabled")?.unwrap_or(false),
                     id: props.element_id()?,
+                    aria_label: props.text("aria_label", MAX_TEXT)?,
                 })
             }
             Element::Progress => Node::Progress(Progress {
@@ -368,11 +371,12 @@ impl Props {
 
     fn https_url(&mut self, key: &str) -> Found<String> {
         let url = self.required_text(key, MAX_URL)?;
-        if !url.starts_with("https://") {
+        if !url.starts_with("https://") || url.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
             return Err((
                 self.at(key),
                 Problem::Expected {
-                    expected: "an https:// URL",
+                    expected: "an https:// URL without whitespace or control characters",
                 },
             ));
         }

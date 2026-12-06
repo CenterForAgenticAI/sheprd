@@ -305,7 +305,7 @@ impl SheprdWindow {
             cx.notify();
         }
         if self.mods.wants_state(now) {
-            let state = self.mods_state(cx);
+            let state = self.mods_state(window, cx);
             self.mods.offer(state, now);
         }
         let polled = self.mods.poll(&self.config.mods);
@@ -320,7 +320,20 @@ impl SheprdWindow {
         }
     }
 
-    /// Synchronizes the Luau chat rail worker with `[chat] rail` and active
+    /// Whether the active `[chat] rail` setting runs a Luau rail worker.
+    /// A custom mod turned off via `[mods] enabled = false` or `[mods] disabled`
+    /// stops its worker and falls back to the classic native rail.
+    pub(crate) fn chat_rail_uses_luau(&self) -> bool {
+        match &self.config.chat.rail {
+            crate::config::ChatRailMode::Classic => false,
+            crate::config::ChatRailMode::Luau => true,
+            crate::config::ChatRailMode::Mod(name) => {
+                self.config.mods.enabled && !self.config.mods.disabled.contains(name)
+            }
+        }
+    }
+
+    /// Synchronizes the Luau chat rail worker with `[chat] rail` and visible
     /// chat panes, draining any updated trees or click effects.
     pub(crate) fn poll_chat_rail(
         &mut self,
@@ -330,23 +343,36 @@ impl SheprdWindow {
         let source = match &self.config.chat.rail {
             crate::config::ChatRailMode::Classic => None,
             crate::config::ChatRailMode::Luau => Some(chat_rail::RailSource::Builtin),
-            crate::config::ChatRailMode::Mod(name) => self
-                .mods
-                .dir()
-                .map(|dir| chat_rail::RailSource::Dir(dir.join(name))),
+            crate::config::ChatRailMode::Mod(name) => {
+                if !self.config.mods.enabled || self.config.mods.disabled.contains(name) {
+                    None
+                } else {
+                    self.mods
+                        .dir()
+                        .map(|dir| chat_rail::RailSource::Dir(dir.join(name)))
+                }
+            }
         };
         let mut changed = self.mods.chat_rail.sync(source);
-        if self.config.chat.rail != crate::config::ChatRailMode::Classic {
+        if self.chat_rail_uses_luau() {
             let now_ms = crate::chat::now_ms();
-            let panes = self
-                .chats
-                .panes()
-                .filter(|chat| chat.available())
-                .map(|chat| {
-                    (
-                        chat.target.pane_id.clone(),
-                        self.chat_mod_state(chat, now_ms, cx),
-                    )
+            let on_screen = self.on_screen_chat_panes(cx);
+            let painted = self.chat_turns.panes();
+            let focused = self.focused_chat_pane_id(window, cx);
+            let mut visible = Vec::new();
+            for pane_id in focused.into_iter().chain(on_screen).chain(painted) {
+                if visible.len() >= chat_rail::MAX_PANES {
+                    break;
+                }
+                if !visible.contains(&pane_id) {
+                    visible.push(pane_id);
+                }
+            }
+            let panes = visible
+                .into_iter()
+                .filter_map(|pane_id| {
+                    let chat = self.chats.pane(&pane_id).filter(|chat| chat.available())?;
+                    Some((pane_id, self.chat_mod_state(chat, now_ms, cx)))
                 })
                 .collect();
             self.mods.chat_rail.offer(panes);
@@ -394,6 +420,17 @@ impl SheprdWindow {
         }
     }
 
+    /// Validates a mod-supplied `https://` URL through [`crate::browser::WebUrl`]
+    /// before handing it to the OS URL opener.
+    pub(crate) fn open_mod_external_url(&self, url: &str, cx: &mut gpui::Context<Self>) {
+        let Ok(parsed) = crate::browser::WebUrl::try_from(url) else {
+            return;
+        };
+        if parsed.as_str().starts_with("https://") {
+            cx.open_url(parsed.as_str());
+        }
+    }
+
     fn run_chat_rail_effect(
         &mut self,
         pane_id: Option<&str>,
@@ -406,7 +443,7 @@ impl SheprdWindow {
             chat_rail::RailEffect::ChatInspect(call_id) => {
                 let target = pane_id
                     .map(str::to_owned)
-                    .or_else(|| self.focused_chat_pane_id());
+                    .or_else(|| self.focused_chat_pane_id(window, cx));
                 if let Some(pane) = target {
                     self.go_to_chat_call(&pane, &call_id, cx);
                 }
@@ -414,23 +451,18 @@ impl SheprdWindow {
             chat_rail::RailEffect::ChatStop(call_id) => {
                 let target = pane_id
                     .map(str::to_owned)
-                    .or_else(|| self.focused_chat_pane_id());
+                    .or_else(|| self.focused_chat_pane_id(window, cx));
                 if let Some(pane) = target {
                     self.stop_chat_activity(&pane, &call_id, cx);
                 }
             }
-            chat_rail::RailEffect::OpenUrl(url) => {
-                if url.starts_with("https://") {
-                    cx.open_url(&url);
-                }
-            }
+            chat_rail::RailEffect::OpenUrl(url) => self.open_mod_external_url(&url, cx),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn chat_rail_pending(&self) -> bool {
-        self.config.chat.rail != crate::config::ChatRailMode::Classic
-            && self.mods.chat_rail.is_pending()
+        self.chat_rail_uses_luau() && self.mods.chat_rail.is_pending()
     }
 }
 

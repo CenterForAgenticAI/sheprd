@@ -7,6 +7,13 @@ local ui = require("@herdr/ui")
 local MAX_ROWS = 24
 local AUTO_SHOW_ENDED = 5
 
+local function label_or(value, fallback)
+	if type(value) == "string" and value ~= "" then
+		return value
+	end
+	return fallback
+end
+
 local function heading(text)
 	return ui.text({ text = text, weight = "bold", tone = "muted", size = "small" })
 end
@@ -19,12 +26,14 @@ local function is_folded(state, key, auto_fold)
 	return auto_fold
 end
 
-local function section_header(id, key, title, badge_text, badge_tone, subtitle)
+local function section_header(id, key, title, badge_text, badge_tone, subtitle, folded)
 	local row = ui.row({
 		id = id,
 		gap = "small",
 		align = "center",
-		msg = { toggle_section = key },
+		expanded = not folded,
+		aria_label = title,
+		msg = { toggle_section = key, folded = folded },
 		heading(title),
 		ui.spacer(),
 	})
@@ -35,15 +44,15 @@ local function section_header(id, key, title, badge_text, badge_tone, subtitle)
 	return row
 end
 
-local function status_badge(item, running_word)
+local function status_badge(item, running_word, labels)
 	if item.state == "running" then
 		return ui.badge({ text = running_word, tone = "accent" })
 	elseif item.state == "finished" then
-		return ui.badge({ text = "done", tone = "success" })
+		return ui.badge({ text = label_or(labels.done, "done"), tone = "success" })
 	elseif item.state == "failed" then
-		return ui.badge({ text = "failed", tone = "danger" })
+		return ui.badge({ text = label_or(labels.failed, "failed"), tone = "danger" })
 	else
-		return ui.badge({ text = "stopped", tone = "muted" })
+		return ui.badge({ text = label_or(labels.stopped, "stopped"), tone = "muted" })
 	end
 end
 
@@ -60,7 +69,7 @@ local function running_subtext(item)
 	return nil
 end
 
-local function activity_row(item, icon_name, running_word, read_only)
+local function activity_row(item, icon_name, running_word, read_only, labels)
 	local row = ui.row({
 		gap = "small",
 		align = "center",
@@ -72,7 +81,7 @@ local function activity_row(item, icon_name, running_word, read_only)
 			truncate = true,
 		}),
 		ui.spacer(),
-		status_badge(item, running_word),
+		status_badge(item, running_word, labels),
 	})
 	if item.state == "running" and item.stoppable and not read_only then
 		table.insert(
@@ -81,6 +90,7 @@ local function activity_row(item, icon_name, running_word, read_only)
 				id = "chat-rail-stop-" .. item.call_id,
 				name = "stop",
 				tone = "danger",
+				aria_label = label_or(item.stop_label, "Stop " .. item.label),
 				stop = item.call_id,
 			})
 		)
@@ -101,6 +111,7 @@ local function plan_section(state, chat)
 	if total == 0 then
 		return nil
 	end
+	local labels = chat.labels or {}
 	local done = 0
 	local active_step = nil
 	for _, step in chat.plan do
@@ -119,10 +130,11 @@ local function plan_section(state, chat)
 		section_header(
 			"chat-rail-section-3",
 			"plan",
-			"TODO",
+			label_or(labels.plan, "TODO"),
 			tostring(done) .. "/" .. tostring(total),
 			badge_tone,
-			if folded then active_step else nil
+			if folded then active_step else nil,
+			folded
 		)
 	)
 	table.insert(section, ui.progress({ value = done / total, tone = "success" }))
@@ -165,7 +177,11 @@ local function plan_section(state, chat)
 		if total > MAX_ROWS then
 			table.insert(
 				body,
-				ui.text({ text = "+" .. tostring(total - MAX_ROWS) .. " more", tone = "muted", size = "small" })
+				ui.text({
+					text = label_or(labels.plan_more, "+" .. tostring(total - MAX_ROWS) .. " more"),
+					tone = "muted",
+					size = "small",
+				})
 			)
 		end
 		table.insert(section, body)
@@ -178,11 +194,20 @@ local function pull_requests_section(state, chat)
 	if total == 0 then
 		return nil
 	end
+	local labels = chat.labels or {}
 	local folded = is_folded(state, "pull_requests", chat.busy)
 	local section = ui.column({ gap = "small" })
 	table.insert(
 		section,
-		section_header("chat-rail-section-5", "pull_requests", "PULL REQUESTS", tostring(total), "muted", nil)
+		section_header(
+			"chat-rail-section-5",
+			"pull_requests",
+			label_or(labels.pull_requests, "PULL REQUESTS"),
+			tostring(total),
+			"muted",
+			nil,
+			folded
+		)
 	)
 	if not folded then
 		local body = ui.column({ id = "chat-pull-requests", gap = "small" })
@@ -207,7 +232,11 @@ local function pull_requests_section(state, chat)
 		if total > MAX_ROWS then
 			table.insert(
 				body,
-				ui.text({ text = "+" .. tostring(total - MAX_ROWS) .. " more", tone = "muted", size = "small" })
+				ui.text({
+					text = label_or(labels.pull_requests_more, "+" .. tostring(total - MAX_ROWS) .. " more"),
+					tone = "muted",
+					size = "small",
+				})
 			)
 		end
 		table.insert(section, body)
@@ -215,10 +244,23 @@ local function pull_requests_section(state, chat)
 	return section
 end
 
-local function work_section(state, chat, items, key, section_id, title, icon_name, running_word)
+local function work_section(
+	state,
+	chat,
+	items,
+	key,
+	section_id,
+	title,
+	summary_label,
+	ended_label,
+	more_label,
+	icon_name,
+	running_word
+)
 	if #items == 0 then
 		return nil
 	end
+	local labels = chat.labels or {}
 	local running = {}
 	local ended = {}
 	for _, item in items do
@@ -230,13 +272,16 @@ local function work_section(state, chat, items, key, section_id, title, icon_nam
 	end
 
 	local folded = is_folded(state, key, false)
-	local badge_text = if #running > 0 then tostring(#running) .. " running" else tostring(#ended) .. " ended"
+	local fallback_summary = if #running > 0
+		then tostring(#running) .. " running"
+		else tostring(#ended) .. " ended"
+	local badge_text = label_or(summary_label, fallback_summary)
 	local badge_tone = if #running > 0 then "accent" else "muted"
 	local section = ui.column({ gap = "small" })
-	table.insert(section, section_header(section_id, key, title, badge_text, badge_tone, nil))
+	table.insert(section, section_header(section_id, key, title, badge_text, badge_tone, nil, folded))
 	if not folded then
 		for _, item in running do
-			table.insert(section, activity_row(item, icon_name, running_word, chat.read_only))
+			table.insert(section, activity_row(item, icon_name, running_word, chat.read_only, labels))
 		end
 		if #ended > 0 then
 			local auto_show = #running == 0 and #ended <= AUTO_SHOW_ENDED
@@ -245,18 +290,21 @@ local function work_section(state, chat, items, key, section_id, title, icon_nam
 				show_ended = auto_show
 			end
 			if #running > 0 or #ended > AUTO_SHOW_ENDED then
+				local fold_text = label_or(ended_label, tostring(#ended) .. " ended")
 				table.insert(
 					section,
 					ui.row({
 						gap = "small",
 						align = "center",
-						msg = { toggle_ended = key },
+						expanded = show_ended,
+						aria_label = fold_text,
+						msg = { toggle_ended = key, shown = show_ended },
 						ui.icon({
 							name = if show_ended then "chevron-down" else "chevron-right",
 							tone = "muted",
 						}),
 						ui.text({
-							text = tostring(#ended) .. " ended",
+							text = fold_text,
 							tone = "muted",
 							size = "small",
 						}),
@@ -266,13 +314,13 @@ local function work_section(state, chat, items, key, section_id, title, icon_nam
 			if show_ended then
 				local shown = math.min(#ended, MAX_ROWS)
 				for i = 1, shown do
-					table.insert(section, activity_row(ended[i], icon_name, running_word, chat.read_only))
+					table.insert(section, activity_row(ended[i], icon_name, running_word, chat.read_only, labels))
 				end
 				if #ended > MAX_ROWS then
 					table.insert(
 						section,
 						ui.text({
-							text = "+" .. tostring(#ended - MAX_ROWS) .. " more",
+							text = label_or(more_label, "+" .. tostring(#ended - MAX_ROWS) .. " more"),
 							tone = "muted",
 							size = "small",
 						})
@@ -289,11 +337,20 @@ local function changed_section(state, chat)
 	if total == 0 then
 		return nil
 	end
+	local labels = chat.labels or {}
 	local folded = is_folded(state, "changed", chat.busy)
 	local section = ui.column({ gap = "small" })
 	table.insert(
 		section,
-		section_header("chat-rail-section-4", "changed", "CHANGED", tostring(total), "muted", nil)
+		section_header(
+			"chat-rail-section-4",
+			"changed",
+			label_or(labels.changed, "CHANGED"),
+			tostring(total),
+			"muted",
+			nil,
+			folded
+		)
 	)
 	if not folded then
 		local body = ui.column({ id = "chat-changed", gap = "small" })
@@ -318,7 +375,11 @@ local function changed_section(state, chat)
 		if total > MAX_ROWS then
 			table.insert(
 				body,
-				ui.text({ text = "+" .. tostring(total - MAX_ROWS) .. " more", tone = "muted", size = "small" })
+				ui.text({
+					text = label_or(labels.changed_more, "+" .. tostring(total - MAX_ROWS) .. " more"),
+					tone = "muted",
+					size = "small",
+				})
 			)
 		end
 		table.insert(section, body)
@@ -340,10 +401,16 @@ return herdr.mod({
 		if type(msg) == "table" then
 			if type(msg.toggle_section) == "string" then
 				local key = msg.toggle_section
-				state.folded[key] = not (state.folded[key] == true)
+				local current = if type(msg.folded) == "boolean"
+					then msg.folded
+					else (state.folded[key] == true)
+				state.folded[key] = not current
 			elseif type(msg.toggle_ended) == "string" then
 				local key = msg.toggle_ended
-				state.ended[key] = not (state.ended[key] == true)
+				local current = if type(msg.shown) == "boolean"
+					then msg.shown
+					else (state.ended[key] == true)
+				state.ended[key] = not current
 			end
 		end
 		return state
@@ -354,6 +421,7 @@ return herdr.mod({
 		if not chat then
 			return nil
 		end
+		local labels = chat.labels or {}
 
 		local sections = {}
 		local function add(section)
@@ -364,10 +432,66 @@ return herdr.mod({
 
 		add(plan_section(state, chat))
 		add(pull_requests_section(state, chat))
-		add(work_section(state, chat, chat.subagents, "subagents", "chat-rail-section-0", "SUB AGENTS", "chevron-right", "working"))
-		add(work_section(state, chat, chat.shells, "shells", "chat-rail-section-1", "SHELLS", "terminal", "running"))
-		add(work_section(state, chat, chat.monitors, "monitors", "chat-rail-section-2", "MONITORS", "pulse", "watching"))
-		add(work_section(state, chat, chat.tasks, "tasks", "chat-rail-section-6", "TASKS", "sparkles", "running"))
+		add(
+			work_section(
+				state,
+				chat,
+				chat.subagents,
+				"subagents",
+				"chat-rail-section-0",
+				label_or(labels.subagents, "SUB AGENTS"),
+				labels.subagents_summary,
+				labels.subagents_ended,
+				labels.subagents_more,
+				"chevron-right",
+				label_or(labels.working, "working")
+			)
+		)
+		add(
+			work_section(
+				state,
+				chat,
+				chat.shells,
+				"shells",
+				"chat-rail-section-1",
+				label_or(labels.shells, "SHELLS"),
+				labels.shells_summary,
+				labels.shells_ended,
+				labels.shells_more,
+				"terminal",
+				label_or(labels.running, "running")
+			)
+		)
+		add(
+			work_section(
+				state,
+				chat,
+				chat.monitors,
+				"monitors",
+				"chat-rail-section-2",
+				label_or(labels.monitors, "MONITORS"),
+				labels.monitors_summary,
+				labels.monitors_ended,
+				labels.monitors_more,
+				"pulse",
+				label_or(labels.watching, "watching")
+			)
+		)
+		add(
+			work_section(
+				state,
+				chat,
+				chat.tasks,
+				"tasks",
+				"chat-rail-section-6",
+				label_or(labels.tasks, "TASKS"),
+				labels.tasks_summary,
+				labels.tasks_ended,
+				labels.tasks_more,
+				"sparkles",
+				label_or(labels.running, "running")
+			)
+		)
 		add(changed_section(state, chat))
 
 		if #sections == 0 then

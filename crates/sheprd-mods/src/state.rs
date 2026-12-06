@@ -72,6 +72,40 @@ pub struct Chat {
     pub tasks: Vec<ChatActivity>,
     pub changed: Vec<ChatChangedFile>,
     pub pull_requests: Vec<ChatPullRequest>,
+    pub labels: ChatLabels,
+}
+
+/// Localized labels supplied by the host for chat rail sections and statuses.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatLabels {
+    pub plan: String,
+    pub pull_requests: String,
+    pub subagents: String,
+    pub shells: String,
+    pub monitors: String,
+    pub tasks: String,
+    pub changed: String,
+    pub working: String,
+    pub running: String,
+    pub watching: String,
+    pub done: String,
+    pub failed: String,
+    pub stopped: String,
+    pub subagents_summary: String,
+    pub shells_summary: String,
+    pub monitors_summary: String,
+    pub tasks_summary: String,
+    pub subagents_ended: String,
+    pub shells_ended: String,
+    pub monitors_ended: String,
+    pub tasks_ended: String,
+    pub plan_more: String,
+    pub pull_requests_more: String,
+    pub subagents_more: String,
+    pub shells_more: String,
+    pub monitors_more: String,
+    pub tasks_more: String,
+    pub changed_more: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +122,7 @@ pub struct ChatActivity {
     pub state: ChatActivityState,
     pub elapsed: String,
     pub stoppable: bool,
+    pub stop_label: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -317,6 +352,40 @@ fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
             Ok(frozen(row))
         })?,
     )?;
+    table.raw_set("labels", chat_labels(lua, &chat.labels)?)?;
+    Ok(frozen(table))
+}
+
+fn chat_labels(lua: &Lua, labels: &ChatLabels) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.raw_set("plan", labels.plan.as_str())?;
+    table.raw_set("pull_requests", labels.pull_requests.as_str())?;
+    table.raw_set("subagents", labels.subagents.as_str())?;
+    table.raw_set("shells", labels.shells.as_str())?;
+    table.raw_set("monitors", labels.monitors.as_str())?;
+    table.raw_set("tasks", labels.tasks.as_str())?;
+    table.raw_set("changed", labels.changed.as_str())?;
+    table.raw_set("working", labels.working.as_str())?;
+    table.raw_set("running", labels.running.as_str())?;
+    table.raw_set("watching", labels.watching.as_str())?;
+    table.raw_set("done", labels.done.as_str())?;
+    table.raw_set("failed", labels.failed.as_str())?;
+    table.raw_set("stopped", labels.stopped.as_str())?;
+    table.raw_set("subagents_summary", labels.subagents_summary.as_str())?;
+    table.raw_set("shells_summary", labels.shells_summary.as_str())?;
+    table.raw_set("monitors_summary", labels.monitors_summary.as_str())?;
+    table.raw_set("tasks_summary", labels.tasks_summary.as_str())?;
+    table.raw_set("subagents_ended", labels.subagents_ended.as_str())?;
+    table.raw_set("shells_ended", labels.shells_ended.as_str())?;
+    table.raw_set("monitors_ended", labels.monitors_ended.as_str())?;
+    table.raw_set("tasks_ended", labels.tasks_ended.as_str())?;
+    table.raw_set("plan_more", labels.plan_more.as_str())?;
+    table.raw_set("pull_requests_more", labels.pull_requests_more.as_str())?;
+    table.raw_set("subagents_more", labels.subagents_more.as_str())?;
+    table.raw_set("shells_more", labels.shells_more.as_str())?;
+    table.raw_set("monitors_more", labels.monitors_more.as_str())?;
+    table.raw_set("tasks_more", labels.tasks_more.as_str())?;
+    table.raw_set("changed_more", labels.changed_more.as_str())?;
     Ok(frozen(table))
 }
 
@@ -328,6 +397,7 @@ fn chat_activity(lua: &Lua, item: &ChatActivity) -> mlua::Result<Table> {
     row.raw_set("state", item.state.name())?;
     row.raw_set("elapsed", item.elapsed.as_str())?;
     row.raw_set("stoppable", item.stoppable)?;
+    row.raw_set("stop_label", item.stop_label.as_str())?;
     Ok(frozen(row))
 }
 

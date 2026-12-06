@@ -97,6 +97,7 @@ fn every_topic_reaches_the_view() {
                 state: ChatActivityState::Running,
                 elapsed: "3s".to_owned(),
                 stoppable: true,
+                stop_label: "Stop explore".to_owned(),
             }],
             shells: Vec::new(),
             monitors: Vec::new(),
@@ -114,6 +115,7 @@ fn every_topic_reaches_the_view() {
                 url: "https://github.com/sheprd-labs/sheprd/pull/42".to_owned(),
                 tone: Some("accent".to_owned()),
             }],
+            labels: ChatLabels::default(),
         }),
     };
     let node = load(&main)
@@ -125,27 +127,34 @@ fn every_topic_reaches_the_view() {
 
 #[test]
 fn chat_rail_place_actions_and_effects_validate() {
-    let manifest = Manifest::parse("name = \"my-rail\"\napi = 1\nplaces = [\"chat_rail\"]\n")
-        .expect("chat_rail place parses");
+    let manifest =
+        Manifest::parse("name = \"my-rail\"\napi = 1\nplaces = [\"chat_rail\"]\n").unwrap();
     assert_eq!(manifest.places, [Place::ChatRail]);
 
     let node = view(
-        "ui.row { id = 'row-1', inspect = 'call-1', \
+        "ui.row { id = 'row-1', expanded = true, aria_label = 'Section', inspect = 'call-1', \
           ui.text { text = 'done', strike = true }, \
-          ui.button { id = 'stop-1', name = 'stop', stop = 'call-1' } }",
+          ui.button { id = 'stop-1', name = 'stop', aria_label = 'Stop work', stop = 'call-1' } }",
     )
-    .expect("row action and strike parse");
+    .unwrap();
     let Node::Row(row) = node else {
         panic!("expected row");
     };
     assert_eq!(row.id.as_deref(), Some("row-1"));
+    assert_eq!(row.expanded, Some(true));
+    assert_eq!(row.aria_label.as_deref(), Some("Section"));
     assert_eq!(row.action, Some(Action::ChatInspect("call-1".to_owned())));
     assert!(matches!(&row.children[0], Node::Text(t) if t.strike));
     assert!(matches!(
         &row.children[1],
         Node::Button(b) if b.id.as_deref() == Some("stop-1")
+            && b.aria_label.as_deref() == Some("Stop work")
             && b.action == Action::ChatStop("call-1".to_owned())
     ));
+
+    // Malformed URLs with whitespace or newlines are refused at parse time.
+    assert!(view("ui.row { open_url = 'https://example.com/a b', ui.text('x') }").is_err());
+    assert!(view("ui.row { open_url = 'https://example.com/a\\nb', ui.text('x') }").is_err());
 
     let mut module = load(
         "local ui = require('@herdr/ui')\n\
@@ -167,5 +176,21 @@ fn chat_rail_place_actions_and_effects_validate() {
             Effect::ChatStop("c2".to_owned()),
             Effect::OpenUrl("https://example.com".to_owned()),
         ]
+    );
+
+    let mut bad_url = load(
+        "local ui = require('@herdr/ui')\n\
+         return herdr.mod {\n\
+           update = function(state, msg)\n\
+             return state, { herdr.open_url('https://example.com/a b') }\n\
+           end,\n\
+           view = function() return ui.text('ok') end\n\
+         }",
+    )
+    .unwrap();
+    assert!(
+        bad_url
+            .update(&Data::String("go".into()), SystemTime::UNIX_EPOCH)
+            .is_err()
     );
 }

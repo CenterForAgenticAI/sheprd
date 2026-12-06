@@ -12,20 +12,23 @@ use crate::{
             short_path,
         },
     },
+    i18n::fl,
     notifications::safe_text,
     pull_request::Tone as PrTone,
     state::ConnectionStatus,
 };
-use gpui::App;
+use gpui::{App, Window};
 use sheprd_chat_protocol::{Activity, ActivityState, PlanStatus};
 use sheprd_client::protocol::AgentStatus as WireStatus;
 use sheprd_mods::{
-    Agent, AgentStatus, Chat, ChatActivity, ChatActivityState, ChatChangedFile, ChatPlanItem,
-    ChatPlanStatus, ChatPullRequest, Focus, Host, State, Tab, Workspace,
+    Agent, AgentStatus, Chat, ChatActivity, ChatActivityState, ChatChangedFile, ChatLabels,
+    ChatPlanItem, ChatPlanStatus, ChatPullRequest, Focus, Host, State, Tab, Workspace,
 };
 
+const RAIL_ROWS: usize = 24;
+
 impl SheprdWindow {
-    pub(crate) fn mods_state(&self, cx: &App) -> State {
+    pub(crate) fn mods_state(&self, window: &Window, cx: &App) -> State {
         let mut state = State::default();
         // A kept workspace's tabs are the app's: the one shown is the
         // active group's.
@@ -110,8 +113,8 @@ impl SheprdWindow {
                 });
             }
         }
-        let focused_pane = self.focused_chat_pane_id();
-        if let Some(chat) = focused_pane
+        if let Some(chat) = self
+            .focused_chat_pane_id(window, cx)
             .as_deref()
             .and_then(|pane_id| self.chats.pane(pane_id))
             .filter(|chat| chat.available())
@@ -121,36 +124,49 @@ impl SheprdWindow {
         state
     }
 
-    /// The focused pane ID when a chat is active in it.
-    pub(crate) fn focused_chat_pane_id(&self) -> Option<String> {
-        let pane_id = self
-            .live
-            .snapshot
-            .as_ref()
-            .and_then(|snapshot| snapshot.focused_pane_id.as_deref());
-        if let Some(pane_id) = pane_id
-            && self.chats.pane(pane_id).is_some_and(ChatPane::available)
-        {
-            return Some(pane_id.to_owned());
-        }
+    /// The focused pane ID when the focused pane is an available chat.
+    /// Checks herdr-core focus first, then Herdr 1's snapshot, and returns
+    /// `None` when the user is viewing a non-chat pane.
+    pub(crate) fn focused_chat_pane_id(&self, window: &Window, cx: &App) -> Option<String> {
+        let pane_id = self.focused_core_key(window, cx).or_else(|| {
+            self.live
+                .snapshot
+                .as_ref()
+                .and_then(|snapshot| snapshot.focused_pane_id.clone())
+        })?;
         self.chats
-            .panes()
-            .find(|chat| chat.available())
-            .map(|chat| chat.target.pane_id.clone())
+            .pane(&pane_id)
+            .is_some_and(ChatPane::available)
+            .then_some(pane_id)
     }
 
     /// Builds the read-only [`sheprd_mods::Chat`] snapshot for one chat pane.
     pub(crate) fn chat_mod_state(&self, chat: &ChatPane, now_ms: u64, cx: &App) -> Chat {
         let transcript = chat.session.transcript();
-        let convert_group = |section: RailSection| -> Vec<ChatActivity> {
+        let convert_group = |section: RailSection| -> (Vec<ChatActivity>, String, String, String) {
             let group = Group::of(transcript, section);
-            group
+            let summary = group.summary();
+            let ended_count = group.ended.len();
+            let ended_label = fl!("chat-rail-ended", count = ended_count);
+            let more_label = more_label(ended_count);
+            let items = group
                 .running
                 .into_iter()
                 .chain(group.ended)
                 .map(|item| chat_activity(item, transcript, now_ms))
-                .collect()
+                .collect();
+            (items, summary, ended_label, more_label)
         };
+        let (subagents, subagents_summary, subagents_ended, subagents_more) =
+            convert_group(RailSection::Subagents);
+        let (shells, shells_summary, shells_ended, shells_more) =
+            convert_group(RailSection::Shells);
+        let (monitors, monitors_summary, monitors_ended, monitors_more) =
+            convert_group(RailSection::Monitors);
+        let (tasks, tasks_summary, tasks_ended, tasks_more) = convert_group(RailSection::Tasks);
+        let changed_count = chat.prepared.changed().len();
+        let plan_count = transcript.plan.len();
+        let pr_count = transcript.pull_requests.len();
         Chat {
             pane: chat.target.pane_id.clone(),
             busy: transcript.running().total() > 0,
@@ -167,10 +183,10 @@ impl SheprdWindow {
                     },
                 })
                 .collect(),
-            subagents: convert_group(RailSection::Subagents),
-            shells: convert_group(RailSection::Shells),
-            monitors: convert_group(RailSection::Monitors),
-            tasks: convert_group(RailSection::Tasks),
+            subagents,
+            shells,
+            monitors,
+            tasks,
             changed: chat
                 .prepared
                 .changed()
@@ -198,7 +214,45 @@ impl SheprdWindow {
                     }
                 })
                 .collect(),
+            labels: ChatLabels {
+                plan: fl!("chat-rail-plan"),
+                pull_requests: fl!("chat-rail-pull-requests"),
+                subagents: fl!("chat-rail-subagents"),
+                shells: fl!("chat-rail-shells"),
+                monitors: fl!("chat-rail-monitors"),
+                tasks: fl!("chat-rail-tasks"),
+                changed: fl!("chat-rail-changed"),
+                working: fl!("chat-rail-status-working"),
+                running: fl!("chat-rail-status-running"),
+                watching: fl!("chat-rail-status-watching"),
+                done: fl!("chat-rail-status-done"),
+                failed: fl!("chat-running-failed"),
+                stopped: fl!("chat-running-stopped"),
+                subagents_summary,
+                shells_summary,
+                monitors_summary,
+                tasks_summary,
+                subagents_ended,
+                shells_ended,
+                monitors_ended,
+                tasks_ended,
+                plan_more: more_label(plan_count),
+                pull_requests_more: more_label(pr_count),
+                subagents_more,
+                shells_more,
+                monitors_more,
+                tasks_more,
+                changed_more: more_label(changed_count),
+            },
         }
+    }
+}
+
+fn more_label(count: usize) -> String {
+    if count > RAIL_ROWS {
+        fl!("chat-more", count = count - RAIL_ROWS)
+    } else {
+        String::new()
     }
 }
 
@@ -207,9 +261,11 @@ fn chat_activity(
     transcript: &sheprd_chat_protocol::Transcript,
     now_ms: u64,
 ) -> ChatActivity {
+    let label = safe_text(&activity.label, 200);
+    let stop_label = fl!("chat-rail-stop", what = label.as_str());
     ChatActivity {
         call_id: activity.call_id.clone(),
-        label: safe_text(&activity.label, 200),
+        label,
         detail: activity
             .is_running()
             .then(|| running_detail(activity, transcript))
@@ -222,6 +278,7 @@ fn chat_activity(
         },
         elapsed: elapsed(activity, now_ms),
         stoppable: activity.stoppable,
+        stop_label,
     }
 }
 

@@ -101,8 +101,13 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             let Some(Data::String(url)) = map.remove("url") else {
                 return Err((format!("{at}.url"), Problem::Missing));
             };
-            if !url.starts_with("https://") {
-                return Err(expected(&format!("{at}.url"), "an https:// URL"));
+            if !url.starts_with("https://")
+                || url.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(expected(
+                    &format!("{at}.url"),
+                    "an https:// URL without whitespace or control characters",
+                ));
             }
             Effect::OpenUrl(url)
         }

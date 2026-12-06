@@ -149,10 +149,10 @@ fn the_shipped_chat_rail_works() {
         Chat, ChatActivity, ChatActivityState, ChatChangedFile, ChatPlanItem, ChatPlanStatus,
         ChatPullRequest,
     };
-    let sources = chat_rail::bundled_sources().unwrap();
+    let sources = crate::mods::chat_rail::bundled_sources().unwrap();
     assert_eq!(sources.manifest.places, [sheprd_mods::Place::ChatRail]);
     let now = SystemTime::now();
-    let mut module = Mod::load(&sources, chat_rail::rail_limits(), now).unwrap();
+    let mut module = Mod::load(&sources, crate::mods::chat_rail::rail_limits(), now).unwrap();
 
     assert_eq!(module.view(&State::default(), now).unwrap(), None);
     let empty_chat = State {
@@ -164,7 +164,7 @@ fn the_shipped_chat_rail_works() {
     let full = State {
         chat: Some(Chat {
             pane: "w1:p1".into(),
-            busy: false,
+            busy: true,
             read_only: false,
             plan: vec![
                 ChatPlanItem {
@@ -183,6 +183,7 @@ fn the_shipped_chat_rail_works() {
                 state: ChatActivityState::Running,
                 elapsed: "4s".into(),
                 stoppable: true,
+                stop_label: "Stop explore".into(),
             }],
             shells: vec![ChatActivity {
                 call_id: "sh-1".into(),
@@ -191,6 +192,7 @@ fn the_shipped_chat_rail_works() {
                 state: ChatActivityState::Finished,
                 elapsed: "2s".into(),
                 stoppable: false,
+                stop_label: "Stop cargo".into(),
             }],
             monitors: Vec::new(),
             tasks: Vec::new(),
@@ -207,6 +209,11 @@ fn the_shipped_chat_rail_works() {
                 url: "https://github.com/sheprd-labs/sheprd/pull/123".into(),
                 tone: Some("accent".into()),
             }],
+            labels: sheprd_mods::ChatLabels {
+                plan: "計画".into(),
+                pull_requests: "プルリクエスト".into(),
+                ..sheprd_mods::ChatLabels::default()
+            },
         }),
         ..State::default()
     };
@@ -219,12 +226,30 @@ fn the_shipped_chat_rail_works() {
             .any(|node| matches!(node, Node::Divider))
     );
 
-    let toggle = Data::Map(
-        [("toggle_section".to_owned(), Data::String("plan".into()))]
-            .into_iter()
-            .collect(),
-    );
-    module.update(&toggle, now).unwrap();
-    let folded = module.view(&full, now).unwrap().unwrap();
-    assert!(matches!(folded, Node::Column(_)));
+    // Pull requests auto-folds while busy; the first click must unfold it immediately
+    // and expose localized aria_label and expanded state for screen readers.
+    let Node::Column(pr_col) = &root.children[2] else {
+        panic!("expected pull requests section");
+    };
+    assert_eq!(pr_col.children.len(), 1, "folded while busy");
+    let Node::Row(pr_header) = &pr_col.children[0] else {
+        panic!("expected pull requests header row");
+    };
+    assert_eq!(pr_header.expanded, Some(false));
+    assert_eq!(pr_header.aria_label.as_deref(), Some("プルリクエスト"));
+    let Some(sheprd_mods::Action::Message(toggle_msg)) = pr_header.action.clone() else {
+        panic!("expected toggle message");
+    };
+    module.update(&toggle_msg, now).unwrap();
+    let Some(Node::Column(unfolded_root)) = module.view(&full, now).unwrap() else {
+        panic!("expected unfolded root");
+    };
+    let Node::Column(pr_col_open) = &unfolded_root.children[2] else {
+        panic!("expected pull requests section");
+    };
+    assert_eq!(pr_col_open.children.len(), 2, "unfolded on first click");
+    let Node::Row(pr_header_open) = &pr_col_open.children[0] else {
+        panic!("expected open header");
+    };
+    assert_eq!(pr_header_open.expanded, Some(true));
 }

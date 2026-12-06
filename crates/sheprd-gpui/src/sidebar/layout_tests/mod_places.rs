@@ -183,6 +183,8 @@ fn sidebar_mods_never_take_the_lists_height(cx: &mut gpui::TestAppContext) {
                 align: sheprd_mods::Align::Stretch,
                 id: None,
                 action: None,
+                expanded: None,
+                aria_label: None,
                 children: lines.collect(),
             });
             view.mods.insert_drawn(

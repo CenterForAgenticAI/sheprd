@@ -3,7 +3,7 @@
 //! app's knows it. A click opens its page in the default browser, even when
 //! the Pull requests section lists it.
 
-use super::{Heading, LINE, ROWS, chat_section_rows};
+use super::{Heading, LINE, ROWS, chat_rail_badge, chat_section_rows};
 use crate::{
     SheprdWindow,
     chat::{chats::ChatPane, rail_folds::RailSection},
@@ -99,17 +99,16 @@ impl SheprdWindow {
                     )
                     .child(
                         div()
-                            .flex_none()
-                            .text_color(rgb(color))
-                            .child(format!("#{}", pull.number)),
-                    )
-                    .child(
-                        div()
                             .flex_1()
                             .min_w_0()
                             .truncate()
                             .child(safe_text(&label, 200)),
                     )
+                    .child(chat_rail_badge(
+                        format!("#{}", pull.number),
+                        rgb(color),
+                        small,
+                    ))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(move |_: &ClickEvent, _, cx| {
                         cx.stop_propagation();
@@ -128,6 +127,8 @@ impl SheprdWindow {
             RailSection::PullRequests,
             busy,
             Heading {
+                badge_color: rgb(theme.muted),
+                below_header: None,
                 full: chat_section_rows(pulls.len()) * LINE,
                 step: None,
                 summary: pulls.len().to_string(),

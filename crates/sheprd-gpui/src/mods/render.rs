@@ -177,7 +177,7 @@ impl SheprdWindow {
             Action::ChatInspect(call_id) => {
                 let target = pane
                     .map(str::to_owned)
-                    .or_else(|| self.focused_chat_pane_id());
+                    .or_else(|| self.focused_chat_pane_id(window, cx));
                 if let Some(pane_id) = target {
                     self.go_to_chat_call(&pane_id, call_id, cx);
                 }
@@ -185,16 +185,12 @@ impl SheprdWindow {
             Action::ChatStop(call_id) => {
                 let target = pane
                     .map(str::to_owned)
-                    .or_else(|| self.focused_chat_pane_id());
+                    .or_else(|| self.focused_chat_pane_id(window, cx));
                 if let Some(pane_id) = target {
                     self.stop_chat_activity(&pane_id, call_id, cx);
                 }
             }
-            Action::OpenUrl(url) => {
-                if url.starts_with("https://") {
-                    cx.open_url(url);
-                }
-            }
+            Action::OpenUrl(url) => self.open_mod_external_url(url, cx),
         }
     }
 
@@ -339,7 +335,7 @@ impl Painter<'_> {
                     })
                     .children(button.icon.as_ref().map(|icon| self.icon(icon, color)))
                     .children(button.label.clone().map(SharedString::from));
-                if let Some(label) = &button.label {
+                if let Some(label) = button.aria_label.as_ref().or(button.label.as_ref()) {
                     element = element.aria_label(SharedString::from(label.clone()));
                 }
                 if !button.disabled {
@@ -527,7 +523,23 @@ impl Painter<'_> {
             .id
             .clone()
             .unwrap_or_else(|| format!("{id}-action"));
-        self.stop(base.id(SharedString::from(element_id)))
+        let invoke =
+            move |this: &mut SheprdWindow, window: &mut Window, cx: &mut Context<SheprdWindow>| {
+                this.mod_action(&name, pane.as_deref(), &action, window, cx);
+            };
+        let mut interactive = self.stop(base.id(SharedString::from(element_id)));
+        if let Some(expanded) = container.expanded {
+            interactive = crate::accessibility::expandable(
+                interactive,
+                expanded,
+                cx.entity().downgrade(),
+                invoke.clone(),
+            );
+        }
+        if let Some(label) = &container.aria_label {
+            interactive = interactive.aria_label(SharedString::from(label.clone()));
+        }
+        interactive
             .role(Role::Button)
             .mx(px(-4.))
             .px(px(4.))
@@ -538,7 +550,7 @@ impl Painter<'_> {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
-                this.mod_action(&name, pane.as_deref(), &action, window, cx);
+                invoke(this, window, cx);
             }))
             .into_any_element()
     }

@@ -2,9 +2,10 @@
 //! (`crates/sheprd-gpui/mods/chat-rail/`) or a user's custom `chat_rail` mod
 //! from `<config>/sheprd/gpui-mods/<name>/` on a single background thread.
 //!
-//! Each open chat pane gets its own sandboxed Luau [`Mod`] instance inside
-//! this worker so split panes keep independent fold/toggle state while mod
-//! authors write a plain `herdr.mod { watch = { "chat" }, ... }`.
+//! Each visible chat pane gets its own sandboxed Luau [`Mod`] instance inside
+//! this worker (strictly bounded to [`MAX_PANES`]) so split panes keep
+//! independent fold/toggle state while mod authors write a plain
+//! `herdr.mod { watch = { "chat" }, ... }`.
 
 use sheprd_mods::{
     Chat, Data, Effect, Error, Limits, LogLine, Mod, Node, Place, Sources, Stamp, State,
@@ -23,10 +24,11 @@ const BUNDLED_MAIN: &str = include_str!("../../mods/chat-rail/main.luau");
 /// Node cap for a full scrolling chat rail (up to 24 rows across sections).
 const RAIL_NODE_LIMIT: usize = 1000;
 /// Maximum independent chat pane VMs kept alive in one window's worker.
-const MAX_PANES: usize = 16;
+pub(crate) const MAX_PANES: usize = 16;
 /// How often a user mod's folder is checked for file edits.
 const SCAN: Duration = Duration::from_secs(1);
 const MAX_MESSAGES: usize = 32;
+const MAX_TIMERS: usize = 32;
 const MAX_EFFECTS: usize = 16;
 const MAX_LOG: usize = 200;
 
@@ -68,9 +70,14 @@ struct Inbox {
 struct Outbox {
     /// Latest rendered tree and acknowledged generation per pane.
     trees: HashMap<String, (u64, Option<Node>)>,
-    /// Panes pruned after closing.
+    /// Panes pruned after closing or eviction.
     removed: Vec<String>,
-    error: Option<Option<Error>>,
+    /// Why the last `update` or `view` failed; `Some(None)` clears it once a
+    /// view succeeds.
+    call_error: Option<Option<Error>>,
+    /// Why the mod's files last failed to load; only a successful reload
+    /// clears it, so a broken save stays visible while the old mod runs on.
+    load_error: Option<Option<Error>>,
     log: Vec<LogLine>,
     effects: Vec<(String, RailEffect)>,
 }
@@ -146,7 +153,9 @@ pub(crate) struct ChatRailHost {
     trees: HashMap<String, Option<Node>>,
     pending: HashSet<String>,
     generation: u64,
-    error: Option<Error>,
+    load_error: Option<Error>,
+    call_error: Option<Error>,
+    log: VecDeque<LogLine>,
 }
 
 impl ChatRailHost {
@@ -159,7 +168,9 @@ impl ChatRailHost {
         self.offered.clear();
         self.trees.clear();
         self.pending.clear();
-        self.error = None;
+        self.load_error = None;
+        self.call_error = None;
+        self.log.clear();
         if let Some(source) = source {
             match RailHandle::spawn(source.clone()) {
                 Ok(handle) => self.active = Some((source, handle)),
@@ -169,7 +180,7 @@ impl ChatRailHost {
         true
     }
 
-    /// Offers updated chat snapshots for currently visible/active chat panes.
+    /// Offers updated chat snapshots for currently visible chat panes.
     pub(crate) fn offer(&mut self, panes: HashMap<String, Chat>) {
         let Some((_, handle)) = &self.active else {
             return;
@@ -209,7 +220,7 @@ impl ChatRailHost {
         handle.send(pane_id.to_owned(), msg)
     }
 
-    /// Drains rendered trees and click effects from the worker.
+    /// Drains rendered trees, errors, and click effects from the worker.
     pub(crate) fn poll(&mut self) -> RailPolled {
         let Some((_, handle)) = &self.active else {
             return RailPolled::default();
@@ -237,16 +248,33 @@ impl ChatRailHost {
                 }
             }
         }
-        if let Some(error) = outbox.error {
-            if self.error.as_ref().map(ToString::to_string)
+        if let Some(error) = outbox.load_error {
+            if self.load_error.as_ref().map(ToString::to_string)
                 != error.as_ref().map(ToString::to_string)
             {
                 polled.changed = true;
             }
-            self.error = error;
-            if self.error.is_some() {
+            self.load_error = error;
+            if self.load_error.is_some() {
                 self.pending.clear();
             }
+        }
+        if let Some(error) = outbox.call_error {
+            if self.call_error.as_ref().map(ToString::to_string)
+                != error.as_ref().map(ToString::to_string)
+            {
+                polled.changed = true;
+            }
+            self.call_error = error;
+            if self.call_error.is_some() {
+                self.pending.clear();
+            }
+        }
+        for line in outbox.log {
+            if self.log.len() == MAX_LOG {
+                self.log.pop_front();
+            }
+            self.log.push_back(line);
         }
         polled
     }
@@ -256,12 +284,19 @@ impl ChatRailHost {
         self.trees.get(pane_id)
     }
 
+    /// What is wrong with the rail now: a failed file load first, since a
+    /// broken save must stay reported even while the previous mod draws on.
     pub(crate) fn error(&self) -> Option<&Error> {
-        self.error.as_ref()
+        self.load_error.as_ref().or(self.call_error.as_ref())
     }
 
     pub(crate) fn is_pending(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn log(&self) -> &VecDeque<LogLine> {
+        &self.log
     }
 }
 
@@ -273,6 +308,10 @@ struct RailWorker {
     next_scan: Instant,
     panes: HashMap<String, (u64, Arc<Chat>)>,
     mods: HashMap<String, Mod>,
+    /// Access sequence per pane so eviction always drops the oldest VM.
+    touched: HashMap<String, u64>,
+    touch_seq: u64,
+    timers: Vec<(Instant, String, Data)>,
 }
 
 impl RailWorker {
@@ -285,15 +324,21 @@ impl RailWorker {
             next_scan: Instant::now(),
             panes: HashMap::new(),
             mods: HashMap::new(),
+            touched: HashMap::new(),
+            touch_seq: 0,
+            timers: Vec::new(),
         }
     }
 
     fn run(mut self) {
         loop {
-            let due = match self.source {
+            let mut due = match self.source {
                 RailSource::Builtin => None,
                 RailSource::Dir(_) => Some(self.next_scan),
             };
+            if let Some((at, _, _)) = self.timers.iter().min_by_key(|(at, _, _)| *at) {
+                due = Some(due.map_or(*at, |d| d.min(*at)));
+            }
             let Some(inbox) = self.wait(due) else {
                 return;
             };
@@ -309,6 +354,8 @@ impl RailWorker {
                     }
                     keep
                 });
+                self.touched.retain(|pane, _| panes.contains_key(pane));
+                self.timers.retain(|(_, pane, _)| panes.contains_key(pane));
                 if !removed.is_empty() {
                     lock(&self.link.outbox).removed.extend(removed);
                 }
@@ -338,7 +385,23 @@ impl RailWorker {
             }
 
             for (pane, msg) in inbox.messages {
-                if self.update_pane(&pane, &msg) {
+                if self.panes.contains_key(&pane) && self.update_pane(&pane, &msg, true) {
+                    dirty_panes.insert(pane);
+                }
+            }
+
+            let fired: Vec<(String, Data)> = {
+                let (due_timers, waiting) = std::mem::take(&mut self.timers)
+                    .into_iter()
+                    .partition::<Vec<_>, _>(|(at, _, _)| *at <= now);
+                self.timers = waiting;
+                due_timers
+                    .into_iter()
+                    .map(|(_, pane, msg)| (pane, msg))
+                    .collect()
+            };
+            for (pane, msg) in fired {
+                if self.panes.contains_key(&pane) && self.update_pane(&pane, &msg, false) {
                     dirty_panes.insert(pane);
                 }
             }
@@ -389,7 +452,7 @@ impl RailWorker {
                 let stamp = match Stamp::take(dir) {
                     Ok(stamp) => stamp,
                     Err(error) => {
-                        lock(&self.link.outbox).error = Some(Some(error));
+                        lock(&self.link.outbox).load_error = Some(Some(error));
                         return false;
                     }
                 };
@@ -414,31 +477,46 @@ impl RailWorker {
             Ok(sources) => {
                 // Validate by loading once before replacing running pane VMs.
                 if let Err(error) = Mod::load(&sources, rail_limits(), SystemTime::now()) {
-                    lock(&self.link.outbox).error = Some(Some(error));
+                    lock(&self.link.outbox).load_error = Some(Some(error));
                     return false;
                 }
                 self.sources = Some(sources);
                 self.mods.clear();
-                lock(&self.link.outbox).error = Some(None);
+                self.touched.clear();
+                self.timers.clear();
+                let mut outbox = lock(&self.link.outbox);
+                outbox.load_error = Some(None);
+                outbox.call_error = Some(None);
                 true
             }
             Err(error) => {
-                lock(&self.link.outbox).error = Some(Some(error));
+                lock(&self.link.outbox).load_error = Some(Some(error));
                 false
             }
         }
     }
 
     fn ensure_mod(&mut self, pane: &str) -> Result<&mut Mod, Error> {
+        self.touch_seq = self.touch_seq.saturating_add(1);
+        self.touched.insert(pane.to_owned(), self.touch_seq);
         if !self.mods.contains_key(pane) {
-            if self.mods.len() >= MAX_PANES
-                && let Some(evict) = self
+            // Strictly enforce MAX_PANES by evicting the least-recently-used VM
+            // before allocating a new sandboxed Luau instance.
+            while self.mods.len() >= MAX_PANES {
+                let Some(evict) = self
                     .mods
                     .keys()
-                    .find(|key| !self.panes.contains_key(key.as_str()))
+                    .min_by_key(|key| self.touched.get(key.as_str()).copied().unwrap_or(0))
                     .cloned()
-            {
+                else {
+                    break;
+                };
                 self.mods.remove(&evict);
+                self.touched.remove(&evict);
+                self.timers.retain(|(_, p, _)| p != &evict);
+                let mut outbox = lock(&self.link.outbox);
+                outbox.trees.remove(&evict);
+                outbox.removed.push(evict);
             }
             let Some(sources) = &self.sources else {
                 return Err(Error::NoMain);
@@ -449,39 +527,67 @@ impl RailWorker {
         self.mods.get_mut(pane).ok_or(Error::NoMain)
     }
 
-    fn update_pane(&mut self, pane: &str, msg: &Data) -> bool {
+    fn update_pane(&mut self, pane: &str, msg: &Data, from_user: bool) -> bool {
         let module = match self.ensure_mod(pane) {
             Ok(module) => module,
             Err(error) => {
-                lock(&self.link.outbox).error = Some(Some(error));
+                lock(&self.link.outbox).call_error = Some(Some(error));
                 return false;
             }
         };
         let result = module.update(msg, SystemTime::now());
-        let log = module.take_log();
-        let mut outbox = lock(&self.link.outbox);
-        push_log(&mut outbox, log);
+        let mut log = module.take_log();
         match result {
             Ok(effects) => {
+                let mut out_effects = Vec::new();
                 for effect in effects {
+                    match effect {
+                        Effect::Run(command) if from_user => {
+                            out_effects.push(RailEffect::Command(command));
+                        }
+                        Effect::ChatInspect(call_id) if from_user => {
+                            out_effects.push(RailEffect::ChatInspect(call_id));
+                        }
+                        Effect::ChatStop(call_id) if from_user => {
+                            out_effects.push(RailEffect::ChatStop(call_id));
+                        }
+                        Effect::OpenUrl(url) if from_user => {
+                            out_effects.push(RailEffect::OpenUrl(url));
+                        }
+                        Effect::Run(_) => log.push(LogLine {
+                            at: SystemTime::now(),
+                            text: "herdr.run ignored: only a click or a palette command may run app commands".to_owned(),
+                        }),
+                        Effect::ChatInspect(_) | Effect::ChatStop(_) | Effect::OpenUrl(_) => {
+                            log.push(LogLine {
+                                at: SystemTime::now(),
+                                text: "chat effect ignored: only a click or a palette command may run chat actions".to_owned(),
+                            });
+                        }
+                        Effect::Timer { after, msg } if self.timers.len() < MAX_TIMERS => {
+                            self.timers
+                                .push((Instant::now() + after, pane.to_owned(), msg));
+                        }
+                        Effect::Timer { .. } => log.push(LogLine {
+                            at: SystemTime::now(),
+                            text: format!("herdr.timer ignored: more than {MAX_TIMERS} pending"),
+                        }),
+                    }
+                }
+                let mut outbox = lock(&self.link.outbox);
+                push_log(&mut outbox, log);
+                for mapped in out_effects {
                     if outbox.effects.len() >= MAX_EFFECTS {
                         break;
                     }
-                    let mapped = match effect {
-                        Effect::Run(command) => Some(RailEffect::Command(command)),
-                        Effect::ChatInspect(call_id) => Some(RailEffect::ChatInspect(call_id)),
-                        Effect::ChatStop(call_id) => Some(RailEffect::ChatStop(call_id)),
-                        Effect::OpenUrl(url) => Some(RailEffect::OpenUrl(url)),
-                        Effect::Timer { .. } => None,
-                    };
-                    if let Some(mapped) = mapped {
-                        outbox.effects.push((pane.to_owned(), mapped));
-                    }
+                    outbox.effects.push((pane.to_owned(), mapped));
                 }
                 true
             }
             Err(error) => {
-                outbox.error = Some(Some(error));
+                let mut outbox = lock(&self.link.outbox);
+                push_log(&mut outbox, log);
+                outbox.call_error = Some(Some(error));
                 false
             }
         }
@@ -494,7 +600,7 @@ impl RailWorker {
         let module = match self.ensure_mod(pane) {
             Ok(module) => module,
             Err(error) => {
-                lock(&self.link.outbox).error = Some(Some(error));
+                lock(&self.link.outbox).call_error = Some(Some(error));
                 return;
             }
         };
@@ -509,10 +615,11 @@ impl RailWorker {
         match result {
             Ok(tree) => {
                 outbox.trees.insert(pane.to_owned(), (revision, tree));
-                outbox.error = Some(None);
+                // Only clear call_error; keep load_error until a save loads cleanly.
+                outbox.call_error = Some(None);
             }
             Err(error) => {
-                outbox.error = Some(Some(error));
+                outbox.call_error = Some(Some(error));
             }
         }
     }

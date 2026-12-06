@@ -136,7 +136,7 @@ of those. Functions cannot be messages, so a tree stays plain data.
 | `hosts` | List of `{ id, name, connected }` |
 | `workspaces` | List of `{ id, host, name, focused, tabs = { { id, name, focused } } }` |
 | `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status }` |
-| `chat` | Active chat state (or `nil`): `{ pane, busy, read_only, plan, subagents, shells, monitors, tasks, changed, pull_requests }` |
+| `chat` | Active chat state (or `nil`): `{ pane, busy, read_only, plan, subagents, shells, monitors, tasks, changed, pull_requests, labels }` |
 | `focus` | `{ host, workspace, tab, name, path }`: the selected host's focused workspace, its name and folder |
 | `usage`, `pull_request` | Not filled yet |
 
@@ -148,11 +148,11 @@ Unknown keys are refused, so a typo is reported where it is.
 
 | Element | Keys |
 | --- | --- |
-| `row`, `column` | `gap` (`none`, `small`, `normal`, `large`), `align` (`stretch`, the default, `start`, `center`, `end`), optional `id` and click action (`command`, `msg`, `inspect`, `stop`, or `open_url`), children |
+| `row`, `column` | `gap` (`none`, `small`, `normal`, `large`), `align` (`stretch`, the default, `start`, `center`, `end`), optional `id`, `expanded`, `aria_label`, and click action (`command`, `msg`, `inspect`, `stop`, or `open_url`), children |
 | `list` | children, divided by lines |
 | `text` | `text`, `tone`, `size` (`small`, `normal`, `large`), `weight` (`normal`, `bold`), `truncate`, `strike` |
 | `badge` | `text`, `tone` |
-| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, or `open_url`; `tone`, `disabled`, optional `id` |
+| `button` | `label` and/or `name` (an app icon); `command`, `msg`, `inspect`, `stop`, or `open_url`; `tone`, `disabled`, optional `id`, `aria_label` |
 | `icon` | `name` (an app icon, such as `chevron-right`), `tone` |
 | `toggle` | `label`, `on`, `msg`, optional `id` |
 | `progress` | `value` from 0 to 1, or none while unknown; `tone` |

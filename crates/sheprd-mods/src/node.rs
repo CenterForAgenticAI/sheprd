@@ -35,11 +35,30 @@ impl Element {
         match self {
             Self::Badge => &["text", "tone"],
             Self::Button => &[
-                "label", "name", "file", "tone", "command", "msg", "inspect", "stop", "open_url",
-                "disabled", "id",
+                "label",
+                "name",
+                "file",
+                "tone",
+                "command",
+                "msg",
+                "inspect",
+                "stop",
+                "open_url",
+                "disabled",
+                "id",
+                "aria_label",
             ],
             Self::Column | Self::Row => &[
-                "gap", "align", "id", "command", "msg", "inspect", "stop", "open_url",
+                "gap",
+                "align",
+                "id",
+                "command",
+                "msg",
+                "inspect",
+                "stop",
+                "open_url",
+                "expanded",
+                "aria_label",
             ],
             Self::Divider | Self::List | Self::Spacer => &[],
             Self::Icon => &["name", "file", "tone"],
@@ -127,6 +146,9 @@ pub struct Container {
     pub align: Align,
     pub id: Option<String>,
     pub action: Option<Action>,
+    /// Accessible expanded state for foldable headers.
+    pub expanded: Option<bool>,
+    pub aria_label: Option<String>,
     pub children: Vec<Node>,
 }
 
@@ -185,6 +207,7 @@ pub struct Button {
     pub action: Action,
     pub disabled: bool,
     pub id: Option<String>,
+    pub aria_label: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
