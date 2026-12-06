@@ -29,6 +29,8 @@ server-deploy-presets-label = Quick presets
 server-deploy-presets-note = Pick a beefy preset or choose any size up to DigitalOcean's largest droplets.
 server-deploy-all-sizes-toggle-show = Browse all sizes ({ $count })
 server-deploy-all-sizes-toggle-hide = Hide all sizes
+server-deploy-selected-size = Selected: { $detail }
+server-deploy-selected-size-fallback = Selected for { $region }: { $detail } (closest match for { $requested })
 server-deploy-region-label = Region
 server-deploy-region-note = Pick the datacenter closest to where you'll work or fly.
 

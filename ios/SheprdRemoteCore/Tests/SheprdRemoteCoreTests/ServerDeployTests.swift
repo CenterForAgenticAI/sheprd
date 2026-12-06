@@ -69,6 +69,23 @@ struct ServerDeployTests {
         #expect(decoded.contains("sheprd-bootstrap-shred"))
         #expect(decoded.contains("tok_abc"))
         #expect(decoded.contains("sec_xyz"))
+        #expect(decoded.contains("ensure_cosign"))
+        #expect(decoded.contains("\"$COSIGN\" verify-blob"))
+
+        let caddyLine = try #require(
+            rendered
+                .components(separatedBy: "path: /opt/sheprd-relay/Caddyfile\n")
+                .dropFirst()
+                .first?
+                .components(separatedBy: "\n")
+                .first(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("content: ") })
+        )
+        let caddyB64 = caddyLine.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "content: ", with: "")
+        let caddy = try #require(Data(base64Encoded: caddyB64).flatMap { String(data: $0, encoding: .utf8) })
+        #expect(caddy.contains("route /bootstrap* {"))
+        #expect(caddy.contains("/bootstrap/info"))
+        #expect(caddy.contains("/bootstrap/status"))
+        #expect(!caddy.contains("handle /bootstrap*"))
     }
 
     @Test func decodesBootstrapInfo() throws {

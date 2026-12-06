@@ -75,6 +75,20 @@ class ServerDeployTest {
         assertTrue(decoded.contains("sheprd-bootstrap-shred"))
         assertTrue(decoded.contains("tok_abc"))
         assertTrue(decoded.contains("sec_xyz"))
+        assertTrue(decoded.contains("ensure_cosign"))
+        assertTrue(decoded.contains("\"\$COSIGN\" verify-blob"))
+
+        val caddyB64 = rendered
+            .substringAfter("path: /opt/sheprd-relay/Caddyfile\n")
+            .lines()
+            .first { it.trim().startsWith("content: ") }
+            .trim()
+            .removePrefix("content: ")
+        val caddy = String(Base64.getDecoder().decode(caddyB64), Charsets.UTF_8)
+        assertTrue(caddy.contains("route /bootstrap* {"))
+        assertTrue(caddy.contains("/bootstrap/info"))
+        assertTrue(caddy.contains("/bootstrap/status"))
+        assertTrue(!caddy.contains("handle /bootstrap*"))
     }
 
     @Test

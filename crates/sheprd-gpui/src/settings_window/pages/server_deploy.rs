@@ -17,8 +17,8 @@ use crate::{
 use gpui::{prelude::*, *};
 use sheprd_remote::server_deploy::{
     self, AccountCatalog, Client, ClientEnrollment, CodingAgent, DeployRequest, DeployStep,
-    DeployedServer, DropletRegion, DropletSize, OAuthClient, ServerPreset, StoredAuth,
-    default_regions, default_server_name, resolve_size_for_region, sizes_for_region,
+    DeployedServer, DropletRegion, DropletSize, DropletSummary, OAuthClient, ServerPreset,
+    StoredAuth, default_regions, default_server_name, resolve_size_for_region, sizes_for_region,
 };
 use sheprd_remote_control::control::desktop::DesktopEnrolled;
 use std::{
@@ -46,7 +46,6 @@ pub(in crate::settings_window) struct ServerDeployState {
     pub(super) token_loaded: bool,
     pub(super) loading_catalog: bool,
     pub(super) catalog: AccountCatalog,
-    pub(super) preset: ServerPreset,
     pub(super) selected_size: String,
     pub(super) show_all_sizes: bool,
     pub(super) region: String,
@@ -54,6 +53,7 @@ pub(in crate::settings_window) struct ServerDeployState {
     pub(super) add_relay_to_desktop: bool,
     pub(super) error: Option<String>,
     pub(super) deploying: Option<ActiveDeploy>,
+    pub(super) deploy_generation: u64,
     pub(super) last_deployed: Option<CompletedDeploy>,
     pub(super) confirming_destroy: Option<u64>,
     pub(super) destroying: HashSet<u64>,
@@ -63,7 +63,7 @@ pub(super) struct ActiveDeploy {
     pub(super) started: Instant,
     pub(super) step: Arc<Mutex<DeployStep>>,
     pub(super) cancel: Arc<AtomicBool>,
-    pub(super) _task: Task<()>,
+    pub(super) task: Task<()>,
 }
 
 #[derive(Clone, Debug)]
@@ -94,7 +94,6 @@ impl Default for ServerDeployState {
                 regions: default_regions(),
                 ..AccountCatalog::default()
             },
-            preset: ServerPreset::Fast,
             selected_size: ServerPreset::Fast.slug().to_owned(),
             show_all_sizes: false,
             region: "nyc3".to_owned(),
@@ -102,6 +101,7 @@ impl Default for ServerDeployState {
             add_relay_to_desktop: true,
             error: None,
             deploying: None,
+            deploy_generation: 0,
             last_deployed: None,
             confirming_destroy: None,
             destroying: HashSet::new(),
@@ -410,7 +410,6 @@ impl SettingsWindow {
 
     pub(super) fn select_server_preset(&mut self, preset: ServerPreset, cx: &mut Context<Self>) {
         let sd = &mut self.remote.server_deploy;
-        sd.preset = preset;
         sd.selected_size = resolve_size_for_region(preset.slug(), &sd.region, &sd.catalog.sizes)
             .unwrap_or_else(|| preset.slug().to_owned());
         cx.notify();
@@ -430,6 +429,23 @@ impl SettingsWindow {
             input.update(cx, |input, cx| input.set_text_at(&suggested, 0, cx));
         }
         cx.notify();
+    }
+
+    pub(super) fn resolved_server_size(&self) -> (String, Option<&DropletSize>) {
+        let sd = &self.remote.server_deploy;
+        let slug = resolve_size_for_region(&sd.selected_size, &sd.region, &sd.catalog.sizes)
+            .unwrap_or_else(|| sd.selected_size.clone());
+        let size = sd.catalog.sizes.iter().find(|s| s.slug == slug);
+        (slug, size)
+    }
+
+    pub(super) fn upsert_do_droplet(&mut self, droplet: DropletSummary) {
+        let list = &mut self.remote.server_deploy.catalog.droplets;
+        if let Some(existing) = list.iter_mut().find(|d| d.id == droplet.id) {
+            *existing = droplet;
+        } else {
+            list.insert(0, droplet);
+        }
     }
 
     pub(super) fn start_server_deploy(&mut self, cx: &mut Context<Self>) {
@@ -477,18 +493,26 @@ impl SettingsWindow {
             .collect();
         let live_sizes = self.remote.server_deploy.catalog.sizes.clone();
         let add_relay = self.remote.server_deploy.add_relay_to_desktop;
+        let signed_in_oauth = self.remote.server_deploy.signed_in_oauth;
 
         // Immediate UI acknowledgement before any await or network round trip.
+        self.remote.server_deploy.deploy_generation =
+            self.remote.server_deploy.deploy_generation.wrapping_add(1);
+        let generation = self.remote.server_deploy.deploy_generation;
         let step = Arc::new(Mutex::new(DeployStep::CreatingDroplet));
+        let created_droplet: Arc<Mutex<Option<DropletSummary>>> = Arc::new(Mutex::new(None));
         let cancel = Arc::new(AtomicBool::new(false));
         self.remote.server_deploy.error = None;
         self.remote.server_deploy.last_deployed = None;
 
         let step_bg = Arc::clone(&step);
+        let created_bg = Arc::clone(&created_droplet);
         let cancel_bg = Arc::clone(&cancel);
         let tok_for_save = token.clone();
         let work = cx.background_executor().spawn(async move {
-            let _ = server_deploy::save_token(Some(&tok_for_save));
+            if !signed_in_oauth {
+                let _ = server_deploy::save_token(Some(&tok_for_save));
+            }
             let enrollment = desktop::keys().ok().map(|keys| {
                 let host = crate::remote::nearby::host_name();
                 ClientEnrollment::Desktop {
@@ -511,6 +535,11 @@ impl SettingsWindow {
             };
             let deployed =
                 server_deploy::deploy_server(&Client::default(), &request, &cancel_bg, |next| {
+                    if let Some(droplet) = next.droplet()
+                        && let Ok(mut guard) = created_bg.lock()
+                    {
+                        *guard = Some(droplet.clone());
+                    }
                     if let Ok(mut guard) = step_bg.lock() {
                         *guard = next;
                     }
@@ -541,13 +570,20 @@ impl SettingsWindow {
             Ok::<(DeployedServer, bool), server_deploy::Error>((deployed, desktop_saved))
         });
 
+        let created_tick = Arc::clone(&created_droplet);
         let ticker = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(STEP_POLL).await;
                 let keep = this
                     .update(cx, |this, cx| {
-                        let active = this.remote.server_deploy.deploying.is_some();
+                        let active = this.remote.server_deploy.deploy_generation == generation
+                            && this.remote.server_deploy.deploying.is_some();
                         if active {
+                            if let Ok(guard) = created_tick.lock()
+                                && let Some(droplet) = guard.as_ref()
+                            {
+                                this.upsert_do_droplet(droplet.clone());
+                            }
                             cx.notify();
                         }
                         active
@@ -558,13 +594,20 @@ impl SettingsWindow {
                 }
             }
         });
+        let created_done = Arc::clone(&created_droplet);
         let task = cx.spawn(async move |this, cx| {
             let outcome = work.await;
             drop(ticker);
             let _ = this.update(cx, |this, cx| {
-                this.remote.server_deploy.deploying = None;
+                let is_current = this.remote.server_deploy.deploy_generation == generation;
                 match outcome {
                     Ok((deployed, desktop_saved)) => {
+                        this.upsert_do_droplet(deployed.droplet.clone());
+                        if !is_current {
+                            cx.notify();
+                            return;
+                        }
+                        this.remote.server_deploy.deploying = None;
                         this.remote.server_deploy.token_saved = true;
                         if add_relay
                             && let Ok(addr) =
@@ -582,18 +625,33 @@ impl SettingsWindow {
                             relay_url: deployed.relay_url,
                             desktop_saved,
                         });
-                        this.remote
-                            .server_deploy
-                            .catalog
-                            .droplets
-                            .insert(0, deployed.droplet);
                         this.remote.server_deploy.error = None;
                     }
                     Err(server_deploy::Error::Cancelled) => {
-                        this.remote.server_deploy.error = None;
+                        if let Ok(guard) = created_done.lock()
+                            && let Some(droplet) = guard.as_ref()
+                        {
+                            this.remote
+                                .server_deploy
+                                .catalog
+                                .droplets
+                                .retain(|d| d.id != droplet.id);
+                        }
+                        if is_current {
+                            this.remote.server_deploy.deploying = None;
+                            this.remote.server_deploy.error = None;
+                        }
                     }
                     Err(error) => {
-                        this.remote.server_deploy.error = Some(error.to_string());
+                        if let Ok(guard) = created_done.lock()
+                            && let Some(droplet) = guard.as_ref()
+                        {
+                            this.upsert_do_droplet(droplet.clone());
+                        }
+                        if is_current {
+                            this.remote.server_deploy.deploying = None;
+                            this.remote.server_deploy.error = Some(error.to_string());
+                        }
                     }
                 }
                 cx.notify();
@@ -604,14 +662,19 @@ impl SettingsWindow {
             started: Instant::now(),
             step,
             cancel,
-            _task: task,
+            task,
         });
         cx.notify();
     }
 
     pub(super) fn cancel_server_deploy(&mut self, cx: &mut Context<Self>) {
+        self.remote.server_deploy.deploy_generation =
+            self.remote.server_deploy.deploy_generation.wrapping_add(1);
         if let Some(active) = self.remote.server_deploy.deploying.take() {
             active.cancel.store(true, Ordering::Release);
+            // Let the background worker finish destroying any created droplet
+            // and removing it from the list without blocking a fresh retry.
+            active.task.detach();
         }
         cx.notify();
     }

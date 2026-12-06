@@ -34,6 +34,7 @@ final class ServerDeployModel {
     private(set) var destroyingIDs: Set<Int> = []
 
     private var deployTask: Task<Void, Never>?
+    private var deployGeneration: UInt64 = 0
     private var timerTask: Task<Void, Never>?
     private var authAnchor: WebAuthAnchor?
     private let client = DigitalOceanClient()
@@ -207,6 +208,8 @@ final class ServerDeployModel {
 
     func deploy(into appModel: AppModel) {
         guard !isDeploying else { return }
+        deployGeneration &+= 1
+        let gen = deployGeneration
         errorMessage = nil
         completedServerName = nil
         completedRelayURL = nil
@@ -214,7 +217,7 @@ final class ServerDeployModel {
         // Immediate synchronous feedback before any await or network round trip.
         activeStep = .creatingDroplet
         elapsedSeconds = 0
-        startElapsedTimer()
+        startElapsedTimer(for: gen)
 
         let currentRegion = region
         let currentSize = selectedSizeSlug
@@ -229,8 +232,11 @@ final class ServerDeployModel {
 
         deployTask = Task { [weak self] in
             guard let self else { return }
+            var createdDroplet: DropletSummary?
+            var bearerForCleanup: String?
             do {
                 let cleanedToken = try await self.resolveBearerToken()
+                bearerForCleanup = cleanedToken
 
                 // Generate phone keys locally; private halves NEVER leave this phone.
                 let deviceKey = try DeviceKey.create()
@@ -270,6 +276,7 @@ final class ServerDeployModel {
                     agents: agents
                 ))
 
+                try Task.checkCancellation()
                 let created = try await client.createDroplet(
                     token: cleanedToken,
                     name: resolvedName,
@@ -278,35 +285,49 @@ final class ServerDeployModel {
                     sshKeys: sshKeys,
                     userData: userData
                 )
+                createdDroplet = created
+                self.upsertDroplet(created)
+                try Task.checkCancellation()
 
-                self.activeStep = .waitingForIP(name: created.name)
+                if self.deployGeneration == gen {
+                    self.activeStep = .waitingForIP(name: created.name)
+                }
                 let active = try await client.waitForPublicIP(token: cleanedToken, dropletID: created.id)
+                createdDroplet = active
+                self.upsertDroplet(active)
                 guard let ip = active.ipv4 else { throw DigitalOceanClient.Failure.noPublicIP }
                 let relayURL = resolvedDomain.map { "https://\($0)" }
                     ?? "https://\(ip.replacingOccurrences(of: ".", with: "-")).sslip.io"
 
-                self.activeStep = .bootingAndInstalling(ip: ip, relayURL: relayURL, status: nil)
+                if self.deployGeneration == gen {
+                    self.activeStep = .bootingAndInstalling(ip: ip, relayURL: relayURL, status: nil)
+                }
                 let info = try await client.pollBootstrap(
                     relayURL: relayURL,
                     bootstrapSecret: bootstrapSecret,
                     onRelayUp: { [weak self] in
                         Task { @MainActor in
-                            let currentStatus = self?.activeStep?.bootstrapStatus
-                            self?.activeStep = .waitingForServer(ip: ip, relayURL: relayURL, status: currentStatus)
+                            guard let self, self.deployGeneration == gen else { return }
+                            let currentStatus = self.activeStep?.bootstrapStatus
+                            self.activeStep = .waitingForServer(ip: ip, relayURL: relayURL, status: currentStatus)
                         }
                     },
                     onStatus: { [weak self] status in
                         Task { @MainActor in
-                            if case .waitingForServer = self?.activeStep {
-                                self?.activeStep = .waitingForServer(ip: ip, relayURL: relayURL, status: status)
+                            guard let self, self.deployGeneration == gen else { return }
+                            if case .waitingForServer = self.activeStep {
+                                self.activeStep = .waitingForServer(ip: ip, relayURL: relayURL, status: status)
                             } else {
-                                self?.activeStep = .bootingAndInstalling(ip: ip, relayURL: relayURL, status: status)
+                                self.activeStep = .bootingAndInstalling(ip: ip, relayURL: relayURL, status: status)
                             }
                         }
                     }
                 )
 
-                self.activeStep = .connecting
+                try Task.checkCancellation()
+                if self.deployGeneration == gen {
+                    self.activeStep = .connecting
+                }
                 guard let fingerprint = Fingerprint(info.fingerprint) else {
                     throw DigitalOceanClient.Failure.invalidResponse
                 }
@@ -332,23 +353,38 @@ final class ServerDeployModel {
                     _ = appModel.addRelay(relayURL)
                 }
 
-                self.catalog.droplets.insert(active, at: 0)
-                self.completedServerName = info.computer
-                self.completedRelayURL = relayURL
-                self.finishDeploy()
+                self.upsertDroplet(active)
+                if self.deployGeneration == gen {
+                    self.completedServerName = info.computer
+                    self.completedRelayURL = relayURL
+                    self.finishDeploy(for: gen)
+                }
             } catch is CancellationError {
-                self.finishDeploy()
+                if let created = createdDroplet, let bearer = bearerForCleanup {
+                    let dropletID = created.id
+                    Task.detached { [weak self] in
+                        if (try? await client.destroyDroplet(token: bearer, id: dropletID)) != nil {
+                            await MainActor.run {
+                                self?.catalog.droplets.removeAll { $0.id == dropletID }
+                            }
+                        }
+                    }
+                }
+                self.finishDeploy(for: gen)
             } catch {
-                self.errorMessage = error.localizedDescription
-                self.finishDeploy()
+                if self.deployGeneration == gen {
+                    self.errorMessage = error.localizedDescription
+                    self.finishDeploy(for: gen)
+                }
             }
         }
     }
 
     func cancelDeploy() {
+        deployGeneration &+= 1
         deployTask?.cancel()
         deployTask = nil
-        finishDeploy()
+        clearDeployUI()
     }
 
     func destroyDroplet(_ droplet: DropletSummary) async {
@@ -375,18 +411,32 @@ final class ServerDeployModel {
         }
     }
 
-    private func startElapsedTimer() {
+    private func upsertDroplet(_ droplet: DropletSummary) {
+        if let idx = catalog.droplets.firstIndex(where: { $0.id == droplet.id }) {
+            catalog.droplets[idx] = droplet
+        } else {
+            catalog.droplets.insert(droplet, at: 0)
+        }
+    }
+
+    private func startElapsedTimer(for generation: UInt64) {
         timerTask?.cancel()
         timerTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled else { break }
-                self?.elapsedSeconds += 1
+                guard !Task.isCancelled, let self, self.deployGeneration == generation else { break }
+                self.elapsedSeconds += 1
             }
         }
     }
 
-    private func finishDeploy() {
+    private func finishDeploy(for generation: UInt64) {
+        guard deployGeneration == generation else { return }
+        deployTask = nil
+        clearDeployUI()
+    }
+
+    private func clearDeployUI() {
         timerTask?.cancel()
         timerTask = nil
         activeStep = nil

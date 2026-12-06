@@ -202,10 +202,30 @@ impl SettingsWindow {
 
         // 2. Beefy presets + all sizes up to the biggest droplets + region
         let sizes = self.available_server_sizes();
+        let (effective_slug, effective_size) = self.resolved_server_size();
+        let effective_detail = effective_size.map(|s| s.label()).unwrap_or_else(|| {
+            ServerPreset::ALL
+                .iter()
+                .find(|p| p.slug() == effective_slug)
+                .map(|p| p.fallback_size().label())
+                .unwrap_or_else(|| effective_slug.clone())
+        });
+        let selected_summary = if effective_slug != sd.selected_size {
+            fl!(
+                "server-deploy-selected-size-fallback",
+                region = sd.region.as_str(),
+                detail = effective_detail.as_str(),
+                requested = sd.selected_size.as_str()
+            )
+        } else {
+            fl!(
+                "server-deploy-selected-size",
+                detail = effective_detail.as_str()
+            )
+        };
         let presets_grid = div().row().flex_wrap().gap(px(6.)).py(px(8.)).children(
             ServerPreset::ALL.iter().copied().map(|preset| {
-                let selected =
-                    sd.selected_size == preset.slug() || sd.preset == preset && !sd.show_all_sizes;
+                let selected = effective_slug == preset.slug();
                 preset_chip(theme, preset, selected, !busy).on_click(cx.listener(
                     move |this, _, _, cx| {
                         if this.remote.server_deploy.deploying.is_none() {
@@ -243,7 +263,15 @@ impl SettingsWindow {
                     })),
                 ),
             )
-            .child(presets_grid);
+            .child(presets_grid)
+            .child(
+                div()
+                    .pb(px(8.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(theme.foreground))
+                    .child(selected_summary),
+            );
 
         if sd.show_all_sizes {
             let size_list =
@@ -254,7 +282,7 @@ impl SettingsWindow {
                     .pb(px(8.))
                     .children(sizes.iter().map(|size| {
                         let slug = size.slug.clone();
-                        let active = sd.selected_size == slug;
+                        let active = effective_slug == slug;
                         size_row(theme, size.label(), size.tier(), active, !busy).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 if this.remote.server_deploy.deploying.is_none() {
@@ -742,8 +770,11 @@ fn progress_card(theme: &Theme, step: &DeployStep, elapsed_secs: u64) -> Div {
         .map(ToOwned::to_owned)
         .unwrap_or_else(|| match step {
             DeployStep::CreatingDroplet => fl!("server-deploy-step-creating"),
-            DeployStep::WaitingForIp { name, .. } => {
-                fl!("server-deploy-step-waiting-ip", name = name.as_str())
+            DeployStep::WaitingForIp { droplet } => {
+                fl!(
+                    "server-deploy-step-waiting-ip",
+                    name = droplet.name.as_str()
+                )
             }
             DeployStep::BootingAndInstalling { ip, .. } => {
                 fl!("server-deploy-step-booting", ip = ip.as_str())

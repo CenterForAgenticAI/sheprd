@@ -187,30 +187,32 @@ fn render_caddyfile() -> &'static str {
 		-Server
 	}
 	header /healthz Access-Control-Allow-Origin "*"
-	@bootstrap {
-		path /bootstrap/info
-		header Authorization "Bearer {$BOOTSTRAP_SECRET}"
-	}
-	handle @bootstrap {
-		header Cache-Control "no-store"
-		header Content-Type "application/json"
-		rewrite * /info.json
-		root * /bootstrap
-		file_server
-	}
-	@bootstrap_status {
-		path /bootstrap/status
-		header Authorization "Bearer {$BOOTSTRAP_SECRET}"
-	}
-	handle @bootstrap_status {
-		header Cache-Control "no-store"
-		header Content-Type "application/json"
-		rewrite * /status.json
-		root * /bootstrap
-		file_server
-	}
-	handle /bootstrap* {
-		respond 404
+	route /bootstrap* {
+		@bootstrap_info {
+			path /bootstrap/info
+			header Authorization "Bearer {$BOOTSTRAP_SECRET}"
+		}
+		handle @bootstrap_info {
+			header Cache-Control "no-store"
+			header Content-Type "application/json"
+			rewrite * /info.json
+			root * /bootstrap
+			file_server
+		}
+		@bootstrap_status {
+			path /bootstrap/status
+			header Authorization "Bearer {$BOOTSTRAP_SECRET}"
+		}
+		handle @bootstrap_status {
+			header Cache-Control "no-store"
+			header Content-Type "application/json"
+			rewrite * /status.json
+			root * /bootstrap
+			file_server
+		}
+		handle {
+			respond 404
+		}
 	}
 	reverse_proxy relay:8080
 }
@@ -451,6 +453,17 @@ case "$ARCH" in
   *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
 esac
 
+COSIGN="/usr/local/bin/cosign-${{COSIGN_VERSION}}"
+ensure_cosign() {{
+  if ! printf '%s  %s\n' "$COSIGN_SHA" "$COSIGN" | sha256sum -c --status 2>/dev/null; then
+    curl -fsSL -o "${{COSIGN}}.dl" "https://github.com/sigstore/cosign/releases/download/${{COSIGN_VERSION}}/cosign-linux-${{ARCH}}"
+    printf '%s  %s\n' "$COSIGN_SHA" "${{COSIGN}}.dl" | sha256sum -c --status
+    chmod 755 "${{COSIGN}}.dl"
+    mv "${{COSIGN}}.dl" "$COSIGN"
+  fi
+}}
+ensure_cosign
+
 install_sheprd() {{
   STEP_ID="sheprd"
   write_status sheprd running "Downloading & verifying Sheprd binaries..."
@@ -483,12 +496,33 @@ install_sheprd() {{
   P2=$!
   curl -fsSL "$BASE/$RC_BIN" -o "$WORK/$RC_BIN" &
   P3=$!
-  curl -fsSL "$BASE/$ACP_TGZ" -o "$WORK/$ACP_TGZ" &
+  curl -fsSL "$BASE/${{RC_BIN}}.sig" -o "$WORK/${{RC_BIN}}.sig" &
   P4=$!
-  wait "$P1" "$P2" "$P3" "$P4"
+  curl -fsSL "$BASE/${{RC_BIN}}.crt" -o "$WORK/${{RC_BIN}}.crt" &
+  P5=$!
+  curl -fsSL "$BASE/$ACP_TGZ" -o "$WORK/$ACP_TGZ" &
+  P6=$!
+  curl -fsSL "$BASE/${{ACP_TGZ}}.sig" -o "$WORK/${{ACP_TGZ}}.sig" &
+  P7=$!
+  curl -fsSL "$BASE/${{ACP_TGZ}}.crt" -o "$WORK/${{ACP_TGZ}}.crt" &
+  P8=$!
+  wait "$P1" "$P2" "$P3" "$P4" "$P5" "$P6" "$P7" "$P8"
 
   echo "$CORE_SHA  $WORK/herdr-core.tar.gz" | sha256sum -c --status
   (cd "$WORK" && grep -E "  (${{RC_BIN}}|${{ACP_TGZ}})$" SHA256SUMS | sha256sum -c --status)
+  RELEASE_ID_RE='^https://github\.com/sheprd-labs/sheprd/\.github/workflows/release\.yml@refs/heads/(main|release/[0-9a-f]{{40}})$'
+  "$COSIGN" verify-blob \
+    --signature "$WORK/${{RC_BIN}}.sig" \
+    --certificate "$WORK/${{RC_BIN}}.crt" \
+    --certificate-identity-regexp "$RELEASE_ID_RE" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    "$WORK/$RC_BIN"
+  "$COSIGN" verify-blob \
+    --signature "$WORK/${{ACP_TGZ}}.sig" \
+    --certificate "$WORK/${{ACP_TGZ}}.crt" \
+    --certificate-identity-regexp "$RELEASE_ID_RE" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    "$WORK/$ACP_TGZ"
 
   tar -xzf "$WORK/herdr-core.tar.gz" -C "$WORK" herdr-core
   install -m 755 "$WORK/herdr-core" /usr/local/bin/herdr-core
@@ -629,13 +663,6 @@ install_relay() {{
 
   STEP_ID="relay"
   write_status relay running "Verifying private relay image with cosign..."
-  COSIGN="/usr/local/bin/cosign-${{COSIGN_VERSION}}"
-  if ! printf '%s  %s\n' "$COSIGN_SHA" "$COSIGN" | sha256sum -c --status 2>/dev/null; then
-    curl -fsSL -o "${{COSIGN}}.dl" "https://github.com/sigstore/cosign/releases/download/${{COSIGN_VERSION}}/cosign-linux-${{ARCH}}"
-    printf '%s  %s\n' "$COSIGN_SHA" "${{COSIGN}}.dl" | sha256sum -c --status
-    chmod 755 "${{COSIGN}}.dl"
-    mv "${{COSIGN}}.dl" "$COSIGN"
-  fi
 
   IMAGE_REPO="ghcr.io/sheprd-labs/sheprd-relay"
   PAYLOAD=$("$COSIGN" verify "${{IMAGE_REPO}}:latest" \

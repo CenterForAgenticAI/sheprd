@@ -8,14 +8,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.sheprd.deploy.CodingAgentChoice
 import org.sheprd.deploy.DigitalOceanCatalog
 import org.sheprd.deploy.DigitalOceanOAuth
@@ -92,6 +95,7 @@ class ServerDeployController(
     private var storedAuth: DigitalOceanStoredAuth? = null
     private var pendingOAuth: DigitalOceanPendingOAuth? = null
     private var deployJob: Job? = null
+    private var deployGeneration = 0L
     private var timerJob: Job? = null
     private var loadedInitial = false
 
@@ -332,6 +336,7 @@ class ServerDeployController(
         val snap = _ui.value
         if (snap.isDeploying) return
 
+        val gen = ++deployGeneration
         // Immediate synchronous feedback before any network call.
         _ui.update {
             it.copy(
@@ -342,11 +347,14 @@ class ServerDeployController(
                 errorMessage = null,
             )
         }
-        startTimer()
+        startTimer(gen)
 
         deployJob = scope.launch {
+            var createdDroplet: DropletSummary? = null
+            var bearerForCleanup: String? = null
             try {
                 val token = resolveBearerToken()
+                bearerForCleanup = token
                 _ui.update { it.copy(tokenSaved = true) }
 
                 // Generate device & relay keys locally; private halves NEVER leave Android.
@@ -381,6 +389,7 @@ class ServerDeployController(
                     ),
                 )
 
+                ensureActive()
                 val created = client.createDroplet(
                     token = token,
                     name = serverName,
@@ -389,41 +398,57 @@ class ServerDeployController(
                     sshKeys = snap.catalog.sshKeys.map { it.id },
                     userData = userData,
                 )
+                createdDroplet = created
+                upsertDroplet(created)
+                ensureActive()
 
-                _ui.update { it.copy(activeStep = ServerDeployStep.WaitingForIp(created.name)) }
+                if (deployGeneration == gen) {
+                    _ui.update { it.copy(activeStep = ServerDeployStep.WaitingForIp(created.name)) }
+                }
                 val active = client.waitForPublicIp(token, created.id)
+                createdDroplet = active
+                upsertDroplet(active)
                 val ip = active.ipv4 ?: throw DigitalOceanApiException("No public IP assigned.")
                 val relayUrl = customDomain?.let { "https://$it" }
                     ?: "https://${ip.replace('.', '-')}.sslip.io"
 
-                _ui.update { it.copy(activeStep = ServerDeployStep.BootingAndInstalling(ip, relayUrl)) }
+                if (deployGeneration == gen) {
+                    _ui.update { it.copy(activeStep = ServerDeployStep.BootingAndInstalling(ip, relayUrl)) }
+                }
                 val info = client.pollBootstrap(
                     relayUrl = relayUrl,
                     bootstrapSecret = bootstrapSecret,
                     onRelayUp = {
-                        _ui.update { cur ->
-                            cur.copy(
-                                activeStep = ServerDeployStep.WaitingForServer(
-                                    ip = ip,
-                                    relayUrl = relayUrl,
-                                    bootstrapStatus = cur.activeStep?.bootstrapStatus,
-                                ),
-                            )
+                        if (deployGeneration == gen) {
+                            _ui.update { cur ->
+                                cur.copy(
+                                    activeStep = ServerDeployStep.WaitingForServer(
+                                        ip = ip,
+                                        relayUrl = relayUrl,
+                                        bootstrapStatus = cur.activeStep?.bootstrapStatus,
+                                    ),
+                                )
+                            }
                         }
                     },
                     onStatus = { status ->
-                        _ui.update { cur ->
-                            val next = if (cur.activeStep is ServerDeployStep.WaitingForServer) {
-                                ServerDeployStep.WaitingForServer(ip, relayUrl, status)
-                            } else {
-                                ServerDeployStep.BootingAndInstalling(ip, relayUrl, status)
+                        if (deployGeneration == gen) {
+                            _ui.update { cur ->
+                                val next = if (cur.activeStep is ServerDeployStep.WaitingForServer) {
+                                    ServerDeployStep.WaitingForServer(ip, relayUrl, status)
+                                } else {
+                                    ServerDeployStep.BootingAndInstalling(ip, relayUrl, status)
+                                }
+                                cur.copy(activeStep = next)
                             }
-                            cur.copy(activeStep = next)
                         }
                     },
                 )
 
-                _ui.update { it.copy(activeStep = ServerDeployStep.Connecting) }
+                ensureActive()
+                if (deployGeneration == gen) {
+                    _ui.update { it.copy(activeStep = ServerDeployStep.Connecting) }
+                }
                 val fingerprint = Fingerprint.parse(info.fingerprint)
                     ?: throw DigitalOceanApiException("Invalid server fingerprint.")
                 val finalDeviceId = info.device ?: deviceId
@@ -459,27 +484,48 @@ class ServerDeployController(
                     }
                 }
 
-                _ui.update { cur ->
-                    cur.copy(
-                        catalog = cur.catalog.copy(droplets = listOf(active) + cur.catalog.droplets),
-                        completedServerName = info.computer,
-                        completedRelayUrl = relayUrl,
-                    )
+                upsertDroplet(active)
+                if (deployGeneration == gen) {
+                    _ui.update { cur ->
+                        cur.copy(
+                            completedServerName = info.computer,
+                            completedRelayUrl = relayUrl,
+                        )
+                    }
+                    finishDeploy(gen)
                 }
-                finishDeploy()
             } catch (_: CancellationException) {
-                finishDeploy()
+                val created = createdDroplet
+                val bearer = bearerForCleanup
+                if (created != null && bearer != null) {
+                    withContext(NonCancellable) {
+                        runCatching { client.destroyDroplet(bearer, created.id) }
+                            .onSuccess {
+                                _ui.update { cur ->
+                                    cur.copy(
+                                        catalog = cur.catalog.copy(
+                                            droplets = cur.catalog.droplets.filterNot { it.id == created.id },
+                                        ),
+                                    )
+                                }
+                            }
+                    }
+                }
+                finishDeploy(gen)
             } catch (err: Exception) {
-                _ui.update { it.copy(errorMessage = err.message ?: "Deployment failed.") }
-                finishDeploy()
+                if (deployGeneration == gen) {
+                    _ui.update { it.copy(errorMessage = err.message ?: "Deployment failed.") }
+                    finishDeploy(gen)
+                }
             }
         }
     }
 
     fun cancelDeploy() {
+        deployGeneration += 1
         deployJob?.cancel()
         deployJob = null
-        finishDeploy()
+        clearDeployUi()
     }
 
     fun destroyDroplet(droplet: DropletSummary) {
@@ -533,17 +579,36 @@ class ServerDeployController(
         }
     }
 
-    private fun startTimer() {
+    private fun upsertDroplet(droplet: DropletSummary) {
+        _ui.update { cur ->
+            val updated = if (cur.catalog.droplets.any { it.id == droplet.id }) {
+                cur.catalog.droplets.map { if (it.id == droplet.id) droplet else it }
+            } else {
+                listOf(droplet) + cur.catalog.droplets
+            }
+            cur.copy(catalog = cur.catalog.copy(droplets = updated))
+        }
+    }
+
+    private fun startTimer(generation: Long) {
         timerJob?.cancel()
         timerJob = scope.launch {
-            while (isActive) {
+            while (isActive && deployGeneration == generation) {
                 delay(1_000)
-                _ui.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
+                if (deployGeneration == generation) {
+                    _ui.update { it.copy(elapsedSeconds = it.elapsedSeconds + 1) }
+                }
             }
         }
     }
 
-    private fun finishDeploy() {
+    private fun finishDeploy(generation: Long) {
+        if (deployGeneration != generation) return
+        deployJob = null
+        clearDeployUi()
+    }
+
+    private fun clearDeployUi() {
         timerJob?.cancel()
         timerJob = null
         _ui.update { it.copy(activeStep = null) }

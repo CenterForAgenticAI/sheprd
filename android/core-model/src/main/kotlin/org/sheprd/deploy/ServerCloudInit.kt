@@ -214,30 +214,32 @@ object ServerCloudInit {
             -Server
           }
           header /healthz Access-Control-Allow-Origin "*"
-          @bootstrap {
-            path /bootstrap/info
-            header Authorization "Bearer {${'$'}BOOTSTRAP_SECRET}"
-          }
-          handle @bootstrap {
-            header Cache-Control "no-store"
-            header Content-Type "application/json"
-            rewrite * /info.json
-            root * /bootstrap
-            file_server
-          }
-          @bootstrap_status {
-            path /bootstrap/status
-            header Authorization "Bearer {${'$'}BOOTSTRAP_SECRET}"
-          }
-          handle @bootstrap_status {
-            header Cache-Control "no-store"
-            header Content-Type "application/json"
-            rewrite * /status.json
-            root * /bootstrap
-            file_server
-          }
-          handle /bootstrap* {
-            respond 404
+          route /bootstrap* {
+            @bootstrap_info {
+              path /bootstrap/info
+              header Authorization "Bearer {${'$'}BOOTSTRAP_SECRET}"
+            }
+            handle @bootstrap_info {
+              header Cache-Control "no-store"
+              header Content-Type "application/json"
+              rewrite * /info.json
+              root * /bootstrap
+              file_server
+            }
+            @bootstrap_status {
+              path /bootstrap/status
+              header Authorization "Bearer {${'$'}BOOTSTRAP_SECRET}"
+            }
+            handle @bootstrap_status {
+              header Cache-Control "no-store"
+              header Content-Type "application/json"
+              rewrite * /status.json
+              root * /bootstrap
+              file_server
+            }
+            handle {
+              respond 404
+            }
           }
           reverse_proxy relay:8080
         }
@@ -413,6 +415,17 @@ object ServerCloudInit {
           *) echo "Unsupported architecture: ${d}ARCH" >&2; exit 1 ;;
         esac
 
+        COSIGN="/usr/local/bin/cosign-${d}{COSIGN_VERSION}"
+        ensure_cosign() {
+          if ! printf '%s  %s\n' "${d}COSIGN_SHA" "${d}COSIGN" | sha256sum -c --status 2>/dev/null; then
+            curl -fsSL -o "${d}{COSIGN}.dl" "https://github.com/sigstore/cosign/releases/download/${d}{COSIGN_VERSION}/cosign-linux-${d}{ARCH}"
+            printf '%s  %s\n' "${d}COSIGN_SHA" "${d}{COSIGN}.dl" | sha256sum -c --status
+            chmod 755 "${d}{COSIGN}.dl"
+            mv "${d}{COSIGN}.dl" "${d}COSIGN"
+          fi
+        }
+        ensure_cosign
+
         install_sheprd() {
           STEP_ID="sheprd"
           write_status sheprd running "Downloading & verifying Sheprd binaries..."
@@ -441,11 +454,28 @@ object ServerCloudInit {
           curl -fsSL "${d}CORE_URL" -o "${d}WORK/herdr-core.tar.gz" & P1=${d}!
           curl -fsSL "${d}BASE/SHA256SUMS" -o "${d}WORK/SHA256SUMS" & P2=${d}!
           curl -fsSL "${d}BASE/${d}RC_BIN" -o "${d}WORK/${d}RC_BIN" & P3=${d}!
-          curl -fsSL "${d}BASE/${d}ACP_TGZ" -o "${d}WORK/${d}ACP_TGZ" & P4=${d}!
-          wait "${d}P1" "${d}P2" "${d}P3" "${d}P4"
+          curl -fsSL "${d}BASE/${d}{RC_BIN}.sig" -o "${d}WORK/${d}{RC_BIN}.sig" & P4=${d}!
+          curl -fsSL "${d}BASE/${d}{RC_BIN}.crt" -o "${d}WORK/${d}{RC_BIN}.crt" & P5=${d}!
+          curl -fsSL "${d}BASE/${d}ACP_TGZ" -o "${d}WORK/${d}ACP_TGZ" & P6=${d}!
+          curl -fsSL "${d}BASE/${d}{ACP_TGZ}.sig" -o "${d}WORK/${d}{ACP_TGZ}.sig" & P7=${d}!
+          curl -fsSL "${d}BASE/${d}{ACP_TGZ}.crt" -o "${d}WORK/${d}{ACP_TGZ}.crt" & P8=${d}!
+          wait "${d}P1" "${d}P2" "${d}P3" "${d}P4" "${d}P5" "${d}P6" "${d}P7" "${d}P8"
 
           echo "${d}CORE_SHA  ${d}WORK/herdr-core.tar.gz" | sha256sum -c --status
           (cd "${d}WORK" && grep -E "  (${d}{RC_BIN}|${d}{ACP_TGZ})${d}" SHA256SUMS | sha256sum -c --status)
+          RELEASE_ID_RE='^https://github\.com/sheprd-labs/sheprd/\.github/workflows/release\.yml@refs/heads/(main|release/[0-9a-f]{40})${d}'
+          "${d}COSIGN" verify-blob \
+            --signature "${d}WORK/${d}{RC_BIN}.sig" \
+            --certificate "${d}WORK/${d}{RC_BIN}.crt" \
+            --certificate-identity-regexp "${d}RELEASE_ID_RE" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${d}WORK/${d}RC_BIN"
+          "${d}COSIGN" verify-blob \
+            --signature "${d}WORK/${d}{ACP_TGZ}.sig" \
+            --certificate "${d}WORK/${d}{ACP_TGZ}.crt" \
+            --certificate-identity-regexp "${d}RELEASE_ID_RE" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${d}WORK/${d}ACP_TGZ"
 
           tar -xzf "${d}WORK/herdr-core.tar.gz" -C "${d}WORK" herdr-core
           install -m 755 "${d}WORK/herdr-core" /usr/local/bin/herdr-core
@@ -573,13 +603,6 @@ object ServerCloudInit {
 
           STEP_ID="relay"
           write_status relay running "Verifying private relay image with cosign..."
-          COSIGN="/usr/local/bin/cosign-${d}{COSIGN_VERSION}"
-          if ! printf '%s  %s\n' "${d}COSIGN_SHA" "${d}COSIGN" | sha256sum -c --status 2>/dev/null; then
-            curl -fsSL -o "${d}{COSIGN}.dl" "https://github.com/sigstore/cosign/releases/download/${d}{COSIGN_VERSION}/cosign-linux-${d}{ARCH}"
-            printf '%s  %s\n' "${d}COSIGN_SHA" "${d}{COSIGN}.dl" | sha256sum -c --status
-            chmod 755 "${d}{COSIGN}.dl"
-            mv "${d}{COSIGN}.dl" "${d}COSIGN"
-          fi
 
           IMAGE_REPO="ghcr.io/sheprd-labs/sheprd-relay"
           PAYLOAD=${d}("${d}COSIGN" verify "${d}{IMAGE_REPO}:latest" \

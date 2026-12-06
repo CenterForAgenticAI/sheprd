@@ -34,19 +34,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub enum DeployStep {
     CreatingDroplet,
     WaitingForIp {
-        droplet_id: u64,
-        name: String,
+        droplet: DropletSummary,
     },
     BootingAndInstalling {
-        droplet_id: u64,
-        name: String,
+        droplet: DropletSummary,
         ip: String,
         relay_url: String,
         status: Option<BootstrapStatus>,
     },
     WaitingForServer {
-        droplet_id: u64,
-        name: String,
+        droplet: DropletSummary,
         ip: String,
         relay_url: String,
         status: Option<BootstrapStatus>,
@@ -77,6 +74,15 @@ impl DeployStep {
                 status.as_ref()
             }
             _ => None,
+        }
+    }
+
+    pub fn droplet(&self) -> Option<&DropletSummary> {
+        match self {
+            Self::WaitingForIp { droplet }
+            | Self::BootingAndInstalling { droplet, .. }
+            | Self::WaitingForServer { droplet, .. } => Some(droplet),
+            Self::CreatingDroplet | Self::Finishing => None,
         }
     }
 }
@@ -152,12 +158,22 @@ pub fn deploy_server(
         user_data,
     );
     let created = client.create_droplet(&token, &create_req)?;
+    if cancelled.load(Ordering::Acquire) {
+        let _ = client.destroy_droplet(&token, created.id);
+        return Err(Error::Cancelled);
+    }
 
     on_step(DeployStep::WaitingForIp {
-        droplet_id: created.id,
-        name: created.name.clone(),
+        droplet: created.clone(),
     });
-    let active = client.wait_for_public_ip(&token, created.id, cancelled)?;
+    let active = match client.wait_for_public_ip(&token, created.id, cancelled) {
+        Ok(droplet) => droplet,
+        Err(Error::Cancelled) => {
+            let _ = client.destroy_droplet(&token, created.id);
+            return Err(Error::Cancelled);
+        }
+        Err(err) => return Err(err),
+    };
     let ip = active.ipv4.clone().ok_or(Error::NoPublicIp)?;
     let relay_url = match &custom_domain {
         Some(domain) => format!("https://{domain}"),
@@ -165,20 +181,18 @@ pub fn deploy_server(
     };
 
     on_step(DeployStep::BootingAndInstalling {
-        droplet_id: active.id,
-        name: active.name.clone(),
+        droplet: active.clone(),
         ip: ip.clone(),
         relay_url: relay_url.clone(),
         status: None,
     });
 
-    let step_id = active.id;
-    let step_name = active.name.clone();
+    let step_droplet = active.clone();
     let step_ip = ip.clone();
     let step_relay = relay_url.clone();
     let relay_up = AtomicBool::new(false);
     let last_status: std::sync::Mutex<Option<BootstrapStatus>> = std::sync::Mutex::new(None);
-    let bootstrap = client.poll_bootstrap(
+    let bootstrap = match client.poll_bootstrap(
         &relay_url,
         &bootstrap_secret,
         cancelled,
@@ -186,8 +200,7 @@ pub fn deploy_server(
             relay_up.store(true, Ordering::Release);
             let current = last_status.lock().ok().and_then(|g| g.clone());
             on_step(DeployStep::WaitingForServer {
-                droplet_id: step_id,
-                name: step_name.clone(),
+                droplet: step_droplet.clone(),
                 ip: step_ip.clone(),
                 relay_url: step_relay.clone(),
                 status: current,
@@ -199,23 +212,33 @@ pub fn deploy_server(
             }
             if relay_up.load(Ordering::Acquire) {
                 on_step(DeployStep::WaitingForServer {
-                    droplet_id: step_id,
-                    name: step_name.clone(),
+                    droplet: step_droplet.clone(),
                     ip: step_ip.clone(),
                     relay_url: step_relay.clone(),
                     status: Some(status),
                 });
             } else {
                 on_step(DeployStep::BootingAndInstalling {
-                    droplet_id: step_id,
-                    name: step_name.clone(),
+                    droplet: step_droplet.clone(),
                     ip: step_ip.clone(),
                     relay_url: step_relay.clone(),
                     status: Some(status),
                 });
             }
         },
-    )?;
+    ) {
+        Ok(info) => info,
+        Err(Error::Cancelled) => {
+            let _ = client.destroy_droplet(&token, created.id);
+            return Err(Error::Cancelled);
+        }
+        Err(err) => return Err(err),
+    };
+
+    if cancelled.load(Ordering::Acquire) {
+        let _ = client.destroy_droplet(&token, created.id);
+        return Err(Error::Cancelled);
+    }
 
     on_step(DeployStep::Finishing);
     Ok(DeployedServer {

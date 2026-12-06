@@ -172,6 +172,10 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     assert!(setup.contains("write_status"));
     assert!(setup.contains("up -d caddy"));
     assert!(setup.contains("api.ipify.org"));
+    assert!(setup.contains("ensure_cosign"));
+    assert!(setup.contains("\"$COSIGN\" verify-blob"));
+    assert!(setup.contains("${RC_BIN}.sig"));
+    assert!(setup.contains("${ACP_TGZ}.sig"));
 
     let caddy_b64 = rendered
         .split("path: /opt/sheprd-relay/Caddyfile\n")
@@ -181,8 +185,11 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
         .find_map(|line| line.trim().strip_prefix("content: "))
         .unwrap();
     let caddy = String::from_utf8(STANDARD.decode(caddy_b64).unwrap()).unwrap();
+    assert!(caddy.contains("route /bootstrap* {"));
+    assert!(caddy.contains("/bootstrap/info"));
     assert!(caddy.contains("/bootstrap/status"));
     assert!(caddy.contains("/status.json"));
+    assert!(!caddy.contains("handle /bootstrap*"));
 }
 
 #[test]
@@ -428,4 +435,60 @@ fn oauth_dcr_pkce_loopback_and_refresh_flow() {
     assert_eq!(refreshed.access_token, "doo_v1_refreshed");
     assert_eq!(refreshed.refresh_token.as_deref(), Some("dor_v1_r2"));
     server.join().unwrap();
+}
+
+#[test]
+fn cancelling_deploy_destroys_created_droplet() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let deleted = std::sync::Arc::new(AtomicBool::new(false));
+    let deleted_srv = std::sync::Arc::clone(&deleted);
+
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let req = read_http_request(&mut stream);
+            let first = req.lines().next().unwrap_or("");
+            let (status, body) = if first.starts_with("POST /droplets") {
+                (
+                    "202 Accepted",
+                    r#"{"droplet":{"id":777,"name":"sheprd-nyc3-canc","status":"new","memory":16384,"vcpus":8,"size_slug":"c-8","created_at":"2026-12-06T00:00:00Z","region":{"slug":"nyc3"},"networks":{"v4":[]}}}"#,
+                )
+            } else if first.starts_with("DELETE /droplets/777") {
+                deleted_srv.store(true, Ordering::Release);
+                ("204 No Content", "")
+            } else {
+                ("404 Not Found", r#"{"message":"unexpected"}"#)
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        }
+    });
+
+    let client = Client::new(format!("http://{addr}"));
+    let cancel = AtomicBool::new(false);
+    let request = DeployRequest {
+        token: "dop_v1_test".into(),
+        server_name: "sheprd-nyc3-canc".into(),
+        region: "nyc3".into(),
+        size_slug: "c-8".into(),
+        custom_domain: None,
+        ssh_key_ids: vec![],
+        enrollment: None,
+        agents: vec![],
+        live_sizes: sample_sizes(),
+    };
+    let err = deploy_server(&client, &request, &cancel, |step| {
+        if let DeployStep::WaitingForIp { droplet } = step {
+            assert_eq!(droplet.id, 777);
+            cancel.store(true, Ordering::Release);
+        }
+    })
+    .unwrap_err();
+    assert!(matches!(err, Error::Cancelled));
+    server.join().unwrap();
+    assert!(deleted.load(Ordering::Acquire));
 }
