@@ -137,6 +137,9 @@ pub(crate) fn enter(args: &mut Vec<OsString>) -> Option<ExitCode> {
             .map(|profile| {
                 // i18n: data
                 println!("Started the Sheprd demo in {}", profile.root().display());
+                if profile.phone() == Some(phone::Reach::Network) {
+                    eprintln!("{}", phone::LAN_WARNING);
+                }
                 Some(ExitCode::SUCCESS)
             }),
         Some(root) => start(Profile::new(PathBuf::from(root))).map(|()| None),

@@ -36,6 +36,11 @@ pub enum Target {
     Device,
 }
 
+/// Said when a demo starts listening on the network, so nobody runs one on
+/// shared Wi-Fi without knowing.
+// i18n: data
+pub(crate) const LAN_WARNING: &str = "Warning: this demo's phone daemon listens on every network interface until the demo closes. Anyone on this network can reach its pairing page; pairing still needs the printed link and your confirmation.";
+
 /// The daemon the demo app runs, stopped when the app quits.
 static DAEMON: Mutex<Option<Child>> = Mutex::new(None);
 
@@ -132,9 +137,9 @@ pub(super) fn start(profile: &Profile) -> Result<(), Error> {
         ])
         .arg("--chat-dir")
         .arg(chats);
-    if reach == Reach::ThisComputer {
-        command.arg("--no-bonjour");
-    }
+    // Pairing goes through the printed link, so the demo is never
+    // advertised on the network, even when it listens there.
+    command.arg("--no-bonjour");
     // This process already runs in the profile's environment.
     let log = std::fs::File::create(root.join("remote.log"))?;
     command

@@ -89,6 +89,9 @@ pub(in crate::control::client) fn demo(command: DemoCommand) -> crate::Result<Ou
 }
 
 fn started(profile: &demo::Profile) -> crate::Result<Output> {
+    if profile.phone() == Some(demo::phone::Reach::Network) {
+        eprintln!("{}", demo::phone::LAN_WARNING);
+    }
     Output::data(
         // i18n: data
         format!("Started a demo in {}", profile.root().display()),
