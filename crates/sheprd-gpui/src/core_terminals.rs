@@ -15,6 +15,7 @@ mod adopt;
 mod agent_row;
 mod asks;
 mod attention;
+mod births;
 mod checkouts;
 mod commands;
 mod context;
@@ -404,6 +405,8 @@ pub(crate) struct CoreTerminals {
     /// Terminals labelled for a workspace that were put in a tab, so each
     /// is put in one only once.
     adopted: std::collections::HashSet<TerminalId>,
+    /// When the linked worktrees of this computer's repositories were made.
+    births: births::Poller,
     /// The Git checkout of each kept workspace's folder and of the shown
     /// pane's.
     checkouts: checkouts::Checkouts,
