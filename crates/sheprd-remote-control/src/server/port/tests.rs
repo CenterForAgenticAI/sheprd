@@ -5,59 +5,199 @@ fn cmd(args: &[&str]) -> Vec<OsString> {
     args.iter().map(OsString::from).collect()
 }
 
+fn abs(path: &str) -> String {
+    if cfg!(windows) {
+        format!("C:{path}")
+    } else {
+        path.to_owned()
+    }
+}
+
 #[test]
 fn only_this_users_daemon_for_another_state_is_a_stray() {
-    let own = Path::new("/Users/me/.local/state/herdr/gpui/remote");
+    let own_text = abs("/Users/me/.local/state/herdr/gpui/remote");
+    let own = Path::new(&own_text);
+    let audit_state = abs("/tmp/sheprd-audit-state/herdr/gpui/remote");
+    let other_state = abs("/tmp/x");
     // The m4max case: a test daemon on its own state, holding the port.
     let audit = cmd(&[
         "/Users/me/.local/bin/sheprd-remote-control",
         "serve",
         "--state-dir",
-        "/tmp/sheprd-audit-state/herdr/gpui/remote",
+        &audit_state,
         "--port",
         "7443",
     ]);
     assert_eq!(
-        classify(&audit, true, own),
+        classify(&audit, None, true, own),
         (
             "sheprd-remote-control".into(),
-            Kind::Stray("/tmp/sheprd-audit-state/herdr/gpui/remote".into())
+            Kind::Stray(PathBuf::from(&audit_state))
         )
     );
-    let older = cmd(&["herdr-remote-control", "serve", "--state-dir=/tmp/x"]);
-    assert_eq!(classify(&older, true, own).1, Kind::Stray("/tmp/x".into()));
-    // The daemon of this state, or one that names none, is never stopped.
-    let same = cmd(&[
-        "sheprd-remote-control",
-        "serve",
-        "--state-dir",
-        own.to_str().unwrap(),
-    ]);
-    assert_eq!(classify(&same, true, own).1, Kind::Same);
+    let older_flag = format!("--state-dir={other_state}");
+    let older = cmd(&["herdr-remote-control", "serve", &older_flag]);
     assert_eq!(
-        classify(&cmd(&["sheprd-remote-control", "serve"]), true, own).1,
+        classify(&older, None, true, own).1,
+        Kind::Stray(PathBuf::from(&other_state))
+    );
+    // The daemon of this state, or one that names none, is never stopped.
+    let same = cmd(&["sheprd-remote-control", "serve", "--state-dir", &own_text]);
+    assert_eq!(classify(&same, None, true, own).1, Kind::Same);
+    assert_eq!(
+        classify(&cmd(&["sheprd-remote-control", "serve"]), None, true, own).1,
         Kind::Same
     );
     // Another user's, another command, or any other program is left alone.
-    assert_eq!(classify(&audit, false, own).1, Kind::Other);
+    assert_eq!(classify(&audit, None, false, own).1, Kind::Other);
     let relay = cmd(&[
         "sheprd-remote-control",
         "relay-connect",
         "--state-dir",
-        "/tmp/x",
+        &other_state,
     ]);
-    assert_eq!(classify(&relay, true, own).1, Kind::Other);
+    assert_eq!(classify(&relay, None, true, own).1, Kind::Other);
     assert_eq!(
-        classify(&cmd(&["/usr/sbin/httpd", "serve"]), true, own),
+        classify(&cmd(&["/usr/sbin/httpd", "serve"]), None, true, own),
         ("httpd".into(), Kind::Other)
     );
-    assert_eq!(classify(&[], true, own), (String::new(), Kind::Other));
+    assert_eq!(classify(&[], None, true, own), (String::new(), Kind::Other));
+}
+
+#[test]
+fn relative_state_dir_resolves_against_the_holders_cwd_never_ours() {
+    let root = tempfile::tempdir().unwrap();
+    let dir_a = root.path().join("a");
+    let dir_b = root.path().join("b");
+    let state_a = dir_a.join("data");
+    let state_b = dir_b.join("data");
+    std::fs::create_dir_all(&state_a).unwrap();
+    std::fs::create_dir_all(&state_b).unwrap();
+
+    let relative = cmd(&["sheprd-remote-control", "serve", "--state-dir", "data"]);
+    // Holder started in `a` with `--state-dir data`, while we serve `b/data`:
+    // resolved against `a`, this is a stray daemon, not `Same`.
+    assert_eq!(
+        classify(&relative, Some(&dir_a), true, &state_b),
+        ("sheprd-remote-control".into(), Kind::Stray(state_a))
+    );
+    // Holder started in `b` with `--state-dir data`, while we serve `b/data`:
+    // resolved against `b`, this is the same daemon.
+    assert_eq!(
+        classify(&relative, Some(&dir_b), true, &state_b).1,
+        Kind::Same
+    );
+    // Without the holder's cwd, a relative `--state-dir` is left as `Other`
+    // even if it would match our own working directory.
+    let our_cwd = std::env::current_dir().unwrap();
+    let relative_dot = cmd(&["sheprd-remote-control", "serve", "--state-dir", "."]);
+    assert_eq!(classify(&relative_dot, None, true, &our_cwd).1, Kind::Other);
+    assert_eq!(
+        classify(&relative, Some(Path::new("relative/cwd")), true, &state_b).1,
+        Kind::Other
+    );
+}
+
+#[test]
+fn reused_pid_or_changed_process_is_not_signaled() {
+    let own_text = abs("/Users/me/.local/state/herdr/gpui/remote");
+    let own = Path::new(&own_text);
+    let audit_state = abs("/tmp/audit");
+    let stray_cmd = cmd(&[
+        "/Users/me/.local/bin/sheprd-remote-control",
+        "serve",
+        "--state-dir",
+        &audit_state,
+    ]);
+    let holder = Holder {
+        pid: 74093,
+        start_time: Some(1_700_000_123),
+        name: "sheprd-remote-control".into(),
+        kind: Kind::Stray(PathBuf::from(&audit_state)),
+    };
+    assert!(still_same_stray(
+        &holder,
+        1_700_000_123,
+        &stray_cmd,
+        None,
+        true,
+        own
+    ));
+    // Reused PID with a newer start time is rejected even if the command matches.
+    assert!(!still_same_stray(
+        &holder,
+        1_700_000_999,
+        &stray_cmd,
+        None,
+        true,
+        own
+    ));
+    // Unknown start time (`0` or `None`) is never signaled.
+    assert!(!still_same_stray(&holder, 0, &stray_cmd, None, true, own));
+    let no_start = Holder {
+        start_time: None,
+        ..holder.clone()
+    };
+    assert!(!still_same_stray(
+        &no_start,
+        1_700_000_123,
+        &stray_cmd,
+        None,
+        true,
+        own
+    ));
+    // Reused PID running another program, another user, or another state is rejected.
+    let editor = cmd(&["/usr/bin/vim", "notes.md"]);
+    assert!(!still_same_stray(
+        &holder,
+        1_700_000_123,
+        &editor,
+        None,
+        true,
+        own
+    ));
+    assert!(!still_same_stray(
+        &holder,
+        1_700_000_123,
+        &stray_cmd,
+        None,
+        false,
+        own
+    ));
+    let same_cmd = cmd(&[
+        "/Users/me/.local/bin/sheprd-remote-control",
+        "serve",
+        "--state-dir",
+        &own_text,
+    ]);
+    assert!(!still_same_stray(
+        &holder,
+        1_700_000_123,
+        &same_cmd,
+        None,
+        true,
+        own
+    ));
+    // A `Same` or `Other` holder is never stopped.
+    let same_holder = Holder {
+        kind: Kind::Same,
+        ..holder
+    };
+    assert!(!still_same_stray(
+        &same_holder,
+        1_700_000_123,
+        &stray_cmd,
+        None,
+        true,
+        own
+    ));
 }
 
 #[test]
 fn a_holder_is_named_with_why_it_holds_the_port() {
     let stray = Holder {
         pid: 74093,
+        start_time: Some(1_700_000_000),
         name: "herdr-remote-control".into(),
         kind: Kind::Stray("/tmp/audit".into()),
     };
@@ -67,6 +207,7 @@ fn a_holder_is_named_with_why_it_holds_the_port() {
     );
     let other = Holder {
         pid: 9,
+        start_time: None,
         name: "nginx".into(),
         kind: Kind::Other,
     };
