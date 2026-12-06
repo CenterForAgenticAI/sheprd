@@ -208,7 +208,7 @@ fn a_relay_goes_to_the_phone_with_a_token_only_over_tls() {
     };
     assert_eq!(
         add("relay.example.org", Some(&token)),
-        Ok(Drive::AddRelay {
+        Ok(Drive::RequestRelay {
             endpoint: "https://relay.example.org".into(),
             token: Some(token.clone()),
             from: None,
@@ -217,7 +217,7 @@ fn a_relay_goes_to_the_phone_with_a_token_only_over_tls() {
     // No token given and none here: an open relay.
     assert!(matches!(
         add("https://open.example.org", None),
-        Ok(Drive::AddRelay { token: None, .. })
+        Ok(Drive::RequestRelay { token: None, .. })
     ));
     assert_eq!(
         add("http://relay.example.org", Some(&token)),
@@ -225,13 +225,13 @@ fn a_relay_goes_to_the_phone_with_a_token_only_over_tls() {
     );
     assert_eq!(add("not a relay", None), Err(Answer::Invalid));
     assert_eq!(
-        serde_json::to_value(Drive::AddRelay {
+        serde_json::to_value(Drive::RequestRelay {
             endpoint: "https://relay.example.org".into(),
             token: Some(token),
             from: None,
         })
         .unwrap(),
-        json!({"command": "add_relay", "endpoint": "https://relay.example.org", "token": "0123456789abcdef-private"})
+        json!({"command": "request_relay", "endpoint": "https://relay.example.org", "token": "0123456789abcdef-private"})
     );
 }
 

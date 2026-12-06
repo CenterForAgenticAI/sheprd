@@ -194,3 +194,29 @@ fn a_phone_is_its_own_source_and_goes_with_its_pairing() {
     assert_eq!(names(&shared), ["https://c.example.org"]);
     assert_eq!(shared.token(&private), None);
 }
+
+#[test]
+fn plaintext_relay_cannot_receive_a_listen_token() {
+    let endpoint = "http://127.0.0.1:8080";
+    let mut shared = Shared::default();
+    shared
+        .offer(offer("phone", &["secure.example.org"]))
+        .unwrap();
+    let before = shared.clone();
+    let mut insecure = offer("phone", &[endpoint]);
+    insecure
+        .tokens
+        .insert(endpoint.into(), token("0123456789abcdef"));
+    assert!(matches!(shared.offer(insecure), Err(Error::InsecureToken)));
+    assert_eq!(shared, before);
+
+    shared.offer(offer("phone", &[endpoint])).unwrap();
+    // A persisted record from an older version.
+    shared.tokens.insert(
+        "phone".into(),
+        [(endpoint.into(), token("0123456789abcdef"))].into(),
+    );
+    let restored = shared.bounded();
+    assert_eq!(names(&restored), [endpoint]);
+    assert!(restored.tokens.is_empty());
+}

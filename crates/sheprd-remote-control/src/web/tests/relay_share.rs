@@ -71,6 +71,14 @@ async fn a_bad_relay_or_token_or_no_session_is_refused() {
         send(&state, put(&token, &short)).await.0,
         StatusCode::UNPROCESSABLE_ENTITY
     );
+    let plaintext = json!({
+        "relays": ["http://localhost"],
+        "tokens": {"http://localhost": "0123456789abcdef-private"},
+    });
+    assert_eq!(
+        send(&state, put(&token, &plaintext)).await.0,
+        StatusCode::BAD_REQUEST
+    );
     let bad = json!({"relays": ["not a relay"]});
     assert_eq!(
         send(&state, put(&token, &bad)).await.0,

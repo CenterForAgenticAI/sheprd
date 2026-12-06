@@ -267,7 +267,7 @@ fn resolve(state: &State, command: Command) -> Result<Drive, Answer> {
             if token.is_some() && !endpoint.is_secure() {
                 return Err(Answer::Invalid);
             }
-            return Ok(Drive::AddRelay {
+            return Ok(Drive::RequestRelay {
                 endpoint: endpoint.to_string(),
                 token,
                 from: from.and_then(|pane| pane_screen(state, &layout, pane)),

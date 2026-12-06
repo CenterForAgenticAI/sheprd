@@ -30,7 +30,7 @@ pub const MAX_RELAYS: usize = 16;
 pub const MAX_SOURCE_BYTES: usize = 128;
 /// What a paired phone's source name starts with: the relays a person
 /// added on their phone with a listen token, which it shares with each of
-/// its computers (`POST /api/relay/shared`). The device id follows.
+/// its computers (`PUT /api/relay/shared`). The device id follows.
 pub const PHONE_SOURCE: &str = "phone:";
 
 /// The source name of the paired phone with device id `device`.
@@ -75,6 +75,9 @@ impl Shared {
                 relay: relay.clone(),
                 source,
             })?;
+            if !endpoint.is_secure() && offer.tokens.contains_key(&relay) {
+                return Err(Error::InsecureToken);
+            }
             if relays.len() < MAX_RELAYS && !relays.contains(&endpoint) {
                 // A token counts only beside the relay it is for.
                 if let Some(token) = offer.tokens.get(&relay) {
@@ -148,7 +151,9 @@ impl Shared {
                 let tokens: BTreeMap<_, _> = tokens
                     .into_iter()
                     .filter(|(endpoint, _)| {
-                        relays.iter().any(|relay| relay.to_string() == *endpoint)
+                        relays
+                            .iter()
+                            .any(|relay| relay.is_secure() && relay.to_string() == *endpoint)
                     })
                     .collect();
                 (!tokens.is_empty()).then_some((source, tokens))

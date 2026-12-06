@@ -62,6 +62,11 @@ fn what_the_phone_shows_is_said_plainly() {
     assert_eq!(opened.text, "iPhone shows chat w1-p2");
     let shown = output(&driven(shows(None, false)), Asked::Show).unwrap();
     assert_eq!(shown.text, "Shown on iPhone");
+    let relay = output(&driven(shows(None, false)), Asked::Relay).unwrap();
+    assert_eq!(
+        relay.text,
+        "Requested relay approval in Settings > Relays on iPhone"
+    );
 }
 
 #[test]

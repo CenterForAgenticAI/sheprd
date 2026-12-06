@@ -263,7 +263,7 @@ fn done(phone: &Phone, state: &PhoneState, asked: Asked) -> String {
     match asked {
         Asked::Show => format!("Shown on {name}"),
         Asked::Paste => format!("Copied to {name}'s clipboard"),
-        Asked::Relay => format!("Added the relay on {name}"),
+        Asked::Relay => format!("Requested relay approval in Settings > Relays on {name}"),
         _ if state.locked => format!("{name} is locked"),
         Asked::Open => match &state.screen {
             Some(screen) => format!("{name} shows {}", label(screen)),

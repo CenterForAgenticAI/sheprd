@@ -207,8 +207,9 @@ pub enum Drive {
         from: Option<Screen>,
     },
     /// `endpoint` as [`sheprd_relay::Endpoint`] writes it, and a listen
-    /// token only for an `https` one.
-    AddRelay {
+    /// token only for an `https` one. Older phones that applied an add
+    /// immediately must refuse this request instead.
+    RequestRelay {
         endpoint: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         token: Option<ListenToken>,

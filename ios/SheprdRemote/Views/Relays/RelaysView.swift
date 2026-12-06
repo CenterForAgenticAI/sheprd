@@ -21,6 +21,29 @@ struct RelaysView: View {
     var body: some View {
         let relays = model.savedRelays.relays
         List {
+            if let request = model.agents.relayRequest {
+                Section("Relay requested by " + request.computerName) {
+                    Text(verbatim: request.relay.description)
+                    Text(request.token == nil
+                        ? "This phone will try this relay when connecting to any paired computer."
+                        : "Every paired computer will receive the listen token and connect to this relay.")
+                    Button("Approve relay") {
+                        guard model.agents.relayRequest?.id == request.id else { return }
+                        model.agents.relayRequest = nil
+                        guard !LockState.shared.hidesNames, model.computers.contains(where: {
+                            $0.device == request.device && $0.fingerprint == request.fingerprint && model.agents.allows($0)
+                        }) else {
+                            problem = "This computer can no longer request a relay."
+                            return
+                        }
+                        if save(request.relay.description, token: request.token) {
+                            model.agents.banner = .init(computer: request.computerName,
+                                                        text: "Approved the relay " + request.relay.description, note: true)
+                        }
+                    }
+                    Button("Decline", role: .cancel) { model.agents.relayRequest = nil }
+                }
+            }
             Section {
                 if relays.isEmpty {
                     Text("Browse public relays or enter an address below. Relays shared by paired computers also appear here.")
@@ -41,7 +64,7 @@ struct RelaysView: View {
                         // One a computer named is how that computer is
                         // reached away from home: asked first.
                         if model.computers(naming: relay).isEmpty {
-                            model.removeRelay(relay)
+                            remove(relay)
                         } else {
                             removing = relay
                         }
@@ -115,7 +138,7 @@ struct RelaysView: View {
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             presenting: removing
         ) { relay in
-            Button("Remove", role: .destructive) { model.removeRelay(relay) }
+            Button("Remove", role: .destructive) { remove(relay) }
             Button("Cancel", role: .cancel) {}
         } message: { relay in
             let names = model.computers(naming: relay).map(model.displayName).formatted(.list(type: .and))
@@ -135,53 +158,48 @@ struct RelaysView: View {
 
     private func add() {
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Checked before the relay is added, so a bad token adds nothing.
-        if !token.isEmpty {
-            guard let relay = RelayEndpoint(address) else {
-                problem = "That is not a relay's address. Type one such as https://relay.example.org."
-                return
-            }
-            guard relay.secure else {
-                problem = "A listen token goes only to an https relay."
-                return
-            }
-            guard PrivateRelayTokens.token(token) != nil else {
-                problem = "That is not a listen token: 16 to 255 characters, with no spaces."
-                return
-            }
-        }
-        let result = model.addRelay(address)
-        let kept: RelayEndpoint? = switch result {
-        case let .added(relay): relay
-        case .known: RelayEndpoint(address)
-        case .invalid, .full: nil
-        }
-        if !token.isEmpty, let relay = kept {
-            do {
-                try model.privateRelays.set(token, for: relay)
-            } catch {
-                problem = "Remove a private relay before adding another: \(PrivateRelayTokens.limit) are kept at most."
-                return
-            }
+        if save(address, token: token.isEmpty ? nil : token) {
+            address = ""
             self.token = ""
-        }
-        switch result {
-        case .added:
-            address = ""
-            problem = nil
             typing = false
-        case .known where !token.isEmpty:
-            address = ""
-            problem = nil
-            typing = false
-        case .known:
-            address = ""
-            problem = "That relay is already here."
-        case .invalid:
-            problem = "That is not a relay's address. Type one such as https://relay.example.org."
-        case .full:
-            problem = "Remove a relay before adding another: \(SavedRelays.limit) are kept at most."
         }
+    }
+
+    private func remove(_ relay: RelayEndpoint) {
+        do {
+            try model.removeRelay(relay)
+            problem = nil
+        } catch {
+            problem = "Could not remove the relay: \(error.localizedDescription)"
+        }
+    }
+
+    private func save(_ endpoint: String, token: String?) -> Bool {
+        do {
+            let result: SavedRelays.Added
+            if let token {
+                result = try model.addRelay(endpoint, token: token)
+            } else {
+                result = model.addRelay(endpoint)
+            }
+            switch result {
+            case .known where token == nil: problem = "That relay is already here."
+            case .added, .known:
+                problem = nil
+                return true
+            case .invalid: problem = "That is not a relay's address. Type one such as https://relay.example.org."
+            case .full: problem = "Remove a relay before adding another: \(SavedRelays.limit) are kept at most."
+            }
+        } catch PrivateRelayTokens.Refusal.token {
+            problem = "A listen token must be 16 to 255 printable characters without spaces."
+        } catch PrivateRelayTokens.Refusal.insecure {
+            problem = "A listen token requires an https relay."
+        } catch PrivateRelayTokens.Refusal.full {
+            problem = "Remove a private relay before adding another."
+        } catch {
+            problem = "Could not save the relay: \(error.localizedDescription)"
+        }
+        return false
     }
 
     /// Asks every relay whether it answers, all at once.

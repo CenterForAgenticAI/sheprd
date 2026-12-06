@@ -490,12 +490,26 @@ final class AppModel {
         return added
     }
 
+    /// Commit the address only once its private token has been saved.
+    func addRelay(_ text: String, token: String) throws -> SavedRelays.Added {
+        var relays = savedRelays
+        let added = relays.add(text)
+        switch added {
+        case .invalid, .full: return added
+        case .added, .known:
+            guard let relay = RelayEndpoint(text) else { return .invalid }
+            try privateRelays.set(token, for: relay)
+        }
+        keep(relays)
+        return added
+    }
+
     /// Forgets a relay. One a paired computer names is remembered as
     /// removed, so it is neither learned again nor dialed for that
     /// computer until the user types it back.
-    func removeRelay(_ relay: RelayEndpoint) {
+    func removeRelay(_ relay: RelayEndpoint) throws {
         // Its computers stop listening there for this phone too.
-        privateRelays.remove(relay)
+        try privateRelays.remove(relay)
         var relays = savedRelays
         if computers(naming: relay).isEmpty {
             relays.remove(relay)

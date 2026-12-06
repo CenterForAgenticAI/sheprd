@@ -130,7 +130,7 @@ public enum AgentCommand: Hashable, Sendable {
             )
         case "snapshot": self = .snapshot
         case "paste": self = .paste(text: try c.decode(String.self, forKey: .text), from: from)
-        case "add_relay":
+        case "request_relay", "add_relay":
             self = .addRelay(
                 endpoint: try c.decode(String.self, forKey: .endpoint),
                 token: try c.decodeIfPresent(String.self, forKey: .token),

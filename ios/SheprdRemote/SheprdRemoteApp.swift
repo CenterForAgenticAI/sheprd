@@ -35,6 +35,7 @@ struct SheprdRemoteApp: App {
                         Task { await model.tokens.sync() }
                         Task { await model.privateRelays.shareAll() }
                     case .background:
+                        model.agents.relayRequest = nil
                         model.fleet.deactivate()
                         model.nearby.stop()
                     default: break

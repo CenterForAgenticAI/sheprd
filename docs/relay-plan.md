@@ -485,7 +485,7 @@ relays = []   # none (the default): LAN and Tailscale only
   (0600), keyed by endpoint, set through Settings or
   `sheprd remote relays token ENDPOINT` (read from stdin).
 - A phone may share private relays too. In the iPhone app's Settings >
-  Relays, a relay added with its listen token, or one an agent added with
+  Relays, a relay added with its listen token, or one the person approved after an agent requested it with
   `sheprd phone relay add`, is kept in the phone's keychain and sent whole
   to each paired computer (`PUT /api/relay/shared`). The computer keeps it
   as the source `phone:DEVICE`, beside the relays other computers share,
