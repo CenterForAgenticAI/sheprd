@@ -365,6 +365,7 @@ pub(crate) fn remote_program_script(args: &str) -> String {
 pub(crate) fn remote_interactive_program_script(args: &str) -> String {
     remote_program_script_with(
         args,
+        // i18n: data
         "if [ -n \"${SHELL:-}\" ] && [ -x \"$SHELL\" ]; then exec \"$SHELL\" -l; fi; exec /bin/sh",
     )
 }
