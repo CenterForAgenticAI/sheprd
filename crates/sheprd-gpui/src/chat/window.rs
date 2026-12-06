@@ -161,6 +161,7 @@ impl SheprdWindow {
         changed |= self.chats.poll(now, shown);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
+        self.poll_chat_components(window, cx);
         self.chats.log_focused_attachment(
             focusing.as_deref(),
             &known,
@@ -674,9 +675,9 @@ impl SheprdWindow {
         let key = event.keystroke.key.as_str();
         match key {
             "tab" if found > 0 => match chosen {
-                Some(super::shortcuts::Chosen::Shortcut(text)) => {
+                Some(super::shortcuts::Chosen::Shortcut { id, text }) => {
                     let picked = super::shortcuts::Picked::Slash;
-                    self.use_chat_shortcut(pane_id, &text, picked, window, cx);
+                    self.use_chat_shortcut(pane_id, &id, &text, picked, window, cx);
                 }
                 Some(super::shortcuts::Chosen::Command(name)) => {
                     self.complete_chat_command(pane_id, &name, window, cx);

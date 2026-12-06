@@ -242,6 +242,13 @@ fn resolve(state: &State, command: Command) -> Result<Drive, Answer> {
         }
         Command::Luau { .. } => return Err(Answer::Invalid),
         Command::Snapshot => return Ok(Drive::Snapshot),
+        Command::Links { computer } if computer.as_deref().is_none_or(phone::valid_id) => {
+            return Ok(Drive::Links { computer });
+        }
+        Command::Retry { computer } if computer.as_deref().is_none_or(phone::valid_id) => {
+            return Ok(Drive::Retry { computer });
+        }
+        Command::Links { .. } | Command::Retry { .. } => return Err(Answer::Invalid),
         Command::Show { text, from } if phone::valid_text(&text) => {
             return Ok(Drive::Show {
                 text,
@@ -268,7 +275,9 @@ fn resolve(state: &State, command: Command) -> Result<Drive, Answer> {
         | Screen::PullRequests
         | Screen::Settings
         | Screen::SettingsPage { .. }
-        | Screen::NewWorkspace => true,
+        | Screen::NewWorkspace
+        // Another computer's page: the phone knows its computers.
+        | Screen::Computer { .. } => true,
     };
     if !there {
         return Err(Answer::NotFound);

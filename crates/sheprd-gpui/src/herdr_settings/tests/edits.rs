@@ -58,11 +58,8 @@ fn edits_preserve_comments_unknown_fields_and_disable_auto_switch() -> anyhow::R
     );
     assert_eq!(settings.theme(false)?, settings.theme(true)?);
     assert_eq!(settings.status_color(AgentStatus::Blocked, false), 0x123456);
-    let settings = settings
-        .save(Edit::Sound(false))?
-        .save(Edit::Toasts(ToastDelivery::Terminal))?;
+    let settings = settings.save(Edit::Sound(false))?;
     assert!(!settings.sound_enabled);
-    assert_eq!(settings.toast_delivery, ToastDelivery::Terminal);
     let text = fs::read_to_string(&path)?;
     for kept in [
         "# shared",
@@ -79,8 +76,9 @@ fn edits_preserve_comments_unknown_fields_and_disable_auto_switch() -> anyhow::R
     ] {
         assert!(text.contains(kept), "missing {kept}: {text}");
     }
+    // Herdr's own notification keys are left as written.
     let document: toml::Value = toml::from_str(&text)?;
-    assert!(document["ui"]["toast"].get("enabled").is_none());
+    assert_eq!(document["ui"]["toast"]["enabled"].as_bool(), Some(true));
     assert_eq!(fs::metadata(&path)?.permissions().mode() & 0o777, 0o640);
     assert!(fs::read_dir(temp.path())?.all(|entry| {
         entry.is_ok_and(|entry| !entry.file_name().to_string_lossy().ends_with(".tmp"))
@@ -98,11 +96,8 @@ fn inline_tables_and_dotted_keys_remain_valid() -> anyhow::Result<()> {
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("config.toml");
         fs::write(&path, text)?;
-        let settings = Settings::load_path(path.clone())?
-            .save(Edit::Sound(false))?
-            .save(Edit::Toasts(ToastDelivery::Herdr))?;
+        let settings = Settings::load_path(path.clone())?.save(Edit::Sound(false))?;
         assert!(!settings.sound_enabled);
-        assert_eq!(settings.toast_delivery, ToastDelivery::Herdr);
         Settings::load_path(path)?;
     }
     Ok(())

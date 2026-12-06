@@ -3,7 +3,7 @@
 
 use super::{
     EventId, Message, Urgency,
-    directives::{without_directives, wizzes},
+    directives::{next_step, without_directives, wizzes},
     plain::{plain, verdict_first},
 };
 use serde::{Deserialize, Serialize};
@@ -75,6 +75,10 @@ pub(crate) struct Notification {
     /// This decision's id, the same in every copy of the push.
     pub event: EventId,
     pub kind: Kind,
+    /// The message the agent suggested the person send next (`::next`), for
+    /// the native app's action: only a finished turn's own answer under
+    /// excerpt privacy. The Web Push message leaves it out.
+    pub next: Option<String>,
     pub pane: String,
     /// The permission request a question is, for the native app's answer
     /// buttons; the Web Push message leaves it out.
@@ -101,6 +105,7 @@ impl Notification {
             clear: false,
             event: EventId::new(),
             kind,
+            next: None,
             pane: chat.pane.to_owned(),
             permission: None,
             pr: None,
@@ -127,6 +132,7 @@ impl Notification {
             clear: true,
             event: EventId::new(),
             kind: Kind::Question,
+            next: None,
             pane: pane.to_owned(),
             permission: None,
             pr: None,
@@ -282,13 +288,19 @@ fn turn_ended(
     // Token counts mean little on a lock screen; the chat keeps them.
     let facts = summary.took();
     let last = last_answer(before);
-    // Only this turn's reply may nudge: an older one already did.
-    let wizz = this_turns_answer(before).is_some_and(wizzes);
+    let shown = privacy == Privacy::Excerpt;
+    // Only this turn's reply may nudge or suggest: an older one already did.
+    let this_turn = this_turns_answer(before);
+    let wizz = this_turn.is_some_and(wizzes);
+    let next = this_turn.filter(|_| shown).and_then(next_step);
     let answer = last
-        .filter(|_| privacy == Privacy::Excerpt)
+        .filter(|_| shown)
         .map(|text| sentences(&verdict_first(&without_directives(text))));
     let title = format!("{} finished", chat.agent);
-    let ended = Notification::new(chat, Kind::TurnEnded, title, body(answer, Some(&facts)));
+    let ended = Notification {
+        next,
+        ..Notification::new(chat, Kind::TurnEnded, title, body(answer, Some(&facts)))
+    };
     // Whether it asked is no part of what was said: a generic push buzzes too.
     Some(if wizz {
         Notification {

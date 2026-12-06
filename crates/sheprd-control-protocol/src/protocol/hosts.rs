@@ -2,6 +2,12 @@
 //! forwarded ports, plan usage, load, Dependabot alerts, and automations.
 use serde::{Deserialize, Serialize};
 
+mod capacity;
+pub use capacity::{
+    CAPACITY_MOST_STEPS, CAPACITY_SLOT_SECONDS, CAPACITY_SLOTS_PER_DAY, Capacity, CapacityHost,
+    CapacityMetric, CapacityRange, CapacityReason, CapacityVerdict,
+};
+
 /// How long a pull request's comments may take to load.
 pub const COMMENTS_WAIT_SECONDS: u64 = 20;
 /// How long `ports open` may wait for a new forward to listen.
@@ -106,6 +112,12 @@ pub enum HostOp {
     /// usage on the selected host, and the room each installed agent has.
     UsagePick,
     System,
+    /// Every sampled host's CPU and memory over `range` (30 days when
+    /// absent), and whether it needs replacing.
+    Capacity {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        range: Option<CapacityRange>,
+    },
     /// The Dependabot alerts the Security section last read.
     Security,
     /// Show an alert's (`item` a number) or a private report's (`item` a
@@ -482,6 +494,7 @@ pub enum Reply {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    Capacity(Box<Capacity>),
     Security {
         repositories: Vec<SecurityRepoInfo>,
         /// Why the listing may be empty or cut short.

@@ -41,25 +41,10 @@ final class PushRelayAccess {
     /// that missed the newer registration still holds one.
     private struct Stored: Codable {
         var credential: PushRelayCredential?
-        /// Newest last, at most `maxHandles`.
-        var handles: [Made] = []
-    }
-
-    private struct Made: Codable {
-        /// A hash of the kind, token, and credential, so the token itself
-        /// is not kept beside its handle.
-        let key: String
-        let handle: String
-        let group: String?
-        /// When the credential it carries expires, after which the push
-        /// relay refuses it and it needs no revoking.
-        let expires: Date
+        var handles = PushRelayHandles()
     }
 
     private static let account = "push-relay"
-    /// More than the tokens one phone has at once: a push-to-start token,
-    /// an alert token, and a few activities.
-    private static let maxHandles = 64
 
     /// This build's push relay: the sandbox one for Xcode builds.
     let environment = PushRelayEnvironment(
@@ -70,8 +55,7 @@ final class PushRelayAccess {
     private var stored: Stored
     private var attesting: Task<PushRelayCredential, any Error>?
     func retire(group: String) async {
-        let handles = stored.handles.filter { $0.group == group && $0.expires > Date() }.map(\.handle)
-        await revoke(handles, in: environment)
+        await revoke(stored.handles.live(at: Date(), group: group), in: environment)
     }
 
     /// The push relay refused a handle made with the current credential:
@@ -101,7 +85,7 @@ final class PushRelayAccess {
             // The setting may have gone off while attesting.
             guard PushRelaySetting.isOn else { return nil }
             stored.credential = credential
-            stored.handles.removeAll { $0.expires <= now }
+            stored.handles.dropExpired(now: now)
             renewNow = false
             save()
             lastError = nil
@@ -112,21 +96,26 @@ final class PushRelayAccess {
         }
     }
 
-    /// The handle for `token` of `kind` under `credential`: the one made
-    /// before, or a new one.
-    func handle(for token: String, kind: PushRelayKind, credential: PushRelayCredential, group: String? = nil, slot: String? = nil) -> String? {
+    /// The handle for `token` of `kind` under `credential` that `holder`
+    /// gets: the one made for it before, or a new one. Each pairing gets
+    /// its own, as a computer revokes the handles it holds when it drops
+    /// this phone.
+    func handle(
+        for token: String, kind: PushRelayKind, credential: PushRelayCredential,
+        holder: PushRelayHolder, group: String? = nil, slot: String? = nil
+    ) -> String? {
         // The setting may have gone off while a sync waited: a handle made
         // now would miss `turnedOff`'s revocations.
         guard PushRelaySetting.isOn else { return nil }
-        let scope = group.map { "|"+$0+"|"+(slot ?? "") } ?? ""
-        let digest = SHA256.hash(data: Data("\(kind.rawValue)|\(token.lowercased())|\(credential.credential)\(scope)".utf8))
-        let key = Base64URL.encode(Data(digest))
-        if let made = stored.handles.first(where: { $0.key == key }) { return made.handle }
+        let key = PushRelayHandles.key(
+            kind: kind, token: token, credential: credential.credential, holder: holder, group: group, slot: slot
+        )
+        if let made = stored.handles.handle(forKey: key) { return made }
         guard let handle = try? credential.handle(token: token, kind: kind, group: group, slot: slot) else { return nil }
-        stored.handles.append(Made(key: key, handle: handle, group: group, expires: credential.expires))
-        stored.handles.removeAll { $0.expires <= Date() }
-        let evicted = stored.handles.prefix(max(0, stored.handles.count - Self.maxHandles)).map(\.handle)
-        stored.handles.removeFirst(evicted.count)
+        let made = PushRelayHandles.Made(
+            key: key, handle: handle, group: group, holder: holder.name, expires: credential.expires
+        )
+        let evicted = stored.handles.add(made, now: Date())
         save()
         // One forgotten while it still works could not be revoked later, so
         // it is revoked now; the computer holding it has a newer one.
@@ -135,6 +124,29 @@ final class PushRelayAccess {
             Task { await revoke(evicted, in: environment) }
         }
         return handle
+    }
+
+    /// The push relay answered `gone` for `handle`: forgets it, so the next
+    /// lookup makes a new one rather than hand out a revoked handle again,
+    /// and revokes it, as `gone` may have been APNs's and a forgotten
+    /// handle could not be revoked later.
+    func gone(_ handle: String) {
+        forgot(stored.handles.forget(handle: handle, now: Date()))
+    }
+
+    /// The push relay answered `gone` for a handle `holder` held: forgets
+    /// and revokes every handle made for it, so its next registration gets
+    /// new ones.
+    func gone(holder: PushRelayHolder) {
+        forgot(stored.handles.forget(holder: holder, now: Date()))
+    }
+
+    private func forgot(_ handles: [String]) {
+        guard !handles.isEmpty else { return }
+        save()
+        // Revoking one the push relay already refuses is harmless.
+        let environment = stored.credential?.environment ?? environment
+        Task { await revoke(handles, in: environment) }
     }
 
     /// The push relay refused a handle this phone made (a test push's 403):
@@ -149,7 +161,7 @@ final class PushRelayAccess {
     /// relay could not be told about still stops when its credential runs
     /// out, at most 30 days on, and the computers get tokens instead.
     func turnedOff() async {
-        let made = stored.handles.filter { $0.expires > Date() }.map(\.handle)
+        let made = stored.handles.live(at: Date())
         let environment = stored.credential?.environment ?? environment
         stored = Stored()
         renewNow = false

@@ -2,6 +2,7 @@ package org.sheprd.remote.net
 
 import okhttp3.OkHttpClient
 import org.sheprd.model.Fingerprint
+import org.sheprd.model.FingerprintMismatchException
 import java.security.SecureRandom
 import java.security.cert.CertPathValidator
 import java.security.cert.CertificateException
@@ -31,7 +32,7 @@ class PinnedTrustManager(private val fingerprint: Fingerprint) : X509TrustManage
         if (chain.isNullOrEmpty()) throw CertificateException("Empty server certificate chain")
         val derList = chain.map { it.encoded }
         val matchIdx = fingerprint.matchIndex(derList)
-            ?: throw CertificateException("Server CA does not match pinned fingerprint ${fingerprint.short}")
+            ?: throw FingerprintMismatchException("Server CA does not match pinned fingerprint ${fingerprint.short}")
         val anchorCert = chain[matchIdx]
 
         // Validate leaf certificate validity and signature chain up to ONLY the pinned CA anchor.

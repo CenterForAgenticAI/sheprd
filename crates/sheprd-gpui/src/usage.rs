@@ -7,6 +7,7 @@ mod access;
 mod details;
 mod hosted;
 mod icons;
+pub(crate) mod machines;
 mod panel;
 mod render;
 mod section;

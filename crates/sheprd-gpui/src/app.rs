@@ -192,6 +192,8 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
     app_icon::install();
     #[cfg(target_os = "macos")]
     crate::accessibility::window_focus::install();
+    let still_motion = cx.global::<InitialAppearance>().config.power.still_motion;
+    crate::motion::set_power_policy(still_motion, cx);
     crate::motion::follow_system(cx);
     crate::caffeine::install(cx);
     let start_keep_awake = personal
@@ -289,6 +291,10 @@ pub(crate) fn open_additional_window_then(
 /// the Moonframe build's included, must run them first: the app starts
 /// `current_exe()` with these arguments and waits for its answer.
 pub(crate) fn run_helpers(args: &mut Vec<std::ffi::OsString>) -> Option<std::process::ExitCode> {
+    // `sheprd-notify` posts as the app through this while no window runs.
+    if let Some(exit) = crate::window::system_notifications::run_post_helper(args) {
+        return Some(exit);
+    }
     #[cfg(target_os = "macos")]
     if let Some(exit) = crate::window::run_clipboard_helper(args) {
         return Some(exit);

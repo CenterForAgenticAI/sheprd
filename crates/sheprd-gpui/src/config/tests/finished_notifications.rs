@@ -3,7 +3,6 @@ use crate::config::preferences::Preference;
 
 #[test]
 fn finished_notifications_default_on_and_a_local_key_mutes_them() -> anyhow::Result<()> {
-    use crate::herdr_settings::Settings as Shared;
     assert!(Config::default().notifications.finished);
     assert!(Config::parse(DEFAULT_CONFIG)?.notifications.finished);
     assert!(
@@ -11,19 +10,12 @@ fn finished_notifications_default_on_and_a_local_key_mutes_them() -> anyhow::Res
             .notifications
             .finished
     );
-    let mut config = Config::parse("[notifications]\nfinished = false")?;
+    let config = Config::parse("[notifications]\nfinished = false")?;
     assert!(!config.notifications.finished);
     assert!(config.unknown_keys.is_empty(), "{:?}", config.unknown_keys);
-    // Herdr has no such key, so shared delivery never turns it back on.
-    for delivery in ["system", "herdr", "off"] {
-        config.apply_shared_notifications(&Shared::parse_text(&format!(
-            "[ui.toast]\ndelivery = '{delivery}'"
-        ))?);
-        assert!(!config.notifications.finished, "{delivery}");
-    }
     assert_eq!(
         config.notifications.delivery(),
-        NotificationDelivery::Off,
+        NotificationDelivery::System,
         "the key mutes one kind, it does not choose a delivery"
     );
     for field in ["finished = 1", "finished = \"false\""] {

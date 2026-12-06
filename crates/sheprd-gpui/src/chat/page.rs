@@ -7,15 +7,22 @@
 //! stay out of reach, at the cost of the stylesheets and scripts it loads
 //! from them.
 //!
+//! A page starts [`PAGE_HEIGHT`] tall and then fits what it holds, between
+//! [`MIN_HEIGHT`] and [`MAX_HEIGHT`], scrolling past that: a script the app
+//! adds reports its height. What its `herdr.send` gives waits on the page's
+//! bar until the person adds it to the chat's message box (`posted`).
+//!
 //! A page in a message lies beneath the window's drawing on macOS, so the
 //! list's clip crops it like any row; on Windows it lies above, so it shows
 //! only while the whole of it is in view. Either way it shows only where
 //! the last frame drew it, and a frame that moves it asks for one more.
 //!
-//! The page is the agent's, so it is untrusted: it only ever loads because
-//! the user asked, and it gets what a local browser tab gets, no more.
+//! The page is the agent's, so it is untrusted: it loads because the user
+//! asked, or because `[chat] render_html` says to load pages as they come,
+//! and it gets what a local browser tab gets, no more.
 
 mod error;
+mod posted;
 
 pub(crate) use error::Error;
 
@@ -33,8 +40,11 @@ use std::{
     sync::Arc,
 };
 
-/// How tall a page draws in a message.
+/// How tall a page draws in a message until it says how tall it is.
 pub(crate) const PAGE_HEIGHT: f32 = 420.;
+/// The least and most a page draws, whatever it says: a taller one scrolls.
+pub(crate) const MIN_HEIGHT: f32 = 96.;
+pub(crate) const MAX_HEIGHT: f32 = 900.;
 /// Pages a chat keeps live; showing another closes the oldest.
 const MAX_LIVE: usize = 4;
 
@@ -56,9 +66,34 @@ impl PageKey {
 pub(crate) struct ChatPage {
     pub(crate) key: PageKey,
     pub(crate) id: TabId,
+    /// How tall it draws, from what it last reported.
+    pub(crate) height: f32,
+    /// The last result it sent with `herdr.send`, as message-box text,
+    /// until the person adds it.
+    pub(crate) result: Option<String>,
 }
 
 impl ChatPage {
+    pub(crate) fn new(key: PageKey, id: TabId) -> Self {
+        Self {
+            key,
+            id,
+            height: PAGE_HEIGHT,
+            result: None,
+        }
+    }
+
+    /// Fits the page to content `reported` tall, within the bounds; true
+    /// when that changes how tall it draws.
+    pub(crate) fn fit(&mut self, reported: f32) -> bool {
+        let height = reported.ceil().clamp(MIN_HEIGHT, MAX_HEIGHT);
+        let changed = (height - self.height).abs() >= 1.;
+        if changed {
+            self.height = height;
+        }
+        changed
+    }
+
     /// A number for the element ids of the page's controls.
     pub(crate) fn id_number(&self) -> u64 {
         self.id.number()
@@ -70,6 +105,9 @@ impl ChatPage {
 pub(crate) enum PageSource {
     /// An HTML fence's source.
     Html(Arc<str>),
+    /// An HTML fence's source, loading by itself and so served with an offline
+    /// `Content-Security-Policy` HTTP header.
+    Offline(Arc<str>),
     /// An HTML file on the chat's machine.
     File(PathBuf),
 }
@@ -88,6 +126,7 @@ impl SheprdWindow {
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             return;
         };
+        let offline = matches!(source, PageSource::Offline(_));
         let copied = match source {
             PageSource::File(path) => {
                 if let Some(host) = pane.target.route.remote_name() {
@@ -100,7 +139,7 @@ impl SheprdWindow {
                     write_page(&html)
                 })
             }
-            PageSource::Html(html) => {
+            PageSource::Html(html) | PageSource::Offline(html) => {
                 let html = html.as_bytes().to_vec();
                 cx.background_spawn(async move { write_page(&html) })
             }
@@ -118,7 +157,7 @@ impl SheprdWindow {
                             .chats
                             .pane(&pane_id)
                             .is_some_and(|pane| pane.code.shows_code(key)) => {}
-                Ok(path) => this.open_chat_file(&pane_id, key, path, window, cx),
+                Ok(path) => this.open_chat_file(&pane_id, key, path, offline, window, cx),
                 Err(error) => this.chat_page_failed(&pane_id, error.localize(), cx),
             });
         })
@@ -143,7 +182,7 @@ impl SheprdWindow {
         let pane_id = pane_id.to_owned();
         cx.defer_in(window, move |this, window, cx| {
             for (key, page) in queued {
-                this.show_chat_page(&pane_id, key, PageSource::Html(page), window, cx);
+                this.show_chat_page(&pane_id, key, PageSource::Offline(page), window, cx);
             }
         });
     }
@@ -160,10 +199,16 @@ impl SheprdWindow {
         pane_id: &str,
         key: PageKey,
         path: PathBuf,
+        offline: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !crate::browser::embedded() {
+            // Auto-loaded pages never open in the system browser, where
+            // `file:` pages get no offline HTTP CSP header.
+            if offline {
+                return;
+            }
             match url::Url::from_file_path(&path) {
                 Ok(url) => {
                     cx.open_url(url.as_str());
@@ -190,14 +235,14 @@ impl SheprdWindow {
         // A chat's page has no tab to show its title on.
         // i18n: data
         let title = "HTML page".to_owned();
-        if let Err(error) = self.open_chat_page(id, file, title, window, cx) {
+        if let Err(error) = self.open_chat_page(id, file, title, offline, window, cx) {
             return self.chat_page_failed(pane_id, error.localize(), cx);
         }
         let Some(pane) = self.chats.pane_mut(pane_id) else {
             self.close_chat_page(id);
             return;
         };
-        pane.pages.push(ChatPage { key, id });
+        pane.pages.push(ChatPage::new(key, id));
         pane.remeasure(key.entry);
         let oldest = (pane.pages.len() > MAX_LIVE).then(|| pane.pages.remove(0));
         if let Some(oldest) = oldest {
@@ -226,17 +271,19 @@ impl SheprdWindow {
     pub(crate) fn shown_chat_pages(&self) -> Vec<TabId> {
         let shown: Vec<TabId> = self
             .chat_pages_on_screen()
-            .filter(|id| {
+            .filter(|(id, height)| {
                 self.chat_page_drawn(*id)
-                    .is_some_and(|drawn| crate::browser::chat_page_visible(drawn, PAGE_HEIGHT))
+                    .is_some_and(|drawn| crate::browser::chat_page_visible(drawn, *height))
             })
+            .map(|(id, _)| id)
             .collect();
         self.chats.presented.replace(shown.clone());
         shown
     }
 
-    /// The pages of the chats the frame on screen draws.
-    pub(crate) fn chat_pages_on_screen(&self) -> impl Iterator<Item = TabId> + '_ {
+    /// The pages of the chats the frame on screen draws, with how tall
+    /// each draws.
+    pub(crate) fn chat_pages_on_screen(&self) -> impl Iterator<Item = (TabId, f32)> + '_ {
         self.live
             .surface
             .as_ref()
@@ -246,7 +293,7 @@ impl SheprdWindow {
             .filter(|pane| !self.chats.raw(&pane.pane_id))
             .filter_map(|pane| self.chats.pane(&pane.pane_id))
             .filter(|chat| chat.available())
-            .flat_map(|chat| chat.pages.iter().map(|page| page.id))
+            .flat_map(|chat| chat.pages.iter().map(|page| (page.id, page.height)))
     }
 }
 

@@ -56,6 +56,7 @@ mod omarchy_theme;
 mod preferences;
 mod px0;
 mod quiet_hours;
+mod record_capacity;
 mod remote;
 mod remote_relays;
 mod repository_icons;

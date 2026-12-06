@@ -3,6 +3,7 @@
 //! normal chat prompt containing the user's current form values.
 
 mod error;
+pub(crate) mod luau;
 mod state;
 pub(crate) use error::Error;
 pub(crate) use state::{Form, Input, Key, State, bounded_input};

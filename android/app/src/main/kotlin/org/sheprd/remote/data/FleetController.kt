@@ -33,6 +33,7 @@ import org.sheprd.model.Cursor
 import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
+import org.sheprd.model.LinkAttempts
 import org.sheprd.model.LiveEvent
 import org.sheprd.model.LiveHome
 import org.sheprd.model.LiveRequest
@@ -169,6 +170,12 @@ class FleetController(
 
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
+
+    /** Each computer's latest address attempts, for its page. */
+    val attempts = LinkAttempts()
+
+    /** Answers computers' agents driving this app, and keeps each link's log for them. */
+    val driver = AgentDriver()
 
     private val _pairing = MutableStateFlow<PairingState>(PairingState.Idle)
     val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
@@ -311,6 +318,8 @@ class FleetController(
         }
         activeLinks.remove(computer.device)?.stop()
         cachedSessions.remove(computer.device)
+        attempts.forget(computer.device)
+        driver.forget(computer.device)
         DeviceKey.delete(computer)
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
@@ -329,11 +338,20 @@ class FleetController(
         }
     }
 
-    fun refreshAll() {
+    fun refreshAll() = retry(_state.value.machines.map { it.computer.device })
+
+    /** Restarts [devices]' links now. */
+    fun retry(devices: Collection<String>) {
         if (_state.value.demoMode) return
-        _state.value.machines.forEach { m ->
+        _state.value.machines.filter { it.computer.device in devices }.forEach { m ->
             activeLinks[m.computer.device]?.reconnectNow() ?: startLink(m.computer)
         }
+    }
+
+    /** Lets [device]'s agents drive this app (`sheprd phone`), or stops them. */
+    fun setAgentsAllowed(device: String, allowed: Boolean) {
+        updateComputer(device) { it.copy(agentsOff = !allowed) }
+        activeLinks[device]?.send(LiveRequest.AgentControl(allowed))
     }
 
     fun observeChat(key: PaneKey): StateFlow<ChatViewState> {
@@ -583,18 +601,7 @@ class FleetController(
     }
 
     suspend fun loadChanges(device: String, workspaceId: String, scope: ChangeScope): Result<ChangeList> {
-        if (DemoData.owns(device)) {
-            return Result.success(
-                ChangeList(
-                    total = 2,
-                    base = "main",
-                    files = listOf(
-                        org.sheprd.model.ChangedFile(path = "app/src/main/kotlin/NeedsYouWidget.kt", status = "modified", added = 48, removed = 12),
-                        org.sheprd.model.ChangedFile(path = "app/src/test/kotlin/WidgetTest.kt", status = "added", added = 44, removed = 2),
-                    ),
-                ),
-            )
-        }
+        if (DemoData.owns(device)) return Result.success(DemoData.changes)
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.changes(workspaceId, scope, bearer)
@@ -602,21 +609,7 @@ class FleetController(
     }
 
     suspend fun loadFileDiff(device: String, workspaceId: String, path: String, scope: ChangeScope): Result<FileDiff> {
-        if (DemoData.owns(device)) {
-            return Result.success(
-                FileDiff(
-                    path = path,
-                    lines = listOf(
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.HUNK, text = "@@ -12,6 +12,10 @@ class NeedsYouWidget : GlanceAppWidget() {"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.CONTEXT, old = 12, new = 12, text = "    override suspend fun provideGlance(context: Context, id: GlanceId) {"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.REMOVED, old = 13, text = "        val count = 0"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.ADDED, new = 13, text = "        val state = SheprdApp.from(context).fleet.state.value"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.ADDED, new = 14, text = "        val count = state.waitingCount"),
-                        org.sheprd.model.DiffLine(org.sheprd.model.DiffLine.Kind.CONTEXT, old = 14, new = 15, text = "        provideContent { WidgetBody(count) }"),
-                    ),
-                ),
-            )
-        }
+        if (DemoData.owns(device)) return Result.success(DemoData.fileDiff(path))
         return runCatching {
             val (client, bearer) = sessionFor(device)
             client.fileDiff(path, workspaceId, scope, bearer)
@@ -702,25 +695,13 @@ class FleetController(
         cachedSessions[device]?.let { return it }
         val machine = _state.value.machines.firstOrNull { it.computer.device == device }
             ?: error("Unknown computer")
-        val key = DeviceKey.load(machine.computer)
-        var lastError: Exception = IllegalStateException("Computer is offline")
-        val directOrigins = machine.computer.sessionOrigins(machine.activeOrigin)
-        val fallbackOrigins = relayManager.proxyOrigins(machine.computer)
-        for (origin in (directOrigins + fallbackOrigins).distinct()) {
-            try {
-                val client = RemoteClient(origin, machine.computer.fingerprint)
-                val session = client.startSession(machine.computer.device, key)
-                val pair = client to session.token
-                cachedSessions[device] = pair
-                return pair
-            } catch (e: UnauthorizedDeviceException) {
-                updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-            }
+        return try {
+            dialSession(machine.computer, machine.activeOrigin, relayManager, attempts)
+                .also { cachedSessions[device] = it }
+        } catch (e: UnauthorizedDeviceException) {
+            updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
+            throw e
         }
-        throw lastError
     }
 
     private fun startLink(computer: Computer) {
@@ -748,6 +729,10 @@ class FleetController(
     }
 
     private fun updateMachineStatus(device: String, status: MachineLinkState, origin: String? = null, diagnostic: String? = null) {
+        val before = _state.value.machines.firstOrNull { it.computer.device == device }
+        if (before != null && before.status != status) {
+            driver.logStatus(before.computer, status, origin, diagnostic, attempts.state.value[device])
+        }
         _state.update { st ->
             st.copy(
                 machines = st.machines.map { m ->
@@ -773,6 +758,7 @@ class FleetController(
                         },
                     )
                 }
+                driver.seen(device)
                 val cacheMap = _state.value.machines.mapNotNull { m -> m.home?.let { m.computer.device to it } }.toMap()
                 repository.saveCachedHomes(cacheMap)
                 syncSystemSurfaces()
@@ -831,6 +817,13 @@ class FleetController(
             is LiveEvent.Reload -> {
                 val view = event.liveView()
                 activeLinks[device]?.send(LiveRequest.Subscribe(view))
+            }
+
+            is LiveEvent.Drive -> {
+                val st = _state.value
+                val (outcome, retrying) = driver.outcome(device, event, st.machines, attempts.state.value, settings.value.requireBiometricLock)
+                activeLinks[device]?.send(LiveRequest.Driven(event.id, outcome))
+                retry(retrying)
             }
         }
     }
@@ -919,7 +912,11 @@ class FleetController(
                                     ws = webSocket
                                     backoffMs = 1500L
                                     updateMachineStatus(computer.device, MachineLinkState.ONLINE, origin = client.origin)
+                                    attempts.update(computer.device) { it.settle() }
                                     webSocket.send(LiveRequest.Subscribe(LiveView.Home).toJsonObject().toString())
+                                    if (_state.value.machines.none { it.computer.device == computer.device && it.computer.agentsOff }) {
+                                        webSocket.send(LiveRequest.AgentControl(true).toJsonObject().toString())
+                                    }
                                     subscribedViews[computer.device]?.forEach { v ->
                                         webSocket.send(LiveRequest.Subscribe(v).toJsonObject().toString())
                                     }

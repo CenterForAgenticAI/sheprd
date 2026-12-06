@@ -177,3 +177,41 @@ fn a_racing_unordered_session_start_clears_the_winners_identity() {
     .unwrap();
     server.join().unwrap();
 }
+
+/// Claude's own record says whether it is between turns: only `idle` is,
+/// and a record from a version that keeps no status is not.
+#[cfg(unix)]
+#[test]
+fn claudes_record_says_idle_only_for_an_idle_status() {
+    let home = tempfile::tempdir().unwrap();
+    let pid = std::process::id();
+    let output = sheprd_client::new_command("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC")
+        .output()
+        .unwrap();
+    let stamp = String::from_utf8(output.stdout).unwrap();
+    let path = crate::convert::claude_record(home.path(), pid);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for (status, idle) in [
+        (Some("idle"), true),
+        (Some("busy"), false),
+        (Some("waiting"), false),
+        (None, false),
+    ] {
+        let mut record = json!({"pid":pid,"sessionId":"native-exact","procStart":stamp.trim()});
+        if let Some(status) = status {
+            record["status"] = json!(status);
+        }
+        std::fs::write(&path, record.to_string()).unwrap();
+        assert_eq!(
+            claude_session(pid, home.path()).unwrap(),
+            ClaudeSession {
+                session: "native-exact".into(),
+                idle,
+            },
+            "{status:?}"
+        );
+    }
+}

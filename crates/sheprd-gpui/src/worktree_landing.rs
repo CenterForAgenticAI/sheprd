@@ -5,20 +5,23 @@
 //! first next time, in every window and across runs.
 
 mod backend;
+mod remembered;
+
+pub(crate) use remembered::Remembered;
+#[cfg(test)]
+use remembered::{Saved, parse};
 
 use crate::{
     SheprdWindow,
     config::ChatAgents,
     i18n::{Localize, fl},
-    state_file,
     teleport::{AgentKind, Host},
 };
 use gpui::{
-    AnyElement, App, AppContext, Context, Global, InteractiveElement, IntoElement, ParentElement,
-    Role, SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div,
-    prelude::FluentBuilder, px, rgb,
+    AnyElement, AppContext, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::FluentBuilder,
+    px, rgb,
 };
-use serde::{Deserialize, Serialize};
 use sheprd_chat_protocol::Agent;
 use std::{
     path::PathBuf,
@@ -28,9 +31,6 @@ use std::{
     },
 };
 
-/// The file only ever holds one short agent name and a flag.
-const MAX_FILE_BYTES: u64 = 256;
-const FILE: &str = "worktree-landing.json";
 /// The width of each row's label, so both rows' tiles start at one edge.
 const LINE_LABEL_WIDTH: f32 = 76.;
 
@@ -93,139 +93,6 @@ fn chat_binaries(agent: Agent) -> impl Iterator<Item = &'static str> {
         .map(|(program, _)| *program)
         .filter(|program| *program != "npx");
     native.into_iter().chain(acp)
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Saved {
-    /// The agent kind's name; see [`AgentKind::parse`]. Absent for the terminal.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    agent: Option<String>,
-    /// Whether the agent opens as a chat. Absent, as older files have it,
-    /// for an agent in the terminal.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    chat: bool,
-}
-
-impl From<Landing> for Saved {
-    fn from(landing: Landing) -> Self {
-        let (agent, chat) = match landing {
-            Landing::Terminal => (None, false),
-            Landing::Agent(kind) => (Some(kind.name()), false),
-            Landing::Chat(agent) => (Some(agent.name()), true),
-        };
-        Self {
-            agent: agent.map(str::to_owned),
-            chat,
-        }
-    }
-}
-
-/// An unknown agent, from a newer or edited file, lands in the terminal.
-fn parse(bytes: &[u8]) -> crate::Result<Landing> {
-    let saved: Saved = serde_json::from_slice(bytes)?;
-    let Some(name) = saved.agent.as_deref() else {
-        return Ok(Landing::Terminal);
-    };
-    Ok(if saved.chat {
-        name.parse().map_or(Landing::Terminal, Landing::Chat)
-    } else {
-        AgentKind::parse(name).map_or(Landing::Terminal, Landing::Agent)
-    })
-}
-
-/// The landing chosen last, kept for the next dialog.
-#[derive(Default)]
-pub(crate) struct Remembered {
-    landing: Landing,
-    writer: Option<state_file::Writer<Saved>>,
-    quitting: bool,
-}
-
-impl Global for Remembered {}
-
-impl Remembered {
-    fn path() -> Option<PathBuf> {
-        crate::preferences::state_dir().map(|dir| dir.join(FILE))
-    }
-
-    /// Called before starting GPUI. A missing or damaged file lands in the terminal.
-    pub(crate) fn load() -> Self {
-        Self::at(Self::path())
-    }
-
-    fn at(path: Option<PathBuf>) -> Self {
-        let landing = path
-            .as_deref()
-            .map(|path| {
-                state_file::read(path, MAX_FILE_BYTES)
-                    .and_then(|bytes| bytes.as_deref().map_or(Ok(Landing::Terminal), parse))
-            })
-            .transpose()
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "Cannot restore the new worktree landing");
-                None
-            })
-            .unwrap_or_default();
-        let writer = path.and_then(|path| {
-            state_file::Writer::start("worktree-landing", path)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, "Cannot start the worktree landing worker");
-                })
-                .ok()
-        });
-        Self {
-            landing,
-            writer,
-            quitting: false,
-        }
-    }
-
-    pub(crate) fn install(self, cx: &mut App) {
-        cx.set_global(self);
-        cx.on_app_quit(|cx| {
-            let remembered = cx.global_mut::<Self>();
-            remembered.quitting = true;
-            let writer = remembered.writer.take();
-            cx.background_executor().spawn(async move {
-                if let Some(writer) = writer {
-                    writer.finish();
-                }
-            })
-        })
-        .detach();
-    }
-
-    /// The landing the next dialog offers first.
-    pub(crate) fn landing(cx: &App) -> Landing {
-        cx.try_global::<Self>()
-            .map_or(Landing::Terminal, |remembered| remembered.landing)
-    }
-
-    /// Remember `landing`, creating an unsaved store for fixtures that never
-    /// installed one.
-    pub(crate) fn record(landing: Landing, cx: &mut App) {
-        if !cx.has_global::<Self>() {
-            cx.set_global(Self::default());
-        }
-        let remembered = cx.global_mut::<Self>();
-        if remembered.landing == landing {
-            return;
-        }
-        remembered.landing = landing;
-        if remembered.quitting {
-            return;
-        }
-        if let Some(writer) = &remembered.writer {
-            writer.save(landing.into());
-        }
-    }
-
-    #[cfg(test)]
-    fn finish(&mut self) {
-        if let Some(writer) = self.writer.take() {
-            writer.finish();
-        }
-    }
 }
 
 /// The dialog's landing rows: what is chosen, and the agents its host has.

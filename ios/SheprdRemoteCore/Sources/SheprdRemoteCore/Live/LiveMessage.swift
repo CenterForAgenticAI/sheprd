@@ -43,7 +43,7 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
     /// What the app did with the `drive` numbered `id`.
     case driven(id: UInt64, outcome: AgentOutcome)
 
-    enum CodingKeys: String, CodingKey { case type, view, pane, since, size, lines, background, drafts, changes, allowed, id, outcome, state, reason, report, upload }
+    enum CodingKeys: String, CodingKey { case type, view, pane, since, size, lines, background, drafts, changes, allowed, id, outcome, state, reason, report, upload, links }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -85,6 +85,9 @@ public enum LiveRequest: Encodable, Hashable, Sendable {
             case let .snapshot(upload):
                 try c.encode("snapshot", forKey: .outcome)
                 try c.encode(upload, forKey: .upload)
+            case let .links(links):
+                try c.encode("links", forKey: .outcome)
+                try c.encode(links, forKey: .links)
             }
             return
         }

@@ -285,7 +285,9 @@ fn entry_view(entry: &Entry, focus: bool) -> Markup {
             div class="self-end max-w-[85%] bg-accent text-white px-3 py-2 rounded-2xl rounded-br-md whitespace-pre-wrap" { (text) }
         },
         EntryKind::Agent { text } => html! {
-            div class={ "prose " @if focus { "text-[15.5px]" } } { (markdown(text)) }
+            div class={ "prose " @if focus { "text-[15.5px]" } } {
+                (markdown(&crate::push::directives::without_next_steps(text)))
+            }
         },
         EntryKind::Thought { text } => html! {
             details class="text-muted text-sm" {

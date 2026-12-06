@@ -72,7 +72,7 @@ mod view_tests;
 mod zoom;
 
 pub(crate) use annotate_view::Annotations;
-pub(crate) use chat_pages::chat_page_visible;
+pub(crate) use chat_pages::{ChatPagePost, chat_page_visible};
 pub(crate) use closed::ClosedHerdrTab;
 pub(crate) use editor::Editor;
 pub(crate) use feedback::{Batch, Feedback, FeedbackKey, FeedbackLease};

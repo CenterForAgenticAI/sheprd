@@ -320,7 +320,16 @@ impl SheprdWindow {
         let name = self.worktree_name(cx);
         if let Some(target) = self.dispatch_choice(action) {
             match self.submit_dispatch(action, &target, name) {
-                Ok(()) => self.local_error = None,
+                Ok(()) => {
+                    self.local_error = None;
+                    if let Some(backend) = self
+                        .dispatch_job
+                        .as_ref()
+                        .and_then(|job| job.worktree_backend)
+                    {
+                        self.remember_worktree_backend(backend, cx);
+                    }
+                }
                 Err(error) => self.menu.error = Some(error.to_string()),
             }
             cx.notify();
@@ -485,7 +494,11 @@ impl SheprdWindow {
                     target.boot_id.clone_from(&boot);
                 }
                 let opens = action == WorkspaceAction::OpenWorktree;
-                let Some(id) = self.request_checkout(&boot, method, params, opens)? else {
+                let id = self.request_checkout(&boot, method, params, opens)?;
+                if !opens {
+                    self.remember_worktree_backend(sheprd_backend::WorktreeBackend::HERDR, cx);
+                }
+                let Some(id) = id else {
                     // Created in the background: the sidebar follows it.
                     return Ok(Submission::Queued {
                         focus_changed: false,

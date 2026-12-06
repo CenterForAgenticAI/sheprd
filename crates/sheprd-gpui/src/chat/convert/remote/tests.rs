@@ -13,7 +13,11 @@ fn a_named_remote_login_reaches_the_helper_with_its_original_endpoint_selection(
     let output = std::process::Command::new("/bin/sh")
         .args([
             "-c",
-            &script("core-one", &TerminalId::new("t1").unwrap(), Agent::Codex),
+            &script(
+                Some("core-one"),
+                &TerminalId::new("t1").unwrap(),
+                Agent::Codex,
+            ),
         ])
         .env_clear()
         .env("HOME", home.path())
@@ -31,7 +35,7 @@ fn a_named_remote_login_reaches_the_helper_with_its_original_endpoint_selection(
 #[test]
 fn conversion_keeps_host_core_selection_and_requires_the_captured_core() {
     let terminal = TerminalId::new("t1").unwrap();
-    let script = script("core-one", &terminal, Agent::Codex);
+    let script = script(Some("core-one"), &terminal, Agent::Codex);
     assert!(script.starts_with("unset HC_TERMINAL_ID HC_TERMINAL_SOCKET;"));
     assert!(!script.contains("unset HC_SOCKET"));
     assert!(!script.contains("unset HC_SESSION"));
@@ -46,7 +50,7 @@ fn conversion_keeps_host_core_selection_and_requires_the_captured_core() {
 #[test]
 fn cancelling_before_conversion_never_contacts_the_host() {
     let owner = Owner {
-        core: "core-one".into(),
+        core: Some("core-one".into()),
         host: Host::Remote(crate::browser::Scope::endpoint("ssh:box")),
         target: ConnectTarget::Ssh {
             target: "invalid.example".into(),
@@ -62,4 +66,18 @@ fn cancelling_before_conversion_never_contacts_the_host() {
     assert!(
         matches!(result, Err(Error::Connect(error)) if error.kind() == std::io::ErrorKind::Interrupted)
     );
+}
+
+/// A remote tmux pane converts through the host's own helper, which reads
+/// its processes and records there; no core is named or required.
+#[test]
+fn a_remote_tmux_pane_converts_through_the_hosts_helper_without_a_core() {
+    let terminal = TerminalId::new("tmux-0b0e7f5e-6a43-4b8f-9f8a-1c3d2e4f5a6b").unwrap();
+    let script = script(None, &terminal, Agent::Claude);
+    assert!(script.starts_with("unset HC_TERMINAL_ID HC_TERMINAL_SOCKET SHEPRD_EXPECT_CORE;"));
+    assert!(!script.contains("export SHEPRD_EXPECT_CORE"));
+    assert!(script.contains(&format!(
+        "session-convert {} claude",
+        shell_quote(terminal.as_str())
+    )));
 }
