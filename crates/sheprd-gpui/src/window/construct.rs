@@ -128,6 +128,8 @@ impl SheprdWindow {
             this.active = window.is_window_active();
             if this.active {
                 this.publish_server_keymap(cx);
+                // Checkouts removed while another app was in front.
+                this.recheck_removed_closed_projects(cx);
             } else {
                 this.shift_taps.cancel();
                 this.recent_panes.finish();

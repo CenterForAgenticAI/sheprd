@@ -86,6 +86,9 @@ pub(crate) struct Browser {
     /// whichever Herdr 1 workspace was in front on the selected endpoint, so
     /// closing a workspace's final Herdr 1 tab is noticed across endpoints.
     workspaces: HashMap<Scope, closed_workspaces::SeenEndpoint>,
+    /// When the local daemon's retained rows were last checked for removed
+    /// checkouts.
+    closed_recheck: closed_project_prune::Recheck,
     /// The Herdr tabs of the last snapshot, with its boot and revision: one
     /// missing from the next snapshot of the same boot, in a workspace still
     /// open, was closed and can be reopened.
@@ -144,6 +147,7 @@ impl Browser {
             code_folderless: HashSet::new(),
             px0: Default::default(),
             workspaces: HashMap::new(),
+            closed_recheck: Default::default(),
             herdr_tabs: None,
             annotations: Annotations::default(),
             #[cfg(any(not(any(target_os = "macos", windows)), test))]

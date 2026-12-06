@@ -5,7 +5,10 @@
 use std::{
     io,
     net::{IpAddr, SocketAddr},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -23,6 +26,17 @@ const MAX_CONNECTIONS: usize = 256;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Finished handshakes waiting for axum.
 const READY: usize = 64;
+/// Pause after a failed `accept` (e.g. `EMFILE`) so the loop does not spin.
+const ACCEPT_BACKOFF: Duration = Duration::from_millis(50);
+
+/// Clears the liveness flag when the accept loop returns or unwinds.
+struct AliveGuard(Arc<AtomicBool>);
+
+impl Drop for AliveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
 
 /// Binds `address:port`; every interface (`::`) also takes IPv4.
 pub(super) fn bind(address: IpAddr, port: u16) -> io::Result<TcpListener> {
@@ -49,11 +63,16 @@ pub(super) struct Connection {
 }
 
 pub(super) struct TlsListener {
+    alive: Arc<AtomicBool>,
     ready: mpsc::Receiver<(Connection, SocketAddr)>,
     local: io::Result<SocketAddr>,
 }
 
 impl TlsListener {
+    pub(super) fn alive(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.alive)
+    }
+
     pub(super) fn new(
         tcp: TcpListener,
         config: Arc<rustls::ServerConfig>,
@@ -62,13 +81,21 @@ impl TlsListener {
         let local = tcp.local_addr();
         let (sender, ready) = mpsc::channel(READY);
         let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        let alive = Arc::new(AtomicBool::new(true));
+        let task_alive = Arc::clone(&alive);
         tokio::spawn(async move {
+            let _alive = AliveGuard(task_alive);
             loop {
                 let Ok(permit) = slots.clone().acquire_owned().await else {
                     return;
                 };
-                let Ok((tcp, peer)) = tcp.accept().await else {
-                    continue;
+                let (tcp, peer) = match tcp.accept().await {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        tracing::warn!(%error, "HTTPS accept failed");
+                        tokio::time::sleep(ACCEPT_BACKOFF).await;
+                        continue;
+                    }
                 };
                 let _ = tcp.set_nodelay(true);
                 let Ok(address) = tcp.local_addr() else {
@@ -101,7 +128,11 @@ impl TlsListener {
                 });
             }
         });
-        Self { ready, local }
+        Self {
+            alive,
+            ready,
+            local,
+        }
     }
 }
 
