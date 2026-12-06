@@ -179,14 +179,19 @@ pub enum TabOp {
     MachineRelease {
         name: String,
     },
-    /// Make the virtual Mac called `name` from image `image`. Without an
-    /// image, open Settings > Virtual Macs, where the user confirms making
-    /// one from Apple's macOS (named `name`, if given).
+    /// Make the virtual machine called `name` from image `image`, or start
+    /// provisioning a new `os` guest (`linux`, `windows`, `custom`, `macos`)
+    /// optionally using local installer `iso`. Without enough parameters,
+    /// opens Settings > Virtual Machines where the user confirms creation.
     MachineNew {
         #[serde(default)]
         name: Option<String>,
         #[serde(default)]
         image: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        os: Option<GuestOs>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        iso: Option<String>,
     },
     /// Show the virtual Mac called `name` with its setup guide beside it:
     /// the steps that make it ready for agents, which Sheprd checks.
@@ -571,19 +576,31 @@ pub struct MachineCapacity {
 
 impl MachineCapacity {
     pub fn new(in_use: u32) -> Self {
+        Self::new_with_limit(in_use, MAX_ACTIVE_MACHINES)
+    }
+
+    /// Capacity against an explicit host/backend `limit` (e.g. resource-based
+    /// limit on Linux KVM, where Apple's 2-VM cap does not apply).
+    pub fn new_with_limit(in_use: u32, limit: u32) -> Self {
         Self {
             in_use,
-            limit: MAX_ACTIVE_MACHINES,
-            available: MAX_ACTIVE_MACHINES.saturating_sub(in_use),
+            limit,
+            available: limit.saturating_sub(in_use),
             others: 0,
         }
     }
 
     /// `sheprd` slots of Sheprd's own and `others` of other programs.
     pub fn with_others(sheprd: u32, others: u32) -> Self {
+        Self::with_limit(sheprd, others, MAX_ACTIVE_MACHINES)
+    }
+
+    /// `sheprd` slots of Sheprd's own and `others` of other programs against
+    /// an explicit `limit`.
+    pub fn with_limit(sheprd: u32, others: u32, limit: u32) -> Self {
         Self {
             others,
-            ..Self::new(sheprd.saturating_add(others))
+            ..Self::new_with_limit(sheprd.saturating_add(others), limit)
         }
     }
 }

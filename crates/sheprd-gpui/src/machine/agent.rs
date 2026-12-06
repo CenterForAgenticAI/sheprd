@@ -17,7 +17,100 @@ use super::{Name, vm};
 use base64::Engine as _;
 use gpui::{App, AsyncApp, Task};
 use sheprd_control_protocol::protocol::tabs::{MACHINE_TYPE_GAP_MS, MACHINE_TYPE_SECONDS};
-use std::{os::unix::net::UnixStream, path::PathBuf, time::Duration};
+use std::{
+    io::{self, Read, Write},
+    net::TcpStream,
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
+};
+
+/// Host-to-guest byte stream returned by [`super::vm::connect_agent`].
+///
+/// Wraps Apple's vsock fd (`UnixStream`), Linux KVM's serialized virtio-serial
+/// Unix socket, or a Custom VM's localhost TCP forward.
+pub(crate) struct AgentStream {
+    inner: AgentStreamInner,
+    #[allow(dead_code)] // Held while the stream is active to serialize virtio-serial frames.
+    _guard: Option<Arc<Mutex<()>>>,
+}
+
+enum AgentStreamInner {
+    Unix(UnixStream),
+    Tcp(TcpStream),
+}
+
+impl AgentStream {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn unix(stream: UnixStream) -> Self {
+        Self {
+            inner: AgentStreamInner::Unix(stream),
+            _guard: None,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn unix_serialized(stream: UnixStream, lock: Arc<Mutex<()>>) -> Self {
+        Self {
+            inner: AgentStreamInner::Unix(stream),
+            _guard: Some(lock),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn tcp(stream: TcpStream) -> Self {
+        Self {
+            inner: AgentStreamInner::Tcp(stream),
+            _guard: None,
+        }
+    }
+
+    fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match &self.inner {
+            AgentStreamInner::Unix(s) => s.set_read_timeout(timeout),
+            AgentStreamInner::Tcp(s) => s.set_read_timeout(timeout),
+        }
+    }
+
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match &self.inner {
+            AgentStreamInner::Unix(s) => s.set_write_timeout(timeout),
+            AgentStreamInner::Tcp(s) => s.set_write_timeout(timeout),
+        }
+    }
+
+    fn lock_if_needed(&self) -> Option<MutexGuard<'_, ()>> {
+        self._guard
+            .as_ref()
+            .map(|m| m.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+    }
+}
+
+impl Read for &AgentStream {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &self.inner {
+            AgentStreamInner::Unix(s) => (&*s).read(buf),
+            AgentStreamInner::Tcp(s) => (&*s).read(buf),
+        }
+    }
+}
+
+impl Write for &AgentStream {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match &self.inner {
+            AgentStreamInner::Unix(s) => (&*s).write(buf),
+            AgentStreamInner::Tcp(s) => (&*s).write(buf),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match &self.inner {
+            AgentStreamInner::Unix(s) => (&*s).flush(),
+            AgentStreamInner::Tcp(s) => (&*s).flush(),
+        }
+    }
+}
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -108,9 +201,10 @@ fn call(name: &Name, request: Request, wait: Duration, cx: &mut App) -> Task<Res
     let connecting = vm::connect_agent(name, wire::PORT, cx);
     let background = cx.background_executor().clone();
     cx.spawn(async move |_: &mut AsyncApp| {
-        let stream = UnixStream::from(connecting.await?);
+        let stream = connecting.await?;
         background
             .spawn(async move {
+                let _held = stream.lock_if_needed();
                 stream
                     .set_read_timeout(Some(wait + SLACK))
                     .map_err(Error::Io)?;

@@ -23,3 +23,6 @@ machine-remote-connecting = Connecting to { $name } on { $host }…
 machine-remote-badge = On { $host }
 machine-remote-badge-slow = On { $host }, slow link
 machine-remote-input-full = Too much input is waiting for the other computer; some keys were dropped.
+machine-display-connecting = Connecting display for { $name }…
+machine-display-keys-captured = { $width }x{ $height } · Keys captured
+machine-display-capture-keys = { $width }x{ $height } · Capture keys

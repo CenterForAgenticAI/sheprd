@@ -22,6 +22,7 @@ pub(super) const STALL: Duration = Duration::from_secs(20);
 
 /// Room kept free beyond the download for what the install then writes:
 /// macOS takes about this much on the new machine's disk.
+#[cfg(target_os = "macos")]
 pub(super) const INSTALL_ROOM: u64 = 30_000_000_000;
 
 /// Room kept free beyond a Linux cloud image download for the sparse raw disk

@@ -6,10 +6,20 @@ fn other_programs_vms_fill_slots_and_stop_lending() {
         vms: 2,
         tart: false,
     };
-    let capacity = survey.capacity(1);
+    let bounded = survey.capacity_with_limit(1, 2);
     assert_eq!(
-        (capacity.in_use, capacity.available, capacity.others),
+        (bounded.in_use, bounded.available, bounded.others),
         (2, 0, 1)
+    );
+    let expanded = survey.capacity_with_limit(1, 8);
+    assert_eq!(
+        (
+            expanded.in_use,
+            expanded.limit,
+            expanded.available,
+            expanded.others
+        ),
+        (2, 8, 6, 1)
     );
     assert_eq!(survey.lending(true, 1), Lending::OtherVms { count: 1 });
 }

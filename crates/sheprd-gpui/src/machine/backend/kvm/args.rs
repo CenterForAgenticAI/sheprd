@@ -1,0 +1,706 @@
+//! Deterministic QEMU command-line construction for Linux, Windows 11, and
+//! user-configured Custom QEMU/KVM guests.
+//!
+//! Pure safe Rust so argument lists and security constraints can be verified
+//! by unit tests without spawning QEMU.
+
+use super::{
+    custom::{
+        CustomDrive, DiskFormat, DisplayDevice, DriveInterface, DriveMedia, InputDevice,
+        NetworkModel, QemuCustomConfig, resolve_drive_path, resolve_relative_in_folder,
+    },
+    probe::{FirmwarePair, HostCapabilities},
+};
+use crate::machine::{
+    Display, Error, Result,
+    configuration::{
+        Bundle, FIT_HEIGHT, FIT_WIDTH, LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_WIDTH, mac_address,
+    },
+    metadata::{AgentTransport, BootMetadata, GuestArch, KvmProfile},
+};
+use std::path::{Path, PathBuf};
+
+/// Runtime Unix socket paths prepared for one running QEMU VM.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RuntimePaths {
+    pub(crate) dir: PathBuf,
+    pub(crate) qmp_sock: PathBuf,
+    pub(crate) display_sock: PathBuf,
+    pub(crate) agent_sock: PathBuf,
+    pub(crate) swtpm_sock: PathBuf,
+    /// Optional ephemeral localhost port forwarded to `guest_port` for Custom
+    /// VMs using `AgentTransport::Tcp`.
+    pub(crate) agent_tcp_host_port: Option<u16>,
+}
+
+/// Complete launch specification produced for `process::spawn`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LaunchSpec {
+    pub(crate) qemu_binary: PathBuf,
+    pub(crate) args: Vec<String>,
+    pub(crate) needs_swtpm: bool,
+    pub(crate) swtpm_state_dir: PathBuf,
+    pub(crate) agent_transport: AgentTransport,
+}
+
+/// Builds the QEMU invocation for `bundle` on `host` using `runtime`.
+pub(in crate::machine) fn build(
+    folder: &Path,
+    bundle: &Bundle,
+    host: &HostCapabilities,
+    runtime: &RuntimePaths,
+    custom: Option<&QemuCustomConfig>,
+) -> Result<LaunchSpec> {
+    let BootMetadata::LinuxKvm {
+        profile,
+        serial_console,
+        tpm,
+        secure_boot,
+        agent_transport,
+    } = bundle.guest.boot
+    else {
+        return Err(Error::Framework(
+            "this machine was created for Apple Virtualization.framework and cannot boot on Linux KVM"
+                .to_owned(),
+        ));
+    };
+
+    if !host.kvm_readable_writable {
+        return Err(Error::Framework(host.missing_for_linux().join("; ")));
+    }
+    let qemu_binary = host
+        .qemu
+        .clone()
+        .ok_or_else(|| Error::Framework(host.missing_for_linux().join("; ")))?;
+
+    let (identity, efi_vars, seed_iso, serial_log, extra_isos) = match &bundle.boot {
+        crate::machine::configuration::BootFiles::Kvm {
+            identity,
+            efi_vars,
+            seed_iso,
+            serial_log,
+            extra_isos,
+        } => (identity, efi_vars, seed_iso, serial_log, extra_isos),
+        _ => {
+            return Err(Error::Framework(
+                "missing KVM boot artifacts in machine bundle".to_owned(),
+            ));
+        }
+    };
+
+    let mac = mac_address(identity);
+    let (width, height) = display_dimensions(bundle.settings.display, profile);
+    let memory_mib = u32::from(bundle.settings.memory_gib).saturating_mul(1024);
+
+    let mut args = vec![
+        "-name".to_owned(),
+        format!(
+            "sheprd-{}",
+            folder.file_name().and_then(|n| n.to_str()).unwrap_or("vm")
+        ),
+        "-nodefaults".to_owned(),
+        "-no-user-config".to_owned(),
+        "-smp".to_owned(),
+        bundle.settings.cpus.to_string(),
+        "-m".to_owned(),
+        format!("{memory_mib}M"),
+    ];
+
+    let effective_tpm;
+    let effective_transport;
+
+    match profile {
+        KvmProfile::LinuxDesktop => {
+            effective_tpm = tpm;
+            effective_transport = agent_transport;
+            let ovmf = host
+                .ovmf
+                .as_ref()
+                .ok_or_else(|| Error::Framework(host.missing_for_linux().join("; ")))?;
+            push_machine_and_cpu(&mut args, bundle.guest.arch, false);
+            push_pflash(&mut args, &ovmf.code, efi_vars);
+            push_drive(
+                &mut args,
+                0,
+                &bundle.disk,
+                DiskFormat::Raw,
+                DriveInterface::Virtio,
+                DriveMedia::Disk,
+                false,
+            );
+            if let Some(seed) = seed_iso {
+                push_drive(
+                    &mut args,
+                    1,
+                    seed,
+                    DiskFormat::Raw,
+                    DriveInterface::Virtio,
+                    DriveMedia::Disk,
+                    true,
+                );
+            }
+            push_display_device(
+                &mut args,
+                bundle.guest.arch,
+                DisplayDevice::VirtioVga,
+                width,
+                height,
+            );
+            push_input_device(&mut args, bundle.guest.arch, InputDevice::UsbTablet);
+            push_network(&mut args, NetworkModel::Virtio, &mac, None);
+            push_rng(&mut args);
+            if serial_console && let Some(log) = serial_log {
+                push_serial_log(&mut args, log);
+            }
+        }
+        KvmProfile::Windows => {
+            effective_tpm = true;
+            effective_transport = agent_transport;
+            if !host.can_run_windows() {
+                return Err(Error::Framework(host.missing_for_windows().join("; ")));
+            }
+            let ovmf = host
+                .ovmf_secboot
+                .as_ref()
+                .ok_or_else(|| Error::Framework(host.missing_for_windows().join("; ")))?;
+            push_machine_and_cpu(&mut args, bundle.guest.arch, secure_boot);
+            push_pflash(&mut args, &ovmf.code, efi_vars);
+            push_drive(
+                &mut args,
+                0,
+                &bundle.disk,
+                DiskFormat::Raw,
+                DriveInterface::Virtio,
+                DriveMedia::Disk,
+                false,
+            );
+            let mut next_idx = 1;
+            if let Some(seed) = seed_iso {
+                push_drive(
+                    &mut args,
+                    next_idx,
+                    seed,
+                    DiskFormat::Raw,
+                    DriveInterface::Sata,
+                    DriveMedia::Cdrom,
+                    true,
+                );
+                next_idx += 1;
+            }
+            for iso in extra_isos {
+                push_drive(
+                    &mut args,
+                    next_idx,
+                    iso,
+                    DiskFormat::Raw,
+                    DriveInterface::Sata,
+                    DriveMedia::Cdrom,
+                    true,
+                );
+                next_idx += 1;
+            }
+            push_display_device(
+                &mut args,
+                bundle.guest.arch,
+                DisplayDevice::VirtioVga,
+                width,
+                height,
+            );
+            push_input_device(&mut args, bundle.guest.arch, InputDevice::UsbTablet);
+            push_network(&mut args, NetworkModel::Virtio, &mac, None);
+            push_rng(&mut args);
+        }
+        KvmProfile::Custom => {
+            let custom = custom.ok_or_else(|| {
+                Error::Framework("custom VM is missing qemu.json configuration".to_owned())
+            })?;
+            custom.validate(folder)?;
+            effective_tpm = custom.tpm || tpm;
+            effective_transport = custom.agent;
+
+            let machine_spec = if custom.machine_opts.is_empty() {
+                custom.machine.clone()
+            } else {
+                format!("{},{}", custom.machine, custom.machine_opts.join(","))
+            };
+            args.push("-machine".to_owned());
+            args.push(machine_spec);
+            args.push("-cpu".to_owned());
+            args.push(custom.cpu.clone());
+
+            let config_path = folder.join(super::custom::FILE);
+            let fw_code = custom
+                .firmware
+                .as_ref()
+                .and_then(|fw| fw.code.as_deref())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    host.ovmf
+                        .as_ref()
+                        .map(|pair: &FirmwarePair| pair.code.clone())
+                });
+            let fw_vars = custom
+                .firmware
+                .as_ref()
+                .and_then(|fw| fw.vars.as_deref())
+                .map(|rel| resolve_relative_in_folder(folder, rel, &config_path))
+                .transpose()?
+                .unwrap_or_else(|| efi_vars.clone());
+            if let Some(code) = fw_code {
+                push_pflash(&mut args, &code, &fw_vars);
+            }
+
+            if custom.drives.is_empty() {
+                push_drive(
+                    &mut args,
+                    0,
+                    &bundle.disk,
+                    DiskFormat::Raw,
+                    DriveInterface::Virtio,
+                    DriveMedia::Disk,
+                    false,
+                );
+            } else {
+                for (index, drive) in custom.drives.iter().enumerate() {
+                    let resolved = resolve_drive_path(folder, drive, &config_path)?;
+                    push_custom_drive(&mut args, index, drive, &resolved);
+                }
+            }
+            push_display_device(&mut args, custom.arch, custom.display, width, height);
+            push_input_device(&mut args, custom.arch, custom.input);
+            let tcp_forward = match effective_transport {
+                AgentTransport::Tcp { guest_port } => runtime
+                    .agent_tcp_host_port
+                    .map(|host_port| (host_port, guest_port)),
+                _ => None,
+            };
+            push_network(&mut args, custom.network, &mac, tcp_forward);
+            args.extend(custom.extra_args.iter().cloned());
+        }
+    }
+
+    if effective_tpm {
+        push_tpm(&mut args, &runtime.swtpm_sock);
+    }
+    push_agent_transport(&mut args, effective_transport, &runtime.agent_sock, host);
+
+    // Always enforce Sheprd-owned QMP and local Unix-socket RFB display last.
+    args.push("-qmp".to_owned());
+    args.push(format!(
+        "unix:{},server=on,wait=off",
+        runtime.qmp_sock.display()
+    ));
+    args.push("-vnc".to_owned());
+    args.push(format!("unix:{},lossy=off", runtime.display_sock.display()));
+
+    Ok(LaunchSpec {
+        qemu_binary,
+        args,
+        needs_swtpm: effective_tpm,
+        swtpm_state_dir: folder.join("swtpm"),
+        agent_transport: effective_transport,
+    })
+}
+
+fn display_dimensions(display: Display, profile: KvmProfile) -> (u16, u16) {
+    match display {
+        Display::Fixed { width, height } => (width, height),
+        Display::Fit => match profile {
+            KvmProfile::LinuxDesktop => (LINUX_DEFAULT_WIDTH, LINUX_DEFAULT_HEIGHT),
+            KvmProfile::Windows | KvmProfile::Custom => (FIT_WIDTH.min(1920), FIT_HEIGHT.min(1200)),
+        },
+    }
+}
+
+fn push_machine_and_cpu(args: &mut Vec<String>, arch: GuestArch, secure_boot: bool) {
+    match arch {
+        GuestArch::X86_64 => {
+            let machine = if secure_boot {
+                "q35,accel=kvm,smm=on"
+            } else {
+                "q35,accel=kvm"
+            };
+            args.push("-machine".to_owned());
+            args.push(machine.to_owned());
+            args.push("-cpu".to_owned());
+            if secure_boot {
+                args.push("host,hv_relaxed,hv_spinlocks=0x1fff,hv_vapic,hv_time".to_owned());
+            } else {
+                args.push("host".to_owned());
+            }
+        }
+        GuestArch::Arm64 => {
+            args.push("-machine".to_owned());
+            args.push("virt,accel=kvm".to_owned());
+            args.push("-cpu".to_owned());
+            args.push("host".to_owned());
+        }
+    }
+}
+
+fn push_pflash(args: &mut Vec<String>, code: &Path, vars: &Path) {
+    args.push("-drive".to_owned());
+    args.push(format!(
+        "if=pflash,format=raw,readonly=on,file={}",
+        code.display()
+    ));
+    args.push("-drive".to_owned());
+    args.push(format!("if=pflash,format=raw,file={}", vars.display()));
+}
+
+fn push_custom_drive(args: &mut Vec<String>, index: usize, drive: &CustomDrive, resolved: &Path) {
+    push_drive(
+        args,
+        index,
+        resolved,
+        drive.format,
+        drive.interface,
+        drive.media,
+        drive.readonly,
+    );
+}
+
+fn push_drive(
+    args: &mut Vec<String>,
+    index: usize,
+    path: &Path,
+    format: DiskFormat,
+    interface: DriveInterface,
+    media: DriveMedia,
+    readonly: bool,
+) {
+    let id = format!("drive{index}");
+    let ro = if readonly { ",readonly=on" } else { "" };
+    let fmt = format.as_qemu_str();
+    match interface {
+        DriveInterface::Virtio => {
+            args.push("-drive".to_owned());
+            args.push(format!(
+                "id={id},if=none,format={fmt},file={}{ro}",
+                path.display()
+            ));
+            args.push("-device".to_owned());
+            args.push(format!("virtio-blk-pci,drive={id}"));
+        }
+        DriveInterface::Sata => {
+            args.push("-drive".to_owned());
+            args.push(format!(
+                "id={id},if=none,format={fmt},file={}{ro}",
+                path.display()
+            ));
+            let dev = match media {
+                DriveMedia::Cdrom => "ide-cd",
+                DriveMedia::Disk => "ide-hd",
+            };
+            args.push("-device".to_owned());
+            args.push(format!("{dev},drive={id}"));
+        }
+        DriveInterface::Nvme => {
+            args.push("-drive".to_owned());
+            args.push(format!(
+                "id={id},if=none,format={fmt},file={}{ro}",
+                path.display()
+            ));
+            args.push("-device".to_owned());
+            args.push(format!("nvme,serial=sheprd{index},drive={id}"));
+        }
+        DriveInterface::Ide => {
+            let media_str = match media {
+                DriveMedia::Cdrom => "cdrom",
+                DriveMedia::Disk => "disk",
+            };
+            args.push("-drive".to_owned());
+            args.push(format!(
+                "if=ide,media={media_str},format={fmt},file={}{ro}",
+                path.display()
+            ));
+        }
+        DriveInterface::Usb => {
+            args.push("-drive".to_owned());
+            args.push(format!(
+                "id={id},if=none,format={fmt},file={}{ro}",
+                path.display()
+            ));
+            args.push("-device".to_owned());
+            args.push(format!("usb-storage,drive={id}"));
+        }
+    }
+}
+
+fn push_display_device(
+    args: &mut Vec<String>,
+    arch: GuestArch,
+    device: DisplayDevice,
+    width: u16,
+    height: u16,
+) {
+    let dev = match (arch, device) {
+        (GuestArch::Arm64, DisplayDevice::VirtioVga) => "virtio-gpu-pci",
+        (_, other) => other.qemu_device(),
+    };
+    args.push("-device".to_owned());
+    if matches!(dev, "virtio-vga" | "virtio-gpu-pci") {
+        args.push(format!("{dev},xres={width},yres={height}"));
+    } else {
+        args.push(dev.to_owned());
+    }
+}
+
+fn push_input_device(args: &mut Vec<String>, arch: GuestArch, input: InputDevice) {
+    match input {
+        InputDevice::Ps2 => {}
+        InputDevice::UsbTablet => {
+            args.push("-device".to_owned());
+            args.push("qemu-xhci,id=sheprd-xhci".to_owned());
+            args.push("-device".to_owned());
+            args.push("usb-kbd,bus=sheprd-xhci.0".to_owned());
+            args.push("-device".to_owned());
+            args.push("usb-tablet,bus=sheprd-xhci.0".to_owned());
+        }
+        InputDevice::VirtioTablet => {
+            args.push("-device".to_owned());
+            args.push("virtio-keyboard-pci".to_owned());
+            args.push("-device".to_owned());
+            args.push("virtio-tablet-pci".to_owned());
+        }
+    }
+    let _ = arch;
+}
+
+fn push_network(
+    args: &mut Vec<String>,
+    model: NetworkModel,
+    mac: &str,
+    tcp_forward: Option<(u16, u16)>,
+) {
+    let Some(device) = model.qemu_device() else {
+        return;
+    };
+    let mut netdev = "user,id=sheprd-net0".to_owned();
+    if let Some((host_port, guest_port)) = tcp_forward {
+        netdev.push_str(&format!(",hostfwd=tcp:127.0.0.1:{host_port}-:{guest_port}"));
+    }
+    args.push("-netdev".to_owned());
+    args.push(netdev);
+    args.push("-device".to_owned());
+    args.push(format!("{device},netdev=sheprd-net0,mac={mac}"));
+}
+
+fn push_rng(args: &mut Vec<String>) {
+    args.push("-object".to_owned());
+    args.push("rng-random,id=sheprd-rng,filename=/dev/urandom".to_owned());
+    args.push("-device".to_owned());
+    args.push("virtio-rng-pci,rng=sheprd-rng".to_owned());
+}
+
+fn push_tpm(args: &mut Vec<String>, swtpm_sock: &Path) {
+    args.push("-chardev".to_owned());
+    args.push(format!(
+        "socket,id=sheprd-tpm,path={}",
+        swtpm_sock.display()
+    ));
+    args.push("-tpmdev".to_owned());
+    args.push("emulator,id=sheprd-tpm0,chardev=sheprd-tpm".to_owned());
+    args.push("-device".to_owned());
+    args.push("tpm-crb,tpmdev=sheprd-tpm0".to_owned());
+}
+
+fn push_serial_log(args: &mut Vec<String>, serial_log: &Path) {
+    args.push("-chardev".to_owned());
+    args.push(format!(
+        "file,id=sheprd-serial,path={},append=on",
+        serial_log.display()
+    ));
+    args.push("-serial".to_owned());
+    args.push("chardev:sheprd-serial".to_owned());
+}
+
+fn push_agent_transport(
+    args: &mut Vec<String>,
+    transport: AgentTransport,
+    agent_sock: &Path,
+    host: &HostCapabilities,
+) {
+    match transport {
+        AgentTransport::VirtioSerial => {
+            args.push("-device".to_owned());
+            args.push("virtio-serial-pci,id=sheprd-vserial".to_owned());
+            args.push("-chardev".to_owned());
+            args.push(format!(
+                "socket,id=sheprd-agent,path={},server=on,wait=off",
+                agent_sock.display()
+            ));
+            args.push("-device".to_owned());
+            args.push(
+                "virtserialport,bus=sheprd-vserial.0,chardev=sheprd-agent,name=org.sheprd.agent.0"
+                    .to_owned(),
+            );
+        }
+        AgentTransport::Vsock if host.vhost_vsock => {
+            // Guest CID derived deterministically per VM would be assigned at launch.
+            args.push("-device".to_owned());
+            args.push("vhost-vsock-pci,guest-cid=3".to_owned());
+        }
+        AgentTransport::Vsock | AgentTransport::Tcp { .. } | AgentTransport::None => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::machine::{Settings, configuration::BootFiles, metadata::GuestMetadata};
+
+    fn fake_host() -> HostCapabilities {
+        let pair = FirmwarePair {
+            code: PathBuf::from("/usr/share/OVMF/OVMF_CODE_4M.fd"),
+            vars_template: PathBuf::from("/usr/share/OVMF/OVMF_VARS_4M.fd"),
+        };
+        let sec = FirmwarePair {
+            code: PathBuf::from("/usr/share/OVMF/OVMF_CODE_4M.secboot.fd"),
+            vars_template: PathBuf::from("/usr/share/OVMF/OVMF_VARS_4M.ms.fd"),
+        };
+        HostCapabilities {
+            arch: GuestArch::X86_64,
+            kvm_readable_writable: true,
+            qemu: Some(PathBuf::from("/usr/bin/qemu-system-x86_64")),
+            ovmf: Some(pair),
+            ovmf_secboot: Some(sec),
+            swtpm: Some(PathBuf::from("/usr/bin/swtpm")),
+            passt: None,
+            vhost_vsock: false,
+        }
+    }
+
+    fn fake_runtime(dir: &Path) -> RuntimePaths {
+        RuntimePaths {
+            dir: dir.to_owned(),
+            qmp_sock: dir.join("qmp.sock"),
+            display_sock: dir.join("display.sock"),
+            agent_sock: dir.join("agent.sock"),
+            swtpm_sock: dir.join("swtpm.sock"),
+            agent_tcp_host_port: Some(17470),
+        }
+    }
+
+    #[test]
+    fn builds_linux_desktop_args_with_virtio_serial_qmp_and_rfb() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        let bundle = Bundle {
+            guest: GuestMetadata::linux_kvm(GuestArch::X86_64, None, false),
+            boot: BootFiles::Kvm {
+                identity: vec![1, 2, 3, 4],
+                efi_vars: dir.path().join("efi-vars.bin"),
+                seed_iso: Some(dir.path().join("seed.iso")),
+                serial_log: None,
+                extra_isos: Vec::new(),
+            },
+            disk: dir.path().join("disk.img"),
+            settings: Settings {
+                cpus: 4,
+                memory_gib: 4,
+                display: Display::Fixed {
+                    width: 1280,
+                    height: 800,
+                },
+            },
+            saved: None,
+            guide: None,
+        };
+        let spec = build(
+            dir.path(),
+            &bundle,
+            &fake_host(),
+            &fake_runtime(dir.path()),
+            None,
+        );
+        assert!(spec.is_ok());
+        let Ok(spec) = spec else { return };
+        assert!(!spec.needs_swtpm);
+        let joined = spec.args.join(" ");
+        assert!(joined.contains("q35,accel=kvm"));
+        assert!(joined.contains("org.sheprd.agent.0"));
+        assert!(joined.contains("-qmp unix:"));
+        assert!(joined.contains("-vnc unix:"));
+    }
+
+    #[test]
+    fn builds_windows_args_with_secure_boot_and_tpm() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        let bundle = Bundle {
+            guest: GuestMetadata::windows_kvm(GuestArch::X86_64, None),
+            boot: BootFiles::Kvm {
+                identity: vec![9, 8, 7, 6],
+                efi_vars: dir.path().join("efi-vars.bin"),
+                seed_iso: Some(dir.path().join("seed.iso")),
+                serial_log: None,
+                extra_isos: vec![PathBuf::from("/tmp/win11.iso")],
+            },
+            disk: dir.path().join("disk.img"),
+            settings: Settings {
+                cpus: 4,
+                memory_gib: 8,
+                display: Display::Fit,
+            },
+            saved: None,
+            guide: None,
+        };
+        let spec = build(
+            dir.path(),
+            &bundle,
+            &fake_host(),
+            &fake_runtime(dir.path()),
+            None,
+        );
+        assert!(spec.is_ok());
+        let Ok(spec) = spec else { return };
+        assert!(spec.needs_swtpm);
+        let joined = spec.args.join(" ");
+        assert!(joined.contains("smm=on"));
+        assert!(joined.contains("OVMF_CODE_4M.secboot.fd"));
+        assert!(joined.contains("tpm-crb"));
+    }
+
+    #[test]
+    fn builds_custom_args_with_tcp_agent_forward() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        let mut custom = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        custom.network = NetworkModel::Vmxnet3;
+        custom.agent = AgentTransport::Tcp { guest_port: 7470 };
+        custom.extra_args = vec!["-smbios".to_owned(), "type=2".to_owned()];
+
+        let bundle = Bundle {
+            guest: GuestMetadata::custom_kvm(GuestArch::X86_64, custom.agent),
+            boot: BootFiles::Kvm {
+                identity: vec![5, 5, 5, 5],
+                efi_vars: dir.path().join("efi-vars.bin"),
+                seed_iso: None,
+                serial_log: None,
+                extra_isos: Vec::new(),
+            },
+            disk: dir.path().join("disk.img"),
+            settings: Settings {
+                cpus: 4,
+                memory_gib: 8,
+                display: Display::Fit,
+            },
+            saved: None,
+            guide: None,
+        };
+        let spec = build(
+            dir.path(),
+            &bundle,
+            &fake_host(),
+            &fake_runtime(dir.path()),
+            Some(&custom),
+        );
+        assert!(spec.is_ok());
+        let Ok(spec) = spec else { return };
+        let joined = spec.args.join(" ");
+        assert!(joined.contains("vmxnet3"));
+        assert!(joined.contains("hostfwd=tcp:127.0.0.1:17470-:7470"));
+        assert!(joined.contains("-smbios type=2"));
+    }
+}

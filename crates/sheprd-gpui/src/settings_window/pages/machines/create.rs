@@ -34,6 +34,24 @@ impl SettingsWindow {
         cx.notify();
     }
 
+    #[cfg(target_os = "linux")]
+    fn make_custom_machine(&mut self, cx: &mut Context<Self>) {
+        let taken = self.machines.listings.clone().unwrap_or_default();
+        let failed = install::progress().map(|(name, _)| name);
+        let name = new_name(
+            self.machines
+                .create_name
+                .take()
+                .or_else(|| Name::try_from("custom".to_owned()).ok()),
+            failed,
+            |text| taken.iter().any(|listing| listing.name.as_str() == text),
+        );
+        if let Some(name) = name {
+            install::begin_custom(name, None, self.source.clone(), cx);
+        }
+        cx.notify();
+    }
+
     /// Reads the folders again once an install ends, so its machine shows.
     pub(super) fn follow_install(&mut self, cx: &mut Context<Self>) {
         let working = install::progress()
@@ -63,13 +81,19 @@ impl SettingsWindow {
                 Some(name) => fl!("settings-machines-create-named", name = name.as_str()),
                 None => fl!("settings-machines-create"),
             };
-            return ui::card(&self.theme).mt(px(8.)).child(
-                ui::row(&self.theme, "machine-create-row", title)
-                    .description(fl!("settings-machines-create-description"))
-                    .last()
-                    .control(start(fl!("settings-machines-create-start")))
-                    .into_div(),
+            let row = ui::row(&self.theme, "machine-create-row", title)
+                .description(fl!("settings-machines-create-description"))
+                .last()
+                .control(start(fl!("settings-machines-create-start")));
+            #[cfg(target_os = "linux")]
+            let row = row.control(
+                button(
+                    "machine-create-custom",
+                    fl!("settings-machines-create-custom"),
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.make_custom_machine(cx))),
             );
+            return ui::card(&self.theme).mt(px(8.)).child(row.into_div());
         };
         let title = fl!("settings-machines-create-making", name = name.as_str());
         let (description, fraction) = match &progress {

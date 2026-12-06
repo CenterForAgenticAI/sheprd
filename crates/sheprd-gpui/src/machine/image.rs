@@ -16,7 +16,7 @@ use super::{
     Error, Name, Result,
     configuration::new_identity_for,
     install::seed,
-    metadata::{self, BootMetadata, GuestMetadata, GuestOs},
+    metadata::{self, BootMetadata, GuestMetadata, GuestOs, KvmProfile},
     store::{
         self, AUXILIARY, DISK, EFI_VARS, FROM_IMAGE, GUEST_METADATA, GUIDE, HARDWARE, IDENTITY,
         READY, SEED_ISO, SETTINGS, STATE,
@@ -126,7 +126,14 @@ fn create_in(source: &Path, image: &Name, root: &Path, name: &Name, identity: &[
     clone_as(source, &guest, root, name, |staging| {
         let path = staging.join(IDENTITY);
         fs::write(&path, identity).map_err(|source| store::write_error(&path, source))?;
-        if matches!(guest.boot, BootMetadata::AppleLinuxEfi { .. }) {
+        if matches!(
+            guest.boot,
+            BootMetadata::AppleLinuxEfi { .. }
+                | BootMetadata::LinuxKvm {
+                    profile: KvmProfile::LinuxDesktop,
+                    ..
+                }
+        ) {
             let seed_path = staging.join(SEED_ISO);
             seed::write_clone_iso(&seed_path, name, identity)
                 .map_err(|source| store::write_error(&seed_path, source))?;
@@ -164,12 +171,12 @@ fn clone_as(
         .map_err(|source| store::write_error(root, source))?;
     let required: &[&str] = match guest.boot {
         BootMetadata::AppleMacos => &[AUXILIARY, DISK, HARDWARE],
-        BootMetadata::AppleLinuxEfi { .. } => &[DISK, EFI_VARS],
+        BootMetadata::AppleLinuxEfi { .. } | BootMetadata::LinuxKvm { .. } => &[DISK, EFI_VARS],
     };
     for file in required {
         clone_file(&source.join(file), &staging.path().join(file))?;
     }
-    for file in [GUEST_METADATA, READY, SETTINGS] {
+    for file in [GUEST_METADATA, READY, SETTINGS, "qemu.json"] {
         match clone_file(&source.join(file), &staging.path().join(file)) {
             Err(Error::Read { source, .. }) if source.kind() == ErrorKind::NotFound => {}
             cloned => cloned?,
@@ -182,14 +189,47 @@ fn clone_as(
     })
 }
 
-/// `fs::copy` clones on APFS, and copies where it cannot.
+/// Copies `from` to `to`, preserving sparse holes on Linux (so multi-GiB raw
+/// disk images stay sparse on ext4) and using APFS/btrfs/XFS reflinks where
+/// supported.
 fn clone_file(from: &Path, to: &Path) -> Result<()> {
-    if let Err(source) = fs::metadata(from) {
-        return Err(store::read_error(from, source));
+    let meta = fs::metadata(from).map_err(|source| store::read_error(from, source))?;
+    #[cfg(target_os = "linux")]
+    if meta.len() >= (1 << 20) {
+        return copy_sparse_linux(from, to, meta.len());
     }
+    let _ = meta;
     fs::copy(from, to)
         .map(|_| ())
         .map_err(|source| store::write_error(to, source))
+}
+
+#[cfg(target_os = "linux")]
+fn copy_sparse_linux(from: &Path, to: &Path, len: u64) -> Result<()> {
+    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+    let mut src = fs::File::open(from).map_err(|source| store::read_error(from, source))?;
+    let mut dst = fs::File::create(to).map_err(|source| store::write_error(to, source))?;
+    dst.set_len(len)
+        .map_err(|source| store::write_error(to, source))?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut offset: u64 = 0;
+    loop {
+        let n = src
+            .read(&mut buf)
+            .map_err(|source| store::read_error(from, source))?;
+        if n == 0 {
+            break;
+        }
+        let chunk = &buf[..n];
+        if chunk.iter().any(|&b| b != 0) {
+            dst.seek(SeekFrom::Start(offset))
+                .map_err(|source| store::write_error(to, source))?;
+            dst.write_all(chunk)
+                .map_err(|source| store::write_error(to, source))?;
+        }
+        offset = offset.saturating_add(n as u64);
+    }
+    Ok(())
 }
 
 /// `base`, or `base-2` and on, the first of them `taken` does not know.

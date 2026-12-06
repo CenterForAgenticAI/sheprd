@@ -25,6 +25,7 @@ from wayland import MAX_REPLY_BYTES, Refusal, WaylandBackend
 
 AGENT_PORT = 7470
 AGENT_VERSION = 1
+VIRTIO_SERIAL_PATH = "/dev/virtio-ports/org.sheprd.agent.0"
 VMADDR_CID_HOST = 2
 VMADDR_CID_ANY = getattr(socket, "VMADDR_CID_ANY", 0xFFFFFFFF)
 MAX_REQUEST_BYTES = 1 << 20
@@ -348,11 +349,134 @@ def serve_vsock(port: int, server: AgentServer) -> int:
     return 0
 
 
+def serve_stream(read_fn: Any, write_fn: Any, server: AgentServer) -> bool:
+    """Handles one length-prefixed JSON request on a generic byte stream.
+
+    Returns False on EOF/disconnect, True when the stream may stay open for
+    another request (used by virtio-serial).
+    """
+    header = read_fn(4)
+    if header is None:
+        return False
+    (length,) = struct.unpack(">I", header)
+    if length == 0 or length > MAX_REQUEST_BYTES:
+        write_fn(Refusal("invalid", "request length out of bounds").reply())
+        return False
+    body = read_fn(length)
+    if body is None:
+        return False
+    if not server._begin():
+        write_fn(
+            Refusal("failed", "Sheprd Agent is restarting; try again in a moment").reply(),
+        )
+        return True
+    try:
+        try:
+            decoded = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise Refusal("invalid", f"invalid JSON request: {exc}") from exc
+        if not isinstance(decoded, dict):
+            raise Refusal("invalid", "a request is a JSON object")
+        reply = server.handle(decoded)
+        reply["ok"] = True
+    except Refusal as refusal:
+        reply = refusal.reply()
+    except Exception as exc:  # pragma: no cover - defensive catch-all
+        reply = Refusal("failed", str(exc)).reply()
+    try:
+        write_fn(reply)
+    finally:
+        server._end()
+    return True
+
+
+def _read_exact_fd(fd: int, count: int) -> bytes | None:
+    buf = bytearray()
+    while len(buf) < count:
+        try:
+            chunk = os.read(fd, count - len(buf))
+        except OSError:
+            return None
+        if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _write_frame_fd(fd: int, reply: dict[str, Any]) -> None:
+    try:
+        body = json.dumps(reply, separators=(",", ":")).encode("utf-8")
+        if len(body) > MAX_REPLY_BYTES:
+            body = json.dumps(
+                Refusal("failed", "reply too large").reply(), separators=(",", ":")
+            ).encode("utf-8")
+        payload = struct.pack(">I", len(body)) + body
+        view = memoryview(payload)
+        sent = 0
+        while sent < len(payload):
+            n = os.write(fd, view[sent:])
+            if n <= 0:
+                break
+            sent += n
+    except OSError:
+        pass
+
+
+def serve_virtio_serial(path: str, server: AgentServer) -> int:
+    """Serves requests sequentially over a virtio-serial port device."""
+    print(f"listening on virtio-serial {path}", flush=True)
+
+    def _on_signal(_signum: int, _frame: Any) -> None:
+        server.request_stop()
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    try:
+        while not server._stopping:
+            if not os.path.exists(path):
+                time.sleep(0.5)
+                continue
+            try:
+                fd = os.open(path, os.O_RDWR)
+            except OSError:
+                time.sleep(0.5)
+                continue
+            try:
+                while not server._stopping:
+                    ok = serve_stream(
+                        lambda n: _read_exact_fd(fd, n),
+                        lambda reply: _write_frame_fd(fd, reply),
+                        server,
+                    )
+                    if not ok:
+                        time.sleep(0.05)
+                        break
+            finally:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+    finally:
+        server.wait_drained(5.0)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sheprd Linux Wayland guest agent")
     parser.add_argument("--port", type=int, default=AGENT_PORT, help="vsock port to listen on")
+    parser.add_argument(
+        "--virtio-serial",
+        default=None,
+        help=f"virtio-serial device path (auto-detected at {VIRTIO_SERIAL_PATH})",
+    )
     args = parser.parse_args()
-    return serve_vsock(args.port, AgentServer())
+    server = AgentServer()
+    if args.virtio_serial:
+        return serve_virtio_serial(args.virtio_serial, server)
+    if os.path.exists(VIRTIO_SERIAL_PATH):
+        return serve_virtio_serial(VIRTIO_SERIAL_PATH, server)
+    return serve_vsock(args.port, server)
 
 
 if __name__ == "__main__":

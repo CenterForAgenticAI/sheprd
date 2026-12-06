@@ -9,40 +9,44 @@
 //! A machine outlives its tab: closing the tab leaves it running, which the
 //! status bar shows. Quitting the app saves it, and it resumes when next shown.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod agent;
-mod backend;
+pub(crate) mod backend;
 pub(crate) mod borrow;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod configuration;
 mod error;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod guide;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod image;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod install;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod known;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod lend;
 pub(crate) mod metadata;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod quit;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod readiness;
 pub(crate) mod remote;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod settings;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod settings_request;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod store;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod vm;
 
 pub use error::{Error, Result};
+#[cfg(target_os = "linux")]
+pub(crate) use vm::display_session;
 #[cfg(target_os = "macos")]
+pub(crate) use vm::{release, view};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use {
     settings::{Display, Limits, Patch, Settings},
     store::{
@@ -50,8 +54,8 @@ pub(crate) use {
         resolve_name, update_settings,
     },
     vm::{
-        Status, capacity, check_capacity, check_capacity_in, delete, release, running, save_image,
-        shut_down, start, status, suspend, view,
+        Status, capacity, check_capacity, check_capacity_in, delete, running, save_image,
+        shut_down, start, status, suspend,
     },
 };
 

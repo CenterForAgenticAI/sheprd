@@ -4,9 +4,9 @@
 //! it, and it reaches nothing outside that machine.
 
 use crate::control::server::tabs::{App, Caller, ErrorCode, Response, TabOp, socket};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::control::server::tabs::{Reply, machine_claims};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::{
     control::protocol::{
         MAX_WAIT_SECONDS,
@@ -19,10 +19,10 @@ use crate::{
         agent::{self, Request},
     },
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use std::{path::PathBuf, time::Duration};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn serve(_: &Caller, _: TabOp, incoming: socket::Incoming, _: &mut App) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
@@ -30,7 +30,7 @@ pub(super) fn serve(_: &Caller, _: TabOp, incoming: socket::Incoming, _: &mut Ap
     ));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: &mut App) {
     let peek = !needs_claim(caller, &op);
     let (name, work) = match op {
@@ -92,14 +92,14 @@ pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: 
 /// Whether `op` from `caller` must hold the machine's claim when one is
 /// held. Watching from a borrowing computer changes nothing, so a lent peek
 /// needs none; anyone else's peek is a screenshot, claim and all.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn needs_claim(caller: &Caller, op: &TabOp) -> bool {
     let lent = caller.via.as_ref().and_then(|via| via.lend()).is_some();
     !(lent && matches!(op, TabOp::MachinePeek { .. }))
 }
 
 /// A request, read and checked.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 enum Work {
     Hello,
     Exec(Vec<String>, Option<String>, u64),
@@ -107,7 +107,7 @@ enum Work {
     Post(Request),
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 impl Work {
     /// What is wrong with the request, before the machine is reached.
     fn check(&self) -> Result<(), &'static str> {
@@ -184,7 +184,7 @@ impl Work {
 
 /// What a command run in machine `device` says to the caller: its output,
 /// or, as `cloud exec` answers, a timeout once `wait` seconds stopped it.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn executed(device: String, exec: agent::Exec, wait: u64) -> Response {
     if exec.timed_out {
         return Response::error(
@@ -201,13 +201,13 @@ fn executed(device: String, exec: agent::Exec, wait: u64) -> Response {
     })))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn tab(reply: Reply) -> Response {
     Response::Tab { reply }
 }
 
 /// Pixels per point, as a whole number: 1 or 2 on the displays macOS offers.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn scale(scale: f64) -> u8 {
     if scale.is_finite() && scale >= 1.0 {
         scale.round().min(f64::from(u8::MAX)) as u8
@@ -217,7 +217,7 @@ fn scale(scale: f64) -> u8 {
 }
 
 /// What a failure inside a machine says to the caller.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn refused(error: &agent::Error) -> Response {
     let code = match error {
         agent::Error::NotRunning(_)
@@ -238,5 +238,5 @@ fn refused(error: &agent::Error) -> Response {
     Response::error(code, error.localize())
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests;

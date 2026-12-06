@@ -14,6 +14,7 @@ settings-machines-create-named = New virtual Mac: { $name }
 settings-machines-create-preparing = Preparing a machine for { $version }…
 settings-machines-create-retry = Try again
 settings-machines-create-start = Download and install
+settings-machines-create-custom = Custom QEMU
 settings-machines-create-verifying = Verifying { $version } checksum…
 settings-machines-delete = Delete this machine
 settings-machines-delete-ask = Delete { $name } and free up to { $size } GB? Everything on it is lost. This cannot be undone.

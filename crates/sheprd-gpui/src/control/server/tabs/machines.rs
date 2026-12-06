@@ -2,7 +2,7 @@
 //! it destroys what is on the machine, so the user confirms there.
 
 use super::*;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::{
     control::{
         protocol::tabs::{MachineImageInfo, MachineInfo, MachineState},
@@ -14,13 +14,13 @@ use crate::{
     window::main_window::MainWindow,
 };
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::settings_window::MachineDeletion as Asked;
 
 /// What `machine set` changes: CPUs, memory in GB, and the display.
 type Changes = (Option<u16>, Option<u16>, Option<String>);
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn unsupported(incoming: socket::Incoming) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
@@ -28,35 +28,37 @@ fn unsupported(incoming: socket::Incoming) {
     ));
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn list(incoming: socket::Incoming, _: &mut App) {
     unsupported(incoming);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn set(_: String, _: Changes, incoming: socket::Incoming, _: &mut App) {
     unsupported(incoming);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn start(_: &Caller, _: String, incoming: socket::Incoming, _: &mut App) {
     unsupported(incoming);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn suspend(_: String, incoming: socket::Incoming, _: &mut App) {
     unsupported(incoming);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn delete(_: &Caller, _: String, incoming: socket::Incoming, _: &mut App) {
     unsupported(incoming);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn new(
     _: &Caller,
     _: Option<String>,
+    _: Option<String>,
+    _: Option<sheprd_control_protocol::protocol::tabs::GuestOs>,
     _: Option<String>,
     incoming: socket::Incoming,
     _: &mut App,
@@ -64,22 +66,22 @@ pub(super) fn new(
     unsupported(incoming);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn image_list(incoming: socket::Incoming, _: &mut App) {
     unsupported(incoming);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn image_save(_: String, _: String, incoming: socket::Incoming, _: &mut App) {
     unsupported(incoming);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn image_delete(_: &Caller, _: String, incoming: socket::Incoming, _: &mut App) {
     unsupported(incoming);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn named(name: String, incoming: socket::Incoming) -> Option<(Name, socket::Incoming)> {
     match Name::try_from(name) {
         Ok(name) => Some((name, incoming)),
@@ -93,7 +95,7 @@ fn named(name: String, incoming: socket::Incoming) -> Option<(Name, socket::Inco
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn info(listing: Listing, cx: &mut App) -> MachineInfo {
     let capabilities = listing.capabilities();
     let state = match (machine::status(&listing.name), listing.saved) {
@@ -119,12 +121,12 @@ fn info(listing: Listing, cx: &mut App) -> MachineInfo {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn failed(error: &machine::Error) -> Response {
     Response::error(ErrorCode::Failed, error.to_string())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn list(incoming: socket::Incoming, cx: &mut App) {
     let read = cx
         .background_executor()
@@ -153,7 +155,7 @@ pub(super) fn list(incoming: socket::Incoming, cx: &mut App) {
 }
 
 /// `settings` with `changes`, checked against this Mac.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn changed(settings: Settings, changes: Changes) -> machine::Result<Settings> {
     let (cpus, memory_gib, display) = changes;
     let settings = Settings {
@@ -165,7 +167,7 @@ fn changed(settings: Settings, changes: Changes) -> machine::Result<Settings> {
     Ok(settings)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn set(name: String, changes: Changes, incoming: socket::Incoming, cx: &mut App) {
     let Some((name, incoming)) = named(name, incoming) else {
         return;
@@ -194,7 +196,7 @@ pub(super) fn set(name: String, changes: Changes, incoming: socket::Incoming, cx
 /// Starts machine `name` without a tab, as a borrowed machine does: no one
 /// is at its screen. Answers once it is on its way; `machine agent` tells
 /// when it is ready.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn start(caller: &Caller, name: String, incoming: socket::Incoming, cx: &mut App) {
     let Some((name, incoming)) = named(name, incoming) else {
         return;
@@ -236,7 +238,7 @@ pub(super) fn start(caller: &Caller, name: String, incoming: socket::Incoming, c
     .detach();
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn suspend(name: String, incoming: socket::Incoming, cx: &mut App) {
     let Some((name, incoming)) = named(name, incoming) else {
         return;
@@ -256,7 +258,7 @@ pub(super) fn suspend(name: String, incoming: socket::Incoming, cx: &mut App) {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn delete(caller: &Caller, name: String, incoming: socket::Incoming, cx: &mut App) {
     let Some((name, incoming)) = named(name, incoming) else {
         return;
@@ -283,7 +285,7 @@ pub(super) fn delete(caller: &Caller, name: String, incoming: socket::Incoming, 
     .detach();
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn offer_settings(handle: MainWindow, request: Request, cx: &mut App) -> Response {
     match handle.update(cx, |view, _, cx| view.offer_machine_request(request, cx)) {
         Ok(true) => Response::done("Added a notice to review the request in Virtual Macs settings"),
@@ -296,7 +298,7 @@ fn offer_settings(handle: MainWindow, request: Request, cx: &mut App) -> Respons
 }
 
 /// Offers to download macOS and create a machine once the user reviews it.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn offer(caller: &Caller, name: Option<String>, incoming: socket::Incoming, cx: &mut App) {
     let (name, incoming) = match name {
         Some(name) => match named(name, incoming) {
@@ -326,7 +328,7 @@ fn offer(caller: &Caller, name: Option<String>, incoming: socket::Incoming, cx: 
 }
 
 /// What a failure to make or save a machine says to the caller.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 fn refused(error: &machine::Error) -> Response {
     let code = match error {
         machine::Error::ImageNotFound(_) | machine::Error::NotInstalled(_) => ErrorCode::NotFound,
@@ -337,43 +339,135 @@ fn refused(error: &machine::Error) -> Response {
     Response::error(code, error.localize())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn new(
     caller: &Caller,
     name: Option<String>,
     from: Option<String>,
+    os: Option<sheprd_control_protocol::protocol::tabs::GuestOs>,
+    iso: Option<String>,
     incoming: socket::Incoming,
     cx: &mut App,
 ) {
-    let Some(from) = from else {
-        return offer(caller, name, incoming, cx);
-    };
-    let Some(name) = name else {
-        return incoming.respond(Response::error(
-            ErrorCode::InvalidRequest,
-            "A machine made from an image needs a name",
-        ));
-    };
-    let Some((name, incoming)) = named(name, incoming) else {
-        return;
-    };
-    let Some((from, incoming)) = named(from, incoming) else {
-        return;
-    };
-    let make = cx.background_executor().spawn(async move {
-        image::create(&name, &from)?;
-        Ok::<_, machine::Error>(name)
-    });
-    cx.spawn(async move |_: &mut gpui::AsyncApp| {
-        incoming.respond(match make.await {
-            Ok(name) => Response::done(format!("Made {name}")), // i18n: data
-            Err(error) => refused(&error),
+    use sheprd_control_protocol::protocol::tabs::GuestOs;
+    if let Some(from) = from {
+        let Some(name) = name else {
+            return incoming.respond(Response::error(
+                ErrorCode::InvalidRequest,
+                "A machine made from an image needs a name",
+            ));
+        };
+        let Some((name, incoming)) = named(name, incoming) else {
+            return;
+        };
+        let Some((from, incoming)) = named(from, incoming) else {
+            return;
+        };
+        let make = cx.background_executor().spawn(async move {
+            image::create(&name, &from)?;
+            Ok::<_, machine::Error>(name)
         });
-    })
-    .detach();
+        cx.spawn(async move |_: &mut gpui::AsyncApp| {
+            incoming.respond(match make.await {
+                Ok(name) => Response::done(format!("Made {name}")), // i18n: data
+                Err(error) => refused(&error),
+            });
+        })
+        .detach();
+        return;
+    }
+
+    #[cfg(target_os = "linux")]
+    if let Some(guest_os) = os {
+        let Some(name) = name else {
+            return incoming.respond(Response::error(
+                ErrorCode::InvalidRequest,
+                "Creating a machine with --os needs a name",
+            ));
+        };
+        let Some((name, incoming)) = named(name, incoming) else {
+            return;
+        };
+        match guest_os {
+            GuestOs::Custom => {
+                let iso_path = iso.map(std::path::PathBuf::from);
+                let make = cx.background_executor().spawn(async move {
+                    machine::install::custom::create(&name, iso_path)?;
+                    Ok::<_, machine::Error>(name)
+                });
+                cx.spawn(async move |_: &mut gpui::AsyncApp| {
+                    incoming.respond(match make.await {
+                        Ok(name) => Response::done(format!(
+                            "Made custom QEMU machine {name}; edit qemu.json in its folder to customize"
+                        )),
+                        Err(error) => refused(&error),
+                    });
+                })
+                .detach();
+                return;
+            }
+            GuestOs::Windows => {
+                let Some(iso) = iso else {
+                    return incoming.respond(Response::error(
+                        ErrorCode::InvalidRequest,
+                        "Creating a Windows VM requires --iso PATH",
+                    ));
+                };
+                let iso_path = std::path::PathBuf::from(iso);
+                let make = cx.background_executor().spawn(async move {
+                    machine::install::windows::create(&name, &iso_path)?;
+                    Ok::<_, machine::Error>(name)
+                });
+                cx.spawn(async move |_: &mut gpui::AsyncApp| {
+                    incoming.respond(match make.await {
+                        Ok(name) => Response::done(format!("Made Windows machine {name}")),
+                        Err(error) => refused(&error),
+                    });
+                })
+                .detach();
+                return;
+            }
+            GuestOs::Linux => {
+                let handle = match window_for(caller, cx) {
+                    Ok(handle) => handle,
+                    Err(response) => return incoming.respond(response),
+                };
+                let source = match handle.entity(cx) {
+                    Ok(entity) => entity.downgrade(),
+                    Err(_) => return incoming.respond(closed()),
+                };
+                let started = machine::install::begin_linux(
+                    name.clone(),
+                    machine::install::linux::DEFAULT_IMAGE_ID.to_owned(),
+                    source,
+                    cx,
+                );
+                let response = if started {
+                    Response::done(format!("Provisioning Linux machine {name}"))
+                } else {
+                    Response::error(
+                        ErrorCode::Busy,
+                        "Another machine install is already running",
+                    )
+                };
+                return incoming.respond(response);
+            }
+            GuestOs::Macos => {
+                return incoming.respond(Response::error(
+                    ErrorCode::Unsupported,
+                    "Native macOS VMs need an Apple silicon Mac; use --os custom for a user-supplied QEMU profile",
+                ));
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    let _ = (os, iso);
+
+    offer(caller, name, incoming, cx);
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn image_list(incoming: socket::Incoming, cx: &mut App) {
     let read = cx.background_executor().spawn(async { image::list() });
     cx.spawn(async move |_: &mut gpui::AsyncApp| {
@@ -397,7 +491,7 @@ pub(super) fn image_list(incoming: socket::Incoming, cx: &mut App) {
     .detach();
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn image_save(name: String, target: String, incoming: socket::Incoming, cx: &mut App) {
     let Some((name, incoming)) = named(name, incoming) else {
         return;
@@ -414,7 +508,7 @@ pub(super) fn image_save(name: String, target: String, incoming: socket::Incomin
     });
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn image_delete(
     caller: &Caller,
     name: String,

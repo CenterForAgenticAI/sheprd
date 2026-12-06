@@ -81,17 +81,27 @@ fn installer(folder: &Path, bundled: Option<&Path>, resuming: bool) -> Option<Pa
 }
 
 /// A macOS machine identifier no other machine has, as its file holds it.
+#[cfg(target_os = "macos")]
 pub(super) fn new_identity() -> Vec<u8> {
     new_identity_for(&BootMetadata::AppleMacos)
 }
 
 /// A machine identifier no other machine has for guest boot type `boot`.
 pub(super) fn new_identity_for(boot: &BootMetadata) -> Vec<u8> {
-    backend::apple::new_identity(boot)
+    #[cfg(target_os = "macos")]
+    {
+        backend::apple::new_identity(boot)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = boot;
+        backend::kvm::new_identity()
+    }
 }
 
 /// Guest-specific boot artifacts loaded from a machine's folder.
 pub(super) enum BootFiles {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Macos {
         hardware: Vec<u8>,
         identity: Vec<u8>,
@@ -99,6 +109,7 @@ pub(super) enum BootFiles {
         /// The installer disk of Sheprd Agent, attached read-only.
         installer: Option<PathBuf>,
     },
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     LinuxEfi {
         identity: Vec<u8>,
         efi_vars: PathBuf,
@@ -107,6 +118,15 @@ pub(super) enum BootFiles {
         seed_iso: Option<PathBuf>,
         /// Optional virtio serial console output log (`hvc0`).
         serial_log: Option<PathBuf>,
+    },
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Kvm {
+        identity: Vec<u8>,
+        efi_vars: PathBuf,
+        seed_iso: Option<PathBuf>,
+        serial_log: Option<PathBuf>,
+        /// Optional extra read-only installer ISOs (e.g., Windows ISO, virtio-win ISO).
+        extra_isos: Vec<PathBuf>,
     },
 }
 
@@ -118,6 +138,7 @@ pub(super) struct Bundle {
     pub(super) settings: Settings,
     /// The saved state to resume from, if it is suspended and save/restore is
     /// supported for this guest.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) saved: Option<PathBuf>,
     /// How its setup guide opens, while it is still open as when it was
     /// just made.
@@ -179,6 +200,32 @@ impl Bundle {
                         efi_vars,
                         seed_iso,
                         serial_log,
+                    },
+                    None,
+                )
+            }
+            BootMetadata::LinuxKvm { serial_console, .. } => {
+                let efi_vars = folder.join(EFI_VARS);
+                if !efi_vars.is_file() {
+                    return Err(Error::NotInstalled(folder));
+                }
+                let seed_iso = folder.join(SEED_ISO);
+                let seed_iso = seed_iso.is_file().then_some(seed_iso);
+                let serial_log = serial_console.then(|| folder.join(SERIAL_LOG));
+                let mut extra_isos = Vec::new();
+                for name in ["install.iso", "virtio-win.iso"] {
+                    let candidate = folder.join(name);
+                    if candidate.is_file() {
+                        extra_isos.push(candidate);
+                    }
+                }
+                (
+                    BootFiles::Kvm {
+                        identity: read(&folder.join(IDENTITY))?,
+                        efi_vars,
+                        seed_iso,
+                        serial_log,
+                        extra_isos,
                     },
                     None,
                 )

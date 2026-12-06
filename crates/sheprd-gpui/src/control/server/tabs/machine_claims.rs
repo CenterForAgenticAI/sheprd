@@ -5,7 +5,7 @@ use crate::control::{
 };
 use gpui::App;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn serve(_: Caller, _: TabOp, incoming: socket::Incoming, _: &mut App) {
     incoming.respond(Response::error(
         ErrorCode::Unsupported,
@@ -13,7 +13,7 @@ pub(super) fn serve(_: Caller, _: TabOp, incoming: socket::Incoming, _: &mut App
     ));
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn serve(caller: Caller, op: TabOp, incoming: socket::Incoming, cx: &mut App) {
     use crate::machine;
     let (name, release) = match op {
@@ -65,7 +65,7 @@ pub(super) fn serve(caller: Caller, op: TabOp, incoming: socket::Incoming, cx: &
 
 /// The refusal of another computer's claim or start while this Mac does
 /// not lend, from what `survey` read; `None` for local callers.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn not_lending(
     caller: &Caller,
     survey: crate::machine::lend::Survey,
@@ -84,7 +84,7 @@ pub(super) fn not_lending(
 
 /// Normalize on a worker before checking the app-thread reservation and
 /// dispatching a filesystem mutation. Never check the caller's raw spelling.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn guarded(
     caller: Caller,
     name: String,
@@ -124,7 +124,7 @@ pub(super) fn guarded(
     .detach();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn guarded(
     _: Caller,
     _: String,
@@ -138,16 +138,16 @@ pub(super) fn guarded(
     ));
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::{
     collections::BTreeMap,
     time::{Duration, Instant},
 };
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 const IDLE: Duration = Duration::from_secs(15 * 60);
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[derive(Debug, PartialEq, Eq)]
 struct Owner {
     daemon: Option<String>,
@@ -158,7 +158,7 @@ struct Owner {
     borrower: Option<String>,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 fn owner(caller: &Caller) -> Option<Owner> {
     if let Some((borrower, owner)) = caller.via.as_ref().and_then(|via| via.lend()) {
         return Some(Owner {
@@ -179,13 +179,13 @@ fn owner(caller: &Caller) -> Option<Owner> {
     })
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 struct Reservation {
     owner: Owner,
     until: Instant,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl Reservation {
     fn describe(&self, now: Instant) -> String {
         if let Some(borrower) = &self.owner.borrower {
@@ -203,13 +203,13 @@ impl Reservation {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 #[derive(Default)]
 struct Reservations(BTreeMap<String, Reservation>);
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl gpui::Global for Reservations {}
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 impl Reservations {
     fn prune(&mut self, now: Instant) {
         self.0.retain(|_, lease| lease.until > now);
@@ -279,13 +279,13 @@ impl Reservations {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn check(caller: &Caller, name: &str, cx: &mut App) -> Option<Response> {
     cx.default_global::<Reservations>()
         .check(caller, name, Instant::now())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(super) fn describe(name: &str, cx: &mut App) -> Option<String> {
     let now = Instant::now();
     let reservations = cx.default_global::<Reservations>();

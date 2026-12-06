@@ -4,7 +4,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[error(transparent)]
     Agent(#[from] super::agent::Error),
     #[error("{0} is in use: shut it down first")]
@@ -22,7 +22,7 @@ pub enum Error {
     },
     #[error("{0} already exists")]
     Exists(Name),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[error(transparent)]
     Install(#[from] super::install::Error),
     /// What Virtualization said, as its message: an `NSError` cannot leave

@@ -359,6 +359,26 @@ class AgentProtocolTests(unittest.TestCase):
         self.assertFalse(reply["ok"])
         self.assertEqual(reply["error"], "failed")
 
+    def test_virtio_serial_stream_serves_sequential_requests(self) -> None:
+        server = agent.AgentServer(StubWaylandBackend())
+        payload = json.dumps({"op": "hello"}).encode("utf-8")
+        stream_in = bytearray(struct.pack(">I", len(payload)) + payload)
+        stream_in.extend(struct.pack(">I", len(payload)) + payload)
+        replies: list[dict[str, object]] = []
+
+        def read_fn(n: int) -> bytes | None:
+            if len(stream_in) < n:
+                return None
+            chunk = bytes(stream_in[:n])
+            del stream_in[:n]
+            return chunk
+
+        self.assertTrue(agent.serve_stream(read_fn, replies.append, server))
+        self.assertTrue(agent.serve_stream(read_fn, replies.append, server))
+        self.assertFalse(agent.serve_stream(read_fn, replies.append, server))
+        self.assertEqual(len(replies), 2)
+        self.assertTrue(all(reply["ok"] for reply in replies))
+
 
 if __name__ == "__main__":
     unittest.main()

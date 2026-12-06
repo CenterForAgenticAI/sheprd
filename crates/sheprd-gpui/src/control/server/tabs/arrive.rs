@@ -298,7 +298,7 @@ pub(super) fn machine(
         ));
     }
     let resolved = std::rc::Rc::new(std::cell::RefCell::new(None));
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let ready = resolved.clone();
         let read = cx
@@ -309,7 +309,7 @@ pub(super) fn machine(
         })
         .detach();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         *resolved.borrow_mut() = Some(Ok::<_, crate::machine::Error>(name));
     }
@@ -322,7 +322,7 @@ pub(super) fn machine(
                 Ok(name) => name,
                 Err(error) => return Some(Response::error(ErrorCode::Failed, error.to_string())),
             };
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Err(error) = crate::machine::check_capacity(&name) {
                 return Some(Response::error(ErrorCode::Busy, error.to_string()));
             }
@@ -334,7 +334,7 @@ pub(super) fn machine(
             let _ = setup;
             let response =
                 background_tab(key.clone(), Location::Machine { name: name.clone() }, cx);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if matches!(response, Response::Tab { .. }) {
                 crate::machine::start(&name, cx);
             }

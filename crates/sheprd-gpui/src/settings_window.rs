@@ -17,7 +17,7 @@ mod navigation;
 mod pages;
 pub(crate) use layouts::{apply_loaded_layout, layout_load_revision};
 pub(crate) use pages::fleet::{Pending as FleetPending, open as open_fleet};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) use pages::machines::{
     Deletion as MachineDeletion, offer_new as offer_new_machine, open as open_machines,
 };
@@ -188,7 +188,7 @@ struct SettingsWindow {
     px0: controls::px0::Px0Settings,
     chat_env: controls::chat_env::ChatEnvSettings,
     chat_agents: pages::chat::ChatAgentsState,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     machines: pages::machines::MachinesPage,
     remote: pages::remote_control::RemoteSettings,
     fleet: pages::fleet::FleetPage,
@@ -365,7 +365,7 @@ impl SettingsWindow {
             px0: Default::default(),
             chat_env: Default::default(),
             chat_agents: Default::default(),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             machines: Default::default(),
             remote: Default::default(),
             fleet: Default::default(),
@@ -802,7 +802,7 @@ impl SettingsWindow {
             self.open_chat_env_settings(cx);
             self.open_chat_agents(cx);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if section == Section::Machines {
             self.open_machines(cx);
         }
@@ -867,7 +867,7 @@ impl Render for SettingsWindow {
                 Section::Integrations => self.render_integration_controls(cx),
                 Section::Plugins => self.render_plugin_controls(cx),
                 Section::Code => self.render_code_controls(window, cx),
-                #[cfg(target_os = "macos")]
+                #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Section::Machines => self.render_machines(cx),
                 Section::RemoteControl => self.render_remote_control(cx),
                 Section::Fleet => self.render_fleet(cx),

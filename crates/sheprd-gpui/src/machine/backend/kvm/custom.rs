@@ -1,0 +1,515 @@
+//! User-editable Custom QEMU/KVM profile (`qemu.json`) schema and validation.
+//!
+//! Lets power users attach their own UEFI firmware, disks, CPU/machine flags,
+//! NICs, and optional guest-agent transport without Sheprd shipping proprietary
+//! blobs. Validation blocks QEMU flags that could run arbitrary host commands
+//! or hijack Sheprd's QMP/display control sockets.
+
+use crate::machine::{
+    Error, Result,
+    metadata::{AgentTransport, GuestArch},
+    store,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    io::Write as _,
+    path::{Component, Path, PathBuf},
+};
+
+/// File inside a Custom VM's folder holding its user-editable QEMU profile.
+pub(crate) const FILE: &str = "qemu.json";
+/// Current schema version of `qemu.json`.
+pub(crate) const SCHEMA_VERSION: u32 = 1;
+/// Upper bound on custom drives and extra arguments.
+const MAX_DRIVES: usize = 8;
+const MAX_EXTRA_ARGS: usize = 64;
+
+const fn default_version() -> u32 {
+    SCHEMA_VERSION
+}
+
+fn default_machine() -> String {
+    if cfg!(target_arch = "aarch64") {
+        "virt".to_owned()
+    } else {
+        "q35".to_owned()
+    }
+}
+
+fn default_cpu() -> String {
+    "host".to_owned()
+}
+
+/// Disk image container format.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DiskFormat {
+    #[default]
+    Raw,
+    Qcow2,
+}
+
+impl DiskFormat {
+    pub(crate) fn as_qemu_str(self) -> &'static str {
+        match self {
+            Self::Raw => "raw",
+            Self::Qcow2 => "qcow2",
+        }
+    }
+}
+
+/// Guest storage bus interface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DriveInterface {
+    Ide,
+    Nvme,
+    Sata,
+    Usb,
+    #[default]
+    Virtio,
+}
+
+/// Media type for a drive entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DriveMedia {
+    Cdrom,
+    #[default]
+    Disk,
+}
+
+/// One storage device declared in `qemu.json`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CustomDrive {
+    /// Relative path inside the machine folder, or an absolute path for
+    /// read-only firmware/ISOs.
+    pub(crate) file: String,
+    #[serde(default)]
+    pub(crate) format: DiskFormat,
+    #[serde(default)]
+    pub(crate) interface: DriveInterface,
+    #[serde(default)]
+    pub(crate) media: DriveMedia,
+    #[serde(default)]
+    pub(crate) readonly: bool,
+}
+
+/// Optional UEFI firmware override in `qemu.json`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CustomFirmware {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) vars: Option<String>,
+}
+
+/// Guest virtual NIC model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum NetworkModel {
+    #[serde(rename = "e1000-82545em")]
+    E1000_82545em,
+    None,
+    #[default]
+    Virtio,
+    Vmxnet3,
+}
+
+impl NetworkModel {
+    pub(crate) fn qemu_device(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::Virtio => Some("virtio-net-pci"),
+            Self::Vmxnet3 => Some("vmxnet3"),
+            Self::E1000_82545em => Some("e1000-82545em"),
+        }
+    }
+}
+
+/// Guest display adapter model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DisplayDevice {
+    Qxl,
+    Std,
+    #[default]
+    VirtioVga,
+    VirtioGpu,
+    VmwareSvga,
+}
+
+impl DisplayDevice {
+    pub(crate) fn qemu_device(self) -> &'static str {
+        match self {
+            Self::VirtioVga => "virtio-vga",
+            Self::VirtioGpu => "virtio-gpu-pci",
+            Self::Qxl => "qxl-vga",
+            Self::VmwareSvga => "vmware-svga",
+            Self::Std => "VGA",
+        }
+    }
+}
+
+/// Guest pointing device model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum InputDevice {
+    Ps2,
+    #[default]
+    UsbTablet,
+    VirtioTablet,
+}
+
+/// User-editable QEMU/KVM profile stored as `qemu.json` in a Custom VM folder.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct QemuCustomConfig {
+    #[serde(default = "default_version")]
+    pub(crate) version: u32,
+    #[serde(default = "GuestArch::host")]
+    pub(crate) arch: GuestArch,
+    #[serde(default = "default_machine")]
+    pub(crate) machine: String,
+    #[serde(default)]
+    pub(crate) machine_opts: Vec<String>,
+    #[serde(default = "default_cpu")]
+    pub(crate) cpu: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) firmware: Option<CustomFirmware>,
+    #[serde(default)]
+    pub(crate) drives: Vec<CustomDrive>,
+    #[serde(default)]
+    pub(crate) network: NetworkModel,
+    #[serde(default)]
+    pub(crate) display: DisplayDevice,
+    #[serde(default)]
+    pub(crate) input: InputDevice,
+    #[serde(default)]
+    pub(crate) tpm: bool,
+    #[serde(default)]
+    pub(crate) agent: AgentTransport,
+    #[serde(default)]
+    pub(crate) extra_args: Vec<String>,
+}
+
+impl Default for QemuCustomConfig {
+    fn default() -> Self {
+        Self::starter(GuestArch::host(), None)
+    }
+}
+
+impl QemuCustomConfig {
+    /// Generates a clean starter `qemu.json` for a new Custom VM, optionally
+    /// attaching a read-only installer ISO.
+    pub(crate) fn starter(arch: GuestArch, iso: Option<String>) -> Self {
+        let mut drives = vec![CustomDrive {
+            file: store::DISK.to_owned(),
+            format: DiskFormat::Raw,
+            interface: DriveInterface::Virtio,
+            media: DriveMedia::Disk,
+            readonly: false,
+        }];
+        if let Some(iso) = iso {
+            drives.push(CustomDrive {
+                file: iso,
+                format: DiskFormat::Raw,
+                interface: DriveInterface::Sata,
+                media: DriveMedia::Cdrom,
+                readonly: true,
+            });
+        }
+        let machine = match arch {
+            GuestArch::X86_64 => "q35".to_owned(),
+            GuestArch::Arm64 => "virt".to_owned(),
+        };
+        let display = match arch {
+            GuestArch::X86_64 => DisplayDevice::VirtioVga,
+            GuestArch::Arm64 => DisplayDevice::VirtioGpu,
+        };
+        Self {
+            version: SCHEMA_VERSION,
+            arch,
+            machine,
+            machine_opts: vec!["accel=kvm".to_owned()],
+            cpu: "host".to_owned(),
+            firmware: Some(CustomFirmware {
+                code: None,
+                vars: Some(store::EFI_VARS.to_owned()),
+            }),
+            drives,
+            network: NetworkModel::Virtio,
+            display,
+            input: InputDevice::UsbTablet,
+            tpm: false,
+            agent: AgentTransport::VirtioSerial,
+            extra_args: Vec::new(),
+        }
+    }
+
+    /// Validates `qemu.json` structure, path boundaries, and blocks unsafe QEMU
+    /// flags that could run host commands or hijack Sheprd's sockets.
+    pub(crate) fn validate(&self, folder: &Path) -> Result<()> {
+        let path = folder.join(FILE);
+        let invalid = |reason: String| Error::InvalidMetadata {
+            path: path.clone(),
+            reason,
+        };
+        if self.version != SCHEMA_VERSION {
+            return Err(invalid(format!(
+                "unsupported qemu.json version {}",
+                self.version
+            )));
+        }
+        if self.machine.trim().is_empty()
+            || self.machine.contains(',')
+            || self.machine.contains(' ')
+        {
+            return Err(invalid(
+                "machine type must be a single QEMU machine name".to_owned(),
+            ));
+        }
+        if self.cpu.trim().is_empty() || self.cpu.contains(' ') {
+            return Err(invalid(
+                "cpu must be a single QEMU CPU specification".to_owned(),
+            ));
+        }
+        if self.drives.len() > MAX_DRIVES {
+            return Err(invalid(format!("at most {MAX_DRIVES} drives are allowed")));
+        }
+        for drive in &self.drives {
+            resolve_drive_path(folder, drive, &path)?;
+        }
+        if let Some(fw) = &self.firmware {
+            if let Some(vars) = &fw.vars {
+                resolve_relative_in_folder(folder, vars, &path)?;
+            }
+            if let Some(code) = &fw.code {
+                validate_no_parent_traversal(Path::new(code), &path)?;
+            }
+        }
+        if self.extra_args.len() > MAX_EXTRA_ARGS {
+            return Err(invalid(format!(
+                "at most {MAX_EXTRA_ARGS} extra_args are allowed"
+            )));
+        }
+        validate_extra_args(&self.extra_args, &path)?;
+        Ok(())
+    }
+}
+
+/// Resolves a drive path from `qemu.json`. Writable drives must stay inside
+/// `folder`; read-only drives (such as ISOs or read-only firmware disks) may
+/// point to an absolute file path with no `..` traversal components.
+pub(crate) fn resolve_drive_path(
+    folder: &Path,
+    drive: &CustomDrive,
+    config_path: &Path,
+) -> Result<PathBuf> {
+    if drive.file.trim().is_empty() {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: "drive file path must not be empty".to_owned(),
+        });
+    }
+    let raw = Path::new(&drive.file);
+    validate_no_parent_traversal(raw, config_path)?;
+    if raw.is_absolute() {
+        if !drive.readonly {
+            return Err(Error::InvalidMetadata {
+                path: config_path.to_owned(),
+                reason: format!(
+                    "writable drive `{}` must be a relative path inside the machine folder",
+                    drive.file
+                ),
+            });
+        }
+        return Ok(raw.to_path_buf());
+    }
+    resolve_relative_in_folder(folder, &drive.file, config_path)
+}
+
+pub(crate) fn resolve_relative_in_folder(
+    folder: &Path,
+    relative: &str,
+    config_path: &Path,
+) -> Result<PathBuf> {
+    let raw = Path::new(relative);
+    if raw.is_absolute() {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: format!("`{relative}` must be relative to the machine folder"),
+        });
+    }
+    validate_no_parent_traversal(raw, config_path)?;
+    Ok(folder.join(raw))
+}
+
+fn validate_no_parent_traversal(path: &Path, config_path: &Path) -> Result<()> {
+    for component in path.components() {
+        if matches!(component, Component::ParentDir) {
+            return Err(Error::InvalidMetadata {
+                path: config_path.to_owned(),
+                reason: format!("path `{}` must not contain `..`", path.display()),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Flags that are always forbidden in `extra_args` because they hijack Sheprd's
+/// QMP/display sockets, alter process privileges, or execute host commands.
+const FORBIDDEN_FLAGS: &[&str] = &[
+    "-qmp",
+    "-qmp-pretty",
+    "-hmp",
+    "-monitor",
+    "-vnc",
+    "-display",
+    "-nographic",
+    "-daemonize",
+    "-pidfile",
+    "-runas",
+    "-run-with",
+    "-chroot",
+    "-readconfig",
+    "-writeconfig",
+    "-plugin",
+    "-gdb",
+    "-S",
+    "-incoming",
+    "-loadvm",
+];
+
+fn validate_extra_args(args: &[String], config_path: &Path) -> Result<()> {
+    let mut prev: Option<&str> = None;
+    for arg in args {
+        if arg.contains('\0') || arg.contains('\n') || arg.contains('\r') {
+            return Err(Error::InvalidMetadata {
+                path: config_path.to_owned(),
+                reason: "extra_args entries must not contain control characters".to_owned(),
+            });
+        }
+        let flag = arg.split('=').next().unwrap_or(arg.as_str());
+        if FORBIDDEN_FLAGS.contains(&flag) {
+            return Err(Error::InvalidMetadata {
+                path: config_path.to_owned(),
+                reason: format!("QEMU flag `{flag}` is managed or disallowed by Sheprd"),
+            });
+        }
+        if matches!(prev, Some("-chardev" | "-netdev" | "-net"))
+            || flag == "-chardev"
+            || flag == "-netdev"
+        {
+            let lower = arg.to_ascii_lowercase();
+            if lower.contains("exec")
+                || lower.contains("script=")
+                || lower.contains("downscript=")
+                || lower.contains("helper=")
+                || lower.contains("pipe")
+            {
+                return Err(Error::InvalidMetadata {
+                    path: config_path.to_owned(),
+                    reason: format!("QEMU option `{arg}` is disallowed for host safety"),
+                });
+            }
+        }
+        prev = Some(flag);
+    }
+    Ok(())
+}
+
+/// Reads and validates `qemu.json` from `folder`.
+pub(crate) fn read_in(folder: &Path) -> Result<QemuCustomConfig> {
+    let path = folder.join(FILE);
+    let bytes = fs::read(&path).map_err(|source| store::read_error(&path, source))?;
+    let config: QemuCustomConfig =
+        serde_json::from_slice(&bytes).map_err(|source| Error::InvalidMetadata {
+            path: path.clone(),
+            reason: source.to_string(),
+        })?;
+    config.validate(folder)?;
+    Ok(config)
+}
+
+/// Atomically writes `qemu.json` into `folder`.
+pub(crate) fn write_in(folder: &Path, config: &QemuCustomConfig) -> Result<()> {
+    let path = folder.join(FILE);
+    config.validate(folder)?;
+    let write_error = |source| Error::Write {
+        path: path.clone(),
+        source,
+    };
+    let bytes = serde_json::to_vec_pretty(config).map_err(|source| write_error(source.into()))?;
+    let mut partial = tempfile::NamedTempFile::new_in(folder).map_err(write_error)?;
+    partial.write_all(&bytes).map_err(write_error)?;
+    partial
+        .persist(&path)
+        .map(|_| ())
+        .map_err(|error| write_error(error.error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starter_config_round_trips_and_validates() {
+        let dir = tempfile::tempdir().ok();
+        assert!(dir.is_some());
+        let Some(dir) = dir else { return };
+        let config =
+            QemuCustomConfig::starter(GuestArch::X86_64, Some("/tmp/installer.iso".to_owned()));
+        assert!(write_in(dir.path(), &config).is_ok());
+        let read = read_in(dir.path());
+        assert_eq!(read.ok(), Some(config));
+    }
+
+    #[test]
+    fn rejects_forbidden_flags_and_host_exec() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        for bad in [
+            vec!["-qmp".to_owned(), "unix:/tmp/x".to_owned()],
+            vec!["-vnc".to_owned(), ":0".to_owned()],
+            vec!["-chardev".to_owned(), "exec,id=x,path=/bin/sh".to_owned()],
+            vec![
+                "-netdev".to_owned(),
+                "tap,id=n,script=/tmp/pwn.sh".to_owned(),
+            ],
+            vec!["-daemonize".to_owned()],
+        ] {
+            let mut config = QemuCustomConfig::starter(GuestArch::X86_64, None);
+            config.extra_args = bad;
+            assert!(config.validate(dir.path()).is_err());
+        }
+    }
+
+    #[test]
+    fn allows_user_device_and_smbios_extra_args() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        let mut config = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        config.extra_args = vec![
+            "-smbios".to_owned(),
+            "type=2".to_owned(),
+            "-device".to_owned(),
+            "ich9-intel-hda".to_owned(),
+        ];
+        assert!(config.validate(dir.path()).is_ok());
+    }
+
+    #[test]
+    fn rejects_writable_absolute_drive_and_parent_traversal() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+
+        let mut abs_rw = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        abs_rw.drives[0].file = "/tmp/other.img".to_owned();
+        assert!(abs_rw.validate(dir.path()).is_err());
+
+        let mut traversal = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        traversal.drives[0].file = "../escape.img".to_owned();
+        assert!(traversal.validate(dir.path()).is_err());
+    }
+}
