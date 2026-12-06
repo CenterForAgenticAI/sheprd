@@ -63,6 +63,9 @@ pub(super) fn serve(
         HostOp::UpdateAll => in_free_window(caller, cx, |view, window, cx| {
             update::ask_all(view, window, cx)
         }),
+        HostOp::Setup => in_free_window(caller, cx, |view, window, cx| {
+            update::ask_setup(view, window, cx)
+        }),
         HostOp::Pr => in_window(caller, cx, |view, _, _| pr::status(view, caller)),
         HostOp::PrQuota => in_window(caller, cx, |view, _, _| pr::quota(view)),
         HostOp::PrComments => return pr::comments(call.caller, incoming, watches, cx),
