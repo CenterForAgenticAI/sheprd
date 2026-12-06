@@ -287,7 +287,7 @@ impl QemuCustomConfig {
                 resolve_relative_in_folder(folder, vars, &path)?;
             }
             if let Some(code) = &fw.code {
-                validate_no_parent_traversal(Path::new(code), &path)?;
+                validate_firmware_code_path(code, &path)?;
             }
         }
         if let Err(reason) = self.agent.validate() {
@@ -303,9 +303,49 @@ impl QemuCustomConfig {
     }
 }
 
+/// Allowed extensions for absolute read-only media paths (installer ISOs and
+/// disk/firmware images), preventing arbitrary host files (e.g. SSH keys) from
+/// being attached to a guest.
+const ALLOWED_ABSOLUTE_MEDIA_EXTS: &[&str] = &[
+    "iso", "img", "qcow2", "raw", "dmg", "vhd", "vhdx", "vmdk", "fd", "rom", "bin",
+];
+
+/// Allowed extensions for absolute read-only UEFI firmware code files.
+const ALLOWED_FIRMWARE_EXTS: &[&str] = &["fd", "rom", "bin", "raw"];
+
+fn has_allowed_extension(path: &Path, allowed: &[&str]) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            allowed
+                .iter()
+                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+        })
+}
+
+fn validate_firmware_code_path(code: &str, config_path: &Path) -> Result<()> {
+    if code.trim().is_empty() {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: "firmware.code path must not be empty".to_owned(),
+        });
+    }
+    let raw = Path::new(code);
+    validate_no_parent_traversal(raw, config_path)?;
+    if raw.is_absolute() && !has_allowed_extension(raw, ALLOWED_FIRMWARE_EXTS) {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: format!(
+                "absolute firmware.code `{code}` must be a firmware image (.fd, .rom, .bin, or .raw)"
+            ),
+        });
+    }
+    Ok(())
+}
+
 /// Resolves a drive path from `qemu.json`. Writable drives must stay inside
-/// `folder`; read-only drives (such as ISOs or read-only firmware disks) may
-/// point to an absolute file path with no `..` traversal components.
+/// `folder`; read-only CD-ROM/media drives may point to an absolute image path
+/// with an explicit disk/ISO extension and no `..` traversal components.
 pub(crate) fn resolve_drive_path(
     folder: &Path,
     drive: &CustomDrive,
@@ -325,6 +365,17 @@ pub(crate) fn resolve_drive_path(
                 path: config_path.to_owned(),
                 reason: format!(
                     "writable drive `{}` must be a relative path inside the machine folder",
+                    drive.file
+                ),
+            });
+        }
+        if drive.media != DriveMedia::Cdrom
+            || !has_allowed_extension(raw, ALLOWED_ABSOLUTE_MEDIA_EXTS)
+        {
+            return Err(Error::InvalidMetadata {
+                path: config_path.to_owned(),
+                reason: format!(
+                    "absolute read-only drive `{}` must be a CD-ROM/media image (.iso, .img, .qcow2, .raw, .dmg, .fd, .rom, .bin); place disk files inside the machine folder",
                     drive.file
                 ),
             });
@@ -376,7 +427,6 @@ const ALLOWED_VALUE_FLAGS: &[&str] = &[
     "-boot",
     "-uuid",
     "-acpitable",
-    "-audiodev",
 ];
 
 const ALLOWED_BARE_FLAGS: &[&str] = &["-usb", "-no-hpet", "-no-reboot", "-no-shutdown"];
@@ -425,13 +475,13 @@ fn validate_extra_args(args: &[String], config_path: &Path) -> Result<()> {
         let lower = value.to_ascii_lowercase();
         for token in lower.split(',') {
             let trimmed = token.trim();
-            if trimmed.starts_with("file=")
-                || trimmed.starts_with("path=")
-                || trimmed.starts_with("data=")
-                || trimmed.starts_with("fsdev=")
-                || trimmed.starts_with("chardev=")
-                || trimmed.starts_with("netdev=")
-                || trimmed.starts_with("blockdev=")
+            if trimmed.contains("file=")
+                || trimmed.contains("path=")
+                || trimmed.contains("data=")
+                || trimmed.contains("fsdev=")
+                || trimmed.contains("chardev=")
+                || trimmed.contains("netdev=")
+                || trimmed.contains("blockdev=")
             {
                 return Err(invalid(format!(
                     "option `{trimmed}` is disallowed in extra_args to prevent host file or backend access"
@@ -546,6 +596,14 @@ mod tests {
             vec!["-smbios".to_owned(), "file=/etc/passwd".to_owned()],
             vec!["-acpitable".to_owned(), "file=/etc/shadow".to_owned()],
             vec!["-acpitable".to_owned(), "data=/etc/shadow".to_owned()],
+            vec![
+                "-audiodev".to_owned(),
+                "wav,id=a,out.path=/home/user/.bashrc".to_owned(),
+            ],
+            vec![
+                "-device".to_owned(),
+                "ich9-intel-hda,out.path=/tmp/pwn".to_owned(),
+            ],
             vec!["-daemonize".to_owned()],
         ] {
             let mut config = QemuCustomConfig::starter(GuestArch::X86_64, None);
@@ -587,5 +645,40 @@ mod tests {
         let mut traversal = QemuCustomConfig::starter(GuestArch::X86_64, None);
         traversal.drives[0].file = "../escape.img".to_owned();
         assert!(traversal.validate(dir.path()).is_err());
+
+        // Absolute read-only non-image host files (e.g. SSH keys) are rejected.
+        let mut abs_secret_drive = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        abs_secret_drive.drives.push(CustomDrive {
+            file: "/home/user/.ssh/id_rsa".to_owned(),
+            format: DiskFormat::Raw,
+            interface: DriveInterface::Virtio,
+            media: DriveMedia::Disk,
+            readonly: true,
+        });
+        assert!(abs_secret_drive.validate(dir.path()).is_err());
+
+        let mut abs_secret_cdrom = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        abs_secret_cdrom.drives.push(CustomDrive {
+            file: "/home/user/.ssh/id_rsa".to_owned(),
+            format: DiskFormat::Raw,
+            interface: DriveInterface::Sata,
+            media: DriveMedia::Cdrom,
+            readonly: true,
+        });
+        assert!(abs_secret_cdrom.validate(dir.path()).is_err());
+
+        let mut abs_secret_fw = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        abs_secret_fw.firmware = Some(CustomFirmware {
+            code: Some("/home/user/.ssh/id_rsa".to_owned()),
+            vars: None,
+        });
+        assert!(abs_secret_fw.validate(dir.path()).is_err());
+
+        let mut valid_fw = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        valid_fw.firmware = Some(CustomFirmware {
+            code: Some("/usr/share/OVMF/OVMF_CODE_4M.fd".to_owned()),
+            vars: None,
+        });
+        assert!(valid_fw.validate(dir.path()).is_ok());
     }
 }
