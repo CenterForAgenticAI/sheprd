@@ -249,6 +249,8 @@ chat-summary-hide = Hide
 
 # The side rail: the agent's plan, the files it changed, and the pull
 # requests it worked on.
+chat-rail-mode-luau = Session (Luau)
+chat-rail-mode-classic = Classic
 chat-rail-plan = Plan
 chat-rail-changed = Changed
 chat-rail-pull-requests = Pull requests

@@ -17,9 +17,9 @@ use sheprd_chat_protocol::PullRequest;
 
 /// What a row shows of a pull request beyond its number.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Known {
-    pub(super) title: Option<String>,
-    pub(super) tone: Option<Tone>,
+pub(crate) struct Known {
+    pub(crate) title: Option<String>,
+    pub(crate) tone: Option<Tone>,
 }
 
 /// The tone a listed item's own state word gives, when it settles one:
@@ -35,7 +35,7 @@ pub(super) fn state_tone(state: &str) -> Option<Tone> {
 impl SheprdWindow {
     /// What the app's pull request lookups, or else the Pull requests
     /// section, know of `pull`.
-    fn chat_pull_request_known(&self, pull: &PullRequest, cx: &App) -> Known {
+    pub(crate) fn chat_pull_request_known(&self, pull: &PullRequest, cx: &App) -> Known {
         if let Some(pr) = self.menu.pr_cache.by_url(&pull.url) {
             return Known {
                 title: Some(pr.title.clone()),

@@ -33,7 +33,9 @@ fn every_topic_reaches_the_view() {
          return herdr.mod {{ watch = {{ {watch} }}, view = function(_, app)\n\
            return ui.text(app.hosts[1].name .. app.workspaces[1].tabs[1].name\n\
              .. app.agents.idle[1].name .. app.focus.host .. app.usage[1].used\n\
-             .. app.pull_request.number)\n\
+             .. app.pull_request.number .. app.chat.plan[1].content\n\
+             .. app.chat.subagents[1].state .. app.chat.changed[1].short_path\n\
+             .. app.chat.pull_requests[1].number)\n\
          end }}"
     );
     let state = State {
@@ -80,10 +82,90 @@ fn every_topic_reaches_the_view() {
             state: "open".to_owned(),
             checks: None,
         }),
+        chat: Some(Chat {
+            pane: "w1:p1".to_owned(),
+            busy: true,
+            read_only: false,
+            plan: vec![ChatPlanItem {
+                content: "P".to_owned(),
+                status: ChatPlanStatus::InProgress,
+            }],
+            subagents: vec![ChatActivity {
+                call_id: "c1".to_owned(),
+                label: "explore".to_owned(),
+                detail: Some("searching".to_owned()),
+                state: ChatActivityState::Running,
+                elapsed: "3s".to_owned(),
+                stoppable: true,
+            }],
+            shells: Vec::new(),
+            monitors: Vec::new(),
+            tasks: Vec::new(),
+            changed: vec![ChatChangedFile {
+                path: "src/lib.rs".to_owned(),
+                short_path: "src/lib.rs".to_owned(),
+                added: Some(4),
+                removed: Some(1),
+            }],
+            pull_requests: vec![ChatPullRequest {
+                number: 42,
+                title: "Add rail".to_owned(),
+                repo: "sheprd".to_owned(),
+                url: "https://github.com/sheprd-labs/sheprd/pull/42".to_owned(),
+                tone: Some("accent".to_owned()),
+            }],
+        }),
     };
     let node = load(&main)
         .unwrap()
         .view(&state, SystemTime::UNIX_EPOCH)
         .unwrap();
-    assert_eq!(node, Some(text("HTAF0.57")));
+    assert_eq!(node, Some(text("HTAF0.57Prunningsrc/lib.rs42")));
+}
+
+#[test]
+fn chat_rail_place_actions_and_effects_validate() {
+    let manifest = Manifest::parse("name = \"my-rail\"\napi = 1\nplaces = [\"chat_rail\"]\n")
+        .expect("chat_rail place parses");
+    assert_eq!(manifest.places, [Place::ChatRail]);
+
+    let node = view(
+        "ui.row { id = 'row-1', inspect = 'call-1', \
+          ui.text { text = 'done', strike = true }, \
+          ui.button { id = 'stop-1', name = 'stop', stop = 'call-1' } }",
+    )
+    .expect("row action and strike parse");
+    let Node::Row(row) = node else {
+        panic!("expected row");
+    };
+    assert_eq!(row.id.as_deref(), Some("row-1"));
+    assert_eq!(row.action, Some(Action::ChatInspect("call-1".to_owned())));
+    assert!(matches!(&row.children[0], Node::Text(t) if t.strike));
+    assert!(matches!(
+        &row.children[1],
+        Node::Button(b) if b.id.as_deref() == Some("stop-1")
+            && b.action == Action::ChatStop("call-1".to_owned())
+    ));
+
+    let mut module = load(
+        "local ui = require('@herdr/ui')\n\
+         return herdr.mod {\n\
+           update = function(state, msg)\n\
+             return state, { herdr.chat_inspect('c1'), herdr.chat_stop('c2'), herdr.open_url('https://example.com') }\n\
+           end,\n\
+           view = function() return ui.text('ok') end\n\
+         }",
+    )
+    .unwrap();
+    let effects = module
+        .update(&Data::String("go".into()), SystemTime::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(
+        effects,
+        [
+            Effect::ChatInspect("c1".to_owned()),
+            Effect::ChatStop("c2".to_owned()),
+            Effect::OpenUrl("https://example.com".to_owned()),
+        ]
+    );
 }

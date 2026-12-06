@@ -130,6 +130,7 @@ impl SettingsWindow {
             "tabs-herdr-2-scrollback" => c.herdr_2_scrollback != d.herdr_2_scrollback,
             "tabs-pane-history" => shared.is_some_and(|s| s.pane_history),
             "chat-layout" => c.chat.layout != d.chat.layout,
+            "chat-rail" => c.chat.rail != d.chat.rail,
             "chat-full-width" | "chat-width" => c.chat.max_width != d.chat.max_width,
             "chat-agents" => c.chat.agents != d.chat.agents || !c.chat.host_agents.is_empty(),
             "chat-launcher" => c.chat.launcher != d.chat.launcher,

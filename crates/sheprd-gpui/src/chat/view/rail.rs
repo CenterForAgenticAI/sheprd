@@ -3,7 +3,7 @@
 //! worked on, each a section that folds to one line. It hides on request and in panes too narrow for it, and
 //! the header then keeps the plan's progress at hand.
 
-mod activity;
+pub(crate) mod activity;
 pub(super) mod pull_requests;
 
 use self::activity::{Group, running_height};
@@ -51,7 +51,7 @@ pub(super) fn fits(bounds: Bounds<Pixels>) -> bool {
 }
 
 /// The last two parts of a path, which name a file well enough in the rail.
-pub(super) fn short_path(path: &str) -> &str {
+pub(crate) fn short_path(path: &str) -> &str {
     let mut cuts = path.rmatch_indices(['/', '\\']).map(|(index, _)| index);
     cuts.nth(1).map_or(path, |cut| &path[cut + 1..])
 }
@@ -66,8 +66,21 @@ impl SheprdWindow {
     }
 
     /// Whether the rail is drawn in a pane of `bounds`.
-    pub(super) fn chat_rail_shows(chat: &ChatPane, bounds: Bounds<Pixels>) -> bool {
-        fits(bounds) && chat.rail && Self::chat_rail_has_content(chat)
+    pub(super) fn chat_rail_shows(&self, chat: &ChatPane, bounds: Bounds<Pixels>) -> bool {
+        fits(bounds) && chat.rail && self.chat_rail_has_view(chat)
+    }
+
+    fn chat_rail_has_view(&self, chat: &ChatPane) -> bool {
+        if Self::chat_rail_has_content(chat) {
+            return true;
+        }
+        self.config.chat.rail != crate::config::ChatRailMode::Classic
+            && (self
+                .mods
+                .chat_rail
+                .tree(&chat.target.pane_id)
+                .is_some_and(Option::is_some)
+                || self.mods.chat_rail.error().is_some())
     }
 
     /// A section's header, which folds it, over its `body`.
@@ -163,7 +176,7 @@ impl SheprdWindow {
         fits: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if !Self::chat_rail_has_content(chat) {
+        if !self.chat_rail_has_view(chat) {
             return Vec::new();
         }
         let theme = &self.theme;
@@ -247,9 +260,78 @@ impl SheprdWindow {
         bounds: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if !Self::chat_rail_shows(chat, bounds) {
+        if !self.chat_rail_shows(chat, bounds) {
             return None;
         }
+        if self.config.chat.rail != crate::config::ChatRailMode::Classic {
+            return self.render_luau_chat_rail(chat, cx);
+        }
+        self.render_classic_chat_rail(chat, cx)
+    }
+
+    fn render_luau_chat_rail(
+        &self,
+        chat: &ChatPane,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let theme = &self.theme;
+        let pane_id = &chat.target.pane_id;
+        let error = self.mods.chat_rail.error().map(ToString::to_string);
+        let pending = self.mods.chat_rail.is_pending();
+        let body = match self.mods.chat_rail.tree(pane_id) {
+            Some(Some(tree)) => Some(self.render_chat_rail_node(pane_id, tree, cx)),
+            Some(None) if error.is_none() => return None,
+            Some(None) => None,
+            None => None,
+        };
+        let rail = div()
+            .id("chat-rail")
+            .debug_selector(|| "chat-rail".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(10.))
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(rgb(theme.active))
+            .bg(self.fill().panel(theme.sidebar_background()))
+            .text_size(px(self.config.ui.size))
+            .text_color(rgb(theme.foreground))
+            .children(error.map(|message| {
+                div()
+                    .debug_selector(|| "chat-rail-error".into())
+                    .text_size(self.chat_small_text())
+                    .text_color(rgb(theme.ink(theme.palette[1])))
+                    .child(SharedString::from(message))
+            }))
+            .children(body)
+            .when(pending, |rail| {
+                rail.child(
+                    canvas(
+                        |_, window, _| window.request_animation_frame(),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            });
+        let frame = div().id("chat-rail-frame").flex_none().h_full().child(rail);
+        Some(self.resizable_panel(
+            frame,
+            "chat-rail-resize",
+            PanelDrag::ChatRail,
+            Some(MAX_SHARE),
+            cx,
+        ))
+    }
+
+    fn render_classic_chat_rail(
+        &self,
+        chat: &ChatPane,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let theme = &self.theme;
         let transcript = chat.session.transcript();
         let busy = transcript.running().total() > 0;

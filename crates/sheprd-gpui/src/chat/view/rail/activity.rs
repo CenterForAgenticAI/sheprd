@@ -18,7 +18,7 @@ use sheprd_chat_protocol::{Activity, ActivityKind, ActivityState, Command, Entry
 
 /// What a running activity does now, as it says, or for a shell that waits
 /// on something, such as a loop over `gh pr checks`, what it waits for.
-pub(super) fn running_detail(activity: &Activity, transcript: &Transcript) -> Option<String> {
+pub(crate) fn running_detail(activity: &Activity, transcript: &Transcript) -> Option<String> {
     match &activity.detail {
         Some(detail) => Some(safe_text(detail, 200)),
         None if activity.kind == ActivityKind::Shell => {
@@ -48,14 +48,14 @@ const ROW_HEIGHT: f32 = 40.;
 /// One section's activities: what runs in the order it started, then what
 /// ended, most recent first.
 #[derive(Debug, Default, Eq, PartialEq)]
-pub(super) struct Group<'a> {
-    pub(super) ended: Vec<&'a Activity>,
-    pub(super) running: Vec<&'a Activity>,
+pub(crate) struct Group<'a> {
+    pub(crate) ended: Vec<&'a Activity>,
+    pub(crate) running: Vec<&'a Activity>,
 }
 
 impl<'a> Group<'a> {
     /// `section`'s share of `transcript`.
-    pub(super) fn of(transcript: &'a Transcript, section: RailSection) -> Self {
+    pub(crate) fn of(transcript: &'a Transcript, section: RailSection) -> Self {
         let mine = |activity: &&Activity| match activity.kind {
             ActivityKind::Subagent => section == RailSection::Subagents,
             ActivityKind::Other => section == RailSection::Tasks,
@@ -85,7 +85,7 @@ impl<'a> Group<'a> {
 }
 
 /// The time an activity has run, or ran.
-fn elapsed(activity: &Activity, now_ms: u64) -> String {
+pub(crate) fn elapsed(activity: &Activity, now_ms: u64) -> String {
     crate::chat::text::duration(
         activity
             .finished_ms
@@ -212,7 +212,7 @@ impl SheprdWindow {
             }))
     }
 
-    fn go_to_chat_call(&mut self, pane_id: &str, call: &str, cx: &mut Context<Self>) {
+    pub(crate) fn go_to_chat_call(&mut self, pane_id: &str, call: &str, cx: &mut Context<Self>) {
         let id =
             self.chats.pane(pane_id).and_then(|chat| {
                 chat.session.transcript().entries.iter().find(

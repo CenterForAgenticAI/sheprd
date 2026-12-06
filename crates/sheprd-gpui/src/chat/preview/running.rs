@@ -4,9 +4,60 @@
 //! second case.
 
 use sheprd_chat_protocol::{
-    Activity, ActivityKind, ActivityState, Entry, EntryId, EntryKind, Tool, ToolContent, ToolKind,
-    ToolStatus,
+    Activity, ActivityKind, ActivityState, Entry, EntryId, EntryKind, PlanEntry, PlanStatus, Tool,
+    ToolContent, ToolKind, ToolStatus, Transcript,
 };
+
+pub(super) fn rail_mode() -> crate::config::ChatRailMode {
+    std::env::var("HERDR_TEST_RICH_CHAT_RAIL")
+        .ok()
+        .and_then(|value| crate::config::ChatRailMode::parse(&value).ok())
+        .unwrap_or_default()
+}
+
+pub(super) fn rail_ready(view: &crate::SheprdWindow, pane: &str) -> bool {
+    view.config.chat.rail == crate::config::ChatRailMode::Classic
+        || view.mods.chat_rail.tree(pane).is_some()
+}
+
+pub(super) fn configure_theme(view: &mut crate::SheprdWindow, light: bool) -> anyhow::Result<()> {
+    if light {
+        view.config.theme = "Catppuccin Latte".into(); // i18n: data
+        view.theme = view.config.theme_named("Catppuccin Latte", true)?; // i18n: data
+    } else {
+        view.theme = crate::config::Theme::default();
+    }
+    Ok(())
+}
+
+pub(super) fn apply(transcript: &mut Transcript, with_plan: bool, now_ms: u64) {
+    transcript.entries = entries();
+    transcript.activities = activities(now_ms);
+    if with_plan {
+        transcript.plan = vec![
+            PlanEntry {
+                content: "Inspect attach socket reconnect path".into(), // i18n: data
+                priority: Default::default(),
+                status: PlanStatus::Completed,
+            },
+            PlanEntry {
+                content: "Keep dev server running on port 5173".into(), // i18n: data
+                priority: Default::default(),
+                status: PlanStatus::Completed,
+            },
+            PlanEntry {
+                content: "Review reducer reconnect tests".into(), // i18n: data
+                priority: Default::default(),
+                status: PlanStatus::InProgress,
+            },
+            PlanEntry {
+                content: "Patch retry backoff on daemon restart".into(), // i18n: data
+                priority: Default::default(),
+                status: PlanStatus::Pending,
+            },
+        ];
+    }
+}
 
 fn tool(
     id: u64,

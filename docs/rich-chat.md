@@ -568,6 +568,12 @@ Drag the rail's left edge to resize it, up to half the chat's width; a
 double-click on the edge goes back to the default. Every chat in the window
 shares the width, and it is kept with the window's other panel widths.
 
+By default the rail renders with Sheprd's bundled Luau layout (with a **TODO**
+progress bar, tinted status badges, and section dividers). Switch between
+**Session (Luau)**, **Classic**, or your own `places = ["chat_rail"]` mod from
+**Settings > Chat > Chat right pane** or `[chat] rail` in `config-gpui.toml`
+(see [Mods](mods.md#a-chat-right-pane-mod)).
+
 When the rail is hidden or the pane is too narrow for it, click the row above
 the composer for a table instead: what each one is, how long it has run or ran,
 and whether it is running, done, failed, or stopped.

@@ -132,7 +132,7 @@ fn mods_follow_the_tab_shown_in_a_kept_workspace(cx: &mut TestAppContext) {
             .id
             .number()
             .to_string();
-        let state = view.mods_state();
+        let state = view.mods_state(cx);
         assert_eq!(state.focus.unwrap().tab.as_deref(), Some(tab.as_str()));
         let workspace = state.workspaces.iter().find(|w| w.id == id).unwrap();
         assert!(workspace.focused);

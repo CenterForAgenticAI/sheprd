@@ -12,11 +12,29 @@ const MAX_ITEMS: usize = 512;
 named! {
     pub enum Topic {
         Agents = "agents",
+        Chat = "chat",
         Focus = "focus",
         Hosts = "hosts",
         PullRequest = "pull_request",
         Usage = "usage",
         Workspaces = "workspaces",
+    }
+}
+
+named! {
+    pub enum ChatPlanStatus {
+        Pending = "pending",
+        InProgress = "in_progress",
+        Completed = "completed",
+    }
+}
+
+named! {
+    pub enum ChatActivityState {
+        Running = "running",
+        Finished = "finished",
+        Failed = "failed",
+        Killed = "killed",
     }
 }
 
@@ -37,6 +55,57 @@ pub struct State {
     pub focus: Option<Focus>,
     pub usage: Vec<Usage>,
     pub pull_request: Option<PullRequest>,
+    pub chat: Option<Chat>,
+}
+
+/// The active chat's rail state: plan steps, background work, changed files,
+/// and pull requests the agent worked on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Chat {
+    pub pane: String,
+    pub busy: bool,
+    pub read_only: bool,
+    pub plan: Vec<ChatPlanItem>,
+    pub subagents: Vec<ChatActivity>,
+    pub shells: Vec<ChatActivity>,
+    pub monitors: Vec<ChatActivity>,
+    pub tasks: Vec<ChatActivity>,
+    pub changed: Vec<ChatChangedFile>,
+    pub pull_requests: Vec<ChatPullRequest>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatPlanItem {
+    pub content: String,
+    pub status: ChatPlanStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatActivity {
+    pub call_id: String,
+    pub label: String,
+    pub detail: Option<String>,
+    pub state: ChatActivityState,
+    pub elapsed: String,
+    pub stoppable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatChangedFile {
+    pub path: String,
+    pub short_path: String,
+    pub added: Option<usize>,
+    pub removed: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatPullRequest {
+    pub number: u64,
+    pub title: String,
+    pub repo: String,
+    pub url: String,
+    /// Optional theme tone (`success`, `accent`, `attention`, `muted`).
+    pub tone: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +177,7 @@ impl State {
     pub fn changed(&self, other: &Self, topic: Topic) -> bool {
         match topic {
             Topic::Agents => self.agents != other.agents,
+            Topic::Chat => self.chat != other.chat,
             Topic::Focus => self.focus != other.focus,
             Topic::Hosts => self.hosts != other.hosts,
             Topic::PullRequest => self.pull_request != other.pull_request,
@@ -130,6 +200,10 @@ impl State {
                     }
                     frozen(agents)
                 }
+                Topic::Chat => match &self.chat {
+                    Some(chat) => chat_table(lua, chat)?,
+                    None => continue,
+                },
                 Topic::Focus => match &self.focus {
                     Some(focus) => {
                         let table = lua.create_table()?;
@@ -200,6 +274,61 @@ fn agent(lua: &Lua, agent: &Agent) -> mlua::Result<Table> {
     table.raw_set("name", agent.name.as_str())?;
     table.raw_set("status", agent.status.name())?;
     Ok(frozen(table))
+}
+
+fn chat_table(lua: &Lua, chat: &Chat) -> mlua::Result<Table> {
+    let table = lua.create_table()?;
+    table.raw_set("pane", chat.pane.as_str())?;
+    table.raw_set("busy", chat.busy)?;
+    table.raw_set("read_only", chat.read_only)?;
+    table.raw_set(
+        "plan",
+        list(lua, &chat.plan, |lua, item| {
+            let row = lua.create_table()?;
+            row.raw_set("content", item.content.as_str())?;
+            row.raw_set("status", item.status.name())?;
+            Ok(frozen(row))
+        })?,
+    )?;
+    table.raw_set("subagents", list(lua, &chat.subagents, chat_activity)?)?;
+    table.raw_set("shells", list(lua, &chat.shells, chat_activity)?)?;
+    table.raw_set("monitors", list(lua, &chat.monitors, chat_activity)?)?;
+    table.raw_set("tasks", list(lua, &chat.tasks, chat_activity)?)?;
+    table.raw_set(
+        "changed",
+        list(lua, &chat.changed, |lua, file| {
+            let row = lua.create_table()?;
+            row.raw_set("path", file.path.as_str())?;
+            row.raw_set("short_path", file.short_path.as_str())?;
+            row.raw_set("added", file.added)?;
+            row.raw_set("removed", file.removed)?;
+            Ok(frozen(row))
+        })?,
+    )?;
+    table.raw_set(
+        "pull_requests",
+        list(lua, &chat.pull_requests, |lua, pr| {
+            let row = lua.create_table()?;
+            row.raw_set("number", pr.number)?;
+            row.raw_set("title", pr.title.as_str())?;
+            row.raw_set("repo", pr.repo.as_str())?;
+            row.raw_set("url", pr.url.as_str())?;
+            row.raw_set("tone", pr.tone.as_deref())?;
+            Ok(frozen(row))
+        })?,
+    )?;
+    Ok(frozen(table))
+}
+
+fn chat_activity(lua: &Lua, item: &ChatActivity) -> mlua::Result<Table> {
+    let row = lua.create_table()?;
+    row.raw_set("call_id", item.call_id.as_str())?;
+    row.raw_set("label", item.label.as_str())?;
+    row.raw_set("detail", item.detail.as_deref())?;
+    row.raw_set("state", item.state.name())?;
+    row.raw_set("elapsed", item.elapsed.as_str())?;
+    row.raw_set("stoppable", item.stoppable)?;
+    Ok(frozen(row))
 }
 
 fn list<'a, T: 'a>(

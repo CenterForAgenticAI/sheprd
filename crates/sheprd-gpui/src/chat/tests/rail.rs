@@ -102,3 +102,59 @@ fn a_read_only_chat_offers_no_stop(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("chat-rail-section-1").is_some());
     assert!(cx.debug_bounds("chat-rail-stop-shell").is_none());
 }
+
+#[gpui::test]
+fn classic_rail_mode_keeps_the_native_rust_rail(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |window, _| {
+        window.config.chat.rail = crate::config::ChatRailMode::Classic;
+    });
+    let program = Program::new();
+    let work = vec![activity("shell", ActivityKind::Shell, true)];
+    let mut stream = attach_with(&view, &program, snapshot(work, false), cx);
+    assert!(cx.debug_bounds("chat-rail").is_some());
+    assert!(cx.debug_bounds("chat-rail-section-1").is_some());
+    let stop = cx.debug_bounds("chat-rail-stop-shell").unwrap();
+    cx.simulate_click(stop.center(), Modifiers::default());
+    assert_eq!(
+        next_command(&mut stream),
+        Command::StopActivity {
+            call_id: "shell".into()
+        }
+    );
+}
+
+#[gpui::test]
+fn a_custom_luau_chat_rail_mod_replaces_the_rail(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let custom = dir.path().join("custom-rail");
+    std::fs::create_dir_all(&custom).unwrap();
+    std::fs::write(
+        custom.join("mod.toml"),
+        "name = \"custom-rail\"\napi = 1\nplaces = [\"chat_rail\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        custom.join("main.luau"),
+        "local ui = require(\"@herdr/ui\")\n\
+         return herdr.mod {\n\
+           watch = { \"chat\" },\n\
+           view = function(_, app)\n\
+             if not app.chat then return nil end\n\
+             return ui.row { id = \"custom-rail-marker\", ui.text(\"custom\") }\n\
+           end,\n\
+         }\n",
+    )
+    .unwrap();
+
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    view.update(cx, |window, _| {
+        window.mods = crate::mods::Mods::in_dir(dir.path().to_path_buf());
+        window.config.chat.rail = crate::config::ChatRailMode::Mod("custom-rail".into());
+    });
+    let program = Program::new();
+    let work = vec![activity("shell", ActivityKind::Shell, false)];
+    let _stream = attach_with(&view, &program, snapshot(work, false), cx);
+    assert!(cx.debug_bounds("chat-rail").is_some());
+    assert!(cx.debug_bounds("custom-rail-marker").is_some());
+}

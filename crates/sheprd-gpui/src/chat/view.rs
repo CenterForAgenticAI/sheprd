@@ -24,7 +24,7 @@ mod pane_menu;
 mod panels;
 mod pinned;
 mod poll;
-mod rail;
+pub(crate) mod rail;
 mod resume;
 mod rich;
 pub(crate) mod running;
@@ -313,7 +313,7 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let bounds = place.bounds();
-        let rail_shows = Self::chat_rail_shows(chat, bounds);
+        let rail_shows = self.chat_rail_shows(chat, bounds);
         let theme = &self.theme;
         let pane_id = chat.target.pane_id.clone();
         chat.text_geometry.begin_frame();

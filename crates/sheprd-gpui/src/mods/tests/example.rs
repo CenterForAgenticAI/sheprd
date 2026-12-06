@@ -140,3 +140,91 @@ fn the_shipped_workspace_section_works() {
     };
     assert_eq!(agents.items.len(), 1);
 }
+
+/// The bundled chat rail draws TODO progress, PRs, sub-agents, shells,
+/// monitors, tasks, and changed files, and folds sections via `update`.
+#[test]
+fn the_shipped_chat_rail_works() {
+    use sheprd_mods::{
+        Chat, ChatActivity, ChatActivityState, ChatChangedFile, ChatPlanItem, ChatPlanStatus,
+        ChatPullRequest,
+    };
+    let sources = chat_rail::bundled_sources().unwrap();
+    assert_eq!(sources.manifest.places, [sheprd_mods::Place::ChatRail]);
+    let now = SystemTime::now();
+    let mut module = Mod::load(&sources, chat_rail::rail_limits(), now).unwrap();
+
+    assert_eq!(module.view(&State::default(), now).unwrap(), None);
+    let empty_chat = State {
+        chat: Some(Chat::default()),
+        ..State::default()
+    };
+    assert_eq!(module.view(&empty_chat, now).unwrap(), None);
+
+    let full = State {
+        chat: Some(Chat {
+            pane: "w1:p1".into(),
+            busy: false,
+            read_only: false,
+            plan: vec![
+                ChatPlanItem {
+                    content: "Show the right pane".into(),
+                    status: ChatPlanStatus::Completed,
+                },
+                ChatPlanItem {
+                    content: "Wire real data".into(),
+                    status: ChatPlanStatus::InProgress,
+                },
+            ],
+            subagents: vec![ChatActivity {
+                call_id: "sub-1".into(),
+                label: "explore: find panel code".into(),
+                detail: Some("reading rail.rs".into()),
+                state: ChatActivityState::Running,
+                elapsed: "4s".into(),
+                stoppable: true,
+            }],
+            shells: vec![ChatActivity {
+                call_id: "sh-1".into(),
+                label: "cargo test -p sheprd-mods".into(),
+                detail: None,
+                state: ChatActivityState::Finished,
+                elapsed: "2s".into(),
+                stoppable: false,
+            }],
+            monitors: Vec::new(),
+            tasks: Vec::new(),
+            changed: vec![ChatChangedFile {
+                path: "crates/sheprd-gpui/src/mods/chat_rail.rs".into(),
+                short_path: "mods/chat_rail.rs".into(),
+                added: Some(42),
+                removed: Some(3),
+            }],
+            pull_requests: vec![ChatPullRequest {
+                number: 123,
+                title: "Luau chat rail".into(),
+                repo: "sheprd".into(),
+                url: "https://github.com/sheprd-labs/sheprd/pull/123".into(),
+                tone: Some("accent".into()),
+            }],
+        }),
+        ..State::default()
+    };
+    let Some(Node::Column(root)) = module.view(&full, now).unwrap() else {
+        panic!("expected a root column");
+    };
+    assert!(
+        root.children
+            .iter()
+            .any(|node| matches!(node, Node::Divider))
+    );
+
+    let toggle = Data::Map(
+        [("toggle_section".to_owned(), Data::String("plan".into()))]
+            .into_iter()
+            .collect(),
+    );
+    module.update(&toggle, now).unwrap();
+    let folded = module.view(&full, now).unwrap().unwrap();
+    assert!(matches!(folded, Node::Column(_)));
+}

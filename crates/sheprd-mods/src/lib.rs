@@ -41,7 +41,7 @@ mod state;
 pub use data::Data;
 pub use effect::Effect;
 pub use error::{Budget, Error, Problem, Result};
-pub use manifest::{API, Activity, CommandDecl, Manifest, Needs, Panel, Place};
+pub use manifest::{API, Activity, CommandDecl, Manifest, Needs, Panel, Place, identifier};
 pub use node::{
     Action, Align, Badge, Button, Container, Element, Gap, Icon, IconSource, Link, List, Meter,
     Node, Progress, Size, Text, Toggle, Tone, Tooltip, Weight,
@@ -50,7 +50,8 @@ pub use pace::Pace;
 pub use runtime::{Limits, LogLine, Mod};
 pub use source::{MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, Sources, Stamp};
 pub use state::{
-    Agent, AgentStatus, Focus, Host, PullRequest, State, Tab, Topic, Usage, Workspace,
+    Agent, AgentStatus, Chat, ChatActivity, ChatActivityState, ChatChangedFile, ChatPlanItem,
+    ChatPlanStatus, ChatPullRequest, Focus, Host, PullRequest, State, Tab, Topic, Usage, Workspace,
 };
 
 #[cfg(test)]

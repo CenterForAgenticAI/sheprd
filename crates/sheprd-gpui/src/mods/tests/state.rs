@@ -7,7 +7,7 @@ use std::sync::Arc;
 fn another_hosts_workspace_keeps_the_focus_its_herdr_reports(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(fixture_window);
     cx.update(|_, cx| {
-        view.update(cx, |view, _| {
+        view.update(cx, |view, cx| {
             let mut remote = crate::endpoint::Endpoint::new(
                 "ssh:test".into(),
                 "Remote".into(),
@@ -21,7 +21,7 @@ fn another_hosts_workspace_keeps_the_focus_its_herdr_reports(cx: &mut gpui::Test
             reported.focused_workspace_id = Some("w1".into());
             remote.live.snapshot = Some(Arc::new(reported));
             view.endpoints.push(remote);
-            let state = view.mods_state();
+            let state = view.mods_state(cx);
             let focused: Vec<_> = state
                 .workspaces
                 .iter()

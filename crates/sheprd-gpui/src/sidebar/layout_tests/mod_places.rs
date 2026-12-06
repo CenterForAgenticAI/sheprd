@@ -9,6 +9,7 @@ fn text(text: &str) -> Node {
         size: Size::Normal,
         weight: Weight::Normal,
         truncate: false,
+        strike: false,
     })
 }
 
@@ -180,6 +181,8 @@ fn sidebar_mods_never_take_the_lists_height(cx: &mut gpui::TestAppContext) {
             let tree = Node::Column(Container {
                 gap: Gap::Small,
                 align: sheprd_mods::Align::Stretch,
+                id: None,
+                action: None,
                 children: lines.collect(),
             });
             view.mods.insert_drawn(
