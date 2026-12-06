@@ -116,22 +116,20 @@ async fn live_health_check_detects_control_and_listener_failures_without_marking
                 Duration::from_secs(2),
             );
             control_alive.store(true, Ordering::Release);
-            // On Unix, unlinking the socket file makes the control endpoint
-            // unreachable while the listener thread is still alive. On Windows,
-            // named pipes have no file to unlink while the server handle lives,
-            // so probe an unbound control endpoint path instead.
-            #[cfg(unix)]
-            let unreachable_address = {
-                crate::control::release(dir.path());
+            crate::control::release(dir.path());
+            // On Windows the control endpoint is a named pipe (`release` is a
+            // no-op while the listener is open), so probe a missing pipe name
+            // to verify an unreachable control endpoint fails health checks.
+            let gone_address = if cfg!(windows) {
+                crate::control::address(&dir.path().join("missing"))
+            } else {
                 address.clone()
             };
-            #[cfg(not(unix))]
-            let unreachable_address = crate::control::address(&dir.path().join("missing"));
             let socket_gone = check_health(
                 &https_alive,
                 &control_alive,
                 &handle,
-                &unreachable_address,
+                &gone_address,
                 Duration::from_secs(2),
             );
             (healthy, https_down, control_thread_down, socket_gone)
