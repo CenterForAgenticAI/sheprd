@@ -8,6 +8,25 @@ import XCTest
 /// own buttons, Close and Open chat, take no touch at all.
 @MainActor
 final class AgentBannerWindowTests: XCTestCase {
+    func testPasteConfirmationTemporarilyTakesPrecedenceOverGuide() {
+        let agents = AgentControl()
+        let guide = AgentControl.Banner(computer: "Mac A", text: "Look here", note: true, from: .chat(pane: "a"))
+        let paste = AgentControl.Banner(computer: "Mac B", text: "Copied", note: true, from: .chat(pane: "b"), showsOverGuide: true)
+        agents.guide = guide
+        agents.highlight = .haptics
+        agents.banner = paste
+        XCTAssertEqual(agents.visibleBanner, paste)
+
+        agents.dismiss(guide)
+        XCTAssertEqual(agents.visibleBanner, paste)
+        agents.dismiss(paste)
+        XCTAssertEqual(agents.visibleBanner, guide)
+        XCTAssertEqual(agents.highlight, .haptics)
+        agents.dismiss(guide)
+        XCTAssertNil(agents.visibleBanner)
+        XCTAssertNil(agents.highlight)
+    }
+
     func testTouchesOnTheBannerReachItAndOthersFallThrough() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = PassThroughWindow(windowScene: scene)

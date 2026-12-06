@@ -36,6 +36,17 @@ final class AgentControl {
     }
     private var guidingDevice: String?
 
+    var visibleBanner: Banner? {
+        if let banner, banner.showsOverGuide { return banner }
+        return guide ?? banner
+    }
+
+    func dismiss(_ item: Banner) {
+        guard visibleBanner?.id == item.id else { return }
+        banner = nil
+        if guide?.id == item.id { clearGuide() }
+    }
+
     func clearGuide() {
         guide = nil
         highlight = nil
@@ -59,6 +70,9 @@ final class AgentControl {
         /// opens.
         var from: AgentScreen? = nil
         var device: String? = nil
+
+        /// Clipboard changes need a visible confirmation even during a guide.
+        var showsOverGuide = false
 
         /// How long it stays unless tapped away.
         var shown: Duration { note ? .seconds(8) : .seconds(3) }
@@ -135,7 +149,7 @@ final class AgentControl {
             banner = Banner(
                 computer: model.displayName(computer),
                 text: "Copied to the clipboard for 10 minutes. Paste it where you need it.",
-                note: true, from: from, device: computer.device
+                note: true, from: from, device: computer.device, showsOverGuide: true
             )
             answer(.done(state(for: computer, model: model)))
         case let .luau(screen, files):
@@ -172,8 +186,8 @@ final class AgentControl {
     /// A tap on `banner`: dismisses it and opens the chat or terminal of
     /// the agent that showed it, when it named one this app still lists.
     func tapped(_ banner: Banner, model: AppModel) {
-        self.banner = nil
-        clearGuide()
+        guard visibleBanner?.id == banner.id else { return }
+        dismiss(banner)
         guard let from = banner.from, let device = banner.device,
               let computer = model.computers.first(where: { $0.device == device }), allows(computer),
               !LockState.shared.hidesNames

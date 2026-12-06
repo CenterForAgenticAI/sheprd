@@ -15,7 +15,7 @@ struct AgentBanner: View {
 
     var body: some View {
         // Nothing shows behind the lock, whose cover is above this window.
-        let banner = LockState.shared.hidesNames ? nil : (model.agents.guide ?? model.agents.banner)
+        let banner = LockState.shared.hidesNames ? nil : model.agents.visibleBanner
         let guiding = model.agents.guide != nil
         Group {
             if let banner {
@@ -38,9 +38,9 @@ struct AgentBanner: View {
         }
         .animation(reduceMotion ? nil : .spring(duration: 0.35), value: banner)
         .task(id: banner?.id) {
-            guard let banner, model.agents.guide == nil else { return }
+            guard let banner, banner.id != model.agents.guide?.id else { return }
             try? await Task.sleep(for: banner.shown)
-            if !Task.isCancelled, model.agents.banner?.id == banner.id { model.agents.banner = nil }
+            if !Task.isCancelled { model.agents.dismiss(banner) }
         }
     }
 
@@ -88,8 +88,7 @@ struct AgentBanner: View {
                 }
             }
             Button {
-                model.agents.banner = nil
-                model.agents.clearGuide()
+                model.agents.dismiss(banner)
             } label: {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .bold))
@@ -114,8 +113,7 @@ struct AgentBanner: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityHint(opens ? "Opens the agent's chat" : "Dismisses it")
         .accessibilityAction(named: "Dismiss") {
-            model.agents.banner = nil
-            model.agents.clearGuide()
+            model.agents.dismiss(banner)
         }
     }
 }
