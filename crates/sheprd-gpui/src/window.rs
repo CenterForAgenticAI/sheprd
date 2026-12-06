@@ -510,6 +510,8 @@ pub(crate) struct SheprdWindow {
     pub(crate) update_preview: Option<updater::State>,
     pub(crate) updater: updater::Updater,
     pub(crate) usage: crate::usage::Usage,
+    /// The Usage section's Machines page, read while the section shows.
+    pub(crate) machines: crate::usage::machines::Prepared,
     /// Whether the selected endpoint's refused handshake was announced. Reset
     /// once it has none, so a later refusal is announced again.
     pub(crate) version_notice_shown: bool,
@@ -825,6 +827,9 @@ impl SheprdWindow {
         }
         if self.update_usage(cx) {
             cx.notify();
+        }
+        if self.activity_section() == Some(sidebar::ActivityPanel::Usage) {
+            self.poll_machines(false);
         }
         self.poll_devices_overview(cx);
         self.poll_core_terminals(window, cx);

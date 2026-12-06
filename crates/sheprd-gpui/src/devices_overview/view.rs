@@ -198,14 +198,6 @@ impl SheprdWindow {
                                 cx,
                             ))
                             .child(totals(&look, &devices))
-                            .child(super::capacity::panel(
-                                &look,
-                                &self.devices_overview.capacity,
-                                &shown,
-                                self.config.record_capacity || self.config.show_system_load,
-                                slot,
-                                cx,
-                            ))
                             .child(
                                 div()
                                     .flex()

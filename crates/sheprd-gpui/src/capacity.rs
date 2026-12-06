@@ -18,7 +18,7 @@ pub(crate) use crate::control::protocol::hosts::{
     CapacityMetric as Metric, CapacityRange as Range, CapacityReason as Reason,
     CapacityVerdict as Verdict,
 };
-pub(crate) use judge::{FULL, Judgement, Layout, Series, TIGHT, busy, judge};
+pub(crate) use judge::{FULL, Judgement, Layout, Page, Series, TIGHT, busy, judge};
 pub(crate) use track::{SLOT_SECONDS, Track};
 
 use crate::{state_file, usage::Host};
@@ -38,9 +38,11 @@ const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 /// close one at the same moment are saved together.
 const SAVE_EVERY: u64 = 5 * 60;
 
-/// How the panel shows the history, kept with it.
+/// How the Usage section shows the history, kept with it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct View {
+    #[serde(default)]
+    pub page: Page,
     #[serde(default)]
     pub layout: Layout,
     #[serde(default)]
@@ -110,7 +112,7 @@ pub(crate) fn read<T>(read: impl FnOnce(&Capacity) -> T) -> Option<T> {
     store().map(|store| read(&store))
 }
 
-/// Keeps how the panel shows the history.
+/// Keeps how the Usage section shows the history.
 pub(crate) fn set_view(view: View) {
     if let Some(mut store) = store()
         && store.saved.view != view

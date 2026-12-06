@@ -4,7 +4,7 @@
 use super::{Row, axis_start, reason_text};
 use crate::capacity::{FULL, Range, TIGHT, Verdict, busy};
 use crate::config::{Theme, corners, mix};
-use crate::devices_overview::view::Look;
+use crate::devices_overview::Look;
 use crate::i18n::fl;
 use gpui::{prelude::*, *};
 
@@ -38,10 +38,10 @@ fn verdict_color(look: &Look, verdict: Verdict) -> u32 {
 
 fn verdict_label(verdict: Verdict) -> String {
     match verdict {
-        Verdict::Collecting => fl!("devices-capacity-verdict-collecting"),
-        Verdict::Headroom => fl!("devices-capacity-verdict-headroom"),
-        Verdict::Tight => fl!("devices-capacity-verdict-tight"),
-        Verdict::Upgrade => fl!("devices-capacity-verdict-upgrade"),
+        Verdict::Collecting => fl!("usage-machines-verdict-collecting"),
+        Verdict::Headroom => fl!("usage-machines-verdict-headroom"),
+        Verdict::Tight => fl!("usage-machines-verdict-tight"),
+        Verdict::Upgrade => fl!("usage-machines-verdict-upgrade"),
     }
 }
 
@@ -170,10 +170,10 @@ pub(super) fn table(look: &Look, rows: &[&Row]) -> AnyElement {
                 el.border_t_1().border_color(rgb(theme.active))
             })
             .child(name(look, row, NAME_WIDTH))
-            .child(metric(look, fl!("devices-capacity-cpu"), &row.series.cpu))
+            .child(metric(look, fl!("usage-machines-cpu"), &row.series.cpu))
             .child(metric(
                 look,
-                fl!("devices-capacity-memory"),
+                fl!("usage-machines-memory"),
                 &row.series.memory,
             ))
             .child(
@@ -326,8 +326,8 @@ pub(super) fn lines(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
                 .flex()
                 .flex_wrap()
                 .gap_3()
-                .child(chart(fl!("devices-capacity-cpu"), |row| &row.series.cpu))
-                .child(chart(fl!("devices-capacity-memory"), |row| {
+                .child(chart(fl!("usage-machines-cpu"), |row| &row.series.cpu))
+                .child(chart(fl!("usage-machines-memory"), |row| {
                     &row.series.memory
                 })),
         )
@@ -415,14 +415,14 @@ pub(super) fn heatmap(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
                         div()
                             .flex()
                             .items_center()
-                            .child(tag(fl!("devices-capacity-cpu-short")))
+                            .child(tag(fl!("usage-machines-cpu-short")))
                             .child(strip(theme, &row.series.cpu)),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .child(tag(fl!("devices-capacity-memory-short")))
+                            .child(tag(fl!("usage-machines-memory-short")))
                             .child(strip(theme, &row.series.memory)),
                     ),
             )
@@ -485,10 +485,10 @@ pub(super) fn heatmap(look: &Look, rows: &[&Row], range: Range) -> AnyElement {
                 .gap_4()
                 .text_size(tiny(look))
                 .text_color(rgb(theme.subtext()))
-                .child(key(level(theme, 0), fl!("devices-capacity-legend-low")))
-                .child(key(level(theme, TIGHT), fl!("devices-capacity-legend-mid")))
-                .child(key(level(theme, FULL), fl!("devices-capacity-legend-high")))
-                .child(key(theme.background, fl!("devices-capacity-legend-none"))),
+                .child(key(level(theme, 0), fl!("usage-machines-legend-low")))
+                .child(key(level(theme, TIGHT), fl!("usage-machines-legend-mid")))
+                .child(key(level(theme, FULL), fl!("usage-machines-legend-high")))
+                .child(key(theme.background, fl!("usage-machines-legend-none"))),
         )
         .into_any_element()
 }

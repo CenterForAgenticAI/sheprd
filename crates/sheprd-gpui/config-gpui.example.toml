@@ -114,7 +114,7 @@ show_device_icons = true
 show_system_load = true
 # Keep each connected host's CPU and memory sampled while Sheprd runs, even
 # with show_system_load off, and keep 90 days of half-hourly busy peaks for
-# the Capacity panel of the Devices overview (state directory, capacity.json).
+# the Usage section's Machines page (state directory, capacity.json).
 # false stops recording; what is already recorded stays.
 record_capacity = true
 # GPU and video memory, from nvidia-smi, the amdgpu driver, or ioreg on a Mac.

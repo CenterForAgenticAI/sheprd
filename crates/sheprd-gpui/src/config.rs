@@ -278,7 +278,7 @@ pub struct Config {
     pub(crate) pane_keys: PaneKeys,
     pub(crate) px0: crate::px0::Config,
     /// Keep every connected host's CPU and memory sampled, for the 90 days of
-    /// history the Devices overview's Capacity panel shows, even with
+    /// history the Usage section's Machines page shows, even with
     /// `show_system_load` off. On by default.
     pub record_capacity: bool,
     /// Remote control from a phone, through the `herdr-remote-control` daemon.

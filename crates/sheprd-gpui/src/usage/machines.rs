@@ -1,12 +1,12 @@
-//! The Capacity panel: each device's CPU and memory over the range picked,
-//! drawn as a table, lines, or a heatmap, with whether it needs replacing.
-//! The rows are prepared on the tick, at most once a minute or when the
-//! view changes, so drawing only reads them.
+//! The Usage section's Machines page: each device's CPU and memory over the
+//! range picked, drawn as a table, lines, or a heatmap, with whether it
+//! needs replacing. The rows are prepared on the tick, at most once a
+//! minute or when the view changes, so drawing only reads them.
 
-use super::{Device, view::Look};
 use crate::capacity::{self, Capacity, Judgement, Layout, Range, Reason, Series, View};
+use crate::devices_overview::{Device, Look};
 use crate::i18n::fl;
-use crate::{SheprdWindow, browser::Slot, config::corners};
+use crate::{SheprdWindow, config::corners};
 use gpui::{prelude::*, *};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -22,7 +22,7 @@ pub(crate) struct Row {
     pub judgement: Judgement,
 }
 
-/// What the panel draws, prepared on the tick.
+/// What the page draws, prepared on the tick.
 #[derive(Default)]
 pub(crate) struct Prepared {
     pub view: View,
@@ -56,17 +56,17 @@ impl SheprdWindow {
     /// Reads the history again once a minute, when devices come or go, or
     /// when `force`d by a change of view. Without a store, in tests and
     /// fixtures, the rows stay as they are.
-    pub(super) fn poll_capacity(&mut self, force: bool) {
+    pub(crate) fn poll_machines(&mut self, force: bool) {
         let now = SystemTime::now();
         let minute = now
             .duration_since(UNIX_EPOCH)
             .map_or(0, |since| since.as_secs() / 60);
-        let prepared = &self.devices_overview.capacity;
+        let prepared = &self.machines;
         if !force && prepared.minute == minute && prepared.devices == self.endpoints.len() {
             return;
         }
         let devices = self.overview_devices();
-        let shown = self.devices_overview.capacity.view;
+        let shown = self.machines.view;
         let slot = capacity::slot(now);
         // A change of view is kept even when another window changed the
         // saved one in the meantime.
@@ -74,7 +74,7 @@ impl SheprdWindow {
             let view = if force { shown } else { store.view() };
             (view, prepare(store, &devices, view.range, slot))
         });
-        let prepared = &mut self.devices_overview.capacity;
+        let prepared = &mut self.machines;
         prepared.minute = minute;
         prepared.devices = self.endpoints.len();
         if let Some((view, rows)) = read {
@@ -83,87 +83,59 @@ impl SheprdWindow {
         }
     }
 
-    fn set_capacity_view(&mut self, view: View, cx: &mut Context<Self>) {
-        self.devices_overview.capacity.view = view;
+    pub(super) fn set_machines_view(&mut self, view: View, cx: &mut Context<Self>) {
+        self.machines.view = view;
         capacity::set_view(view);
-        self.poll_capacity(true);
+        self.poll_machines(true);
         cx.notify();
     }
 }
 
-/// The panel: its title, what a step covers, the layout and range
-/// switches, and the rows of the devices `shown`.
-pub(super) fn panel(
-    look: &Look,
-    prepared: &Prepared,
-    shown: &[&Device],
-    recording: bool,
-    slot: Slot,
-    cx: &mut Context<SheprdWindow>,
-) -> Div {
-    let theme = look.theme;
-    let view = prepared.view;
-    let rows: Vec<&Row> = prepared
-        .rows
-        .iter()
-        .filter(|row| shown.iter().any(|device| device.id == row.id))
-        .collect();
+/// The layout and range switches, for the section's header.
+pub(super) fn controls(look: &Look, view: View, cx: &mut Context<SheprdWindow>) -> Div {
     let layouts = Layout::ALL.map(|layout| {
-        let name = match layout {
-            Layout::Table => "table",
-            Layout::Lines => "lines",
-            Layout::Heatmap => "heatmap",
-        };
-        let label = match layout {
-            Layout::Table => fl!("devices-capacity-layout-table"),
-            Layout::Lines => fl!("devices-capacity-layout-lines"),
-            Layout::Heatmap => fl!("devices-capacity-layout-heatmap"),
+        let (name, label) = match layout {
+            Layout::Table => ("table", fl!("usage-machines-layout-table")),
+            Layout::Lines => ("lines", fl!("usage-machines-layout-lines")),
+            Layout::Heatmap => ("heatmap", fl!("usage-machines-layout-heatmap")),
         };
         segment(
             look,
-            slot.selector(&format!("devices-capacity-{name}")),
+            format!("usage-machines-{name}"),
             label,
             layout == view.layout,
         )
         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.set_capacity_view(View { layout, ..view }, cx);
+            this.set_machines_view(View { layout, ..view }, cx);
         }))
     });
     let ranges = Range::ALL.map(|range| {
         let label = match range {
-            Range::Day => fl!("devices-capacity-range-day"),
-            Range::Week => fl!("devices-capacity-range-week"),
-            Range::Month => fl!("devices-capacity-range-month"),
-            Range::Quarter => fl!("devices-capacity-range-quarter"),
+            Range::Day => fl!("usage-machines-range-day"),
+            Range::Week => fl!("usage-machines-range-week"),
+            Range::Month => fl!("usage-machines-range-month"),
+            Range::Quarter => fl!("usage-machines-range-quarter"),
         };
-        let selector = slot.selector(&format!("devices-capacity-range-{}", range.name()));
+        let selector = format!("usage-machines-range-{}", range.name());
         segment(look, selector, label, range == view.range).on_click(cx.listener(
             move |this, _: &ClickEvent, _, cx| {
-                this.set_capacity_view(View { range, ..view }, cx);
+                this.set_machines_view(View { range, ..view }, cx);
             },
         ))
     });
-    let header = div()
+    div()
         .flex()
         .flex_wrap()
-        .items_center()
         .gap_3()
-        .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(fl!("devices-capacity-title")),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(120.))
-                .truncate()
-                .text_size(look.small())
-                .text_color(rgb(theme.subtext()))
-                .child(step_text(view.range)),
-        )
         .child(switch(look).children(layouts))
-        .child(switch(look).children(ranges));
+        .child(switch(look).children(ranges))
+}
+
+/// What a step covers, a note when nothing is recorded, and the rows.
+pub(super) fn body(look: &Look, prepared: &Prepared, recording: bool) -> Div {
+    let theme = look.theme;
+    let view = prepared.view;
+    let rows: Vec<&Row> = prepared.rows.iter().collect();
     let recorded = rows.iter().any(|row| {
         row.series
             .cpu
@@ -172,33 +144,39 @@ pub(super) fn panel(
             .any(Option::is_some)
     });
     let note = if !recording {
-        Some(fl!("devices-capacity-off"))
+        Some(fl!("usage-machines-off"))
     } else if !recorded {
-        Some(fl!("devices-capacity-empty"))
+        Some(fl!("usage-machines-empty"))
     } else {
         None
     };
-    let body = match view.layout {
+    let layout = match view.layout {
         Layout::Table => draw::table(look, &rows),
         Layout::Lines => draw::lines(look, &rows, view.range),
         Layout::Heatmap => draw::heatmap(look, &rows, view.range),
     };
     div()
-        .debug_selector(move || slot.selector("devices-capacity"))
+        .debug_selector(|| "usage-machines".into())
         .flex()
         .flex_col()
         .gap_2()
-        .child(header)
+        .child(
+            div()
+                .text_size(look.small())
+                .text_color(rgb(theme.subtext()))
+                .child(step_text(view.range)),
+        )
         .children(note.map(|note| {
             div()
                 .text_size(look.small())
                 .text_color(rgb(theme.subtext()))
                 .child(note)
         }))
-        .when(!rows.is_empty(), |panel| panel.child(body))
+        .when(!rows.is_empty(), |page| page.child(layout))
 }
 
-fn switch(look: &Look) -> Div {
+/// A row of segments, such as the page, layout, or range picker.
+pub(super) fn switch(look: &Look) -> Div {
     div()
         .flex()
         .flex_none()
@@ -209,7 +187,7 @@ fn switch(look: &Look) -> Div {
         .border_color(rgb(look.theme.active))
 }
 
-fn segment(look: &Look, selector: String, label: String, on: bool) -> Stateful<Div> {
+pub(super) fn segment(look: &Look, selector: String, label: String, on: bool) -> Stateful<Div> {
     let theme = look.theme;
     let hover = theme.active;
     let id = selector.clone();
@@ -238,42 +216,38 @@ fn step_text(range: Range) -> String {
         m if m < 24 * 60 => ("hours", m / 60),
         m => ("days", m / (24 * 60)),
     };
-    fl!("devices-capacity-step", unit = unit, count = count)
+    fl!("usage-machines-step", unit = unit, count = count)
 }
 
-pub(super) fn axis_start(range: Range) -> String {
+fn axis_start(range: Range) -> String {
     let range = match range {
         Range::Day => "day",
         Range::Week => "week",
         Range::Month => "month",
         Range::Quarter => "quarter",
     };
-    fl!("devices-capacity-axis-start", range = range)
+    fl!("usage-machines-axis-start", range = range)
 }
 
-pub(super) fn reason_text(reason: Reason) -> String {
+fn reason_text(reason: Reason) -> String {
     let name = |metric| match metric {
         capacity::Metric::Cpu => "cpu",
         capacity::Metric::Memory => "memory",
     };
     match reason {
-        Reason::Collecting { days } => fl!("devices-capacity-reason-collecting", days = days),
-        Reason::Full { metric, days, of } => {
-            fl!(
-                "devices-capacity-reason-full",
-                metric = name(metric),
-                days = days,
-                of = of
-            )
-        }
-        Reason::Filling { metric, months } => {
-            fl!(
-                "devices-capacity-reason-filling",
-                metric = name(metric),
-                months = months
-            )
-        }
-        Reason::Steady { metric } => fl!("devices-capacity-reason-steady", metric = name(metric)),
-        Reason::Room => fl!("devices-capacity-reason-room"),
+        Reason::Collecting { days } => fl!("usage-machines-reason-collecting", days = days),
+        Reason::Full { metric, days, of } => fl!(
+            "usage-machines-reason-full",
+            metric = name(metric),
+            days = days,
+            of = of
+        ),
+        Reason::Filling { metric, months } => fl!(
+            "usage-machines-reason-filling",
+            metric = name(metric),
+            months = months
+        ),
+        Reason::Steady { metric } => fl!("usage-machines-reason-steady", metric = name(metric)),
+        Reason::Room => fl!("usage-machines-reason-room"),
     }
 }

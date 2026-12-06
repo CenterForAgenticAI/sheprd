@@ -1,6 +1,6 @@
 //! `capacity`: every sampled device's CPU and memory over a range, read from
-//! the app's capacity history, with the same verdicts the Devices overview
-//! shows.
+//! the app's capacity history, with the same verdicts the Usage section's
+//! Machines page shows.
 
 use crate::{
     SheprdWindow,
@@ -16,7 +16,7 @@ pub(super) fn reply(view: &SheprdWindow, range: Range, now: SystemTime) -> Respo
     let slot = capacity::slot(now);
     let devices = view.overview_devices();
     let rows =
-        capacity::read(|store| crate::devices_overview::prepare(store, &devices, range, slot));
+        capacity::read(|store| crate::usage::machines::prepare(store, &devices, range, slot));
     let hosts: Vec<CapacityHost> = rows
         .iter()
         .flatten()
