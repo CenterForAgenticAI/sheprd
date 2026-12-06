@@ -238,8 +238,11 @@ fn custom_kvm_clone_preserves_attached_local_drives_and_firmware_vars() {
     let root = tempfile::tempdir().unwrap();
     let source = root.path().join("custom");
     fs::create_dir_all(source.join("disks")).unwrap();
+    let mut qcow2_bytes = vec![0u8; 104];
+    qcow2_bytes[0..4].copy_from_slice(b"QFI\xfb");
+    qcow2_bytes[4..8].copy_from_slice(&3u32.to_be_bytes());
     fs::write(source.join(DISK), "main-disk").unwrap();
-    fs::write(source.join("disks").join("extra.qcow2"), "extra-disk").unwrap();
+    fs::write(source.join("disks").join("extra.qcow2"), &qcow2_bytes).unwrap();
     fs::write(source.join("custom-vars.fd"), "custom-nvram").unwrap();
     let guest =
         GuestMetadata::custom_kvm(metadata::GuestArch::X86_64, metadata::AgentTransport::None);
@@ -266,7 +269,7 @@ fn custom_kvm_clone_preserves_attached_local_drives_and_firmware_vars() {
     let img = images.join("custom-img");
     assert_eq!(
         fs::read(img.join("disks").join("extra.qcow2")).unwrap(),
-        b"extra-disk"
+        qcow2_bytes
     );
     assert_eq!(
         fs::read(img.join("custom-vars.fd")).unwrap(),

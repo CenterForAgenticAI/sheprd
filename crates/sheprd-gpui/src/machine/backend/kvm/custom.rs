@@ -13,7 +13,7 @@ use crate::machine::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::Write as _,
+    io::{Read as _, Write as _},
     path::{Component, Path, PathBuf},
 };
 
@@ -482,9 +482,89 @@ pub(crate) fn resolve_drive_path(
             config_path,
             "absolute read-only drive",
         )?;
-        return Ok(raw.to_path_buf());
+        let resolved = raw.to_path_buf();
+        if drive.format == DiskFormat::Qcow2 && resolved.is_file() {
+            validate_qcow2_self_contained(&resolved, config_path)?;
+        }
+        return Ok(resolved);
     }
-    resolve_relative_in_folder(folder, &drive.file, config_path)
+    let resolved = resolve_relative_in_folder(folder, &drive.file, config_path)?;
+    if drive.format == DiskFormat::Qcow2 && resolved.is_file() {
+        validate_qcow2_self_contained(&resolved, config_path)?;
+    }
+    Ok(resolved)
+}
+
+/// Ensures a QCOW2 image does not reference external backing or data files on
+/// the host filesystem (matching `machine::install::qcow2`).
+fn validate_qcow2_self_contained(path: &Path, config_path: &Path) -> Result<()> {
+    const QCOW2_MAGIC: [u8; 4] = *b"QFI\xfb";
+    const QCOW2_HEADER_V2_LEN: usize = 72;
+    const QCOW2_HEADER_V3_INCOMPAT_END: usize = 80;
+    /// QCOW2 v3 incompatible feature bit 2: external raw data file.
+    const QCOW2_INCOMPAT_EXTERNAL_DATA_FILE: u64 = 1 << 2;
+
+    let mut file = fs::File::open(path).map_err(|source| store::read_error(path, source))?;
+    let mut header = [0u8; QCOW2_HEADER_V3_INCOMPAT_END];
+    let mut filled = 0;
+    while filled < header.len() {
+        let n = file
+            .read(&mut header[filled..])
+            .map_err(|source| store::read_error(path, source))?;
+        if n == 0 {
+            break;
+        }
+        filled += n;
+    }
+    if filled < QCOW2_HEADER_V2_LEN || header[0..4] != QCOW2_MAGIC {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: format!(
+                "drive `{}` is declared as qcow2 but does not have a valid QCOW2 header",
+                path.display()
+            ),
+        });
+    }
+    let version = u32::from_be_bytes([header[4], header[5], header[6], header[7]]);
+    if !matches!(version, 2 | 3) {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: format!(
+                "drive `{}` has unsupported QCOW2 version {version}",
+                path.display()
+            ),
+        });
+    }
+    let backing_offset = u64::from_be_bytes([
+        header[8], header[9], header[10], header[11], header[12], header[13], header[14],
+        header[15],
+    ]);
+    let backing_size = u32::from_be_bytes([header[16], header[17], header[18], header[19]]);
+    if backing_offset != 0 || backing_size != 0 {
+        return Err(Error::InvalidMetadata {
+            path: config_path.to_owned(),
+            reason: format!(
+                "QCOW2 drive `{}` uses a backing file, which is disallowed for host file isolation",
+                path.display()
+            ),
+        });
+    }
+    if version >= 3 && filled >= QCOW2_HEADER_V3_INCOMPAT_END {
+        let incompat = u64::from_be_bytes([
+            header[72], header[73], header[74], header[75], header[76], header[77], header[78],
+            header[79],
+        ]);
+        if incompat & QCOW2_INCOMPAT_EXTERNAL_DATA_FILE != 0 {
+            return Err(Error::InvalidMetadata {
+                path: config_path.to_owned(),
+                reason: format!(
+                    "QCOW2 drive `{}` uses an external data file, which is disallowed for host file isolation",
+                    path.display()
+                ),
+            });
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn resolve_relative_in_folder(
@@ -854,5 +934,35 @@ mod tests {
             Some(fake_iso.to_string_lossy().into_owned()),
         );
         assert!(fake_iso_cfg.validate(dir.path()).is_err());
+
+        // Standalone QCOW2 v3 image passes; backing-file and external-data-file QCOW2 headers fail.
+        let mut clean_qcow2 = vec![0u8; 104];
+        clean_qcow2[0..4].copy_from_slice(b"QFI\xfb");
+        clean_qcow2[4..8].copy_from_slice(&3u32.to_be_bytes());
+        let qcow2_path = dir.path().join("extra.qcow2");
+        assert!(fs::write(&qcow2_path, &clean_qcow2).is_ok());
+
+        let mut qcow2_cfg = QemuCustomConfig::starter(GuestArch::X86_64, None);
+        qcow2_cfg.drives.push(CustomDrive {
+            file: "extra.qcow2".to_owned(),
+            format: DiskFormat::Qcow2,
+            interface: DriveInterface::Virtio,
+            media: DriveMedia::Disk,
+            readonly: false,
+        });
+        assert!(qcow2_cfg.validate(dir.path()).is_ok());
+
+        // Backing-file offset/size set -> rejected.
+        let mut backing_qcow2 = clean_qcow2.clone();
+        backing_qcow2[8..16].copy_from_slice(&104u64.to_be_bytes());
+        backing_qcow2[16..20].copy_from_slice(&16u32.to_be_bytes());
+        assert!(fs::write(&qcow2_path, &backing_qcow2).is_ok());
+        assert!(qcow2_cfg.validate(dir.path()).is_err());
+
+        // QCOW2 v3 external-data-file incompatible feature bit (1 << 2) -> rejected.
+        let mut ext_data_qcow2 = clean_qcow2;
+        ext_data_qcow2[72..80].copy_from_slice(&(1u64 << 2).to_be_bytes());
+        assert!(fs::write(&qcow2_path, &ext_data_qcow2).is_ok());
+        assert!(qcow2_cfg.validate(dir.path()).is_err());
     }
 }
