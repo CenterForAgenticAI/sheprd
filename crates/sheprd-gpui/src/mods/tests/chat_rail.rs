@@ -270,3 +270,84 @@ fn hidden_tab_keeps_rail_state_until_closed() {
             .map(|_| ())
     });
 }
+
+#[test]
+fn visible_idle_chat_is_never_evicted_by_hidden_tabs() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = write_rail(
+        root.path(),
+        "visible-rail",
+        "local ui = require('@herdr/ui')\n\
+         return herdr.mod {\n\
+           watch = { 'chat' },\n\
+           init = function() return { folded = false } end,\n\
+           update = function(state, msg)\n\
+             if msg == 'fold' then state.folded = true end\n\
+             return state\n\
+           end,\n\
+           view = function(state, app)\n\
+             return ui.text(app.chat.pane .. ':' .. (if state.folded then 'folded' else 'open'))\n\
+           end,\n\
+         }\n",
+    );
+
+    let mut host = ChatRailHost::default();
+    host.sync(Some(RailSource::Dir(dir)));
+    let idle_chat = Chat {
+        pane: "idle".into(),
+        ..Chat::default()
+    };
+    let mut live: HashSet<String> = HashSet::from(["idle".to_owned()]);
+    host.offer(
+        HashMap::from([("idle".to_owned(), idle_chat.clone())]),
+        live.clone(),
+    );
+    eventually(|| {
+        host.poll();
+        host.tree("idle")
+            .and_then(|t| t.as_ref())
+            .filter(|n| text(n) == "idle:open")
+            .map(|_| ())
+    });
+    host.send("idle", Data::from("fold")).unwrap();
+    eventually(|| {
+        host.poll();
+        host.tree("idle")
+            .and_then(|t| t.as_ref())
+            .filter(|n| text(n) == "idle:folded")
+            .map(|_| ())
+    });
+
+    // Keep `idle` visible (with unchanged data) while visiting more than
+    // MAX_PANES other open tabs in a second split.
+    for i in 0..(MAX_PANES + 4) {
+        let other = format!("tab-{i}");
+        live.insert(other.clone());
+        host.offer(
+            HashMap::from([
+                ("idle".to_owned(), idle_chat.clone()),
+                (
+                    other.clone(),
+                    Chat {
+                        pane: other.clone(),
+                        ..Chat::default()
+                    },
+                ),
+            ]),
+            live.clone(),
+        );
+        eventually(|| {
+            host.poll();
+            host.tree(&other)
+                .and_then(|t| t.as_ref())
+                .filter(|n| text(n) == format!("{other}:open"))
+                .map(|_| ())
+        });
+    }
+
+    // `idle` must never have been evicted or lost its folded state.
+    assert_eq!(
+        host.tree("idle").and_then(|t| t.as_ref()).map(text),
+        Some("idle:folded")
+    );
+}

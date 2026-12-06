@@ -409,6 +409,8 @@ impl RailWorker {
                     lock(&self.link.outbox).removed.extend(removed);
                 }
                 for (pane, (revision, _chat)) in &visible {
+                    self.touch_seq = self.touch_seq.saturating_add(1);
+                    self.touched.insert(pane.clone(), self.touch_seq);
                     let changed = !self.mods.contains_key(pane)
                         || self
                             .panes
@@ -558,13 +560,19 @@ impl RailWorker {
         self.touch_seq = self.touch_seq.saturating_add(1);
         self.touched.insert(pane.to_owned(), self.touch_seq);
         if !self.mods.contains_key(pane) {
-            // Strictly enforce MAX_PANES by evicting the least-recently-used VM
-            // before allocating a new sandboxed Luau instance.
+            // Strictly enforce MAX_PANES by evicting the least-recently-used
+            // off-screen VM first, protecting currently visible panes from
+            // eviction before allocating a new sandboxed Luau instance.
             while self.mods.len() >= MAX_PANES {
                 let Some(evict) = self
                     .mods
                     .keys()
-                    .min_by_key(|key| self.touched.get(key.as_str()).copied().unwrap_or(0))
+                    .min_by_key(|key| {
+                        (
+                            self.panes.contains_key(key.as_str()),
+                            self.touched.get(key.as_str()).copied().unwrap_or(0),
+                        )
+                    })
                     .cloned()
                 else {
                     break;
