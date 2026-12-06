@@ -136,6 +136,7 @@ fn this_computer_lands_work_in_a_kept_workspace(cx: &mut TestAppContext) {
 /// in a workspace the app keeps, as Smart Dispatch would, and the source
 /// asks the destination for tmux.
 #[gpui::test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn another_host_lands_work_in_a_kept_workspace_with_tmux_chosen(cx: &mut TestAppContext) {
     let (view, cx, id) = window(cx);
     cx.update(|window, cx| {
