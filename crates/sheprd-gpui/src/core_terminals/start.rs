@@ -78,6 +78,10 @@ pub(super) fn deliver(
 impl crate::SheprdWindow {
     /// Starts the wanted shell once the hub is connected.
     pub(super) fn start_core_shell(&mut self) {
+        #[cfg(test)]
+        if self.core_terminals.pause_spawns {
+            return;
+        }
         if self.core_terminals.starting.is_some() {
             return;
         }

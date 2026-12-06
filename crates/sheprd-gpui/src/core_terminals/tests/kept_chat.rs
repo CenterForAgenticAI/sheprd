@@ -194,6 +194,103 @@ fn a_failed_chat_with_an_existing_tab_does_not_open_a_fallback_shell(cx: &mut Te
 }
 
 #[gpui::test]
+fn worktree_backend_tmux_chat_starts_only_the_chat(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.pause_spawns_for_test();
+            view.config.features.acp_chats = true;
+            view.chats.program = crate::chat::Program::Found("/opt/sheprd-acp".into());
+            assert!(view.land_worktree_backend(
+                WorktreeBackend::TMUX,
+                Some(Landing::Chat(Agent::Claude)),
+                Some("api".into()),
+                "/src/api".into(),
+                None,
+                window,
+                cx
+            ));
+            assert_eq!(
+                view.core_terminals.wanted.len(),
+                1,
+                "only the tmux ACP chat should start, not an extra shell"
+            );
+            let wanted = view.core_terminals.wanted.back().unwrap();
+            assert_eq!(wanted.backend, TerminalBackend::Tmux);
+            assert_eq!(wanted.spawn.cwd.as_deref(), Some(Path::new("/src/api")));
+            assert_eq!(
+                wanted.spawn.argv.first().map(String::as_str),
+                Some("/opt/sheprd-acp")
+            );
+            assert_eq!(wanted.spawn.argv.last().map(String::as_str), Some("claude"));
+        });
+    });
+}
+
+#[gpui::test]
+fn worktree_backend_tmux_refused_chat_falls_back_to_a_shell(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.pause_spawns_for_test();
+            view.config.features.acp_chats = false;
+            assert!(!view.land_worktree_backend(
+                WorktreeBackend::TMUX,
+                Some(Landing::Chat(Agent::Claude)),
+                Some("api".into()),
+                "/src/api".into(),
+                None,
+                window,
+                cx
+            ));
+            assert!(view.local_error.is_some());
+            assert!(view.kept_workspace_at(Path::new("/src/api")).is_some());
+            assert_eq!(view.core_terminals.wanted.len(), 1);
+            let wanted = view.core_terminals.wanted.back().unwrap();
+            assert_eq!(wanted.backend, TerminalBackend::Tmux);
+            assert!(wanted.spawn.argv.is_empty());
+            assert_eq!(wanted.spawn.cwd.as_deref(), Some(Path::new("/src/api")));
+        });
+    });
+}
+
+#[gpui::test]
+fn a_tmux_chat_that_fails_after_queuing_falls_back_to_a_tmux_shell(cx: &mut TestAppContext) {
+    let (view, cx) = window(cx, false);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.core_terminals.pause_spawns_for_test();
+            let scope = scope(&view.endpoints[0]);
+            let workspace = view
+                .keep_workspace_in(&scope, Some("api"), Some(Path::new("/src/api")), cx)
+                .unwrap();
+            let purpose = Purpose::Tab {
+                focus: true,
+                scope,
+                workspace,
+                group: None,
+            };
+            view.core_terminals.start_with_fallback_for_test(
+                purpose,
+                Host::Local,
+                Some((TerminalBackend::Tmux, Some("/src/api".into()))),
+                Err(sheprd_core_client::Error::Refused {
+                    method: sheprd_core_client::Method::TerminalRun,
+                    kind: Some("spawn_failed".into()),
+                    message: "not executable".into(),
+                }),
+            );
+            view.place_started_core_terminal(window, cx);
+            assert_eq!(view.core_terminals.wanted.len(), 1);
+            let wanted = view.core_terminals.wanted.back().unwrap();
+            assert_eq!(wanted.backend, TerminalBackend::Tmux);
+            assert!(wanted.spawn.argv.is_empty());
+            assert_eq!(wanted.spawn.cwd.as_deref(), Some(Path::new("/src/api")));
+        });
+    });
+}
+
+#[gpui::test]
 fn worktree_backend_routes_the_t3_thread_into_the_created_checkout(cx: &mut TestAppContext) {
     let (view, cx) = window(cx, false);
     cx.update(|window, cx| {

@@ -443,6 +443,10 @@ pub(crate) struct CoreTerminals {
     remote: HashMap<Scope, hosts::Remote>,
     /// A shell starting, and what for.
     starting: Option<start::Starting>,
+    /// Keeps queued spawns in `wanted` during unit tests so providers such as
+    /// local tmux do not launch real child processes.
+    #[cfg(test)]
+    pause_spawns: bool,
     tabs: HashMap<TabId, TabPanes>,
     /// Terminals a kill did not reach, as when the connection dropped while
     /// it was sent, put back to end once their core answers again. Every
