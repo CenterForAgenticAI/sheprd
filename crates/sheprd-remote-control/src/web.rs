@@ -29,6 +29,7 @@ pub(crate) mod prompt;
 mod read;
 mod relay;
 mod render;
+mod share;
 mod shared_files;
 mod shortcuts;
 mod show;
@@ -296,6 +297,11 @@ pub(crate) fn router(state: Shared) -> Router {
             post(crate::native::summarize),
         )
         .route("/api/v2/chat/{pane}/title", post(crate::native::title))
+        .route(
+            "/api/v2/chat/{pane}/share",
+            get(share::overview).post(share::create),
+        )
+        .route("/api/v2/chat/{pane}/share/preview", post(share::preview))
         .route("/api/v2/chat/{pane}/show", post(show::show))
         .route("/api/v2/fleet", get(fleet::status))
         .route(
@@ -338,6 +344,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/new/sources", get(crate::native::new_sources))
         .route("/api/v2/projects", post(crate::native::create_project))
         .route("/api/v2/search", get(crate::native::search))
+        .route("/api/v2/shares/{share}/stop", post(share::stop))
         .route(
             "/api/v2/shortcuts",
             get(shortcuts::get)
@@ -602,6 +609,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Push(#[from] crate::push::Error),
     #[error(transparent)]
+    Share(#[from] share::Error),
+    #[error(transparent)]
     Source(#[from] crate::native::SourceError),
     #[error("too many connections from this device")]
     TooManyStreams,
@@ -622,6 +631,7 @@ impl IntoResponse for ApiError {
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::Project(error) => error.status(),
+            Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,
