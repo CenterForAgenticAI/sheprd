@@ -255,6 +255,19 @@ fn action(message: &Data) -> Option<Action> {
         .or_else(|| flag("fold_all").map(Action::FoldAll))
         .or_else(|| flag("toggle_agent_sort").map(|_| Action::ToggleAgentSort))
         .or_else(|| flag("toggle_merge_hosts").map(|_| Action::ToggleMergeHosts))
+        .or_else(|| flag("three_pane").map(Action::SetThreePane))
+        .or_else(|| {
+            text("reveal_workspace").map(|workspace| Action::RevealWorkspace {
+                endpoint: endpoint.clone(),
+                workspace: Some(workspace),
+            })
+        })
+        .or_else(|| {
+            flag("clear_reveal_workspace").map(|_| Action::RevealWorkspace {
+                endpoint: None,
+                workspace: None,
+            })
+        })
         .or_else(|| flag("open_build_pr").map(|_| Action::OpenBuildPullRequest))
         .or_else(|| text("usage").map(Action::Usage))
         .or_else(|| flag("usage_refresh").map(|_| Action::UsageRefresh))

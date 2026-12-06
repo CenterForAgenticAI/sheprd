@@ -159,7 +159,7 @@ Legacy slot-based files (`left`, `top`, `right`, `bottom`) remain supported and
 automatically map onto `split-tree` (including the composite `three_pane` slot
 preset). Tree leaf IDs may reference any built-in mountable panel (`body`,
 `worktrees_col`, `settled_agents`, `classic_stack`, `worktrees`, `agents`,
-`project_dock`, `war_room`, `spaces_peek`, `issue_ledger`, `swarm_radar`,
+`project_dock`, `host_dock`, `host_matrix`, `war_room`, `spaces_peek`, `issue_ledger`, `swarm_radar`,
 `details`, `pipeline`, `fleet_table`, `chrono_river`, `agent_arena`) with an
 optional bounded `size` hint in pixels (`100`–`1200`), or any custom Luau
 mod under `~/.config/sheprd/mods/<name>/main.luau`. Switching between built-in

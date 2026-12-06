@@ -9,6 +9,8 @@ local LEFT_OPTIONS = {
 	{ id = "worktrees", label = "Worktrees" },
 	{ id = "agents", label = "Agents" },
 	{ id = "project_dock", label = "Dock" },
+	{ id = "host_dock", label = "Host Dock" },
+	{ id = "host_matrix", label = "Host Matrix" },
 	{ id = "war_room", label = "War Room" },
 	{ id = "spaces_peek", label = "Spaces" },
 	{ id = "issue_ledger", label = "Issues" },

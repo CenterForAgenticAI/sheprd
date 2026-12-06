@@ -246,6 +246,10 @@ impl SheprdWindow {
                 let tile = repository::Tile::new(&first_meta.project_name, theme);
                 let icon_size = scaled(font, 15.);
                 let header_key = fold_key.clone();
+                let chevron_key = fold_key.clone();
+                let pick_proj_id = project_id.clone();
+                let pick_proj_name = first_meta.project_name.clone();
+                let proj_selected = self.sidebar_link.is_project_picked(project_id);
                 let count_label = if first_meta.host_count > 1 {
                     format!("{} · {}h", indices.len(), first_meta.host_count)
                 } else {
@@ -265,16 +269,30 @@ impl SheprdWindow {
                     .items_center()
                     .gap(px(6.))
                     .cursor_pointer()
+                    .when(proj_selected, |row| row.bg(rgb(theme.active)))
                     .hover(|style| style.bg(rgb(theme.active)))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_repository(crate::endpoint::LOCAL, &header_key, cx);
+                        if this.sidebar_link.three_pane {
+                            this.record_sidebar_project_pick(
+                                pick_proj_id.clone(),
+                                pick_proj_name.clone(),
+                            );
+                            cx.notify();
+                        } else {
+                            this.toggle_repository(crate::endpoint::LOCAL, &header_key, cx);
+                        }
                     }))
                     .child(
                         div()
+                            .id(SharedString::from(format!("merged-fold-{project_id}")))
                             .flex_none()
-                            .w(px(scaled(font, 10.)))
+                            .w(px(scaled(font, 12.)))
                             .text_size(px((font.size * 0.8).max(9.)))
                             .text_color(rgb(theme.muted))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.toggle_repository(crate::endpoint::LOCAL, &chevron_key, cx);
+                            }))
                             .child(if is_folded { "▸" } else { "▾" }),
                     )
                     .when(self.config.show_repository_icons, |row| {
@@ -328,7 +346,12 @@ impl SheprdWindow {
                 let focused = selected
                     && Sessions::front_of(workspace.keeper, &host.session, kept_front)
                         == Some(workspace.id.as_str());
-                if focused {
+                let revealed = self
+                    .sidebar_link
+                    .hovered
+                    .as_ref()
+                    .is_some_and(|(ep, ws)| ep == &endpoint_id && ws == &workspace.id);
+                if revealed || (focused && self.sidebar_link.hovered.is_none()) {
                     *highlighted = Some(space_rows);
                 }
                 space_rows += 1;
@@ -380,6 +403,9 @@ impl SheprdWindow {
                 let context_endpoint = endpoint_id.clone();
                 let context_id = id.clone();
 
+                let pick_project = meta.project_id.clone();
+                let pick_label = label.to_owned();
+                let pick_is_project = !show_header && !linked;
                 let mut element = Cell::new(
                     args.rows,
                     RowData::Workspace(Box::new(WorkspaceRow {
@@ -441,7 +467,9 @@ impl SheprdWindow {
                     &row_cx,
                 )
                 .selected(focused)
-                .highlighted(picked || (selected && args.menu_target == Some(id.as_str())))
+                .highlighted(
+                    revealed || picked || (selected && args.menu_target == Some(id.as_str())),
+                )
                 .row()
                 .id(SharedString::from(format!("merged-ws-{endpoint_id}-{id}")))
                 .on_mouse_down(
@@ -476,6 +504,14 @@ impl SheprdWindow {
                         }
                         let selected =
                             this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
+                        this.record_sidebar_workspace_pick(
+                            &navigate_endpoint,
+                            &id,
+                            pick_is_project,
+                            pick_project.clone(),
+                            pick_label.clone(),
+                        );
+                        cx.notify();
                         window.focus(&this.focus, cx);
                         if selected && !closed_project && event.click_count() == 2 {
                             this.open_workspace_dialog_for(

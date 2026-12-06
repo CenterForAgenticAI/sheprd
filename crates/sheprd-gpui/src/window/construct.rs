@@ -340,6 +340,7 @@ impl SheprdWindow {
             sidebar_pin_reveal: Default::default(),
             sidebar_preferences: None,
             sidebar_revealed: Default::default(),
+            sidebar_link: Default::default(),
             sidebar_scroll: Default::default(),
             sidebar_search,
             sidebar_slide: Default::default(),

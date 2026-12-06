@@ -55,6 +55,7 @@ return component {
 		["show_branch"] = "show meaningful branch name (default true; random worktree slugs are suppressed)",
 		["show_pr"] = "show PR number badge (default true)",
 		["show_harness"] = "show agent harness badge on right (default true)",
+		["show_host"] = "set false to hide host name inside host-scoped columns (default auto)",
 		["skip_note"] = "true when the workspace note is already shown as the card title",
 	},
 	example = {
@@ -121,9 +122,11 @@ return component {
 		-- 5. Progressive disclosure: host chip when project spans >1 host or non-local;
 		-- backend chip (`H1` / `H2` / `tmux`) only when project spans >1 backend.
 		local host = (ws and ws.host) or (a and a.host)
-		local show_host = (ws and ws.show_host == true)
+		local show_host = props.show_host ~= false and (
+			(ws and ws.show_host == true)
 			or (a and a.show_host == true)
 			or (type(host) == "string" and host ~= "" and (props.multi == true or host ~= "Local"))
+		)
 		if show_host and type(host) == "string" and host ~= "" then
 			table.insert(left, ui.text { host, size = "small", tone = "muted" })
 			has_signal = true

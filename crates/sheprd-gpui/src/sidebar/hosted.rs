@@ -71,6 +71,46 @@ pub struct Palette {
     pub warning: u32,
 }
 
+/// Explicit left-sidebar selection & hover-reveal state shared with 3-Pane
+/// Moonframe layouts without altering the native Spaces sidebar's appearance.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SidebarLink {
+    /// Whether the Moonframe window is currently showing the 3-Pane layout.
+    pub(crate) three_pane: bool,
+    /// Workspace currently hovered in an external agent list (`(endpoint_id, workspace_id)`).
+    pub(crate) hovered: Option<(String, String)>,
+    /// Monotonic counter incremented when the user clicks a project or worktree
+    /// in the native left Spaces sidebar.
+    pub(crate) pick_seq: u64,
+    /// Last explicit click in the native left Spaces sidebar.
+    pub(crate) pick: Option<SidebarPick>,
+}
+
+impl SidebarLink {
+    pub(crate) fn is_project_picked(&self, project_id: &str) -> bool {
+        matches!(
+            &self.pick,
+            Some(SidebarPick::Project { project_id: id, .. }) if id == project_id
+        )
+    }
+}
+
+/// What the user explicitly clicked in the native left Spaces sidebar.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SidebarPick {
+    Project {
+        project_id: String,
+        label: String,
+    },
+    Workspace {
+        endpoint: String,
+        workspace: String,
+        project_id: String,
+        label: String,
+        is_project: bool,
+    },
+}
+
 /// What a host's state is built from that the window itself changes. Cheap to
 /// read on every notification, which terminal output sends once a frame; equal
 /// stamps say the state need not be built. What changes without the window
@@ -83,6 +123,10 @@ pub struct Stamp {
     agents_list: bool,
     /// The chats holding a draft, replaced only as one comes or goes.
     chat_drafts: Arc<crate::chat::drafts::Marks>,
+    /// Revision of attached/resting chat transcripts for row preview text.
+    chat_previews: u64,
+    /// Revision of cached terminal agent previews for row preview text.
+    terminal_previews: u64,
     /// The chat whose turns the layout shows; see `chat::turns`.
     chat_turns: Option<crate::chat::turns::TurnsStamp>,
     connected: bool,
@@ -104,6 +148,7 @@ pub struct Stamp {
     /// Bumps when a background checkout activity scan completes with a change.
     project_activity: u64,
     section: bool,
+    sidebar_pick_seq: u64,
     sidebar_visible: bool,
     snapshot: Option<Arc<ClientShellSnapshot>>,
     /// The status bar's connection message; see `connection_message`.
@@ -126,6 +171,8 @@ impl PartialEq for Stamp {
             && self.agent_sort == other.agent_sort
             && self.agents_list == other.agents_list
             && Arc::ptr_eq(&self.chat_drafts, &other.chat_drafts)
+            && self.chat_previews == other.chat_previews
+            && self.terminal_previews == other.terminal_previews
             && self.chat_turns == other.chat_turns
             && self.connected == other.connected
             && self.details_position == other.details_position
@@ -139,6 +186,7 @@ impl PartialEq for Stamp {
             && self.panel == other.panel
             && self.project_activity == other.project_activity
             && self.section == other.section
+            && self.sidebar_pick_seq == other.sidebar_pick_seq
             && self.sidebar_visible == other.sidebar_visible
             && self.status == other.status
             && self.status_bar == other.status_bar
@@ -178,18 +226,63 @@ fn panel_id(panel: ActivityPanel) -> &'static str {
 /// word its integration chose for its status, whether it has a reply no
 /// one read (`crate::agent_read`), and whether its chat holds a draft not
 /// sent (`crate::chat::drafts`).
+fn format_time_label(
+    status: AgentStatus,
+    preview: Option<&crate::chat::RowPreview>,
+) -> Option<String> {
+    let preview = preview?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    if status == AgentStatus::Working
+        && let Some(started) = preview.turn_started_ms
+    {
+        let secs = now_ms.saturating_sub(started) / 1000;
+        let mins = secs / 60;
+        let rem = secs % 60;
+        return Some(format!("{mins}:{rem:02}"));
+    }
+    let ended = preview.last_turn_ended_ms?;
+    let secs = now_ms.saturating_sub(ended) / 1000;
+    if secs < 60 {
+        Some("now".into())
+    } else if secs < 3600 {
+        Some(format!("{}m", secs / 60))
+    } else if secs < 86_400 {
+        Some(format!("{}h", secs / 3600))
+    } else {
+        Some(format!("{}d", secs / 86_400))
+    }
+}
+
 fn agent_state(
     agent: &Listed<'_>,
     show_state: bool,
-    (unread, drafted): (bool, bool),
+    (unread, drafted, favorite): (bool, bool, bool),
+    recency: u64,
+    preview: Option<&crate::chat::RowPreview>,
     (endpoint, host): (&str, Option<&str>),
     project: Option<&MergedProjectMeta>,
 ) -> Value {
     let place = agent.place();
     let status = status_text(agent.status());
     let title = match agent {
-        Listed::Herdr1 { agent, .. } => agent.title.as_deref(),
-        Listed::Core(_) => None,
+        Listed::Herdr1 { agent, .. } => agent
+            .title
+            .as_deref()
+            .or(agent.terminal_title_stripped.as_deref())
+            .or(agent.terminal_title.as_deref())
+            .and_then(sheprd_client::text::caption),
+        Listed::Core(core) => core
+            .info
+            .and_then(|info| info.title.as_deref())
+            .and_then(sheprd_client::text::caption)
+            .or_else(|| {
+                core.info
+                    .and_then(|info| info.name.as_deref())
+                    .and_then(sheprd_client::text::caption)
+            }),
     };
     let backend = project.map(|p| p.backend).unwrap_or_else(|| {
         if !agent.is_core() {
@@ -200,7 +293,8 @@ fn agent_state(
             WorkspaceBackend::Single(TerminalBackend::Core)
         }
     });
-    json!({
+    let time_label = format_time_label(agent.status(), preview);
+    let mut row = json!({
         "backend": backend.name(),
         "backend_label": backend.short_label(),
         "core": agent.is_core(),
@@ -223,7 +317,22 @@ fn agent_state(
         "unread": unread,
         "workspace": agent.workspace(),
         "workspace_label": place.map(|(workspace, _)| workspace),
-    })
+    });
+    if let Some(map) = row.as_object_mut() {
+        if recency > 0 {
+            map.insert("recency".into(), json!(recency));
+        }
+        if favorite {
+            map.insert("favorite".into(), json!(true));
+        }
+        if let Some(text) = preview.and_then(|p| p.text.as_deref()) {
+            map.insert("preview".into(), json!(text));
+        }
+        if let Some(label) = time_label {
+            map.insert("time_label".into(), json!(label));
+        }
+    }
+    row
 }
 
 /// Moonframe's named text sizes and their scale of its base, the UI size.
@@ -315,6 +424,8 @@ impl SheprdWindow {
             agent_sort: self.agent_sort,
             agents_list: self.hosted_agents_list(),
             chat_drafts: self.chat_drafts.clone(),
+            chat_previews: self.chats.preview_revision(),
+            terminal_previews: self.core_terminals.previews.revision(),
             chat_turns: self.hosted_chat_turns_stamp(),
             connected: self.live.status.is_connected(),
             details_position: self.details_position,
@@ -328,6 +439,7 @@ impl SheprdWindow {
             metrics: self.hosted_metrics(),
             moonframe_tools: self.config.features.moonframe_tools,
             navigation: self.navigation_fits_sidebar(self.viewport_width),
+            sidebar_pick_seq: self.sidebar_link.pick_seq,
             sidebar_visible: self.sidebar_visible,
             snapshot: self.live.snapshot.clone(),
             status: self.connection_message(),
@@ -366,12 +478,35 @@ impl SheprdWindow {
                     .favorite_key()
                     .is_some_and(|key| self.agent_read.contains(&endpoint.id, &key));
                 let drafted = self.drafted(index, &agent);
+                let favorite = self.favorite_agent(index, &agent);
+                let recency = match &agent {
+                    Listed::Herdr1 { agent, .. } => {
+                        let live = if index == self.selected_endpoint {
+                            &self.live
+                        } else {
+                            &endpoint.live
+                        };
+                        let stamp = live.agent_recency.of(&agent.pane_id);
+                        if stamp > 0 {
+                            stamp
+                        } else {
+                            agent.state_change_seq
+                        }
+                    }
+                    Listed::Core(core) => self.core_agent_recency(index, &core.agent.pane),
+                };
+                let preview = (index == self.selected_endpoint)
+                    .then(|| self.chats.row_preview(agent.id()))
+                    .flatten()
+                    .or_else(|| self.terminal_agent_preview(&endpoint.id, agent.id()));
                 let project =
                     project_meta.get(&(endpoint.id.clone(), agent.workspace().to_owned()));
                 Some(agent_state(
                     &agent,
                     shows,
-                    (unread, drafted),
+                    (unread, drafted, favorite),
+                    recency,
+                    preview.as_ref(),
                     (&endpoint.id, host),
                     project,
                 ))
@@ -384,6 +519,60 @@ impl SheprdWindow {
     fn hosted_agents_list(&self) -> bool {
         self.config.show_agents
             && self.config.agents_placement == crate::config::AgentsPlacement::Panel
+    }
+
+    /// Serializes the latest explicit native left-sidebar click for 3-Pane
+    /// agent filtering.
+    fn hosted_sidebar_pick(&self) -> Option<Value> {
+        let pick = self.sidebar_link.pick.as_ref()?;
+        let seq = self.sidebar_link.pick_seq;
+        Some(match pick {
+            SidebarPick::Project { project_id, label } => json!({
+                "seq": seq,
+                "kind": "project",
+                "project_id": project_id,
+                "label": label,
+            }),
+            SidebarPick::Workspace {
+                endpoint,
+                workspace,
+                project_id,
+                label,
+                is_project,
+            } => json!({
+                "seq": seq,
+                "kind": if *is_project { "project" } else { "workspace" },
+                "endpoint": endpoint,
+                "workspace": workspace,
+                "project_id": project_id,
+                "label": label,
+            }),
+        })
+    }
+
+    /// Records an explicit workspace/project click in the native Spaces sidebar.
+    pub(crate) fn record_sidebar_workspace_pick(
+        &mut self,
+        endpoint_id: &str,
+        workspace_id: &str,
+        is_project: bool,
+        project_id: String,
+        label: String,
+    ) {
+        self.sidebar_link.pick_seq = self.sidebar_link.pick_seq.saturating_add(1);
+        self.sidebar_link.pick = Some(SidebarPick::Workspace {
+            endpoint: endpoint_id.to_owned(),
+            workspace: workspace_id.to_owned(),
+            project_id,
+            label,
+            is_project,
+        });
+    }
+
+    /// Records an explicit merged project header click in the native Spaces sidebar.
+    pub(crate) fn record_sidebar_project_pick(&mut self, project_id: String, label: String) {
+        self.sidebar_link.pick_seq = self.sidebar_link.pick_seq.saturating_add(1);
+        self.sidebar_link.pick = Some(SidebarPick::Project { project_id, label });
     }
 
     /// The window's state for a host's layout.
@@ -408,29 +597,9 @@ impl SheprdWindow {
             .collect();
         let (workspaces, project_meta) = self.hosted_workspaces_and_meta(cx);
         let agents = self.hosted_agents(&project_meta);
+        let sidebar_pick = self.hosted_sidebar_pick();
         let theme = &self.theme;
-        HostedState {
-            load: self.hosted_load(),
-            palette: Palette {
-                accent: theme.primary(),
-                active: theme.active,
-                background: theme.background,
-                cursor: theme.cursor,
-                danger: theme.palette[1],
-                dark: is_dark(theme.background),
-                font_family: self.config.ui.family.clone(),
-                font_size: self.config.ui.size,
-                foreground: theme.foreground,
-                info: theme.palette[6],
-                muted: theme.muted,
-                sidebar: theme.sidebar_background(),
-                sidebar_font_family: self.config.sidebar.family.clone(),
-                sidebar_font_size: self.config.sidebar.size,
-                success: theme.palette[2],
-                surface: theme.surface,
-                warning: theme.palette[3],
-            },
-            main: json!({
+        let mut main = json!({
                 "agents": agents,
                 "merge_hosts": self.config.sidebar_style.merge_hosts,
                 "sidebar_title_height": self.activity_title_height(),
@@ -472,7 +641,32 @@ impl SheprdWindow {
                 "device_picker": self.hosted_device_picker(),
                 "multi": self.endpoints.len() > 1,
                 "build": build_state(),
-            }),
+        });
+        if let (Some(pick), Some(map)) = (sidebar_pick, main.as_object_mut()) {
+            map.insert("sidebar_pick".into(), pick);
+        }
+        HostedState {
+            load: self.hosted_load(),
+            palette: Palette {
+                accent: theme.primary(),
+                active: theme.active,
+                background: theme.background,
+                cursor: theme.cursor,
+                danger: theme.palette[1],
+                dark: is_dark(theme.background),
+                font_family: self.config.ui.family.clone(),
+                font_size: self.config.ui.size,
+                foreground: theme.foreground,
+                info: theme.palette[6],
+                muted: theme.muted,
+                sidebar: theme.sidebar_background(),
+                sidebar_font_family: self.config.sidebar.family.clone(),
+                sidebar_font_size: self.config.sidebar.size,
+                success: theme.palette[2],
+                surface: theme.surface,
+                warning: theme.palette[3],
+            },
+            main,
             theme: json!({
                 "accent": hex(self.theme.primary()),
                 "active": hex(self.theme.active),

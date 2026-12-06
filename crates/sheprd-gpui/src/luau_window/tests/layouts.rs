@@ -795,3 +795,160 @@ fn merged_hosts_unifies_projects_across_hosts_and_backends_in_project_dock_and_s
         "expected Merge all hosts toggle in Layout Switcher, got: {switcher_texts:?}"
     );
 }
+
+fn find_header_mount_parent_grow(node: &Node) -> Option<bool> {
+    if let Node::Stack(stack) = node {
+        for child in &stack.children {
+            if matches!(child, Node::Mount(name) if name == "header") {
+                return Some(
+                    stack.direction == moonframe::moonframe_core::Direction::Column
+                        && stack.frame.grow
+                        && stack.frame.width.is_none(),
+                );
+            }
+            if let Some(found) = find_header_mount_parent_grow(child) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+#[test]
+fn top_header_drag_region_spans_full_width_in_classic_and_modern_layouts() {
+    let (mut workspace, _fixture) = open_test_workspace();
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("section", false.into()),
+            ("sidebar_visible", true.into()),
+            ("workspaces", Data::List(Vec::new())),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+    for layout_id in ["settled_stream", "classic"] {
+        workspace.send(
+            "shell",
+            "shell",
+            Data::map([("set_window_layout", layout_id.into())]),
+        );
+        workspace.flush();
+        let view = workspace
+            .shell()
+            .view()
+            .unwrap_or_else(|| panic!("missing shell view for {layout_id}"));
+        assert_eq!(
+            find_header_mount_parent_grow(view),
+            Some(true),
+            "expected header mount to grow across the full top bar in {layout_id}"
+        );
+    }
+}
+
+#[test]
+fn host_dock_and_host_matrix_keep_hosts_separate_even_when_merge_hosts_is_on() {
+    let (mut workspace, _fixture) = open_test_workspace();
+    let ws1 = Data::map([
+        ("id", "w1".into()),
+        ("endpoint", "local".into()),
+        ("host", "Local".into()),
+        ("backend_label", "H1".into()),
+        ("project_id", "sheprd-labs/sheprd".into()),
+        ("project_name", "sheprd".into()),
+        ("repo", "sheprd".into()),
+        ("label", "local-task".into()),
+        ("branch", "feat/local".into()),
+        ("agent_status", "working".into()),
+        ("focused", true.into()),
+    ]);
+    let ws2 = Data::map([
+        ("id", "w2".into()),
+        ("endpoint", "ssh:studio".into()),
+        ("host", "studio".into()),
+        ("backend_label", "H2".into()),
+        ("project_id", "sheprd-labs/sheprd".into()),
+        ("project_name", "sheprd".into()),
+        ("repo", "sheprd".into()),
+        ("label", "studio-task".into()),
+        ("branch", "feat/studio".into()),
+        ("agent_status", "idle".into()),
+    ]);
+    let dev_local = Data::map([
+        ("id", "local".into()),
+        ("label", "Local".into()),
+        ("connected", true.into()),
+        ("selected", true.into()),
+        (
+            "load",
+            Data::map([("cpu", 35_f64.into()), ("memory", 62_f64.into())]),
+        ),
+        ("workspaces", Data::List(vec![ws1.clone()])),
+    ]);
+    let dev_studio = Data::map([
+        ("id", "ssh:studio".into()),
+        ("label", "studio".into()),
+        ("connected", true.into()),
+        ("selected", false.into()),
+        (
+            "load",
+            Data::map([("cpu", 18_f64.into()), ("memory", 44_f64.into())]),
+        ),
+        ("workspaces", Data::List(vec![ws2.clone()])),
+    ]);
+    workspace.set_host(
+        "sheprd",
+        Data::map([
+            ("section", false.into()),
+            ("sidebar_visible", true.into()),
+            ("merge_hosts", true.into()),
+            ("multi", true.into()),
+            ("devices", Data::List(vec![dev_local, dev_studio])),
+            ("workspaces", Data::List(vec![ws1, ws2])),
+            ("agents", Data::List(Vec::new())),
+        ]),
+    );
+
+    // Host Dock: shows both hosts in Column 1, and ONLY the selected host's worktree in Column 2.
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "host_dock".into())]),
+    );
+    workspace.flush();
+    let dock_view = workspace
+        .slot("host_dock")
+        .and_then(|slot| slot.view())
+        .unwrap_or_else(|| panic!("missing host_dock view"));
+    let mut dock_texts = Vec::new();
+    texts(dock_view, &mut dock_texts);
+    assert!(
+        dock_texts.contains(&"Local")
+            && dock_texts.contains(&"studio")
+            && dock_texts.contains(&"CPU 35%")
+            && dock_texts.contains(&"local-task")
+            && !dock_texts.contains(&"studio-task"),
+        "expected Host Dock to scope Column 2 strictly to the chosen host, got: {dock_texts:?}"
+    );
+
+    // Host Matrix: full-canvas columns showing both hosts side by side with their worktrees.
+    workspace.send(
+        "shell",
+        "shell",
+        Data::map([("set_window_layout", "host_matrix".into())]),
+    );
+    workspace.flush();
+    let matrix_view = workspace
+        .slot("host_matrix")
+        .and_then(|slot| slot.view())
+        .unwrap_or_else(|| panic!("missing host_matrix view"));
+    let mut matrix_texts = Vec::new();
+    texts(matrix_view, &mut matrix_texts);
+    assert!(
+        matrix_texts.contains(&"Local")
+            && matrix_texts.contains(&"studio")
+            && matrix_texts.contains(&"local-task")
+            && matrix_texts.contains(&"studio-task")
+            && matrix_texts.contains(&"CPU 18%"),
+        "expected Host Matrix to list each host in its own column, got: {matrix_texts:?}"
+    );
+}

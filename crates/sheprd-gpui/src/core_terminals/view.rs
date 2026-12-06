@@ -365,6 +365,10 @@ impl CoreTerminalView {
         self.screen.title.as_deref()
     }
 
+    pub(crate) fn preview_frame(&self) -> (u64, Option<&Arc<FrameData>>) {
+        (self.screen.revision, self.screen.frame.as_ref())
+    }
+
     pub(crate) fn focus_handle(&self) -> &FocusHandle {
         &self.focus
     }

@@ -447,6 +447,18 @@ impl SheprdWindow {
         })
     }
 
+    /// When this host's herdr-core agent last changed status, on the shared
+    /// recency clock.
+    pub(crate) fn core_agent_recency(&self, index: usize, pane: &str) -> u64 {
+        let Some(endpoint) = self.endpoints.get(index) else {
+            return 0;
+        };
+        self.core_terminals
+            .recency
+            .get(&scope(endpoint))
+            .map_or(0, |recency| recency.of(pane))
+    }
+
     /// The sessions of the host at `index`: Herdr 1's, and herdr-core's
     /// when the app keeps a session over that host's core.
     pub(crate) fn sessions(&self, index: usize) -> Sessions {

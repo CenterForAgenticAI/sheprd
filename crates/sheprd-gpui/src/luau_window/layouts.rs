@@ -39,6 +39,8 @@ const BUILTIN_MODS: &[&str] = &[
     "worktrees",
     "agents",
     "project_dock",
+    "host_dock",
+    "host_matrix",
     "war_room",
     "spaces_peek",
     "issue_ledger",

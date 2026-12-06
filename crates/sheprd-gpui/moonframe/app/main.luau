@@ -21,6 +21,8 @@ local LAYOUTS = {
 	{ id = "three_pane",     name = "Three-Pane",       origin = "⌘-draggable worktrees, agents & body side-by-side",        icon = "columns-2" },
 	{ id = "settled_stream", name = "Settled Stream",   origin = "Inspired by T3 Code & iOS Agent View · Active + Settled",  icon = "layers" },
 	{ id = "project_dock",   name = "Project Dock",     origin = "Inspired by Conductor & Finder Columns (⌘-draggable)",     icon = "folder" },
+	{ id = "host_dock",      name = "Host Dock",        origin = "Per-machine rail & deck · always separated by host",       icon = "panel-left" },
+	{ id = "host_matrix",    name = "Host Matrix",      origin = "Full-canvas columns per host · unmerged machine view",     icon = "columns-2" },
 	{ id = "pipeline",       name = "Factory Pipeline", origin = "Full-canvas Kanban · Needs You → Working → Review",        icon = "rows-2" },
 	{ id = "war_room",       name = "War Room",         origin = "Full-canvas multi-worktree mosaic (click to inspect)",     icon = "layout-grid" },
 	{ id = "fleet_table",    name = "Fleet Table",      origin = "Full-canvas Linear ops grid (click row to open pane)",     icon = "list" },
@@ -32,6 +34,7 @@ local LAYOUTS = {
 }
 
 local OVERVIEW_LAYOUTS = {
+	host_matrix  = { mod = "host_matrix" },
 	war_room     = { mod = "war_room" },
 	swarm_radar  = { mod = "swarm_radar" },
 	pipeline     = { mod = "pipeline" },
@@ -41,8 +44,9 @@ local OVERVIEW_LAYOUTS = {
 }
 
 local LAYOUT_MODS = {
-	"settled_agents", "project_dock", "pipeline", "war_room", "fleet_table",
-	"chrono_river", "spaces_peek", "issue_ledger", "agent_arena", "swarm_radar",
+	"settled_agents", "project_dock", "host_dock", "host_matrix", "pipeline",
+	"war_room", "fleet_table", "chrono_river", "spaces_peek", "issue_ledger",
+	"agent_arena", "swarm_radar",
 }
 
 local PANE_TITLES = {
@@ -51,6 +55,8 @@ local PANE_TITLES = {
 	classic_stack = "Classic Sidebar",
 	settled_agents = "Settled Stream",
 	project_dock = "Project Dock",
+	host_dock = "Host Dock",
+	host_matrix = "Host Matrix",
 	war_room = "War Room",
 	pipeline = "Factory Pipeline",
 	fleet_table = "Fleet Table",
@@ -69,6 +75,8 @@ local DEFAULT_PANE_SIZES = {
 	settled_agents = 300,
 	classic_stack = 280,
 	project_dock = 440,
+	host_dock = 460,
+	host_matrix = 460,
 	spaces_peek = 340,
 	issue_ledger = 350,
 	war_room = 460,
@@ -125,6 +133,10 @@ local function default_tree_for(layout_id: string, meta: any)
 		return split_node("s-3p-out", "row", leaf("worktrees_col", 220), split_node("s-3p-in", "row", leaf("settled_agents", 260), leaf("body")))
 	elseif layout_id == "project_dock" then
 		return split_node("s-dock", "row", leaf("project_dock", 464), leaf("body"))
+	elseif layout_id == "host_dock" then
+		return split_node("s-hdock", "row", leaf("host_dock", 464), leaf("body"))
+	elseif layout_id == "host_matrix" then
+		return split_node("s-hmat", "column", leaf("host_matrix", 280), leaf("body"))
 	elseif layout_id == "spaces_peek" then
 		return split_node("s-spaces", "row", leaf("spaces_peek", 344), leaf("body"))
 	elseif layout_id == "issue_ledger" then
@@ -250,13 +262,18 @@ local function active_mods_for(layout_id: string, extra: { string }?, overview_o
 		need.settled_agents = true
 	elseif OVERVIEW_LAYOUTS[layout_id] then
 		need[OVERVIEW_LAYOUTS[layout_id].mod] = true
-	elseif layout_id == "project_dock" or layout_id == "spaces_peek" or layout_id == "issue_ledger" then
+	elseif layout_id == "project_dock" or layout_id == "host_dock" or layout_id == "spaces_peek" or layout_id == "issue_ledger" then
 		need[layout_id] = true
 	elseif string.sub(layout_id, 1, 7) == "custom:" then
 		for _, m in ipairs(LAYOUT_MODS) do need[m] = true end
 	end
 	local single_pane = OVERVIEW_LAYOUTS[layout_id] ~= nil and overview_open ~= true
-	local fx = { { to = "move_cue", msg = { single_pane = single_pane } } }
+	local is_three_pane = layout_id == "three_pane" or need.three_pane == true or (need.worktrees_col == true and need.settled_agents == true)
+	local fx = {
+		{ to = "move_cue", msg = { single_pane = single_pane } },
+		{ to = "settled_agents", msg = { three_pane = is_three_pane } },
+		{ to = "provider:sheprd", msg = { three_pane = is_three_pane } },
+	}
 	for _, m in ipairs(LAYOUT_MODS) do
 		table.insert(fx, { to = m, msg = { active = need[m] == true } })
 	end
@@ -611,7 +628,7 @@ return mod {
 				collect_leaves(tree, needed)
 			else
 				local left_width = if state.draft_left == "three_pane" then 520
-					elseif state.draft_left == "project_dock" or state.draft_left == "war_room" then 464
+					elseif state.draft_left == "project_dock" or state.draft_left == "host_dock" or state.draft_left == "war_room" or state.draft_left == "host_matrix" then 464
 					else 344
 				create_payload.left_mod = state.draft_left or "none"
 				create_payload.left_width = left_width
@@ -787,8 +804,7 @@ return mod {
 				if not state.full_header and not state.zen then ui.row {
 					height = state.header, shrink = false, gap = "none",
 					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
-					ui.row { width = 220, shrink = false, ui.mount "header" },
-					ui.spacer(),
+					ui.column { grow = true, gap = "none", ui.mount "header" },
 				} else false,
 				ui.row {
 					grow = true,
@@ -912,8 +928,7 @@ return mod {
 				if not state.full_header then ui.row {
 					height = state.header, shrink = false, gap = "none",
 					style = { background = theme.sidebar, border = "bottom", border_color = theme.active },
-					ui.row { width = 220, shrink = false, ui.mount "header" },
-					ui.spacer(),
+					ui.column { grow = true, gap = "none", ui.mount "header" },
 				} else false,
 				ui.row {
 					grow = true,

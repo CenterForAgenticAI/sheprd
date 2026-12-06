@@ -442,6 +442,8 @@ pub(crate) struct SheprdWindow {
     /// The row each list has scrolled into view, so a new selection is revealed
     /// while the user's own scrolling of an unchanged one is left alone.
     pub(crate) sidebar_revealed: [std::cell::Cell<Option<usize>>; 2],
+    /// Cross-pane selection and hover-reveal state shared with 3-Pane Moonframe layouts.
+    pub(crate) sidebar_link: sidebar::hosted::SidebarLink,
     /// Spaces and agents lists, in that order.
     pub(crate) sidebar_scroll: [ScrollHandle; 2],
     pub(crate) sidebar_search: sidebar::SidebarSearch,

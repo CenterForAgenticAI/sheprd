@@ -38,6 +38,7 @@ mod menu_overlay;
 mod merged;
 mod nested_agents;
 mod nesting;
+mod project_header;
 mod sections;
 
 pub(super) use header::header;
@@ -378,8 +379,28 @@ impl SheprdWindow {
                 if multi && endpoint.collapsed {
                     break;
                 }
-                let indented = depth > 0;
+                let workspace = &workspaces[index];
+                let (extract_main, skip_collapsed) = self.maybe_append_three_pane_project_header(
+                    &mut spaces,
+                    &mut space_rows,
+                    &mut previous_indented,
+                    endpoint_index,
+                    endpoint,
+                    workspace,
+                    depth,
+                    group.as_deref(),
+                    collapsed_repos,
+                    repository_gap,
+                    row_cx.nest,
+                    look,
+                    cx,
+                );
+                if skip_collapsed {
+                    continue;
+                }
+                let indented = depth > 0 || extract_main;
                 let nesting::Place { tree, passing } = places[position];
+                let tree = if extract_main { RowTree::Child } else { tree };
                 // A hub child's worktree steps in one more indent, under
                 // its own checkout; the hub's trunk passes it to the next.
                 let parent_cx = &row_cx;
@@ -399,7 +420,6 @@ impl SheprdWindow {
                         .flatten()
                 };
                 let (pass_row, pass_below) = (pass(""), pass("-below"));
-                let workspace = &workspaces[index];
                 let linked = crate::worktree_identity::is_linked(workspace);
                 let focused = selected
                     && crate::session_model::Sessions::front_of(
@@ -407,7 +427,12 @@ impl SheprdWindow {
                         &merged,
                         kept_front,
                     ) == Some(workspace.id.as_str());
-                if focused {
+                let revealed = self
+                    .sidebar_link
+                    .hovered
+                    .as_ref()
+                    .is_some_and(|(ep, ws)| ep == &endpoint_id && ws == &workspace.id);
+                if revealed || (focused && self.sidebar_link.hovered.is_none()) {
                     highlighted = Some(space_rows);
                 }
                 let unit = units.get(position).copied().flatten();
@@ -443,17 +468,30 @@ impl SheprdWindow {
                 let navigate_endpoint = endpoint_id.clone();
                 let collapse_endpoint = endpoint_id.clone();
                 let grouped = group.is_some() || indented;
-                let fold_toggle = group.clone().map(|key| (endpoint_id.clone(), key));
-                let fold = group.map(|key| Fold {
-                    id: SharedString::from(format!("collapse-{endpoint_id}-{id}")).into(),
-                    index,
-                    collapsed: collapsed_repos.contains(&key),
-                    toggle: Box::new(cx.listener(move |this, _, _, cx| {
-                        this.toggle_repository(&collapse_endpoint, &key, cx);
-                    })),
-                });
+                let fold_toggle = (!extract_main)
+                    .then(|| group.clone().map(|key| (endpoint_id.clone(), key)))
+                    .flatten();
+                let fold = if extract_main {
+                    None
+                } else {
+                    group.map(|key| Fold {
+                        id: SharedString::from(format!("collapse-{endpoint_id}-{id}")).into(),
+                        index,
+                        collapsed: collapsed_repos.contains(&key),
+                        toggle: Box::new(cx.listener(move |this, _, _, cx| {
+                            this.toggle_repository(&collapse_endpoint, &key, cx);
+                        })),
+                    })
+                };
                 let folds = fold.as_ref().map(|fold| fold.collapsed).zip(fold_toggle);
-                let label = workspace_label(workspace, indented);
+                let label = if extract_main {
+                    project_header::extracted_main_label(workspace)
+                } else {
+                    workspace_label(workspace, indented)
+                };
+                let pick_project = repository::name(workspace).unwrap_or(label).to_owned();
+                let pick_label = label.to_owned();
+                let pick_is_project = !linked && !indented;
                 let shown_status = if self.config.usage.inline {
                     displayed_workspace_status(
                         workspaces,
@@ -640,7 +678,7 @@ impl SheprdWindow {
                     &row_cx,
                 )
                 .selected(focused)
-                .highlighted(picked || (selected && menu_target == Some(id.as_str())))
+                .highlighted(revealed || picked || (selected && menu_target == Some(id.as_str())))
                 .lift(match (carried, floating) {
                     (true, _) => RowLift::Lifted,
                     (false, true) => RowLift::Passed,
@@ -720,6 +758,14 @@ impl SheprdWindow {
                     }
                     let selected =
                         this.activate_sidebar_workspace(&navigate_endpoint, &id, window, cx);
+                    this.record_sidebar_workspace_pick(
+                        &navigate_endpoint,
+                        &id,
+                        pick_is_project,
+                        pick_project.clone(),
+                        pick_label.clone(),
+                    );
+                    cx.notify();
                     window.focus(&this.focus, cx);
                     // The first click of a double-click has already selected
                     // the row, so the second only opens the rename dialog its
