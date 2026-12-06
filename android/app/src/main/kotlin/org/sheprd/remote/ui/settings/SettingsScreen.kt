@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Computer
@@ -106,6 +107,7 @@ fun SettingsScreen(
     activity: FragmentActivity?,
     initialPage: SettingsPage = SettingsPage.HUB,
     onOpenPair: () -> Unit,
+    onOpenDeployServer: () -> Unit = {},
     onOpenComputer: (String) -> Unit,
 ) {
     val state by fleet.state.collectAsState()
@@ -239,6 +241,12 @@ fun SettingsScreen(
                             Text(" Pair Another Computer")
                         }
                     }
+                    item {
+                        FilledTonalButton(onClick = onOpenDeployServer, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Bolt, contentDescription = null)
+                            Text(" Deploy a Sheprd Server (DigitalOcean)")
+                        }
+                    }
                 }
             }
 
@@ -294,6 +302,12 @@ fun SettingsScreen(
                                     newRelayUrl = ""
                                 },
                             ) { Text("Add") }
+                        }
+                    }
+                    item {
+                        FilledTonalButton(onClick = onOpenDeployServer, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.Bolt, contentDescription = null)
+                            Text(" Deploy a Sheprd Server + Private Relay")
                         }
                     }
                 }

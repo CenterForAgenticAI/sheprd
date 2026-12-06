@@ -77,6 +77,7 @@ fn every_catalog_id_is_unique_and_belongs_to_its_section() {
             #[cfg(target_os = "macos")]
             Section::Machines => entry.id.starts_with("machine-"),
             Section::RemoteControl => entry.id.starts_with("remote-"),
+            Section::ServerDeploy => entry.id.starts_with("server-deploy-"),
             Section::Fleet => entry.id.starts_with("fleet-"),
             Section::Labs => entry.id.starts_with("general-"),
             Section::Configuration => entry.id.starts_with("config-"),

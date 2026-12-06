@@ -8,6 +8,7 @@ struct PairView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var pairing = PairingModel()
     @State private var deviceName = UIDevice.current.name
+    @State private var deployingServer = false
 
     var body: some View {
         NavigationStack {
@@ -59,10 +60,39 @@ struct PairView: View {
             }
         }
         .onDisappear { pairing.cancel() }
+        .sheet(isPresented: $deployingServer) {
+            ServerDeployView()
+        }
     }
 
     private var scan: some View {
         Form {
+            Section {
+                Button {
+                    deployingServer = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "bolt.horizontal.circle.fill")
+                            .font(.title2)
+                            .foregroundStyle(Color.accentColor)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Deploy a Sheprd Server")
+                                .font(.headline)
+                            Text("Launch a beefy DigitalOcean droplet + private relay in ~2 min, auto-paired to this phone.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 2)
+                }
+                .foregroundStyle(.primary)
+            } header: {
+                Text("Cloud Server")
+            }
             // Computers already paired stay listed: the computer may have
             // removed this phone, and pairing again replaces the record.
             let nearby = (model.nearby.computers + model.bluetooth.computers).filter(\.pairing)

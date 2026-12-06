@@ -68,6 +68,8 @@ pub(in crate::settings_window) struct RemoteSettings {
     pub(in crate::settings_window) push_relay: push_relay::Ask,
     /// The last Send Test Push.
     pub(in crate::settings_window) test_push: TestPushState,
+    /// Full DigitalOcean Sheprd server + relay deployment state.
+    pub(in crate::settings_window) server_deploy: super::server_deploy::ServerDeployState,
 }
 
 /// Opens Settings at Remote control, as the status bar's phone does.
@@ -228,7 +230,7 @@ impl SettingsWindow {
         }
     }
 
-    fn save_remote(&mut self, edit: Edit, cx: &mut Context<Self>) {
+    pub(super) fn save_remote(&mut self, edit: Edit, cx: &mut Context<Self>) {
         self.save_preference(Preference::Remote(edit), cx);
     }
 
@@ -416,7 +418,6 @@ impl SettingsWindow {
             .child(
                 ui::row(theme, "remote-fleet", fl!("settings-remote-fleet"))
                     .description(fl!("settings-remote-fleet-note"))
-                    .last()
                     .control(
                         ui::button(
                             theme,
@@ -428,6 +429,26 @@ impl SettingsWindow {
                             this.select_section(Section::Fleet, window, cx);
                         })),
                     ),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "remote-server-deploy",
+                    fl!("server-deploy-remote-row"),
+                )
+                .description(fl!("server-deploy-remote-row-note"))
+                .last()
+                .control(
+                    ui::button(
+                        theme,
+                        "remote-server-deploy-open",
+                        fl!("server-deploy-open-button"),
+                        true,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.select_section(Section::ServerDeploy, window, cx);
+                    })),
+                ),
             );
         let connection_card = ui::card(theme)
             .child(self.remote_number_row(

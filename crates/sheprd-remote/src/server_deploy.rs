@@ -1,0 +1,175 @@
+//! One-click deployment of a full, persistent Sheprd server (`herdr-core` +
+//! `sheprd-acp` + `sheprd-remote-control`) plus its own private `sheprd-relay`
+//! on beefy DigitalOcean droplets (up to the largest available SKUs).
+
+pub mod api;
+pub mod cloud_init;
+pub mod credentials;
+pub mod error;
+pub mod sizes;
+
+pub use api::{AccountCatalog, BootstrapInfo, Client, CreateDropletRequest};
+pub use cloud_init::{
+    ClientEnrollment, CloudInitParams, default_server_name, normalize_domain,
+    normalize_server_name, random_secret, render_cloud_init,
+};
+pub use credentials::{load_token, save_token, validate_token};
+pub use error::{Error, Result};
+pub use sizes::{
+    CodingAgent, DROPLET_IMAGE, DropletRegion, DropletSize, DropletSummary, RELAY_TAG, SERVER_TAG,
+    ServerPreset, SshKeySummary, default_regions, resolve_size_for_region, sizes_for_region,
+};
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Named progress steps reported during a server deploy (no bare spinners).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeployStep {
+    CreatingDroplet,
+    WaitingForIp {
+        droplet_id: u64,
+        name: String,
+    },
+    BootingAndInstalling {
+        droplet_id: u64,
+        name: String,
+        ip: String,
+        relay_url: String,
+    },
+    WaitingForServer {
+        droplet_id: u64,
+        name: String,
+        ip: String,
+        relay_url: String,
+    },
+    Finishing,
+}
+
+impl DeployStep {
+    pub fn progress(&self) -> f32 {
+        match self {
+            Self::CreatingDroplet => 0.12,
+            Self::WaitingForIp { .. } => 0.30,
+            Self::BootingAndInstalling { .. } => 0.58,
+            Self::WaitingForServer { .. } => 0.82,
+            Self::Finishing => 0.94,
+        }
+    }
+}
+
+/// Complete deploy request from Desktop or CLI.
+#[derive(Clone, Debug)]
+pub struct DeployRequest {
+    pub token: String,
+    pub server_name: String,
+    pub region: String,
+    pub size_slug: String,
+    pub custom_domain: Option<String>,
+    pub ssh_key_ids: Vec<u64>,
+    pub enrollment: Option<ClientEnrollment>,
+    pub agents: Vec<CodingAgent>,
+    pub live_sizes: Vec<DropletSize>,
+}
+
+/// Completed server deployment result, ready to connect immediately.
+#[derive(Clone, Debug)]
+pub struct DeployedServer {
+    pub droplet: DropletSummary,
+    pub ip: String,
+    pub relay_url: String,
+    pub listen_token: String,
+    pub bootstrap: BootstrapInfo,
+}
+
+/// Deploys a full Sheprd server + private relay on a DigitalOcean droplet and
+/// waits until it is reachable over HTTPS and ready to connect. Blocking: run
+/// on a background worker.
+pub fn deploy_server(
+    client: &Client,
+    request: &DeployRequest,
+    cancelled: &AtomicBool,
+    on_step: impl Fn(DeployStep),
+) -> Result<DeployedServer> {
+    let token = validate_token(&request.token)?;
+    let server_name = normalize_server_name(&request.server_name)?;
+    let custom_domain = request
+        .custom_domain
+        .as_deref()
+        .map(normalize_domain)
+        .transpose()?
+        .flatten();
+    let size_slug =
+        resolve_size_for_region(&request.size_slug, &request.region, &request.live_sizes)
+            .ok_or_else(|| Error::UnavailableSize {
+                region: request.region.clone(),
+            })?;
+
+    let listen_token = random_secret()?;
+    let bootstrap_secret = random_secret()?;
+    let user_data = render_cloud_init(&CloudInitParams {
+        server_name: server_name.clone(),
+        custom_domain: custom_domain.clone(),
+        listen_token: listen_token.clone(),
+        bootstrap_secret: bootstrap_secret.clone(),
+        enrollment: request.enrollment.clone(),
+        agents: request.agents.clone(),
+    })?;
+
+    if cancelled.load(Ordering::Acquire) {
+        return Err(Error::Cancelled);
+    }
+
+    on_step(DeployStep::CreatingDroplet);
+    let create_req = CreateDropletRequest::new(
+        server_name.clone(),
+        request.region.clone(),
+        size_slug,
+        request.ssh_key_ids.clone(),
+        user_data,
+    );
+    let created = client.create_droplet(&token, &create_req)?;
+
+    on_step(DeployStep::WaitingForIp {
+        droplet_id: created.id,
+        name: created.name.clone(),
+    });
+    let active = client.wait_for_public_ip(&token, created.id, cancelled)?;
+    let ip = active.ipv4.clone().ok_or(Error::NoPublicIp)?;
+    let relay_url = match &custom_domain {
+        Some(domain) => format!("https://{domain}"),
+        None => format!("https://{}.sslip.io", ip.replace('.', "-")),
+    };
+
+    on_step(DeployStep::BootingAndInstalling {
+        droplet_id: active.id,
+        name: active.name.clone(),
+        ip: ip.clone(),
+        relay_url: relay_url.clone(),
+    });
+
+    let step_id = active.id;
+    let step_name = active.name.clone();
+    let step_ip = ip.clone();
+    let step_relay = relay_url.clone();
+    let bootstrap = client.poll_bootstrap(&relay_url, &bootstrap_secret, cancelled, || {
+        on_step(DeployStep::WaitingForServer {
+            droplet_id: step_id,
+            name: step_name.clone(),
+            ip: step_ip.clone(),
+            relay_url: step_relay.clone(),
+        });
+    })?;
+
+    on_step(DeployStep::Finishing);
+    Ok(DeployedServer {
+        droplet: active,
+        ip,
+        relay_url,
+        listen_token,
+        bootstrap,
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests;

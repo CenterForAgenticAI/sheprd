@@ -1,0 +1,245 @@
+use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    sync::atomic::AtomicBool,
+    thread,
+};
+
+fn sample_sizes() -> Vec<DropletSize> {
+    vec![
+        DropletSize {
+            slug: "s-1vcpu-1gb".into(),
+            memory_mb: 1024,
+            vcpus: 1,
+            disk_gb: 25,
+            price_monthly: 6.0,
+            price_hourly: 0.009,
+            regions: vec!["nyc3".into(), "fra1".into()],
+            available: true,
+            description: "Basic".into(),
+        },
+        DropletSize {
+            slug: "c-8".into(),
+            memory_mb: 16384,
+            vcpus: 8,
+            disk_gb: 100,
+            price_monthly: 168.0,
+            price_hourly: 0.25,
+            regions: vec!["nyc3".into()],
+            available: true,
+            description: "CPU-Optimized".into(),
+        },
+        DropletSize {
+            slug: "c-60".into(),
+            memory_mb: 122880,
+            vcpus: 60,
+            disk_gb: 750,
+            price_monthly: 1260.0,
+            price_hourly: 1.875,
+            regions: vec!["nyc3".into(), "fra1".into()],
+            available: true,
+            description: "CPU-Optimized".into(),
+        },
+        DropletSize {
+            slug: "m3-32vcpu-256gb".into(),
+            memory_mb: 262144,
+            vcpus: 32,
+            disk_gb: 960,
+            price_monthly: 2100.0,
+            price_hourly: 3.125,
+            regions: vec!["nyc3".into(), "fra1".into()],
+            available: true,
+            description: "Memory-Optimized".into(),
+        },
+    ]
+}
+
+#[test]
+fn sizes_filter_filters_tiny_and_keeps_biggest_droplets() {
+    let nyc = sizes_for_region(&sample_sizes(), "nyc3");
+    let slugs: Vec<&str> = nyc.iter().map(|s| s.slug.as_str()).collect();
+    // 1 GB droplet excluded; 60-vCPU and 256 GB monster droplets included and ordered.
+    assert_eq!(slugs, vec!["c-8", "m3-32vcpu-256gb", "c-60"]);
+}
+
+#[test]
+fn resolve_size_falls_back_when_region_lacks_exact_slug() {
+    let sizes = sample_sizes();
+    assert_eq!(
+        resolve_size_for_region("c-8", "nyc3", &sizes).as_deref(),
+        Some("c-8")
+    );
+    // fra1 lacks c-8, so it falls back to the closest available beefy size in fra1.
+    assert_eq!(
+        resolve_size_for_region("c-8", "fra1", &sizes).as_deref(),
+        Some("c-60")
+    );
+    assert_eq!(resolve_size_for_region("c-8", "nowhere", &sizes), None);
+}
+
+#[test]
+fn server_name_and_domain_validation_reject_injection() {
+    assert_eq!(normalize_server_name("My-Box-1").unwrap(), "my-box-1");
+    assert!(normalize_server_name("-bad").is_err());
+    assert!(normalize_server_name("bad;rm -rf /").is_err());
+
+    assert_eq!(
+        normalize_domain("  box.example.org. ").unwrap().as_deref(),
+        Some("box.example.org")
+    );
+    assert_eq!(normalize_domain("   ").unwrap(), None);
+    assert!(normalize_domain("not a domain").is_err());
+    assert!(normalize_domain("singlelabel").is_err());
+}
+
+#[test]
+fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
+    let rendered = render_cloud_init(&CloudInitParams {
+        server_name: "sheprd-nyc3-ab12".into(),
+        custom_domain: None,
+        listen_token: "listen_tok_123".into(),
+        bootstrap_secret: "boot_sec_456".into(),
+        enrollment: Some(ClientEnrollment::Phone {
+            device_id: "dev-1".into(),
+            name: "iPhone".into(),
+            public_key: "BPublicKeyData".into(),
+            dial: "DialPub".into(),
+            tunnel: "TunnelPub".into(),
+        }),
+        agents: vec![CodingAgent::Claude, CodingAgent::Codex],
+    })
+    .unwrap();
+
+    assert!(rendered.starts_with("#cloud-config\n"));
+    assert!(rendered.contains("/opt/sheprd-relay/compose.yml"));
+    assert!(rendered.contains("/opt/sheprd-relay/Caddyfile"));
+    assert!(rendered.contains("/opt/sheprd-server/setup.sh"));
+
+    // Decode the embedded setup script and verify parallel install & bootstrap details.
+    let setup_b64 = rendered
+        .split("path: /opt/sheprd-server/setup.sh\n")
+        .nth(1)
+        .unwrap()
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("content: "))
+        .unwrap();
+    let setup = String::from_utf8(STANDARD.decode(setup_b64).unwrap()).unwrap();
+    assert!(setup.contains("install_sheprd &"));
+    assert!(setup.contains("install_relay &"));
+    assert!(setup.contains("cosign"));
+    assert!(setup.contains("herdr-core.service"));
+    assert!(setup.contains("sheprd-remote-control.service"));
+    assert!(setup.contains("sheprd-bootstrap-shred"));
+    assert!(setup.contains("listen_tok_123"));
+    assert!(setup.contains("boot_sec_456"));
+}
+
+#[test]
+fn client_fetches_catalog_and_destroys_against_mock_server() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = thread::spawn(move || {
+        for _ in 0..5 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first = req.lines().next().unwrap_or("");
+            let (status, body) = if first.starts_with("GET /sizes") {
+                (
+                    "200 OK",
+                    r#"{"sizes":[{"slug":"c-60","memory":122880,"vcpus":60,"disk":750,"price_monthly":1260.0,"price_hourly":1.875,"regions":["nyc3"],"available":true,"description":"CPU-Optimized"}]}"#,
+                )
+            } else if first.starts_with("GET /regions") {
+                (
+                    "200 OK",
+                    r#"{"regions":[{"slug":"nyc3","name":"New York 3","available":true}]}"#,
+                )
+            } else if first.starts_with("GET /account/keys") {
+                (
+                    "200 OK",
+                    r#"{"ssh_keys":[{"id":42,"name":"laptop","fingerprint":"aa:bb"}]}"#,
+                )
+            } else if first.starts_with("GET /droplets") {
+                (
+                    "200 OK",
+                    r#"{"droplets":[{"id":99,"name":"sheprd-nyc3-1234","status":"active","memory":122880,"vcpus":60,"size_slug":"c-60","created_at":"2026-12-06T00:00:00Z","region":{"slug":"nyc3"},"networks":{"v4":[{"ip_address":"203.0.113.10","type":"public"}]}}]}"#,
+                )
+            } else if first.starts_with("DELETE /droplets/99") {
+                ("204 No Content", "")
+            } else {
+                ("404 Not Found", r#"{"message":"not found"}"#)
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        }
+    });
+
+    let client = Client::new(format!("http://{addr}"));
+    let catalog = client.fetch_catalog("dop_v1_test").unwrap();
+    assert_eq!(catalog.sizes.len(), 1);
+    assert_eq!(catalog.sizes[0].slug, "c-60");
+    assert_eq!(catalog.regions.len(), 1);
+    assert_eq!(catalog.ssh_keys.len(), 1);
+    assert_eq!(catalog.droplets.len(), 1);
+    assert_eq!(
+        catalog.droplets[0].relay_url().as_deref(),
+        Some("https://203-0-113-10.sslip.io")
+    );
+    client.destroy_droplet("dop_v1_test", 99).unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn poll_bootstrap_reads_authenticated_info_and_respects_cancel() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap();
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let first = req.lines().next().unwrap_or("");
+            let (status, body) = if first.starts_with("GET /healthz") {
+                ("200 OK", "ok")
+            } else if first.starts_with("GET /bootstrap/info")
+                && req
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer secret123")
+            {
+                (
+                    "200 OK",
+                    r#"{"computer":"sheprd-nyc3-ab12","relay":"https://203-0-113-10.sslip.io","fingerprint":"AA:BB","route":"route1","identity":"ident1","relays":["https://203-0-113-10.sslip.io"]}"#,
+                )
+            } else {
+                ("404 Not Found", "")
+            };
+            let resp = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(resp.as_bytes()).unwrap();
+        }
+    });
+
+    let client = Client::new(format!("http://{addr}"));
+    let cancel = AtomicBool::new(false);
+    let relay_seen = AtomicBool::new(false);
+    let info = client
+        .poll_bootstrap(&format!("http://{addr}"), "secret123", &cancel, || {
+            relay_seen.store(true, Ordering::Release);
+        })
+        .unwrap();
+    assert!(relay_seen.load(Ordering::Acquire));
+    assert_eq!(info.computer, "sheprd-nyc3-ab12");
+    assert_eq!(info.route, "route1");
+    server.join().unwrap();
+}

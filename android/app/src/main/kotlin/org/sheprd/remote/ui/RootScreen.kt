@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.sheprd.model.PaneKey
@@ -61,6 +62,8 @@ import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.chat.ChatScreen
 import org.sheprd.remote.ui.github.PullRequestsScreen
 import org.sheprd.remote.ui.home.HomeScreen
+import org.sheprd.remote.SheprdApp
+import org.sheprd.remote.ui.deploy.ServerDeploySheet
 import org.sheprd.remote.ui.pairing.PairSheet
 import org.sheprd.remote.ui.settings.SettingsPage
 import org.sheprd.remote.ui.settings.SettingsScreen
@@ -116,6 +119,7 @@ fun RootScreen(
     var settingsPage by remember { mutableStateOf(SettingsPage.HUB) }
     var detailStack by remember { mutableStateOf<List<DetailRoute>>(emptyList()) }
     var showPair by remember { mutableStateOf(false) }
+    var showDeployServer by remember { mutableStateOf(false) }
     var showVoice by remember { mutableStateOf(false) }
     var newWorkspaceTarget by remember { mutableStateOf<Pair<String?, String?>?>(null) }
     var newProjectDevice by remember { mutableStateOf<String?>(null) }
@@ -245,6 +249,7 @@ fun RootScreen(
                             onOpenWorkspace = { k -> detailStack = listOf(DetailRoute.Workspace(k)) },
                             onOpenComputer = { d -> detailStack = listOf(DetailRoute.Computer(d)) },
                             onOpenPair = { showPair = true },
+                            onOpenDeployServer = { showDeployServer = true },
                             onOpenVoice = { showVoice = true },
                             onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
                             onNewProject = { d -> newProjectDevice = d },
@@ -329,6 +334,7 @@ fun RootScreen(
                             onOpenWorkspace = { k -> push(DetailRoute.Workspace(k)) },
                             onOpenComputer = { d -> push(DetailRoute.Computer(d)) },
                             onOpenPair = { showPair = true },
+                            onOpenDeployServer = { showDeployServer = true },
                             onOpenVoice = { showVoice = true },
                             onNewWorkspace = { d, f -> newWorkspaceTarget = d to f },
                             onNewProject = { d -> newProjectDevice = d },
@@ -341,7 +347,20 @@ fun RootScreen(
     }
 
     if (showPair) {
-        PairSheet(fleet = fleet, onDismiss = { showPair = false })
+        PairSheet(
+            fleet = fleet,
+            onDismiss = { showPair = false },
+            onOpenDeployServer = { showDeployServer = true },
+        )
+    }
+
+    if (showDeployServer) {
+        val context = LocalContext.current
+        val deployController = remember(context) { SheprdApp.from(context).serverDeploy }
+        ServerDeploySheet(
+            controller = deployController,
+            onDismiss = { showDeployServer = false },
+        )
     }
 
     if (showVoice) {
@@ -378,6 +397,7 @@ private fun TabRootContent(
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenComputer: (String) -> Unit,
     onOpenPair: () -> Unit,
+    onOpenDeployServer: () -> Unit,
     onOpenVoice: () -> Unit,
     onNewWorkspace: (String?, String?) -> Unit,
     onNewProject: (String) -> Unit,
@@ -413,6 +433,7 @@ private fun TabRootContent(
             activity = activity,
             initialPage = settingsPage,
             onOpenPair = onOpenPair,
+            onOpenDeployServer = onOpenDeployServer,
             onOpenComputer = onOpenComputer,
         )
     }

@@ -189,6 +189,7 @@ pub(super) enum Section {
     #[cfg(target_os = "macos")]
     Machines,
     RemoteControl,
+    ServerDeploy,
     Fleet,
     Labs,
     Configuration,
@@ -198,6 +199,7 @@ impl Section {
     pub(super) fn name(self) -> &'static str {
         match self {
             Self::Fleet => "fleet",
+            Self::ServerDeploy => "server-deploy",
             Self::Tabs => "tabs",
             Self::TextShortcuts => "text-shortcuts",
             _ => self
@@ -228,6 +230,7 @@ impl Section {
         #[cfg(target_os = "macos")]
         Self::Machines,
         Self::RemoteControl,
+        Self::ServerDeploy,
         Self::Fleet,
         Self::Labs,
         Self::Configuration,
@@ -246,7 +249,7 @@ impl Section {
             Self::CloudDevices => Pane::Cloud,
             #[cfg(target_os = "macos")]
             Self::Machines => Pane::Machines,
-            Self::RemoteControl => Pane::Remote,
+            Self::RemoteControl | Self::ServerDeploy => Pane::Remote,
             Self::Fleet => Pane::Fleet,
             Self::Labs => Pane::Labs,
             Self::Configuration => Pane::Configuration,
@@ -284,6 +287,7 @@ impl Section {
             #[cfg(target_os = "macos")]
             Self::Machines => "settings-section-machines",
             Self::RemoteControl => "settings-section-remote-control",
+            Self::ServerDeploy => "server-deploy-section",
             Self::Fleet => "settings-fleet-section",
             Self::Labs => "settings-section-labs",
             Self::Configuration => "settings-section-configuration",
@@ -309,6 +313,7 @@ impl Section {
             #[cfg(target_os = "macos")]
             Self::Machines => "settings-lead-machines",
             Self::RemoteControl => "settings-lead-remote-control",
+            Self::ServerDeploy => "server-deploy-lead",
             Self::Fleet => "settings-fleet-lead",
             Self::Labs => "settings-lead-labs",
             Self::Configuration => "settings-lead-configuration",
@@ -338,6 +343,7 @@ impl Section {
             #[cfg(target_os = "macos")]
             Self::Machines => "icons/computer.svg",
             Self::RemoteControl => "icons/phone.svg",
+            Self::ServerDeploy => "icons/globe.svg",
             Self::Fleet => "icons/link.svg",
             Self::Labs => "icons/sparkles.svg",
             Self::Configuration => "icons/file.svg",

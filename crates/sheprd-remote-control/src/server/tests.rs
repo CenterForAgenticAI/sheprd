@@ -19,6 +19,7 @@ mod push_relay_revoke;
 mod push_status;
 mod push_status_verb;
 mod relay_enroll;
+mod relay_info_verb;
 mod relay_options;
 mod shutdown;
 mod test_push;

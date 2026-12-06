@@ -5,7 +5,10 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 use sheprd_remote_control::{
-    app::{enroll, favorites, presence, push_status, read, relay_enroll, share, shortcuts, tags},
+    app::{
+        enroll, favorites, presence, push_status, read, relay_enroll, relay_info, share, shortcuts,
+        tags,
+    },
     control::{self, DeviceId},
     desktop, fleet,
     server::{self, FleetAction, Invocation},
@@ -34,6 +37,12 @@ fn main() -> ExitCode {
             // as unknown, as it does an older build that refuses the verb.
             return host(state_dir, |state_dir| match push_status::read(state_dir) {
                 Some(status) => print_json(&status),
+                None => Ok(()),
+            });
+        }
+        Ok(Invocation::RelayInfo { state_dir }) => {
+            return host(state_dir, |state_dir| match relay_info::read(state_dir) {
+                Some(report) => print_json(&report),
                 None => Ok(()),
             });
         }

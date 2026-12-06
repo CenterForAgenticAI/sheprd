@@ -1,0 +1,649 @@
+//! Fast parallel Ubuntu 24.04 cloud-init generator that deploys full Sheprd
+//! (`herdr-core` + `sheprd-acp` + `sheprd-remote-control`) alongside a private
+//! cosign-verified `sheprd-relay` + Caddy HTTPS/QUIC proxy on a DigitalOcean
+//! droplet. Private client keys never leave the user's device; only public
+//! keys enter cloud-init.
+
+use super::{
+    error::{Error, Result},
+    sizes::CodingAgent,
+};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+
+/// Pinned Caddy image digest (kept in step with `deploy/relay/compose.yml`).
+pub const CADDY_IMAGE: &str =
+    "caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0";
+/// Pinned cosign release and per-architecture SHA-256 (matching `deploy/relay/cloud-init.yml`).
+pub const COSIGN_VERSION: &str = "v2.6.5";
+pub const COSIGN_SHA256_AMD64: &str =
+    "c3b4f5410e608af03a5eb0aaac84a4313d8da131248e08ff1759ac70c79d1644";
+pub const COSIGN_SHA256_ARM64: &str =
+    "426193b4c5da4d4d643e822f48fe0cc8a476ca1782a272704831f5a0cef716d7";
+
+/// Pre-enrollment public keys for a desktop (SSH-over-relay) or phone client.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClientEnrollment {
+    Desktop {
+        name: String,
+        dial: String,
+        tunnel: String,
+        ssh_key: String,
+    },
+    Phone {
+        device_id: String,
+        name: String,
+        public_key: String,
+        dial: String,
+        tunnel: String,
+    },
+}
+
+/// Inputs to render one droplet's cloud-init user data.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CloudInitParams {
+    pub server_name: String,
+    pub custom_domain: Option<String>,
+    pub listen_token: String,
+    pub bootstrap_secret: String,
+    pub enrollment: Option<ClientEnrollment>,
+    pub agents: Vec<CodingAgent>,
+}
+
+/// Validates and normalizes a server hostname (RFC 1123 label).
+pub fn normalize_server_name(raw: &str) -> Result<String> {
+    let name = raw.trim().to_ascii_lowercase();
+    let valid = !name.is_empty()
+        && name.len() <= 63
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    if !valid {
+        return Err(Error::InvalidName(raw.to_owned()));
+    }
+    Ok(name)
+}
+
+/// Validates an optional DNS domain name.
+pub fn normalize_domain(raw: &str) -> Result<Option<String>> {
+    let trimmed = raw.trim().trim_matches('.').to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let labels: Vec<&str> = trimmed.split('.').collect();
+    let valid = trimmed.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        });
+    if !valid {
+        return Err(Error::InvalidDomain(raw.to_owned()));
+    }
+    Ok(Some(trimmed))
+}
+
+/// Generates 32 random bytes encoded as base64url without padding (43 safe ASCII chars).
+pub fn random_secret() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(Error::Entropy)?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
+
+/// Generates a default server hostname like `sheprd-nyc3-4f2a`.
+pub fn default_server_name(region: &str) -> Result<String> {
+    let mut bytes = [0u8; 2];
+    getrandom::fill(&mut bytes).map_err(Error::Entropy)?;
+    let suffix = format!("{:02x}{:02x}", bytes[0], bytes[1]);
+    let clean_region: String = region
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let region_part = if clean_region.is_empty() {
+        "cloud"
+    } else {
+        clean_region.as_str()
+    };
+    Ok(format!("sheprd-{region_part}-{suffix}"))
+}
+
+fn render_compose() -> String {
+    format!(
+        r#"name: sheprd-relay
+
+services:
+  relay:
+    image: ${{RELAY_IMAGE:-ghcr.io/sheprd-labs/sheprd-relay:latest}}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RELAY_BEHIND_PROXY: "1"
+      RELAY_PUBLIC_HOST: ${{RELAY_DOMAIN:?set RELAY_DOMAIN}}
+      RELAY_QUIC_PORT: "443"
+      RELAY_BAN_FILE: /bans/list
+      RELAY_QUIC_IDENTITY_DIR: /quic
+    ports:
+      - "443:8443/udp"
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./bans:/bans:ro
+      - ./quic:/quic
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ulimits:
+      nofile: {{ soft: 65536, hard: 65536 }}
+    logging:
+      driver: local
+      options: {{ max-size: "10m", max-file: "3" }}
+
+  caddy:
+    image: {CADDY_IMAGE}
+    restart: unless-stopped
+    depends_on: [relay]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      RELAY_DOMAIN: ${{RELAY_DOMAIN:?set RELAY_DOMAIN}}
+      BOOTSTRAP_SECRET: ${{BOOTSTRAP_SECRET:?set BOOTSTRAP_SECRET}}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./bootstrap:/bootstrap:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  caddy-data:
+  caddy-config:
+"#
+    )
+}
+
+fn render_caddyfile() -> &'static str {
+    r#"{
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$RELAY_DOMAIN} {
+	@dashboard path /dashboard*
+	encode @dashboard zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	header /healthz Access-Control-Allow-Origin "*"
+	@bootstrap {
+		path /bootstrap/info
+		header Authorization "Bearer {$BOOTSTRAP_SECRET}"
+	}
+	handle @bootstrap {
+		header Cache-Control "no-store"
+		header Content-Type "application/json"
+		rewrite * /info.json
+		root * /bootstrap
+		file_server
+	}
+	handle /bootstrap* {
+		respond 404
+	}
+	reverse_proxy relay:8080
+}
+"#
+}
+
+fn render_agents_script(agents: &[CodingAgent]) -> String {
+    let mut script = String::from(
+        "#!/bin/bash\nset -uo pipefail\nexport HOME=/home/sheprd\nexport PATH=\"$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin\"\n",
+    );
+    let needs_npm = agents
+        .iter()
+        .any(|a| matches!(a, CodingAgent::Codex | CodingAgent::Gemini));
+    if needs_npm {
+        script.push_str(
+            "if ! command -v npm >/dev/null 2>&1; then\n  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash - && sudo apt-get install -y --no-install-recommends nodejs || true\nfi\n",
+        );
+    }
+    for agent in agents {
+        match agent {
+            CodingAgent::Claude => script.push_str(
+                "if ! command -v claude >/dev/null 2>&1; then curl -fsSL https://claude.ai/install.sh | bash || true; fi\n",
+            ),
+            CodingAgent::Codex => script.push_str(
+                "if ! command -v codex >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sudo npm install -g @openai/codex || true; fi\n",
+            ),
+            CodingAgent::Gemini => script.push_str(
+                "if ! command -v gemini >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sudo npm install -g @google/gemini-cli || true; fi\n",
+            ),
+            CodingAgent::OpenCode => script.push_str(
+                "if ! command -v opencode >/dev/null 2>&1; then curl -fsSL https://opencode.ai/install | bash || true; fi\n",
+            ),
+        }
+    }
+    script
+}
+
+fn render_enrollment_json(enrollment: &Option<ClientEnrollment>) -> Result<String> {
+    let value = match enrollment {
+        Some(ClientEnrollment::Desktop {
+            name,
+            dial,
+            tunnel,
+            ssh_key,
+        }) => serde_json::json!({
+            "kind": "desktop",
+            "name": name,
+            "via": "DigitalOcean",
+            "dial": dial,
+            "tunnel": tunnel,
+            "ssh_key": ssh_key,
+        }),
+        Some(ClientEnrollment::Phone {
+            device_id,
+            name,
+            public_key,
+            dial,
+            tunnel,
+        }) => serde_json::json!({
+            "kind": "phone",
+            "device_id": device_id,
+            "name": name,
+            "public_key": public_key,
+            "dial": dial,
+            "tunnel": tunnel,
+        }),
+        None => serde_json::json!({ "kind": "none" }),
+    };
+    serde_json::to_string(&value).map_err(|error| Error::Format(error.to_string()))
+}
+
+/// Renders the complete `#cloud-config` user data for a fast, full Sheprd +
+/// relay Ubuntu 24.04 DigitalOcean droplet.
+pub fn render_cloud_init(params: &CloudInitParams) -> Result<String> {
+    let server_name = normalize_server_name(&params.server_name)?;
+    let domain = params
+        .custom_domain
+        .as_deref()
+        .map(normalize_domain)
+        .transpose()?
+        .flatten()
+        .unwrap_or_default();
+    let pinned = crate::core_install::pinned()?;
+    let core_amd64 = pinned
+        .targets
+        .get("linux-x86_64")
+        .ok_or(crate::core_install::Error::NoPinnedBuild("linux-x86_64"))?;
+    let core_arm64 = pinned
+        .targets
+        .get("linux-aarch64")
+        .ok_or(crate::core_install::Error::NoPinnedBuild("linux-aarch64"))?;
+
+    let compose_b64 = STANDARD.encode(render_compose().as_bytes());
+    let caddyfile_b64 = STANDARD.encode(render_caddyfile().as_bytes());
+    let enroll_b64 = STANDARD.encode(render_enrollment_json(&params.enrollment)?.as_bytes());
+    let agents_b64 = STANDARD.encode(render_agents_script(&params.agents).as_bytes());
+
+    let setup_script = format!(
+        r#"#!/bin/bash
+set -euo pipefail
+export HOME=/root
+export DEBIAN_FRONTEND=noninteractive
+
+SERVER_NAME='{server_name}'
+CUSTOM_DOMAIN='{domain}'
+LISTEN_TOKEN='{listen_token}'
+BOOTSTRAP_SECRET='{bootstrap_secret}'
+CORE_AMD64_URL='{core_amd64_url}'
+CORE_AMD64_SHA='{core_amd64_sha}'
+CORE_ARM64_URL='{core_arm64_url}'
+CORE_ARM64_SHA='{core_arm64_sha}'
+COSIGN_VERSION='{COSIGN_VERSION}'
+COSIGN_SHA256_AMD64='{COSIGN_SHA256_AMD64}'
+COSIGN_SHA256_ARM64='{COSIGN_SHA256_ARM64}'
+
+hostnamectl set-hostname "$SERVER_NAME" || hostname "$SERVER_NAME" || true
+if [ -n "$CUSTOM_DOMAIN" ]; then
+  DOMAIN="$CUSTOM_DOMAIN"
+else
+  IP=$(curl -fsS http://169.254.169.254/metadata/v1/interfaces/public/0/ipv4/address)
+  DOMAIN="$(echo "$IP" | tr . -).sslip.io"
+fi
+RELAY_URL="https://${{DOMAIN}}"
+ARCH=$(dpkg --print-architecture)
+case "$ARCH" in
+  amd64)
+    RUST_TARGET="x86_64-unknown-linux-musl"
+    CORE_URL="$CORE_AMD64_URL"
+    CORE_SHA="$CORE_AMD64_SHA"
+    COSIGN_SHA="$COSIGN_SHA256_AMD64"
+    ;;
+  arm64)
+    RUST_TARGET="aarch64-unknown-linux-musl"
+    CORE_URL="$CORE_ARM64_URL"
+    CORE_SHA="$CORE_ARM64_SHA"
+    COSIGN_SHA="$COSIGN_SHA256_ARM64"
+    ;;
+  *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;;
+esac
+
+install_sheprd() {{
+  id -u sheprd >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo sheprd
+  echo 'sheprd ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-sheprd
+  chmod 440 /etc/sudoers.d/90-sheprd
+  mkdir -p /home/sheprd/projects /home/sheprd/.local/bin /home/sheprd/.local/state/sheprd/remote/relay /home/sheprd/.ssh
+  if [ -f /root/.ssh/authorized_keys ] && [ ! -f /home/sheprd/.ssh/authorized_keys ]; then
+    cp /root/.ssh/authorized_keys /home/sheprd/.ssh/authorized_keys
+  fi
+  chmod 700 /home/sheprd/.ssh /home/sheprd/.local/state/sheprd/remote /home/sheprd/.local/state/sheprd/remote/relay
+  [ -f /home/sheprd/.ssh/authorized_keys ] && chmod 600 /home/sheprd/.ssh/authorized_keys
+  chown -R sheprd:sheprd /home/sheprd
+  loginctl enable-linger sheprd || true
+
+  WORK=$(mktemp -d)
+  trap 'rm -rf "$WORK"' RETURN
+
+  # Resolve latest release version via redirect (no GitHub API rate limit).
+  LATEST_URL=$(curl -fsSLI -o /dev/null -w '%{{url_effective}}' https://github.com/sheprd-labs/sheprd/releases/latest)
+  TAG="${{LATEST_URL##*/}}"
+  VER="${{TAG#v}}"
+  BASE="https://github.com/sheprd-labs/sheprd/releases/download/${{TAG}}"
+  RC_BIN="sheprd-remote-control-${{VER}}-${{RUST_TARGET}}"
+  ACP_TGZ="sheprd-acp-${{VER}}-linux-musl.tar.gz"
+
+  curl -fsSL "$CORE_URL" -o "$WORK/herdr-core.tar.gz" &
+  P1=$!
+  curl -fsSL "$BASE/SHA256SUMS" -o "$WORK/SHA256SUMS" &
+  P2=$!
+  curl -fsSL "$BASE/$RC_BIN" -o "$WORK/$RC_BIN" &
+  P3=$!
+  curl -fsSL "$BASE/$ACP_TGZ" -o "$WORK/$ACP_TGZ" &
+  P4=$!
+  wait "$P1" "$P2" "$P3" "$P4"
+
+  echo "$CORE_SHA  $WORK/herdr-core.tar.gz" | sha256sum -c --status
+  (cd "$WORK" && grep -E "  (${{RC_BIN}}|${{ACP_TGZ}})$" SHA256SUMS | sha256sum -c --status)
+
+  tar -xzf "$WORK/herdr-core.tar.gz" -C "$WORK" herdr-core
+  install -m 755 "$WORK/herdr-core" /usr/local/bin/herdr-core
+  ln -sf /usr/local/bin/herdr-core /usr/local/bin/hc
+  install -m 755 "$WORK/$RC_BIN" /usr/local/bin/sheprd-remote-control
+  ln -sf /usr/local/bin/sheprd-remote-control /usr/local/bin/herdr-remote-control
+
+  mkdir -p "$WORK/acp"
+  tar -xzf "$WORK/$ACP_TGZ" -C "$WORK/acp"
+  ACP_FOUND=$(find "$WORK/acp" -type f -name "sheprd-acp*${{RUST_TARGET}}*" -o -type f -name "sheprd-acp" | head -n 1)
+  if [ -n "$ACP_FOUND" ]; then
+    install -m 755 "$ACP_FOUND" /usr/local/bin/sheprd-acp
+  fi
+
+  STATE_DIR="/home/sheprd/.local/state/sheprd/remote"
+  python3 - "$STATE_DIR" "$RELAY_URL" "$LISTEN_TOKEN" <<'PY'
+import json, os, sys, time
+state_dir, relay_url, listen_token = sys.argv[1:4]
+tokens_path = os.path.join(state_dir, "relay", "tokens.json")
+with open(tokens_path, "w") as f:
+    json.dump({{"tokens": {{relay_url: listen_token}}}}, f)
+os.chmod(tokens_path, 0o600)
+with open("/opt/sheprd-server/enrollment.json") as f:
+    enroll = json.load(f)
+if enroll.get("kind") == "phone":
+    now_ms = int(time.time() * 1000)
+    devices = {{
+        "version": 1,
+        "devices": [{{
+            "id": enroll["device_id"],
+            "name": enroll["name"],
+            "public_key": enroll["public_key"],
+            "created_ms": now_ms,
+            "via": "DigitalOcean",
+            "relay": {{"dial": enroll["dial"], "tunnel": enroll["tunnel"]}},
+            "relay_ms": now_ms,
+            "share_github": False,
+        }}],
+    }}
+    dev_path = os.path.join(state_dir, "devices.json")
+    with open(dev_path, "w") as f:
+        json.dump(devices, f)
+    os.chmod(dev_path, 0o600)
+PY
+  chown -R sheprd:sheprd "$STATE_DIR"
+
+  cat > /etc/systemd/system/herdr-core.service <<'UNIT'
+[Unit]
+Description=Herdr Core Daemon
+After=network-online.target
+
+[Service]
+Type=simple
+User=sheprd
+Group=sheprd
+WorkingDirectory=/home/sheprd/projects
+Environment=HOME=/home/sheprd
+Environment=PATH=/home/sheprd/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/herdr-core serve
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+  cat > /etc/systemd/system/sheprd-remote-control.service <<UNIT
+[Unit]
+Description=Sheprd Remote Control Daemon
+After=network-online.target herdr-core.service
+
+[Service]
+Type=simple
+User=sheprd
+Group=sheprd
+WorkingDirectory=/home/sheprd/projects
+Environment=HOME=/home/sheprd
+Environment=PATH=/home/sheprd/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/local/bin/sheprd-remote-control serve --state-dir /home/sheprd/.local/state/sheprd/remote --port 7443 --bind 127.0.0.1 --relay ${{RELAY_URL}}
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+  systemctl daemon-reload
+  systemctl enable --now herdr-core.service sheprd-remote-control.service
+
+  for _ in $(seq 1 80); do
+    if [ -S "$STATE_DIR/control.sock" ] && [ -f "$STATE_DIR/tls/ca.pem" ]; then
+      break
+    fi
+    sleep 0.25
+  done
+}}
+
+install_relay() {{
+  sysctl --system >/dev/null 2>&1 || true
+  ufw default deny incoming >/dev/null 2>&1 || true
+  ufw allow 22/tcp >/dev/null 2>&1 || true
+  ufw allow 80/tcp >/dev/null 2>&1 || true
+  ufw allow 443/tcp >/dev/null 2>&1 || true
+  ufw allow 443/udp >/dev/null 2>&1 || true
+  ufw --force enable >/dev/null 2>&1 || true
+
+  apt-get update -qq
+  apt-get install -y --no-install-recommends docker.io docker-compose-v2 git tmux
+  systemctl enable --now docker
+
+  cd /opt/sheprd-relay
+  umask 077
+  DASH_TOKEN=$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n')
+  printf 'RELAY_DASHBOARD_TOKEN=%s\nRELAY_LISTEN_TOKEN=%s\n' "$DASH_TOKEN" "$LISTEN_TOKEN" > .env
+  printf 'https://%s/dashboard\naccess token: %s\nlisten token: %s\n' "$DOMAIN" "$DASH_TOKEN" "$LISTEN_TOKEN" > /root/sheprd-relay-login.txt
+  (umask 022; mkdir -p bans bootstrap; [ -f bans/list ] || printf '# One address or range per line\n' > bans/list)
+  chmod 755 bans bootstrap
+  chmod 644 bans/list
+  mkdir -p quic
+  chown 65532:65532 quic
+  chmod 700 quic
+
+  COSIGN="/usr/local/bin/cosign-${{COSIGN_VERSION}}"
+  if ! printf '%s  %s\n' "$COSIGN_SHA" "$COSIGN" | sha256sum -c --status 2>/dev/null; then
+    curl -fsSL -o "${{COSIGN}}.dl" "https://github.com/sigstore/cosign/releases/download/${{COSIGN_VERSION}}/cosign-linux-${{ARCH}}"
+    printf '%s  %s\n' "$COSIGN_SHA" "${{COSIGN}}.dl" | sha256sum -c --status
+    chmod 755 "${{COSIGN}}.dl"
+    mv "${{COSIGN}}.dl" "$COSIGN"
+  fi
+
+  IMAGE_REPO="ghcr.io/sheprd-labs/sheprd-relay"
+  PAYLOAD=$("$COSIGN" verify "${{IMAGE_REPO}}:latest" \
+    --certificate-identity-regexp '^https://github\.com/sheprd-labs/(sheprd|relay)/\.github/workflows/relay-image\.yml@refs/heads/main$' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com)
+  DIGEST=$(python3 -c 'import json,sys; d=json.load(sys.stdin); s=sorted({{x["critical"]["image"]["docker-manifest-digest"] for x in d}}); print(s[0] if len(s)==1 else "")' <<<"$PAYLOAD")
+  if ! printf '%s' "$DIGEST" | grep -Eqx 'sha256:[0-9a-f]{{64}}'; then
+    echo "sheprd-relay cosign verification failed" >&2
+    exit 1
+  fi
+  VERIFIED="${{IMAGE_REPO}}@${{DIGEST}}"
+  printf 'RELAY_DOMAIN=%s\nRELAY_IMAGE=%s\nBOOTSTRAP_SECRET=%s\n' "$DOMAIN" "$VERIFIED" "$BOOTSTRAP_SECRET" > compose.env
+  chmod 600 compose.env
+  RELAY_IMAGE="$VERIFIED" docker compose --env-file compose.env up -d
+}}
+
+install_sheprd &
+PID_SHEPRD=$!
+install_relay &
+PID_RELAY=$!
+wait "$PID_SHEPRD"
+wait "$PID_RELAY"
+
+# Finalize bootstrap info once both Sheprd and the relay are up.
+STATE_DIR="/home/sheprd/.local/state/sheprd/remote"
+FINGERPRINT=$(openssl x509 -in "$STATE_DIR/tls/ca.pem" -noout -fingerprint -sha256 | sed 's/.*=//')
+DESKTOP_JSON="null"
+ENROLL_KIND=$(python3 -c 'import json; print(json.load(open("/opt/sheprd-server/enrollment.json")).get("kind","none"))')
+if [ "$ENROLL_KIND" = "desktop" ]; then
+  DESKTOP_JSON=$(sudo -u sheprd /usr/local/bin/sheprd-remote-control desktop-enroll --state-dir "$STATE_DIR" < /opt/sheprd-server/enrollment.json)
+fi
+
+RELAY_INFO_JSON=$(sudo -u sheprd /usr/local/bin/sheprd-remote-control relay-info --state-dir "$STATE_DIR" 2>/dev/null || true)
+if [ -z "$RELAY_INFO_JSON" ] && [ "$DESKTOP_JSON" = "null" ]; then
+  # Compatibility path for published binaries before `relay-info`:
+  # probe route & identity via one ephemeral desktop-enroll, then immediately revoke it.
+  PROBE_DIR=$(mktemp -d)
+  ssh-keygen -q -t ed25519 -N "" -f "$PROBE_DIR/id"
+  PROBE_PUB=$(cut -d' ' -f1-2 "$PROBE_DIR/id.pub")
+  PROBE_IN=$(python3 - "$PROBE_PUB" <<'PY'
+import base64, json, os, sys
+from subprocess import check_output
+# Ephemeral P-256 compressed pubkey + random 32-byte X25519 pubkey for probe only.
+pem = check_output(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"])
+der = check_output(["openssl", "ec", "-pubout", "-conv_form", "compressed", "-outform", "DER"], input=pem)
+dial = base64.urlsafe_b64encode(der[-33:]).rstrip(b"=").decode()
+tunnel = base64.urlsafe_b64encode(os.urandom(32)).rstrip(b"=").decode()
+print(json.dumps({{"name": "bootstrap-probe", "via": "bootstrap", "dial": dial, "tunnel": tunnel, "ssh_key": sys.argv[1]}}))
+PY
+)
+  RELAY_INFO_JSON=$(printf '%s' "$PROBE_IN" | sudo -u sheprd /usr/local/bin/sheprd-remote-control desktop-enroll --state-dir "$STATE_DIR")
+  PROBE_ID=$(python3 - "$STATE_DIR/devices.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+ids = [x["id"] for x in d.get("devices", []) if x.get("name") == "bootstrap-probe"]
+print(ids[-1] if ids else "")
+PY
+)
+  if [ -n "$PROBE_ID" ]; then
+    sudo -u sheprd /usr/local/bin/sheprd-remote-control revoke --state-dir "$STATE_DIR" --device "$PROBE_ID" || true
+  fi
+  rm -rf "$PROBE_DIR"
+fi
+
+python3 - "$SERVER_NAME" "$RELAY_URL" "$FINGERPRINT" "$DESKTOP_JSON" "$RELAY_INFO_JSON" <<'PY'
+import json, os, sys
+computer, relay_url, fingerprint, desktop_raw, relay_raw = sys.argv[1:6]
+enroll = json.load(open("/opt/sheprd-server/enrollment.json"))
+desktop = json.loads(desktop_raw) if desktop_raw != "null" else None
+rinfo = json.loads(relay_raw) if relay_raw.strip() else (desktop or {{}})
+payload = {{
+    "computer": rinfo.get("computer") or computer,
+    "relay": relay_url,
+    "fingerprint": rinfo.get("fingerprint") or fingerprint,
+    "route": rinfo.get("route", ""),
+    "identity": rinfo.get("identity", ""),
+    "relays": rinfo.get("relays") or [relay_url],
+    "device": enroll.get("device_id") if enroll.get("kind") == "phone" else None,
+    "desktop": desktop,
+}}
+tmp = "/opt/sheprd-relay/bootstrap/info.json.tmp"
+dst = "/opt/sheprd-relay/bootstrap/info.json"
+with open(tmp, "w") as f:
+    json.dump(payload, f)
+os.chmod(tmp, 0o644)
+os.replace(tmp, dst)
+PY
+
+# Auto-shred bootstrap metadata after 30 minutes.
+systemd-run --unit=sheprd-bootstrap-shred --on-active=30m /bin/sh -c 'rm -rf /opt/sheprd-relay/bootstrap /opt/sheprd-server/enrollment.json' || true
+
+# Install coding agents asynchronously so the server is already live & usable.
+if [ -s /opt/sheprd-server/install-agents.sh ]; then
+  nohup sudo -u sheprd /opt/sheprd-server/install-agents.sh >/var/log/sheprd-agents.log 2>&1 &
+fi
+"#,
+        listen_token = params.listen_token,
+        bootstrap_secret = params.bootstrap_secret,
+        core_amd64_url = core_amd64.url,
+        core_amd64_sha = core_amd64.sha256,
+        core_arm64_url = core_arm64.url,
+        core_arm64_sha = core_arm64.sha256,
+    );
+    let setup_b64 = STANDARD.encode(setup_script.as_bytes());
+
+    Ok(format!(
+        r#"#cloud-config
+write_files:
+  - path: /etc/sysctl.d/90-sheprd-relay.conf
+    permissions: "0644"
+    content: |
+      net.core.rmem_max = 7500000
+      net.core.wmem_max = 7500000
+  - path: /opt/sheprd-relay/compose.yml
+    permissions: "0644"
+    encoding: b64
+    content: {compose_b64}
+  - path: /opt/sheprd-relay/Caddyfile
+    permissions: "0644"
+    encoding: b64
+    content: {caddyfile_b64}
+  - path: /opt/sheprd-server/enrollment.json
+    permissions: "0600"
+    encoding: b64
+    content: {enroll_b64}
+  - path: /opt/sheprd-server/install-agents.sh
+    permissions: "0755"
+    encoding: b64
+    content: {agents_b64}
+  - path: /opt/sheprd-server/setup.sh
+    permissions: "0700"
+    encoding: b64
+    content: {setup_b64}
+
+runcmd:
+  - /opt/sheprd-server/setup.sh
+"#
+    ))
+}

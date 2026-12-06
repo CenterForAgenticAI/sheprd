@@ -1,0 +1,83 @@
+import Foundation
+import Testing
+@testable import SheprdRemoteCore
+
+@Suite("ServerDeploy")
+struct ServerDeployTests {
+    private let sampleSizes: [DropletSize] = [
+        .init(slug: "s-1vcpu-1gb", memoryMB: 1024, vcpus: 1, diskGB: 25, priceMonthly: 6, priceHourly: 0.009, regions: ["nyc3"], available: true, description: "Basic"),
+        .init(slug: "c-8", memoryMB: 16384, vcpus: 8, diskGB: 100, priceMonthly: 168, priceHourly: 0.25, regions: ["nyc3"], available: true, description: "CPU-Optimized"),
+        .init(slug: "c-60", memoryMB: 122880, vcpus: 60, diskGB: 750, priceMonthly: 1260, priceHourly: 1.875, regions: ["nyc3", "fra1"], available: true, description: "CPU-Optimized"),
+        .init(slug: "m3-32vcpu-256gb", memoryMB: 262144, vcpus: 32, diskGB: 960, priceMonthly: 2100, priceHourly: 3.125, regions: ["nyc3", "fra1"], available: true, description: "Memory-Optimized"),
+    ]
+
+    @Test func filtersTinyAndIncludesBiggestDroplets() {
+        let nyc = DropletSizing.sizes(in: "nyc3", from: sampleSizes)
+        #expect(nyc.map(\.slug) == ["c-8", "m3-32vcpu-256gb", "c-60"])
+        #expect(nyc.last?.tier == "CPU-Optimized")
+        #expect(nyc[1].tier == "Memory-Optimized")
+    }
+
+    @Test func resolvesFallbackWhenRegionLacksSlug() {
+        #expect(DropletSizing.resolve(desiredSlug: "c-8", in: "nyc3", from: sampleSizes) == "c-8")
+        #expect(DropletSizing.resolve(desiredSlug: "c-8", in: "fra1", from: sampleSizes) == "c-60")
+        #expect(DropletSizing.resolve(desiredSlug: "c-8", in: "missing", from: sampleSizes) == nil)
+    }
+
+    @Test func validatesNameAndDomain() throws {
+        #expect(try ServerCloudInit.normalizeServerName("My-Server-1") == "my-server-1")
+        #expect(throws: ServerCloudInit.ValidationError.self) {
+            try ServerCloudInit.normalizeServerName("bad;name")
+        }
+        #expect(try ServerCloudInit.normalizeDomain(" box.example.org. ") == "box.example.org")
+        #expect(try ServerCloudInit.normalizeDomain("  ") == nil)
+        #expect(throws: ServerCloudInit.ValidationError.self) {
+            try ServerCloudInit.normalizeDomain("singlelabel")
+        }
+    }
+
+    @Test func rendersParallelCloudInitWithPreEnrolledPhone() throws {
+        let rendered = try ServerCloudInit.render(.init(
+            serverName: "sheprd-nyc3-1234",
+            listenToken: "tok_abc",
+            bootstrapSecret: "sec_xyz",
+            phone: .init(
+                deviceID: "dev-phone-1",
+                name: "iPhone",
+                publicKey: "PublicKeyB64",
+                dial: "DialPub",
+                tunnel: "TunnelPub"
+            ),
+            agents: [.claude, .opencode]
+        ))
+        #expect(rendered.hasPrefix("#cloud-config\n"))
+        #expect(rendered.contains("/opt/sheprd-relay/compose.yml"))
+        #expect(rendered.contains("/opt/sheprd-server/setup.sh"))
+
+        let setupLine = try #require(
+            rendered
+                .components(separatedBy: "path: /opt/sheprd-server/setup.sh\n")
+                .dropFirst()
+                .first?
+                .components(separatedBy: "\n")
+                .first(where: { $0.trimmingCharacters(in: .whitespaces).hasPrefix("content: ") })
+        )
+        let b64 = setupLine.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "content: ", with: "")
+        let decoded = try #require(Data(base64Encoded: b64).flatMap { String(data: $0, encoding: .utf8) })
+        #expect(decoded.contains("install_sheprd &"))
+        #expect(decoded.contains("install_relay &"))
+        #expect(decoded.contains("sheprd-bootstrap-shred"))
+        #expect(decoded.contains("tok_abc"))
+        #expect(decoded.contains("sec_xyz"))
+    }
+
+    @Test func decodesBootstrapInfo() throws {
+        let json = """
+        {"computer":"sheprd-nyc3-1234","relay":"https://203-0-113-10.sslip.io","fingerprint":"AA:BB","route":"r1","identity":"i1","relays":["https://203-0-113-10.sslip.io"],"device":"dev-phone-1"}
+        """
+        let info = try JSONDecoder().decode(ServerBootstrapInfo.self, from: Data(json.utf8))
+        #expect(info.computer == "sheprd-nyc3-1234")
+        #expect(info.device == "dev-phone-1")
+        #expect(info.relays == ["https://203-0-113-10.sslip.io"])
+    }
+}

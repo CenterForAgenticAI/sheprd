@@ -1,0 +1,556 @@
+//! Settings > Remote control > Deploy Server: one-click deployment of a full,
+//! persistent Sheprd server (`herdr-core` + `sheprd-acp` + `sheprd-remote-control`)
+//! plus its own private `sheprd-relay` on beefy DigitalOcean droplets (up to the
+//! largest SKUs), with live named steps and automatic desktop + relay registration.
+// i18n: migrated
+
+mod render;
+
+use super::SettingsWindow;
+use crate::{
+    config::remote::{Edit, Relay},
+    i18n::fl,
+    remote::{nearby::desktop, relay_token},
+    search_input::SearchInput,
+    settings_window::Section,
+};
+use gpui::{prelude::*, *};
+use secrecy::ExposeSecret;
+use sheprd_remote::server_deploy::{
+    self, AccountCatalog, Client, ClientEnrollment, CodingAgent, DeployRequest, DeployStep,
+    DeployedServer, DropletRegion, DropletSize, ServerPreset, default_regions, default_server_name,
+    resolve_size_for_region, sizes_for_region,
+};
+use sheprd_remote_control::control::desktop::DesktopEnrolled;
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+pub(super) const DO_TOKENS_URL: &str = "https://cloud.digitalocean.com/account/api/tokens";
+const STEP_POLL: Duration = Duration::from_millis(300);
+
+/// Persistent state of the Deploy Server page while Settings is open.
+pub(in crate::settings_window) struct ServerDeployState {
+    pub(super) token_input: Option<Entity<SearchInput>>,
+    pub(super) name_input: Option<Entity<SearchInput>>,
+    pub(super) domain_input: Option<Entity<SearchInput>>,
+    pub(super) token_saved: bool,
+    pub(super) token_loaded: bool,
+    pub(super) loading_catalog: bool,
+    pub(super) catalog: AccountCatalog,
+    pub(super) preset: ServerPreset,
+    pub(super) selected_size: String,
+    pub(super) show_all_sizes: bool,
+    pub(super) region: String,
+    pub(super) agents: HashSet<CodingAgent>,
+    pub(super) add_relay_to_desktop: bool,
+    pub(super) error: Option<String>,
+    pub(super) deploying: Option<ActiveDeploy>,
+    pub(super) last_deployed: Option<CompletedDeploy>,
+    pub(super) confirming_destroy: Option<u64>,
+    pub(super) destroying: HashSet<u64>,
+}
+
+pub(super) struct ActiveDeploy {
+    pub(super) started: Instant,
+    pub(super) step: Arc<Mutex<DeployStep>>,
+    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) _task: Task<()>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct CompletedDeploy {
+    pub(super) name: String,
+    pub(super) ip: String,
+    pub(super) relay_url: String,
+    pub(super) desktop_saved: bool,
+}
+
+impl Default for ServerDeployState {
+    fn default() -> Self {
+        let mut agents = HashSet::new();
+        agents.insert(CodingAgent::Claude);
+        Self {
+            token_input: None,
+            name_input: None,
+            domain_input: None,
+            token_saved: false,
+            token_loaded: false,
+            loading_catalog: false,
+            catalog: AccountCatalog {
+                regions: default_regions(),
+                ..AccountCatalog::default()
+            },
+            preset: ServerPreset::Fast,
+            selected_size: ServerPreset::Fast.slug().to_owned(),
+            show_all_sizes: false,
+            region: "nyc3".to_owned(),
+            agents,
+            add_relay_to_desktop: true,
+            error: None,
+            deploying: None,
+            last_deployed: None,
+            confirming_destroy: None,
+            destroying: HashSet::new(),
+        }
+    }
+}
+
+/// Opens Settings directly at the Deploy Server page.
+pub(crate) fn open(source: WeakEntity<crate::SheprdWindow>, cx: &mut App) {
+    crate::settings_window::open(source, cx);
+    cx.defer(|cx| {
+        let Some(handle) = cx
+            .default_global::<crate::settings_window::SettingsWindowHandle>()
+            .window
+        else {
+            return;
+        };
+        let _ = handle.update(cx, |view, window, cx| {
+            view.select_section(Section::ServerDeploy, window, cx);
+        });
+    });
+}
+
+impl SettingsWindow {
+    /// Initializes inputs and loads any saved DigitalOcean token + account
+    /// catalog off the UI thread when entering `Section::ServerDeploy`.
+    pub(in crate::settings_window) fn open_server_deploy(&mut self, cx: &mut Context<Self>) {
+        self.ensure_server_deploy_inputs(cx);
+        if self.remote.server_deploy.token_loaded {
+            return;
+        }
+        self.remote.server_deploy.token_loaded = true;
+        self.remote.server_deploy.loading_catalog = true;
+        cx.notify();
+
+        let loaded = cx.background_executor().spawn(async move {
+            let token = server_deploy::load_token()
+                .ok()
+                .flatten()
+                .map(|s| s.expose_secret().to_owned());
+            let catalog = token
+                .as_deref()
+                .map(|tok| Client::default().fetch_catalog(tok));
+            (token, catalog)
+        });
+        cx.spawn(async move |this, cx| {
+            let (token, catalog) = loaded.await;
+            let _ = this.update(cx, |this, cx| {
+                let sd = &mut this.remote.server_deploy;
+                sd.loading_catalog = false;
+                if let Some(tok) = token {
+                    sd.token_saved = true;
+                    if let Some(input) = &sd.token_input {
+                        input.update(cx, |input, cx| input.set_text_at(&tok, 0, cx));
+                    }
+                }
+                if let Some(result) = catalog {
+                    this.apply_server_deploy_catalog(result, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn ensure_server_deploy_inputs(&mut self, cx: &mut Context<Self>) {
+        let ui_cfg = self.config.ui.clone();
+        let theme = self.theme.clone();
+        if self.remote.server_deploy.token_input.is_none() {
+            let input = cx.new(SearchInput::new);
+            let ui_c = ui_cfg.clone();
+            let th_c = theme.clone();
+            input.update(cx, |input, cx| {
+                input.set_appearance(ui_c, th_c, cx);
+                input.set_placeholder(&fl!("server-deploy-token-placeholder"), cx);
+                input.set_masked(true, cx);
+            });
+            self.remote.server_deploy.token_input = Some(input);
+        }
+        if self.remote.server_deploy.name_input.is_none() {
+            let suggested = default_server_name(&self.remote.server_deploy.region)
+                .unwrap_or_else(|_| "sheprd-nyc3-box".to_owned());
+            let input = cx.new(SearchInput::new);
+            let ui_c = ui_cfg.clone();
+            let th_c = theme.clone();
+            input.update(cx, |input, cx| {
+                input.set_appearance(ui_c, th_c, cx);
+                input.set_placeholder(&fl!("server-deploy-name-placeholder"), cx);
+                input.set_text_at(&suggested, 0, cx);
+            });
+            self.remote.server_deploy.name_input = Some(input);
+        }
+        if self.remote.server_deploy.domain_input.is_none() {
+            let input = cx.new(SearchInput::new);
+            input.update(cx, |input, cx| {
+                input.set_appearance(ui_cfg, theme, cx);
+                input.set_placeholder(&fl!("server-deploy-domain-placeholder"), cx);
+            });
+            self.remote.server_deploy.domain_input = Some(input);
+        }
+    }
+
+    pub(super) fn save_do_token_and_refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(input) = self.remote.server_deploy.token_input.clone() else {
+            return;
+        };
+        let raw = input.read(cx).text().trim().to_owned();
+        if raw.is_empty() {
+            self.remote.server_deploy.error = Some(server_deploy::Error::InvalidToken.to_string());
+            cx.notify();
+            return;
+        }
+        self.remote.server_deploy.error = None;
+        self.remote.server_deploy.loading_catalog = true;
+        cx.notify();
+
+        let task = cx.background_executor().spawn(async move {
+            let catalog = Client::default().fetch_catalog(&raw)?;
+            let _ = server_deploy::save_token(Some(&raw));
+            Ok::<AccountCatalog, server_deploy::Error>(catalog)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.remote.server_deploy.loading_catalog = false;
+                if result.is_ok() {
+                    this.remote.server_deploy.token_saved = true;
+                }
+                this.apply_server_deploy_catalog(result, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn forget_do_token(&mut self, cx: &mut Context<Self>) {
+        self.remote.server_deploy.token_saved = false;
+        self.remote.server_deploy.error = None;
+        self.remote.server_deploy.catalog = AccountCatalog {
+            regions: default_regions(),
+            ..AccountCatalog::default()
+        };
+        if let Some(input) = &self.remote.server_deploy.token_input {
+            input.update(cx, |input, cx| input.clear(cx));
+        }
+        cx.background_executor()
+            .spawn(async move {
+                let _ = server_deploy::save_token(None);
+            })
+            .detach();
+        cx.notify();
+    }
+
+    fn apply_server_deploy_catalog(
+        &mut self,
+        result: server_deploy::Result<AccountCatalog>,
+        _cx: &mut Context<Self>,
+    ) {
+        let sd = &mut self.remote.server_deploy;
+        match result {
+            Ok(mut catalog) => {
+                if catalog.regions.is_empty() {
+                    catalog.regions = default_regions();
+                }
+                if !catalog.regions.iter().any(|r| r.slug == sd.region)
+                    && let Some(first) = catalog.regions.first()
+                {
+                    sd.region = first.slug.clone();
+                }
+                if let Some(resolved) =
+                    resolve_size_for_region(&sd.selected_size, &sd.region, &catalog.sizes)
+                {
+                    sd.selected_size = resolved;
+                }
+                sd.catalog = catalog;
+                sd.error = None;
+            }
+            Err(error) => {
+                sd.error = Some(error.to_string());
+            }
+        }
+    }
+
+    pub(super) fn select_server_preset(&mut self, preset: ServerPreset, cx: &mut Context<Self>) {
+        let sd = &mut self.remote.server_deploy;
+        sd.preset = preset;
+        sd.selected_size = resolve_size_for_region(preset.slug(), &sd.region, &sd.catalog.sizes)
+            .unwrap_or_else(|| preset.slug().to_owned());
+        cx.notify();
+    }
+
+    pub(super) fn select_server_region(&mut self, region: String, cx: &mut Context<Self>) {
+        let sd = &mut self.remote.server_deploy;
+        sd.region = region;
+        if let Some(resolved) =
+            resolve_size_for_region(&sd.selected_size, &sd.region, &sd.catalog.sizes)
+        {
+            sd.selected_size = resolved;
+        }
+        if let Ok(suggested) = default_server_name(&sd.region)
+            && let Some(input) = &sd.name_input
+        {
+            input.update(cx, |input, cx| input.set_text_at(&suggested, 0, cx));
+        }
+        cx.notify();
+    }
+
+    pub(super) fn start_server_deploy(&mut self, cx: &mut Context<Self>) {
+        if self.remote.server_deploy.deploying.is_some() {
+            return;
+        }
+        let token = self
+            .remote
+            .server_deploy
+            .token_input
+            .as_ref()
+            .map(|i| i.read(cx).text().trim().to_owned())
+            .unwrap_or_default();
+        if token.is_empty() {
+            self.remote.server_deploy.error = Some(server_deploy::Error::InvalidToken.to_string());
+            cx.notify();
+            return;
+        }
+        let server_name = self
+            .remote
+            .server_deploy
+            .name_input
+            .as_ref()
+            .map(|i| i.read(cx).text().trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                default_server_name(&self.remote.server_deploy.region)
+                    .unwrap_or_else(|_| "sheprd-server".to_owned())
+            });
+        let custom_domain = self
+            .remote
+            .server_deploy
+            .domain_input
+            .as_ref()
+            .map(|i| i.read(cx).text().trim().to_owned())
+            .filter(|s| !s.is_empty());
+
+        let region = self.remote.server_deploy.region.clone();
+        let size_slug = self.remote.server_deploy.selected_size.clone();
+        let ssh_key_ids: Vec<u64> = self
+            .remote
+            .server_deploy
+            .catalog
+            .ssh_keys
+            .iter()
+            .map(|k| k.id)
+            .collect();
+        let agents: Vec<CodingAgent> = CodingAgent::ALL
+            .iter()
+            .copied()
+            .filter(|a| self.remote.server_deploy.agents.contains(a))
+            .collect();
+        let live_sizes = self.remote.server_deploy.catalog.sizes.clone();
+        let add_relay = self.remote.server_deploy.add_relay_to_desktop;
+
+        // Immediate UI acknowledgement before any await or network round trip.
+        let step = Arc::new(Mutex::new(DeployStep::CreatingDroplet));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.remote.server_deploy.error = None;
+        self.remote.server_deploy.last_deployed = None;
+
+        let step_bg = Arc::clone(&step);
+        let cancel_bg = Arc::clone(&cancel);
+        let tok_for_save = token.clone();
+        let work = cx.background_executor().spawn(async move {
+            let _ = server_deploy::save_token(Some(&tok_for_save));
+            let enrollment = desktop::keys().ok().map(|keys| {
+                let host = crate::remote::nearby::host_name();
+                ClientEnrollment::Desktop {
+                    name: host,
+                    dial: keys.dial,
+                    tunnel: keys.tunnel,
+                    ssh_key: keys.ssh_key,
+                }
+            });
+            let request = DeployRequest {
+                token,
+                server_name,
+                region,
+                size_slug,
+                custom_domain,
+                ssh_key_ids,
+                enrollment,
+                agents,
+                live_sizes,
+            };
+            let deployed =
+                server_deploy::deploy_server(&Client::default(), &request, &cancel_bg, |next| {
+                    if let Ok(mut guard) = step_bg.lock() {
+                        *guard = next;
+                    }
+                })?;
+
+            // Save desktop SSH-over-relay record + SavedHost if desktop enrollment succeeded.
+            let mut desktop_saved = false;
+            if let Some(raw_desktop) = &deployed.bootstrap.desktop
+                && let Ok(enrolled) = serde_json::from_value::<DesktopEnrolled>(raw_desktop.clone())
+                && let Ok(saved) = desktop::save_enrolled(&enrolled)
+            {
+                let host = sheprd_client::SavedHost {
+                    id: uuid::Uuid::new_v4().simple().to_string(),
+                    label: saved.label,
+                    target: saved.target,
+                    session: "default".to_owned(),
+                    enabled: true,
+                };
+                if sheprd_client::store_saved_host(false, &host).is_ok() {
+                    desktop_saved = true;
+                }
+            }
+            if add_relay
+                && let Ok(parsed_token) = relay_token::ListenToken::parse(&deployed.listen_token)
+            {
+                let _ = relay_token::save(&deployed.relay_url, Some(parsed_token));
+            }
+            Ok::<(DeployedServer, bool), server_deploy::Error>((deployed, desktop_saved))
+        });
+
+        let ticker = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(STEP_POLL).await;
+                let keep = this
+                    .update(cx, |this, cx| {
+                        let active = this.remote.server_deploy.deploying.is_some();
+                        if active {
+                            cx.notify();
+                        }
+                        active
+                    })
+                    .unwrap_or(false);
+                if !keep {
+                    break;
+                }
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let outcome = work.await;
+            drop(ticker);
+            let _ = this.update(cx, |this, cx| {
+                this.remote.server_deploy.deploying = None;
+                match outcome {
+                    Ok((deployed, desktop_saved)) => {
+                        this.remote.server_deploy.token_saved = true;
+                        if add_relay
+                            && let Ok(addr) =
+                                crate::config::remote::relay_address(&deployed.relay_url)
+                        {
+                            let mut relays = this.config.remote.relays().to_vec();
+                            if !relays.iter().any(|r| r.endpoint == addr) {
+                                relays.push(Relay::from(addr));
+                                this.save_remote(Edit::Relays(relays), cx);
+                            }
+                        }
+                        this.remote.server_deploy.last_deployed = Some(CompletedDeploy {
+                            name: deployed.droplet.name.clone(),
+                            ip: deployed.ip,
+                            relay_url: deployed.relay_url,
+                            desktop_saved,
+                        });
+                        this.remote
+                            .server_deploy
+                            .catalog
+                            .droplets
+                            .insert(0, deployed.droplet);
+                        this.remote.server_deploy.error = None;
+                    }
+                    Err(server_deploy::Error::Cancelled) => {
+                        this.remote.server_deploy.error = None;
+                    }
+                    Err(error) => {
+                        this.remote.server_deploy.error = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        });
+
+        self.remote.server_deploy.deploying = Some(ActiveDeploy {
+            started: Instant::now(),
+            step,
+            cancel,
+            _task: task,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn cancel_server_deploy(&mut self, cx: &mut Context<Self>) {
+        if let Some(active) = self.remote.server_deploy.deploying.take() {
+            active.cancel.store(true, Ordering::Release);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn destroy_do_droplet(&mut self, id: u64, cx: &mut Context<Self>) {
+        let token = self
+            .remote
+            .server_deploy
+            .token_input
+            .as_ref()
+            .map(|i| i.read(cx).text().trim().to_owned())
+            .unwrap_or_default();
+        if token.is_empty() {
+            return;
+        }
+        self.remote.server_deploy.confirming_destroy = None;
+        self.remote.server_deploy.destroying.insert(id);
+        cx.notify();
+
+        let task = cx
+            .background_executor()
+            .spawn(async move { Client::default().destroy_droplet(&token, id) });
+        cx.spawn(async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.remote.server_deploy.destroying.remove(&id);
+                match outcome {
+                    Ok(()) => {
+                        this.remote
+                            .server_deploy
+                            .catalog
+                            .droplets
+                            .retain(|d| d.id != id);
+                    }
+                    Err(error) => {
+                        this.remote.server_deploy.error = Some(error.to_string());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn available_server_sizes(&self) -> Vec<DropletSize> {
+        let sd = &self.remote.server_deploy;
+        let live = sizes_for_region(&sd.catalog.sizes, &sd.region);
+        if live.is_empty() {
+            ServerPreset::ALL
+                .iter()
+                .map(|p| p.fallback_size())
+                .collect()
+        } else {
+            live
+        }
+    }
+
+    pub(super) fn available_server_regions(&self) -> Vec<DropletRegion> {
+        let regions = &self.remote.server_deploy.catalog.regions;
+        if regions.is_empty() {
+            default_regions()
+        } else {
+            regions.clone()
+        }
+    }
+}
