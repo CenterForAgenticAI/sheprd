@@ -51,13 +51,27 @@ pub(super) fn prepare_in(
     if root.join(name.as_str()).exists() {
         return Err(Error::Exists(name.clone()));
     }
-    if !iso_path.is_file() {
+    let canonical_iso = fs::canonicalize(iso_path).map_err(|source| Error::Read {
+        path: iso_path.to_owned(),
+        source,
+    })?;
+    if !canonical_iso.is_file() {
         return Err(Error::Read {
             path: iso_path.to_owned(),
             source: std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "Windows installer ISO not found",
             ),
+        });
+    }
+    let has_iso_ext = canonical_iso
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("iso") || ext.eq_ignore_ascii_case("img"));
+    if !has_iso_ext {
+        return Err(Error::InvalidMetadata {
+            path: canonical_iso,
+            reason: "Windows installer path must resolve to an .iso or .img file".to_owned(),
         });
     }
     fs::create_dir_all(root).map_err(|source| store::write_error(root, source))?;
@@ -97,8 +111,7 @@ pub(super) fn prepare_in(
     let swtpm_dir = folder.join("swtpm");
     fs::create_dir_all(&swtpm_dir).map_err(|source| store::write_error(&swtpm_dir, source))?;
 
-    // Symlink the read-only installer ISO so a 6 GiB ISO is not duplicated.
-    let canonical_iso = fs::canonicalize(iso_path).unwrap_or_else(|_| iso_path.to_owned());
+    // Symlink the validated read-only installer ISO so a 6 GiB ISO is not duplicated.
     let link_path = folder.join(INSTALL_ISO);
     symlink(&canonical_iso, &link_path).map_err(|source| store::write_error(&link_path, source))?;
 
@@ -137,5 +150,26 @@ mod tests {
         assert!(folder.join(INSTALL_ISO).exists());
         let guest = metadata::read_in(folder).ok();
         assert_eq!(guest.map(|g| g.os), Some(GuestOs::Windows));
+    }
+
+    #[test]
+    fn rejects_non_iso_and_symlinked_secret_paths() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        let secret = dir.path().join("id_rsa");
+        assert!(fs::write(&secret, b"private-key").is_ok());
+        let fake_iso = dir.path().join("Win11.iso");
+        assert!(symlink(&secret, &fake_iso).is_ok());
+
+        let name = Name::try_from("win11-bad".to_owned()).ok();
+        let Some(name) = name else { return };
+        let limits = Limits::of_for_guest(8, 32 << 30, GuestOs::Windows);
+
+        for bad in [&secret, &fake_iso] {
+            let err = prepare_in(dir.path(), &name, bad, &[1, 2, 3, 4], &limits, |efi| {
+                fs::write(efi, b"vars").map_err(|source| store::write_error(efi, source))
+            });
+            assert!(matches!(err, Err(Error::InvalidMetadata { .. })), "{bad:?}");
+        }
     }
 }
