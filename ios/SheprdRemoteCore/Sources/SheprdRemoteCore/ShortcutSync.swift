@@ -38,6 +38,11 @@ public struct ShortcutSync: Sendable {
     /// so what it brings back is known to answer that copy, not a later
     /// edit. Set while that fetch is out; a computer has one at a time.
     private var fetching: [String: UInt64] = [:]
+    /// Computers proven to strip `uses` (an older daemon that accepted an
+    /// offer containing non-zero `uses` and answered with the same entries at
+    /// zero). Cleared when the computer goes offline so an upgraded daemon
+    /// receives full counts on reconnect.
+    private var dropsUses: Set<String> = []
 
     /// How far past this phone's clock a computer's edit time may be. The
     /// daemon counts an offer as made by its own now at the latest, so a
@@ -90,9 +95,12 @@ public struct ShortcutSync: Sendable {
         let base = fetching.removeValue(forKey: device)
         guard Self.isPlausible(copy.updatedMs, now: now) else { return [] }
         let copy = copy.bounded
+        if copy.shortcuts.contains(where: { $0.uses > 0 }) {
+            dropsUses.remove(device)
+        }
         let previous = known[device]
         heard(copy, from: device)
-        if let previous, previous != copy, !TextShortcuts.sameOrStrippedUses(copy.shortcuts, local.shortcuts),
+        if let previous, previous != copy, !matches(copy.shortcuts, local.shortcuts, device: device),
            base == local.updatedMs, copy.updatedMs <= local.updatedMs {
             let (next, overflow) = local.updatedMs.addingReportingOverflow(1)
             local = TextShortcuts(bounding: copy.shortcuts, updatedMs: max(copy.updatedMs, overflow ? .max : next))
@@ -105,9 +113,18 @@ public struct ShortcutSync: Sendable {
     /// counts an offer from a clock running ahead as made at its own now: a
     /// lower time would let an answer still on its way undo a save made
     /// since. The computer's copy is known, so it is not offered again.
-    public mutating func answered(_ copy: TextShortcuts, offered _: TextShortcuts, by device: String, now: UInt64) -> [Action] {
+    public mutating func answered(_ copy: TextShortcuts, offered: TextShortcuts, by device: String, now: UInt64) -> [Action] {
         guard Self.isPlausible(copy.updatedMs, now: now) else { return [] }
-        heard(copy.bounded, from: device)
+        let copy = copy.bounded
+        let offered = offered.bounded
+        if copy.shortcuts.contains(where: { $0.uses > 0 }) {
+            dropsUses.remove(device)
+        } else if copy.updatedMs <= offered.updatedMs,
+                  offered.shortcuts.contains(where: { $0.uses > 0 }),
+                  TextShortcuts.sameOrStrippedUses(copy.shortcuts, offered.shortcuts) {
+            dropsUses.insert(device)
+        }
+        heard(copy, from: device)
         return actions()
     }
 
@@ -126,6 +143,7 @@ public struct ShortcutSync: Sendable {
         known[device] = nil
         settled[device] = nil
         fetching[device] = nil
+        dropsUses.remove(device)
     }
 
     /// Keeps `copy` as what `device` holds, and the newest copy any online
@@ -133,9 +151,12 @@ public struct ShortcutSync: Sendable {
     private mutating func heard(_ copy: TextShortcuts, from device: String) {
         known[device] = copy
         reported[device] = copy.updatedMs
-        let current = known.filter { reported[$0.key] == $0.value.updatedMs }.values
-        if let newest = current.max(by: { $0.updatedMs < $1.updatedMs }), newest.updatedMs > local.updatedMs {
-            if newest.shortcuts != local.shortcuts, TextShortcuts.sameOrStrippedUses(newest.shortcuts, local.shortcuts) {
+        let current = known.filter { reported[$0.key] == $0.value.updatedMs }
+        if let (winnerDevice, newest) = current.max(by: { $0.value.updatedMs < $1.value.updatedMs }),
+           newest.updatedMs > local.updatedMs {
+            if dropsUses.contains(winnerDevice),
+               newest.shortcuts != local.shortcuts,
+               TextShortcuts.sameOrStrippedUses(newest.shortcuts, local.shortcuts) {
                 // An older daemon stripped `uses`; raise the stamp without
                 // losing the use counts kept here.
                 local = TextShortcuts(bounding: local.shortcuts, updatedMs: newest.updatedMs)
@@ -143,6 +164,13 @@ public struct ShortcutSync: Sendable {
                 local = newest
             }
         }
+    }
+
+    /// Whether `remote` from `device` matches `local`: exact equality, or
+    /// stripped zero counts only when `device` was proven to drop `uses`.
+    private func matches(_ remote: [TextShortcut], _ local: [TextShortcut], device: String) -> Bool {
+        if remote == local { return true }
+        return dropsUses.contains(device) && TextShortcuts.sameOrStrippedUses(remote, local)
     }
 
     /// What each online computer needs now, in a stable order.
@@ -159,7 +187,7 @@ public struct ShortcutSync: Sendable {
             if let copy = known[device], copy.updatedMs == updatedMs {
                 // Its copy is known: one with the same shortcuts needs
                 // nothing, and a newer one was kept here when it came.
-                if !TextShortcuts.sameOrStrippedUses(copy.shortcuts, local.shortcuts), updatedMs < local.updatedMs {
+                if !matches(copy.shortcuts, local.shortcuts, device: device), updatedMs < local.updatedMs {
                     actions.append(.offer(local, device: device))
                 }
             } else if known[device] != nil || updatedMs > local.updatedMs {
