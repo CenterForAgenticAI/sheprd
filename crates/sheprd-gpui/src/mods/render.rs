@@ -1,6 +1,7 @@
-//! Draws mod trees with the app's theme and spacing. Rendering reads the
-//! last tree a worker left, never Lua; a click becomes a catalog command or
-//! a message queued for the mod's `update`.
+//! Draws mod trees with the app's theme and spacing, and those of the Luau
+//! components agents draw in chat messages. Rendering reads the last tree a
+//! worker left, never Lua; a click becomes a catalog command or a message
+//! queued for the mod's or component's `update`.
 
 use crate::{SheprdWindow, config::Theme, menu::accent, window::chrome_focus::Region};
 use gpui::{prelude::*, *};
@@ -18,7 +19,7 @@ const STATUS_AREA_WIDTH: f32 = 360.;
 const SIDEBAR_SHARE: f32 = 0.4;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Axis {
+pub(crate) enum Axis {
     Row,
     Column,
 }
@@ -34,9 +35,10 @@ impl SheprdWindow {
             let Some(tree) = &entry.tree else {
                 continue;
             };
+            let owner = Owner::Mod(name.to_owned());
             let painter = Painter {
                 theme: &self.theme,
-                name,
+                owner: &owner,
                 size: self.config.ui.size,
                 ring: self.mod_ring(Region::StatusBar),
             };
@@ -84,9 +86,10 @@ impl SheprdWindow {
             let Some(tree) = &entry.tree else {
                 continue;
             };
+            let owner = Owner::Mod(name.to_owned());
             let painter = Painter {
                 theme: &self.theme,
-                name,
+                owner: &owner,
                 size: self.config.ui.size,
                 ring: self.mod_ring(Region::Sidebar),
             };
@@ -182,13 +185,53 @@ impl SheprdWindow {
     }
 }
 
-pub(super) struct Painter<'a> {
-    pub(super) theme: &'a Theme,
-    pub(super) name: &'a str,
-    pub(super) size: f32,
+/// Whose tree a painter draws, which its controls report to.
+#[derive(Clone, Debug)]
+pub(crate) enum Owner {
+    /// A mod, by name.
+    Mod(String),
+    /// A Luau component in a chat message: its chat's pane and where it
+    /// shows there.
+    Chat {
+        pane: String,
+        key: crate::chat::widgets::luau::Key,
+    },
+}
+
+impl SheprdWindow {
+    /// Runs what a control of `owner`'s tree asks for. A chat component is
+    /// the agent's, so it may only message its own `update`.
+    fn owner_action(
+        &mut self,
+        owner: &Owner,
+        action: &Action,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match (owner, action) {
+            (Owner::Mod(name), action) => self.mod_action(name, action, window, cx),
+            (Owner::Chat { .. }, Action::Command(_)) => {}
+            (Owner::Chat { pane, key }, Action::Message(msg)) => {
+                self.send_to_component(pane, *key, msg.clone(), cx);
+            }
+        }
+    }
+
+    fn owner_message(&mut self, owner: &Owner, msg: Data, cx: &mut Context<Self>) {
+        match owner {
+            Owner::Mod(name) => self.send_to_mod(name, msg, cx),
+            Owner::Chat { pane, key } => self.send_to_component(pane, *key, msg, cx),
+        }
+    }
+}
+
+pub(crate) struct Painter<'a> {
+    pub(crate) theme: &'a Theme,
+    pub(crate) owner: &'a Owner,
+    pub(crate) size: f32,
     /// The focus ring's color while the place's region holds the keyboard;
     /// controls are tab stops then, and Enter or Space uses one.
-    pub(super) ring: Option<Rgba>,
+    pub(crate) ring: Option<Rgba>,
 }
 
 impl Painter<'_> {
@@ -209,7 +252,7 @@ impl Painter<'_> {
         })
     }
 
-    pub(super) fn node(
+    pub(crate) fn node(
         &self,
         node: &Node,
         id: &str,
@@ -263,8 +306,10 @@ impl Painter<'_> {
             }
             Node::Button(button) => {
                 let color = tone(theme, button.tone);
+                let selector = format!("{id}-button");
                 let mut element = div()
-                    .id(SharedString::from(format!("{id}-button")))
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector)
                     .role(Role::Button)
                     .flex()
                     .flex_none()
@@ -283,13 +328,13 @@ impl Painter<'_> {
                     element = element.aria_label(SharedString::from(label.clone()));
                 }
                 if !button.disabled {
-                    let (name, action) = (self.name.to_owned(), button.action.clone());
+                    let (owner, action) = (self.owner.clone(), button.action.clone());
                     element = self
                         .stop(element)
                         .cursor_pointer()
                         .hover(|style| style.bg(rgb(theme.active)))
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.mod_action(&name, &action, window, cx);
+                            this.owner_action(&owner, &action, window, cx);
                         }));
                 }
                 element.into_any_element()
@@ -326,7 +371,7 @@ impl Painter<'_> {
                     .into_any_element()
             }
             Node::Toggle(toggle) => {
-                let (name, msg) = (self.name.to_owned(), toggle.msg.clone());
+                let (owner, msg) = (self.owner.clone(), toggle.msg.clone());
                 let on = toggle.on;
                 let track = if on { accent(theme) } else { rgb(theme.active) };
                 self.stop(div().id(SharedString::from(format!("{id}-toggle"))))
@@ -338,7 +383,7 @@ impl Painter<'_> {
                     .gap(px(6.))
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.send_to_mod(&name, msg.clone(), cx);
+                        this.owner_message(&owner, msg.clone(), cx);
                     }))
                     .child(
                         div()

@@ -3,7 +3,7 @@
 //! the window's body, as a section does. The icon is the mod's own SVG with
 //! `currentColor` set to the bar's ink, so it tints like the built-in icons.
 
-use super::render::{Axis, Painter};
+use super::render::{Axis, Owner, Painter};
 use crate::{
     SheprdWindow,
     sidebar::{BAR_BUTTON, BAR_ICON},
@@ -141,9 +141,10 @@ impl SheprdWindow {
         let title = entry.activity()?.title.clone();
         let theme = &self.theme;
         let size = self.config.ui.size;
+        let owner = Owner::Mod(name.to_owned());
         let painter = Painter {
             theme,
-            name,
+            owner: &owner,
             size,
             ring: None,
         };

@@ -11,7 +11,7 @@
 //! max_width = 800 # logical pixels; 0 uses the full available width
 //! code_line_numbers = false
 //! code_stripes = false
-//! render_html = "default" # "always", "never", or "default"
+//! render_html = "always" # "always", "never", or "default" (a card)
 //! wrap_code = false
 //! wizz_shake = 30 # percent; 0 holds the chat still when an agent asks for attention
 //! long_paste_as_file = true
@@ -42,8 +42,8 @@
 //! buttons still change that block alone. `wrap_code` wraps long lines,
 //! `code_line_numbers` numbers them, and `code_stripes` alternates their
 //! background. `render_html` picks how an agent's HTML fence starts:
-//! `default` as a card that loads the page on a click, `always` with the
-//! page loaded, `never` as code.
+//! `always` with the page loaded, `default` as a card that loads the page
+//! on a click, `never` as code.
 //!
 //! `wizz_shake` sets how far a chat shakes when an agent's reply asks for
 //! attention with `::wizz`, as a percentage of the widest shake. Zero keeps

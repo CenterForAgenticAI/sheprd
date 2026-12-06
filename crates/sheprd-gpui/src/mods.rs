@@ -24,6 +24,7 @@ mod tests;
 
 pub(crate) use config::Config;
 pub(crate) use error::Error;
+pub(crate) use render::{Axis, Owner, Painter};
 
 use crate::SheprdWindow;
 use sheprd_mods::{Data, LogLine, Manifest, Node, Pace, State};

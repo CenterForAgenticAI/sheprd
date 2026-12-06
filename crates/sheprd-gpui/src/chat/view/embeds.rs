@@ -6,7 +6,7 @@
 use super::{
     super::{
         code_choices::HtmlView,
-        page::{PAGE_HEIGHT, PageKey, PageSource},
+        page::{PageKey, PageSource},
         prepared::tool::Code,
         visual::{Source, VisualId, Visuals},
     },
@@ -114,7 +114,7 @@ impl SheprdWindow {
 
     /// The button from a fence's card or live page to its code; a live
     /// page closes first.
-    fn show_code_button(
+    pub(super) fn show_code_button(
         &self,
         pane_id: &str,
         key: PageKey,
@@ -299,7 +299,7 @@ impl SheprdWindow {
                         })
                         .child(hide),
                 )
-                .child(div().w_full().h(px(PAGE_HEIGHT)).relative().child(body)),
+                .child(div().w_full().h(px(page.height)).relative().child(body)),
         )
     }
 

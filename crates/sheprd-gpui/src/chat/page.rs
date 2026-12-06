@@ -7,15 +7,23 @@
 //! stay out of reach, at the cost of the stylesheets and scripts it loads
 //! from them.
 //!
+//! A page starts [`PAGE_HEIGHT`] tall and then fits what it holds, between
+//! [`MIN_HEIGHT`] and [`MAX_HEIGHT`], scrolling past that: a script the app
+//! adds reports its height. What its `herdr.send` gives goes in the chat's
+//! message box, never straight to the agent (`posted`).
+//!
 //! A page in a message lies beneath the window's drawing on macOS, so the
 //! list's clip crops it like any row; on Windows it lies above, so it shows
 //! only while the whole of it is in view. Either way it shows only where
 //! the last frame drew it, and a frame that moves it asks for one more.
 //!
-//! The page is the agent's, so it is untrusted: it only ever loads because
-//! the user asked, and it gets what a local browser tab gets, no more.
+//! The page is the agent's, so it is untrusted: it loads because the user
+//! asked, or because `[chat] render_html` says to load pages as they come,
+//! and it gets what a local browser tab gets, no more.
 
 mod error;
+#[cfg(any(target_os = "macos", windows))]
+mod posted;
 
 pub(crate) use error::Error;
 
@@ -33,8 +41,11 @@ use std::{
     sync::Arc,
 };
 
-/// How tall a page draws in a message.
+/// How tall a page draws in a message until it says how tall it is.
 pub(crate) const PAGE_HEIGHT: f32 = 420.;
+/// The least and most a page draws, whatever it says: a taller one scrolls.
+pub(crate) const MIN_HEIGHT: f32 = 96.;
+pub(crate) const MAX_HEIGHT: f32 = 900.;
 /// Pages a chat keeps live; showing another closes the oldest.
 #[cfg(any(target_os = "macos", windows))]
 const MAX_LIVE: usize = 4;
@@ -59,9 +70,30 @@ impl PageKey {
 pub(crate) struct ChatPage {
     pub(crate) key: PageKey,
     pub(crate) id: TabId,
+    /// How tall it draws, from what it last reported.
+    pub(crate) height: f32,
 }
 
 impl ChatPage {
+    pub(crate) fn new(key: PageKey, id: TabId) -> Self {
+        Self {
+            key,
+            id,
+            height: PAGE_HEIGHT,
+        }
+    }
+
+    /// Fits the page to content `reported` tall, within the bounds; true
+    /// when that changes how tall it draws.
+    pub(crate) fn fit(&mut self, reported: f32) -> bool {
+        let height = reported.ceil().clamp(MIN_HEIGHT, MAX_HEIGHT);
+        let changed = (height - self.height).abs() >= 1.;
+        if changed {
+            self.height = height;
+        }
+        changed
+    }
+
     /// A number for the element ids of the page's controls.
     pub(crate) fn id_number(&self) -> u64 {
         self.id.number()
@@ -191,7 +223,7 @@ impl SheprdWindow {
             self.close_chat_page(id);
             return;
         };
-        pane.pages.push(ChatPage { key, id });
+        pane.pages.push(ChatPage::new(key, id));
         pane.remeasure(key.entry);
         let oldest = (pane.pages.len() > MAX_LIVE).then(|| pane.pages.remove(0));
         if let Some(oldest) = oldest {
@@ -243,18 +275,20 @@ impl SheprdWindow {
     pub(crate) fn shown_chat_pages(&self) -> Vec<TabId> {
         let shown: Vec<TabId> = self
             .chat_pages_on_screen()
-            .filter(|id| {
+            .filter(|(id, height)| {
                 self.chat_page_drawn(*id)
-                    .is_some_and(|drawn| crate::browser::chat_page_visible(drawn, PAGE_HEIGHT))
+                    .is_some_and(|drawn| crate::browser::chat_page_visible(drawn, *height))
             })
+            .map(|(id, _)| id)
             .collect();
         self.chats.presented.replace(shown.clone());
         shown
     }
 
-    /// The pages of the chats the frame on screen draws.
+    /// The pages of the chats the frame on screen draws, with how tall
+    /// each draws.
     #[cfg(any(target_os = "macos", windows))]
-    pub(crate) fn chat_pages_on_screen(&self) -> impl Iterator<Item = TabId> + '_ {
+    pub(crate) fn chat_pages_on_screen(&self) -> impl Iterator<Item = (TabId, f32)> + '_ {
         self.live
             .surface
             .as_ref()
@@ -264,7 +298,7 @@ impl SheprdWindow {
             .filter(|pane| !self.chats.raw(&pane.pane_id))
             .filter_map(|pane| self.chats.pane(&pane.pane_id))
             .filter(|chat| chat.available())
-            .flat_map(|chat| chat.pages.iter().map(|page| page.id))
+            .flat_map(|chat| chat.pages.iter().map(|page| (page.id, page.height)))
     }
 }
 

@@ -368,6 +368,11 @@ impl Pages {
             .with_focused(false)
             .with_visible(false)
             .with_initialization_script(bridge)
+            .with_initialization_script(if id.is_panel() {
+                super::chat_pages::SIZE_SCRIPT
+            } else {
+                ""
+            })
             .with_url(location.page_url())
             .with_asynchronous_custom_protocol(
                 PREVIEW_SCHEME.into(),

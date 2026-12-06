@@ -217,6 +217,11 @@ pub(crate) enum Part {
     Html {
         code: tool::Code,
     },
+    /// A `sheprd-luau` fence: a component running in the message, or its
+    /// source as code (`super::widgets::luau`).
+    Luau {
+        code: tool::Code,
+    },
     /// A picture on the agent's machine; herdr-acp adds it after the
     /// message, so the message only names it.
     Picture {
@@ -260,7 +265,9 @@ impl Body {
             .flat_map(|part| {
                 let (own, blocks): (_, &[super::rich::Block]) = match part {
                     Part::Remote { id, .. } => (Some(*id), &[]),
-                    Part::Html { code } | Part::Diagram { code, .. } => (Some(code.id), &[]),
+                    Part::Html { code } | Part::Luau { code } | Part::Diagram { code, .. } => {
+                        (Some(code.id), &[])
+                    }
                     Part::File { id, blocks, .. } => (Some(*id), &blocks[..]),
                     Part::Rich(blocks) | Part::Bubble(_, blocks) => (None, blocks),
                     Part::Text(_)
@@ -353,6 +360,15 @@ impl Prepared {
         })
     }
 
+    /// Whether the message part at `key` is a Luau component of `source`.
+    pub(crate) fn shows_luau(&self, (entry, part): super::widgets::Key, source: &str) -> bool {
+        self.bodies.get(&entry).is_some_and(|(_, body)| {
+            matches!(&**body, Body::Message(parts)
+                if matches!(parts.get(part), Some(Part::Luau { code })
+                    if &*code.source == source))
+        })
+    }
+
     pub(crate) fn changed(&self) -> &[DiffSummary] {
         &self.changed
     }
@@ -434,7 +450,7 @@ impl Prepared {
                                 block.request_visible(&self.visuals);
                             }
                         }
-                        Part::Html { code } | Part::Diagram { code, .. } => {
+                        Part::Html { code } | Part::Luau { code } | Part::Diagram { code, .. } => {
                             code.request_visible(&self.visuals)
                         }
                         _ => {}
@@ -768,6 +784,11 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             && widgets < WIDGETS
         {
             Embed::Widget
+        } else if author == Author::Agent
+            && info.eq_ignore_ascii_case(super::widgets::luau::FENCE)
+            && widgets < WIDGETS
+        {
+            Embed::Luau
         } else {
             Embed::Code
         };
@@ -786,6 +807,7 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
             Embed::Diagram => super::diagram::MAX_SOURCE,
             Embed::Page => MAX_PAGE,
             Embed::Widget => super::widgets::MAX_SOURCE,
+            Embed::Luau => super::widgets::luau::MAX_SOURCE,
             Embed::Code => MESSAGE.body,
         };
         if !closed || source.trim().is_empty() || source.len() > limit {
@@ -814,6 +836,13 @@ fn message(text: &str, author: Author, diagrams_on: bool, visuals: &mut Visuals)
                     }
                     None => markdown.push_str(&block),
                 }
+            }
+            Embed::Luau => {
+                flush(&mut markdown, &mut parts, visuals);
+                widgets += 1;
+                parts.push(Part::Luau {
+                    code: tool::Code::new("luau", source.into()),
+                });
             }
             Embed::Page => {
                 flush(&mut markdown, &mut parts, visuals);
@@ -847,12 +876,14 @@ enum Embed {
     Diagram,
     Page,
     Widget,
+    Luau,
 }
 
 /// Bubble effects per message; later openings stay text.
 const BUBBLES: usize = 8;
 
-/// Cards per message; excess cards remain readable source.
+/// Cards and Luau components per message; excess ones remain readable
+/// source.
 const WIDGETS: usize = 4;
 
 /// Pages per message; later HTML fences stay code.

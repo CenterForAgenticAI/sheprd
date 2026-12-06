@@ -6,7 +6,7 @@ fn code_defaults_keep_todays_look_and_are_read_and_saved() {
     assert!(!config.chat.wrap_code);
     assert!(!config.chat.code_line_numbers);
     assert!(!config.chat.code_stripes);
-    assert_eq!(config.chat.render_html, HtmlRender::Default);
+    assert_eq!(config.chat.render_html, HtmlRender::Always);
     for &mode in HtmlRender::ALL {
         let text = format!("[chat]\nrender_html = \"{}\"\n", mode.name());
         let config = crate::config::Config::parse(&text).unwrap();

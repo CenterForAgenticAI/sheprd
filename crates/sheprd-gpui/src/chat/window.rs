@@ -161,6 +161,7 @@ impl SheprdWindow {
         changed |= self.chats.poll(now, shown);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
+        self.poll_chat_components(window, cx);
         self.chats.log_focused_attachment(
             focusing.as_deref(),
             &known,
