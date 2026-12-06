@@ -246,6 +246,44 @@ pub fn install(service: &Service, paths: &Paths) -> Result<(), Error> {
     Ok(())
 }
 
+/// Removes the service from inside the daemon it runs, which then exits:
+/// the definition goes first and nothing is stopped, since stopping the
+/// service would end this process before the definition was gone. An exit
+/// that succeeded is not restarted.
+pub fn remove_from_inside(paths: &Paths) -> Result<(), Error> {
+    let file = file(paths)?;
+    let commands: Vec<Vec<String>> = if cfg!(target_os = "macos") {
+        Vec::new()
+    } else if cfg!(windows) {
+        vec![vec![
+            "schtasks".into(),
+            "/Delete".into(),
+            "/TN".into(),
+            TASK.into(),
+            "/F".into(),
+        ]]
+    } else {
+        vec![vec![
+            "systemctl".into(),
+            "--user".into(),
+            "disable".into(),
+            UNIT.into(),
+        ]]
+    };
+    for command in &commands {
+        let _ = run(command);
+    }
+    match fs::remove_file(&file) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(source) => return Err(Error::Io { path: file, source }),
+    }
+    if cfg!(target_os = "linux") {
+        let _ = run(&["systemctl".into(), "--user".into(), "daemon-reload".into()]);
+    }
+    Ok(())
+}
+
 /// Stops the daemon and removes the service. Nothing installed is fine.
 pub fn uninstall(paths: &Paths) -> Result<(), Error> {
     let commands: Vec<Vec<String>> = if cfg!(target_os = "macos") {

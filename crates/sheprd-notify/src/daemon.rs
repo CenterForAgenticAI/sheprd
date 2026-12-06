@@ -66,8 +66,10 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
             .and_then(|exe| program_stamp(&exe)),
     );
     let config_dir = paths.config.clone();
-    let mut config = Watched::new(Config::files(&paths.config).to_vec(), move || {
-        Config::load(&config_dir).unwrap_or_else(|error| {
+    let herdr_config = sheprd_client::local_path::herdr_config_path(sheprd_client::local_var);
+    let files = Config::files(&paths.config, &herdr_config).to_vec();
+    let mut config = Watched::new(files, move || {
+        Config::load(&config_dir, &herdr_config).unwrap_or_else(|error| {
             tracing::warn!(%error, "Cannot read Sheprd's settings; using the defaults");
             Config::default()
         })
@@ -86,6 +88,16 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
     let mut gone = Gone::default();
     let app = options.app.clone();
     let mut poster = Poster::new(options.app);
+    // Clicks reach the app as links outside macOS, so tags are signed there.
+    let click_key = if cfg!(target_os = "macos") {
+        None
+    } else {
+        sheprd_notify::clicks::load_or_create(&sheprd_notify::clicks::key_path(&paths.state))
+            .map_err(
+                |error| tracing::warn!(%error, "Cannot make the click key; clicks open nothing"),
+            )
+            .ok()
+    };
     let mut core: Option<Core> = None;
     let mut next_connect = Instant::now();
     let mut heard = Heard::<()>::default();
@@ -96,7 +108,7 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
             // Nothing will start the app again, so nothing would ever remove
             // the service: a removed app leaves no daemon behind.
             tracing::info!(app = %app.display(), "Sheprd was removed; removing this service");
-            if let Err(error) = crate::service::uninstall(paths) {
+            if let Err(error) = crate::service::remove_from_inside(paths) {
                 tracing::warn!(%error, "Cannot remove the service");
             }
             return Ok(());
@@ -139,11 +151,26 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
         };
         let read = Instant::now();
         let infos: Vec<TerminalInfo> = match joined.list(false) {
-            Ok(list) => list
-                .terminals
-                .iter()
-                .filter_map(|terminal| sheprd_core_client::terminal_info(terminal).ok())
-                .collect(),
+            Ok(list) => {
+                // A recovered chat runs in a new terminal that the saved tabs
+                // may still name by its old one until the app opens again.
+                let replacements = sheprd_core_client::chat_recovery::mapping(
+                    list.terminals
+                        .iter()
+                        .map(|terminal| (terminal.address.as_str(), &terminal.labels)),
+                );
+                if let (false, Some(scope), Some(saved)) = (
+                    replacements.is_empty(),
+                    scope.as_deref(),
+                    tabs.current_mut(),
+                ) {
+                    saved.remap(scope, &replacements);
+                }
+                list.terminals
+                    .iter()
+                    .filter_map(|terminal| sheprd_core_client::terminal_info(terminal).ok())
+                    .collect()
+            }
             Err(error) => {
                 tracing::debug!(%error, "Lost herdr-core");
                 core = None;
@@ -179,7 +206,8 @@ pub fn serve(paths: &Paths, options: Options) -> Result<(), Error> {
                 continue;
             }
             let info = infos.iter().find(|info| info.id == terminal);
-            let notification = describe(&terminal, info, &view, messages, news);
+            let notification =
+                describe(&terminal, info, &view, messages, news, click_key.as_deref());
             match poster.post(&notification) {
                 Ok(()) => {
                     tracing::info!(tag = notification.tag, "Posted");
@@ -312,6 +340,7 @@ fn describe(
     view: &View<'_>,
     messages: &Messages,
     news: News,
+    click_key: Option<&str>,
 ) -> Notification {
     let agent = info
         .and_then(sheprd_core_client::agent_name)
@@ -320,7 +349,10 @@ fn describe(
     let place = view.place(terminal);
     let body = text::text(task, &agent, place.as_deref());
     Notification {
-        tag: text::tag(terminal),
+        tag: click_key.map_or_else(
+            || text::tag(terminal),
+            |key| sheprd_notify::clicks::signed_tag(key, terminal),
+        ),
         title: text::title(news, &agent, messages),
         body: text::body(None, body.as_deref()),
     }

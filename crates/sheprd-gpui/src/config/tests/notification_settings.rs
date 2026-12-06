@@ -28,7 +28,8 @@ fn notifications_are_sheprds_own_and_go_to_the_os_by_default() -> anyhow::Result
         ("delivery = 'system'", NotificationDelivery::System),
         // Files from before `delivery`: `enabled = true` kept in-app toasts.
         ("enabled = true", NotificationDelivery::App),
-        ("enabled = false", NotificationDelivery::System),
+        // `enabled = false` turned them off, absent Herdr's `system`.
+        ("enabled = false", NotificationDelivery::Off),
         (
             "enabled = true\ndelivery = 'off'",
             NotificationDelivery::Off,
@@ -57,8 +58,11 @@ fn the_daemon_runs_unless_turned_off_or_notices_stay_in_the_app() -> anyhow::Res
     Ok(())
 }
 
+/// Herdr's shared delivery decides only for a Sheprd config from before
+/// `[notifications] delivery`, so an opt-out there stays one; its delay and
+/// corner never reach the app.
 #[test]
-fn herdrs_shared_toast_settings_no_longer_reach_notifications() -> anyhow::Result<()> {
+fn herdrs_shared_delivery_decides_only_before_sheprds_own() -> anyhow::Result<()> {
     let temp = TempDirectory::new()?;
     let path = temp.0.join("config-gpui.toml");
     let daemon = temp.0.join("config.toml");
@@ -70,7 +74,13 @@ fn herdrs_shared_toast_settings_no_longer_reach_notifications() -> anyhow::Resul
         Config::load_startup_path(&path, &daemon)?,
         Config::load_path(&path, &daemon)?,
     ] {
-        assert_eq!(config.notifications, file_defaults());
+        assert_eq!(
+            config.notifications,
+            NotificationConfig {
+                system: false,
+                ..file_defaults()
+            }
+        );
     }
     fs::write(
         path.with_extension("local.toml"),

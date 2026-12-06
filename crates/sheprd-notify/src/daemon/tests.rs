@@ -110,7 +110,7 @@ fn a_notification_reads_as_the_apps() {
     };
     let messages = Messages::english();
     let terminal = TerminalId::new("t1").unwrap();
-    let posted = describe(&terminal, None, &view, &messages, News::NeedsYou);
+    let posted = describe(&terminal, None, &view, &messages, News::NeedsYou, None);
     assert_eq!(posted.tag, "herdr-core:t1");
     assert_eq!(
         posted.title, "Agent needs you",
@@ -118,7 +118,14 @@ fn a_notification_reads_as_the_apps() {
     );
     assert_eq!(posted.body, "api · build");
     let info = info("t1", AgentStatus::Done);
-    let posted = describe(&terminal, Some(&info), &view, &messages, News::Finished);
+    let posted = describe(
+        &terminal,
+        Some(&info),
+        &view,
+        &messages,
+        News::Finished,
+        None,
+    );
     assert_eq!(posted.body, "Fix login\napi · build");
 }
 

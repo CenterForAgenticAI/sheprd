@@ -21,8 +21,15 @@ fn notices_go_to_the_os_unless_the_file_says_otherwise() {
         settings("[notifications]\nenabled = true").delivery(),
         Delivery::App
     );
+    // `enabled = false` turned notices off, unless Herdr sent them to the OS.
     assert_eq!(
         settings("[notifications]\nenabled = false").delivery(),
+        Delivery::Off
+    );
+    assert_eq!(
+        settings("[notifications]\nenabled = false")
+            .with_legacy(Some(Delivery::System))
+            .delivery(),
         Delivery::System
     );
     // `delivery` wins over the older key.
@@ -71,10 +78,16 @@ fn the_rest_of_the_file_is_not_this_readers_business() {
 #[test]
 fn the_overrides_file_comes_before_the_main_one() {
     let dir = tempfile::tempdir().unwrap();
-    assert_eq!(Config::load(dir.path()).unwrap(), Config::default());
+    assert_eq!(
+        Config::load(dir.path(), &dir.path().join("herdr.toml")).unwrap(),
+        Config::default()
+    );
     fs::write(dir.path().join(FILE), "[notifications]\ndelivery = \"off\"").unwrap();
     assert_eq!(
-        Config::load(dir.path()).unwrap().notifications.delivery(),
+        Config::load(dir.path(), &dir.path().join("herdr.toml"))
+            .unwrap()
+            .notifications
+            .delivery(),
         Delivery::Off
     );
     fs::write(
@@ -83,7 +96,10 @@ fn the_overrides_file_comes_before_the_main_one() {
     )
     .unwrap();
     assert_eq!(
-        Config::load(dir.path()).unwrap().notifications.delivery(),
+        Config::load(dir.path(), &dir.path().join("herdr.toml"))
+            .unwrap()
+            .notifications
+            .delivery(),
         Delivery::App
     );
     // A main file Sheprd manages says nothing of the user's choices.
@@ -93,7 +109,10 @@ fn the_overrides_file_comes_before_the_main_one() {
         format!("{MANAGED_HEADER}\n[notifications]\ndelivery = \"off\""),
     )
     .unwrap();
-    assert_eq!(Config::load(dir.path()).unwrap(), Config::default());
+    assert_eq!(
+        Config::load(dir.path(), &dir.path().join("herdr.toml")).unwrap(),
+        Config::default()
+    );
 }
 
 #[test]
@@ -105,4 +124,45 @@ fn quiet_hours_may_cross_midnight() {
     assert_eq!(night.to_string(), "22:00-08:00");
     assert_eq!(QuietHours::at_hours(22, 8), night);
     assert!(QuietHours::parse("25:00-08:00").is_none());
+}
+
+#[test]
+fn a_setup_from_before_delivery_keeps_what_herdr_chose() {
+    let legacy = |text: &str| legacy_delivery(&text.parse::<toml::Table>().unwrap());
+    assert_eq!(
+        legacy("[ui.toast]\ndelivery = 'system'"),
+        Some(Delivery::System)
+    );
+    assert_eq!(
+        legacy("[ui.toast]\ndelivery = 'herdr'"),
+        Some(Delivery::App)
+    );
+    assert_eq!(legacy("[ui.toast]\ndelivery = 'off'"), Some(Delivery::Off));
+    assert_eq!(
+        legacy("[ui.toast]\ndelivery = 'terminal'"),
+        Some(Delivery::Off)
+    );
+    assert_eq!(legacy("[ui.toast]\nenabled = true"), Some(Delivery::App));
+    assert_eq!(legacy("[ui]\nfuture = 1"), None);
+    // An opt-out in Herdr's config stays one; Sheprd's own key wins.
+    assert_eq!(
+        settings("").with_legacy(Some(Delivery::Off)).delivery(),
+        Delivery::Off
+    );
+    assert_eq!(
+        settings("[notifications]\ndelivery = 'system'")
+            .with_legacy(Some(Delivery::Off))
+            .delivery(),
+        Delivery::System
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let herdr = dir.path().join("herdr.toml");
+    fs::write(&herdr, "[ui.toast]\ndelivery = 'off'").unwrap();
+    assert_eq!(
+        Config::load(dir.path(), &herdr)
+            .unwrap()
+            .notifications
+            .delivery(),
+        Delivery::Off
+    );
 }

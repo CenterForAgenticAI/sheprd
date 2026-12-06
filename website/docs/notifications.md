@@ -23,7 +23,7 @@ Notifications fire when an agent finishes, when one needs your attention, and fo
 - `delivery = "app"` shows in-app toasts.
 - `delivery = "off"` shows neither.
 
-Herdr's own `[ui.toast]` setting no longer decides anything for Sheprd, and Sheprd never changes it. If Herdr's terminal client is also open with `delivery = "system"` there, it posts its own notifications too; set Herdr's to `"herdr"` or `"off"` to see each event once.
+Herdr's own `[ui.toast]` setting decides nothing for Sheprd once `delivery` is set, and Sheprd never changes it. If Herdr's terminal client is also open with `delivery = "system"` there, it posts its own notifications too; set Herdr's to `"herdr"` or `"off"` to see each event once.
 
 Each key overrides on its own:
 
@@ -40,7 +40,7 @@ finished = true
 - `delay_seconds` is 0 to 3600 (default 1). Custom notifications are always immediate.
 - `position` is where in-app toasts appear: `top-left`, `top-right`, `bottom-left`, or `bottom-right`.
 - `finished = false` stops "finished" toasts and OS notifications while keeping "needs attention" and custom ones, for example when an agent hook posts its own summary with `herdr notification show`. Sounds are not affected.
-- A file from before `delivery` existed with `enabled = true` keeps in-app toasts until `delivery` is set.
+- A setup from before `delivery` existed keeps what it chose until `delivery` is set: `enabled = true` keeps in-app toasts, `enabled = false` keeps notifications off (unless Herdr's shared delivery was `system`), and otherwise Herdr's shared `[ui.toast] delivery` decides one last time. Only a setup that never chose starts with `system`.
 
 ```sh
 sheprd config set notifications.finished false

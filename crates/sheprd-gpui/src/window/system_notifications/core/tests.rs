@@ -68,6 +68,10 @@ fn a_click_on_a_herdr_2_notification_is_routed_to_its_window() {
         // An agent the app never posted about, as the daemon's are, waits
         // while the window has yet to list its agents.
         assert!(super::super::open("herdr-core:t-9", cx));
+        // A link anyone can open names no agent without the daemon's
+        // signature, however well its tag guesses one.
+        assert!(!super::super::open_link("herdr-core:t-9", cx));
+        assert!(!super::super::open_link("herdr-core:t-9~0123", cx));
     });
     // A click on it with no tab holding the agent leaves the window as is.
     cx.simulate_system_notification_response(gpui::SystemNotificationResponse {

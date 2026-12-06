@@ -79,16 +79,33 @@ pub struct Settings {
     finished: Option<bool>,
     quiet_hours: Option<QuietHours>,
     when_closed: Option<bool>,
+    /// What Herdr's shared `[ui.toast]` asked for, which decided before
+    /// Sheprd had a `delivery` of its own ([`legacy_delivery`]).
+    #[serde(skip)]
+    legacy: Option<Delivery>,
 }
 
 impl Settings {
-    /// Where notices go: `delivery`, else in-app toasts for a file that
-    /// asked for them before `delivery` existed, else the OS.
+    /// These settings with what Herdr's shared config asked for before
+    /// `delivery` existed.
+    pub fn with_legacy(mut self, legacy: Option<Delivery>) -> Self {
+        self.legacy = legacy;
+        self
+    }
+
+    /// Where notices go: `delivery` when set. A file from before it keeps
+    /// what it chose then: `enabled = true` showed in-app toasts, and
+    /// `enabled = false` turned them off unless Herdr's shared delivery was
+    /// `system`; without either, Herdr's shared delivery decides. Only a
+    /// setup that never chose gets the OS.
     pub fn delivery(&self) -> Delivery {
-        match (self.delivery, self.enabled) {
-            (Some(delivery), _) => delivery,
-            (None, Some(true)) => Delivery::App,
-            (None, _) => Delivery::System,
+        match (self.delivery, self.enabled, self.legacy) {
+            (Some(delivery), _, _) => delivery,
+            (None, Some(true), _) => Delivery::App,
+            (None, Some(false), Some(Delivery::System)) => Delivery::System,
+            (None, Some(false), _) => Delivery::Off,
+            (None, None, Some(legacy)) => legacy,
+            (None, None, None) => Delivery::System,
         }
     }
 
@@ -164,7 +181,18 @@ impl Config {
     /// overrides, or the config file when it is not a copy Sheprd manages.
     /// Missing files leave the defaults; other keys are not checked here,
     /// as the app reports them.
-    pub fn load(dir: &Path) -> Result<Self, Error> {
+    pub fn load(dir: &Path, herdr_config: &Path) -> Result<Self, Error> {
+        let legacy = read(herdr_config)
+            .ok()
+            .flatten()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .and_then(|table| legacy_delivery(&table));
+        let mut config = Self::load_own(dir)?;
+        config.notifications = config.notifications.with_legacy(legacy);
+        Ok(config)
+    }
+
+    fn load_own(dir: &Path) -> Result<Self, Error> {
         for (name, managed_ok) in [(LOCAL_FILE, true), (FILE, false)] {
             let path = dir.join(name);
             let text = match read(&path)? {
@@ -179,9 +207,13 @@ impl Config {
         Ok(Self::default())
     }
 
-    /// The files [`Self::load`] reads in `dir`.
-    pub fn files(dir: &Path) -> [PathBuf; 2] {
-        [dir.join(LOCAL_FILE), dir.join(FILE)]
+    /// The files [`Self::load`] reads: in `dir`, and Herdr's own config.
+    pub fn files(dir: &Path, herdr_config: &Path) -> [PathBuf; 3] {
+        [
+            dir.join(LOCAL_FILE),
+            dir.join(FILE),
+            herdr_config.to_owned(),
+        ]
     }
 
     pub fn parse(text: &str) -> Result<Self, toml::de::Error> {
@@ -220,6 +252,21 @@ fn read(path: &Path) -> Result<Option<String>, Error> {
             path: path.to_owned(),
             source,
         }),
+    }
+}
+
+/// Where Herdr's shared `[ui.toast]` in `herdr_config` sent notices, which
+/// decided for Sheprd before it had a `delivery` of its own: `system` is the
+/// OS, `herdr` (or the older `enabled = true`) in-app toasts, and `off` or
+/// `terminal` nothing Sheprd shows. `None` when it says nothing.
+pub fn legacy_delivery(herdr_config: &toml::Table) -> Option<Delivery> {
+    let toast = herdr_config.get("ui")?.get("toast")?;
+    match toast.get("delivery").and_then(toml::Value::as_str) {
+        Some("system") => Some(Delivery::System),
+        Some("herdr") => Some(Delivery::App),
+        Some("off" | "terminal") => Some(Delivery::Off),
+        _ => (toast.get("enabled").and_then(toml::Value::as_bool) == Some(true))
+            .then_some(Delivery::App),
     }
 }
 

@@ -71,6 +71,11 @@ fn serve(paths: &Paths, app: PathBuf) -> ExitCode {
     }
 }
 
+/// Herdr's own config, whose shared delivery decided before Sheprd's own.
+fn herdr_config() -> PathBuf {
+    sheprd_client::local_path::herdr_config_path(sheprd_client::local_var)
+}
+
 fn version() -> &'static str {
     option_env!("HERDR_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
@@ -79,7 +84,7 @@ fn version() -> &'static str {
 /// the service runs while notices go to the OS and the user wants them
 /// while Sheprd is closed, and is gone otherwise.
 fn sync(paths: &Paths, app: PathBuf) -> ExitCode {
-    let wanted = match sheprd_notify::settings::Config::load(&paths.config) {
+    let wanted = match sheprd_notify::settings::Config::load(&paths.config, &herdr_config()) {
         Ok(config) => config.notifications.background(),
         Err(error) => return fail(&error),
     };
@@ -122,7 +127,7 @@ fn install(paths: &Paths, app: PathBuf) -> ExitCode {
 }
 
 fn status(paths: &Paths, as_json: bool) -> ExitCode {
-    let config = sheprd_notify::settings::Config::load(&paths.config);
+    let config = sheprd_notify::settings::Config::load(&paths.config, &herdr_config());
     let settings = config
         .as_ref()
         .map(|config| config.notifications)

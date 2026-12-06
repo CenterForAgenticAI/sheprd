@@ -163,6 +163,15 @@ pub(crate) fn install(cx: &mut App) {
     install_registry(cx);
     // The daemon that posts while the app is closed follows the settings.
     sync_service(cx);
+    // It posts as the app but never asks for permission, so the app asks as
+    // it starts with notices going to the OS, as a new setup does.
+    #[cfg(any(target_os = "macos", windows))]
+    if cx
+        .try_global::<crate::app::InitialAppearance>()
+        .is_some_and(|appearance| appearance.config.notifications.system)
+    {
+        crate::app_badge::ask_permission();
+    }
     #[cfg(target_os = "linux")]
     freedesktop::connect(cx);
 }
@@ -189,19 +198,48 @@ pub(crate) fn install_registry(cx: &mut App) {
 
 /// Brings forward the window that posted `tag` and opens its target, as a
 /// click on the notification does; whether this app posted it recently, or
-/// it names an agent the daemon posted about while the app was closed.
+/// it names an agent the daemon posted about while the app was closed. Only
+/// for clicks the notification center itself hands the app; a link takes
+/// [`open_link`].
 pub(crate) fn open(tag: &str, cx: &mut App) -> bool {
+    open_with(tag, Unposted::Trusted, cx)
+}
+
+/// [`open`] for a `sheprd://notification` link, which any web page or local
+/// program can open too: a notification the app did not post opens only
+/// when its tag carries the daemon's signature (`sheprd_notify::clicks`).
+pub(crate) fn open_link(tag: &str, cx: &mut App) -> bool {
+    open_with(tag, Unposted::Signed, cx)
+}
+
+/// How far a tag the app did not post is believed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unposted {
+    /// The notification center handed the click over: a plain tag names
+    /// its agent.
+    Trusted,
+    /// A link: only a signed tag does.
+    Signed,
+}
+
+fn open_with(tag: &str, unposted: Unposted, cx: &mut App) -> bool {
     let Some((window, target)) = cx.try_global::<Registry>().and_then(|registry| {
         let posted = registry.find(tag)?;
         Some((posted.window.clone(), posted.target.clone()))
     }) else {
-        // The daemon's tags name their agent, as the app's do.
-        return match sheprd_notify::text::terminal_of(tag) {
-            Some(terminal) if cx.has_global::<Registry>() => {
-                background::open_unposted(terminal, cx)
-            }
-            _ => false,
+        if !cx.has_global::<Registry>() {
+            return false;
+        }
+        let key = || {
+            crate::preferences::state_dir()
+                .and_then(|dir| sheprd_notify::clicks::read(&sheprd_notify::clicks::key_path(&dir)))
         };
+        let signed = key().and_then(|key| sheprd_notify::clicks::verify(&key, tag));
+        let terminal = match unposted {
+            Unposted::Trusted => signed.or_else(|| sheprd_notify::text::terminal_of(tag)),
+            Unposted::Signed => signed,
+        };
+        return terminal.is_some_and(|terminal| background::open_unposted(terminal, cx));
     };
     cx.activate(true);
     match target {

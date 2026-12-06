@@ -43,6 +43,13 @@ impl<T> Watched<T> {
         }
         &self.value
     }
+
+    /// The value as [`Self::current`] reads it, to change in memory until
+    /// the file changes again.
+    pub fn current_mut(&mut self) -> &mut T {
+        self.current();
+        &mut self.value
+    }
 }
 
 fn stamp(path: &Path) -> Option<Stamp> {
