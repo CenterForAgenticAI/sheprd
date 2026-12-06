@@ -119,11 +119,12 @@ impl AutoRenameClaims {
     }
 
     /// Drops stale active entries whose owning window closed, and prunes spaces
-    /// that no longer exist on the current host or store.
+    /// confirmed gone from the same daemon boot or kept store.
     fn prune(&mut self, keep: impl Fn(&SpaceKey) -> bool) {
         self.active
             .retain(|key, (_, cancelled)| !cancelled.load(Ordering::Acquire) && keep(key));
-        self.settled.retain(|key| keep(key));
+        self.settled
+            .retain(|key| self.active.contains_key(key) || keep(key));
         self.manual.retain(|key| keep(key));
     }
 }
@@ -370,7 +371,7 @@ impl SheprdWindow {
                     .map(|(scope, id)| (scope.to_owned(), id.to_owned()))
                     .collect()
             });
-        let keep = |key: &SpaceKey| match key {
+        let keep_local = |key: &SpaceKey| match key {
             SpaceKey::Herdr {
                 endpoint_id,
                 boot_id,
@@ -388,10 +389,33 @@ impl SheprdWindow {
                 kept.contains(&(scope.as_str().to_owned(), workspace_id.clone()))
             }),
         };
-        self.auto_rename.seen.retain(&keep);
-        self.auto_rename.settled.retain(&keep);
+        // Shared claims only prune a Herdr workspace when it is confirmed gone
+        // from the exact same daemon boot: another window may be connected to a
+        // different session (same endpoint_id, different boot_id).
+        let keep_shared = |key: &SpaceKey| match key {
+            SpaceKey::Herdr {
+                endpoint_id,
+                boot_id,
+                workspace_id,
+            } => match (selected_endpoint_id, selected_boot_id, &selected_workspaces) {
+                (Some(sel_ep), Some(sel_boot), Some(workspaces))
+                    if sel_ep == endpoint_id && sel_boot == boot_id =>
+                {
+                    workspaces.contains(workspace_id.as_str())
+                }
+                _ => true,
+            },
+            SpaceKey::Kept {
+                scope,
+                workspace_id,
+            } => kept_workspaces.as_ref().is_some_and(|kept| {
+                kept.contains(&(scope.as_str().to_owned(), workspace_id.clone()))
+            }),
+        };
+        self.auto_rename.seen.retain(&keep_local);
+        self.auto_rename.settled.retain(&keep_local);
         if cx.has_global::<AutoRenameClaims>() {
-            cx.global_mut::<AutoRenameClaims>().prune(keep);
+            cx.global_mut::<AutoRenameClaims>().prune(keep_shared);
         }
     }
 

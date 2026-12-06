@@ -660,6 +660,16 @@ fn two_windows_watching_the_same_space_only_run_one_background_rename(cx: &mut T
     // Both windows poll before either background job completes.
     win1.update(cx, |v, _, cx| v.poll_auto_rename_spaces(cx))
         .unwrap();
+    // A third window connected to a different session on the same endpoint
+    // (different boot_id) polling must not erase win1's active shared claim.
+    let (win3, _peer3) = make(cx, calls.clone());
+    win3.update(cx, |v, _, cx| {
+        let snapshot = Arc::make_mut(v.live.snapshot.as_mut().unwrap());
+        snapshot.boot_id = "other-session-boot".into();
+        snapshot.workspaces.clear();
+        v.poll_auto_rename_spaces(cx);
+    })
+    .unwrap();
     win2.update(cx, |v, _, cx| v.poll_auto_rename_spaces(cx))
         .unwrap();
     assert!(
