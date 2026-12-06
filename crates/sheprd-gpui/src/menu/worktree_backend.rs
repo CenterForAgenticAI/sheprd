@@ -259,7 +259,14 @@ impl SheprdWindow {
             self.request_checkout(&boot, method, params, pending.opens())
         })();
         match result {
-            Ok(id) => {
+            // Created in the background: the dialog closes on the next poll.
+            Ok(None) => {
+                self.menu.error = None;
+                self.local_error = None;
+                self.close_dialog_for_creation();
+                cx.notify();
+            }
+            Ok(Some(id)) => {
                 self.menu.creation = Some(id);
                 self.menu.error = None;
                 self.local_error = None;

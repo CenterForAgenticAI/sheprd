@@ -462,6 +462,7 @@ impl SheprdWindow {
                             workspace.status,
                         ),
                         status: workspace.status,
+                        progress: super::super::progress::of(cx, &endpoint_id, &id),
                         lines: Vec::new(),
                     })),
                     &row_cx,

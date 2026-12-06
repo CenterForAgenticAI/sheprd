@@ -31,7 +31,6 @@ worktree-source-detached = 분리됨
 worktree-source-draft = 초안
 worktree-source-from-fork = 포크에서 옴
 worktree-source-already-exists = 워크트리가 이미 있습니다
-worktree-source-reusing = 이미 있습니다. 그 워크트리를 열고 원격을 pull합니다.
 worktree-source-reused = 기존 워크트리의 원격을 pull했습니다.
 worktree-source-pull-failed = 기존 워크트리의 원격을 pull하지 못했습니다: { $error }
 worktree-source-background-result = { $host }: { $result }

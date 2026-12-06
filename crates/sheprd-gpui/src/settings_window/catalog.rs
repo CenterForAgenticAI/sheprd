@@ -80,7 +80,7 @@ const fn entry(
     }
 }
 
-/// A `[features]` flag's row: cloud toggles live in Cloud & VMs, other flags
+/// A `[features]` flag's row: cloud toggles live in Cloud devices, other flags
 /// live in Labs.
 const fn feature(feature: Feature) -> Entry {
     let section = if feature.is_cloud() {
@@ -921,6 +921,19 @@ pub(super) const CATALOG: &[Entry] = &[
         "config-reload",
         "settings-config-reload",
         "settings-config-reload-description",
+    ),
+    entry(
+        Section::Configuration,
+        "config-daemon-remote",
+        "settings-config-daemon-remote",
+        "settings-config-daemon-remote-description",
+    ),
+    #[cfg(not(feature = "mas"))]
+    entry(
+        Section::Configuration,
+        "config-daemon-core",
+        "settings-config-daemon-core",
+        "settings-config-daemon-core-description",
     ),
 ];
 

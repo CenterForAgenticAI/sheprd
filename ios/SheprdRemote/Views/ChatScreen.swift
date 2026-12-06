@@ -262,6 +262,7 @@ struct ChatScreen: View {
             if let store { model.fleet.closeChat(store) }
             nearby.stop()
         }
+        .readsPane(key)
     }
 
     #if DEBUG

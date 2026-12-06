@@ -94,8 +94,7 @@ fn a_created_worktree_reports_a_chat_it_cannot_start(cx: &mut gpui::TestAppConte
             view.chats.program = crate::chat::Program::Looking;
             let host = crate::teleport::host_for(&sheprd_client::ConnectTarget::Local).unwrap();
             let picker = Picker::new(host, Landing::Chat(Agent::Claude), true);
-            let boot = view.live.snapshot.as_ref().unwrap().boot_id.clone();
-            let launch = Launch::new("create", (0, 0), &boot, &picker);
+            let launch = Launch::new(&picker);
             let created = serde_json::json!({"result":{"type":"worktree_created",
                 "workspace":{"workspace_id":"w6"},"root_pane":{"pane_id":"w6:p1"}}});
             view.land(launch, &created, cx);

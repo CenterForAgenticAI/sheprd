@@ -88,6 +88,8 @@ pub(super) struct WorkspaceRow<'a> {
     pub(super) status: AgentStatus,
     /// Daemon token rows, painted in the layout's own frame. Empty keeps its native lines.
     pub(super) lines: Vec<Vec<super::tokens::ResolvedToken>>,
+    /// Progress an agent reported on the space with `sheprd progress`.
+    pub(super) progress: Option<&'a crate::control::protocol::work::Progress>,
 }
 
 impl<'a> WorkspaceRow<'a> {

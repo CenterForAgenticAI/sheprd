@@ -16,7 +16,8 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 pub(crate) const PING_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a link asked to prove itself, as after the machine woke, may take.
 pub(crate) const LIVENESS_TIMEOUT: Duration = Duration::from_secs(3);
-pub(crate) const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a correlated request may go unanswered before the client ends it.
+pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 // Completed API round trips over 250 ms are noteworthy; queue wait is excluded.
 pub(crate) const SLOW_REQUEST: Duration = Duration::from_millis(250);
 pub(crate) const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
