@@ -9,6 +9,9 @@ import UIKit
 struct AgentBanner: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Where the card is in its window, or `.null` with none shown: the
+    /// window takes the touches there alone.
+    var onFrame: (CGRect) -> Void = { _ in }
 
     var body: some View {
         // Nothing shows behind the lock, whose cover is above this window.
@@ -20,6 +23,8 @@ struct AgentBanner: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
                         if model.agents.guide != nil { model.agents.guideHeight = height }
                     }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onFrame($0) }
+                    .onDisappear { onFrame(.null) }
                     // A guide's bar, which the app is pushed below, reads
                     // as part of the screen rather than a gap above it.
                     .background(alignment: .bottom) {
@@ -135,7 +140,7 @@ enum AgentBannerWindows {
             let host = UIHostingController(
                 // Along the top, as an overlay would put it; the empty
                 // rest takes no touches, so they fall through.
-                rootView: AgentBanner()
+                rootView: AgentBanner(onFrame: { [weak window] in window?.touchable = $0 })
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .environment(model)
             )
@@ -147,11 +152,16 @@ enum AgentBannerWindows {
     }
 }
 
-/// A window that takes only the touches its content takes: anywhere else
-/// falls through to the app below.
-private final class PassThroughWindow: UIWindow {
+/// A window that takes only the touches on its banner: anywhere else falls
+/// through to the app below. SwiftUI content hit-tests as its hosting view
+/// itself, so the banner's frame, not the view hit, says which are its.
+final class PassThroughWindow: UIWindow {
+    /// The banner's frame in this window; `.null`, which holds no point,
+    /// while none shows.
+    var touchable: CGRect = .null
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        return hit === rootViewController?.view ? nil : hit
+        guard touchable.contains(point) else { return nil }
+        return super.hitTest(point, with: event)
     }
 }
