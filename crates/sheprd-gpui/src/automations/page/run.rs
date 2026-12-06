@@ -465,8 +465,9 @@ fn automation_terminal(
     let id = TerminalId::new(pane).ok()?;
     let owner = match terminals {
         Terminals::HerdrCore => sheprd_backend::TerminalBackend::Core,
-        Terminals::Tmux => sheprd_backend::TerminalBackend::Tmux,
-        Terminals::Herdr => return None,
+        // A build without tmux cannot show its terminals.
+        Terminals::Tmux if cfg!(feature = "tmux") => sheprd_backend::TerminalBackend::Tmux,
+        Terminals::Tmux | Terminals::Herdr => return None,
     };
     (*machine == super::super::Machine::Local
         && sheprd_backend::TerminalBackend::owner(&id) == owner)

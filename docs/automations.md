@@ -336,9 +336,11 @@ max_tokens_per_day = 10000000 # every script together
 terminal backend Sheprd on the same host is set to (`terminal_backend`, or
 the older `herdr_2_terminals`, in `config-gpui.local.toml`), so scheduled
 agents land where your own do. With neither, it drives Herdr 1 when `herdr`
-is installed and Herdr 2 otherwise. The daemon's log says which when it
-starts, and each step and agent keeps the one it ran on, so a run's page
-still opens an agent after the setting changes.
+is installed and Herdr 2 otherwise. The daemon reads the choice again with
+its settings, so a change applies from the next run, and its log says which
+when it starts or changes. Each step and agent keeps the one it ran on, so a
+run's page still opens an agent, and its use is still sampled, after the
+setting changes.
 
 On Herdr 2, which keeps no workspaces, `worktree` and `agent` make the
 checkout where Herdr 1 would (`~/.herdr/worktrees/REPO/BRANCH`), and `agent`

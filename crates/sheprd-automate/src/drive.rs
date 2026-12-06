@@ -51,6 +51,18 @@ impl Drive {
         }
     }
 
+    /// Takes `next`, the drive the settings choose now, when it drives
+    /// other terminals; keeping the current one otherwise keeps its joined
+    /// core. Whether the backend changed. Runs already going keep the drive
+    /// they started with, and each agent row keeps the backend it ran on.
+    pub fn follow(&mut self, next: Self) -> bool {
+        if next.terminals() == self.terminals() {
+            return false;
+        }
+        *self = next;
+        true
+    }
+
     pub fn terminals(&self) -> Terminals {
         match self {
             Self::Herdr(_) => Terminals::Herdr,

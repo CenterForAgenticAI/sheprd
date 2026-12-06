@@ -92,3 +92,13 @@ fn older_herdr_settings_count_only_when_sheprd_has_none() {
     std::fs::write(current.join("config-gpui.local.toml"), "theme = 'x'").unwrap();
     assert_eq!(backend_under(root.path()), None);
 }
+
+#[test]
+fn a_changed_backend_is_followed_and_an_unchanged_one_kept() {
+    let mut drive = Drive::choose(&Settings::default(), Some(TerminalBackend::Tmux), true);
+    let same = Drive::choose(&Settings::default(), Some(TerminalBackend::Tmux), true);
+    assert!(!drive.follow(same));
+    let core = Drive::choose(&Settings::default(), Some(TerminalBackend::Core), true);
+    assert!(drive.follow(core));
+    assert_eq!(drive.terminals(), Terminals::HerdrCore);
+}

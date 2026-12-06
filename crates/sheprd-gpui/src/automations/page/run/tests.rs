@@ -9,7 +9,7 @@ fn opens_a_local_terminal_only_on_the_backend_the_step_recorded() {
     let local = Machine::Local;
     assert_eq!(
         automation_terminal(&local, Terminals::Tmux, tmux).map(|id| id.to_string()),
-        Some(tmux.to_owned())
+        cfg!(feature = "tmux").then(|| tmux.to_owned())
     );
     assert_eq!(
         automation_terminal(&local, Terminals::HerdrCore, core).map(|id| id.to_string()),

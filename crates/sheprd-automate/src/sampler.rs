@@ -25,7 +25,7 @@ use sheprd_core_client::wire::{StatusState, Terminal, TerminalState};
 use std::{
     collections::HashMap,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -36,14 +36,16 @@ pub const INTERVAL: Duration = Duration::from_secs(60);
 const IDLE_DONE: i64 = 600;
 const AT_MOST: i64 = 86_400;
 
-/// Samples until `stop` is set; checks it every second.
-pub fn run(paths: &Paths, drive: &Drive, log: &Logbook, stop: &Arc<AtomicBool>) {
+/// Samples until `stop` is set; checks it every second. `drive` is the one
+/// the daemon drives now, which it replaces when the settings change.
+pub fn run(paths: &Paths, drive: &Mutex<Drive>, log: &Logbook, stop: &Arc<AtomicBool>) {
     let mut sampler = Sampler::default();
     let home = usage::home_dir();
     loop {
+        let current = drive.lock().unwrap_or_else(PoisonError::into_inner).clone();
         match Store::open(&paths.database()) {
             Ok(store) => {
-                if let Err(error) = sampler.sample(&store, drive, &home) {
+                if let Err(error) = sampler.sample(&store, &current, &home) {
                     log.warn(format!("sampling agents: {error}"));
                 }
             }
@@ -86,28 +88,21 @@ impl Sampler {
         let now = now();
         let day = start_of_day();
         let agents = store.agents(true)?;
+        let has = |terminals| agents.iter().any(|agent| agent.terminals == terminals);
         // One list serves every herdr-core agent; failing, it proves nothing.
+        // After the host moved off herdr-core, a core that still runs is
+        // read, but none is started just to look.
         let terminals = match drive {
-            Drive::HerdrCore(core)
-                if agents
-                    .iter()
-                    .any(|agent| agent.terminals == Terminals::HerdrCore) =>
-            {
-                listed(core)
-            }
-            _ => None,
+            _ if !has(Terminals::HerdrCore) => None,
+            Drive::HerdrCore(core) => listed(core),
+            _ => HerdrCore::running_terminals().ok().flatten(),
         };
-        // tmux lists its sessions in one call too.
-        let sessions = match drive {
-            Drive::Tmux(tmux)
-                if agents
-                    .iter()
-                    .any(|agent| agent.terminals == Terminals::Tmux) =>
-            {
-                tmux.terminals().ok()
-            }
-            _ => None,
-        };
+        // tmux lists its sessions in one call too, whatever the host drives
+        // now: reading Sheprd's tmux server needs no setting.
+        let tmux = TmuxDrive::new();
+        let sessions = has(Terminals::Tmux)
+            .then(|| tmux.terminals().ok())
+            .flatten();
         for mut agent in agents {
             let key = (agent.run, agent.position);
             let look = match (agent.terminals, drive) {
@@ -116,14 +111,13 @@ impl Sampler {
                     .as_deref()
                     .map(|terminals| look_core(terminals, &agent.pane))
                     .unwrap_or_default(),
-                (Terminals::Tmux, Drive::Tmux(tmux)) => sessions
+                (Terminals::Tmux, _) => sessions
                     .as_deref()
-                    .map(|sessions| look_tmux(tmux, sessions, &agent.pane))
+                    .map(|sessions| look_tmux(&tmux, sessions, &agent.pane))
                     .unwrap_or_default(),
-                // The host moved to another backend since the agent started:
-                // nothing here can see it, so only the day's limit ends it.
-                (Terminals::Herdr, Drive::HerdrCore(_) | Drive::Tmux(_))
-                | (Terminals::Tmux, Drive::Herdr(_) | Drive::HerdrCore(_)) => Look::default(),
+                // The host moved off Herdr 1 since the agent started: nothing
+                // here can see its pane, so only the day's limit ends it.
+                (Terminals::Herdr, Drive::HerdrCore(_) | Drive::Tmux(_)) => Look::default(),
             };
             let since = if agent.existing {
                 usage::existing_window(agent.started_at)
