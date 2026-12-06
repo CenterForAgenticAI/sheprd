@@ -264,6 +264,18 @@ fn a_client_closed_by_a_stopped_server_is_a_loss_not_an_end() {
     }
 }
 
+#[test]
+fn only_the_attached_server_proves_its_session_ended() {
+    let id = Tmux::named_id("ended").unwrap();
+    let other = Tmux::named_id("other").unwrap();
+    assert!(terminal::ended_on("42 \n", 42, &id), "no session left");
+    assert!(terminal::ended_on(&format!("42 {other} \n"), 42, &id));
+    assert!(!terminal::ended_on(&format!("42 {other} {id} \n"), 42, &id));
+    // A new server on the socket never had the session: a loss, not an end.
+    assert!(!terminal::ended_on("43 \n", 42, &id));
+    assert!(!terminal::ended_on("", 42, &id));
+}
+
 #[cfg(unix)]
 #[test]
 fn remote_shell_round_trips_every_argument() {

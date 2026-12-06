@@ -272,10 +272,24 @@ fn stopped_server(tmux: &Tmux) {
     let mut stop = tmux.command();
     stop.args(["kill-server"]);
     tmux.run(stop).unwrap();
+    // Another view or the phone service starts a new server before this
+    // view reads its `%exit`; that server never had the session.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let other = loop {
+        match tmux.spawn(&Spawn::default()) {
+            Ok(other) => break other.id,
+            Err(error) if Instant::now() < deadline => {
+                eprintln!("new server deferred: {error}");
+                thread::sleep(Duration::from_millis(50));
+            }
+            Err(error) => panic!("no new server: {error}"),
+        }
+    };
     assert!(
         matches!(closed(&mut view), Err(Error::ServerStopped)),
-        "a stopped server is a loss"
+        "a stopped server is a loss, even with a new server on the socket"
     );
+    tmux.kill(&other).unwrap();
     drop(view);
     // A server still stopping refuses the reopen; a view retries, and
     // nothing is stamped until the reopened pane starts.
