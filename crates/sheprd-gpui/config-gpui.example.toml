@@ -112,6 +112,11 @@ show_device_icons = true
 # on its sidebar row. Connected remote hosts are read over SSH every couple of
 # seconds; false stops all sampling. Also under Settings > Status bar.
 show_system_load = true
+# Keep 90 days of each connected host's half-hourly CPU and memory busy peaks
+# for the Usage section's Machines page (state directory, capacity.json).
+# Unset, it follows show_system_load. true keeps hosts sampled even with
+# show_system_load off; false stops recording, and what is recorded stays.
+# record_capacity = true
 # GPU and video memory, from nvidia-smi, the amdgpu driver, or ioreg on a Mac.
 # show_gpu_load shows the selected host's in the status bar (Settings > Status
 # bar); show_sidebar_gpu_load shows each host's on a sidebar line under its
@@ -237,6 +242,12 @@ color = "auto"
 width = 5
 trail = 16
 
+[power]
+# When working spinners, pulses and the edge light stand still, as under the
+# system's Reduce Motion, to save power: "auto" on battery or in macOS Low
+# Power Mode, "always", or "never".
+still_motion = "auto"
+
 [palette]
 # Two short Shift taps open the unified palette in the focused GUI window.
 # Cmd-Shift-P opens All; Cmd-P starts on Navigation. Ordinary Shift typing and
@@ -249,18 +260,21 @@ double_shift = true
 project_roots = []
 # Example override: project_roots = ["~/Code", "$HOME/Projects"]
 
-# Inherit shared [ui.toast] delivery, delay_seconds, and herdr.position.
-# Only delivery = "herdr" enables in-app toasts; "off", "terminal", and "system"
-# do not. QA previews bypass delivery policy. In config-gpui.local.toml, each
-# explicit key overrides the shared setting independently, including false.
+# Agent notifications are Sheprd's own; Herdr's shared [ui.toast] delivery is
+# not read. QA previews bypass delivery policy. The sheprd-notify service
+# reads this table too, while Sheprd is closed.
 # [notifications]
-# enabled = false
+# system posts OS notifications, app shows in-app toasts, off shows neither.
+# delivery = "system"
+# With system delivery, keep posting while Sheprd is closed (sheprd-notify).
+# when_closed = true
 # Inclusive 0..3600. Custom notifications are immediate.
 # delay_seconds = 1
-# top-left, top-right, bottom-left, bottom-right. Explicit wire corners win.
+# Where in-app toasts appear: top-left, top-right, bottom-left, bottom-right.
+# Explicit wire corners win.
 # position = "bottom-right"
-# GUI-only: false posts no "finished" toasts or OS notifications. "Needs
-# attention" and custom notifications (herdr notification show) still appear.
+# false posts no "finished" toasts or OS notifications. "Needs attention" and
+# custom notifications (herdr notification show) still appear.
 # finished = true
 
 # The "copied to clipboard" flash shown after a terminal selection is copied.

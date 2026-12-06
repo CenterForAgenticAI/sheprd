@@ -57,16 +57,17 @@ pub(super) fn list<'a>(view: &SheprdWindow, caller: impl Into<Source<'a>>) -> Re
     }
 }
 
-/// The caller's kept workspace `dialog` may act on, refusing the request
-/// as the dialog itself would: a Herdr 1 workspace, an invalid branch or
-/// base, a disabled backend, or a folder outside Git.
+/// The caller's workspace `dialog` may act on, refusing the request as the
+/// dialog itself would: opening or deleting from a Herdr 1 workspace, which
+/// Herdr's own command does, an invalid branch or base, a disabled backend,
+/// or a folder outside Git. Any workspace, whoever keeps it, may create.
 fn checked<'a>(
     view: &SheprdWindow,
     caller: impl Into<Source<'a>>,
     dialog: &Dialog,
 ) -> Result<String, Response> {
     let id = selected_workspace(view, caller)?;
-    if !view.is_kept_workspace(&id) {
+    if !matches!(dialog, Dialog::Create(..)) && !view.is_kept_workspace(&id) {
         return Err(Response::error(
             ErrorCode::Unsupported,
             "Use Herdr's worktree command for a Herdr 1 workspace",
@@ -100,9 +101,7 @@ fn checked<'a>(
     }
     let sessions = view.sessions(view.selected_endpoint);
     let tree = sessions
-        .core
-        .as_ref()
-        .and_then(|core| core.workspace(&id))
+        .workspace(&id)
         .and_then(|workspace| workspace.worktree.as_ref());
     let delete = matches!(dialog, Dialog::Delete);
     if tree.is_none() || (delete && tree.is_none_or(|tree| !tree.linked)) {
@@ -114,8 +113,10 @@ fn checked<'a>(
     Ok(id)
 }
 
-/// Creates a worktree of the caller's kept workspace at once, without the
-/// dialog, answering once its workspace is kept, or with Git's refusal.
+/// Creates a worktree of the caller's workspace at once, without the
+/// dialog, on any backend: Herdr 1's daemon makes a Herdr 1 one, Git the
+/// others, which the app keeps a workspace for. Answers once its workspace
+/// exists, or with the refusal.
 pub(super) fn create_now(
     caller: Caller,
     dialog: Dialog,
@@ -133,10 +134,17 @@ pub(super) fn create_now(
         let Dialog::Create(branch, backend, base) = dialog else {
             return Response::error(ErrorCode::InvalidRequest, "Only a creation runs at once");
         };
-        if let Err(refused) = at_once(backend) {
-            return refused;
-        }
-        match view.create_kept_worktree_now(&id, branch, base.as_deref(), backend, told, cx) {
+        let keeper = view
+            .sessions(view.selected_endpoint)
+            .workspace(&id)
+            .map_or(sheprd_session::Keeper::App, |workspace| workspace.keeper);
+        let backend = backend.unwrap_or_else(|| view.cli_worktree_backend(keeper, cx));
+        let made = if backend == sheprd_backend::WorktreeBackend::HERDR {
+            view.create_herdr_worktree_now(&id, branch, base.as_deref(), told)
+        } else {
+            view.create_kept_worktree_now(&id, branch, base.as_deref(), Some(backend), told, cx)
+        };
+        match made {
             Ok(()) => Response::done("Creating the worktree"),
             Err(error @ crate::Error::InvalidBranchName) => {
                 Response::error(ErrorCode::InvalidRequest, error.to_string())
@@ -158,18 +166,6 @@ pub(super) fn create_now(
         ),
         cx,
     );
-}
-
-/// Refuses a backend a creation without the dialog cannot land on: a Herdr 1
-/// worktree is made by Herdr 1's daemon, which only the dialog asks.
-pub(super) fn at_once(backend: Option<sheprd_backend::WorktreeBackend>) -> Result<(), Response> {
-    if backend == Some(sheprd_backend::WorktreeBackend::HERDR) {
-        return Err(Response::error(
-            ErrorCode::Unsupported,
-            "--yes cannot create a Herdr 1 worktree; leave out --yes to use the dialog",
-        ));
-    }
-    Ok(())
 }
 
 /// How a creation without the dialog ended, for its caller.

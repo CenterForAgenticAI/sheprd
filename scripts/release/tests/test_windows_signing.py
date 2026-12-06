@@ -103,6 +103,7 @@ class RepackTests(unittest.TestCase):
         self.acp = executable(length=0x305)
         self.remote_control = executable(length=0x307)
         self.automate = executable(length=0x309)
+        self.notify = executable(length=0x30D)
         self.nearby = executable(length=0x30B)
         self.core = executable(length=0x30C)
         self.archive = self.work / f"{ROOT}.zip"
@@ -112,6 +113,7 @@ class RepackTests(unittest.TestCase):
             PACKAGE.add(release, f"{ROOT}/sheprd-acp.exe", self.acp)
             PACKAGE.add(release, f"{ROOT}/sheprd-remote-control.exe", self.remote_control)
             PACKAGE.add(release, f"{ROOT}/sheprd-automate.exe", self.automate)
+            PACKAGE.add(release, f"{ROOT}/sheprd-notify.exe", self.notify)
             PACKAGE.add(release, f"{ROOT}/sheprd-nearby.exe", self.nearby)
             PACKAGE.add(release, f"{ROOT}/herdr-core.exe", self.core)
             for alias, canonical in PACKAGE.ALIASES.items():
@@ -128,6 +130,7 @@ class RepackTests(unittest.TestCase):
         (root / "sheprd-acp.exe").write_bytes(sign(self.acp))
         (root / "sheprd-remote-control.exe").write_bytes(sign(self.remote_control))
         (root / "sheprd-automate.exe").write_bytes(sign(self.automate))
+        (root / "sheprd-notify.exe").write_bytes(sign(self.notify))
         (root / "sheprd-nearby.exe").write_bytes(sign(self.nearby))
         (root / "herdr-core.exe").write_bytes(sign(self.core))
         for alias, canonical in PACKAGE.ALIASES.items():
@@ -146,6 +149,7 @@ class RepackTests(unittest.TestCase):
             self.assertEqual(signed.read(f"{ROOT}/sheprd-acp.exe"), sign(self.acp))
             self.assertEqual(signed.read(f"{ROOT}/sheprd-remote-control.exe"), sign(self.remote_control))
             self.assertEqual(signed.read(f"{ROOT}/sheprd-automate.exe"), sign(self.automate))
+            self.assertEqual(signed.read(f"{ROOT}/sheprd-notify.exe"), sign(self.notify))
             self.assertEqual(signed.read(f"{ROOT}/herdr-core.exe"), sign(self.core))
             self.assertEqual(signed.read(f"{ROOT}/licenses/LICENSE"), b"license")
             for alias, canonical in PACKAGE.ALIASES.items():
@@ -164,6 +168,8 @@ class RepackTests(unittest.TestCase):
              lambda: (root / "sheprd-remote-control.exe").write_bytes(sign(self.remote_control))),
             ("unsigned sheprd-automate", lambda: (root / "sheprd-automate.exe").write_bytes(self.automate),
              lambda: (root / "sheprd-automate.exe").write_bytes(sign(self.automate))),
+            ("unsigned sheprd-notify", lambda: (root / "sheprd-notify.exe").write_bytes(self.notify),
+             lambda: (root / "sheprd-notify.exe").write_bytes(sign(self.notify))),
             ("unsigned herdr-core", lambda: (root / "herdr-core.exe").write_bytes(self.core),
              lambda: (root / "herdr-core.exe").write_bytes(sign(self.core))),
             ("changed license", lambda: (root / "licenses/LICENSE").write_bytes(b"other"),

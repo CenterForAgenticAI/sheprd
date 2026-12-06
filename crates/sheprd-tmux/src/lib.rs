@@ -2,6 +2,7 @@
 mod agent;
 pub use agent::AgentReport;
 mod control;
+mod convert;
 mod host;
 pub use host::{CommandHost, CommandTask, HostCommand};
 mod pane;
@@ -35,6 +36,10 @@ pub enum Error {
     MissingPane,
     #[error("the tmux server stopped")]
     ServerStopped,
+    #[error(transparent)]
+    Convert(#[from] sheprd_client::herdr::convert::Error),
+    #[error("the agent's own session record: {0}")]
+    Evidence(#[source] Box<sheprd_core_client::Error>),
 }
 
 type Result<T> = std::result::Result<T, Error>;

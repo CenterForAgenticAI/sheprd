@@ -770,6 +770,11 @@ fn status(state: &State) -> Status {
         address_details,
         version: version().to_owned(),
         port: state.port,
+        port_held_by: state
+            .port_held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone(),
         addresses,
         fingerprint: state.fingerprint.clone(),
         computer: state.computer.clone(),

@@ -94,6 +94,20 @@ impl Record {
         Ok(id)
     }
 
+    /// Replaces the relays kept for this machine with `relays`, leaving its
+    /// pinned identity and SSH host keys as they are. Returns whether they
+    /// changed. Blocking.
+    pub(crate) fn save_relays(mut self, state_dir: &Path, relays: &[String]) -> Result<bool> {
+        if relays.is_empty() || self.relays == relays {
+            return Ok(false);
+        }
+        let id = self.id()?;
+        self.relays = relays.to_vec();
+        let json = serde_json::to_vec_pretty(&self).map_err(|_| Error::RecordFormat)?;
+        files::write_private(&path(state_dir, &id), &json)?;
+        Ok(true)
+    }
+
     /// Whether both are fleet records written for one fleet host.
     fn same_fleet_host(&self, kept: &Self) -> bool {
         self.fleet && kept.fleet && self.host.is_some() && self.host == kept.host

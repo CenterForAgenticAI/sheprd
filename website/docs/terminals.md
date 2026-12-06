@@ -83,7 +83,7 @@ Drag across the terminal to select. Releasing the button copies the selection an
 
 Programs that read the mouse, such as many agent TUIs, receive your clicks and drags. **Hold Shift** to select text there instead. The first time such a program takes a drag, Sheprd shows a short reminder.
 
-Programs that copy with OSC 52 put their text on your clipboard too, with the same flash, in Herdr 1 and Herdr 2 panes. Only bounded UTF-8 text (up to 2 MiB) is accepted, and programs can never read the clipboard this way.
+Programs that copy with OSC 52 put their text on your clipboard too, with the same flash, in Herdr 1, Herdr 2 and tmux panes. Only bounded UTF-8 text (up to 2 MiB) is accepted, and programs can never read the clipboard this way.
 
 **Paste** is Cmd-V on macOS, Ctrl-Shift-V on Linux, and Ctrl-V (while the clipboard holds text) or Ctrl-Shift-V on Windows.
 
@@ -130,35 +130,41 @@ open_files_in = "editor"   # or "system"
 
 Paths are not links in panes on SSH hosts, whose files live on that host. On Windows, files always open in the system's application.
 
-Herdr 2 panes read links from their own screen, the same way, and a web address the terminal wrapped onto the next row opens as one link. A file opens in the editor in a new Herdr 2 pane split to the right, and quitting the editor closes it. Plugin `[[link_handlers]]` belong to Herdr 1 and see no clicks in Herdr 2 panes.
+Herdr 2 and tmux panes read links from their own screen, the same way, including the OSC 8 hyperlinks programs print, and a web address the terminal wrapped onto the next row opens as one link. A file opens in the editor in a new pane split to the right, and quitting the editor closes it.
+
+Plugin link handlers installed in Herdr 1 run for Herdr 1 panes. For Herdr 2 and tmux panes, list them in `config-gpui.local.toml`: a `[[link_handlers]]` entry with its pattern and command, or an installed plugin's folder in `[[link_plugins]]`. Each names the host it runs on, `local` or a saved device, and runs there. The first matching handler claims a modifier click on a hyperlink or printed web address, including a `file://` link to a file on a remote host; hovering never runs one. A handler that fails is reported, and the link is not opened another way. With no match, the link opens as above. `sheprd config get link_handlers` shows them; the [link handler guide](https://github.com/sheprd-labs/sheprd/blob/main/docs/link-handlers.md) lists every field and what a handler receives.
 
 ## Images
 
-In a Herdr 1 pane, paste an image into an agent with Cmd-V. Sheprd sends it through Herdr's image bridge: the daemon writes a temporary file and pastes its path into the pane, where an agent such as OpenCode can read it as an image. Sheprd never presses Enter for you. Herdr 2 terminal paste currently accepts text and copied file paths, not clipboard bitmap images. Rendering inline images below is a separate capability.
+Paste an image into an agent with Cmd-V. In a Herdr 1 pane, Sheprd sends it through Herdr's image bridge: the daemon writes a temporary file and pastes its path into the pane, where an agent such as OpenCode can read it as an image. In a Herdr 2 or tmux pane, Sheprd writes the temporary file itself: on this computer for a local pane, or copied to the host for a pane on an SSH host or cloud machine, and pastes its path. Sheprd never presses Enter for you. Rendering inline images below is a separate capability.
 
 - **Local panes:** Cmd-V pastes a clipboard image (Ctrl-Shift-V or Shift-Insert on Windows). Local Ctrl-V goes to the terminal unchanged, so agents can read the clipboard themselves.
 - **SSH panes:** drop one PNG, JPEG, GIF, WebP or BMP image on a pane, or paste one with Cmd-V or Ctrl-V.
 - Images up to 16 MiB pass unchanged. Larger static images are recompressed or downscaled to fit; oversized animated images are refused.
-- The temporary files belong to the connection; Herdr removes them when the client disconnects.
+- The temporary files belong to the connection; Herdr removes them when the client disconnects. In a Herdr 2 or tmux pane, a file whose path never reached the pane is removed; one that did stays until the system cleans its temporary folder.
 
 On Linux, pasting needs `wl-paste` (from `wl-clipboard`) on Wayland or `xclip` on X11.
 
-Programs that show images with the kitty graphics protocol, such as `kitten icat`, show them in Herdr 1 and Herdr 2 panes alike. In a Herdr 2 pane only images sent in the output itself are shown, never a file or shared memory a program names, and an image scrolls and clears with the text around it. A Herdr 2 pane opened after an image was drawn, such as after restarting Sheprd, shows the text but not the image.
+Programs that show images with the kitty graphics protocol, such as `kitten icat`, show them in Herdr 1 panes. Herdr 2 and tmux panes show the images programs send in their output, and an image scrolls and clears with the text around it. They never read a file or shared memory a program names: a Herdr 2 pane answers a program's support check (`a=q`) so it sends the image in its output instead. Some programs still decline to draw there:
+
+- `kitten icat` reads the pane's size in pixels from the terminal device, which herdr-core leaves at zero, so it stops with "Terminal does not support reporting screen sizes in pixels". Programs that ask the terminal for its cell size instead are answered.
+- In a tmux pane, tmux answers the program's terminal queries and has no kitty graphics of its own, so a program that checks for them first finds none. Output that draws without checking still shows.
+- A Herdr 2 or tmux pane opened after an image was drawn, such as after restarting Sheprd, shows the text but not the image: neither herdr-core nor tmux keeps images to show again.
 
 ## File drops
 
 Drop files from your file manager onto a pane or popup to paste their paths there, even if another pane is focused. Paths are pasted with shell characters escaped (`/tmp/Shot\ 1.png`), separated by spaces, and Enter is never pressed. Files copied in the file manager and pasted with Cmd-V work the same way. A drop is limited to 256 paths.
 
-Local Herdr 2 panes take dropped and copied file paths the same way. A live macOS screenshot thumbnail, dropped before it saves, goes through the image bridge on a Herdr 1 pane; a local Herdr 2 pane gets only its path, which may not yet name a readable file. Remote Herdr 2 panes refuse file paths: SSH uploads and WSL path translation are not implemented for them. Herdr 1 WSL panes receive translated paths, with nothing copied.
+Local Herdr 2 and tmux panes take dropped and copied file paths the same way. A live macOS screenshot thumbnail, dropped before it saves, goes through the image bridge on a Herdr 1 pane; on a Herdr 2 or tmux pane Sheprd copies it to a temporary file first and pastes that path, so it stays readable after the thumbnail goes. WSL panes receive translated paths, with nothing copied.
 
 ## SSH file copies
 
-Drop regular files onto a Herdr 1 SSH pane to copy them to that host. A `Copying...` card shows the file name or count, progress, and a **Cancel** button. Once every file has arrived, their remote paths are pasted into the pane. Nothing is pasted if the copy fails.
+Drop regular files onto a pane on an SSH host to copy them to that host; in a Herdr 2 or tmux pane this works on cloud machines too. A `Copying...` card shows the file name or count, progress, and a **Cancel** button. Once every file has arrived, their remote paths are pasted into the pane. Nothing is pasted if the copy fails.
 
 - Each file goes into a new private `herdr-upload.*` directory under the host's `${TMPDIR:-/tmp}`. Existing files are never overwritten.
-- Directories and special files are refused; symlinks to regular files are followed. A single image uses the image bridge instead.
+- Directories and special files are refused; symlinks to regular files are followed. A single image uses the image bridge instead, in a Herdr 1 pane.
 - Copies use a separate SSH connection, so typing in the terminal stays responsive. Wait for the copy to finish before running a command that needs the file.
-- Switching hosts, reconnecting or closing the window cancels the copy. A copy with no progress for 30 seconds stops.
+- Switching hosts, reconnecting or closing the window cancels the copy. A copy with no progress for 30 seconds stops. In a Herdr 2 or tmux pane, the copy shows each file as a chip along the pane's foot; a chip's × or Escape cancels it, and what you type meanwhile waits and follows the pasted paths.
 - Copied files stay on the host until you remove them or the host cleans its temporary directory.
 
-> **Windows.** Files and images dropped or pasted on an SSH host's pane are not uploaded from a Windows client yet.
+> **Windows.** Files and images dropped or pasted on an SSH host's or cloud machine's pane are not uploaded from a Windows client yet.

@@ -39,7 +39,7 @@ mod source;
 mod state;
 
 pub use data::Data;
-pub use effect::Effect;
+pub use effect::{Effect, MAX_SUMMARY};
 pub use error::{Budget, Error, Problem, Result};
 pub use manifest::{API, Activity, CommandDecl, Manifest, Needs, Panel, Place, identifier};
 pub use node::{

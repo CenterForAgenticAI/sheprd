@@ -102,6 +102,7 @@ fn a_host_lists_herdr_1_then_core_workspaces() {
         |_| None,
     ));
     let sessions = Sessions {
+        births: Default::default(),
         core: Some(core),
         core_answers: true,
         herdr_1: Some(herdr_1),
@@ -122,6 +123,7 @@ fn a_host_lists_herdr_1_then_core_workspaces() {
 #[test]
 fn each_session_names_its_keeper() {
     let sessions = Sessions {
+        births: Default::default(),
         core: Some(Arc::new(Session::default())),
         core_answers: false,
         herdr_1: Some(Arc::new(of_snapshot(&snapshot(1)))),
@@ -148,6 +150,7 @@ fn core_agents_in_herdr_1_workspaces_bring_their_checkouts() {
         ..Session::default()
     });
     let sessions = Sessions {
+        births: Default::default(),
         core: Some(alone.clone()),
         core_answers: true,
         herdr_1: Some(herdr_1.clone()),
@@ -155,6 +158,7 @@ fn core_agents_in_herdr_1_workspaces_bring_their_checkouts() {
     let same = core_with_checkouts(&sessions).unwrap();
     assert!(Arc::ptr_eq(&same, &alone), "nothing missing, nothing built");
     let sessions = Sessions {
+        births: Default::default(),
         core: Some(Arc::new(Session {
             agents: vec![agent("w3")],
             ..Session::default()
@@ -188,6 +192,7 @@ fn merged_sessions_list_herdr_1_then_the_core() {
         "one session is read in place"
     );
     let both = Sessions {
+        births: Default::default(),
         core: Some(core),
         herdr_1: Some(herdr_1),
         core_answers: true,

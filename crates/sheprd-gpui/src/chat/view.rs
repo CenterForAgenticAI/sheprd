@@ -20,6 +20,7 @@ mod history;
 mod jump;
 mod layout;
 mod loading;
+mod luau;
 mod pane_menu;
 mod panels;
 mod pinned;
@@ -655,9 +656,13 @@ impl SheprdWindow {
         if chat.pages.is_empty() {
             return None;
         }
-        let ids = chat.pages.iter().map(|page| page.id).collect();
+        let pages = chat
+            .pages
+            .iter()
+            .map(|page| (page.id, page.height))
+            .collect();
         Some(
-            self.chat_pages_settle(ids, self.chats.presented.clone(), super::page::PAGE_HEIGHT)
+            self.chat_pages_settle(pages, self.chats.presented.clone())
                 .into_any_element(),
         )
     }

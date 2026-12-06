@@ -98,6 +98,36 @@ impl SheprdWindow {
         stamp
     }
 
+    /// Each listed device's load by its id, as its row in the sidebar
+    /// shows it: see [`Self::hosted_device_load`].
+    pub(super) fn hosted_device_loads(&self) -> Value {
+        Value::Object(
+            self.displayed_devices()
+                .into_iter()
+                .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
+                .filter_map(|(_, endpoint)| {
+                    Some((endpoint.id.clone(), self.hosted_device_load(endpoint)?))
+                })
+                .collect(),
+        )
+    }
+
+    /// As the classic row: CPU and memory, the GPU's line, and disk space
+    /// when the sidebar shows them. `sidebar_load` chooses shares beside the
+    /// name, or lines under it with their graphs and meters.
+    fn hosted_device_load(&self, endpoint: &Endpoint) -> Option<Value> {
+        let detail = self.config.sidebar_load;
+        let (load, gpu, disk) = (
+            self.config.show_system_load.then_some(detail),
+            self.config.show_sidebar_gpu_load.then_some(detail),
+            self.config.show_sidebar_disk_space.then_some(detail),
+        );
+        crate::usage::Host::load_of(&endpoint.connection.target)
+            .filter(|_| load.is_some() || gpu.is_some() || disk.is_some())
+            .and_then(|host| self.system_load.get(&host))
+            .map(|reading| crate::system_load::host_load(reading, &self.theme, load, gpu, disk))
+    }
+
     /// Each device the sidebar lists, in its order, with its rows.
     pub(super) fn hosted_devices(&self, cx: &App) -> Vec<Value> {
         let multi = self.endpoints.len() > 1;
@@ -107,24 +137,7 @@ impl SheprdWindow {
             .filter(|(_, endpoint)| self.device_visible(&endpoint.id))
             .map(|(index, endpoint)| {
                 let selected = index == self.selected_endpoint;
-                let host = crate::usage::Host::load_of(&endpoint.connection.target);
-                // As the classic row: CPU and memory, the GPU's line, and
-                // disk space when the sidebar shows them. `sidebar_load`
-                // chooses shares beside the name, or lines under it with
-                // their graphs and meters.
                 let detail = self.config.sidebar_load;
-                let (load, gpu, disk) = (
-                    self.config.show_system_load.then_some(detail),
-                    self.config.show_sidebar_gpu_load.then_some(detail),
-                    self.config.show_sidebar_disk_space.then_some(detail),
-                );
-                let load = host
-                    .as_ref()
-                    .filter(|_| load.is_some() || gpu.is_some() || disk.is_some())
-                    .and_then(|host| self.system_load.get(host))
-                    .map(|reading| {
-                        crate::system_load::host_load(reading, &self.theme, load, gpu, disk)
-                    });
                 let folded = multi && endpoint.collapsed;
                 let sessions = self.sidebar_sessions(index, cx);
                 let rows = if folded {
@@ -149,7 +162,6 @@ impl SheprdWindow {
                     "enabled": endpoint.enabled,
                     "id": endpoint.id,
                     "label": endpoint.label,
-                    "load": load,
                     // Whether the load takes lines of its own under the name.
                     "load_lines": detail == Detail::Detailed,
                     "removing": self.device_removing(endpoint),

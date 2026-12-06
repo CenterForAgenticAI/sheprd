@@ -44,6 +44,7 @@ sheprd-i18n.workspace           = true
 sheprd-mcp                      = { optional = true, workspace = true }
 sheprd-memory.workspace         = true
 sheprd-mods.workspace           = true
+sheprd-notify.workspace         = true
 sheprd-orchestrator.workspace   = true
 sheprd-remote.workspace         = true
 sheprd-relay.workspace          = true

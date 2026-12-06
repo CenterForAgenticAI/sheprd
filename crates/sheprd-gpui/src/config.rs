@@ -47,6 +47,7 @@ mod omarchy;
 mod opensandbox;
 mod option_as_alt;
 mod padding;
+mod power;
 pub(crate) mod preferences;
 pub(crate) use sheprd_remote_control::app::config as remote;
 mod settings;
@@ -115,6 +116,7 @@ use notifications::{ClipboardToastSettings, NotificationSettings};
 pub use option_as_alt::{OptionAsAlt, OptionKeys};
 pub use padding::Padding;
 pub(crate) use padding::{Axis, MAX_PADDING, Side, Sides};
+pub use power::{Power, StillMotion};
 pub use remote::RemoteConfig;
 use serde::Deserialize;
 pub use sheprd_backend::TerminalBackend;
@@ -276,7 +278,13 @@ pub struct Config {
     /// The `[pane_keys]` table `keybindings` was built from, for the same
     /// reason.
     pub(crate) pane_keys: PaneKeys,
+    pub power: Power,
     pub(crate) px0: crate::px0::Config,
+    /// Record each connected host's CPU and memory for the 90 days of history
+    /// the Usage section's Machines page shows, keeping hosts sampled even
+    /// with `show_system_load` off. Unset, it follows `show_system_load`, so
+    /// turning that off still stops all sampling.
+    pub record_capacity: bool,
     /// Remote control from a phone, through the `herdr-remote-control` daemon.
     pub remote: RemoteConfig,
     /// Whether a linked worktree whose pull request is merged is removed, and
@@ -507,7 +515,9 @@ impl Default for Config {
             option_as_alt: OptionAsAlt::default(),
             palette: crate::palette::PaletteConfig::default(),
             pane_keys: PaneKeys::new(),
+            power: Power::default(),
             px0: crate::px0::Config::default(),
+            record_capacity: true,
             remote: RemoteConfig::default(),
             remove_merged_worktrees: false,
             show_agents: true,
@@ -809,10 +819,8 @@ impl Config {
             .favorite_themes
             .retain(|name| starred.insert(name.clone()));
         config.features = settings.features;
-        config.notification_overrides = settings.notifications;
-        config.notifications = settings
-            .notifications
-            .resolve(NotificationConfig::default());
+        config.notification_overrides = settings.notifications.with_legacy(base.legacy_delivery);
+        config.notifications = notifications::resolve(&config.notification_overrides);
         config.clipboard_overrides = settings.clipboard_toast;
         config.clipboard_toast = settings.clipboard_toast.resolve(base.clipboard_toast);
         config.bell = settings.bell;
@@ -855,6 +863,10 @@ impl Config {
         config.confirm_close_tab = settings.confirm_close_tab.unwrap_or(true);
         config.confirm_close_workspace = settings.confirm_close_workspace.unwrap_or(true);
         config.focus_follows_mouse = settings.focus_follows_mouse.unwrap_or(true);
+        config.record_capacity = settings
+            .record_capacity
+            .or(settings.show_system_load)
+            .unwrap_or(true);
         config.remove_merged_worktrees = settings.remove_merged_worktrees.unwrap_or(false);
         config.show_agents = settings.show_agents.unwrap_or(true);
         config.show_agents_header = settings.show_agents_header.unwrap_or(true);
@@ -886,6 +898,7 @@ impl Config {
         let (status_icons, legacy_rail) = status_icons::SavedIcons::resolve(settings.status_icons);
         config.status_icons = status_icons;
         config.edge_light = settings.edge_light;
+        config.power = settings.power;
         config.edge_rail = settings.edge_rail.unwrap_or(legacy_rail);
         config.zen = settings.zen.try_into()?;
         config.undo_close_tab = settings.undo_close_tab.try_into()?;

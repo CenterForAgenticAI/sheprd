@@ -295,6 +295,13 @@ final class RemoteClient: Sendable {
         try await send("POST", "/api/v2/update", bearer: bearer)
     }
 
+    // MARK: Load
+
+    /// The computer's busy peaks over `range`. An older computer answers 404.
+    func loadHistory(_ range: LoadHistory.Range, bearer: String) async throws -> LoadHistory {
+        try await send("GET", "/api/v2/load/history?range=\(range.rawValue)", bearer: bearer)
+    }
+
     // MARK: Hosts
 
     /// The other hosts this computer may pair the phone with.
@@ -574,6 +581,28 @@ final class RemoteClient: Sendable {
         let answer: Answer = try await send("POST", "/api/v2/chat/\(Self.segment(pane))/title",
                                             body: NoBody(), bearer: bearer, timeout: 100)
         return answer.title
+    }
+
+    /// The relay a new share of `pane` would use and its active shares.
+    func shareOverview(pane: String, bearer: String) async throws -> SessionShare.Overview {
+        try await send("GET", "/api/v2/chat/\(Self.segment(pane))/share", bearer: bearer)
+    }
+
+    /// Exactly what a guest of `pane` would see under `choice`, with its card
+    /// when one is asked for; drawing it takes a moment.
+    func sharePreview(pane: String, choice: SessionShare.Choice, bearer: String) async throws -> SessionShare.Preview {
+        try await send("POST", "/api/v2/chat/\(Self.segment(pane))/share/preview", body: choice, bearer: bearer, timeout: 30)
+    }
+
+    /// Shares `pane` read-only and returns its one-time link. The computer
+    /// reaches its relay first, so this waits longer than most requests.
+    func createShare(pane: String, choice: SessionShare.Choice, bearer: String) async throws -> SessionShare.Created {
+        try await send("POST", "/api/v2/chat/\(Self.segment(pane))/share", body: choice, bearer: bearer, timeout: 40)
+    }
+
+    /// Ends a share and every link to it.
+    func stopShare(_ share: UUID, bearer: String) async throws {
+        let _: EmptyAnswer = try await send("POST", "/api/v2/shares/\(share.uuidString.lowercased())/stop", body: NoBody(), bearer: bearer)
     }
 
     /// Names a workspace; it always has a name.

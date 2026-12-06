@@ -1,163 +1,98 @@
 use super::*;
 
-#[test]
-fn shared_notifications_inherit_without_resetting_session() -> anyhow::Result<()> {
-    use crate::herdr_settings::Settings as Shared;
-    use sheprd_client::protocol::ToastHerdrPosition;
-
-    for mut config in [
-        Config::default(),
-        Config::parse("")?,
-        Config::parse("[notifications]")?,
-        Config::parse(DEFAULT_CONFIG)?,
-    ] {
-        assert_eq!(config.notifications, NotificationConfig::default());
-        config.terminal.size = 27.5;
-        config.ui.size = 18.;
-        config.terminal.fallbacks = Some(vec!["Session Fallback".into()]);
-        config.clipboard_toast.enabled = false;
-        config.contrast = Contrast::High;
-        let session = config.clone();
-        for (delivery, enabled, system) in [
-            ("herdr", true, false),
-            ("off", false, false),
-            ("system", false, true),
-            ("terminal", false, false),
-            ("herdr", true, false),
-        ] {
-            let shared = Shared::parse_text(&format!(
-                "[ui.toast]\ndelivery = '{delivery}'\ndelay_seconds = 7\n[ui.toast.herdr]\nposition = 'top-left'\n"
-            ))?;
-            config.apply_shared_notifications(&shared);
-            assert_eq!(
-                config.notifications,
-                NotificationConfig {
-                    enabled,
-                    system,
-                    delay_seconds: 7,
-                    position: ToastHerdrPosition::TopLeft,
-                    finished: true,
-                    quiet_hours: None,
-                }
-            );
-            for (font, original) in [
-                (&config.sidebar, &session.sidebar),
-                (&config.tabs, &session.tabs),
-                (&config.terminal, &session.terminal),
-                (&config.ui, &session.ui),
-            ] {
-                assert_eq!(font.family, original.family);
-                assert_eq!(font.size, original.size);
-                assert_eq!(font.fallbacks, original.fallbacks);
-            }
-            assert_eq!(config.clipboard_toast, session.clipboard_toast);
-            assert_eq!(config.layout, session.layout);
-            assert_eq!(config.theme, session.theme);
-            assert_eq!(config.contrast, session.contrast);
-            assert_eq!(
-                config.keybindings.bindings().collect::<Vec<_>>(),
-                session.keybindings.bindings().collect::<Vec<_>>()
-            );
-        }
-        config.apply_shared_notifications(&Shared::parse_text("")?);
-        assert_eq!(config.notifications, NotificationConfig::default());
+/// What a config file without a `[notifications]` table resolves to.
+fn file_defaults() -> NotificationConfig {
+    NotificationConfig {
+        system: true,
+        ..NotificationConfig::default()
     }
-    Ok(())
 }
 
 #[test]
-fn shared_notifications_respect_each_explicit_native_override() -> anyhow::Result<()> {
-    use crate::herdr_settings::Settings as Shared;
-    use sheprd_client::protocol::ToastHerdrPosition::{BottomLeft, TopRight};
-    let shared = Shared::parse_text(
-        "[ui.toast]\ndelivery = 'herdr'\ndelay_seconds = 7\n[ui.toast.herdr]\nposition = 'top-right'",
-    )?;
-    for (text, enabled, delay_seconds, position) in [
-        ("enabled = false", false, 7, TopRight),
-        ("delay_seconds = 0", true, 0, TopRight),
-        ("position = 'bottom-left'", true, 7, BottomLeft),
+fn notifications_are_sheprds_own_and_go_to_the_os_by_default() -> anyhow::Result<()> {
+    for text in ["", "[notifications]", DEFAULT_CONFIG] {
+        assert_eq!(
+            Config::parse(text)?.notifications,
+            file_defaults(),
+            "{text}"
+        );
+    }
+    // A window before any config is read stays quiet.
+    assert_eq!(
+        Config::default().notifications.delivery(),
+        NotificationDelivery::Off
+    );
+    for (text, delivery) in [
+        ("delivery = 'off'", NotificationDelivery::Off),
+        ("delivery = 'app'", NotificationDelivery::App),
+        ("delivery = 'system'", NotificationDelivery::System),
+        // Files from before `delivery`: `enabled = true` kept in-app toasts.
+        ("enabled = true", NotificationDelivery::App),
+        // `enabled = false` turned them off, absent Herdr's `system`.
+        ("enabled = false", NotificationDelivery::Off),
         (
-            "enabled = false\ndelay_seconds = 0\nposition = 'bottom-left'",
-            false,
-            0,
-            BottomLeft,
+            "enabled = true\ndelivery = 'off'",
+            NotificationDelivery::Off,
         ),
     ] {
-        let mut config = Config::parse_layers(
-            [DEFAULT_CONFIG, &format!("[notifications]\n{text}")],
-            &Daemon::default(),
-        )?;
-        for _ in 0..2 {
-            config.apply_shared_notifications(&shared);
-            assert_eq!(
-                config.notifications,
-                NotificationConfig {
-                    enabled,
-                    system: false,
-                    delay_seconds,
-                    position,
-                    finished: true,
-                    quiet_hours: None,
-                },
-                "{text}"
-            );
-        }
+        let config = Config::parse(&format!("[notifications]\n{text}"))?;
+        assert_eq!(config.notifications.delivery(), delivery, "{text}");
     }
-    let mut config = Config::parse("[notifications]\nenabled = true")?;
-    for delivery in ["off", "terminal", "system"] {
-        config.apply_shared_notifications(&Shared::parse_text(&format!(
-            "[ui.toast]\ndelivery = '{delivery}'"
-        ))?);
-        assert!(config.notifications.enabled);
-        assert_eq!(config.notifications.delivery(), NotificationDelivery::InApp);
-    }
-    // A local opt-out of in-app toasts leaves shared system delivery in charge.
-    let mut config = Config::parse("[notifications]\nenabled = false")?;
-    for (delivery, expected) in [
-        ("system", NotificationDelivery::System),
-        ("herdr", NotificationDelivery::Off),
-        ("terminal", NotificationDelivery::Off),
-    ] {
-        config.apply_shared_notifications(&Shared::parse_text(&format!(
-            "[ui.toast]\ndelivery = '{delivery}'"
-        ))?);
-        assert_eq!(config.notifications.delivery(), expected, "{delivery}");
-    }
+    assert!(Config::parse("[notifications]\ndelivery = 'terminal'").is_err());
     Ok(())
 }
 
 #[test]
-fn managed_notifications_defer_but_local_and_legacy_keys_win() -> anyhow::Result<()> {
-    use crate::herdr_settings::Settings as Shared;
-    let shared = Shared::parse_text("[ui.toast]\ndelivery = 'herdr'\ndelay_seconds = 9")?;
-    for legacy in [false, true] {
-        let temp = TempDirectory::new()?;
-        let path = temp.0.join("config-gpui.toml");
-        let daemon = temp.0.join("absent.toml");
-        if legacy {
-            fs::write(&path, "[notifications]\nenabled = false\n")?;
-        }
-        for mut config in [
-            Config::load_startup_path(&path, &daemon)?,
-            Config::load_path(&path, &daemon)?,
-        ] {
-            config.apply_shared_notifications(&shared);
-            assert_eq!(config.notifications.enabled, !legacy);
-            assert_eq!(config.notifications.delay_seconds, 9);
-        }
-        fs::write(
-            path.with_extension("local.toml"),
-            "[notifications]\nenabled = false\ndelay_seconds = 1\nposition = 'bottom-right'\n",
-        )?;
-        for mut config in [
-            Config::load_startup_path(&path, &daemon)?,
-            Config::load_path(&path, &daemon)?,
-        ] {
-            config.apply_shared_notifications(&shared);
-            assert_eq!(config.notifications, NotificationConfig::default());
-        }
-        assert_eq!(fs::read_to_string(&path)?, DEFAULT_CONFIG);
+fn the_daemon_runs_unless_turned_off_or_notices_stay_in_the_app() -> anyhow::Result<()> {
+    assert!(Config::parse("")?.notifications.when_closed);
+    let off = Config::parse("[notifications]\nwhen_closed = false")?;
+    assert!(!off.notifications.when_closed);
+    assert!(off.notification_overrides.delivery() == NotificationDelivery::System);
+    assert!(!off.notification_overrides.background());
+    assert!(
+        !Config::parse("[notifications]\ndelivery = 'app'")?
+            .notification_overrides
+            .background()
+    );
+    assert!(Config::parse("")?.notification_overrides.background());
+    Ok(())
+}
+
+/// Herdr's shared delivery decides only for a Sheprd config from before
+/// `[notifications] delivery`, so an opt-out there stays one; its delay and
+/// corner never reach the app.
+#[test]
+fn herdrs_shared_delivery_decides_only_before_sheprds_own() -> anyhow::Result<()> {
+    let temp = TempDirectory::new()?;
+    let path = temp.0.join("config-gpui.toml");
+    let daemon = temp.0.join("config.toml");
+    fs::write(
+        &daemon,
+        "[ui.toast]\ndelivery = 'off'\ndelay_seconds = 9\n[ui.toast.herdr]\nposition = 'top-left'\n",
+    )?;
+    for config in [
+        Config::load_startup_path(&path, &daemon)?,
+        Config::load_path(&path, &daemon)?,
+    ] {
+        assert_eq!(
+            config.notifications,
+            NotificationConfig {
+                system: false,
+                ..file_defaults()
+            }
+        );
     }
+    fs::write(
+        path.with_extension("local.toml"),
+        "[notifications]\ndelivery = 'app'\ndelay_seconds = 4\nposition = 'top-right'\n",
+    )?;
+    let config = Config::load_path(&path, &daemon)?;
+    assert_eq!(config.notifications.delivery(), NotificationDelivery::App);
+    assert_eq!(config.notifications.delay_seconds, 4);
+    assert_eq!(
+        config.notifications.position,
+        sheprd_client::protocol::ToastHerdrPosition::TopRight
+    );
     Ok(())
 }
 
@@ -337,12 +272,6 @@ fn clipboard_toast_keys_are_strict() {
 fn notification_settings_defaults_bounds_corners_and_strict_types() -> anyhow::Result<()> {
     use sheprd_client::protocol::ToastHerdrPosition;
     use std::error::Error as _;
-    for text in ["", "[notifications]", DEFAULT_CONFIG] {
-        assert_eq!(
-            Config::parse(text)?.notifications,
-            NotificationConfig::default()
-        );
-    }
     for delay in [0, 1, 3600] {
         for (name, position) in [
             ("top-left", ToastHerdrPosition::TopLeft),
@@ -364,6 +293,7 @@ fn notification_settings_defaults_bounds_corners_and_strict_types() -> anyhow::R
                     position,
                     finished: true,
                     quiet_hours: None,
+                    when_closed: true,
                 }
             );
         }
@@ -383,12 +313,12 @@ fn notification_settings_defaults_bounds_corners_and_strict_types() -> anyhow::R
         assert!(matches!(error, crate::Error::Toml(_)), "{field}: {error:?}");
         assert!(error.source().is_some());
     }
-    // Delivery is a shared Herdr setting; a native `system` key is unknown.
+    // Delivery is `delivery`; a `system` key is unknown and changes nothing.
     assert_eq!(
-        Config::parse("[notifications]\nsystem=true")?
+        Config::parse("[notifications]\nsystem=false")?
             .notifications
             .delivery(),
-        NotificationDelivery::Off
+        NotificationDelivery::System
     );
     Ok(())
 }

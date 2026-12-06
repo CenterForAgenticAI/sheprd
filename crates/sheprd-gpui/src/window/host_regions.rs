@@ -39,6 +39,25 @@ pub enum Region {
     TitleBar,
 }
 
+impl Region {
+    /// Whether the region is part of what the classic window draws in its
+    /// cached sidebar view, and so is reused until the window or the sidebar
+    /// is notified rather than rebuilt on every frame (see `embed`).
+    pub(crate) fn cached(self) -> bool {
+        matches!(
+            self,
+            Self::ActivityBar
+                | Self::ActivityBarWithEditor
+                | Self::SidebarActions
+                | Self::Worktrees
+                | Self::Agents
+                | Self::Devices
+                | Self::Sidebar
+                | Self::SidebarTitle
+        )
+    }
+}
+
 /// The sizes the regions want, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sizes {
