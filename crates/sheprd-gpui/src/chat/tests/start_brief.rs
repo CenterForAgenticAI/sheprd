@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     chat::{
         brief::{Brief, FILE_ENV},
-        start::{self, AgentChoice, command_line, takes_briefs},
+        start::{self, AgentChoice, command_line},
     },
     sidebar::layout_tests::fixture_window,
     window::MockPeer,
@@ -229,10 +229,10 @@ fn only_a_program_that_takes_briefs_is_given_one() {
         "current",
         "  --brief-file PATH  Send PATH as the first prompt",
     );
-    assert!(takes_briefs(&current));
+    assert!(start::takes_briefs(&current));
     let older = program("older", "  --choose  Let clients switch agents");
-    assert!(!takes_briefs(&older));
-    assert!(!takes_briefs(std::path::Path::new(
+    assert!(!start::takes_briefs(&older));
+    assert!(!start::takes_briefs(std::path::Path::new(
         "/nonexistent/sheprd-acp"
     )));
 }
