@@ -92,3 +92,28 @@ fn answers_wait_only_when_asked_for_and_stay_bounded() {
     assert_eq!(answers.matches("OK").count(), 32);
     assert!(answers.starts_with("\x1b_Gi=1;OK"), "the oldest are kept");
 }
+
+#[test]
+fn a_placement_that_shows_nothing_is_an_error() {
+    let mut emulator = answering(10, 4);
+    emulator.feed(&command("a=t,f=32,s=1,v=1,i=11,q=1", &[1, 2, 3, 255]));
+    // The source rectangle starts past the 1×1 image.
+    emulator.feed(&command("a=p,i=11,x=1", &[]));
+    assert_eq!(
+        replies(&mut emulator),
+        "\x1b_Gi=11;EINVAL:source rectangle outside the image\x1b\\"
+    );
+    // Stored, but placed nowhere: the transmission answers the placement.
+    emulator.feed(&command("a=T,f=32,s=1,v=1,i=12,y=4", &[1, 2, 3, 255]));
+    assert_eq!(
+        replies(&mut emulator),
+        "\x1b_Gi=12;EINVAL:source rectangle outside the image\x1b\\"
+    );
+    emulator.feed(&command("a=p,i=12", &[]));
+    assert_eq!(
+        replies(&mut emulator),
+        "\x1b_Gi=12;OK\x1b\\",
+        "the image was kept"
+    );
+    assert_eq!(placements(&mut emulator).len(), 1);
+}

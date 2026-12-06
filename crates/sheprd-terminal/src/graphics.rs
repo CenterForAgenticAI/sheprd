@@ -342,13 +342,9 @@ impl Graphics {
                 self.transmitted(parsed, data)
             }
             b'p' => {
-                let known = if self.images.contains_key(&parsed.id) {
-                    Ok(())
-                } else {
-                    Err(Refusal::Missing)
-                };
-                self.reply(&parsed, known);
-                self.place(&parsed, parsed.id)
+                let placed = self.place(&parsed, parsed.id);
+                self.reply(&parsed, placed.map(|_| ()));
+                placed.ok()
             }
             b'd' => {
                 self.delete(&parsed);
@@ -381,12 +377,16 @@ impl Graphics {
         } else {
             control.id
         };
-        let stored = self.store(&control, id, data);
-        self.reply(&control, stored);
-        stored.ok()?;
-        (control.action == b'T')
-            .then(|| self.place(&control, id))
-            .flatten()
+        // `a=T` answers for both steps: an image stored but not placed is
+        // an error the program can act on.
+        let done = self
+            .store(&control, id, data)
+            .and_then(|()| match control.action {
+                b'T' => self.place(&control, id).map(Some),
+                _ => Ok(None),
+            });
+        self.reply(&control, done.map(|_| ()));
+        done.ok().flatten()
     }
 
     fn store(&mut self, control: &Control, id: u32, data: Vec<u8>) -> Result<(), Refusal> {
@@ -492,8 +492,8 @@ impl Graphics {
         self.placements.retain(|_, placement| placement.image != id);
     }
 
-    fn place(&mut self, control: &Control, id: u32) -> Option<Placed> {
-        let image = self.images.get_mut(&id)?;
+    fn place(&mut self, control: &Control, id: u32) -> Result<Placed, Refusal> {
+        let image = self.images.get_mut(&id).ok_or(Refusal::Missing)?;
         self.clock += 1;
         image.used = self.clock;
         let (width, height) = (image.key.image_width, image.key.image_height);
@@ -501,7 +501,7 @@ impl Graphics {
         // outside it shows nothing.
         let [source_x, source_y, source_width, source_height] = control.source;
         if source_x >= width || source_y >= height {
-            return None;
+            return Err(Refusal::Outside);
         }
         let side = |wanted: u32, room: u32| if wanted == 0 { room } else { wanted.min(room) };
         let shown_width = side(source_width, width - source_x);
@@ -520,10 +520,12 @@ impl Graphics {
             // dropped first can cost the image a row it reaches into.
             (cols, 0) => (
                 cols,
-                cells_for(cols, cell_width, shown_height, shown_width, cell_height)?,
+                cells_for(cols, cell_width, shown_height, shown_width, cell_height)
+                    .ok_or(Refusal::TooBig)?,
             ),
             (0, rows) => (
-                cells_for(rows, cell_height, shown_width, shown_height, cell_width)?,
+                cells_for(rows, cell_height, shown_width, shown_height, cell_width)
+                    .ok_or(Refusal::TooBig)?,
                 rows,
             ),
             sized => sized,
@@ -554,8 +556,8 @@ impl Graphics {
                 z: control.z,
             },
         );
-        Some(Placed {
-            marker: marker_chars(marker)?,
+        Ok(Placed {
+            marker: marker_chars(marker).ok_or(Refusal::TooBig)?,
             cols,
             rows,
             moves_cursor: !control.cursor_stays,

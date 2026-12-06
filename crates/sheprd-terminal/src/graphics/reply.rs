@@ -27,6 +27,8 @@ pub(super) enum Refusal {
     TooBig,
     /// Placing an image no transmission left.
     Missing,
+    /// A source rectangle starting outside its image, which shows nothing.
+    Outside,
 }
 
 impl Refusal {
@@ -38,6 +40,7 @@ impl Refusal {
             Self::Short => "ENODATA:insufficient image data",
             Self::TooBig => "EFBIG:image too large",
             Self::Missing => "ENOENT:image not found",
+            Self::Outside => "EINVAL:source rectangle outside the image",
         }
     }
 }
