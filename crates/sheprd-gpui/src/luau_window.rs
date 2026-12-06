@@ -686,18 +686,57 @@ fn terminal_keys() -> [KeyBinding; 2] {
 
 impl HostView for SheprdRegion {}
 
+/// The client content box inside the host window's decorations, where the
+/// overlay (menus, toasts, edge light) belongs so its menu bar lies directly
+/// over `Region::MenuBar` rather than over the outer client-side shadow band.
+fn overlay_bounds(
+    viewport: Size<Pixels>,
+    decorations: Decorations,
+    client_inset: Option<Pixels>,
+) -> Bounds<Pixels> {
+    let inset = client_inset.unwrap_or(px(0.));
+    let Decorations::Client { tiling } = decorations else {
+        return Bounds::new(point(px(0.), px(0.)), viewport);
+    };
+    if inset <= px(0.) || (tiling.top && tiling.bottom && tiling.left && tiling.right) {
+        return Bounds::new(point(px(0.), px(0.)), viewport);
+    }
+    // `WindowBorder` places a 1px border inside each untiled shadow inset.
+    let edge = |tiled: bool| if tiled { px(0.) } else { inset + px(1.) };
+    let left = edge(tiling.left);
+    let top = edge(tiling.top);
+    let right = edge(tiling.right);
+    let bottom = edge(tiling.bottom);
+    Bounds::new(
+        point(left, top),
+        size(
+            (viewport.width - left - right).max(px(0.)),
+            (viewport.height - top - bottom).max(px(0.)),
+        ),
+    )
+}
+
 impl Render for SheprdRegion {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         // Menus and toasts use window coordinates and cover every region. They
         // are painted here rather than placed by Luau: they are not part of the
         // layout, and as an element they would cover it for Inspect.
         let overlay = self.overlay.clone().map(|overlay| {
-            let size = window.viewport_size();
+            let bounds = overlay_bounds(
+                window.viewport_size(),
+                window.window_decorations(),
+                window.client_inset(),
+            );
             deferred(
                 anchored()
                     .position_mode(AnchoredPositionMode::Window)
-                    .position(point(px(0.), px(0.)))
-                    .child(div().w(size.width).h(size.height).child(overlay)),
+                    .position(bounds.origin)
+                    .child(
+                        div()
+                            .w(bounds.size.width)
+                            .h(bounds.size.height)
+                            .child(overlay),
+                    ),
             )
         });
         // `Terminal` keeps Moonframe's Escape off: it belongs to the terminal.

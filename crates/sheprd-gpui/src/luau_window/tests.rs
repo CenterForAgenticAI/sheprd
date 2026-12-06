@@ -171,6 +171,52 @@ fn option_at_launch_opens_the_other_window() {
     assert!(super::choose(false, true));
 }
 
+#[test]
+fn overlay_bounds_inset_inside_client_decorations() {
+    use moonframe::gpui_kit::{Bounds, Decorations, Tiling, point, px, size};
+
+    let viewport = size(px(1242.), px(822.));
+    assert_eq!(
+        super::overlay_bounds(viewport, Decorations::Server, Some(px(20.))),
+        Bounds::new(point(px(0.), px(0.)), viewport),
+    );
+    assert_eq!(
+        super::overlay_bounds(
+            viewport,
+            Decorations::Client {
+                tiling: Tiling::default(),
+            },
+            Some(px(20.)),
+        ),
+        Bounds::new(point(px(21.), px(21.)), size(px(1200.), px(780.))),
+    );
+    assert_eq!(
+        super::overlay_bounds(
+            viewport,
+            Decorations::Client {
+                tiling: Tiling {
+                    top: true,
+                    left: true,
+                    bottom: true,
+                    right: false,
+                },
+            },
+            Some(px(20.)),
+        ),
+        Bounds::new(point(px(0.), px(0.)), size(px(1221.), px(822.))),
+    );
+    assert_eq!(
+        super::overlay_bounds(
+            viewport,
+            Decorations::Client {
+                tiling: Tiling::tiled(),
+            },
+            Some(px(20.)),
+        ),
+        Bounds::new(point(px(0.), px(0.)), viewport),
+    );
+}
+
 mod details;
 mod devices;
 mod keys;
