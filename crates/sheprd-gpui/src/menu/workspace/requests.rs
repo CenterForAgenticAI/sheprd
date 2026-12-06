@@ -106,6 +106,7 @@ impl SheprdWindow {
     pub(crate) fn update_workspace_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.update_pending_removal(window, cx);
         self.land_dismissed_creation(cx);
+        self.poll_cli_creation(cx);
         if let Some(check) = &mut self.menu.close_check
             && check.poll()
         {
@@ -457,7 +458,16 @@ impl SheprdWindow {
         let name = self.worktree_name(cx);
         if let Some(target) = self.dispatch_choice(action) {
             match self.submit_dispatch(action, &target, name) {
-                Ok(()) => self.local_error = None,
+                Ok(()) => {
+                    self.local_error = None;
+                    if let Some(backend) = self
+                        .dispatch_job
+                        .as_ref()
+                        .and_then(|job| job.worktree_backend)
+                    {
+                        self.remember_worktree_backend(backend, cx);
+                    }
+                }
                 Err(error) => self.menu.error = Some(error.to_string()),
             }
             cx.notify();
@@ -623,6 +633,9 @@ impl SheprdWindow {
                 }
                 let opens = action == WorkspaceAction::OpenWorktree;
                 let id = self.request_checkout(&boot, method, params, opens)?;
+                if !opens {
+                    self.remember_worktree_backend(sheprd_backend::WorktreeBackend::HERDR, cx);
+                }
                 self.menu.creation = Some(id);
                 self.menu.error = None;
                 if let Some(source) = &mut self.menu.worktree {

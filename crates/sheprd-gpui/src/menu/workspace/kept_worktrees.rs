@@ -354,6 +354,9 @@ impl SheprdWindow {
         self.menu.creation = Some(request.clone());
         self.menu.error = None;
         let checkout = self.dialog_checkout_request(checkout, ask, cx);
+        if let Some(backend) = checkout.landing.backend {
+            self.remember_worktree_backend(backend, cx);
+        }
         self.start_kept_checkout(request, checkout, cx);
         cx.notify();
     }

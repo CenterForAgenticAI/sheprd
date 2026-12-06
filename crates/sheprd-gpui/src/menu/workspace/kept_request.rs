@@ -43,7 +43,7 @@ impl Answer {
         self.0.borrow_mut().take()
     }
 
-    fn tell(&self, result: Result<Created, NotMade>) {
+    pub(in crate::menu) fn tell(&self, result: Result<Created, NotMade>) {
         *self.0.borrow_mut() = Some(result);
     }
 }
@@ -68,7 +68,11 @@ impl Asked {
 
 /// What a command-line creation asks Git for: `branch` from `base`, a local
 /// branch or `HEAD`, or without one from where the dialog would start.
-fn cli_ask(target: &WorkspaceTarget, branch: String, base: Option<&str>) -> crate::Result<Ask> {
+pub(super) fn cli_ask(
+    target: &WorkspaceTarget,
+    branch: String,
+    base: Option<&str>,
+) -> crate::Result<Ask> {
     crate::worktree::validate_branch(&branch)?;
     let base = match base {
         Some("HEAD") => "HEAD".to_owned(),
@@ -99,11 +103,11 @@ impl SheprdWindow {
         answer: Answer,
         cx: &mut Context<Self>,
     ) -> crate::Result<()> {
+        // A Herdr 1 workspace's checkout is branched the same way: Git makes
+        // it, and the app keeps the new workspace for the chosen backend.
         let workspace = self
             .sessions(self.selected_endpoint)
-            .core
-            .as_ref()
-            .and_then(|core| core.workspace(id))
+            .workspace(id)
             .cloned()
             .ok_or(crate::Error::StaleWorkspace)?;
         let target = WorkspaceTarget::kept(&workspace);

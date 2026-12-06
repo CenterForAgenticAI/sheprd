@@ -8,7 +8,10 @@ use sheprd_client::{
 use std::sync::Arc;
 
 mod agent_recency;
+mod answers;
 mod projection;
+
+pub(crate) use answers::Answer;
 
 use agent_recency::AgentRecency;
 pub(crate) use agent_recency::StatusRecency;
@@ -147,6 +150,9 @@ pub struct LiveState {
     /// The `worktree.create` a chosen landing waits on, also in its own slot:
     /// the dialog's may be taken by a newer dialog once this one has closed.
     pub(crate) landing_response: Option<(String, Option<DialogResponse>)>,
+    /// The `worktree.create` a command line creation without the dialog
+    /// waits on (`sheprd worktree create --yes --backend herdr`).
+    pub(crate) creation_response: Option<(String, Option<DialogResponse>)>,
     pub(crate) notifications: std::collections::VecDeque<crate::notifications::Notice>,
     pub(crate) notifications_lost: bool,
     outer_focused: Option<bool>,
@@ -251,6 +257,7 @@ impl Default for LiveState {
             editor_response: None,
             cleanup_response: None,
             landing_response: None,
+            creation_response: None,
             notifications: Default::default(),
             notifications_lost: false,
             keyboard_report_all: false,
@@ -265,18 +272,6 @@ impl Default for LiveState {
             supports_release_notes_dismiss: false,
         }
     }
-}
-
-/// A request slot a job outside the open dialog waits on, read once by the
-/// window and then cleared from the mailbox too.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Answer {
-    // keep-sorted start
-    Cleanup,
-    Editor,
-    Landing,
-    Script,
-    // keep-sorted end
 }
 
 impl LiveState {
@@ -320,36 +315,6 @@ impl LiveState {
             && local_error.is_none()
             && self.error.is_none();
         (self.reports_herdr_1(core_answers) && !quiet).then(|| self.status_text(local_error))
-    }
-
-    fn answer_slot(&mut self, answer: Answer) -> &mut Option<(String, Option<DialogResponse>)> {
-        match answer {
-            Answer::Cleanup => &mut self.cleanup_response,
-            Answer::Editor => &mut self.editor_response,
-            Answer::Landing => &mut self.landing_response,
-            Answer::Script => &mut self.script_response,
-        }
-    }
-
-    /// `request`'s answer once it has arrived, emptying its slot. A newer
-    /// request's slot, or one still waiting, is left alone.
-    pub(crate) fn take_answer(&mut self, answer: Answer, request: &str) -> Option<DialogResponse> {
-        let slot = self.answer_slot(answer);
-        if !slot
-            .as_ref()
-            .is_some_and(|(id, result)| id == request && result.is_some())
-        {
-            return None;
-        }
-        slot.take().and_then(|(_, result)| result)
-    }
-
-    /// Empty `answer`'s slot if it still belongs to `request`.
-    pub(crate) fn clear_answer(&mut self, answer: Answer, request: &str) {
-        let slot = self.answer_slot(answer);
-        if slot.as_ref().is_some_and(|(id, _)| id == request) {
-            *slot = None;
-        }
     }
 
     /// Whether `next` repaints only the terminal: everything else the window
@@ -400,6 +365,7 @@ impl LiveState {
             editor_response,
             cleanup_response,
             landing_response,
+            creation_response,
             notifications,
             notifications_lost,
             outer_focused,
@@ -474,6 +440,10 @@ impl LiveState {
                 (Some((a, None)), Some((b, None))) => a == b,
                 (a, b) => a.is_none() && b.is_none(),
             }
+            && match (creation_response, &self.creation_response) {
+                (Some((a, None)), Some((b, None))) => a == b,
+                (a, b) => a.is_none() && b.is_none(),
+            }
             && notifications.is_empty()
             && !notifications_lost
             && *outer_focused == self.outer_focused
@@ -504,6 +474,7 @@ impl LiveState {
             &self.editor_response,
             &self.cleanup_response,
             &self.landing_response,
+            &self.creation_response,
         ]
         .into_iter()
         .flatten()
@@ -727,6 +698,7 @@ impl LiveState {
                     &mut self.editor_response,
                     &mut self.cleanup_response,
                     &mut self.landing_response,
+                    &mut self.creation_response,
                 ]
                 .into_iter()
                 .flatten()
@@ -807,6 +779,7 @@ impl LiveState {
                     &mut self.editor_response,
                     &mut self.cleanup_response,
                     &mut self.landing_response,
+                    &mut self.creation_response,
                 ]
                 .into_iter()
                     .flatten()

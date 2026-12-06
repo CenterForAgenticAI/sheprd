@@ -299,6 +299,9 @@ pub(crate) struct SheprdWindow {
     /// What a new worktree whose creation is in flight opens in, kept
     /// apart from the dialog so closing it does not drop the launch.
     pub(crate) landing_launch: Option<crate::worktree_landing::Launch>,
+    /// A Herdr 1 worktree a command line asked for without the dialog,
+    /// waiting on the daemon's answer.
+    pub(crate) cli_creation: Option<menu::HerdrCreation>,
     /// When this window last forwarded user input; gates re-claiming a frame another client sized.
     pub(crate) last_input: Option<std::time::Instant>,
     /// The last pointer position over the panes, so a move event that did not move is not use.

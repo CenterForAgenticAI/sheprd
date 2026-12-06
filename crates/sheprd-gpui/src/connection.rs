@@ -487,6 +487,27 @@ impl ConnectionBridge {
         Ok(id)
     }
 
+    /// Queues the `worktree.create` a command line creation without the
+    /// dialog waits on, in its own slot so it and a dialog's creation cannot
+    /// take each other's answer.
+    pub(crate) fn request_creation_now(
+        &self,
+        boot_id: &str,
+        params: serde_json::Value,
+    ) -> crate::Result<String> {
+        let mut state = self
+            .inbox
+            .try_lock()
+            .map_err(|_| crate::Error::ConnectionBusy)?;
+        let id = self
+            .handle
+            .as_ref()
+            .ok_or(crate::Error::NotConnected)?
+            .request(boot_id, Method::WorktreeCreate, params)?;
+        state.creation_response = Some((id.clone(), None));
+        Ok(id)
+    }
+
     /// Queues the `pane.split` an editor pane waits on, in its own slot.
     pub(crate) fn request_editor(
         &self,

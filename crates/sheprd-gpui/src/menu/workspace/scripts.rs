@@ -243,6 +243,18 @@ impl SheprdWindow {
         workspace: &str,
     ) -> Option<crate::worktree_scripts::Launch> {
         let target = self.menu.target.as_ref()?;
+        self.setup_launch_for(target, self.menu.endpoint_target, result, workspace)
+    }
+
+    /// [`Self::setup_launch`] for `target` on the host `endpoint` fences,
+    /// with or without a dialog open.
+    pub(super) fn setup_launch_for(
+        &self,
+        target: &WorkspaceTarget,
+        endpoint: (u64, u64),
+        result: &serde_json::Value,
+        workspace: &str,
+    ) -> Option<crate::worktree_scripts::Launch> {
         let tree = &result["workspace"]["worktree"];
         let text = |value: &serde_json::Value| {
             value
@@ -254,7 +266,7 @@ impl SheprdWindow {
         let known = target.worktree.as_ref();
         Some(crate::worktree_scripts::Launch {
             kind: crate::worktree_scripts::ScriptKind::Setup,
-            endpoint: self.menu.endpoint_target,
+            endpoint,
             endpoint_id: self.endpoints[self.selected_endpoint].id.clone(),
             boot: target.boot_id.clone(),
             workspace: workspace.to_owned(),
