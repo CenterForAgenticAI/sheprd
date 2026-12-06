@@ -117,6 +117,12 @@ fn target_nofile(current: Option<u64>, maximum: Option<u64>, desired: u64) -> Op
 /// filling the log. Sheprd stops the other one and starts the service when
 /// it restarts or updates the daemon.
 pub async fn run(options: Options) -> Result<()> {
+    if options.demo {
+        // Seal this child process just like the demo app: no login-shell
+        // probes and no external programs (Git, SSH, gh, or agent binaries).
+        sheprd_client::login_env::isolate();
+        sheprd_client::seal_commands(Vec::new());
+    }
     std::fs::create_dir_all(&options.state_dir)?;
     if wait_while_serving(&options.state_dir).await {
         tracing::warn!(
@@ -154,10 +160,13 @@ pub async fn run(options: Options) -> Result<()> {
         .and_then(|vapid| Sender::new(vapid, PUSH_SUBJECT))
         .ok();
     let mut auth = Auth::load(&options.state_dir, Limits::default())?;
-    // Desktops paired over Bluetooth log in over SSH through the relays.
-    match crate::ssh_access::SshAccess::of_user() {
-        Ok(access) => auth.set_ssh_access(access),
-        Err(error) => tracing::info!(error = %error, "desktops cannot be let in over SSH"),
+    // Desktops paired over Bluetooth log in over SSH through the relays;
+    // demo mode never inspects SSH host keys or authorized_keys.
+    if !options.demo {
+        match crate::ssh_access::SshAccess::of_user() {
+            Ok(access) => auth.set_ssh_access(access),
+            Err(error) => tracing::info!(error = %error, "desktops cannot be let in over SSH"),
+        }
     }
     let apps = auth.apps();
     let apns = crate::apns::Delivery::new(options.push_relay)?;
@@ -224,15 +233,20 @@ pub async fn run(options: Options) -> Result<()> {
         creations: Default::default(),
         computer: options.name.clone().unwrap_or_else(options::computer_name),
         connected: Mutex::new(HashMap::new()),
+        demo: options.demo,
         drivers: Default::default(),
         labels: web::labels::Labels::load(&options.state_dir),
         favorites: web::Favorites::load(crate::app::favorites::file(&options.state_dir)),
         fingerprint,
         fleet,
-        github: crate::native::changes::github::Reader::new(options.github_cli),
+        github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo),
         hub,
         lending: crate::native::github::Lending::new(
-            options.github_hosts.clone(),
+            if options.demo {
+                Vec::new()
+            } else {
+                options.github_hosts.clone()
+            },
             sheprd_github::cli::token_for,
         ),
         live_activities: options.live_activities,
@@ -288,11 +302,15 @@ pub async fn run(options: Options) -> Result<()> {
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));
     tokio::spawn(web::attention::keep(state.clone()));
-    tokio::spawn(crate::native::github::checkouts::follow(state.clone()));
+    if !options.demo {
+        tokio::spawn(crate::native::github::checkouts::follow(state.clone()));
+    }
     tokio::spawn(crate::native::previews::follow(state.clone()));
-    tokio::spawn(crate::native::github::follow_gh_hosts(state.clone()));
-    if state.github.enabled() {
-        tokio::spawn(crate::native::changes::github::badges(state.clone()));
+    if !options.demo {
+        tokio::spawn(crate::native::github::follow_gh_hosts(state.clone()));
+        if state.github.enabled() {
+            tokio::spawn(crate::native::changes::github::badges(state.clone()));
+        }
     }
     // A user's certificate lists fixed names; only the daemon's own follows
     // the computer's addresses.

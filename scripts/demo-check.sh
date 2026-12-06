@@ -13,9 +13,22 @@ watcher=""
 command -v lsof >/dev/null || { echo "demo-check: lsof is required to check network sockets" >&2; exit 2; }
 
 # Commands about demos run against the private state folder; commands for
-# the demo app run in its own profile's environment.
+# the demo app run in its own profile's environment. Desktop transport
+# variables are forwarded so `demo start` can pass them to the GUI on Linux.
 outside() {
-  env -i HOME="$root" XDG_STATE_HOME="$root" SHEPRD_DEMO_HOME="$root/d" PATH=/usr/bin:/bin "$binary" "$@"
+  local env_args=(
+    HOME="$root"
+    XDG_STATE_HOME="$root"
+    SHEPRD_DEMO_HOME="$root/d"
+    PATH=/usr/bin:/bin
+  )
+  local name
+  for name in DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_RUNTIME_DIR XDG_SESSION_TYPE XDG_CURRENT_DESKTOP DBUS_SESSION_BUS_ADDRESS; do
+    if [[ -n "${!name:-}" ]]; then
+      env_args+=("$name=${!name}")
+    fi
+  done
+  env -i "${env_args[@]}" "$binary" "$@"
 }
 inside() {
   env -i HOME="$profile/home" XDG_STATE_HOME="$profile/state" \

@@ -32,6 +32,9 @@ fn the_demo_environment_names_only_the_profile() {
     ] {
         assert!(!names.contains(&token) && !profile::KEPT.contains(&token));
     }
+    for display in ["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"] {
+        assert!(profile::KEPT.contains(&display));
+    }
 }
 
 #[test]

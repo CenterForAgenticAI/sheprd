@@ -25,11 +25,12 @@ const LONGEST_SOCKET: usize = "/18f3a2b4c5d-1a2b3/state/herdr/acp/".len() + 32 +
 /// Variables the demo app keeps from the launcher's environment: the
 /// language and log level, and what a Linux desktop needs to show a window
 /// and notifications. No token, socket, or path of the person's.
-pub(super) const KEPT: [&str; 9] = [
+pub(super) const KEPT: [&str; 10] = [
     "LANG",
     "LC_ALL",
     "RUST_LOG",
     "DISPLAY",
+    "XAUTHORITY",
     "WAYLAND_DISPLAY",
     "XDG_RUNTIME_DIR",
     "XDG_SESSION_TYPE",

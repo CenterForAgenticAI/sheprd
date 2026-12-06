@@ -118,11 +118,13 @@ pub(super) fn start(profile: &Profile) -> Result<(), Error> {
         .arg(root.join("herdr-absent.sock"))
         .arg("--core-socket")
         .arg(profile.core_socket())
-        // It ends with the demo app even when the app crashes or is
-        // killed, when no quit hook runs.
+        // Demo mode seals this separate process too (no real Git, host
+        // commands, SSH, or GitHub sign-ins), and `--exit-with-parent` ends
+        // it with the demo app even when the app crashes or is killed.
         .args([
             "--core-session",
             "demo",
+            "--demo",
             "--no-push-relay",
             "--exit-with-parent",
         ])

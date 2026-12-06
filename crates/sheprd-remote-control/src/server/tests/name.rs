@@ -18,3 +18,10 @@ fn a_daemon_may_end_with_the_process_that_started_it() {
     assert!(serve(&["serve", "--state-dir", "/s", "--exit-with-parent"]).exit_with_parent);
     assert!(USAGE.contains("--exit-with-parent"));
 }
+
+#[test]
+fn demo_mode_is_an_explicit_serve_flag() {
+    assert!(!serve(&["serve", "--state-dir", "/s"]).demo);
+    assert!(serve(&["serve", "--state-dir", "/s", "--demo"]).demo);
+    assert!(USAGE.contains("--demo"));
+}

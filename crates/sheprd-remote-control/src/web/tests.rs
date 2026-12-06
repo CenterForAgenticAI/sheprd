@@ -19,6 +19,7 @@ mod attention;
 mod browser_pages;
 mod changes;
 mod convert;
+mod demo;
 #[cfg(unix)]
 mod echo;
 mod empty_core;
@@ -103,6 +104,7 @@ pub(crate) fn state_lending(
         creations: Default::default(),
         computer: "Studio".into(),
         connected: Mutex::new(HashMap::new()),
+        demo: false,
         drivers: Default::default(),
         labels: labels::Labels::load(dir),
         favorites: Favorites::load(crate::app::favorites::file(dir)),
