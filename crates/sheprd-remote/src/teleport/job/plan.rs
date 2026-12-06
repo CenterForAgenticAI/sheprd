@@ -226,7 +226,6 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
     for id in app_ids {
         let terminal = app_terminals.get(&id).cloned().unwrap_or_default();
         let work = core::work(&terminal, sessions.sessions.get(&id));
-        refuse_joined(&terminal, &work, &source.place.label)?;
         let cwd = terminal.cwd();
         works.push((id, work, cwd));
     }
@@ -295,6 +294,13 @@ pub fn review(source: &Source, destination: &Candidate, cancelled: &AtomicBool) 
     for tab in &mut planned {
         if tab.generation != TerminalBackend::Herdr {
             for pane in &mut tab.panes {
+                if app_terminals
+                    .get(&pane.pane_id)
+                    .and_then(|terminal| terminal.foreground.as_ref())
+                    .is_some_and(|front| front.joined)
+                {
+                    refuse_joined(&pane.action, &source.place.label)?;
+                }
                 pane.binding = sessions.bindings.get(&pane.pane_id).cloned();
             }
         }
@@ -457,28 +463,18 @@ fn plan_tree(
     })
 }
 
-/// Refuses a program that would run again from arguments read joined, which
-/// may not be the ones it was started with. A shell, an agent that resumes
-/// or takes a handoff note, starts afresh without them.
-fn refuse_joined(terminal: &core::Terminal, work: &Work, host: &str) -> Result<()> {
-    if !terminal
-        .foreground
-        .as_ref()
-        .is_some_and(|front| front.joined)
-    {
-        return Ok(());
-    }
-    let program = match work {
-        Work::Command(argv) => argv.first(),
-        Work::Agent { name, argv }
-            if !AgentKind::parse(name).is_some_and(AgentKind::takes_prompt) =>
-        {
-            argv.first()
+/// Refuses a planned action that would run a program again from arguments
+/// read joined, which may not be the ones it was started with. A shell, or
+/// an agent that resumes or takes a handoff note, starts afresh without them.
+fn refuse_joined(action: &Action, host: &str) -> Result<()> {
+    let argv = match action {
+        Action::Run(argv) | Action::Start(argv) => argv,
+        Action::Shell | Action::Resume(_) | Action::Handoff { .. } | Action::Missing(_) => {
+            return Ok(());
         }
-        _ => return Ok(()),
     };
     Err(Error::ArgumentsJoined {
-        program: program.cloned().unwrap_or_default(),
+        program: argv.first().cloned().unwrap_or_default(),
         host: host.to_owned(),
     })
 }

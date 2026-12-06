@@ -168,26 +168,44 @@ fn a_program_with_joined_arguments_is_never_run_again() {
         }),
         ..Default::default()
     };
-    let refused =
-        |terminal: &core::Terminal| refuse_joined(terminal, &core::work(terminal, None), "Mac");
+    let check = |terminal: &core::Terminal, installed: &[&str]| {
+        let installed: Vec<String> = installed.iter().map(|p| (*p).to_owned()).collect();
+        let action = plan_action(&core::work(terminal, None), &installed, || handoff_path(0));
+        refuse_joined(&action, "Mac")
+    };
     assert!(matches!(
-        refused(&joined(&["python", "worker.py", "--name", "hello", "world"], None)),
+        check(&joined(&["python", "worker.py", "--name", "hello", "world"], None), &["python"]),
         Err(Error::ArgumentsJoined { program, host }) if program == "python" && host == "Mac"
     ));
-    // A shell at its prompt, and an agent that starts afresh with a note,
-    // need none.
+    // A prompt-taking agent wrapped in Node becomes Action::Start when the
+    // destination has Node but not the agent binary: joined argv must still
+    // be refused rather than re-run.
+    let wrapped_claude = joined(
+        &["node", "/opt/cli.js", "--model", "opus", "4.5"],
+        Some("claude"),
+    );
+    assert!(matches!(
+        check(&wrapped_claude, &["node"]),
+        Err(Error::ArgumentsJoined { program, host }) if program == "node" && host == "Mac"
+    ));
+    // When the destination has the agent binary, it hands off cleanly without
+    // reusing the joined arguments.
+    assert!(check(&wrapped_claude, &["claude", "node"]).is_ok());
+    // A shell at its prompt needs no arguments.
     let mut shell = joined(&["-zsh"], None);
     shell.pid = Some(2);
-    assert!(refused(&shell).is_ok());
-    assert!(refused(&joined(&["claude", "--model", "opus"], Some("claude"))).is_ok());
+    assert!(check(&shell, &[]).is_ok());
     // A resumed agent drops flags it cannot trust.
     let session = session(AgentKind::Claude);
     let Work::Session { session, .. } = session else {
         unreachable!()
     };
     let claude = joined(&["claude", "--model", "opus"], Some("claude"));
-    let Work::Session { flags, .. } = core::work(&claude, Some(&session)) else {
+    let work = core::work(&claude, Some(&session));
+    let Work::Session { flags, .. } = &work else {
         panic!("Claude resumes");
     };
     assert!(flags.is_empty());
+    let resume = plan_action(&work, &["claude".into()], || handoff_path(0));
+    assert!(refuse_joined(&resume, "Mac").is_ok());
 }
