@@ -248,6 +248,7 @@ impl SheprdWindow {
             host_drops: sidebar::HostDrops::default(),
             hosted: false,
             hosted_full_header: None,
+            hosted_menu_bar: false,
             hosts_popover: false,
             hover: None,
             hover_menu: None,

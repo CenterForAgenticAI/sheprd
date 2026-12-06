@@ -230,6 +230,14 @@ impl Host {
     }
 
     pub fn region(&self, region: Region, cx: &mut App) -> AnyView {
+        if region == Region::MenuBar {
+            self.window.update(cx, |view, cx| {
+                if !view.hosted_menu_bar {
+                    view.hosted_menu_bar = true;
+                    cx.notify();
+                }
+            });
+        }
         let window = self.window.clone();
         cx.new(|cx: &mut Context<RegionView>| {
             // Regions show the window's state, so they redraw with it.

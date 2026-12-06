@@ -26,6 +26,8 @@ pub enum Region {
     /// and Back and Forward.
     Header,
     FullHeader,
+    /// The in-window menu bar across the top of the window (Linux and Windows).
+    MenuBar,
     /// Menus, toasts and what else draws over the window, in its coordinates,
     /// so the host paints it over the whole window, outside its layout. It takes
     /// no clicks of its own.
@@ -55,6 +57,9 @@ pub struct Sizes {
     pub height: f32,
     /// The column holding the activity bar and sidebar.
     pub left: f32,
+    /// The in-window menu bar's height across the top of the window, or zero
+    /// when hidden, in Zen mode, or on macOS.
+    pub menu_bar: f32,
     /// Whether the layout needs the complete sidebar (device tree, nested agents or rail).
     pub sidebar_region: bool,
     /// Zen mode leaves only the focused content.
@@ -85,7 +90,7 @@ impl SheprdWindow {
                 0.
             },
             header: crate::titlebar::HEIGHT,
-            header_top: if self.menu_bar_shown() && !self.zen_layout() {
+            header_top: if self.menu_bar_shown() && !self.zen_layout() && !self.hosted_menu_bar {
                 self.application_bar_height(window)
             } else {
                 0.
@@ -93,6 +98,11 @@ impl SheprdWindow {
             full_header: self.hosted_full_header == Some(true),
             height: f32::from(window.viewport_size().height),
             left: self.sidebar_column_width(width).unwrap_or(0.),
+            menu_bar: if self.menu_bar_shown() && !self.zen_layout() {
+                self.application_bar_height(window)
+            } else {
+                0.
+            },
             sidebar_region: self.sidebar_mode() != SidebarMode::Expanded
                 || !self.device_footer_shown()
                 || self
@@ -169,9 +179,18 @@ impl SheprdWindow {
                 .region_root()
                 .child(self.sidebar_header(window, cx))
                 .into_any_element(),
+            Region::MenuBar if crate::menus::IN_WINDOW && !self.zen_layout() => self
+                .region_root()
+                .child(self.render_application_bar(window, cx))
+                .into_any_element(),
             Region::Overlay => {
                 // See-through: it only holds what draws over the window.
-                let root = div().size_full().relative().flex().flex_col();
+                let menu_bounds = self.menu.application_bar.content.clone();
+                let root = div().size_full().relative().flex().flex_col().child(
+                    gpui::canvas(move |bounds, _, _| menu_bounds.set(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .size_full(),
+                );
                 let mut root = root.child(AnyView::from(self.mark_layer.clone()));
                 self.append_overlays(&mut root, window, cx);
                 root.into_any_element()

@@ -277,6 +277,9 @@ pub(crate) struct SheprdWindow {
     /// A split-header host draws the standalone title bar above all its columns.
     /// None keeps the standalone bar in the main view for older layouts.
     pub(crate) hosted_full_header: Option<bool>,
+    /// A host that mounts `Region::MenuBar` draws the in-window menu bar above
+    /// all its columns rather than inside the main body region.
+    pub(crate) hosted_menu_bar: bool,
     /// Whether the status bar's Devices popover is open.
     pub(crate) hosts_popover: bool,
     /// The sidebar row the pointer is resting on, waiting to open its menu.

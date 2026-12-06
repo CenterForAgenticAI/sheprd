@@ -823,9 +823,9 @@ impl Render for SheprdWindow {
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.shift_taps.cancel()))
             .child({
                 let entity = cx.weak_entity();
-                let menu_bounds = self.menu.application_bar.content.clone();
+                let menu_bounds = (!self.hosted).then(|| self.menu.application_bar.content.clone());
                 canvas(
-                    move |bounds, _, _| menu_bounds.set(bounds),
+                    move |bounds, _, _| menu_bounds.iter().for_each(|cell| cell.set(bounds)),
                     move |_, _, window, _| {
                         // Native page clicks bypass GPUI. Every click reaching
                         // it must return the keyboard before a child handles
@@ -958,7 +958,7 @@ impl Render for SheprdWindow {
             // Text sets from the side it starts, the right in Hebrew; the
             // terminal paints its own cells and never follows.
             .text_start()
-            .when(crate::menus::IN_WINDOW && !zen, |root| {
+            .when(self.show_body_menu_bar(zen), |root| {
                 root.child(self.render_application_bar(window, cx))
             })
             .when(
