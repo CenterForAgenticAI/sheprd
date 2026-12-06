@@ -117,11 +117,19 @@ async fn live_health_check_detects_control_and_listener_failures_without_marking
             );
             control_alive.store(true, Ordering::Release);
             crate::control::release(dir.path());
+            // On Windows the control endpoint is a named pipe (`release` is a
+            // no-op while the listener is open), so probe a missing pipe name
+            // to verify an unreachable control endpoint fails health checks.
+            let gone_address = if cfg!(windows) {
+                crate::control::address(&dir.path().join("missing"))
+            } else {
+                address.clone()
+            };
             let socket_gone = check_health(
                 &https_alive,
                 &control_alive,
                 &handle,
-                &address,
+                &gone_address,
                 Duration::from_secs(2),
             );
             (healthy, https_down, control_thread_down, socket_gone)
