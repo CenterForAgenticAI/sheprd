@@ -212,11 +212,13 @@ fn closing_the_sheet_marks_the_notes_read(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |view, _| view.menu.page), None);
 }
 
-/// A native page draws above the window on Windows, so one the card reaches
-/// hides until the card is dismissed.
-#[cfg(windows)]
+/// A native page draws above the window on Windows and Linux X11, so one the
+/// card reaches hides until the card is dismissed.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn the_card_covers_the_pages_it_reaches_until_it_is_dismissed(cx: &mut TestAppContext) {
+    #[cfg(target_os = "linux")]
+    let _embedded = crate::browser::linux::set_embedded_for_test(true);
     let peer = MockPeer::advertising(&["product_announcement.dismiss"]);
     let (view, cx) = connected(cx, &peer, snapshot());
     let present = |view: &Entity<SheprdWindow>, cx: &mut VisualTestContext| {

@@ -58,5 +58,6 @@ fn text(text: &str) -> Node {
         size: Size::Normal,
         weight: Weight::Normal,
         truncate: false,
+        strike: false,
     })
 }

@@ -3,7 +3,7 @@
 
 browser-vscode-still-finding = Still looking for VS Code
 browser-vscode-set-server = Set the VS Code server in Settings
-browser-vscode-unsupported = This build cannot show pages in the window.
+browser-vscode-unsupported = This session cannot show pages in the window.
 browser-vscode-no-server = Set the VS Code server in Settings to show VS Code here.
 browser-vscode-finding = Looking for VS Code…
 browser-vscode-missing = VS Code is not installed. Install it, or set the address of a server you run in Settings.

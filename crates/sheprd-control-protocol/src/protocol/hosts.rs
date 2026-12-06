@@ -56,6 +56,10 @@ pub enum HostOp {
     /// running Sheprd and this computer. Only the dialog opens: the user
     /// confirms there.
     UpdateAll,
+    /// Open the window that sets up every other host like this computer:
+    /// herdr-core, `sheprd-acp`, its coding agents, and its repositories.
+    /// Only the window opens: the user picks and confirms there.
+    Setup,
     /// The pull request of the caller's workspace's branch.
     Pr,
     /// Its review comments, loaded on request.
@@ -498,6 +502,10 @@ pub enum Reply {
         targets: Vec<UpdateTarget>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         skipped: Vec<UpdateSkipped>,
+    },
+    /// `host setup`: the hosts the open setup window reads, by label.
+    Setup {
+        hosts: Vec<String>,
     },
 }
 
