@@ -38,6 +38,8 @@ const ORDER_RANGE: std::ops::RangeInclusive<i32> = -10_000..=10_000;
 named! {
     /// Where a mod's view is drawn. Activity bar apps are `[activity]`.
     pub enum Place {
+        /// The right-hand rail beside a native ACP chat.
+        ChatRail = "chat_rail",
         /// A section of the right-hand panel beside the terminals.
         Panel = "panel",
         Sidebar = "sidebar",
@@ -223,7 +225,7 @@ impl Manifest {
 
 /// Lowercase ASCII letters, digits, and inner hyphens, starting with a
 /// letter: safe as a folder name, a palette prefix, and a config key.
-pub(crate) fn identifier(name: &str) -> Result<(), Problem> {
+pub fn identifier(name: &str) -> Result<(), Problem> {
     if name.is_empty() {
         return Err(Problem::Empty);
     }

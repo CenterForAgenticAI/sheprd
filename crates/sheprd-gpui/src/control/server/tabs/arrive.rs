@@ -422,10 +422,10 @@ pub(super) fn review(caller: &Caller, incoming: socket::Incoming, cx: &mut App) 
 
 pub(super) fn px0(caller: &Caller, incoming: socket::Incoming, cx: &mut App) {
     open_background(caller, incoming, cx, |view, index, workspace, cx| {
-        if !crate::browser::EMBEDDED || view.px0_root_at(index, workspace).is_none() {
+        if !crate::browser::embedded() || view.px0_root_at(index, workspace).is_none() {
             return Err(Response::error(
                 ErrorCode::Unsupported,
-                "px0 needs a local workspace and embedded pages (macOS or Windows)",
+                "px0 needs a local workspace and embedded pages (macOS, Windows, or Linux on X11)",
             ));
         }
         let scope = crate::browser::scope(&view.endpoints[index]);

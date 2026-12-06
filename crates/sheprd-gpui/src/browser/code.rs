@@ -95,7 +95,7 @@ impl SheprdWindow {
         }
         let host = self.code_host(cx);
         let startup = self.code_startup(&host, cx);
-        if !crate::browser::EMBEDDED {
+        if !crate::browser::embedded() {
             self.show_flash(Flash::warning(fl!("browser-no-pages")), cx);
             return;
         }
@@ -132,7 +132,7 @@ impl SheprdWindow {
     /// platform's web content processes, so this runs from input and ticks,
     /// never from render.
     fn open_code_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::browser::EMBEDDED {
+        if !crate::browser::embedded() {
             return;
         }
         let host = self.code_host(cx);
@@ -150,7 +150,6 @@ impl SheprdWindow {
         // A page left on a server that stopped would show VS Code's own
         // reconnecting screen; the tab says why instead, and the page is
         // made again, where it was, once the server is back.
-        #[cfg(any(target_os = "macos", windows))]
         if matches!(startup, Startup::Failed { .. }) {
             self.close_code_pages(&host, cx);
         }
@@ -199,9 +198,6 @@ impl SheprdWindow {
         {
             return;
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = window;
-        #[cfg(any(target_os = "macos", windows))]
         {
             let Some(mut tab) = store(cx)
                 .and_then(|store| store.code_tab(&scope, &workspace))
@@ -263,7 +259,6 @@ impl SheprdWindow {
                 });
                 self.browser.code_folderless.extend(folderless);
             }
-            #[cfg(any(target_os = "macos", windows))]
             self.close_code_pages(host, cx);
         }
     }
@@ -290,10 +285,7 @@ impl SheprdWindow {
         }
         server.state = Reach::Unknown;
         server.generation += 1;
-        #[cfg(any(target_os = "macos", windows))]
         self.close_code_pages(host, cx);
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = cx;
     }
 
     /// Whether the server at `url` has answered lately, asking it when
@@ -346,7 +338,6 @@ impl SheprdWindow {
 /// The server takes the token, sets its cookie, and redirects to the same
 /// path and query without it, so a page keeps its folder across a restart
 /// or a new token. An address on another server is left as it is.
-#[cfg(any(target_os = "macos", windows, test))]
 fn with_token(page: &WebUrl, configured: &WebUrl) -> WebUrl {
     // The raw query text, so the rest of the page's address stays exactly
     // as the server wrote it.

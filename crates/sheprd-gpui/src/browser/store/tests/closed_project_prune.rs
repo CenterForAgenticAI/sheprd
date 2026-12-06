@@ -1,5 +1,5 @@
 use super::*;
-use closed_projects::workspace;
+use closed_projects::{at, workspace};
 
 #[test]
 fn removed_linked_worktrees_are_forgotten_and_others_kept() {
@@ -18,8 +18,8 @@ fn removed_linked_worktrees_are_forgotten_and_others_kept() {
     assert_eq!(
         store.closed_linked_worktree_paths(&scope),
         vec![
-            (path("merged"), "/work/repo/.git".to_owned()),
-            (path("kept"), "/work/repo/.git".to_owned()),
+            (path("merged"), at("/work/repo/.git")),
+            (path("kept"), at("/work/repo/.git")),
         ],
         "a main checkout is never offered for pruning"
     );

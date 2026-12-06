@@ -23,11 +23,8 @@ impl Chats {
                 .into_iter()
                 .partition(|page| page.key.part == PageKey::TOOL);
             pane.pages = tool;
-            #[cfg(any(target_os = "macos", windows))]
             self.closed_pages
                 .extend(message.into_iter().map(|page| page.id));
-            #[cfg(not(any(target_os = "macos", windows)))]
-            drop(message);
             pane.code.forget_parts();
             pane.refresh_text();
             pane.list.remeasure();

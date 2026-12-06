@@ -12,6 +12,15 @@ fn space(args: &[&str]) -> Result<control::SpaceCommand, ()> {
     }
 }
 
+/// `path` as the command line makes it absolute: on Windows, on the
+/// current drive.
+fn absolute(path: &str) -> String {
+    std::path::absolute(path)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned()
+}
+
 #[test]
 fn closed_spaces_list_with_optional_filters() {
     for args in [&["closed"][..], &["closed", "list"]] {
@@ -30,7 +39,7 @@ fn closed_spaces_list_with_optional_filters() {
             "--merged"
         ]),
         Ok(control::SpaceCommand::ClosedList(ClosedFilter {
-            repo: Some("/work/repo".into()),
+            repo: Some(absolute("/work/repo")),
             gone: true,
             merged: true,
         }))
@@ -73,7 +82,7 @@ fn closed_spaces_are_forgotten_by_id_filter_or_all() {
         ]),
         Ok(control::SpaceCommand::ClosedForget(ClosedForget {
             filter: ClosedFilter {
-                repo: Some("/work/repo".into()),
+                repo: Some(absolute("/work/repo")),
                 gone: true,
                 merged: false,
             },

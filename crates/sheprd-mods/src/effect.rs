@@ -17,6 +17,12 @@ pub enum Effect {
     Run(Command),
     /// Sends `msg` to `update` once, after `after`.
     Timer { after: Duration, msg: Data },
+    /// Opens the tool card for `call_id` in the active chat.
+    ChatInspect(String),
+    /// Stops the running background work `call_id` in the active chat.
+    ChatStop(String),
+    /// Opens an `https://` URL in the user's browser.
+    OpenUrl(String),
 }
 
 type Found<T> = Result<T, (String, Problem)>;
@@ -73,7 +79,44 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             let msg = map.remove("msg").unwrap_or(Data::Nil);
             Effect::Timer { after, msg }
         }
-        _ => return Err(expected(at, "herdr.run(...) or herdr.timer(...)")),
+        Some(Data::String(kind)) if kind == "chat_inspect" => {
+            let Some(Data::String(call_id)) = map.remove("call_id") else {
+                return Err((format!("{at}.call_id"), Problem::Missing));
+            };
+            if call_id.trim().is_empty() {
+                return Err((format!("{at}.call_id"), Problem::Empty));
+            }
+            Effect::ChatInspect(call_id)
+        }
+        Some(Data::String(kind)) if kind == "chat_stop" => {
+            let Some(Data::String(call_id)) = map.remove("call_id") else {
+                return Err((format!("{at}.call_id"), Problem::Missing));
+            };
+            if call_id.trim().is_empty() {
+                return Err((format!("{at}.call_id"), Problem::Empty));
+            }
+            Effect::ChatStop(call_id)
+        }
+        Some(Data::String(kind)) if kind == "open_url" => {
+            let Some(Data::String(url)) = map.remove("url") else {
+                return Err((format!("{at}.url"), Problem::Missing));
+            };
+            if !url.starts_with("https://")
+                || url.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(expected(
+                    &format!("{at}.url"),
+                    "an https:// URL without whitespace or control characters",
+                ));
+            }
+            Effect::OpenUrl(url)
+        }
+        _ => {
+            return Err(expected(
+                at,
+                "herdr.run(...), herdr.timer(...), or a chat effect",
+            ));
+        }
     };
     if let Some(key) = map.into_keys().next() {
         return Err((at.to_owned(), Problem::Unknown(key)));

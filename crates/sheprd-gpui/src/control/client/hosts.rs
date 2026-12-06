@@ -79,6 +79,7 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
         HostCommand::Tag { id, tags } => HostOp::Tag { id, tags },
         HostCommand::Update(host) => HostOp::Update { host },
         HostCommand::UpdateAll => HostOp::UpdateAll,
+        HostCommand::Setup => HostOp::Setup,
     };
     match context.call(Request::Host, op)? {
         Response::Done { message } => Ok(Output::message(message)),
@@ -104,6 +105,12 @@ pub(super) fn host(command: HostCommand, context: &Context) -> crate::Result<Out
             } else {
                 output
             })
+        }
+        Response::Host {
+            reply: Reply::Setup { hosts },
+        } => {
+            let json = serde_json::json!({ "hosts": hosts });
+            Output::data(text::setup_opened(&hosts), &json)
         }
         response => Err(unexpected(response)),
     }

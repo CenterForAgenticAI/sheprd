@@ -156,7 +156,7 @@ fn an_html_card_switches_to_its_code_and_back(cx: &mut TestAppContext) {
         render.right() <= cx.debug_bounds("chat-code-wrap").unwrap().left(),
         "the switch leads the header's buttons"
     );
-    if crate::browser::EMBEDDED {
+    if crate::browser::embedded() {
         cx.simulate_click(render.center(), Modifiers::default());
         poll(&view, &program, cx);
         poll(&view, &program, cx);
