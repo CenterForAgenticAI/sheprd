@@ -139,6 +139,38 @@ pub(crate) fn set_gtk_dark(dark: bool) {
     }
 }
 
+/// Drops an X11 `wry::WebView` inside a GDK X11 error trap.
+///
+/// `lb-wry 0.53.3`'s `X11Data::drop` calls `XDestroyWindow` before
+/// `gtk_window.close()`, which causes GTK/GDK to issue X11 requests against the
+/// already-destroyed XID and terminate the process with `BadWindow`. Trapping
+/// X11 errors while dropping the view and syncing the display avoids that abort.
+pub(super) fn drop_webview(view: wry::WebView, was_shown: bool) {
+    if !EMBEDDED.load(Ordering::Relaxed) {
+        drop(view);
+        return;
+    }
+    gdk::error_trap_push();
+    if was_shown {
+        let _ = view.focus_parent();
+    }
+    let _ = view.set_visible(false);
+    drop(view);
+    if let Some(display) = gdk::Display::default() {
+        display.flush();
+    }
+    for _ in 0..MAX_GTK_EVENTS_PER_TICK {
+        if !gtk::events_pending() {
+            break;
+        }
+        gtk::main_iteration_do(false);
+    }
+    if let Some(display) = gdk::Display::default() {
+        display.sync();
+    }
+    gdk::error_trap_pop_ignored();
+}
+
 /// Adapts GPUI's XCB window handle to an Xlib handle for `lb-wry 0.53.3`'s
 /// `WebViewBuilder::build_as_child`, which matches only `RawWindowHandle::Xlib`.
 /// In X11, `xcb_window_t` and Xlib `Window` carry the exact same XID.

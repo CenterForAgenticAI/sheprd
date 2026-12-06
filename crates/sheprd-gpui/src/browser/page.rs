@@ -25,7 +25,9 @@ pub(crate) type Drawn = Rc<RefCell<HashMap<TabId, Bounds<Pixels>>>>;
 
 /// What draws a page: a web view, or on macOS, a virtual Mac's display.
 enum Surface {
-    Web(wry::WebView),
+    Web(Box<wry::WebView>),
+    #[cfg(target_os = "linux")]
+    Closed,
     #[cfg(target_os = "macos")]
     Machine(objc2::rc::Retained<objc2_virtualization::VZVirtualMachineView>),
 }
@@ -74,7 +76,7 @@ impl Page {
         }
         // Shown only once the window presents it.
         Ok(Self {
-            view: Surface::Web(view),
+            view: Surface::Web(Box::new(view)),
             shown: Cell::new(false),
             zoom: Cell::new(Zoom::default()),
             #[cfg(not(target_os = "macos"))]
@@ -105,6 +107,8 @@ impl Page {
     pub(crate) fn web(&self) -> Option<&wry::WebView> {
         match &self.view {
             Surface::Web(view) => Some(view),
+            #[cfg(target_os = "linux")]
+            Surface::Closed => None,
             #[cfg(target_os = "macos")]
             Surface::Machine(_) => None,
         }
@@ -126,6 +130,8 @@ impl Page {
             Surface::Web(view) => {
                 let _ = view.set_visible(visible);
             }
+            #[cfg(target_os = "linux")]
+            Surface::Closed => {}
             #[cfg(target_os = "macos")]
             Surface::Machine(view) => view.setHidden(!visible),
         }
@@ -280,15 +286,26 @@ impl Page {
 
 impl Drop for Page {
     fn drop(&mut self) {
-        self.hide();
-        // wry takes the page's own view out of the window as it drops; a
-        // machine's display has no such owner.
-        #[cfg(target_os = "macos")]
+        #[cfg(target_os = "linux")]
         {
-            self.router.remove();
-            if let Surface::Machine(view) = &self.view {
-                crate::machine::release(view);
-                view.removeFromSuperview();
+            let was_shown = self.shown.replace(false);
+            self.last_bounds.set(None);
+            if let Surface::Web(view) = std::mem::replace(&mut self.view, Surface::Closed) {
+                super::linux::drop_webview(*view, was_shown);
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.hide();
+            // wry takes the page's own view out of the window as it drops; a
+            // machine's display has no such owner.
+            #[cfg(target_os = "macos")]
+            {
+                self.router.remove();
+                if let Surface::Machine(view) = &self.view {
+                    crate::machine::release(view);
+                    view.removeFromSuperview();
+                }
             }
         }
     }
