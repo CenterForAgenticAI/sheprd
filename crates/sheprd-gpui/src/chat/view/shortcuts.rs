@@ -105,6 +105,7 @@ impl SheprdWindow {
         for (index, shortcut) in found(&list.shortcuts, &query).enumerate() {
             any = true;
             let pane = pane_id.clone();
+            let id = shortcut.id.clone();
             let text = shortcut.text.clone();
             rows.push(
                 div()
@@ -137,7 +138,7 @@ impl SheprdWindow {
                         row.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
                             this.toggle_chat_shortcuts(&pane, window, cx);
-                            this.use_chat_shortcut(&pane, &text, Picked::Button, window, cx);
+                            this.use_chat_shortcut(&pane, &id, &text, Picked::Button, window, cx);
                         }))
                     })
                     .into_any_element(),

@@ -8,6 +8,16 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         id: id.into(),
         title: title.into(),
         text: text.into(),
+        uses: 0,
+    }
+}
+
+fn used(id: &str, title: &str, text: &str, uses: u64) -> TextShortcut {
+    TextShortcut {
+        id: id.into(),
+        title: title.into(),
+        text: text.into(),
+        uses,
     }
 }
 
@@ -79,27 +89,40 @@ fn the_host_script_runs_the_subcommand_without_installing() {
 }
 
 #[test]
-fn the_editor_saves_deletes_and_reorders_in_place() {
+fn the_editor_saves_in_place_preserving_uses_and_deletes() {
     let list = vec![
-        shortcut("a", "", "one"),
-        shortcut("b", "", "two"),
-        shortcut("c", "", "three"),
+        used("a", "", "one", 3),
+        used("b", "", "two", 2),
+        used("c", "", "three", 0),
     ];
     let ids = |list: &[TextShortcut]| list.iter().map(|own| own.id.clone()).collect::<Vec<_>>();
     let saved = with_saved(&list, shortcut("b", "Two", "two!"));
     assert_eq!(ids(&saved), ["a", "b", "c"]);
     assert_eq!(saved[1].title, "Two");
+    assert_eq!(saved[1].uses, 2, "editing keeps the shortcut's use count");
     assert_eq!(
         ids(&with_saved(&list, shortcut("d", "", "four"))),
         ["a", "b", "c", "d"]
     );
     assert_eq!(ids(&without(&list, "b")), ["a", "c"]);
     assert_eq!(ids(&without(&list, "z")), ["a", "b", "c"]);
-    assert_eq!(ids(&moved(&list, "b", true)), ["b", "a", "c"]);
-    assert_eq!(ids(&moved(&list, "b", false)), ["a", "c", "b"]);
-    assert_eq!(ids(&moved(&list, "a", true)), ["a", "b", "c"]);
-    assert_eq!(ids(&moved(&list, "c", false)), ["a", "b", "c"]);
-    assert_eq!(ids(&moved(&list, "z", true)), ["a", "b", "c"]);
+}
+
+#[test]
+fn an_older_daemon_stripping_uses_keeps_local_counts() {
+    let current = TextShortcuts::new([used("b", "", "two", 4), used("a", "", "one", 1)], 100);
+    let stripped_same =
+        TextShortcuts::new([shortcut("b", "", "two"), shortcut("a", "", "one")], 100);
+    assert_eq!(
+        settle(&current, 100, stripped_same, None, NOW),
+        Settled::Keep
+    );
+    let stripped_newer =
+        TextShortcuts::new([shortcut("b", "", "two"), shortcut("a", "", "one")], 200);
+    assert_eq!(
+        settle(&current, 100, stripped_newer, None, NOW),
+        Settled::Raise(TextShortcuts::new(current.shortcuts.clone(), 200))
+    );
 }
 
 #[test]

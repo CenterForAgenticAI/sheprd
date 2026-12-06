@@ -9,12 +9,14 @@ fn shortcuts_read_as_labels_with_their_text_beneath() {
             label: "Carry on".into(),
             title: "Carry on".into(),
             text: "Please continue".into(),
+            uses: 0,
         },
         ShortcutInfo {
             id: "b".into(),
             label: "Review the diff".into(),
             title: String::new(),
             text: "Review the diff\nthen stop".into(),
+            uses: 0,
         },
     ];
     assert_eq!(

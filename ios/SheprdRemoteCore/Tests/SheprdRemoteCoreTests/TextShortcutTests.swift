@@ -64,6 +64,37 @@ import Testing
         #expect(TextShortcut(title: " Go ", text: "x").label == "Go")
         #expect(!TextShortcut(title: "Empty", text: " \n").isUsable)
     }
+
+    @Test func shortcutsOrderMostUsedFirstAndRecordUseBreaksTiesByRecency() throws {
+        let list = TextShortcuts(bounding: [
+            TextShortcut(id: "a", title: "A", text: "one", uses: 1),
+            TextShortcut(id: "b", title: "B", text: "two", uses: 4),
+            TextShortcut(id: "c", title: "C", text: "three", uses: 1),
+            TextShortcut(id: "d", title: "D", text: "four", uses: 0),
+        ], updatedMs: 10)
+        #expect(list.shortcuts.map(\.id) == ["b", "a", "c", "d"])
+
+        let afterD = try #require(TextShortcuts.recordingUse(of: "d", in: list.shortcuts))
+        #expect(afterD.map(\.id) == ["b", "d", "a", "c"])
+        #expect(afterD[1].uses == 1)
+
+        let afterC = try #require(TextShortcuts.recordingUse(of: "c", in: afterD))
+        #expect(afterC.map(\.id) == ["b", "c", "d", "a"])
+        #expect(afterC[1].uses == 2)
+
+        #expect(TextShortcuts.recordingUse(of: "missing", in: afterC) == nil)
+
+        // Zero uses is omitted on the wire; non-zero round-trips.
+        let encoded = try TextShortcuts(bounding: [
+            TextShortcut(id: "a", title: "", text: "go", uses: 0),
+            TextShortcut(id: "b", title: "", text: "stay", uses: 3),
+        ], updatedMs: 7).save()
+        let text = String(decoding: encoded, as: UTF8.self)
+        #expect(text.contains(#""uses":3"#))
+        #expect(!text.contains(#""uses":0"#))
+        let decoded = try JSONDecoder().decode(TextShortcuts.self, from: encoded)
+        #expect(decoded.shortcuts.map(\.uses) == [3, 0])
+    }
 }
 
 /// The daemon's bounds (`control/shortcuts.rs` and its tests), mirrored so

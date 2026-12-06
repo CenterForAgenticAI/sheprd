@@ -17,7 +17,9 @@ pub use error::Error;
 
 use crate::device_tags::Daemon;
 use gpui::{App, BorrowAppContext, Global};
-use sheprd_remote_control::control::shortcuts::{TextShortcut, TextShortcuts};
+use sheprd_remote_control::control::shortcuts::{
+    TextShortcut, TextShortcuts, record_use, same_or_stripped_uses,
+};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, atomic::AtomicBool},
@@ -70,9 +72,16 @@ pub(crate) fn settle(
 ) -> Settled {
     if stood.updated_ms > now_ms.saturating_add(FUTURE_TOLERANCE_MS) {
         Settled::Keep
-    } else if stood.shortcuts == current.shortcuts {
+    } else if same_or_stripped_uses(&stood.shortcuts, &current.shortcuts) {
         if stood.updated_ms > current.updated_ms {
-            Settled::Raise(stood)
+            let raised = if stood.shortcuts == current.shortcuts {
+                stood
+            } else {
+                // An older daemon stripped `uses`; raise the stamp without
+                // losing the use counts kept here.
+                TextShortcuts::new(current.shortcuts.clone(), stood.updated_ms)
+            };
+            Settled::Raise(raised)
         } else {
             Settled::Keep
         }
@@ -129,12 +138,15 @@ pub(crate) fn drafted(draft: &str, text: &str) -> String {
     }
 }
 
-/// `list` with `shortcut` saved: in its place when one has its id, else
-/// last.
-pub(crate) fn with_saved(list: &[TextShortcut], shortcut: TextShortcut) -> Vec<TextShortcut> {
+/// `list` with `shortcut` saved: in its place when one has its id (keeping its
+/// use count), else last.
+pub(crate) fn with_saved(list: &[TextShortcut], mut shortcut: TextShortcut) -> Vec<TextShortcut> {
     let mut list = list.to_vec();
     match list.iter_mut().find(|own| own.id == shortcut.id) {
-        Some(own) => *own = shortcut,
+        Some(own) => {
+            shortcut.uses = own.uses.max(shortcut.uses);
+            *own = shortcut;
+        }
         None => list.push(shortcut),
     }
     list
@@ -143,24 +155,6 @@ pub(crate) fn with_saved(list: &[TextShortcut], shortcut: TextShortcut) -> Vec<T
 /// `list` without the shortcut whose id is `id`.
 pub(crate) fn without(list: &[TextShortcut], id: &str) -> Vec<TextShortcut> {
     list.iter().filter(|own| own.id != id).cloned().collect()
-}
-
-/// `list` with the shortcut whose id is `id` one place earlier (`up`) or
-/// later; unchanged at either end.
-pub(crate) fn moved(list: &[TextShortcut], id: &str, up: bool) -> Vec<TextShortcut> {
-    let mut list = list.to_vec();
-    let Some(index) = list.iter().position(|own| own.id == id) else {
-        return list;
-    };
-    let other = if up {
-        index.checked_sub(1)
-    } else {
-        Some(index + 1).filter(|other| *other < list.len())
-    };
-    if let Some(other) = other {
-        list.swap(index, other);
-    }
-    list
 }
 
 /// A new shortcut's id, as the phone makes them.
@@ -228,10 +222,11 @@ impl Store {
             return;
         }
         let changed = cx.update_global::<Self, _>(|this, _| {
-            if this.list.shortcuts == shortcuts {
+            let next = edited(&this.list, shortcuts, now_ms());
+            if this.list.shortcuts == next.shortcuts {
                 return false;
             }
-            this.list = Arc::new(edited(&this.list, shortcuts, now_ms()));
+            this.list = Arc::new(next);
             for id in this.daemons.keys() {
                 this.links.entry(id.clone()).or_default().due = true;
             }
@@ -241,6 +236,16 @@ impl Store {
             cx.refresh_windows();
             Self::tick(cx);
         }
+    }
+
+    /// Records that the shortcut whose id is `id` was used, raising its count
+    /// and moving it ahead of shortcuts used no more often.
+    pub(crate) fn record_use(cx: &mut App, id: &str) {
+        let current = Self::current(cx);
+        let Some(next) = record_use(&current.shortcuts, id) else {
+            return;
+        };
+        Self::set(cx, next);
     }
 
     /// Tells which computers a window can reach. Windows report every poll,
@@ -338,7 +343,7 @@ impl Store {
                 Settled::Keep => false,
             };
             // The computer holds the copy as it stands here now.
-            if held == this.list.shortcuts {
+            if same_or_stripped_uses(&held, &this.list.shortcuts) {
                 let updated_ms = this.list.updated_ms;
                 this.links.entry(id.to_owned()).or_default().held_ms = Some(updated_ms);
             }

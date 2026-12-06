@@ -179,7 +179,7 @@ pub enum Reply {
         agent: String,
         pane_id: String,
     },
-    /// The text shortcuts, in the person's order.
+    /// The text shortcuts, most used first.
     Shortcuts {
         shortcuts: Vec<ShortcutInfo>,
         /// When the list was last edited, in milliseconds since the Unix
@@ -232,6 +232,9 @@ pub struct ShortcutInfo {
     #[serde(default)]
     pub title: String,
     pub text: String,
+    /// How many times the shortcut has been used; higher counts list first.
+    #[serde(default)]
+    pub uses: u64,
 }
 
 /// `shortcuts` as a reply lists them: in order, until the next would take

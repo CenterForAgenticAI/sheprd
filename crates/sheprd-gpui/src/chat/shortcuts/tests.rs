@@ -6,6 +6,7 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         id: id.into(),
         title: title.into(),
         text: text.into(),
+        uses: 0,
     }
 }
 

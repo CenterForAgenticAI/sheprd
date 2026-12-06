@@ -383,26 +383,30 @@ final class ShortcutStore {
     /// No more fit: computers keep at most `TextShortcuts.maxCount`.
     var isFull: Bool { shortcuts.count >= TextShortcuts.maxCount }
 
-    /// Adds the shortcut, or replaces the one with its id.
+    /// Adds the shortcut, or replaces the one with its id (keeping its use
+    /// count).
     func save(_ shortcut: TextShortcut) {
         var edited = shortcuts
         if let index = edited.firstIndex(where: { $0.id == shortcut.id }) {
-            edited[index] = shortcut
+            var updated = shortcut
+            updated.uses = max(edited[index].uses, shortcut.uses)
+            edited[index] = updated
         } else {
             edited.append(shortcut)
         }
         edit(edited)
     }
 
-    func delete(at offsets: IndexSet) {
-        var edited = shortcuts
-        edited.remove(atOffsets: offsets)
+    /// Records that the shortcut with `id` was used, raising its count and
+    /// moving it ahead of shortcuts used no more often.
+    func recordUse(_ id: String) {
+        guard let edited = TextShortcuts.recordingUse(of: id, in: shortcuts) else { return }
         edit(edited)
     }
 
-    func move(from offsets: IndexSet, to destination: Int) {
+    func delete(at offsets: IndexSet) {
         var edited = shortcuts
-        edited.move(fromOffsets: offsets, toOffset: destination)
+        edited.remove(atOffsets: offsets)
         edit(edited)
     }
 

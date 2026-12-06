@@ -63,6 +63,7 @@ pub(super) fn serve(call: Call<ChatOp>, cx: &mut App) -> Response {
                         label: shortcut.label(),
                         title: shortcut.title.clone(),
                         text: shortcut.text.clone(),
+                        uses: shortcut.uses,
                     },
                 ));
             Response::Chat {

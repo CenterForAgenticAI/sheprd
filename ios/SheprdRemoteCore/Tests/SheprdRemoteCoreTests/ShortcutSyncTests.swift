@@ -259,4 +259,21 @@ import Testing
         let ahead = try Self.list("mine", at: Self.now + 60_000).save()
         #expect(TextShortcuts.load(ahead, legacy: nil, now: Self.now).shortcuts.updatedMs == Self.now + 60_000)
     }
+
+    @Test func anOlderComputerStrippingUsesDoesNotLoseCountsOrLoop() {
+        let mine = TextShortcuts(bounding: [
+            TextShortcut(id: "b", title: "B", text: "two", uses: 4),
+            TextShortcut(id: "a", title: "A", text: "one", uses: 1),
+        ], updatedMs: 9_000)
+        var sync = ShortcutSync(local: mine)
+        #expect(sync.home(100, from: "a", now: Self.now) == [.offer(mine, device: "a")])
+        // Older daemon accepted the offer, clamped the time, and dropped `uses`.
+        let stripped = TextShortcuts(bounding: [
+            TextShortcut(id: "b", title: "B", text: "two", uses: 0),
+            TextShortcut(id: "a", title: "A", text: "one", uses: 0),
+        ], updatedMs: 1_000)
+        #expect(sync.answered(stripped, offered: mine, by: "a", now: Self.now).isEmpty)
+        #expect(sync.local == mine)
+        #expect(sync.home(1_000, from: "a", now: Self.now).isEmpty)
+    }
 }

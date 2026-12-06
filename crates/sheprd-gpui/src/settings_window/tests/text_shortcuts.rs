@@ -1,5 +1,5 @@
-//! Settings > Text Shortcuts: the list in order, and adding, editing,
-//! reordering, and deleting a shortcut through the shared store.
+//! Settings > Text Shortcuts: the list ordered most used first, and adding,
+//! editing, and deleting a shortcut through the shared store.
 use super::*;
 use crate::text_shortcuts::Store;
 use gpui::{px, size};
@@ -10,6 +10,7 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         id: id.into(),
         title: title.into(),
         text: text.into(),
+        uses: 0,
     }
 }
 
@@ -19,7 +20,12 @@ fn page(cx: &mut TestAppContext) -> (Entity<SettingsWindow>, &mut VisualTestCont
             cx,
             TextShortcuts::new(
                 [
-                    shortcut("a", "Carry on", "Please continue"),
+                    TextShortcut {
+                        id: "a".into(),
+                        title: "Carry on".into(),
+                        text: "Please continue".into(),
+                        uses: 3,
+                    },
                     shortcut("b", "", "Review the diff"),
                 ],
                 10,
@@ -70,14 +76,12 @@ fn the_page_lists_shortcuts_in_order(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn moving_and_deleting_edit_the_shared_list(cx: &mut TestAppContext) {
+fn deleting_edits_the_shared_list(cx: &mut TestAppContext) {
     let (_view, cx) = page(cx);
-    click(cx, "text-shortcut-down-0");
-    assert_eq!(ids(cx), ["b", "a"]);
+    click(cx, "text-shortcut-delete-0");
+    assert_eq!(ids(cx), ["b"]);
     let stamped = cx.update(|_, cx| Store::current(cx).updated_ms);
     assert!(stamped > 10, "an edit here is stamped now");
-    click(cx, "text-shortcut-delete-1");
-    assert_eq!(ids(cx), ["b"]);
 }
 
 #[gpui::test]
@@ -117,6 +121,7 @@ fn editing_keeps_the_shortcuts_place(cx: &mut TestAppContext) {
     let list = cx.update(|_, cx| Store::current(cx));
     assert_eq!(list.shortcuts[0].id, "a");
     assert_eq!(list.shortcuts[0].text, "Please continue now");
+    assert_eq!(list.shortcuts[0].uses, 3);
 }
 
 #[gpui::test]

@@ -673,9 +673,9 @@ impl SheprdWindow {
         let key = event.keystroke.key.as_str();
         match key {
             "tab" if found > 0 => match chosen {
-                Some(super::shortcuts::Chosen::Shortcut(text)) => {
+                Some(super::shortcuts::Chosen::Shortcut { id, text }) => {
                     let picked = super::shortcuts::Picked::Slash;
-                    self.use_chat_shortcut(pane_id, &text, picked, window, cx);
+                    self.use_chat_shortcut(pane_id, &id, &text, picked, window, cx);
                 }
                 Some(super::shortcuts::Chosen::Command(name)) => {
                     self.complete_chat_command(pane_id, &name, window, cx);

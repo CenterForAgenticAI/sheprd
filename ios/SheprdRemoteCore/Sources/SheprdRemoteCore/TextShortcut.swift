@@ -20,14 +20,17 @@ public struct TextShortcut: Codable, Hashable, Identifiable, Sendable {
     public var title: String
     /// What the chat gets.
     public var text: String
+    /// How many times the shortcut has been used; higher counts list first.
+    public var uses: UInt64
 
-    public init(id: String = UUID().uuidString, title: String, text: String) {
+    public init(id: String = UUID().uuidString, title: String, text: String, uses: UInt64 = 0) {
         self.id = id
         self.title = title
         self.text = text
+        self.uses = uses
     }
 
-    enum CodingKeys: String, CodingKey { case id, title, text }
+    enum CodingKeys: String, CodingKey { case id, title, text, uses }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -35,6 +38,15 @@ public struct TextShortcut: Codable, Hashable, Identifiable, Sendable {
         // A computer may leave a blank title out.
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         text = try c.decode(String.self, forKey: .text)
+        uses = try c.decodeIfPresent(UInt64.self, forKey: .uses) ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(title, forKey: .title)
+        try c.encode(text, forKey: .text)
+        if uses > 0 { try c.encode(uses, forKey: .uses) }
     }
 
     /// The title, or the start of the text when the title is blank.
@@ -73,7 +85,7 @@ public struct TextShortcut: Codable, Hashable, Identifiable, Sendable {
             .joined(separator: " ")
         var cut = String.UnicodeScalarView(words.unicodeScalars.prefix(Self.maxTitle))
         while cut.last?.properties.isWhitespace == true { cut.removeLast() }
-        return TextShortcut(id: id, title: String(cut), text: text)
+        return TextShortcut(id: id, title: String(cut), text: text, uses: uses)
     }
 
     static func isPlainID(_ id: String) -> Bool {

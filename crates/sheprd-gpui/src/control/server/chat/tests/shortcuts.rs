@@ -24,11 +24,13 @@ fn shortcuts_list_in_order_with_their_labels(cx: &mut gpui::TestAppContext) {
                         id: "a".into(),
                         title: "Carry on".into(),
                         text: "Please continue".into(),
+                        uses: 2,
                     },
                     TextShortcut {
                         id: "b".into(),
                         title: String::new(),
                         text: "Review the diff\nthen stop".into(),
+                        uses: 0,
                     },
                 ],
                 42,
@@ -49,6 +51,8 @@ fn shortcuts_list_in_order_with_their_labels(cx: &mut gpui::TestAppContext) {
         assert!(complete);
         let labels: Vec<_> = shortcuts.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels, ["Carry on", "Review the diff"]);
+        assert_eq!(shortcuts[0].uses, 2);
         assert_eq!(shortcuts[1].text, "Review the diff\nthen stop");
+        assert_eq!(shortcuts[1].uses, 0);
     });
 }

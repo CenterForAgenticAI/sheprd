@@ -66,6 +66,7 @@ data class TextShortcut(
     val id: String,
     val trigger: String,
     val expansion: String,
+    val uses: Long = 0L,
 )
 
 @Serializable
@@ -73,12 +74,32 @@ data class TextShortcuts(
     val shortcuts: List<TextShortcut> = emptyList(),
     @SerialName("updated_ms") val updatedMs: Long = 0L,
 ) {
-    fun expand(draft: String): String {
+    /** Shortcuts ordered automatically with the most used first. */
+    fun ordered(): List<TextShortcut> = shortcuts.sortedByDescending { it.uses }
+
+    fun expand(draft: String): String = expandWithMatch(draft).first
+
+    fun expandWithMatch(draft: String): Pair<String, String?> {
         val trimmed = draft.trimEnd()
-        val match = shortcuts.firstOrNull { trimmed.endsWith(it.trigger) } ?: return draft
+        val match = ordered().firstOrNull { trimmed.endsWith(it.trigger) } ?: return draft to null
         val prefix = trimmed.removeSuffix(match.trigger)
-        if (prefix.isNotEmpty() && !prefix.last().isWhitespace()) return draft
-        return prefix + match.expansion
+        if (prefix.isNotEmpty() && !prefix.last().isWhitespace()) return draft to null
+        return (prefix + match.expansion) to match.id
+    }
+
+    /** Records one use of [id], keeping most-used shortcuts at the top and breaking ties by recency. */
+    fun recordingUse(id: String, nowMs: Long): TextShortcuts {
+        val index = shortcuts.indexOfFirst { it.id == id }
+        if (index < 0) return this
+        val next = shortcuts.toMutableList()
+        val current = next.removeAt(index)
+        val incremented = if (current.uses == Long.MAX_VALUE) Long.MAX_VALUE else current.uses + 1L
+        val used = current.copy(uses = incremented)
+        val place = next.indexOfFirst { it.uses <= used.uses }.let { if (it < 0) next.size else it }
+        next.add(place, used)
+        val sorted = next.sortedByDescending { it.uses }
+        val stamp = maxOf(nowMs, if (updatedMs == Long.MAX_VALUE) Long.MAX_VALUE else updatedMs + 1L)
+        return copy(shortcuts = sorted, updatedMs = stamp)
     }
 }
 

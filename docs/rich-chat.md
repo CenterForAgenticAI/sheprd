@@ -683,12 +683,13 @@ Image pixels, embedded webviews and widget controls are separate surfaces, not
 selectable conversation text.
 
 Text shortcuts are prompts you send often, such as asking the agent to carry
-on. Type `/` in the composer to see them first, above the agent's own slash
+on. They are ordered automatically with the most used first, across desktop and
+mobile. Type `/` in the composer to see them first, above the agent's own slash
 commands, matched against what follows the slash by label or text; **Tab** or a
 click takes the selected one. The shortcuts button beside **+** opens them in a
 popover with a search field, where **Enter** takes the first match. Either way a
 shortcut sends at once when nothing else is drafted, as on the phone, and
-otherwise joins the end of the draft. Add, edit, reorder and delete them in
+otherwise joins the end of the draft. Add, edit, and delete them in
 Settings > Text Shortcuts, or **Edit Shortcuts…** at the foot of the popover;
 `sheprd chat shortcuts` lists them. They are one list: each computer's
 `sheprd-remote-control` keeps a copy for its phones, and Sheprd reads this

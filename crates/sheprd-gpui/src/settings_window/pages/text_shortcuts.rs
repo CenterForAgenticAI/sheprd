@@ -1,7 +1,8 @@
-//! Text Shortcuts: add, edit, reorder, and delete the prompts a chat's
-//! composer offers (`crate::text_shortcuts`). An edit saves at once to the
-//! shared list, which goes to this computer's daemon and every connected
-//! computer that keeps one, and from there to the phones.
+//! Text Shortcuts: add, edit, and delete the prompts a chat's composer
+//! offers (`crate::text_shortcuts`), ordered automatically with the most used
+//! first. An edit saves at once to the shared list, which goes to this
+//! computer's daemon and every connected computer that keeps one, and from
+//! there to the phones.
 // i18n: migrated
 use super::{SettingsWindow, ui};
 use crate::{
@@ -74,6 +75,7 @@ impl SettingsWindow {
             id: text_shortcuts::new_id(),
             title: String::new(),
             text: String::new(),
+            uses: 0,
         });
         let (font, theme) = (self.config.ui.clone(), self.theme.clone());
         let title = cx.new(|cx| {
@@ -115,6 +117,7 @@ impl SettingsWindow {
             id: editing.id.clone(),
             title: editing.title.read(cx).text().to_owned(),
             text: editing.text.read(cx).text().to_owned(),
+            uses: 0,
         };
         // Text past the limit would be cut by every computer: refused here,
         // so a long prompt is never shortened unseen.
@@ -179,7 +182,7 @@ impl SettingsWindow {
                 |(index, shortcut)| match editing.filter(|editing| editing.id == shortcut.id) {
                     Some(editing) => self.text_shortcut_form(editing, cx).into_any_element(),
                     None => self
-                        .text_shortcut_row(index, count, shortcut, editing.is_none(), cx)
+                        .text_shortcut_row(index, shortcut, editing.is_none(), cx)
                         .into_any_element(),
                 },
             )
@@ -207,11 +210,10 @@ impl SettingsWindow {
     }
 
     /// One shortcut: its label and the start of its text, and the buttons
-    /// that move, edit, and delete it.
+    /// that edit and delete it.
     fn text_shortcut_row(
         &self,
         index: usize,
-        count: usize,
         shortcut: &TextShortcut,
         enabled: bool,
         cx: &mut Context<Self>,
@@ -220,26 +222,6 @@ impl SettingsWindow {
         let id = shortcut.id.clone();
         let button = |name: &str, label: String, on: bool| {
             ui::button(theme, format!("text-shortcut-{name}-{index}"), label, on)
-        };
-        let up = {
-            let id = id.clone();
-            let on = enabled && index > 0;
-            button("up", fl!("settings-text-shortcuts-up"), on).when(on, |button| {
-                button.on_click(cx.listener(move |_, _, _, cx| {
-                    let list = Store::current(cx);
-                    Store::set(cx, text_shortcuts::moved(&list.shortcuts, &id, true));
-                }))
-            })
-        };
-        let down = {
-            let id = id.clone();
-            let on = enabled && index + 1 < count;
-            button("down", fl!("settings-text-shortcuts-down"), on).when(on, |button| {
-                button.on_click(cx.listener(move |_, _, _, cx| {
-                    let list = Store::current(cx);
-                    Store::set(cx, text_shortcuts::moved(&list.shortcuts, &id, false));
-                }))
-            })
         };
         let edit = {
             let shortcut = shortcut.clone();
@@ -294,8 +276,6 @@ impl SettingsWindow {
                     .flex_none()
                     .flex()
                     .gap(px(6.))
-                    .child(up)
-                    .child(down)
                     .child(edit)
                     .child(delete),
             )

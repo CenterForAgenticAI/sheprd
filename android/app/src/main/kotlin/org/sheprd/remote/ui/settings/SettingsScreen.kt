@@ -508,7 +508,7 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    items(settings.shortcuts.shortcuts, key = { it.id }) { sc ->
+                    items(settings.shortcuts.ordered(), key = { it.id }) { sc ->
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                             ListItem(
                                 headlineContent = { Text(sc.trigger, fontFamily = FontFamily.Monospace) },

@@ -22,11 +22,13 @@ fn hold_shortcuts(cx: &mut TestAppContext) {
                         id: "a".into(),
                         title: "Carry on".into(),
                         text: "Please continue".into(),
+                        uses: 0,
                     },
                     TextShortcut {
                         id: "b".into(),
                         title: String::new(),
                         text: "Explain what you changed".into(),
+                        uses: 0,
                     },
                 ],
                 10,
@@ -216,4 +218,42 @@ fn an_empty_list_says_so_in_the_popover(cx: &mut TestAppContext) {
     poll(&view, &program, cx);
     assert!(cx.debug_bounds("chat-shortcuts-none").is_some());
     assert!(cx.debug_bounds("chat-shortcuts-edit").is_some());
+}
+
+#[gpui::test]
+fn using_a_shortcut_moves_the_most_used_to_the_top(cx: &mut TestAppContext) {
+    hold_shortcuts(cx);
+    let (view, _peer, cx) = open(cx, ConnectTarget::Local);
+    let program = Program::new();
+    let mut stream = attach_with(&view, &program, with_commands(), cx);
+
+    // Click the second shortcut in the slash list: it rises to the top.
+    cx.simulate_input("/");
+    poll(&view, &program, cx);
+    click(cx, "chat-shortcut-completion-1");
+    assert_eq!(
+        next_command(&mut stream),
+        prompt("Explain what you changed")
+    );
+    let ids = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            Store::current(cx)
+                .shortcuts
+                .iter()
+                .map(|shortcut| (shortcut.id.clone(), shortcut.uses))
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(ids(cx), [("b".into(), 1), ("a".into(), 0)]);
+
+    // Use `a` twice from the popover: it overtakes `b`.
+    for _ in 0..2 {
+        click(cx, "chat-shortcuts");
+        poll(&view, &program, cx);
+        cx.simulate_input("carry");
+        poll(&view, &program, cx);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(next_command(&mut stream), prompt("Please continue"));
+    }
+    assert_eq!(ids(cx), [("a".into(), 2), ("b".into(), 1)]);
 }

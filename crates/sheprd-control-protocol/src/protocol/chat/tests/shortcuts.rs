@@ -6,6 +6,7 @@ fn info(id: &str, text: &str) -> ShortcutInfo {
         label: text.into(),
         title: String::new(),
         text: text.into(),
+        uses: 0,
     }
 }
 

@@ -289,6 +289,7 @@ impl SheprdWindow {
             let pane_id = chat.target.pane_id.clone();
             let row = match completion {
                 Completion::Shortcut(shortcut) => {
+                    let id = shortcut.id.clone();
                     let text = shortcut.text.clone();
                     row.debug_selector(move || format!("chat-shortcut-completion-{index}"))
                         .child(
@@ -308,7 +309,7 @@ impl SheprdWindow {
                         )
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             cx.stop_propagation();
-                            this.use_chat_shortcut(&pane_id, &text, Picked::Slash, window, cx);
+                            this.use_chat_shortcut(&pane_id, &id, &text, Picked::Slash, window, cx);
                         }))
                 }
                 Completion::Resume => {

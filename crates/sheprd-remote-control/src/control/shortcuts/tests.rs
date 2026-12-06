@@ -5,6 +5,16 @@ fn shortcut(id: &str, title: &str, text: &str) -> TextShortcut {
         id: id.into(),
         title: title.into(),
         text: text.into(),
+        uses: 0,
+    }
+}
+
+fn used(id: &str, title: &str, text: &str, uses: u64) -> TextShortcut {
+    TextShortcut {
+        id: id.into(),
+        title: title.into(),
+        text: text.into(),
+        uses,
     }
 }
 
@@ -114,4 +124,54 @@ fn an_edit_after_a_clock_went_back_still_wins() {
     // its own time.
     let ahead = TextShortcuts::new([shortcut("b", "", "ahead")], 9_999);
     assert_eq!(saved.merged(ahead, 900).updated_ms, 1_001);
+}
+
+#[test]
+fn shortcuts_order_most_used_first_and_record_use_breaks_ties_by_recency() {
+    let list = TextShortcuts::new(
+        [
+            used("a", "A", "one", 1),
+            used("b", "B", "two", 4),
+            used("c", "C", "three", 1),
+            used("d", "D", "four", 0),
+        ],
+        10,
+    );
+    let ids = |items: &[TextShortcut]| items.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&list.shortcuts), ["b", "a", "c", "d"]);
+
+    let after_d = record_use(&list.shortcuts, "d").unwrap();
+    assert_eq!(ids(&after_d), ["b", "d", "a", "c"]);
+    assert_eq!(after_d[1].uses, 1);
+
+    let after_c = record_use(&after_d, "c").unwrap();
+    assert_eq!(ids(&after_c), ["b", "c", "d", "a"]);
+    assert_eq!(after_c[1].uses, 2);
+
+    assert_eq!(record_use(&after_c, "missing"), None);
+
+    // Zero uses stays omitted on the wire; non-zero round-trips.
+    let encoded = serde_json::to_string(&TextShortcuts::new(
+        [used("a", "", "go", 0), used("b", "", "stay", 3)],
+        7,
+    ))
+    .unwrap();
+    assert!(encoded.contains(r#""uses":3"#));
+    assert!(!encoded.contains(r#""uses":0"#));
+    let decoded: TextShortcuts = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded.shortcuts[0].id, "b");
+    assert_eq!(decoded.shortcuts[0].uses, 3);
+    assert_eq!(decoded.shortcuts[1].uses, 0);
+}
+
+#[test]
+fn older_daemon_without_uses_still_matches_same_ordered_entries() {
+    let local = [used("b", "B", "two", 3), used("a", "A", "one", 1)];
+    let stripped = [shortcut("b", "B", "two"), shortcut("a", "A", "one")];
+    let reordered = [shortcut("a", "A", "one"), shortcut("b", "B", "two")];
+    let nonzero = [used("b", "B", "two", 2), used("a", "A", "one", 1)];
+    assert!(same_or_stripped_uses(&local, &local));
+    assert!(same_or_stripped_uses(&stripped, &local));
+    assert!(!same_or_stripped_uses(&reordered, &local));
+    assert!(!same_or_stripped_uses(&nonzero, &local));
 }

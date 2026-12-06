@@ -359,7 +359,19 @@ fun ChatScreen(
                         OutlinedTextField(
                             value = draft,
                             onValueChange = { next ->
-                                draft = if (next.endsWith(" ")) settings.shortcuts.expand(next.dropLast(1)) + " " else next
+                                draft = if (next.endsWith(" ")) {
+                                    val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
+                                    if (matchedId != null) {
+                                        scope.launch {
+                                            fleet.repository.updateSettings { s ->
+                                                s.copy(shortcuts = s.shortcuts.recordingUse(matchedId, System.currentTimeMillis()))
+                                            }
+                                        }
+                                    }
+                                    "$expanded "
+                                } else {
+                                    next
+                                }
                             },
                             placeholder = { Text(if (transcript?.readOnly == true) "Send to terminal…" else "Message ${transcript?.agent ?: "agent"}…") },
                             maxLines = 5,

@@ -92,7 +92,7 @@ public struct ShortcutSync: Sendable {
         let copy = copy.bounded
         let previous = known[device]
         heard(copy, from: device)
-        if let previous, previous != copy, copy.shortcuts != local.shortcuts,
+        if let previous, previous != copy, !TextShortcuts.sameOrStrippedUses(copy.shortcuts, local.shortcuts),
            base == local.updatedMs, copy.updatedMs <= local.updatedMs {
             let (next, overflow) = local.updatedMs.addingReportingOverflow(1)
             local = TextShortcuts(bounding: copy.shortcuts, updatedMs: max(copy.updatedMs, overflow ? .max : next))
@@ -135,7 +135,13 @@ public struct ShortcutSync: Sendable {
         reported[device] = copy.updatedMs
         let current = known.filter { reported[$0.key] == $0.value.updatedMs }.values
         if let newest = current.max(by: { $0.updatedMs < $1.updatedMs }), newest.updatedMs > local.updatedMs {
-            local = newest
+            if newest.shortcuts != local.shortcuts, TextShortcuts.sameOrStrippedUses(newest.shortcuts, local.shortcuts) {
+                // An older daemon stripped `uses`; raise the stamp without
+                // losing the use counts kept here.
+                local = TextShortcuts(bounding: local.shortcuts, updatedMs: newest.updatedMs)
+            } else {
+                local = newest
+            }
         }
     }
 
@@ -153,7 +159,7 @@ public struct ShortcutSync: Sendable {
             if let copy = known[device], copy.updatedMs == updatedMs {
                 // Its copy is known: one with the same shortcuts needs
                 // nothing, and a newer one was kept here when it came.
-                if copy.shortcuts != local.shortcuts, updatedMs < local.updatedMs {
+                if !TextShortcuts.sameOrStrippedUses(copy.shortcuts, local.shortcuts), updatedMs < local.updatedMs {
                     actions.append(.offer(local, device: device))
                 }
             } else if known[device] != nil || updatedMs > local.updatedMs {

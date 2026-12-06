@@ -29,10 +29,17 @@ pub struct TextShortcut {
     #[serde(default)]
     pub title: String,
     pub text: String,
+    /// How many times the shortcut has been used; higher counts list first.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub uses: u64,
 }
 
-/// A computer's shortcuts, in the person's order, and when they were last
-/// edited.
+fn is_zero(uses: &u64) -> bool {
+    *uses == 0
+}
+
+/// A computer's shortcuts, ordered automatically with the most used first,
+/// and when they were last edited.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct TextShortcuts {
     pub shortcuts: Vec<TextShortcut>,
@@ -43,7 +50,8 @@ pub struct TextShortcuts {
 impl TextShortcuts {
     /// `shortcuts` within bounds: a one-line title, text cut to
     /// [`MAX_TEXT_CHARS`], and none without text, without a plain id, or
-    /// repeating an id, at most [`MAX_SHORTCUTS`] of them.
+    /// repeating an id, at most [`MAX_SHORTCUTS`] of them, stably ordered
+    /// with the most used first.
     pub fn new(shortcuts: impl IntoIterator<Item = TextShortcut>, updated_ms: u64) -> Self {
         let mut kept: Vec<TextShortcut> = Vec::new();
         for shortcut in shortcuts {
@@ -57,11 +65,45 @@ impl TextShortcuts {
                 kept.push(shortcut);
             }
         }
+        kept.sort_by_key(|shortcut| std::cmp::Reverse(shortcut.uses));
         Self {
             shortcuts: kept,
             updated_ms,
         }
     }
+}
+
+/// `shortcuts` after recording one use of the shortcut whose id is `id`:
+/// its use count rises by one and it moves ahead of shortcuts used no more
+/// often, so most-used shortcuts stay at the top and recent use breaks ties.
+/// Returns `None` when no shortcut has `id`.
+pub fn record_use(shortcuts: &[TextShortcut], id: &str) -> Option<Vec<TextShortcut>> {
+    let index = shortcuts.iter().position(|own| own.id == id)?;
+    let mut next = shortcuts.to_vec();
+    let mut used = next.remove(index);
+    used.uses = used.uses.saturating_add(1);
+    let place = next
+        .iter()
+        .position(|own| own.uses <= used.uses)
+        .unwrap_or(next.len());
+    next.insert(place, used);
+    next.sort_by_key(|shortcut| std::cmp::Reverse(shortcut.uses));
+    Some(next)
+}
+
+/// Whether `remote` holds the same shortcuts as `local` (or the same entries
+/// in the same order with `uses` stripped by an older daemon that does not
+/// keep use counts yet).
+pub fn same_or_stripped_uses(remote: &[TextShortcut], local: &[TextShortcut]) -> bool {
+    if remote == local {
+        return true;
+    }
+    remote.len() == local.len()
+        && remote.iter().all(|shortcut| shortcut.uses == 0)
+        && remote
+            .iter()
+            .zip(local)
+            .all(|(a, b)| a.id == b.id && a.title == b.title && a.text == b.text)
 }
 
 impl Edited for TextShortcuts {
@@ -129,6 +171,7 @@ fn tidied(shortcut: TextShortcut) -> Option<TextShortcut> {
         id: shortcut.id,
         title: title.trim_end().to_owned(),
         text,
+        uses: shortcut.uses,
     })
 }
 

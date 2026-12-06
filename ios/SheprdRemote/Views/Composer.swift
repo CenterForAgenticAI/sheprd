@@ -414,8 +414,10 @@ struct Composer: View {
     }
 
     /// Sends the shortcut at once when nothing is drafted; otherwise adds
-    /// it to the draft, so pictures and typed words go with it.
+    /// it to the draft, so pictures and typed words go with it. Records the
+    /// use so most-used shortcuts stay first.
     private func use(_ shortcut: TextShortcut) {
+        model.shortcuts.recordUse(shortcut.id)
         if draft.isEmpty && pictures.isEmpty {
             draft = shortcut.text
             sendPrompt()

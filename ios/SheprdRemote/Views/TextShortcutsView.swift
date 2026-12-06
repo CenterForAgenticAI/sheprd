@@ -1,8 +1,8 @@
 import SheprdRemoteCore
 import SwiftUI
 
-/// Settings for the composer's text shortcuts: add, edit, reorder, and
-/// delete them.
+/// Settings for the composer's text shortcuts: add, edit, and delete them.
+/// They are ordered automatically with the most used first.
 struct TextShortcutsView: View {
     @Environment(AppModel.self) private var model
     @State private var editing: TextShortcut?
@@ -22,9 +22,8 @@ struct TextShortcutsView: View {
                     }
                 }
                 .onDelete { store.delete(at: $0) }
-                .onMove { store.move(from: $0, to: $1) }
             } footer: {
-                Text("Shortcuts appear under + in a chat. One sends at once when the message is empty, or is added to what you are writing. Your computers keep the same list, so Sheprd and your other devices share it.")
+                Text("Shortcuts appear under + in a chat, ordered with the most used first. One sends at once when the message is empty, or is added to what you are writing. Your computers keep the same list, so Sheprd and your other devices share it.")
             }
         }
         .overlay {

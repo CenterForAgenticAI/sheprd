@@ -1,5 +1,5 @@
 settings-text-shortcuts-section = 快捷短语
-settings-text-shortcuts-lead = 保存常用提示词。在聊天中输入 /，或点击“+”旁的快捷短语按钮。输入框为空时，选择短语会立即发送。已有文字时，短语会添加到正在编辑的消息中。手机与已连接的电脑共享此列表。
+settings-text-shortcuts-lead = 保存常用提示词，并按使用频率自动将最常用的排在前面。在聊天中输入 /，或点击“+”旁的快捷短语按钮。输入框为空时，选择短语会立即发送。已有文字时，短语会添加到正在编辑的消息中。手机与已连接的电脑共享此列表。
 settings-text-shortcuts-add = 添加快捷短语
 settings-text-shortcuts-add-description = 保存常发的内容，例如请智能体继续。
 settings-text-shortcuts-add-button = 添加
@@ -11,8 +11,6 @@ settings-text-shortcuts-title-placeholder = 在菜单中显示。留空则显示
 settings-text-shortcuts-text = 正文
 settings-text-shortcuts-text-placeholder = 要发送给智能体的内容
 settings-text-shortcuts-length = { $count } / { $limit } 个字符
-settings-text-shortcuts-up = 上移
-settings-text-shortcuts-down = 下移
 settings-text-shortcuts-edit = 编辑
 settings-text-shortcuts-delete = 删除
 settings-text-shortcuts-cancel = 取消
