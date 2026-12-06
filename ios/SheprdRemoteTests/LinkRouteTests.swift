@@ -6,15 +6,20 @@ import XCTest
 final class LinkRouteTests: XCTestCase {
     private let computer = DemoData.studio
 
-    private func terminal(pane: String, agentPane: String?, transcript: Bool) throws -> TerminalItem {
+    private func terminal(
+        pane: String,
+        agentPane: String?,
+        transcript: Bool,
+        siblingTranscript: Bool = false
+    ) throws -> TerminalItem {
         let json = """
         {
           "tab": "t1",
           "label": "zsh",
           "zoomed": false,
           "panes": [
-            {"pane": "p1", "focused": true},
-            {"pane": "\(pane)", "focused": false}
+            {"pane": "p1", "label": "sibling", "focused": true, "transcript": \(siblingTranscript)},
+            {"pane": "\(pane)", "focused": false, "transcript": \(transcript)}
           ],
           "agent": \(agentPane.map { """
             {"name": "claude", "status": "working", "pane": "\($0)", "title": "Maya et strat", "transcript": \(transcript)}
@@ -41,6 +46,33 @@ final class LinkRouteTests: XCTestCase {
         XCTAssertEqual(
             AppModel.route(for: chatLink, device: computer.device, terminal: item, chat: nil),
             .chat(key, title: "Maya et strat")
+        )
+    }
+
+    func testSiblingObservableAgentInSplitTabOpensChat() throws {
+        // Tab's primary agent is p2, while sibling pane p1 also runs an observable agent.
+        let split = try terminal(pane: "p2", agentPane: "p2", transcript: true, siblingTranscript: true)
+        let siblingKey = PaneKey(device: computer.device, pane: "p1")
+
+        // New daemon alert / Live Activity sends terminal: false.
+        let chatLink = ChatLink(computer: computer.name, computerId: computer.fingerprint.hex, pane: "p1", terminal: false)
+        XCTAssertEqual(
+            AppModel.route(for: chatLink, device: computer.device, terminal: split, chat: nil),
+            .chat(siblingKey, title: "sibling")
+        )
+
+        // Legacy link with terminal: true still opens chat because pane reports transcript: true.
+        let legacyLink = ChatLink(computer: computer.name, computerId: computer.fingerprint.hex, pane: "p1", terminal: true)
+        XCTAssertEqual(
+            AppModel.route(for: legacyLink, device: computer.device, terminal: split, chat: nil),
+            .chat(siblingKey, title: "sibling")
+        )
+
+        // Even before home updates siblingTranscript, a chat link (terminal: false) opens chat.
+        let staleSplit = try terminal(pane: "p2", agentPane: "p2", transcript: true, siblingTranscript: false)
+        XCTAssertEqual(
+            AppModel.route(for: chatLink, device: computer.device, terminal: staleSplit, chat: nil),
+            .chat(siblingKey, title: "sibling")
         )
     }
 

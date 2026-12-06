@@ -611,11 +611,17 @@ final class AppModel {
 
     static func route(for link: ChatLink, device: String, terminal: TerminalItem?, chat: ChatItem?) -> Route {
         let key = PaneKey(device: device, pane: link.pane)
-        if let terminal, terminal.agent?.pane == link.pane, case let .chat(key, title)? = terminal.route {
-            return .chat(key, title: title)
+        if let terminal {
+            if terminal.terminal.opensAsChat(pane: link.pane) || !link.terminal {
+                let title = terminal.agent?.pane == link.pane
+                    ? terminal.title
+                    : terminal.terminal.panes.first { $0.pane == link.pane }?.label ?? terminal.terminal.label
+                return .chat(key, title: title)
+            }
+            return .term(key, title: terminal.terminal.label)
         }
-        if link.terminal || terminal != nil {
-            return .term(key, title: terminal?.terminal.label ?? "Terminal")
+        if link.terminal {
+            return .term(key, title: "Terminal")
         }
         return .chat(key, title: chat?.chat.title ?? "Chat")
     }
