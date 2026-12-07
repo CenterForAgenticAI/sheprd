@@ -4,7 +4,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[error(transparent)]
     Agent(#[from] super::agent::Error),
     #[error("{0} is in use: shut it down first")]
@@ -22,7 +22,7 @@ pub enum Error {
     },
     #[error("{0} already exists")]
     Exists(Name),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[error(transparent)]
     Install(#[from] super::install::Error),
     /// What Virtualization said, as its message: an `NSError` cannot leave
@@ -43,6 +43,14 @@ pub enum Error {
     InvalidName,
     #[error("A machine takes {min} to {max} GB of memory on this Mac")]
     Memory { min: u16, max: u16 },
+    #[error(
+        "Not enough host memory to start this machine ({requested_gib} GB requested with {allocated_gib} GB already allocated out of {budget_gib} GB available)"
+    )]
+    MemoryBudget {
+        allocated_gib: u32,
+        requested_gib: u16,
+        budget_gib: u32,
+    },
     #[error("Open {installed} instead of {requested} to use the installed machine name")]
     NameMismatch { requested: Name, installed: Name },
     #[error("No state directory to keep machines in")]

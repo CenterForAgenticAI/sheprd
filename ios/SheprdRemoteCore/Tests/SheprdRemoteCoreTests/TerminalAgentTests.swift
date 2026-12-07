@@ -54,6 +54,26 @@ struct TerminalAgentTests {
         #expect(try !decode(#"{"name":"claude","status":"idle","pane":"p1","transcript":false}"#).opensAsChat)
     }
 
+    @Test func splitTerminalRowChecksPerPaneTranscript() throws {
+        let json = """
+        {
+          "tab": "t1",
+          "label": "zsh",
+          "zoomed": false,
+          "panes": [
+            {"pane": "p1", "focused": true, "transcript": true},
+            {"pane": "p2", "focused": false, "transcript": true},
+            {"pane": "p3", "focused": false}
+          ],
+          "agent": {"name": "codex", "status": "blocked", "pane": "p1", "transcript": true}
+        }
+        """
+        let terminal = try JSONDecoder().decode(Home.TerminalRow.self, from: Data(json.utf8))
+        #expect(terminal.opensAsChat(pane: "p1"))
+        #expect(terminal.opensAsChat(pane: "p2"))
+        #expect(!terminal.opensAsChat(pane: "p3"))
+    }
+
     private func row(agentPane: String) -> Home.TerminalRow {
         Home.TerminalRow(
             tab: "t1",

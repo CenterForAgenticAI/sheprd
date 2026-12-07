@@ -10,7 +10,7 @@ use crate::{
     chat,
     drive::Drive,
     github::{self, Issue},
-    herdr_core::AgentStart,
+    herdr_core::{AgentStart, HerdrCore},
     process,
     runner::start_of_day,
     steps::{Error, Outcome, StepContext, StepResult, note},
@@ -227,6 +227,10 @@ pub fn execute_prompt_agent(
                 Drive::HerdrCore(core) => {
                     core.prompt_existing(target, prompt, idle_only, wait.is_some(), until)?;
                     ("agent".to_owned(), None)
+                }
+                // A tmux chat would have been found above.
+                Drive::Tmux(_) => {
+                    return Err(crate::tmux::Error::NotChat(target.to_owned()).into());
                 }
             };
             (target.to_owned(), harness, String::new(), baseline)
@@ -626,7 +630,7 @@ fn snapshot_pane_tokens(
 ) -> Option<Tokens> {
     let session = match drive {
         Drive::Herdr(herdr) => herdr.pane_agent(pane).ok().and_then(|a| a.agent_session),
-        Drive::HerdrCore(_) => None,
+        Drive::HerdrCore(_) | Drive::Tmux(_) => None,
     };
     usage::tokens(
         harness,
@@ -798,6 +802,22 @@ fn launch_in_space(
                 chat_endpoint,
             })
         }
+        Drive::Tmux(tmux) => {
+            let acp = acp.ok_or(crate::tmux::Error::TerminalAgent)?;
+            let dir = cwd
+                .map(PathBuf::from)
+                .or_else(|| space.map(PathBuf::from).filter(|p| p.is_dir()))
+                .ok_or(Error::SpacesNeedHerdr)?;
+            let endpoint = EndpointId::random();
+            let pane = tmux.start_chat_in_dir(&dir, harness, &label, space, &acp, &endpoint)?;
+            let cwd_text = dir.to_string_lossy().into_owned();
+            record_tracked_agent(context, agent_position, harness, &pane, &cwd_text)?;
+            Ok(Launched {
+                pane,
+                cwd: cwd_text,
+                chat_endpoint: Some(endpoint),
+            })
+        }
     }
 }
 
@@ -838,6 +858,9 @@ fn launch_one(
                     None,
                 )
             }
+            // Refused before a checkout is made for an agent that cannot
+            // be prompted.
+            Drive::Tmux(_) => return Err(crate::tmux::Error::TerminalAgent.into()),
         },
         AgentMode::Chat => {
             let acp = chat::find_program().ok_or(Error::Chat(chat::Error::ProgramMissing))?;
@@ -865,6 +888,16 @@ fn launch_one(
                     (
                         started.terminal,
                         started.checkout.to_string_lossy().into_owned(),
+                        Some(endpoint),
+                    )
+                }
+                Drive::Tmux(tmux) => {
+                    let checkout = HerdrCore::create_worktree(repo, branch, base, until)?;
+                    let terminal =
+                        tmux.start_chat_in_dir(&checkout, harness, &label, None, &acp, &endpoint)?;
+                    (
+                        terminal,
+                        checkout.to_string_lossy().into_owned(),
                         Some(endpoint),
                     )
                 }
@@ -942,6 +975,7 @@ fn deliver_turns_tracking_first(
         match drive {
             Drive::Herdr(herdr) => herdr.prompt(pane, prompt, wait_duration)?,
             Drive::HerdrCore(core) => core.prompt(pane, prompt, wait_duration.is_some(), until)?,
+            Drive::Tmux(_) => return Err(crate::tmux::Error::NotChat(pane.to_owned()).into()),
         }
     }
     Ok(true)

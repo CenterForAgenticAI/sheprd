@@ -1,17 +1,17 @@
-# Settings > Virtual Macs.
+# Settings > Virtual machines.
 
 settings-machines-applies-later = 変更は、このマシンをシャットダウンした後、次回の起動時に適用されます。
 settings-machines-cpus = CPU 数
-settings-machines-create = 新規仮想 Mac
+settings-machines-create = 新規仮想マシン
 settings-machines-create-cancel = 中止
 settings-machines-create-description = この Mac で動作する最新の macOS（20 GB 超）を Apple からダウンロードし、新しいマシンにインストールします。時間がかかりますが、その間「設定」は閉じても構いません。完了すると、エージェント向けのセットアップガイドとともにマシンが開きます。
 settings-machines-create-dismiss = 閉じる
-settings-machines-create-downloading = macOS { $version } をダウンロード中：{ $done } / { $total } GB
-settings-machines-create-fetching = この Mac で動作する macOS を Apple に問い合わせ中…
-settings-machines-create-installing = macOS { $version } をインストール中：{ $percent }%
+settings-machines-create-downloading = { $version } をダウンロード中：{ $done } / { $total } GB
+settings-machines-create-fetching = 利用可能なシステムイメージを確認中…
+settings-machines-create-installing = { $version } をインストール中：{ $percent }%
 settings-machines-create-making = { $name } を作成中
-settings-machines-create-named = 新規仮想 Mac：{ $name }
-settings-machines-create-preparing = macOS { $version } 用のマシンを準備中…
+settings-machines-create-named = 新規仮想マシン：{ $name }
+settings-machines-create-preparing = { $version } 用のマシンを準備中…
 settings-machines-create-retry = 再試行
 settings-machines-create-start = ダウンロードしてインストール
 settings-machines-delete = このマシンを削除

@@ -303,6 +303,11 @@ impl Host {
             changed(this, sizes, cx);
         })
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(window: Entity<SheprdWindow>) -> Self {
+        Self { window }
+    }
 }
 
 /// A [`Region`] drawn through the main window, as `SidebarView` is.

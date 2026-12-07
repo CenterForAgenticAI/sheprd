@@ -2,6 +2,7 @@
 # code search index. Git's own output stays as it is in $details.
 
 error-vcs-cloud-host-unsupported = This is not available for cloud machines yet.
+error-vcs-demo-host = The demo's hosts run no Git.
 
 ## Checkpoints, kept as Git refs on each host.
 
