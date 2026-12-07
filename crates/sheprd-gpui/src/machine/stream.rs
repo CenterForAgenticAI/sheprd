@@ -36,6 +36,66 @@ pub(crate) const MAX_SCREEN_DIMENSION: u32 = 16_384;
 /// prevent a compromised guest from pushing decompression-bomb JPEGs into the host.
 const MAX_STREAM_DIMENSION: u32 = 4_096;
 const MAX_STREAM_PIXELS: u64 = 4_096 * 2_560;
+/// Hard cap on incoming stream bytes per 1-second window so a compromised or
+/// buggy guest cannot flood the host CPU/allocator over vsock.
+const MAX_STREAM_BYTES_PER_SEC: usize = 32 << 20;
+
+/// Receive-side sliding 1-second budget enforcing negotiated `max_fps` and a
+/// byte-rate cap on incoming guest stream frames.
+#[derive(Debug)]
+struct StreamRateLimiter {
+    window_start: Instant,
+    window_bytes: usize,
+    window_frames: usize,
+    last_published: Option<Instant>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum RateVerdict {
+    /// Publish this frame to viewers.
+    Accept,
+    /// Frame arrived faster than negotiated `max_fps` within burst allowance;
+    /// skip decoding/publishing without closing the stream.
+    Drop,
+    /// Sustained byte or frame flood; close the stream.
+    Flood,
+}
+
+impl StreamRateLimiter {
+    fn new(now: Instant) -> Self {
+        Self {
+            window_start: now,
+            window_bytes: 0,
+            window_frames: 0,
+            last_published: None,
+        }
+    }
+
+    fn check(&mut self, now: Instant, payload_bytes: usize, max_fps: u8) -> RateVerdict {
+        if now.saturating_duration_since(self.window_start) >= Duration::from_secs(1) {
+            self.window_start = now;
+            self.window_bytes = 0;
+            self.window_frames = 0;
+        }
+        self.window_bytes = self.window_bytes.saturating_add(payload_bytes);
+        self.window_frames = self.window_frames.saturating_add(1);
+        let max_burst_frames = usize::from(max_fps.clamp(1, 30)).saturating_mul(2).max(10);
+        if self.window_bytes > MAX_STREAM_BYTES_PER_SEC || self.window_frames > max_burst_frames {
+            return RateVerdict::Flood;
+        }
+        let min_gap = Duration::from_millis(1_000 / u64::from(max_fps.clamp(1, 30)));
+        // Allow small compositor jitter (85% of nominal interval).
+        let jitter_gap = min_gap.mul_f32(0.85);
+        if self
+            .last_published
+            .is_some_and(|prev| now.saturating_duration_since(prev) < jitter_gap)
+        {
+            return RateVerdict::Drop;
+        }
+        self.last_published = Some(now);
+        RateVerdict::Accept
+    }
+}
 
 /// Requested capture profile for a single viewer lease.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -590,6 +650,7 @@ fn run_reader(
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
         .map_or(0, |f| f.seq);
+    let mut limiter = StreamRateLimiter::new(Instant::now());
 
     loop {
         if shared.stop.load(Ordering::Acquire) || shared.is_expired() {
@@ -646,6 +707,23 @@ fn run_reader(
         if jpeg.len() < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 {
             continue;
         }
+        let spec = *shared
+            .desired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        match limiter.check(Instant::now(), jpeg.len(), spec.max_fps) {
+            RateVerdict::Accept => {}
+            RateVerdict::Drop => continue,
+            RateVerdict::Flood => {
+                shared.shutdown();
+                set_status(
+                    &shared,
+                    StreamStatus::Failed("stream frame rate exceeded safe budget".into()),
+                    &wake,
+                );
+                return;
+            }
+        }
         let Some((encoded_width, _)) =
             validate_jpeg_dimensions(&jpeg, (header.screen_w, header.screen_h))
         else {
@@ -659,10 +737,6 @@ fn run_reader(
         };
 
         seq = seq.wrapping_add(1);
-        let spec = *shared
-            .desired
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
         let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg.clone()));
         let frame = Arc::new(StreamFrame {
             hash: format!("{:016x}", header.hash),
@@ -811,5 +885,39 @@ mod tests {
             validate_jpeg_dimensions(&patched(4096, 4096), (5120, 5120)),
             None
         );
+    }
+
+    #[test]
+    fn rate_limiter_drops_excess_fps_and_closes_on_flood() {
+        let start = Instant::now();
+        let mut limiter = StreamRateLimiter::new(start);
+
+        // First frame accepted; immediate follow-up inside 1/20s window dropped.
+        assert_eq!(limiter.check(start, 100_000, 20), RateVerdict::Accept);
+        assert_eq!(
+            limiter.check(start + Duration::from_millis(5), 100_000, 20),
+            RateVerdict::Drop
+        );
+        // Frame after nominal interval accepted.
+        assert_eq!(
+            limiter.check(start + Duration::from_millis(55), 100_000, 20),
+            RateVerdict::Accept
+        );
+
+        // Flooding 4 MiB frames rapidly trips the byte-rate flood guard.
+        let mut flood_limiter = StreamRateLimiter::new(start);
+        let mut flooded = false;
+        for step in 0..12u64 {
+            if flood_limiter.check(
+                start + Duration::from_millis(step * 50),
+                MAX_STREAM_JPEG_BYTES,
+                20,
+            ) == RateVerdict::Flood
+            {
+                flooded = true;
+                break;
+            }
+        }
+        assert!(flooded);
     }
 }
