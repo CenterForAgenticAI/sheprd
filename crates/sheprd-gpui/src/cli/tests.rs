@@ -3,6 +3,7 @@ use control::BrowserCommand;
 
 mod automation;
 mod browser_zoom;
+mod capacity;
 mod chat;
 mod chat_brief;
 mod chat_pull_requests;
@@ -14,6 +15,7 @@ mod cloud_exec;
 mod cloud_images;
 mod cloud_setup;
 mod control_commands;
+mod demo;
 mod fleet;
 mod host_pause_tag;
 mod language;

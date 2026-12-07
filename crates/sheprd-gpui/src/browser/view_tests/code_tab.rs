@@ -135,7 +135,7 @@ fn vs_code_needs_a_server_and_a_build_that_shows_pages(cx: &mut gpui::TestAppCon
     draw(cx);
     assert_eq!(
         code_tab(&view, cx).is_some(),
-        crate::browser::EMBEDDED,
+        crate::browser::embedded(),
         "only builds that show pages open it"
     );
 }

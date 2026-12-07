@@ -35,6 +35,14 @@ pub(super) async fn session(
 }
 
 async fn serve(relays: &Relays, incoming: Incoming, route: RouteId, served: Served) -> Result<()> {
+    // An install link's fetch: the relay itself dialed, for iOS, which
+    // fetches in the clear; it gets the shared app and nothing else.
+    if let Some(file) = relays.install_file(&incoming.key) {
+        let state_dir = served.state.auth().state_dir().to_owned();
+        return super::install::send(&state_dir, &file, incoming.send)
+            .await
+            .map_err(super::Error::Install);
+    }
     let Served { router, state, tls } = served;
     let state = &state;
     let tunnel_keys = &relays.keys.tunnel;

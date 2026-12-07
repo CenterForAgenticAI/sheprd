@@ -1,7 +1,9 @@
-//! The pairing dialog in a window: the daemon's pairing link as a QR with a
-//! countdown ring, the addresses and certificate fingerprint under it, then
-//! the approval step with the phone's name and matching code. The requests
-//! run off the UI thread; [`super::pairing`] decides what each answer means.
+//! The pairing window: the daemon's pairing link as a QR with a countdown
+//! ring, the addresses and certificate fingerprint under it, then the
+//! approval step with the phone's name and matching code. It is a window of
+//! its own, one for the app, so the terminals stay usable while a device
+//! pairs. The requests run off the UI thread; [`super::pairing`] decides
+//! what each answer means.
 
 use super::{
     nearby,
@@ -9,12 +11,18 @@ use super::{
     qr::{self, Qr},
     supervisor::{Client, Lease, Supervisor},
 };
-use crate::{SheprdWindow, config::Theme, fonts::StyledFont, i18n::fl, menu::Page};
+use crate::{
+    SheprdWindow,
+    config::{Config, Theme},
+    fonts::StyledFont,
+    i18n::fl,
+};
 use gpui::{prelude::*, *};
 use sheprd_remote_control::control::Request;
 use std::{sync::Arc, time::Duration};
 
 mod addresses;
+mod body;
 mod computer_fleet;
 mod fleet_line;
 mod hosts;
@@ -35,9 +43,32 @@ const RING: f32 = 14.;
 const NAME_LIMIT: usize = 64;
 /// The page that always carries the current iPhone and iPad beta invite.
 const IPHONE_APP: &str = "https://sheprd.org/testflight/";
+/// The window's size when it opens, and the smallest it can be made.
+const SIZE: (f32, f32) = (480., 620.);
+const MIN_SIZE: (f32, f32) = (360., 360.);
 
-/// The open pairing dialog. Dropping it, as closing the dialog does, cancels
-/// a pairing still open at the daemon, so its token stops working at once.
+actions!(pairing_window, [Close]);
+
+/// The window's own close key, scoped to it. Bound with the app keymap so
+/// a config reload, which replaces every binding, keeps it.
+pub(crate) fn key_bindings() -> [KeyBinding; 1] {
+    let close = if crate::controls::CTRL_SHORTCUTS {
+        "ctrl-w"
+    } else {
+        "cmd-w"
+    };
+    [KeyBinding::new(close, Close, Some("PairingWindow"))]
+}
+
+/// The open pairing window, so opening it again brings it forward rather
+/// than starting a second pairing.
+#[derive(Default)]
+struct PairingWindowHandle(Option<WindowHandle<PairingWindow>>);
+impl Global for PairingWindowHandle {}
+
+/// The pairing in progress. Dropping it, as closing the window does,
+/// cancels a pairing still open at the daemon, so its token stops working
+/// at once.
 pub(crate) struct PairingDialog {
     pub(crate) pairing: Pairing,
     /// The other machines the phone may be allowed on too.
@@ -67,10 +98,10 @@ pub(crate) struct PairingDialog {
 }
 
 impl PairingDialog {
-    /// Cancels a pairing still open at the daemon, as closing the dialog
-    /// does. The dialog may still be drawn as it goes; it asks nothing more,
-    /// and no longer keeps the daemon polled at the open dialog's pace.
-    pub(crate) fn close(&mut self) {
+    /// Cancels a pairing still open at the daemon, as closing the window
+    /// does. It asks nothing more, and no longer keeps the daemon polled at
+    /// the open window's pace.
+    fn close(&mut self) {
         self._nearby = None;
         self._lease = None;
         self._task = None;
@@ -90,90 +121,167 @@ impl Drop for PairingDialog {
     }
 }
 
+/// The pairing window's view: the pairing, and the appearance it is drawn
+/// in, which follows the app's.
+pub(crate) struct PairingWindow {
+    dialog: PairingDialog,
+    config: Config,
+    theme: Theme,
+    /// The window it was opened from, which saves the relay answer and
+    /// opens Settings; the pairing goes on without it.
+    owner: WeakEntity<SheprdWindow>,
+    focus: FocusHandle,
+    /// The affirmative button F6 focuses (`explicit_confirmation`).
+    confirm_focus: FocusHandle,
+    _appearance: Subscription,
+}
+
 impl SheprdWindow {
-    /// Opens the pairing dialog, unless another page holds the window.
-    pub(crate) fn open_remote_pairing(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.open_remote_pairing_at(None, window, cx)
+    /// Opens the pairing window, or brings the open one forward.
+    pub(crate) fn open_remote_pairing(&mut self, cx: &mut Context<Self>) {
+        self.open_remote_pairing_at(None, cx);
     }
 
+    /// [`Self::open_remote_pairing`], preferring `address` for the QR.
     pub(crate) fn open_remote_pairing_at(
         &mut self,
         address: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = cx.entity().downgrade();
+        let appearance = (self.config.clone(), self.theme.clone());
+        // Opening a window while this one updates: once the update is done.
+        cx.defer(move |cx| open(owner, appearance, address, cx));
+    }
+}
+
+fn open(
+    owner: WeakEntity<SheprdWindow>,
+    (config, theme): (Config, Theme),
+    address: Option<String>,
+    cx: &mut App,
+) {
+    if let Some(handle) = cx.default_global::<PairingWindowHandle>().0
+        && handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    {
+        return;
+    }
+    let bounds = Bounds::centered(None, size(px(SIZE.0), px(SIZE.1)), cx);
+    match cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
+            titlebar: Some(crate::titlebar::options(&fl!("remote-pair-title"))),
+            app_owns_titlebar_drag: cfg!(target_os = "macos"),
+            ..Default::default()
+        },
+        move |window, cx| {
+            crate::taskbar::mark(window, cx);
+            cx.new(|cx| PairingWindow::new(owner, config, theme, address, window, cx))
+        },
+    ) {
+        Ok(handle) => cx.set_global(PairingWindowHandle(Some(handle))),
+        Err(_) => tracing::error!("Unable to open the pairing window"),
+    }
+}
+
+/// Whether the pairing window is open, for tests of what opens it.
+#[cfg(test)]
+pub(crate) fn is_open(cx: &mut App) -> bool {
+    cx.default_global::<PairingWindowHandle>()
+        .0
+        .is_some_and(|handle| handle.update(cx, |_, _, _| ()).is_ok())
+}
+
+impl PairingWindow {
+    pub(crate) fn new(
+        owner: WeakEntity<SheprdWindow>,
+        config: Config,
+        theme: Theme,
+        address: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> bool {
-        if self.menu.page.is_some() || !self.open_menu(window, cx) {
-            return false;
-        }
+    ) -> Self {
         let client = Supervisor::client(cx);
-        let pairing = match (&client, self.config.remote.enabled) {
+        let pairing = match (&client, config.remote.enabled) {
             (_, false) => Pairing::new(false),
             (Some(_), true) => Pairing::new(true),
             (None, true) => Pairing::failed(fl!("remote-pair-unavailable-here")),
         };
         let ask = relays::RelayAsk::when(
-            self.config.remote.relays_undecided(),
-            client.is_some() && self.config.remote.enabled,
+            config.remote.relays_undecided(),
+            client.is_some() && config.remote.enabled,
         );
         // Asking first: the QR waits for the answer.
         let task = client
             .clone()
-            .filter(|_| self.config.remote.enabled && ask == relays::RelayAsk::Settled)
+            .filter(|_| config.remote.enabled && ask == relays::RelayAsk::Settled)
             .map(|client| Self::drive_pairing(client, cx));
-        self.menu.remote_pairing = Some(PairingDialog {
-            pairing: pairing.with_address(address),
-            hosts: hosts::choices(Supervisor::hosts(cx)),
-            join_fleet: true,
-            fleet_choice: None,
-            addresses_scroll: ScrollHandle::new(),
-            other_addresses: crate::motion::Toggle::default(),
-            client,
-            _addresses_task: None,
-            _lease: Supervisor::lease(cx),
-            _nearby: None,
-            _task: task,
-            relays: ask,
-            _relays_task: None,
-            #[cfg(test)]
-            saved_relays: Vec::new(),
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+        // Theme and font changes reach every window through this global.
+        let appearance = cx.observe_global::<crate::app::InitialAppearance>(|this, cx| {
+            if let Some(appearance) = cx.try_global::<crate::app::InitialAppearance>() {
+                this.config = appearance.config.clone();
+                this.theme = appearance.theme.clone();
+                cx.notify();
+            }
         });
-        self.menu.page = Some(Page::RemoteControl);
-        cx.notify();
-        true
+        Self {
+            dialog: PairingDialog {
+                pairing: pairing.with_address(address),
+                hosts: hosts::choices(Supervisor::hosts(cx)),
+                join_fleet: true,
+                fleet_choice: None,
+                addresses_scroll: ScrollHandle::new(),
+                other_addresses: crate::motion::Toggle::default(),
+                client,
+                _addresses_task: None,
+                _lease: Supervisor::lease(cx),
+                _nearby: None,
+                _task: task,
+                relays: ask,
+                _relays_task: None,
+                #[cfg(test)]
+                saved_relays: Vec::new(),
+            },
+            config,
+            theme,
+            owner,
+            focus,
+            confirm_focus: cx.focus_handle(),
+            _appearance: appearance,
+        }
     }
 
     /// Sends what the pairing asks for, one request at a time, until the
-    /// dialog closes. The pairing is timed on the executor's clock, the one
+    /// window closes. The pairing is timed on the executor's clock, the one
     /// its timer sleeps on, so tests that advance it reach the next poll.
     fn drive_pairing(client: Client, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             loop {
                 let next = this.update(cx, |view, cx| {
-                    let dialog = view.menu.remote_pairing.as_mut()?;
+                    let dialog = &mut view.dialog;
                     let now = cx.background_executor().now();
                     let ticket = dialog.pairing.next(now);
                     if ticket.is_none() && dialog.pairing.countdown(now).is_some() {
                         cx.notify();
                     }
-                    Some(ticket)
+                    ticket
                 });
                 let ticket = match next {
-                    Ok(Some(Some(ticket))) => ticket,
-                    Ok(Some(None)) => {
+                    Ok(Some(ticket)) => ticket,
+                    Ok(None) => {
                         cx.background_executor().timer(STEP).await;
                         continue;
                     }
-                    Ok(None) | Err(_) => return,
+                    Err(_) => return,
                 };
                 let result = client.request(ticket.request.clone()).await;
                 let open = this.update(cx, |view, cx| {
-                    let Some(dialog) = view.menu.remote_pairing.as_mut() else {
-                        return false;
-                    };
+                    let dialog = &mut view.dialog;
                     let new_offer = matches!(
                         &result,
                         Ok(sheprd_remote_control::control::Response::Offer(_))
@@ -204,9 +312,8 @@ impl SheprdWindow {
                         Supervisor::refresh(cx);
                     }
                     cx.notify();
-                    true
                 });
-                if !matches!(open, Ok(true)) {
+                if open.is_err() {
                     return;
                 }
             }
@@ -226,57 +333,68 @@ impl SheprdWindow {
     }
 
     fn answer_pairing(&mut self, allow: bool, cx: &mut Context<Self>) {
-        if let Some(dialog) = &mut self.menu.remote_pairing {
-            let ticked = hosts::ticked(&dialog.hosts);
-            // A phone, with the switch shown: this computer is a member.
-            let phone = matches!(dialog.pairing.phase(), Phase::Claimed { ssh: false, .. });
-            dialog.fleet_choice = (allow && phone && dialog.join_fleet)
-                .then(|| crate::fleet::Fleet::member_of(cx))
-                .flatten();
-            // A computer's claim: the fleet its line agreed to, shown
-            // ticked, and nothing for a phone, which joins on its own.
-            let agreed = computer_fleet::line(dialog.pairing.phase(), cx)
-                .filter(|_| allow && dialog.join_fleet)
-                .and_then(|line| line.agrees().map(str::to_owned));
-            dialog.pairing.set_fleet(agreed);
-            dialog.pairing.set_declined(hosts::unticked(&dialog.hosts));
-            dialog.pairing.answer_with_hosts(allow, ticked);
-            cx.notify();
-        }
+        let dialog = &mut self.dialog;
+        let ticked = hosts::ticked(&dialog.hosts);
+        // A phone, with the switch shown: this computer is a member.
+        let phone = matches!(dialog.pairing.phase(), Phase::Claimed { ssh: false, .. });
+        dialog.fleet_choice = (allow && phone && dialog.join_fleet)
+            .then(|| crate::fleet::Fleet::member_of(cx))
+            .flatten();
+        // A computer's claim: the fleet its line agreed to, shown
+        // ticked, and nothing for a phone, which joins on its own.
+        let agreed = computer_fleet::line(dialog.pairing.phase(), cx)
+            .filter(|_| allow && dialog.join_fleet)
+            .and_then(|line| line.agrees().map(str::to_owned));
+        dialog.pairing.set_fleet(agreed);
+        dialog.pairing.set_declined(hosts::unticked(&dialog.hosts));
+        dialog.pairing.answer_with_hosts(allow, ticked);
+        cx.notify();
     }
 
     fn restart_pairing(&mut self, cx: &mut Context<Self>) {
-        if let Some(dialog) = &mut self.menu.remote_pairing {
-            dialog.pairing.restart();
-            cx.notify();
-        }
+        self.dialog.pairing.restart();
+        cx.notify();
     }
 
-    pub(crate) fn remote_pairing_key(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.stop_propagation();
-        window.prevent_default();
-        if event.keystroke.modifiers != Modifiers::default() {
-            return;
-        }
+    /// The window's keys. A key held or modified across a change cannot
+    /// confirm the next step, and Allow takes Enter only after F6.
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
-        if key == "escape" {
-            self.dismiss_menu(window, cx);
+        let plain = event.keystroke.modifiers == Modifiers::default();
+        if key == "enter" && (event.is_held || !plain) {
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
-        let Some(dialog) = &self.menu.remote_pairing else {
+        if !plain {
             return;
-        };
+        }
+        if key == "f6" {
+            if !event.is_held {
+                window.focus(&self.confirm_focus, cx);
+            }
+            cx.stop_propagation();
+            window.prevent_default();
+            return;
+        }
+        if self.confirm_focus.is_focused(window) && matches!(key, "enter" | "space") {
+            // The focused button owns activation on release.
+            cx.stop_propagation();
+            return;
+        }
+        if key == "escape" {
+            cx.stop_propagation();
+            window.remove_window();
+            return;
+        }
         if key == "enter" {
-            match dialog.relays {
+            cx.stop_propagation();
+            window.prevent_default();
+            match self.dialog.relays {
                 relays::RelayAsk::Asking | relays::RelayAsk::Enabling => {}
-                relays::RelayAsk::Settled => match dialog.pairing.phase() {
-                    Phase::Off => self.open_remote_dialog_settings(window, cx),
-                    Phase::Approved { .. } | Phase::Denied => self.dismiss_menu(window, cx),
+                relays::RelayAsk::Settled => match self.dialog.pairing.phase() {
+                    Phase::Off => self.open_settings(window, cx),
+                    Phase::Approved { .. } | Phase::Denied => window.remove_window(),
                     Phase::Expired { .. } | Phase::Failed { .. } => self.restart_pairing(cx),
                     Phase::Showing {
                         nearby_code: None, ..
@@ -290,7 +408,7 @@ impl SheprdWindow {
             offer,
             nearby_code: None,
             ..
-        } = dialog.pairing.phase()
+        } = self.dialog.pairing.phase()
         else {
             return;
         };
@@ -309,28 +427,26 @@ impl SheprdWindow {
             "home" => 0,
             "end" => count - 1,
             "right" | "left" => {
+                cx.stop_propagation();
                 self.set_other_addresses(key == "right", cx);
                 return;
             }
             _ => return,
         };
+        cx.stop_propagation();
+        window.prevent_default();
         let address = offer.addresses[index].clone();
         self.select_pairing_address(&address, cx);
     }
 
-    pub(super) fn open_remote_dialog_settings(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.dismiss_menu(window, cx);
-        crate::settings_window::open_remote(cx.entity().downgrade(), cx);
+    /// Settings > Remote control, in place of this window.
+    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        crate::settings_window::open_remote(self.owner.clone(), cx);
+        window.remove_window();
     }
 
     fn select_pairing_address(&mut self, address: &str, cx: &mut Context<Self>) {
-        let Some(dialog) = &mut self.menu.remote_pairing else {
-            return;
-        };
+        let dialog = &mut self.dialog;
         if let Err(error) = dialog.pairing.select_address(address) {
             tracing::warn!(%error, "Could not select pairing address");
             return;
@@ -339,38 +455,18 @@ impl SheprdWindow {
         cx.notify();
     }
 
-    /// Whether a remote control dialog is open, for the menu's layout.
-    pub(crate) fn remote_dialog_open(&self) -> bool {
-        matches!(
-            self.menu.page,
-            Some(
-                Page::RemoteControl
-                    | Page::RevokeDevice
-                    | Page::RemoteHostAsk
-                    | Page::ShareSession
-                    | Page::BorrowMachine
-            )
+    /// [`crate::menu::explicit_confirmation`] with this window's focus.
+    fn explicit_confirmation(&self, button: Stateful<Div>) -> Stateful<Div> {
+        crate::menu::explicit_confirmation(
+            button,
+            &self.theme,
+            &self.confirm_focus,
+            self.focus.clone(),
         )
     }
 
-    /// The open remote control dialog's body.
-    pub(crate) fn remote_page(&self, cx: &mut Context<Self>) -> Option<Div> {
-        match self.menu.page {
-            Some(Page::RemoteControl) => Some(self.render_pairing(cx)),
-            Some(Page::RevokeDevice) => Some(self.render_revoke(cx)),
-            Some(Page::RemoteHostAsk) => Some(self.render_host_ask(cx)),
-            Some(Page::ShareSession) => Some(self.render_share_session(cx)),
-            // Another computer's virtual Mac, borrowed from here.
-            Some(Page::BorrowMachine) => Some(self.render_borrow_machine(cx)),
-            _ => None,
-        }
-    }
-
     fn render_pairing(&self, cx: &mut Context<Self>) -> Div {
-        let theme = &self.theme;
-        let Some(dialog) = &self.menu.remote_pairing else {
-            return div();
-        };
+        let dialog = &self.dialog;
         let body = match dialog.pairing.phase() {
             _ if let Some(question) = self.pairing_relays(cx) => question,
             Phase::Off => self.pairing_message(
@@ -379,7 +475,7 @@ impl SheprdWindow {
                 Some((
                     "remote-pair-settings",
                     fl!("remote-pair-open-settings"),
-                    Action::Settings,
+                    body::Action::Settings,
                 )),
                 cx,
             ),
@@ -408,13 +504,21 @@ impl SheprdWindow {
                     fl!("remote-pair-approved", device = name(device_name))
                 },
                 &fl!("remote-pair-approved-detail"),
-                Some(("remote-pair-done", fl!("remote-pair-done"), Action::Close)),
+                Some((
+                    "remote-pair-done",
+                    fl!("remote-pair-done"),
+                    body::Action::Close,
+                )),
                 cx,
             ),
             Phase::Denied => self.pairing_message(
                 &fl!("remote-pair-denied"),
                 &fl!("remote-pair-denied-detail"),
-                Some(("remote-pair-close", fl!("remote-pair-close"), Action::Close)),
+                Some((
+                    "remote-pair-close",
+                    fl!("remote-pair-close"),
+                    body::Action::Close,
+                )),
                 cx,
             ),
             Phase::Expired { device_name } => self.pairing_message(
@@ -423,7 +527,7 @@ impl SheprdWindow {
                 Some((
                     "remote-pair-again",
                     fl!("remote-pair-new-code"),
-                    Action::Restart,
+                    body::Action::Restart,
                 )),
                 cx,
             ),
@@ -433,7 +537,7 @@ impl SheprdWindow {
                 Some((
                     "remote-pair-retry",
                     fl!("remote-pair-try-again"),
-                    Action::Restart,
+                    body::Action::Restart,
                 )),
                 cx,
             ),
@@ -442,366 +546,57 @@ impl SheprdWindow {
             .debug_selector(|| "remote-pair".into())
             .flex()
             .flex_col()
-            .min_h_0()
-            .p(px(8.))
             .gap(px(12.))
             .child(
                 div()
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(fl!("remote-pair-title")),
-                    )
-                    .child(
-                        div()
-                            .id("remote-pair-x")
-                            .debug_selector(|| "remote-pair-x".into())
-                            .role(Role::Button)
-                            .aria_label(fl!("remote-pair-close"))
-                            .p(px(4.))
-                            .rounded(px(crate::config::corners::SMALL))
-                            .cursor_pointer()
-                            .hover(|button| button.bg(rgb(theme.active)))
-                            .child(
-                                svg()
-                                    .path("icons/close.svg")
-                                    .size(px(12.))
-                                    .text_color(rgb(theme.subtext())),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.dismiss_menu(window, cx);
-                            })),
-                    ),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(fl!("remote-pair-title")),
             )
             .child(body)
     }
-
-    /// The QR with what the phone needs beside it; a placeholder square
-    /// until the daemon has answered.
-    fn pairing_offer(&self, pairing: Option<&Pairing>, cx: &mut Context<Self>) -> Div {
-        let theme = &self.theme;
-        let showing = pairing.and_then(|pairing| match pairing.phase() {
-            Phase::Showing { offer, qr, .. } => Some((offer, qr.clone())),
-            _ => None,
-        });
-        let countdown =
-            pairing.and_then(|pairing| pairing.countdown(cx.background_executor().now()));
-        let square = match &showing {
-            Some((_, qr)) => qr_square(qr.clone()).into_any_element(),
-            None => div()
-                .size(px(QR_SIDE))
-                .rounded(px(crate::config::corners::CONTROL))
-                .bg(rgb(theme.active))
-                .into_any_element(),
-        };
-        let details = match &showing {
-            Some((offer, _)) => div()
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(fl!("remote-pair-scan")),
-                )
-                .child(
-                    div()
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!("remote-pair-choose-address")),
-                )
-                .child(self.pairing_selected_address(offer))
-                .children(countdown.map(|(left, share)| {
-                    div()
-                        .debug_selector(|| "remote-pair-countdown".into())
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_color(rgb(theme.subtext()))
-                        .child(ring(share, crate::menu::accent(theme), rgb(theme.active)))
-                        .child(fl!(
-                            "remote-pair-countdown",
-                            seconds = left.as_secs_f32().ceil() as u64
-                        ))
-                }))
-                .children(self.nearby_hint(cx))
-                .children(self.pairing_link(cx))
-                .child(self.get_app_link()),
-            None => div()
-                .text_color(rgb(theme.subtext()))
-                .child(fl!("remote-pair-asking")),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(16.))
-                    .items_start()
-                    .child(div().flex_none().child(square))
-                    .child(div().flex_1().min_w_0().child(details)),
-            )
-            .when_some(showing, |body, (offer, _)| {
-                body.child(self.pairing_addresses(offer, cx)).child(
-                    div()
-                        .debug_selector(|| "remote-pair-fingerprint".into())
-                        .text_font(&self.config.terminal)
-                        .text_size(px(10.))
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!(
-                            "remote-pair-fingerprint",
-                            fingerprint = crate::notifications::safe_text(&offer.fingerprint, 200)
-                        )),
-                )
-            })
-    }
-
-    /// One line on Bluetooth pairing, when the helper reported its radio.
-    fn nearby_hint(&self, cx: &App) -> Option<Div> {
-        self.menu.remote_pairing.as_ref()?;
-        let radio = nearby::Station::radio(cx)?;
-        let text = match radio {
-            nearby::Radio::On if cfg!(target_os = "macos") => fl!("remote-pair-nearby-mac"),
-            nearby::Radio::On => fl!("remote-pair-nearby"),
-            nearby::Radio::Unauthorized if cfg!(target_os = "macos") => {
-                fl!("remote-pair-nearby-allow-mac")
-            }
-            nearby::Radio::Unauthorized => fl!("remote-pair-nearby-allow"),
-            nearby::Radio::Off | nearby::Radio::Unsupported | nearby::Radio::Unknown => {
-                return None;
-            }
-        };
-        Some(
-            div()
-                .debug_selector(|| "remote-pair-nearby".into())
-                .text_color(rgb(self.theme.subtext()))
-                .child(text),
-        )
-    }
-
-    /// A link to the page with the current iPhone and iPad beta invite, so a
-    /// user who has no app yet can find it from the dialog that asks for it.
-    fn get_app_link(&self) -> Stateful<Div> {
-        let theme = &self.theme;
-        div()
-            .id("remote-pair-get-app")
-            .debug_selector(|| "remote-pair-get-app".into())
-            .cursor_pointer()
-            .text_color(crate::menu::accent(theme))
-            .hover(|s| s.underline())
-            .child(fl!("remote-pair-get-app"))
-            .on_click(|_, _, cx| {
-                cx.stop_propagation();
-                cx.open_url(IPHONE_APP);
-            })
-    }
-
-    fn pairing_claim(
-        &self,
-        device_name: &str,
-        code: &str,
-        app: Option<&str>,
-        ssh: bool,
-        answer: Option<Answer>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let theme = &self.theme;
-        let waiting = answer.is_some();
-        // The device's name, bold, inside the sentence that asks.
-        let device = name(device_name);
-        let asks = if ssh {
-            fl!("remote-pair-wants-ssh", device = device.clone())
-        } else {
-            fl!("remote-pair-wants", device = device.clone())
-        };
-        let bold = asks.find(&device).map(|start| start..start + device.len());
-        div()
-            .debug_selector(|| "remote-pair-claim".into())
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(div().debug_selector(|| "remote-pair-device".into()).child(
-                StyledText::new(asks).with_highlights(bold.map(|range| {
-                    (
-                        range,
-                        HighlightStyle {
-                            font_weight: Some(FontWeight::BOLD),
-                            ..Default::default()
-                        },
-                    )
-                })),
-            ))
-            // Approving admits this origin to the daemon's API, so the user
-            // sees which app asked: one installed from another computer.
-            .when_some(app, |claim, app| {
-                claim.child(
-                    div()
-                        .debug_selector(|| "remote-pair-app".into())
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!(
-                            "remote-pair-app",
-                            app = crate::notifications::safe_text(app, 255)
-                        )),
-                )
-            })
-            // Allowing another computer writes `authorized_keys`, so the
-            // user is told what Allow does before giving it.
-            .when(ssh, |claim| {
-                claim.child(
-                    div()
-                        .debug_selector(|| "remote-pair-ssh".into())
-                        .text_color(rgb(theme.subtext()))
-                        .child(fl!("remote-pair-ssh")),
-                )
-            })
-            .child(div().text_color(rgb(theme.subtext())).child(if ssh {
-                fl!("remote-pair-same-code-computer")
-            } else {
-                fl!("remote-pair-same-code")
-            }))
-            .child(
-                div()
-                    .debug_selector(|| "remote-pair-code".into())
-                    .text_font(&self.config.terminal)
-                    .text_size(px(28.))
-                    .line_height(px(36.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(spaced(code)),
-            )
-            // A computer opens terminals; the other hosts and the GitHub
-            // sign-in are a phone's.
-            .children((!ssh).then(|| self.pairing_hosts(!waiting, cx)).flatten())
-            .children(
-                (!ssh)
-                    .then(|| self.pairing_share_github(!waiting, cx))
-                    .flatten(),
-            )
-            .children((!ssh).then(|| self.pairing_fleet(!waiting, cx)).flatten())
-            .children(
-                ssh.then(|| self.pairing_computer_fleet(&device, !waiting, cx))
-                    .flatten(),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(
-                        button(
-                            theme,
-                            "remote-pair-deny",
-                            fl!("remote-pair-deny"),
-                            Tone::Plain,
-                            !waiting,
-                        )
-                        .when(!waiting, |button| {
-                            button.on_click(cx.listener(|this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.answer_pairing(false, cx);
-                            }))
-                        }),
-                    )
-                    .child(
-                        button(
-                            theme,
-                            "remote-pair-allow",
-                            if waiting {
-                                fl!("remote-pair-allowing")
-                            } else {
-                                fl!("remote-pair-allow")
-                            },
-                            Tone::Primary,
-                            !waiting,
-                        )
-                        .when(!waiting, |button| {
-                            self.explicit_confirmation(button).on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.answer_pairing(true, cx);
-                                },
-                            ))
-                        }),
-                    ),
-            )
-    }
-
-    /// The code a nearby phone or computer agreed on, before its claim
-    /// brings Allow.
-    fn pairing_nearby_code(&self, code: &str) -> Div {
-        let theme = &self.theme;
-        div()
-            .debug_selector(|| "remote-pair-nearby-code".into())
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(fl!("remote-pair-nearby-code"))
-            .child(
-                div()
-                    .debug_selector(|| "remote-pair-code".into())
-                    .text_font(&self.config.terminal)
-                    .text_size(px(28.))
-                    .line_height(px(36.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(spaced(code)),
-            )
-            .child(
-                div()
-                    .text_color(rgb(theme.subtext()))
-                    .child(fl!("remote-pair-nearby-next")),
-            )
-    }
-
-    fn pairing_message(
-        &self,
-        title: &str,
-        detail: &str,
-        action: Option<(&'static str, String, Action)>,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let theme = &self.theme;
-        div()
-            .debug_selector(|| "remote-pair-message".into())
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.to_owned()),
-            )
-            .child(
-                div()
-                    .text_color(rgb(theme.subtext()))
-                    .child(detail.to_owned()),
-            )
-            .children(action.map(|(id, label, action)| {
-                div().flex().justify_end().child(
-                    button(theme, id, label, Tone::Primary, true).on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            match action {
-                                Action::Close => this.dismiss_menu(window, cx),
-                                Action::Restart => this.restart_pairing(cx),
-                                Action::Settings => this.open_remote_dialog_settings(window, cx),
-                            }
-                        },
-                    )),
-                )
-            }))
-    }
 }
 
-/// What a message's button does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
-    Close,
-    Restart,
-    Settings,
+impl Render for PairingWindow {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let header = crate::titlebar::header(&self.theme, window, |window, _| {
+            window.remove_window();
+        });
+        let theme = &self.theme;
+        let font = &self.config.ui;
+        let root = div()
+            .key_context("PairingWindow")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .on_action(cx.listener(|_, _: &Close, window, cx| {
+                cx.stop_propagation();
+                window.remove_window();
+            }))
+            .on_action(cx.listener(|_, action: &crate::RunCommand, window, cx| {
+                // Session commands never reach a main window from here.
+                crate::window::run_window_command(action.command, window, cx);
+                cx.stop_propagation();
+            }))
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(rgb(theme.surface))
+            .text_color(rgb(theme.foreground))
+            .text_font(font)
+            .text_size(px(font.size))
+            .line_height(px(font.line_height()))
+            .children(header)
+            .child(
+                div()
+                    .id("remote-pair-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p(px(16.))
+                    .child(self.render_pairing(cx)),
+            );
+        crate::titlebar::frame(window, theme.active, false, root)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

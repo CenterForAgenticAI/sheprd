@@ -14,8 +14,11 @@ public enum AgentScreen: Codable, Hashable, Sendable {
     case term(pane: String)
     case workspace(String)
     case changes(workspace: String)
+    /// A paired computer's page, by the name this app shows or its device
+    /// id here: any paired computer, not only the asking one.
+    case computer(String)
 
-    enum CodingKeys: String, CodingKey { case screen, pane, workspace, page }
+    enum CodingKeys: String, CodingKey { case screen, pane, workspace, page, computer }
 
     /// A screen this app does not know, from a newer computer.
     public struct Unknown: Error, Hashable {
@@ -38,6 +41,7 @@ public enum AgentScreen: Codable, Hashable, Sendable {
         case "term": self = .term(pane: try c.decode(String.self, forKey: .pane))
         case "workspace": self = .workspace(try c.decode(String.self, forKey: .workspace))
         case "changes": self = .changes(workspace: try c.decode(String.self, forKey: .workspace))
+        case "computer": self = .computer(try c.decode(String.self, forKey: .computer))
         case let other: throw Unknown(name: other)
         }
     }
@@ -65,6 +69,9 @@ public enum AgentScreen: Codable, Hashable, Sendable {
         case let .changes(workspace):
             try c.encode("changes", forKey: .screen)
             try c.encode(workspace, forKey: .workspace)
+        case let .computer(computer):
+            try c.encode("computer", forKey: .screen)
+            try c.encode(computer, forKey: .computer)
         }
     }
 }
@@ -86,10 +93,15 @@ public enum AgentCommand: Hashable, Sendable {
     case luau(screen: String, files: [String: String])
     /// A picture of what the app shows, uploaded for the agent.
     case snapshot
+    /// How this app reaches every paired computer, or `computer` alone in
+    /// full (`AgentLink`).
+    case links(computer: String?)
+    /// Retry every link not online now, or `computer`'s.
+    case retry(computer: String?)
     /// A command, or a screen, this app does not know: refused as `other`.
     case unknown
 
-    enum CodingKeys: String, CodingKey { case command, to, text, highlight, target, from, screen, files }
+    enum CodingKeys: String, CodingKey { case command, to, text, highlight, target, from, screen, files, computer }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -112,6 +124,8 @@ public enum AgentCommand: Hashable, Sendable {
                 files: try c.decodeIfPresent([String: String].self, forKey: .files) ?? [:]
             )
         case "snapshot": self = .snapshot
+        case "links": self = .links(computer: try c.decodeIfPresent(String.self, forKey: .computer))
+        case "retry": self = .retry(computer: try c.decodeIfPresent(String.self, forKey: .computer))
         case "highlight":
             if let target = AgentHighlight(rawValue: try c.decode(String.self, forKey: .target)) { self = .highlight(target, from: from) }
             else { self = .unknown }
@@ -219,4 +233,5 @@ public enum AgentOutcome: Hashable, Sendable {
     case luau(AgentLuauReport)
     /// The id the computer gave the picture the app uploaded.
     case snapshot(upload: String)
+    case links([AgentLink])
 }

@@ -9,18 +9,16 @@ use super::*;
 use crate::{fleet::Fleet, toggles::switch};
 use sheprd_remote_control::control::fleet::Kind;
 
-impl SheprdWindow {
+impl PairingWindow {
     pub(super) fn toggle_pairing_fleet(&mut self, cx: &mut Context<Self>) {
-        let Some(dialog) = self.menu.remote_pairing.as_mut() else {
-            return;
-        };
+        let dialog = &mut self.dialog;
         dialog.join_fleet = !dialog.join_fleet;
         cx.notify();
     }
 
     /// The switch under the matching code, usable until the user answers.
     pub(super) fn pairing_fleet(&self, enabled: bool, cx: &mut Context<Self>) -> Option<Div> {
-        let dialog = self.menu.remote_pairing.as_ref()?;
+        let dialog = &self.dialog;
         // Only a member admits anyone.
         Fleet::member_of(cx)?;
         let view = Fleet::view(cx)?;

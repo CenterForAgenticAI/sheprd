@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Only declared in the `direct` (sideload / local OTA) flavor; omitted from `play` for Google Play policy compliance. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application>
+        <receiver
+            android:name=".system.ApkInstallReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

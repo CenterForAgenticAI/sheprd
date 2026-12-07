@@ -94,7 +94,6 @@ settings-remote-pair-ready = スマートフォンのカメラでコードをス
 settings-remote-pair-connected = { $count } 台のスマートフォンが接続中です。追加するには、別のスマートフォンのカメラでコードをスキャンしてください。
 settings-remote-pair-button = スマートフォンをペアリング…
 settings-remote-pair-no-window = デバイスをペアリングするには、Sheprd のウインドウを開いてください。
-settings-remote-pair-dialog-open = 開いているダイアログを閉じてから、デバイスをペアリングしてください。
 
 settings-remote-history-reload-failed = 保存しましたが、ホストのデーモンの再読み込みをキューに追加できませんでした：{ $error }
 

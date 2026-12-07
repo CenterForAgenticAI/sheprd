@@ -187,6 +187,8 @@ data class SealedAlert(
     val test: String? = null,
     val event: String? = null,
     val pr: String? = null,
+    /** The agent's suggested next message (`::next`), on a finished turn's alert only. */
+    val next: String? = null,
 ) {
     @Serializable
     data class Permission(
@@ -207,6 +209,11 @@ data class SealedAlert(
 
     val pullRequest: AlertPullRequest?
         get() = if (parsedKind == Kind.TURN_ENDED) pr?.let { AlertPullRequest.parse(it) } else null
+
+    /** The suggestion a finished turn's notification offers to send, held to the `::next` limits. */
+    val nextStep: String?
+        get() = next?.trim()
+            ?.takeIf { parsedKind == Kind.TURN_ENDED && it.isNotEmpty() && it.codePointCount(0, it.length) <= NextStep.MAX_CHARS }
 
     enum class Kind {
         QUESTION,

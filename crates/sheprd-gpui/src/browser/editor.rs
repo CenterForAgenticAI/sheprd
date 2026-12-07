@@ -98,7 +98,7 @@ impl SheprdWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<TabId> {
-        if !super::EMBEDDED {
+        if !super::embedded() {
             self.show_flash(Flash::warning(fl!("browser-no-pages")), cx);
             return None;
         }
@@ -133,7 +133,6 @@ impl SheprdWindow {
     }
 
     pub(super) fn editor_page_settled(&self, id: TabId) -> bool {
-        #[cfg(any(target_os = "macos", windows))]
         if self.browser.pages.contains(id) || self.browser.pages.is_building(id) {
             return true;
         }
@@ -150,15 +149,12 @@ impl SheprdWindow {
         if self.editor_page_settled(tab.id) {
             return;
         }
-        #[cfg(any(target_os = "macos", windows))]
         if let Err(error) = self.browser.pages.ensure(tab, window, cx) {
             tracing::warn!(%error, "Cannot create an editor page");
             self.browser
                 .failed
                 .insert(tab.id, crate::i18n::Localize::localize(&error).into());
         }
-        #[cfg(not(any(target_os = "macos", windows)))]
-        let _ = window;
         cx.notify();
     }
 
@@ -180,7 +176,6 @@ impl SheprdWindow {
                 .and_then(|store| store.get(id))
                 .is_some_and(|tab| tab.place.editor() == Some(editor) && in_scope(&tab.scope))
         };
-        #[cfg(any(target_os = "macos", windows))]
         {
             let ids: Vec<_> = self.browser.pages.ids().filter(|id| belongs(*id)).collect();
             for id in ids {

@@ -46,6 +46,8 @@ fn discovers_each_live_helper_once_and_uses_its_saved_workspace_and_pane_name() 
     let (workspace, row) = layout.chat(&key).unwrap();
     assert_eq!((&*workspace.id, &*workspace.label), ("kept", "Builds"));
     assert_eq!(row.title, "Release");
+    // In its saved tab, so a phone's rename reaches it there.
+    assert_eq!(row.tab, "tmux:tab:7");
     assert_eq!(row.endpoint.as_str(), info.labels[TOKEN]);
     assert!(!crate::control::favorites::primary_pane(&key));
     assert_eq!(layout.chats().count(), 1);
@@ -131,7 +133,12 @@ fn terminals_list_in_their_saved_tab_with_its_split_names_and_focus() {
         (AgentStatus::Blocked, Some("claude"))
     );
     assert_eq!(found.pane, pane(&agent));
-    assert_eq!(agent_tab.convert, None);
+    // A CLI agent is offered to move into a chat; a shell is not.
+    assert_eq!(
+        agent_tab.convert,
+        Some((pane(&agent), sheprd_chat_protocol::Agent::Claude))
+    );
+    assert_eq!(servers.convert, None);
 }
 
 #[test]
@@ -322,4 +329,46 @@ async fn remote_client_subscribes_and_sends_a_command_without_either_herdr() {
     assert_eq!(link.command(Command::Cancel).await.unwrap(), None);
     link.close();
     server.join().unwrap();
+}
+
+/// In tmux only Claude moves into a chat, so a split holding Codex before
+/// Claude still offers the Claude pane, and a tab with only Codex offers none.
+#[test]
+fn tmux_convert_skips_unsupported_agents_to_offer_claude() {
+    let mut codex = shell(1);
+    codex.reporter = Some("codex".into());
+    let mut claude = shell(2);
+    claude.reporter = Some("claude".into());
+    let mut only_codex = shell(3);
+    only_codex.reporter = Some("codex".into());
+    let saved = SavedTabs::parse(
+        &serde_json::to_vec(&json!({
+            "workspaces":[{"id":"kept", "scope":"s", "label":"Builds", "cwd":"/repo"}],
+            "tabs":[
+                {"id":7,"scope":"s","workspace_id":"kept","title":"Split",
+                    "location":{"kind":"core_terminal","active":codex.id.as_str(),
+                        "panes":{"axis":"row","first":codex.id.as_str(),"second":claude.id.as_str()}}},
+                {"id":8,"scope":"s","workspace_id":"kept","title":"Codex",
+                    "location":{"kind":"core_terminal","panes":only_codex.id.as_str()}}
+            ]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let layout = project(
+        vec![codex, claude.clone(), only_codex],
+        Some((&saved, "s")),
+        &Default::default(),
+    );
+    let [split, solo] = &layout.workspace("kept").unwrap().terminals[..] else {
+        panic!("expected two terminals");
+    };
+    assert_eq!(
+        split.convert,
+        Some((
+            crate::control::favorites::tmux_pane(claude.id.as_str()),
+            sheprd_chat_protocol::Agent::Claude,
+        ))
+    );
+    assert_eq!(solo.convert, None);
 }

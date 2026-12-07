@@ -3,7 +3,7 @@
 //! worked on, each a section that folds to one line. It hides on request and in panes too narrow for it, and
 //! the header then keeps the plan's progress at hand.
 
-mod activity;
+pub(crate) mod activity;
 pub(super) mod pull_requests;
 
 use self::activity::{Group, running_height};
@@ -36,6 +36,11 @@ fn chat_section_rows(count: usize) -> f32 {
 
 /// What a section's header says.
 struct Heading {
+    /// Accent color for the header's count/status badge.
+    badge_color: Rgba,
+    /// Optional content always shown beneath the header, even when folded (e.g.
+    /// the plan's progress bar).
+    below_header: Option<Div>,
     /// How tall the section's body grows to, for its fold.
     full: f32,
     /// The plan's current step while the plan is folded. It is the agent's
@@ -45,13 +50,31 @@ struct Heading {
     title: String,
 }
 
+/// A tinted pill badge matching the Luau Session rail's count and status pills.
+pub(super) fn chat_rail_badge(text: impl Into<SharedString>, color: Rgba, size: Pixels) -> Div {
+    div()
+        .flex_none()
+        .px(px(5.))
+        .rounded(px(corners::SMALL))
+        .bg(color.opacity(0.18))
+        .text_color(color)
+        .text_size(size)
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
+/// A 1px hairline between rendered rail sections.
+fn chat_rail_divider(color: u32) -> Div {
+    div().w_full().h(px(1.)).bg(rgb(color))
+}
+
 /// Whether a pane of `bounds` is wide enough for the rail.
 pub(super) fn fits(bounds: Bounds<Pixels>) -> bool {
     bounds.size.width >= px(MIN_PANE)
 }
 
 /// The last two parts of a path, which name a file well enough in the rail.
-pub(super) fn short_path(path: &str) -> &str {
+pub(crate) fn short_path(path: &str) -> &str {
     let mut cuts = path.rmatch_indices(['/', '\\']).map(|(index, _)| index);
     cuts.nth(1).map_or(path, |cut| &path[cut + 1..])
 }
@@ -66,8 +89,19 @@ impl SheprdWindow {
     }
 
     /// Whether the rail is drawn in a pane of `bounds`.
-    pub(super) fn chat_rail_shows(chat: &ChatPane, bounds: Bounds<Pixels>) -> bool {
-        fits(bounds) && chat.rail && Self::chat_rail_has_content(chat)
+    pub(super) fn chat_rail_shows(&self, chat: &ChatPane, bounds: Bounds<Pixels>) -> bool {
+        fits(bounds) && chat.rail && self.chat_rail_has_view(chat)
+    }
+
+    fn chat_rail_has_view(&self, chat: &ChatPane) -> bool {
+        if !self.chat_rail_uses_luau() {
+            return Self::chat_rail_has_content(chat);
+        }
+        match self.mods.chat_rail.tree(&chat.target.pane_id) {
+            Some(Some(_)) => true,
+            Some(None) => self.mods.chat_rail.error().is_some(),
+            None => Self::chat_rail_has_content(chat) || self.mods.chat_rail.error().is_some(),
+        }
     }
 
     /// A section's header, which folds it, over its `body`.
@@ -112,8 +146,8 @@ impl SheprdWindow {
             .child(
                 div()
                     .flex_none()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(theme.subtext()))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(theme.muted))
                     .child(heading.title),
             )
             .child(
@@ -121,18 +155,20 @@ impl SheprdWindow {
                     .flex_1()
                     .min_w_0()
                     .flex()
+                    .items_center()
                     .justify_end()
                     .gap(px(4.))
                     .text_color(rgb(theme.muted))
-                    .child(div().flex_none().child(heading.summary))
-                    .children(heading.step.map(|step| {
-                        div()
-                            .flex()
-                            .min_w_0()
-                            .gap(px(4.))
-                            .child(div().flex_none().child("\u{b7}"))
-                            .child(div().min_w_0().truncate().child(step))
-                    })),
+                    .children(
+                        heading
+                            .step
+                            .map(|step| div().min_w_0().truncate().child(step)),
+                    )
+                    .child(chat_rail_badge(
+                        heading.summary,
+                        heading.badge_color,
+                        self.chat_small_text(),
+                    )),
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -144,6 +180,7 @@ impl SheprdWindow {
             .flex_col()
             .gap(px(6.))
             .child(header)
+            .children(heading.below_header)
             .when(shown > 0., |section| {
                 section.child(
                     div()
@@ -163,7 +200,7 @@ impl SheprdWindow {
         fits: bool,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        if !Self::chat_rail_has_content(chat) {
+        if !self.chat_rail_has_view(chat) {
             return Vec::new();
         }
         let theme = &self.theme;
@@ -247,9 +284,78 @@ impl SheprdWindow {
         bounds: Bounds<Pixels>,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
-        if !Self::chat_rail_shows(chat, bounds) {
+        if !self.chat_rail_shows(chat, bounds) {
             return None;
         }
+        if self.chat_rail_uses_luau() {
+            return self.render_luau_chat_rail(chat, cx);
+        }
+        self.render_classic_chat_rail(chat, cx)
+    }
+
+    fn render_luau_chat_rail(
+        &self,
+        chat: &ChatPane,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let theme = &self.theme;
+        let pane_id = &chat.target.pane_id;
+        let error = self.mods.chat_rail.error().map(ToString::to_string);
+        let pending = self.mods.chat_rail.is_pending();
+        let body = match self.mods.chat_rail.tree(pane_id) {
+            Some(Some(tree)) => Some(self.render_chat_rail_node(pane_id, tree, cx)),
+            Some(None) if error.is_none() => return None,
+            Some(None) => None,
+            None => None,
+        };
+        let rail = div()
+            .id("chat-rail")
+            .debug_selector(|| "chat-rail".into())
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .px(px(12.))
+            .py(px(10.))
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(rgb(theme.active))
+            .bg(self.fill().panel(theme.sidebar_background()))
+            .text_size(px(self.config.ui.size))
+            .text_color(rgb(theme.foreground))
+            .children(error.map(|message| {
+                div()
+                    .debug_selector(|| "chat-rail-error".into())
+                    .text_size(self.chat_small_text())
+                    .text_color(rgb(theme.ink(theme.palette[1])))
+                    .child(SharedString::from(message))
+            }))
+            .children(body)
+            .when(pending, |rail| {
+                rail.child(
+                    canvas(
+                        |_, window, _| window.request_animation_frame(),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_0(),
+                )
+            });
+        let frame = div().id("chat-rail-frame").flex_none().h_full().child(rail);
+        Some(self.resizable_panel(
+            frame,
+            "chat-rail-resize",
+            PanelDrag::ChatRail,
+            Some(MAX_SHARE),
+            cx,
+        ))
+    }
+
+    fn render_classic_chat_rail(
+        &self,
+        chat: &ChatPane,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
         let theme = &self.theme;
         let transcript = chat.session.transcript();
         let busy = transcript.running().total() > 0;
@@ -267,11 +373,18 @@ impl SheprdWindow {
                 // What ended unfolds on its own, so this only grows the rows
                 // that run and the line that opens the rest.
                 let full = running_height(group.running.len()) + LINE;
+                let badge_color = if group.running.is_empty() {
+                    rgb(theme.muted)
+                } else {
+                    crate::menu::accent(theme)
+                };
                 self.render_chat_rail_section(
                     chat,
                     section,
                     busy,
                     Heading {
+                        badge_color,
+                        below_header: None,
                         full,
                         step: None,
                         summary: group.summary(),
@@ -286,6 +399,27 @@ impl SheprdWindow {
         let plan = self.render_chat_rail_plan(chat, busy, cx);
         let files = self.render_chat_rail_changed(chat, busy, cx);
         let pull_requests = self.render_chat_rail_pull_requests(chat, busy, cx);
+        let mut sections: Vec<Div> = Vec::new();
+        // Match the Session (Luau) rail order: PR -> Plan -> Work -> Changed.
+        // Plan stays open while busy, so Work and its Stop controls never
+        // shift under the cursor on busy transitions.
+        if let Some(pull_requests) = pull_requests {
+            sections.push(pull_requests);
+        }
+        if let Some(plan) = plan {
+            sections.push(plan);
+        }
+        sections.extend(work);
+        if let Some(files) = files {
+            sections.push(files);
+        }
+        let mut children: Vec<Div> = Vec::with_capacity(sections.len().saturating_mul(2));
+        for (index, section) in sections.into_iter().enumerate() {
+            if index > 0 {
+                children.push(chat_rail_divider(theme.active));
+            }
+            children.push(section);
+        }
         let moving = chat.rail_folds.moving(motion::now());
         let rail = div()
             .id("chat-rail")
@@ -294,17 +428,13 @@ impl SheprdWindow {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .p(px(12.))
+            .px(px(12.))
+            .py(px(10.))
             .overflow_y_scroll()
             .border_l_1()
             .border_color(rgb(theme.active))
-            .bg(rgb(theme.surface))
-            // Pull requests lead, where a long list of changed files
-            // cannot push them out of sight.
-            .children(pull_requests)
-            .children(work)
-            .children(plan)
-            .children(files)
+            .bg(self.fill().panel(theme.sidebar_background()))
+            .children(children)
             .when(moving, |rail| {
                 // Draws the next frame while a fold still moves.
                 rail.child(
@@ -395,11 +525,32 @@ impl SheprdWindow {
                     )
             }))
             .children(self.chat_rail_more(plan.len()));
+        let ratio = (done as f32 / plan.len() as f32).clamp(0., 1.);
+        let progress = div()
+            .debug_selector(|| "chat-plan-progress".into())
+            .w_full()
+            .h(px(4.))
+            .rounded_full()
+            .bg(rgb(theme.active))
+            .child(
+                div()
+                    .h_full()
+                    .w(relative(ratio))
+                    .rounded_full()
+                    .bg(rgb(hues.green)),
+            );
+        let badge_color = if done == plan.len() {
+            rgb(hues.green)
+        } else {
+            rgb(theme.muted)
+        };
         Some(self.render_chat_rail_section(
             chat,
             RailSection::Plan,
             busy,
             Heading {
+                badge_color,
+                below_header: Some(progress),
                 full: chat_section_rows(plan.len()) * LINE,
                 step,
                 summary: format!("{done}/{}", plan.len()),
@@ -459,14 +610,12 @@ impl SheprdWindow {
                     )
                     .children(diff.lines.iter().flat_map(|lines| {
                         [
-                            div()
-                                .flex_none()
-                                .text_color(rgb(hues.green))
-                                .child(format!("+{}", lines.added)),
-                            div()
-                                .flex_none()
-                                .text_color(rgb(hues.red))
-                                .child(format!("\u{2212}{}", lines.removed)),
+                            chat_rail_badge(format!("+{}", lines.added), rgb(hues.green), small),
+                            chat_rail_badge(
+                                format!("\u{2212}{}", lines.removed),
+                                rgb(hues.red),
+                                small,
+                            ),
                         ]
                     }))
             }))
@@ -476,6 +625,8 @@ impl SheprdWindow {
             RailSection::Changed,
             busy,
             Heading {
+                badge_color: rgb(theme.muted),
+                below_header: None,
                 full: chat_section_rows(changed.len()) * LINE,
                 step: None,
                 summary,

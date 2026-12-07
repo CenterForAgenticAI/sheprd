@@ -39,6 +39,25 @@ pub enum Region {
     TitleBar,
 }
 
+impl Region {
+    /// Whether the region is part of what the classic window draws in its
+    /// cached sidebar view, and so is reused until the window or the sidebar
+    /// is notified rather than rebuilt on every frame (see `embed`).
+    pub(crate) fn cached(self) -> bool {
+        matches!(
+            self,
+            Self::ActivityBar
+                | Self::ActivityBarWithEditor
+                | Self::SidebarActions
+                | Self::Worktrees
+                | Self::Agents
+                | Self::Devices
+                | Self::Sidebar
+                | Self::SidebarTitle
+        )
+    }
+}
+
 /// The sizes the regions want, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sizes {
@@ -47,6 +66,9 @@ pub struct Sizes {
     /// The device picker's height, or zero while it is hidden.
     pub devices: f32,
     pub header: f32,
+    /// Room kept on the main view's right for the mod or changes panel, so
+    /// the floated title bar end stays over the tab strip instead of covering it.
+    pub header_right: f32,
     /// How far down the main view the tab strip starts: under the in-window
     /// menu bar, whose end carries the window controls, where it is shown.
     pub header_top: f32,
@@ -74,10 +96,12 @@ impl SheprdWindow {
             } else {
                 0.
             },
-            build: if env!("HERDR_BUILD_WORKTREE") == "1" && !self.zen_layout() {
-                crate::worktree_banner::HEIGHT
-            } else {
+            build: if self.zen_layout() {
                 0.
+            } else if env!("HERDR_BUILD_WORKTREE") == "1" {
+                crate::worktree_banner::HEIGHT + crate::demo::ui::height()
+            } else {
+                crate::demo::ui::height()
             },
             devices: if self.device_footer_shown() {
                 crate::sidebar::DEVICE_FOOTER_HEIGHT
@@ -85,6 +109,7 @@ impl SheprdWindow {
                 0.
             },
             header: crate::titlebar::HEIGHT,
+            header_right: self.mod_panel_inset(width),
             header_top: if self.menu_bar_shown() && !self.zen_layout() {
                 self.application_bar_height(window)
             } else {

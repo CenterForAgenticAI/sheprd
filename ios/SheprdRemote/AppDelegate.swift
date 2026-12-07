@@ -128,7 +128,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, @preconcurrency UNUser
         }
         let permission = (info[AlertKeys.permission] as? NSNumber).map { PermissionId($0.uint64Value) }
         let text = (response as? UNTextInputNotificationResponse)?.userText
-        guard let command = AlertPresentation.command(action: response.actionIdentifier, permission: permission, text: text) else { return }
+        let next = info[AlertKeys.next] as? String
+        guard let command = AlertPresentation.command(
+            action: response.actionIdentifier, permission: permission, text: text, next: next
+        ) else { return }
         do {
             try await BackgroundCommands.send(command, computer: computer, pane: pane)
         } catch {

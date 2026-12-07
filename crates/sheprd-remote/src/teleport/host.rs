@@ -119,7 +119,8 @@ impl Host {
                 #[cfg(any(test, feature = "test-support"))]
                 env: Vec::new(),
             }),
-            ConnectTarget::Socket(_) => Err(Error::UnsupportedHost),
+            // A demo host has no machine to move work to or from.
+            ConnectTarget::Socket(_) | ConnectTarget::Demo { .. } => Err(Error::UnsupportedHost),
             ConnectTarget::Wsl { distro, session } => Ok(Self {
                 route: Route::Wsl(distro.clone()),
                 session: Some(session.clone()),

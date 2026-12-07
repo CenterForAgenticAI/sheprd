@@ -99,7 +99,6 @@ error-chat-card-json = 대화형 카드 JSON이 올바르지 않습니다
 error-chat-card-title = 대화형 카드가 올바르지 않습니다: 제목
 error-chat-card-too-large = 대화형 카드가 크기 한도를 넘습니다
 error-chat-card-too-many-fields = 대화형 카드가 올바르지 않습니다: 편집할 항목이 너무 많습니다
-error-chat-start-brief-remote = 요약으로 시작하는 채팅은 이 컴퓨터에서만 열 수 있습니다
 error-chat-start-resume-remote = 세션은 이 컴퓨터에서만 이어 갈 수 있습니다
 error-chat-start-resume-starting = 이 세션의 채팅을 아직 시작하는 중입니다
 error-chat-visual-thumbnail = 파일 미리보기를 사용할 수 없습니다.

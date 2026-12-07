@@ -15,6 +15,7 @@ mod adopt;
 mod agent_row;
 mod asks;
 mod attention;
+mod births;
 mod checkouts;
 mod commands;
 mod context;
@@ -142,7 +143,7 @@ struct Wanted {
     purpose: Purpose,
     host: Host,
     spawn: Spawn,
-    file: Option<tempfile::TempPath>,
+    file: Option<start::Handoff>,
     backend: TerminalBackend,
 }
 
@@ -404,6 +405,8 @@ pub(crate) struct CoreTerminals {
     /// Terminals labelled for a workspace that were put in a tab, so each
     /// is put in one only once.
     adopted: std::collections::HashSet<TerminalId>,
+    /// When the linked worktrees of this computer's repositories were made.
+    births: births::Poller,
     /// The Git checkout of each kept workspace's folder and of the shown
     /// pane's.
     checkouts: checkouts::Checkouts,
@@ -442,7 +445,11 @@ pub(crate) struct CoreTerminals {
     /// Other hosts' cores, by the scope of their workspaces.
     remote: HashMap<Scope, hosts::Remote>,
     /// A shell starting, and what for.
-    starting: Option<(Purpose, Host, Started)>,
+    starting: Option<start::Starting>,
+    /// Keeps queued spawns in `wanted` during unit tests so providers such as
+    /// local tmux do not launch real child processes.
+    #[cfg(test)]
+    pause_spawns: bool,
     tabs: HashMap<TabId, TabPanes>,
     /// Terminals a kill did not reach, as when the connection dropped while
     /// it was sent, put back to end once their core answers again. Every
@@ -560,13 +567,24 @@ impl CoreTerminals {
             .is_some_and(|shown| shown.activate(terminal))
     }
 
+    /// Whether this computer's core was listed yet.
+    pub(crate) fn core_listed(&self) -> bool {
+        self.infos.read_at().is_some()
+    }
+
     /// The tab whose panes hold `terminal` of this computer's core, among
     /// tabs that hold chats. Another host's `t1` is another terminal.
     pub(crate) fn tab_of(&self, terminal: &TerminalId) -> Option<TabId> {
+        self.tab_of_on(&Host::Local, terminal)
+    }
+
+    /// The tab whose panes hold `terminal` on `host`'s core, among tabs that
+    /// hold chats.
+    pub(crate) fn tab_of_on(&self, host: &Host, terminal: &TerminalId) -> Option<TabId> {
         self.tabs
             .iter()
             .find(|(_, shown)| {
-                shown.host == Host::Local && shown.holds_chats() && shown.panes.contains(terminal)
+                shown.host == *host && shown.holds_chats() && shown.panes.contains(terminal)
             })
             .map(|(id, _)| *id)
     }
@@ -752,6 +770,15 @@ impl SheprdWindow {
             hub.connect(Start::IfMissing);
         }
         self.give_core_context(&purpose, &host, &mut spawn, cx);
+        // The chat this start runs reads the window's brief; once queued, the
+        // start owns it so a failed or dropped start deletes it, with any
+        // copy on another host.
+        let file = file.map(start::Handoff::File).or_else(|| {
+            self.chats
+                .brief
+                .take()
+                .map(|brief| start::Handoff::Brief(crate::chat::brief::Unread::new(brief)))
+        });
         self.core_terminals.wanted.push_back(Wanted {
             purpose,
             host,
@@ -817,6 +844,7 @@ impl SheprdWindow {
             }
         }
         self.poll_core_fallback(cx);
+        self.open_demo_once(window, cx);
         self.refresh_core_looks(cx);
         // The stand-in shell rings only while its workspace is shown, as a
         // tab does; its clipboard writes land either way.

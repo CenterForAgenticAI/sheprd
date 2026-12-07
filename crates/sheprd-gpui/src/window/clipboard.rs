@@ -252,14 +252,101 @@ mod linux {
         }
     }
 
+    /// Local file paths from an RFC 2483 `text/uri-list` payload.
+    ///
+    /// GTK (Nautilus, Thunar, Nemo, Caja) and Qt/KDE (Dolphin, PCManFM) file
+    /// managers all publish `text/uri-list` for file copies alongside any
+    /// toolkit-specific target such as `x-special/gnome-copied-files`, so
+    /// querying `text/uri-list` alone covers them without an extra helper
+    /// invocation on every plain-text paste.
+    ///
+    /// Collection stops at one more path than a drop accepts, counted after
+    /// comments, blank lines, and non-local URLs are skipped, so an oversized
+    /// copy still fails the drop's own limit instead of silently truncating.
+    fn uri_list_paths(bytes: &[u8]) -> Vec<std::path::PathBuf> {
+        use std::os::unix::ffi::OsStrExt;
+
+        bytes
+            .split(|&byte| byte == b'\n')
+            .filter_map(|line| {
+                let line = line.strip_suffix(b"\r").unwrap_or(line);
+                let line = std::str::from_utf8(line).ok()?;
+                if line.is_empty() || line.starts_with('#') {
+                    return None;
+                }
+                let url = url::Url::parse(line).ok()?;
+                if url.scheme() != "file" {
+                    return None;
+                }
+                let path = url.to_file_path().ok()?;
+                (!path.as_os_str().as_bytes().contains(&0)).then_some(path)
+            })
+            .take(super::super::file_drop::MAX_PATHS + 1)
+            .collect()
+    }
+
+    fn read_mime(
+        mime: &str,
+        wayland: bool,
+        x11: bool,
+        limit: usize,
+        deadline: Instant,
+        run: &mut impl FnMut(&str, &[&str], usize, Instant) -> Result<Option<Vec<u8>>>,
+    ) -> Result<Option<Vec<u8>>> {
+        if wayland {
+            if mime == "UTF8_STRING" {
+                return Ok(None);
+            }
+            return run(
+                "wl-paste",
+                &["--no-newline", "--type", mime],
+                limit,
+                deadline,
+            );
+        }
+        // XWayland may hold a different selection. Never use it as a fallback
+        // for an empty/unsupported Wayland offer.
+        if x11 {
+            return run(
+                "xclip",
+                &["-selection", "clipboard", "-t", mime, "-o"],
+                limit,
+                deadline,
+            );
+        }
+        Ok(None)
+    }
+
     fn read_commands(
         image_only: bool,
         wayland: bool,
         x11: bool,
         mut run: impl FnMut(&str, &[&str], usize, Instant) -> Result<Option<Vec<u8>>>,
     ) -> Result<Option<ClipboardItem>> {
+        use gpui::{ClipboardEntry, ExternalPaths};
+
         // One deadline for the entire acquisition, not a fresh timeout per format.
         let deadline = Instant::now() + Duration::from_secs(3);
+        if !image_only
+            && let Some(bytes) = read_mime(
+                "text/uri-list",
+                wayland,
+                x11,
+                TEXT_LIMIT,
+                deadline,
+                &mut run,
+            )?
+        {
+            if bytes.len() > TEXT_LIMIT {
+                return Err(Error::Size { limit: TEXT_LIMIT }.into());
+            }
+            let files = uri_list_paths(&bytes);
+            if !files.is_empty() {
+                return Ok(Some(ClipboardItem {
+                    entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(files.into()))],
+                }));
+            }
+        }
         read_with(image_only, |format, limit| {
             let types: &[&str] = match format {
                 None => &["text/plain;charset=utf-8", "text/plain", "UTF8_STRING"],
@@ -267,44 +354,26 @@ mod linux {
                 Some(format) => &[format.mime_type()],
             };
             for mime in types {
-                for (enabled, program, args) in [
-                    (
-                        wayland && *mime != "UTF8_STRING",
-                        "wl-paste",
-                        &["--no-newline", "--type", mime][..],
-                    ),
-                    (
-                        // XWayland may hold a different selection. Never use
-                        // it as a fallback for an empty/unsupported Wayland offer.
-                        x11 && !wayland,
-                        "xclip",
-                        &["-selection", "clipboard", "-t", mime, "-o"][..],
-                    ),
-                ] {
-                    if !enabled {
-                        continue;
-                    }
-                    if let Some(bytes) = run(program, args, limit, deadline)? {
-                        if let Some(format) = format {
-                            // Some X11 owners return text even for an image target.
-                            // Inspect only the signature, never decode untrusted pixels.
-                            let expected = match format {
-                                ImageFormat::Png => image::ImageFormat::Png,
-                                ImageFormat::Jpeg => image::ImageFormat::Jpeg,
-                                ImageFormat::Gif => image::ImageFormat::Gif,
-                                ImageFormat::Webp => image::ImageFormat::WebP,
-                                ImageFormat::Bmp => image::ImageFormat::Bmp,
-                                ImageFormat::Tiff => image::ImageFormat::Tiff,
-                                ImageFormat::Svg | ImageFormat::Ico | ImageFormat::Pnm => {
-                                    return Err(crate::Error::ImageFormat);
-                                }
-                            };
-                            if image::guess_format(&bytes).ok() != Some(expected) {
-                                continue;
+                if let Some(bytes) = read_mime(mime, wayland, x11, limit, deadline, &mut run)? {
+                    if let Some(format) = format {
+                        // Some X11 owners return text even for an image target.
+                        // Inspect only the signature, never decode untrusted pixels.
+                        let expected = match format {
+                            ImageFormat::Png => image::ImageFormat::Png,
+                            ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+                            ImageFormat::Gif => image::ImageFormat::Gif,
+                            ImageFormat::Webp => image::ImageFormat::WebP,
+                            ImageFormat::Bmp => image::ImageFormat::Bmp,
+                            ImageFormat::Tiff => image::ImageFormat::Tiff,
+                            ImageFormat::Svg | ImageFormat::Ico | ImageFormat::Pnm => {
+                                return Err(crate::Error::ImageFormat);
                             }
+                        };
+                        if image::guess_format(&bytes).ok() != Some(expected) {
+                            continue;
                         }
-                        return Ok(Some(bytes));
                     }
+                    return Ok(Some(bytes));
                 }
             }
             Ok(None)
@@ -387,15 +456,19 @@ mod linux {
         use super::*;
 
         mod current_selection;
+        mod uri_list;
 
         #[test]
         fn commands_preserve_text_and_skip_image_requests() -> Result<()> {
+            let mut calls = Vec::new();
             let item = read_commands(false, true, true, |program, args, limit, _| {
                 assert_eq!(program, "wl-paste");
-                assert_eq!(args, ["--no-newline", "--type", "text/plain;charset=utf-8"]);
+                assert_eq!(&args[..2], ["--no-newline", "--type"]);
                 assert_eq!(limit, TEXT_LIMIT);
-                Ok(Some(b"text\n".to_vec()))
+                calls.push(args[2].to_owned());
+                Ok((args[2] == "text/plain;charset=utf-8").then(|| b"text\n".to_vec()))
             })?;
+            assert_eq!(calls, ["text/uri-list", "text/plain;charset=utf-8"]);
             assert_eq!(item.and_then(|item| item.text()).as_deref(), Some("text\n"));
             Ok(())
         }

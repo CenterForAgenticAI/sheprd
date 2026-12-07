@@ -9,12 +9,12 @@ Native Android client for Sheprd's remote control (`sheprd-remote-control`), bui
 - **End-to-End Trust Model:** Pins each computer's self-signed CA certificate by SHA-256 (`PinnedTrustManager`), refuses cleartext HTTP and redirects, and keeps a hardware-backed EC P-256 `DeviceKey` in Android Keystore (StrongBox when available, TEE fallback).
 - **Relay & Post-Quantum Tunnel:** `Noise_IKpsk2_25519_ChaChaPoly_SHA256` + `ML-KEM-768` (FIPS 203) over Sheprd WebSocket relays with a local `127.0.0.1` loopback TLS proxy.
 - **Pairing:** CameraX + ZXing QR scanner, paste pairing link, LAN mDNS (`_herdr-remote._tcp.`) via `NsdManager`, and Bluetooth LE (`DD750B9A-9568-4FC3-B357-B7515AE46DED`) with SAS commitment verification.
-- **Home, Chats & Rich Effects:** Attention-first sorting, inline `AnswerCard` approvals (`BiometricPrompt` for `allow_always`), Document-style turns, Markdown + `:big[...]` text sizes, bubble effects (`slam`, `loud`, `gentle`, `ink`), full-screen Compose `Canvas` effects (`confetti`, `fireworks`, `lasers`, `balloons`, `love`, `spotlight`, `echo`, `celebration`, `wizz`, `zap`), Agent Activity panel, Session Settings sheet, slash commands, text shortcuts, and photo attachments.
+- **Home, Chats & Rich Effects:** Attention-first sorting, inline `AnswerCard` approvals (`BiometricPrompt` for `allow_always`), Document-style turns, Markdown + `:big[...]` text sizes, bubble effects (`slam`, `loud`, `gentle`, `ink`), full-screen Compose `Canvas` effects (`confetti`, `fireworks`, `lasers`, `balloons`, `love`, `spotlight`, `echo`, `celebration`, `wizz`, `zap`), Agent Activity panel, a "Next" pill that sends the agent's suggested next message (`::next`), Session Settings sheet, slash commands, text shortcuts, and photo attachments.
 - **Always-Dark Terminal:** High-FPS ANSI cell renderer with pinch-to-zoom, swipe history scroll, customizable 2-row sticky Ctrl/Alt/Esc/Arrow key bar, pane chips, clipboard paste, photo/file upload, and Sheprd actions (Split, Zoom, Move Agent into Chat, Close).
 - **Workspaces, Changes & GitHub PRs:** Collapsible computer cards with CPU/MEM gauges and tags, Herdr session groups, repository worktrees, Uncommitted/Branch diff viewer, PR checks with "Send failing log to agent", New Project / New Workspace / New Chat sheets, and direct GitHub GraphQL/REST Pull Requests tab.
 - **Voice Commands & TTS:** Android `SpeechRecognizer` live transcription + real-time rule-based `VoiceParser`, `VoicePlan` confirmation card, and on-device `TextToSpeech` / cloud voice provider settings.
 - **Android System Integrations:**
-  - **Zero-Knowledge Sealed Push Notifications (FCM HTTP v1 + `sheprd-push-relay`):** Hardware-attested Android Keystore P-256 credentials (`POST /v1/attest/android`), locally sealed FCM handles (`platform: "fcm"`), per-computer P-256 `NotifyKeyStore` (ECDH + HKDF-SHA256 + AES-256-GCM verified byte-for-byte against Rust fixtures), data-only FCM decryption (`SheprdFirebaseMessagingService`), inline Question Answer buttons, Direct Reply, Open PR actions, Wizz vibration, clear/dedup handling, Self-Test Push, and Computer Test Push.
+  - **Zero-Knowledge Sealed Push Notifications (FCM HTTP v1 + `sheprd-push-relay`):** Hardware-attested Android Keystore P-256 credentials (`POST /v1/attest/android`), locally sealed FCM handles (`platform: "fcm"`), per-computer P-256 `NotifyKeyStore` (ECDH + HKDF-SHA256 + AES-256-GCM verified byte-for-byte against Rust fixtures), data-only FCM decryption (`SheprdFirebaseMessagingService`), inline Question Answer buttons, Direct Reply, the agent's suggested next message (`↑ <suggestion>`), Open PR actions, Wizz vibration, clear/dedup handling, Self-Test Push, and Computer Test Push.
   - **Ongoing Live Progress Notifications** (all 5 styles: Private, Minimal, Standard, Complete, Geek) with inline permission actions and `RemoteInput` Direct Reply.
   - **Jetpack Glance Widget** ("Needs You") for the home screen.
   - **Quick Settings Tile** ("Talk to Sheprd").
@@ -45,12 +45,32 @@ Requires JDK 21 and Android SDK 35 (`ANDROID_HOME` or `android/local.properties`
 # Run all pure-JVM unit tests (verifies against Rust fixtures, no emulator needed)
 just android-test
 
-# Assemble debug APK (android/app/build/outputs/apk/debug/app-debug.apk)
+# Assemble direct (sideload / OTA) debug APK (android/app/build/outputs/apk/direct/debug/app-direct-debug.apk)
 just android-build
+
+# Build and share an over-the-air APK with paired Android phones
+just android-ota
 
 # Optional: build Rust sheprd-fleet-ffi shared libraries for Android ABIs (needs Android NDK + cargo-ndk)
 just android-fleet-ffi
 ```
+
+## Distribution Flavors (`direct` vs `play`)
+
+The Android app defines a `distribution` flavor dimension so Google Play releases stay strictly policy-compliant while sideloaded builds support in-app OTA updates:
+
+- **`direct` (default for local dev, `just android-ota`, and GitHub Release APKs):** Declares `REQUEST_INSTALL_PACKAGES` in `app/src/direct/AndroidManifest.xml` and compiles the `PackageInstaller.Session` implementation in `app/src/direct/`. Shared `.apk` links download directly over the end-to-end encrypted Sheprd connection and install in-app.
+- **`play` (Google Play `.aab`, `:app:bundlePlayRelease`):** Omits `REQUEST_INSTALL_PACKAGES` and all in-app APK installation code (`app/src/play/`). CI verifies that the merged `playRelease` manifest never declares `REQUEST_INSTALL_PACKAGES`. Shared `.apk` links open the temporary relay install page in the browser or share the file instead.
+
+Both flavors keep `applicationId = "org.sheprd.remote"` (`.debug` on debug builds) so Play Store uploads, FCM `google-services.json`, and `sheprd-push-relay` attestation stay compatible.
+
+## Over-the-air builds
+
+`just android-ota` builds the `direct` APK (`debug` by default, or signed `release` when `ANDROID_KEYSTORE_*` env vars are set) with a monotonically increasing `versionCode` (`UTC epoch / 10`, matching CI) and runs `sheprd phone share` on the `.apk`:
+
+- **Inside Sheprd (paired Android phone):** Tap the `sheprd://file/...apk` chat link, then **Download & Install**. On `direct` builds, the APK downloads directly over your paired, end-to-end encrypted connection (LAN, Tailscale, or Noise+ML-KEM relay tunnel) and installs via Android's package installer after a one-time "Allow app installs" toggle.
+- **In a browser (unpaired Android phone or Play Store build):** When this computer listens on a relay with `--install-links on`, `sheprd phone share` also prints a 1-hour `https://<relay>/install/...` page that downloads `app.apk` directly in Chrome. Unlike paired sessions, a relay install link carries the APK in the clear while it is open.
+- **Signing note:** Android only upgrades an app in place when both `applicationId` and the signing certificate match. Local debug builds (`org.sheprd.remote.debug`) install side-by-side with release / Google Play builds (`org.sheprd.remote`).
 
 ## Push Relay Setup (Dual APNs + FCM)
 

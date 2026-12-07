@@ -1,6 +1,8 @@
 package org.sheprd.remote.ui.chat
 
 import android.net.Uri
+import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -75,7 +77,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,11 +93,13 @@ import org.sheprd.model.AgentMessage
 import org.sheprd.model.ChatCommand
 import org.sheprd.model.ChatTurns
 import org.sheprd.model.EntryKind
+import org.sheprd.model.NextStep
 import org.sheprd.model.OptionCategory
 import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PlanStatus
 import org.sheprd.model.ScreenEffect
+import org.sheprd.model.SharedFileLink
 import org.sheprd.model.ToolContent
 import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
@@ -100,6 +108,7 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.WorkingOrbit
+import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -136,10 +145,44 @@ fun ChatScreen(
     var showSessionSheet by remember { mutableStateOf(false) }
     var showActivityPanel by remember { mutableStateOf(false) }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
+    var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     var draft by remember { mutableStateOf("") }
     var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
     var sendError by remember { mutableStateOf<String?>(null) }
+    val composerFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+
+    // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
+    fun submit(text: String, uris: List<Uri>, onSent: () -> Unit) {
+        sending = true
+        sendError = null
+        scope.launch {
+            val err = if (transcript?.readOnly == true) {
+                fleet.sendTermPaste(key, text)
+                fleet.sendTermKeys(key, listOf("Enter"))
+                null
+            } else {
+                val imgs = uris.mapNotNull { u ->
+                    runCatching { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()
+                }
+                fleet.uploadAndPrompt(key, text, imgs)
+            }
+            if (err == null) {
+                onSent()
+            } else {
+                sendError = err
+            }
+            sending = false
+        }
+    }
+
+    val dismissedNext = NextStepDismissals.of(key)
+    val composerEmpty = draft.isBlank() && pickedImages.isEmpty()
+    val nextStep = remember(transcript, composerEmpty, dismissedNext) {
+        NextStep.shown(transcript, composerEmpty = composerEmpty, dismissedEntry = dismissedNext)
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(maxItems = 4),
@@ -270,6 +313,14 @@ fun ChatScreen(
                                     onQuickReply = { reply ->
                                         scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) }
                                     },
+                                    onOpenLink = { url ->
+                                        val shared = SharedFileLink.parse(url)
+                                        if (shared != null) {
+                                            activeSharedFile = shared
+                                        } else {
+                                            openWebLink(context, url, settings.linkOpening)
+                                        }
+                                    },
                                 )
                             }
 
@@ -344,6 +395,28 @@ fun ChatScreen(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    val shownNext = nextStep?.takeUnless { sending }
+                    if (shownNext != null) {
+                        NextStepPill(
+                            text = shownNext.text,
+                            onSend = {
+                                if (settings.haptics) {
+                                    view.performHapticFeedback(
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) HapticFeedbackConstants.CONFIRM
+                                        else HapticFeedbackConstants.VIRTUAL_KEY,
+                                    )
+                                }
+                                submit(shownNext.text, emptyList()) { NextStepDismissals.dismiss(key, shownNext.entry) }
+                            },
+                            onEdit = {
+                                draft = shownNext.text
+                                composerFocus.requestFocus()
+                                keyboard?.show()
+                            },
+                            onDismiss = { NextStepDismissals.dismiss(key, shownNext.entry) },
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
                     if (pickedImages.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("${pickedImages.size} photo(s) ready", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -359,12 +432,24 @@ fun ChatScreen(
                         OutlinedTextField(
                             value = draft,
                             onValueChange = { next ->
-                                draft = if (next.endsWith(" ")) settings.shortcuts.expand(next.dropLast(1)) + " " else next
+                                draft = if (next.endsWith(" ")) {
+                                    val (expanded, matchedId) = settings.shortcuts.expandWithMatch(next.dropLast(1))
+                                    if (matchedId != null) {
+                                        scope.launch {
+                                            fleet.repository.updateSettings { s ->
+                                                s.copy(shortcuts = s.shortcuts.recordingUse(matchedId, System.currentTimeMillis()))
+                                            }
+                                        }
+                                    }
+                                    "$expanded "
+                                } else {
+                                    next
+                                }
                             },
                             placeholder = { Text(if (transcript?.readOnly == true) "Send to terminal…" else "Message ${transcript?.agent ?: "agent"}…") },
                             maxLines = 5,
                             shape = MaterialTheme.shapes.large,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).focusRequester(composerFocus),
                         )
                         if (transcript?.answering == true && draft.isBlank()) {
                             FilledIconButton(
@@ -377,28 +462,9 @@ fun ChatScreen(
                             FilledIconButton(
                                 enabled = !sending && (draft.isNotBlank() || pickedImages.isNotEmpty()),
                                 onClick = {
-                                    val text = draft.trim()
-                                    val uris = pickedImages
-                                    sending = true
-                                    sendError = null
-                                    scope.launch {
-                                        val err = if (transcript?.readOnly == true) {
-                                            fleet.sendTermPaste(key, text)
-                                            fleet.sendTermKeys(key, listOf("Enter"))
-                                            null
-                                        } else {
-                                            val imgs = uris.mapNotNull { u ->
-                                                runCatching { context.contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull()
-                                            }
-                                            fleet.uploadAndPrompt(key, text, imgs)
-                                        }
-                                        if (err == null) {
-                                            draft = ""
-                                            pickedImages = emptyList()
-                                        } else {
-                                            sendError = err
-                                        }
-                                        sending = false
+                                    submit(draft.trim(), pickedImages) {
+                                        draft = ""
+                                        pickedImages = emptyList()
                                     }
                                 },
                             ) {
@@ -428,6 +494,15 @@ fun ChatScreen(
             onStopActivity = { callId -> scope.launch { fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)) } },
         )
     }
+
+    activeSharedFile?.let { shared ->
+        SharedFileSheet(
+            fleet = fleet,
+            deviceId = key.device,
+            file = shared,
+            onDismiss = { activeSharedFile = null },
+        )
+    }
 }
 
 @Composable
@@ -436,6 +511,7 @@ private fun TurnDocumentCard(
     promptsOnly: Boolean,
     onReplayEffect: (ScreenEffect) -> Unit,
     onQuickReply: (String) -> Unit,
+    onOpenLink: (String) -> Unit,
 ) {
     var toolsExpanded by remember { mutableStateOf(false) }
 
@@ -517,6 +593,7 @@ private fun TurnDocumentCard(
                     text = kind.text,
                     onReplayScreenEffect = onReplayEffect,
                     onSendQuickReply = onQuickReply,
+                    onOpenLink = onOpenLink,
                 )
 
                 is EntryKind.NoticeEntry -> Surface(

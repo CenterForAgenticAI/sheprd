@@ -1,5 +1,5 @@
 //! Text and image requests load a native page without selecting its tab.
-use super::{MAX_TEXT_JSON, bounded_text, page_tab};
+use super::{MAX_TEXT_JSON, bounded_text, no_pages, page_tab};
 use crate::window::main_window::MainWindow;
 use crate::{
     browser::{Tab, TabId},
@@ -67,6 +67,9 @@ pub(in crate::control::server::tabs) fn history(
     forward: bool,
     cx: &mut App,
 ) -> Response {
+    if !crate::browser::embedded() {
+        return no_pages();
+    }
     let tab = match page_tab(id, cx) {
         Ok(tab) => tab,
         Err(response) => return response,
@@ -96,6 +99,9 @@ pub(in crate::control::server::tabs) fn text(
     watches: &mut Watches,
     cx: &mut App,
 ) {
+    if !crate::browser::embedded() {
+        return incoming.respond(no_pages());
+    }
     let tab = match page_tab(id, cx) {
         Ok(tab) => tab,
         Err(response) => return incoming.respond(response),
@@ -153,8 +159,8 @@ pub(in crate::control::server::tabs) fn text(
     );
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(in crate::control::server::tabs) use picture::screenshot;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 mod picture;

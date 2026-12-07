@@ -14,10 +14,11 @@ mod agent_read;
 mod agent_skill;
 mod ago;
 mod app;
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 mod app_badge;
 mod app_icon;
 mod app_rename;
+mod auto_pull;
 mod automations;
 mod avatars;
 mod backdrop;
@@ -25,6 +26,7 @@ mod bell;
 mod browser;
 mod bundled;
 mod caffeine;
+mod capacity;
 mod caption;
 mod caret;
 mod changes_panel;
@@ -65,6 +67,7 @@ mod control;
 mod copy_mode;
 mod core_terminals;
 mod daemon;
+mod demo;
 mod device_tags;
 mod devices_overview;
 mod dialog_input;
@@ -86,6 +89,7 @@ mod group_terminals;
 mod herdr_settings;
 mod host_build;
 mod host_feed;
+mod host_setup;
 mod i18n;
 mod icon_font_notice;
 mod icons;
@@ -260,8 +264,9 @@ use sheprd_remote::sprites;
 
 pub(crate) use {
     actions::{
-        CheckForUpdates, Hide, HideOthers, Minimize, PlaySound, Quit, RunCommand, ShowAll,
-        ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, UpdateAllSheprd, ZoomWindow, bind_keys,
+        CheckForUpdates, Hide, HideOthers, Minimize, PlaySound, Quit, RunCommand, SetUpAllHosts,
+        ShowAll, ShowHerdrNotDetected, ShowLogs, ShowUpdatePreview, UpdateAllSheprd, ZoomWindow,
+        bind_keys,
     },
     app::open_additional_window,
     constants::{APP_VERSION, RELEASE_BUILD, TAB_HEIGHT, TAB_WIDTH, WINDOW_TITLE},

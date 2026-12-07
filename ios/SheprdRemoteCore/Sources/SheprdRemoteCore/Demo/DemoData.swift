@@ -67,7 +67,7 @@ public enum DemoData {
         {"type": "home", "home": {
           "api": 1, "computer": "Studio", "fingerprint": "\#(studio.fingerprint.hex)", "connected": true,
           "waiting": 1, "working": 2, "version": "demo",
-          "load": {"cores": 12, "cpu": 38, "load5_tenths": 31, "memory": 54},
+          "load": {"cores": 12, "cpu": 38, "load5_tenths": 31, "memory": 54, "memory_bytes": 68719476736},
           "workspaces": [
             {"id": "w1", "label": "forecast", "labels": ["Widgets"], "branch": "main", "cwd": "/Users/demo/forecast", "session": "default",
              "worktree": {"key": "/Users/demo/forecast/.git", "label": "forecast", "is_linked_worktree": false},
@@ -104,7 +104,7 @@ public enum DemoData {
     {"type": "home", "home": {
       "api": 1, "computer": "MacBook Air", "fingerprint": "\#(laptop.fingerprint.hex)", "connected": true,
       "waiting": 0, "working": 0, "version": "demo",
-      "load": {"cores": 8, "cpu": 12, "load5_tenths": 9, "memory": 41},
+      "load": {"cores": 8, "cpu": 12, "load5_tenths": 9, "memory": 41, "memory_bytes": 17179869184},
       "workspaces": [
         {"id": "w5", "label": "website", "branch": "main", "cwd": "/Users/demo/website", "session": "default",
          "worktree": {"key": "/Users/demo/website/.git", "label": "website", "is_linked_worktree": false},

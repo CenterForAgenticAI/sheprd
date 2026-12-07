@@ -35,6 +35,10 @@ pub enum HostCommand {
         tag: String,
         paused: bool,
     },
+    /// Pause or resume every saved remote device (leaving Local connected).
+    PauseAll {
+        paused: bool,
+    },
     /// Replace a host's tags; none clears them.
     Tag {
         id: String,
@@ -44,6 +48,8 @@ pub enum HostCommand {
     Update(Option<String>),
     /// Ask to update Sheprd across every connected machine and this computer.
     UpdateAll,
+    /// Open the window that sets up every other host like this computer.
+    Setup,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,7 +157,17 @@ pub(super) fn host(args: &mut Args) -> Result<HostCommand, CliError> {
         },
         Some(verb @ ("pause" | "resume")) => {
             let paused = verb == "pause";
-            if let Some(tag) = args.text_option("--tag")? {
+            let all = args.flag("--all");
+            let tag = args.text_option("--tag")?;
+            if all {
+                if tag.is_some() || args.optional_text()?.is_some() {
+                    return Err(CliError::MissingArgument {
+                        command: if paused { "host pause" } else { "host resume" },
+                        what: "HOST, --tag TAG, or --all",
+                    });
+                }
+                HostCommand::PauseAll { paused }
+            } else if let Some(tag) = tag {
                 HostCommand::PauseTag { tag, paused }
             } else {
                 HostCommand::Pause {
@@ -180,6 +196,7 @@ pub(super) fn host(args: &mut Args) -> Result<HostCommand, CliError> {
                 HostCommand::Update(host)
             }
         }
+        Some("setup") => HostCommand::Setup,
         _ => return Err(unknown("host", verb)),
     })
 }

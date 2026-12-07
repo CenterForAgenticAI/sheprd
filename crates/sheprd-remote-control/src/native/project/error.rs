@@ -8,6 +8,8 @@ pub(crate) enum Error {
     // keep-sorted start
     #[error("another project is still being made on this computer; try again shortly")]
     Busy,
+    #[error("demo mode does not create or clone projects")]
+    Demo,
     #[error("{name} already exists there")]
     Exists { name: String },
     #[error("git could not run on this computer")]
@@ -33,6 +35,7 @@ impl Error {
     pub(crate) fn status(&self) -> StatusCode {
         match self {
             Self::Busy => StatusCode::TOO_MANY_REQUESTS,
+            Self::Demo => StatusCode::FORBIDDEN,
             Self::Exists { .. } => StatusCode::CONFLICT,
             Self::Name | Self::Root | Self::Url => StatusCode::BAD_REQUEST,
             Self::Refused { .. } => StatusCode::UNPROCESSABLE_ENTITY,

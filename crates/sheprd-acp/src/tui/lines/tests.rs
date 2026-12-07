@@ -167,3 +167,52 @@ fn interaction_directives_keep_their_title_and_body_in_terminals() {
         "{shown:?}"
     );
 }
+
+#[test]
+fn a_suggested_next_message_is_never_shown_in_terminals() {
+    let entry = Entry {
+        id: EntryId(3),
+        kind: EntryKind::Agent {
+            text: "Tests pass.\n::next Commit and open a PR\n::next\n::nextish\n```\n::next In code\n```"
+                .to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    assert!(shown.contains(&"Tests pass."), "{shown:?}");
+    assert!(
+        !shown.iter().any(|line| line.contains("Commit")),
+        "{shown:?}"
+    );
+    assert!(!shown.contains(&"::next"), "{shown:?}");
+    // Not the directive, and code, stay as written.
+    assert!(shown.contains(&"::nextish"), "{shown:?}");
+    assert!(
+        shown.iter().any(|line| line.ends_with("::next In code")),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn directives_inside_tilde_and_longer_fences_stay_as_code() {
+    let entry = Entry {
+        id: EntryId(4),
+        kind: EntryKind::Agent {
+            text: "~~~text\n::next In tildes\n::wizz\n~~~\n````md\n```\n::next In four\n````\n::next Hidden"
+                .to_owned(),
+        },
+    };
+    let shown = plain(&super::entry(&entry, 60));
+    let shown: Vec<&str> = shown.iter().map(|line| line.trim()).collect();
+    for code in ["::next In tildes", "::wizz", "```", "::next In four"] {
+        assert!(
+            shown.iter().any(|line| line.ends_with(code)),
+            "{code} missing from {shown:?}"
+        );
+    }
+    assert!(!shown.iter().any(|line| line.contains("~~~")), "{shown:?}");
+    assert!(
+        !shown.iter().any(|line| line.contains("Hidden")),
+        "{shown:?}"
+    );
+}
