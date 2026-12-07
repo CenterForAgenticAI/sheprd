@@ -40,9 +40,11 @@ const LINUX_V10_PASSWORD: &[u8] = b"peanuts";
 /// How long a missing/timed-out browser keyring lookup is cached before
 /// retrying, so providers within one refresh share the miss while later
 /// refreshes pick up a newly started Secret Service or browser sign-in.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 pub(super) const MISSING_KEY_RETRY: Duration = Duration::from_secs(60);
 
 /// Result of querying the OS keyring for one browser's cookie key.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 #[derive(Clone)]
 pub(super) enum KeyLookup {
     Found(Zeroizing<[u8; 16]>),
@@ -55,6 +57,7 @@ pub(super) enum KeyLookup {
     Refused,
 }
 
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 impl KeyLookup {
     fn key(&self) -> Option<Zeroizing<[u8; 16]>> {
         match self {
@@ -165,6 +168,7 @@ impl CookieJar {
         self.keys.insert(browser, lookup);
     }
 
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     pub(super) fn resolve_cached(
         &mut self,
         browser: &'static str,
@@ -290,6 +294,7 @@ pub(super) fn matches_domain(host: &str, domain: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct BrowserSpec {
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     pub name: &'static str,
     pub directory: &'static str,
     /// Keychain service name on macOS and Secret Service item label on Linux.
@@ -414,6 +419,7 @@ pub(super) fn rank_secret_service_items(
 }
 
 struct Browser {
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
     spec: BrowserSpec,
     root: PathBuf,
 }
