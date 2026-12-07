@@ -90,9 +90,46 @@ pub(super) fn platform_has_weight(family: &str, weight: FontWeight) -> bool {
         .any(|face| (face.properties().weight.0 - weight.0).abs() < 50.0)
 }
 
-/// Only the macOS backend lists a family's faces by weight here, so other
-/// platforms report nothing rather than guess.
-#[cfg(not(target_os = "macos"))]
+/// Whether `family` has a face within half a step of `weight` in `fonts`.
+/// Returns `true` when `family` is absent so missing-family reporting stays
+/// separate, matching macOS.
+#[cfg(target_os = "linux")]
+pub(super) fn database_has_weight(
+    fonts: &fontdb::Database,
+    family: &str,
+    weight: FontWeight,
+) -> bool {
+    let target = fonts
+        .family_name(&super::fonts::fontdb_family(family))
+        .to_lowercase();
+    let mut found_family = false;
+    for face in fonts.faces() {
+        if !face
+            .families
+            .iter()
+            .any(|(name, _)| name.to_lowercase() == target)
+        {
+            continue;
+        }
+        found_family = true;
+        if (f32::from(face.weight.0) - weight.0).abs() < 50.0 {
+            return true;
+        }
+    }
+    // A missing family is reported on its own.
+    !found_family
+}
+
+/// Whether `family` has a face within half a step of `weight`. Loads the
+/// system font database once, so it must stay off the UI thread.
+#[cfg(target_os = "linux")]
+pub(super) fn platform_has_weight(family: &str, weight: FontWeight) -> bool {
+    database_has_weight(super::fonts::system_fonts(), family, weight)
+}
+
+/// Only the macOS and Linux backends list a family's faces by weight here, so
+/// other platforms report nothing rather than guess.
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
 pub(super) fn platform_has_weight(_family: &str, _weight: FontWeight) -> bool {
     true
 }

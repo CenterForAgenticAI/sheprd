@@ -11812,6 +11812,7 @@ dependencies = [
  "windows-result 0.100.0",
  "windows-sys 0.61.2",
  "winresource",
+ "x11rb",
  "zed-font-kit",
 ]
 
