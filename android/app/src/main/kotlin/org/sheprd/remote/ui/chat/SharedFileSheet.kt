@@ -355,7 +355,7 @@ fun SharedFileSheet(
                     Button(
                         enabled = !openingRelayLink && relayLink != null,
                         onClick = {
-                            relayLink?.let { openWebLink(context, it.page, LinkOpening.BROWSER) }
+                            relayLink?.let { openWebLink(context, it.page, LinkOpening.SYSTEM) }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
