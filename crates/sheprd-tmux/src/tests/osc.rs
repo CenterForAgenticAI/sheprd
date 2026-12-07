@@ -1,0 +1,39 @@
+use super::*;
+use sheprd_backend::{BlockedKind, ProgramState, ProgramStatus, SurfaceUpdate, Terminal};
+
+#[test]
+fn tmux_terminal_surfaces_osc_7501_and_answers_queries() {
+    let (cmd_tx, cmd_rx) = mpsc::sync_channel(8);
+    let (out_tx, out_rx) = mpsc::sync_channel(8);
+    let mut terminal = TmuxTerminal::for_test(cmd_tx, out_rx, Size::new(20, 4).unwrap());
+
+    out_tx
+        .send(control::Message::Bytes(
+            b"\x1b]7501;?\x1b\\\x1b]7501;state=blocked:kind=permission:app=codex\x07".to_vec(),
+        ))
+        .unwrap();
+
+    let updates = terminal.next(Duration::from_millis(20)).unwrap();
+    assert!(
+        updates.contains(&SurfaceUpdate::ProgramStatus(ProgramStatus {
+            app: Some("codex".into()),
+            id: None,
+            kind: Some(BlockedKind::Permission),
+            msg: None,
+            progress: None,
+            state: ProgramState::Blocked,
+            title: None,
+        }))
+    );
+
+    let reply = cmd_rx.try_recv().expect("expected OSC 7501 query reply");
+    match reply {
+        terminal::Command::Keys(bytes) => {
+            assert_eq!(
+                String::from_utf8(bytes).unwrap(),
+                "\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\"
+            );
+        }
+        terminal::Command::Resize(_) => panic!("expected key reply"),
+    }
+}

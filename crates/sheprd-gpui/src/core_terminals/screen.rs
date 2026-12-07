@@ -118,6 +118,15 @@ impl Pending {
             SurfaceUpdate::Graphics(scene) => self.graphics = Some(scene.placements.into()),
             SurfaceUpdate::KeyReporting(keys) => self.keys = Some(keys),
             SurfaceUpdate::MouseReporting(reporting) => self.mouse_reporting = Some(reporting),
+            // OSC 7 / 9 / 9;4 / 133 / 777 / 7501 / 7577 are produced by
+            // `sheprd-terminal` and handled by owning backends (e.g. tmux/rex);
+            // the GPUI view does not paint them separately yet.
+            SurfaceUpdate::Cwd(_)
+            | SurfaceUpdate::Notification(_)
+            | SurfaceUpdate::ProgramStatus(_)
+            | SurfaceUpdate::Progress(_)
+            | SurfaceUpdate::Prompt(_)
+            | SurfaceUpdate::Resume(_) => {}
             SurfaceUpdate::Rows { cursor, rows } => {
                 if let Some(frame) = self.full_frame.as_mut() {
                     patch_rows(frame, rows);

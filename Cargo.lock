@@ -11781,6 +11781,7 @@ dependencies = [
  "sheprd-relay-directory",
  "sheprd-remote",
  "sheprd-remote-control",
+ "sheprd-rex",
  "sheprd-session",
  "sheprd-terminal",
  "sheprd-tmux",
@@ -12162,6 +12163,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "sheprd-rex"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sheprd-backend",
+ "sheprd-session",
+ "sheprd-terminal",
+ "thiserror 2.0.21",
+ "tracing",
+ "tungstenite 0.30.0",
+ "url",
+]
+
+[[package]]
 name = "sheprd-session"
 version = "0.1.0"
 dependencies = [
@@ -12211,6 +12227,8 @@ dependencies = [
  "alacritty_terminal",
  "base64 0.23.1",
  "flate2",
+ "percent-encoding",
+ "sha2 0.11.1",
  "sheprd-backend",
  "sheprd-protocol",
  "thiserror 2.0.21",

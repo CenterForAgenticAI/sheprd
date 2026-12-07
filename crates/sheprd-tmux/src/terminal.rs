@@ -1,9 +1,10 @@
 use super::{
-    Error, HostCommand, Result, Tmux,
+    AgentReport, Error, HostCommand, Result, Tmux,
     control::{self, Message},
 };
 use sheprd_backend::{
-    ClientPaneInputEvent, History, HistoryAnswer, Role, Size, SurfaceUpdate, TerminalId,
+    AgentStatus, ClientPaneInputEvent, History, HistoryAnswer, ProgramState, ProgramStatus, Role,
+    Size, SurfaceUpdate, TerminalId,
 };
 use sheprd_terminal::{Emulator, Surface};
 use std::{
@@ -47,6 +48,9 @@ pub struct TmuxTerminal {
     /// The server this client attached, by its PID, and the session, asked
     /// whether the session ended when the client closes; none in tests.
     session: Option<Attached>,
+    /// Last OSC 7501 summary published to `SHEPRD_TMUX_REPORT` for this pane,
+    /// used to avoid redundant `tmux set-environment` calls.
+    last_published_status: Option<(AgentStatus, String, Option<String>)>,
 }
 
 struct Attached {
@@ -104,7 +108,10 @@ impl TmuxTerminal {
             .ok_or(Error::Invalid)?
             .to_owned();
         let server = server.parse::<u32>().map_err(|_| Error::Invalid)?;
-        let emulator = Emulator::new(size, tmux.scrollback);
+        let emulator = match role {
+            Role::Active => Emulator::new(size, tmux.scrollback).answering_status(),
+            Role::Observer => Emulator::new(size, tmux.scrollback),
+        };
         let history_limit = tmux.scrollback.min(100_000);
         let mut cmd = tmux.command();
         cmd.args(["-C", "attach-session", "-t", &target]);
@@ -235,6 +242,7 @@ impl TmuxTerminal {
             ended: false,
             pending_exit: None,
             session: None,
+            last_published_status: None,
         };
         sheprd_backend::Terminal::resize(&mut terminal, size)?;
         Ok(terminal)
@@ -251,12 +259,13 @@ impl TmuxTerminal {
             commands,
             output,
             wake: None,
-            emulator: Emulator::new(size, 100),
+            emulator: Emulator::new(size, 100).answering_status(),
             surface: Surface::default(),
             role: Role::Active,
             ended: false,
             pending_exit: None,
             session: None,
+            last_published_status: None,
         }
     }
 
@@ -329,6 +338,44 @@ impl TmuxTerminal {
         }
     }
 
+    fn publish_osc_status(&mut self, status: &ProgramStatus) {
+        if self.role != Role::Active || status.id.is_some() {
+            return;
+        }
+        // `sheprd-acp` publishes its own richer AgentReport (including pid and
+        // chat endpoint), so do not overwrite it with an OSC-only summary.
+        if matches!(status.app.as_deref(), Some("herdr-acp" | "sheprd-acp")) {
+            return;
+        }
+        let Some(attached) = &self.session else {
+            return;
+        };
+        if status.state == ProgramState::Clear {
+            if self.last_published_status.take().is_some() {
+                let _ = attached.tmux.report(&attached.id, None);
+            }
+            return;
+        }
+        let summary = (
+            status.state.to_agent_status(),
+            status.app.clone().unwrap_or_default(),
+            status.title.clone(),
+        );
+        if self.last_published_status.as_ref() == Some(&summary) {
+            return;
+        }
+        let report = AgentReport {
+            pid: 0,
+            status: summary.0,
+            display: summary.1.clone(),
+            title: summary.2.clone(),
+            endpoint: None,
+        };
+        if attached.tmux.report(&attached.id, Some(&report)).is_ok() {
+            self.last_published_status = Some(summary);
+        }
+    }
+
     fn keys(&mut self, bytes: Vec<u8>) -> Result<()> {
         if bytes.is_empty() {
             return Ok(());
@@ -367,7 +414,20 @@ impl sheprd_backend::Terminal for TmuxTerminal {
 
     fn next(&mut self, timeout: Duration) -> Result<Vec<SurfaceUpdate>> {
         self.drain_output(self.surface.timeout(timeout))?;
+        if self.role == Role::Active {
+            let replies = self.emulator.take_replies();
+            if !replies.is_empty() {
+                let _ = self.keys(replies);
+            }
+        }
         let mut updates = self.surface.updates(&mut self.emulator, self.ended);
+        let latest_status = updates.iter().rev().find_map(|update| match update {
+            SurfaceUpdate::ProgramStatus(status) => Some(status.clone()),
+            _ => None,
+        });
+        if let Some(status) = latest_status {
+            self.publish_osc_status(&status);
+        }
         if let Some(exit) = self.pending_exit.take() {
             updates.push(SurfaceUpdate::Ended(exit));
         }
