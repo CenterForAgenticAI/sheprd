@@ -273,6 +273,12 @@ pub(crate) fn open_waiting_click(cx: &mut App) {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn waiting_click_for_test(cx: &App) -> Option<TerminalId> {
+    cx.try_global::<Background>()
+        .and_then(|background| background.click.as_ref().map(|(id, _)| id.clone()))
+}
+
 fn open_in_a_window(terminal: &TerminalId, cx: &mut App) -> bool {
     let Some(window) = MainWindow::all(cx).into_iter().find(|window| {
         window

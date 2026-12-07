@@ -18,6 +18,8 @@ mod core;
 #[cfg(target_os = "linux")]
 mod freedesktop;
 mod post_helper;
+#[cfg(test)]
+pub(crate) use background::waiting_click_for_test;
 pub(crate) use background::{
     ServiceState, daemon_command, follow_settings, hold_posting, open_waiting_click, programs,
     refresh_service_state, service_state, sync_service,
@@ -96,6 +98,8 @@ pub(crate) struct Registry {
     shell: Option<toast::Shell>,
     #[cfg(windows)]
     toasts: toast::Toasts,
+    #[cfg(test)]
+    click_key: Option<String>,
 }
 
 impl Global for Registry {}
@@ -201,6 +205,11 @@ pub(crate) fn install_registry(cx: &mut App) {
     });
 }
 
+#[cfg(test)]
+pub(crate) fn set_click_key_for_test(key: String, cx: &mut App) {
+    cx.global_mut::<Registry>().click_key = Some(key);
+}
+
 /// Brings forward the window that posted `tag` and opens its target, as a
 /// click on the notification does; whether this app posted it recently, or
 /// it names an agent the daemon posted about while the app was closed. Only
@@ -236,6 +245,13 @@ fn open_with(tag: &str, unposted: Unposted, cx: &mut App) -> bool {
             return false;
         }
         let key = || {
+            #[cfg(test)]
+            if let Some(key) = cx
+                .try_global::<Registry>()
+                .and_then(|registry| registry.click_key.clone())
+            {
+                return Some(key);
+            }
             crate::preferences::state_dir()
                 .and_then(|dir| sheprd_notify::clicks::read(&sheprd_notify::clicks::key_path(&dir)))
         };

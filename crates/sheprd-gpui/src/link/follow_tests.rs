@@ -207,20 +207,110 @@ fn a_deferred_open_link_waits_for_local_connection_then_asks_to_open(
 }
 
 #[gpui::test]
-fn a_deferred_unsigned_notification_link_clears_quietly(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
-    cx.update(|window, cx| {
-        defer(
-            Link::Notification {
-                tag: "herdr:local:boot:w1:p1".into(),
-            },
-            cx,
-        );
-        view.update(cx, |view, cx| poll(view, window, cx));
-        assert!(cx.global::<Pending>().0.is_none());
+fn a_deferred_notification_link_verifies_signatures_and_opens_signed_agents(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::window::system_notifications;
+    use sheprd_backend::{AgentStatus, RunState, TerminalId, TerminalInfo};
+
+    let handle = cx.add_window(crate::sidebar::layout_tests::fixture_window);
+    let key = "a".repeat(64);
+    let other = TerminalId::new("t-1").unwrap();
+    let target = TerminalId::new("t-9").unwrap();
+    let signed = sheprd_notify::clicks::signed_tag(&key, &target);
+
+    cx.update(|cx| {
+        system_notifications::install_registry(cx);
+        system_notifications::set_click_key_for_test(key, cx);
     });
+
+    // Unsigned or forged tags are verified against the installed registry,
+    // rejected quietly, and never queued to open an agent.
+    for rejected in [
+        "herdr-core:t-9",
+        "herdr-core:t-9~0000",
+        "herdr:local:boot:w1:p1",
+    ] {
+        handle
+            .update(cx, |view, window, cx| {
+                defer(
+                    Link::Notification {
+                        tag: rejected.into(),
+                    },
+                    cx,
+                );
+                poll(view, window, cx);
+                assert!(cx.global::<Pending>().0.is_none());
+            })
+            .unwrap();
+        cx.run_until_parked();
+        handle
+            .update(cx, |view, _, cx| {
+                assert_eq!(view.local_error, None, "{rejected}");
+                assert_eq!(
+                    system_notifications::waiting_click_for_test(cx),
+                    None,
+                    "{rejected}"
+                );
+            })
+            .unwrap();
+    }
+
+    // A valid signed tag deferred at startup queues a waiting click while the
+    // window has not yet listed its core agents.
+    handle
+        .update(cx, |view, window, cx| {
+            defer(Link::Notification { tag: signed }, cx);
+            poll(view, window, cx);
+            assert!(cx.global::<Pending>().0.is_none());
+        })
+        .unwrap();
     cx.run_until_parked();
-    cx.update(|_, cx| {
-        assert_eq!(view.read(cx).local_error, None);
-    });
+    handle
+        .update(cx, |view, _, cx| {
+            assert_eq!(view.local_error, None);
+            assert_eq!(
+                system_notifications::waiting_click_for_test(cx),
+                Some(target.clone())
+            );
+        })
+        .unwrap();
+
+    // Once the window lists its core agents, the waiting click opens and
+    // activates the named agent pane.
+    let tab = crate::browser::TabId::test(2);
+    let info = |id: &TerminalId| TerminalInfo {
+        agent: AgentStatus::Blocked,
+        cwd: None,
+        foreground: None,
+        id: id.clone(),
+        labels: Default::default(),
+        name: None,
+        reporter: None,
+        state: RunState::Running,
+        title: None,
+    };
+    let mut panes = crate::core_terminals::panes::Panes::single(other.clone());
+    panes
+        .split(
+            &other,
+            crate::core_terminals::panes::Axis::Row,
+            target.clone(),
+        )
+        .unwrap();
+    handle
+        .update(cx, |view, _, _| {
+            view.core_terminals
+                .show_for_test(tab, panes, false, vec![info(&other), info(&target)]);
+            assert_eq!(view.core_terminals.active_terminal(tab), Some(&other));
+        })
+        .unwrap();
+    cx.update(system_notifications::open_waiting_click);
+    cx.run_until_parked();
+    handle
+        .update(cx, |view, _, cx| {
+            assert_eq!(system_notifications::waiting_click_for_test(cx), None);
+            assert_eq!(view.core_terminals.active_terminal(tab), Some(&target));
+        })
+        .unwrap();
 }
