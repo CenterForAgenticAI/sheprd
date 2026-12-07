@@ -30,6 +30,12 @@ pub(crate) const CONFIG_LEN: usize = 12;
 pub(crate) const FLAG_HEARTBEAT: u32 = 1;
 /// Hard cap on a single streamed JPEG payload (matches guest agents).
 pub(crate) const MAX_STREAM_JPEG_BYTES: usize = 4 << 20;
+/// Hard cap on announced screen pixel dimensions (matches `wire::MAX_PNG_DIMENSION`).
+const MAX_SCREEN_DIMENSION: u32 = 16_384;
+/// Hard cap on decoded stream JPEG pixel width/height and total pixels to
+/// prevent a compromised guest from pushing decompression-bomb JPEGs into the host.
+const MAX_STREAM_DIMENSION: u32 = 4_096;
+const MAX_STREAM_PIXELS: u64 = 4_096 * 2_560;
 
 /// Requested capture profile for a single viewer lease.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -93,7 +99,13 @@ pub(crate) fn decode_header(buf: &[u8; HEADER_LEN]) -> Result<FrameHeader, &'sta
     if jpeg_len > MAX_STREAM_JPEG_BYTES {
         return Err("stream frame exceeds size limit");
     }
-    if flags & FLAG_HEARTBEAT == 0 && (screen_w == 0 || screen_h == 0 || jpeg_len < 4) {
+    if flags & FLAG_HEARTBEAT == 0
+        && (screen_w == 0
+            || screen_h == 0
+            || screen_w > MAX_SCREEN_DIMENSION
+            || screen_h > MAX_SCREEN_DIMENSION
+            || jpeg_len < 4)
+    {
         return Err("invalid stream frame dimensions or length");
     }
     Ok(FrameHeader {
@@ -103,6 +115,23 @@ pub(crate) fn decode_header(buf: &[u8; HEADER_LEN]) -> Result<FrameHeader, &'sta
         flags,
         jpeg_len,
     })
+}
+
+/// Reads a JPEG's SOF header without decoding pixels and verifies its pixel
+/// dimensions are non-zero, within the announced screen bounds, and below the
+/// host decompression-bomb cap.
+pub(crate) fn validate_jpeg_dimensions(jpeg: &[u8], screen: (u32, u32)) -> Option<(u32, u32)> {
+    let (w, h) =
+        image::ImageReader::with_format(std::io::Cursor::new(jpeg), image::ImageFormat::Jpeg)
+            .into_dimensions()
+            .ok()?;
+    let max_w = screen.0.min(MAX_STREAM_DIMENSION);
+    let max_h = screen.1.min(MAX_STREAM_DIMENSION);
+    if w == 0 || h == 0 || w > max_w || h > max_h || u64::from(w) * u64::from(h) > MAX_STREAM_PIXELS
+    {
+        return None;
+    }
+    Some((w, h))
 }
 
 /// Most recent decoded frame published by a guest push stream.
@@ -617,16 +646,23 @@ fn run_reader(
         if jpeg.len() < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 {
             continue;
         }
+        let Some((encoded_width, _)) =
+            validate_jpeg_dimensions(&jpeg, (header.screen_w, header.screen_h))
+        else {
+            shared.shutdown();
+            set_status(
+                &shared,
+                StreamStatus::Failed("stream frame dimensions exceed safe bounds".into()),
+                &wake,
+            );
+            return;
+        };
 
         seq = seq.wrapping_add(1);
         let spec = *shared
             .desired
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let encoded_width =
-            image::ImageReader::with_format(std::io::Cursor::new(&jpeg), image::ImageFormat::Jpeg)
-                .into_dimensions()
-                .map_or(spec.width, |(w, _)| w);
         let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg.clone()));
         let frame = Arc::new(StreamFrame {
             hash: format!("{:016x}", header.hash),
@@ -724,5 +760,56 @@ mod tests {
         raw[20..24].copy_from_slice(&0u32.to_be_bytes());
         raw[24..28].copy_from_slice(&(MAX_STREAM_JPEG_BYTES as u32 + 1).to_be_bytes());
         assert!(decode_header(&raw).is_err());
+
+        // Oversized screen dimensions are rejected.
+        raw[4..8].copy_from_slice(&(MAX_SCREEN_DIMENSION + 1).to_be_bytes());
+        raw[24..28].copy_from_slice(&128u32.to_be_bytes());
+        assert!(decode_header(&raw).is_err());
+    }
+
+    #[test]
+    fn rejects_stream_jpegs_exceeding_screen_or_decoder_bounds() {
+        use image::{RgbImage, codecs::jpeg::JpegEncoder};
+
+        let mut base = Vec::new();
+        JpegEncoder::new_with_quality(&mut base, 50)
+            .encode_image(&RgbImage::new(320, 200))
+            .expect("encode base jpeg");
+        assert_eq!(
+            validate_jpeg_dimensions(&base, (1440, 900)),
+            Some((320, 200))
+        );
+
+        // Patch the real SOF0 marker dimensions to test oversized JPEGs without allocating pixels.
+        let sof_pos = base
+            .windows(2)
+            .position(|w| w == [0xff, 0xc0])
+            .expect("SOF0 marker");
+        let patched = |w: u16, h: u16| -> Vec<u8> {
+            let mut buf = base.clone();
+            buf[sof_pos + 5..sof_pos + 7].copy_from_slice(&h.to_be_bytes());
+            buf[sof_pos + 7..sof_pos + 9].copy_from_slice(&w.to_be_bytes());
+            buf
+        };
+
+        assert_eq!(
+            validate_jpeg_dimensions(&patched(960, 600), (1440, 900)),
+            Some((960, 600))
+        );
+        // Exceeds announced screen dimensions.
+        assert_eq!(
+            validate_jpeg_dimensions(&patched(1600, 900), (1440, 900)),
+            None
+        );
+        // Decompression bomb exceeding host cap even if screen claims large size.
+        assert_eq!(
+            validate_jpeg_dimensions(&patched(8000, 8000), (16000, 16000)),
+            None
+        );
+        // Exceeds total pixel budget (4096 * 4096 > 4096 * 2560).
+        assert_eq!(
+            validate_jpeg_dimensions(&patched(4096, 4096), (5120, 5120)),
+            None
+        );
     }
 }

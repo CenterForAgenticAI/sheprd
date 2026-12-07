@@ -94,6 +94,9 @@ pub(crate) fn transcode_jpeg(
             jpeg: None,
         });
     }
+    if crate::machine::stream::validate_jpeg_dimensions(source_jpeg, screen).is_none() {
+        return Err(Error::NotPng);
+    }
     let decoded = image::load_from_memory_with_format(source_jpeg, ImageFormat::Jpeg)
         .map_err(Error::Decode)?
         .into_rgb8();
