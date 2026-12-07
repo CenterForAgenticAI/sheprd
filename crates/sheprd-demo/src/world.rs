@@ -2,28 +2,24 @@
 //! clients opened on them. Every request is answered from here, and every
 //! effect it would have had goes to the journal instead.
 
+mod stream;
+
+pub(crate) use stream::{Outbox, send};
+
 use crate::{
     journal::{Effect, Journal},
     script::{self, Agent, Changed, Line, Shell},
 };
 use serde_json::{Value, json};
-use sheprd_core_client::frame::{self, Kind};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::mpsc::{SyncSender, TrySendError},
+use sheprd_core_client::frame::Kind;
+use std::collections::BTreeMap;
+use stream::{
+    FlushOutcome, MAX_CREDIT, RECOVERY_CHUNK, SendStatus, Sink, flush_pending_notice, try_send,
 };
-
-/// Initial credit granted to each newly opened stream (matches `sheprd-core-client`).
-const INITIAL_CREDIT: i64 = 256 * 1024;
-/// Upper bound on accumulated credit so arithmetic never overflows.
-const MAX_CREDIT: i64 = 8 << 20;
 
 /// The pid a chat's made-up `sheprd-acp` reports: above every system's
 /// largest (Linux allows at most 2^22, macOS 99,999), so it names no process.
 const NO_PROCESS: i32 = 1_999_999_999;
-
-/// Bytes queued for one connection's writer.
-pub(crate) type Outbox = SyncSender<Vec<u8>>;
 
 /// What a terminal pretends to run.
 #[derive(Clone, Debug)]
@@ -132,21 +128,6 @@ impl Term {
 fn short(path: &str) -> &str {
     let mut cuts = path.rmatch_indices('/').map(|(at, _)| at);
     cuts.nth(1).map_or(path, |at| &path[at + 1..])
-}
-
-/// A stream a client opened: the events, or one terminal's screen.
-struct Sink {
-    conn: u64,
-    channel: u32,
-    out: Outbox,
-    /// The terminal it shows; `None` for the event stream.
-    terminal: Option<String>,
-    /// Remaining byte credit for this stream.
-    credit: i64,
-    /// Terminal stream needs a fresh repaint once credit is replenished.
-    pending_repaint: bool,
-    /// Terminals whose events were dropped while the outbox was full.
-    missed_terminals: BTreeSet<String>,
 }
 
 /// Why a request was refused, as herdr-core words it.
@@ -274,15 +255,8 @@ impl World {
             }
             "events.subscribe" => {
                 let channel = caller.open();
-                self.sinks.push(Sink {
-                    conn: caller.conn,
-                    channel,
-                    out: caller.out.clone(),
-                    terminal: None,
-                    credit: INITIAL_CREDIT,
-                    pending_repaint: false,
-                    missed_terminals: BTreeSet::new(),
-                });
+                self.sinks
+                    .push(Sink::new(caller.conn, channel, caller.out.clone(), None));
                 let terminals: Vec<Value> = self.terms.iter().map(Term::record).collect();
                 Ok(json!({"channel": channel, "seq": self.seq, "terminals": terminals}))
             }
@@ -346,15 +320,12 @@ impl World {
         let record = term.record();
         let address = term.address.clone();
         let channel = caller.open();
-        self.sinks.push(Sink {
-            conn: caller.conn,
+        self.sinks.push(Sink::new(
+            caller.conn,
             channel,
-            out: caller.out.clone(),
-            terminal: Some(address),
-            credit: INITIAL_CREDIT,
-            pending_repaint: false,
-            missed_terminals: BTreeSet::new(),
-        });
+            caller.out.clone(),
+            Some(address),
+        ));
         Ok(json!({"channel": channel, "terminal": record}))
     }
 
@@ -688,6 +659,7 @@ impl World {
     pub(crate) fn credit(&mut self, conn: u64, channel: u32, bytes: u32) {
         let mut repaint_terminal = None;
         let mut flush_missed = false;
+        let mut needs_snapshot = false;
         for sink in &mut self.sinks {
             if sink.conn == conn && sink.channel == channel {
                 sink.credit = (sink.credit + i64::from(bytes)).min(MAX_CREDIT);
@@ -695,29 +667,39 @@ impl World {
                     sink.pending_repaint = false;
                     repaint_terminal = sink.terminal.clone();
                 }
-                if sink.terminal.is_none() && !sink.missed_terminals.is_empty() && sink.credit > 0 {
+                if sink.terminal.is_none()
+                    && (sink.has_pending_notice() || !sink.missed_terminals.is_empty())
+                    && sink.credit > 0
+                {
                     flush_missed = true;
+                    needs_snapshot = !sink.missed_terminals.is_empty();
                 }
                 break;
             }
         }
         if flush_missed {
-            let notice_bytes = self.missed_notice_bytes();
+            let notice_bytes = needs_snapshot.then(|| self.missed_notice_bytes());
             self.sinks.retain_mut(|sink| {
                 if sink.conn != conn || sink.channel != channel {
                     return true;
                 }
-                if sink.credit < notice_bytes.len() as i64 {
-                    return true;
-                }
-                match try_send(&sink.out, sink.channel, Kind::Data, &notice_bytes) {
-                    SendStatus::Sent => {
-                        sink.credit -= notice_bytes.len() as i64;
+                loop {
+                    if !sink.has_pending_notice() {
+                        if sink.missed_terminals.is_empty() {
+                            return true;
+                        }
+                        let Some(bytes) = &notice_bytes else {
+                            return true;
+                        };
+                        sink.pending_notice.clone_from(bytes);
+                        sink.pending_offset = 0;
                         sink.missed_terminals.clear();
-                        true
                     }
-                    SendStatus::Full => true,
-                    SendStatus::Disconnected => false,
+                    match flush_pending_notice(sink) {
+                        FlushOutcome::Complete => continue,
+                        FlushOutcome::Pending => return true,
+                        FlushOutcome::Disconnected => return false,
+                    }
                 }
             });
         }
@@ -835,37 +817,60 @@ impl World {
             if sink.terminal.is_some() {
                 return true;
             }
-            if !sink.missed_terminals.is_empty()
-                && let Some(notice_bytes) = &notice_bytes
-            {
-                if sink.credit < notice_bytes.len() as i64 {
-                    if let Some(addr) = terminal {
-                        sink.missed_terminals.insert(addr.to_owned());
+            loop {
+                if !sink.has_pending_notice() {
+                    if sink.missed_terminals.is_empty() {
+                        break;
                     }
-                    missed += 1;
-                    return true;
+                    let Some(notice_bytes) = &notice_bytes else {
+                        break;
+                    };
+                    sink.pending_notice.clone_from(notice_bytes);
+                    sink.pending_offset = 0;
+                    sink.missed_terminals.clear();
                 }
-                match try_send(&sink.out, sink.channel, Kind::Data, notice_bytes) {
-                    SendStatus::Sent => {
-                        sink.credit -= notice_bytes.len() as i64;
-                        sink.missed_terminals.clear();
-                    }
-                    SendStatus::Full => {
+                match flush_pending_notice(sink) {
+                    FlushOutcome::Complete => continue,
+                    FlushOutcome::Pending => {
                         if let Some(addr) = terminal {
                             sink.missed_terminals.insert(addr.to_owned());
                         }
                         missed += 1;
                         return true;
                     }
-                    SendStatus::Disconnected => return false,
+                    FlushOutcome::Disconnected => return false,
                 }
             }
-            if sink.credit < bytes.len() as i64 {
+            if sink.credit <= 0 {
                 if let Some(addr) = terminal {
                     sink.missed_terminals.insert(addr.to_owned());
                 }
                 missed += 1;
                 return true;
+            }
+            if bytes.len() as i64 > sink.credit || bytes.len() > RECOVERY_CHUNK {
+                sink.pending_notice.clone_from(&bytes);
+                sink.pending_offset = 0;
+                match flush_pending_notice(sink) {
+                    FlushOutcome::Complete => {
+                        sent += 1;
+                        return true;
+                    }
+                    FlushOutcome::Pending if sink.pending_offset > 0 => {
+                        sent += 1;
+                        return true;
+                    }
+                    FlushOutcome::Pending => {
+                        sink.pending_notice.clear();
+                        sink.pending_offset = 0;
+                        if let Some(addr) = terminal {
+                            sink.missed_terminals.insert(addr.to_owned());
+                        }
+                        missed += 1;
+                        return true;
+                    }
+                    FlushOutcome::Disconnected => return false,
+                }
             }
             match try_send(&sink.out, sink.channel, Kind::Data, &bytes) {
                 SendStatus::Sent => {
@@ -910,30 +915,4 @@ impl World {
             }
         });
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SendStatus {
-    Sent,
-    Full,
-    Disconnected,
-}
-
-fn try_send(out: &Outbox, channel: u32, kind: Kind, payload: &[u8]) -> SendStatus {
-    let Ok(frame) = frame::encode(channel, kind, payload) else {
-        return SendStatus::Sent;
-    };
-    match out.try_send(frame) {
-        Ok(()) => SendStatus::Sent,
-        Err(TrySendError::Full(_)) => SendStatus::Full,
-        Err(TrySendError::Disconnected(_)) => SendStatus::Disconnected,
-    }
-}
-
-/// Queues a frame; false once the connection is gone.
-pub(crate) fn send(out: &Outbox, channel: u32, kind: Kind, payload: &[u8]) -> bool {
-    !matches!(
-        try_send(out, channel, kind, payload),
-        SendStatus::Disconnected
-    )
 }

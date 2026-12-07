@@ -155,7 +155,7 @@ impl Agent {
             Phase::Working => ("working", None, self.current()),
             Phase::Ended(Ending::Done) => ("done", None, "Finished".to_owned()),
             Phase::Ended(Ending::Idle) => ("idle", None, String::new()),
-            Phase::Ended(Ending::Failed) => ("failed", None, "Command failed (exit 1)".to_owned()),
+            Phase::Ended(Ending::Failed) => ("error", None, "Command failed (exit 1)".to_owned()),
             Phase::Ended(Ending::Permission) => (
                 "blocked",
                 Some("permission"),

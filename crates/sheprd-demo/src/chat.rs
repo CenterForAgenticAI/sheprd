@@ -106,8 +106,6 @@ pub(crate) struct Chat {
     finished: bool,
     /// Words streamed per clock tick (from `--tps`).
     words_per_tick: usize,
-    /// Forced state set by `sheprd demo set`, cleared on next prompt.
-    forced_state: Option<crate::spec::AgentState>,
     /// The status the terminal last reported, so a change made between
     /// ticks, such as a prompt, is reported on the next one.
     reported: serde_json::Value,
@@ -138,7 +136,6 @@ impl Chat {
             turn_started: 0,
             finished: false,
             words_per_tick: WORDS_PER_TICK,
-            forced_state: None,
             reported: serde_json::Value::Null,
         };
         for (prompt, steps) in chat.story.history() {
@@ -171,28 +168,52 @@ impl Chat {
         self.words_per_tick = words.max(1);
     }
 
-    /// Forces the chat into `state` (for `sheprd demo set`).
+    fn resolve_pending_permissions(&mut self) {
+        for permission in self.transcript.permissions.clone() {
+            self.apply(Change::PermissionResolved { id: permission.id });
+        }
+    }
+
+    /// Forces the chat into `state` (for `sheprd demo set`), keeping the chat
+    /// transcript and terminal status synchronized.
     pub(crate) fn set_state(&mut self, state: crate::spec::AgentState) {
         match state {
             crate::spec::AgentState::Working => {
-                self.forced_state = Some(state);
-                self.finished = false;
-                if self.doing.is_none() {
+                self.resolve_pending_permissions();
+                if matches!(self.doing, Some(Doing::Asking { .. })) {
+                    self.doing = None;
+                }
+                if self.turn_started == 0 {
                     let (_, steps) = self.story.opening();
                     self.begin(steps);
+                } else {
+                    if self.doing.is_none() && self.steps.is_empty() {
+                        self.steps = self.story.opening().1.into();
+                    }
+                    if self.transcript.status != Status::Working {
+                        self.apply(Change::Status {
+                            status: Status::Working,
+                        });
+                    }
                 }
             }
             crate::spec::AgentState::Blocked => {
-                self.forced_state = None;
                 self.finished = false;
                 if self.turn_started == 0 {
                     let (prompt, steps) = self.story.opening();
                     self.user(&prompt);
                     self.begin(steps);
-                } else if self.steps.is_empty() {
-                    self.steps.push_back(Step::Say(
-                        "Permission granted — verification command succeeded.",
-                    ));
+                } else {
+                    if self.steps.is_empty() {
+                        self.steps.push_back(Step::Say(
+                            "Permission granted — verification command succeeded.",
+                        ));
+                    }
+                    if self.transcript.status != Status::Working {
+                        self.apply(Change::Status {
+                            status: Status::Working,
+                        });
+                    }
                 }
                 if !matches!(self.doing, Some(Doing::Asking { .. })) {
                     self.start(Step::Ask {
@@ -201,47 +222,72 @@ impl Chat {
                 }
             }
             crate::spec::AgentState::Done => {
-                self.forced_state = Some(state);
-                self.doing = None;
-                self.steps.clear();
-                self.turn_started = 0;
-                self.finished = true;
+                self.resolve_pending_permissions();
+                if self.turn_started > 0 {
+                    self.end_turn(TurnEnd::Done);
+                } else {
+                    self.doing = None;
+                    self.steps.clear();
+                    self.finished = true;
+                    if self.transcript.turn.is_some() {
+                        self.apply(Change::Turn { turn: None });
+                    }
+                    if self.transcript.status != Status::Idle {
+                        self.apply(Change::Status {
+                            status: Status::Idle,
+                        });
+                    }
+                }
             }
-            crate::spec::AgentState::Idle | crate::spec::AgentState::Failed => {
-                self.forced_state = Some(state);
-                self.doing = None;
-                self.steps.clear();
-                self.turn_started = 0;
+            crate::spec::AgentState::Idle => {
+                self.resolve_pending_permissions();
+                if self.turn_started > 0 {
+                    self.end_turn(TurnEnd::Cancelled);
+                } else {
+                    self.doing = None;
+                    self.steps.clear();
+                    if self.transcript.turn.is_some() {
+                        self.apply(Change::Turn { turn: None });
+                    }
+                    if self.transcript.status != Status::Idle {
+                        self.apply(Change::Status {
+                            status: Status::Idle,
+                        });
+                    }
+                }
                 self.finished = false;
+            }
+            crate::spec::AgentState::Failed => {
+                self.resolve_pending_permissions();
+                if self.turn_started > 0 {
+                    self.end_turn(TurnEnd::Failed);
+                } else {
+                    self.doing = None;
+                    self.steps.clear();
+                    if self.transcript.turn.is_some() {
+                        self.apply(Change::Turn { turn: None });
+                    }
+                }
+                self.finished = false;
+                self.apply(Change::Status {
+                    status: Status::Failed {
+                        message: "Turn failed".to_owned(),
+                    },
+                });
             }
         }
         self.reported = self.status();
     }
 
-    /// The OSC 7501 status the agent's terminal reports: working while a
-    /// turn runs, blocked while it asks, done once a turn ended unread.
+    /// The OSC 7501 status the agent's terminal reports: derived directly from
+    /// the transcript and active turn so chat and sidebar views always agree.
     pub(crate) fn status(&self) -> serde_json::Value {
         let app = self.story.app();
         let title = self.story.title();
-        if let Some(forced) = self.forced_state {
-            return match forced {
-                crate::spec::AgentState::Working => {
-                    serde_json::json!({"app": app, "state": "working", "msg": "", "title": title})
-                }
-                crate::spec::AgentState::Blocked => serde_json::json!({
-                    "app": app, "state": "blocked", "kind": "permission",
-                    "msg": "Waiting for permission", "title": title,
-                }),
-                crate::spec::AgentState::Done => {
-                    serde_json::json!({"app": app, "state": "done", "msg": "Finished", "title": title})
-                }
-                crate::spec::AgentState::Idle => {
-                    serde_json::json!({"app": app, "state": "idle", "msg": "", "title": title})
-                }
-                crate::spec::AgentState::Failed => {
-                    serde_json::json!({"app": app, "state": "failed", "msg": "Turn failed", "title": title})
-                }
-            };
+        if matches!(self.transcript.status, Status::Failed { .. }) {
+            return serde_json::json!({
+                "app": app, "state": "error", "msg": "Turn failed", "title": title,
+            });
         }
         match &self.doing {
             Some(Doing::Asking { .. }) => serde_json::json!({
@@ -249,6 +295,9 @@ impl Chat {
                 "msg": "Waiting for permission", "title": title,
             }),
             Some(_) => {
+                serde_json::json!({"app": app, "state": "working", "msg": "", "title": title})
+            }
+            None if self.turn_started > 0 => {
                 serde_json::json!({"app": app, "state": "working", "msg": "", "title": title})
             }
             None if self.finished => {
@@ -329,7 +378,6 @@ impl Chat {
 
     /// Text the terminal was sent, as `terminal.send` gives it: a prompt.
     pub(crate) fn prompt(&mut self, text: &str) {
-        self.forced_state = None;
         self.user(text);
         let steps = self.story.reply(text);
         if self.turn_started > 0 {
@@ -563,7 +611,6 @@ impl Chat {
                     format!("Would have answered {option:?} to {agent}'s permission request"),
                 );
                 if matches!(self.doing, Some(Doing::Asking { id }) if id == permission) {
-                    self.forced_state = None;
                     self.apply(Change::PermissionResolved { id: permission });
                     self.doing = None;
                     if option == "reject" {

@@ -716,4 +716,143 @@ fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
         AgentStatus::Blocked,
         "blocked chat must resume after permission is granted"
     );
+
+    // Forced chat states must keep the attached transcript and terminal status synchronized.
+    let mut transcript = transcript;
+    let drain_changes =
+        |stream: &mut std::os::unix::net::UnixStream,
+         transcript: &mut sheprd_chat_protocol::Transcript,
+         until: fn(&sheprd_chat_protocol::Transcript) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !until(transcript) {
+                assert!(
+                    Instant::now() < deadline,
+                    "transcript never reached target state"
+                );
+                if let ServerMessage::Change { change, .. } = read_frame(stream).unwrap().unwrap() {
+                    transcript.apply(&change).unwrap();
+                }
+            }
+        };
+
+    // Setting Done ends the active turn and sets transcript status to Idle.
+    assert_eq!(server.set_agent_state("codex", AgentState::Done), 1);
+    drain_changes(&mut stream, &mut transcript, |t| {
+        t.turn.is_none() && t.status == sheprd_chat_protocol::Status::Idle
+    });
+    assert_eq!(backend.terminals().unwrap()[0].agent, AgentStatus::Done);
+
+    // Setting Failed updates transcript status to Failed and terminal status to Error.
+    assert_eq!(server.set_agent_state("codex", AgentState::Failed), 1);
+    drain_changes(&mut stream, &mut transcript, |t| {
+        matches!(t.status, sheprd_chat_protocol::Status::Failed { .. })
+    });
+    let raw_failed = Core::connect(&endpoint).unwrap().list(false).unwrap();
+    assert_eq!(
+        raw_failed.terminals[0].status.as_ref().map(|s| s.state),
+        Some(wire::StatusState::Error)
+    );
+
+    // Setting Working starts a turn that transitions cleanly to Done once it finishes.
+    assert_eq!(server.set_agent_state("codex", AgentState::Working), 1);
+    drain_changes(&mut stream, &mut transcript, |t| {
+        t.status == sheprd_chat_protocol::Status::Working
+    });
+    assert_eq!(backend.terminals().unwrap()[0].agent, AgentStatus::Working);
+    for _ in 0..400 {
+        server.tick(1);
+        if backend.terminals().unwrap()[0].agent == AgentStatus::Done {
+            break;
+        }
+    }
+    assert_eq!(
+        backend.terminals().unwrap()[0].agent,
+        AgentStatus::Done,
+        "forced Working chat must transition to Done when its turn ends"
+    );
+    drain_changes(&mut stream, &mut transcript, |t| {
+        t.turn.is_none() && t.status == sheprd_chat_protocol::Status::Idle
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn oversized_missed_recovery_streams_in_chunks_without_stalling() {
+    let dir = tempfile::tempdir().unwrap();
+    // 10 agents × 32 KiB task text makes the `missed` snapshot > 320 KiB,
+    // exceeding the 256 KiB initial stream credit window.
+    let big_task = "t".repeat(32 * 1024);
+    let agents: Vec<AgentSpec> = (0..10)
+        .map(|i| AgentSpec {
+            kind: if i % 2 == 0 { "claude" } else { "codex" }.to_owned(),
+            task: format!("{i}-{big_task}"),
+            state: AgentState::Working,
+            chat: false,
+        })
+        .collect();
+    let spec = HostSpec {
+        name: "demo-large".to_owned(),
+        projects: vec![ProjectSpec {
+            name: "acme-api".to_owned(),
+            agents,
+        }],
+    };
+    let host = Host {
+        name: "demo-large".to_owned(),
+        scene: Scene::Custom(Box::new(spec)),
+        projects: dir.path().join("projects"),
+        chats: None,
+    };
+    let opts = LaunchOptions {
+        clock: ClockMode::Manual,
+        ..Default::default()
+    };
+    let socket = dir.path().join("core.sock");
+    let server = Server::new_with_options(&host, Journal::default(), &opts).unwrap();
+    server.listen(&socket).unwrap();
+    let endpoint = Endpoint {
+        socket,
+        session: "demo".into(),
+    };
+    let core = Core::connect(&endpoint).unwrap();
+    let mut sub = core.subscribe().unwrap();
+
+    // Emit enough events without reading so stream credit (256 KiB) is exhausted
+    // and `missed` recovery is queued.
+    for _ in 0..4 {
+        server.set_agent_state("all", AgentState::Done);
+        server.set_agent_state("all", AgentState::Working);
+    }
+
+    // Draining the subscription returns credit incrementally; the >320 KiB `missed`
+    // snapshot must stream cleanly in chunks and subsequent events must still arrive.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_missed = false;
+    while !saw_missed {
+        assert!(
+            Instant::now() < deadline,
+            "oversized missed recovery stalled without delivering Missed notice"
+        );
+        for notice in sub.next(Duration::from_millis(200)).unwrap() {
+            if let Notice::Missed { terminals, .. } = notice {
+                assert_eq!(terminals.len(), 10);
+                saw_missed = true;
+            }
+        }
+    }
+
+    // Trigger one more state change after recovery and ensure live events still flow.
+    server.set_agent_state("all", AgentState::Idle);
+    let mut saw_event = false;
+    while !saw_event {
+        assert!(
+            Instant::now() < deadline,
+            "subsequent events stalled after oversized missed recovery"
+        );
+        for notice in sub.next(Duration::from_millis(200)).unwrap() {
+            if matches!(notice, Notice::Event(_)) {
+                saw_event = true;
+            }
+        }
+    }
 }

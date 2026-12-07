@@ -434,8 +434,9 @@ pub(crate) fn launch_with(
     std::fs::write(profile.root.join("preset"), options.preset.name())?;
     let json = serde_json::to_string_pretty(options).map_err(std::io::Error::other)?;
     std::fs::write(profile.root.join("options.json"), json)?;
-    if let Some(reach) = phone {
-        profile.set_phone(reach)?;
+    match phone {
+        Some(reach) => profile.set_phone(reach)?,
+        None => profile.clear_phone()?,
     }
     let mut command = sheprd_client::new_command(std::env::current_exe()?);
     command.arg(FLAG).env_clear();
