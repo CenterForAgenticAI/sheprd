@@ -84,9 +84,30 @@ public struct TermEcho: Sendable {
         entries.removeAll()
     }
 
+    /// Cancels the last unsent entry when it is still queued, so a following
+    /// plain backspace removes an unsent character locally rather than
+    /// sending both. Returns whether a queued entry was removed.
+    @discardableResult
+    public mutating func cancelLastQueued(at now: Instant) -> Bool {
+        guard let last = entries.last, last.state == .queued else { return false }
+        entries.removeLast()
+        typedAt = now
+        return true
+    }
+
     /// A request failed: what followed it is dropped too.
     public mutating func clear() {
         entries.removeAll()
+    }
+
+    /// Whether a queued `key` is a single printable character that a
+    /// following plain backspace can cancel locally before it leaves.
+    public static func isCancellableKey(_ key: String) -> Bool {
+        if key.count == 1 { return true }
+        switch key {
+        case "space", "plus", "minus", "slash", "backtick": return true
+        default: return false
+        }
     }
 
     /// What a key in Herdr's syntax shows.
