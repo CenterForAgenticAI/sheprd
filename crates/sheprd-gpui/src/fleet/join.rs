@@ -393,10 +393,12 @@ async fn take_log(
     fleet: &str,
 ) -> Result<(), Error> {
     let mut ours = Vec::new();
+    let mut locators = Vec::new();
+    let mut pulled = sheprd_remote_control::control::fleet::sync::PageFrontier::default();
     for _ in 0..MAX_PARTS {
         let ask = Apply {
             fleet: Some(fleet.to_owned()),
-            heads: ours,
+            heads: pulled.heads(&ours, &locators),
             ..Apply::default()
         };
         let target = machine.target.clone();
@@ -407,6 +409,7 @@ async fn take_log(
             return Ok(());
         }
         let more = part.more;
+        pulled.record_encoded(&part.ops);
         let kept = applied(
             client,
             Apply {
@@ -421,6 +424,7 @@ async fn take_log(
             return Ok(());
         }
         ours = kept.heads;
+        locators = kept.locators;
     }
     Err(Error::TooLarge)
 }

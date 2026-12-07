@@ -1,5 +1,8 @@
 #![allow(clippy::unwrap_used)]
 
+#[cfg(target_os = "linux")]
+mod hud_linux;
+
 use super::*;
 use sheprd_chat_protocol::EntryId;
 use sheprd_control_protocol::protocol::modal::{CueKind, HudSpaces, ModalScope};
