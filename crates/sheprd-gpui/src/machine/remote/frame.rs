@@ -73,6 +73,49 @@ pub(crate) fn make_with_quality(
     })
 }
 
+/// Derives a lower-resolution / lower-quality JPEG from a higher-resolution
+/// guest-stream JPEG on the host so Eco mobile viewers never download
+/// desktop-sized frames while sharing a single guest capture.
+pub(crate) fn transcode_jpeg(
+    source_jpeg: &[u8],
+    screen: (u32, u32),
+    source_hash: &str,
+    width: u32,
+    quality: u8,
+    since: Option<&str>,
+) -> Result<Frame, Error> {
+    let quality = quality.clamp(20, 95);
+    let hash = format!("{source_hash}-{width}-{quality}");
+    if since == Some(hash.as_str()) {
+        return Ok(Frame {
+            hash,
+            width: screen.0,
+            height: screen.1,
+            jpeg: None,
+        });
+    }
+    let decoded = image::load_from_memory_with_format(source_jpeg, ImageFormat::Jpeg)
+        .map_err(Error::Decode)?
+        .into_rgb8();
+    let dims = decoded.dimensions();
+    let target = scaled_size(dims, width);
+    let scaled = if target == dims {
+        decoded
+    } else {
+        image::imageops::resize(&decoded, target.0, target.1, FilterType::Triangle)
+    };
+    let mut out = Vec::new();
+    JpegEncoder::new_with_quality(&mut out, quality)
+        .encode_image(&scaled)
+        .map_err(Error::Encode)?;
+    Ok(Frame {
+        hash,
+        width: screen.0,
+        height: screen.1,
+        jpeg: Some(out),
+    })
+}
+
 /// The size of a frame at most `width` wide of a screen of `full` pixels:
 /// never larger than the screen.
 fn scaled_size(full: (u32, u32), width: u32) -> (u32, u32) {

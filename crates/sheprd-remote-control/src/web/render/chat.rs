@@ -148,6 +148,7 @@ fn head(
                 @if let Some(m) = machine {
                     button type="button" class="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-raised border border-line text-xs shrink-0"
                         data-vm-toggle=(m.name)
+                        data-vm-host=(m.host_id.as_deref().unwrap_or(""))
                         data-vm-action-seq=(m.action_seq)
                         data-vm-action=(m.last_action.as_deref().unwrap_or(""))
                         aria-label={ "Show live session for " (m.name) } {

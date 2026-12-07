@@ -632,11 +632,11 @@ class FleetController(
         }.getOrNull()
     }
 
-    suspend fun loadMachineFrame(device: String, name: String, width: Int, quality: Int, since: String?): Result<MachineFrameResult> {
+    suspend fun loadMachineFrame(device: String, name: String, hostId: String?, width: Int, quality: Int, since: String?): Result<MachineFrameResult> {
         if (DemoData.owns(device)) return Result.failure(IllegalStateException("Demo mode"))
         return runCatching {
             val (client, bearer) = sessionFor(device)
-            client.getMachineFrame(name, width, quality, since, bearer)
+            client.getMachineFrame(name, hostId, width, quality, since, bearer)
         }
     }
 

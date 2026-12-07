@@ -76,6 +76,7 @@ final class LiveMachineStream {
     func fetchOnce(
         device: String,
         machineName: String,
+        hostId: String?,
         expanded: Bool,
         fleet: Fleet
     ) async -> UInt64? {
@@ -86,6 +87,7 @@ final class LiveMachineStream {
             let result = try await fleet.call(device) { client, token in
                 try await client.machineFrame(
                     name: machineName,
+                    hostId: hostId,
                     width: params.width,
                     quality: params.quality,
                     since: since,
@@ -117,6 +119,7 @@ final class LiveMachineStream {
     func run(
         device: String,
         machineName: String,
+        hostId: String?,
         expanded: Bool,
         settleBeforeSingleShot: Bool = false,
         fleet: Fleet
@@ -126,7 +129,7 @@ final class LiveMachineStream {
                 try? await Task.sleep(for: .milliseconds(220))
                 if Task.isCancelled { return }
             }
-            _ = await fetchOnce(device: device, machineName: machineName, expanded: expanded, fleet: fleet)
+            _ = await fetchOnce(device: device, machineName: machineName, hostId: hostId, expanded: expanded, fleet: fleet)
             return
         }
         while !Task.isCancelled {
@@ -136,6 +139,7 @@ final class LiveMachineStream {
             guard let delayMs = await fetchOnce(
                 device: device,
                 machineName: machineName,
+                hostId: hostId,
                 expanded: expanded,
                 fleet: fleet
             ) else {
@@ -159,7 +163,7 @@ struct LiveMachineBanner: View {
 
     private var streamKey: String {
         let actionPart = stream.pacer.mode == .onAction ? ":\(machine.actionSeq):\(stream.manualRefreshToken)" : ""
-        return "\(device):\(machine.name):\(scenePhase == .active ? 1 : 0):\(stream.pacer.mode.rawValue)\(actionPart)"
+        return "\(device):\(machine.id):\(scenePhase == .active ? 1 : 0):\(stream.pacer.mode.rawValue)\(actionPart)"
     }
 
     var body: some View {
@@ -295,6 +299,7 @@ struct LiveMachineBanner: View {
             await stream.run(
                 device: device,
                 machineName: machine.name,
+                hostId: machine.hostId,
                 expanded: false,
                 settleBeforeSingleShot: stream.image != nil && machine.actionSeq > 0,
                 fleet: model.fleet
@@ -322,7 +327,7 @@ struct LiveMachineSheet: View {
 
     private var streamKey: String {
         let actionPart = stream.pacer.mode == .onAction ? ":\(machine.actionSeq):\(stream.manualRefreshToken)" : ""
-        return "full:\(device):\(machine.name):\(scenePhase == .active ? 1 : 0):\(stream.pacer.mode.rawValue)\(actionPart)"
+        return "full:\(device):\(machine.id):\(scenePhase == .active ? 1 : 0):\(stream.pacer.mode.rawValue)\(actionPart)"
     }
 
     var body: some View {
@@ -414,6 +419,7 @@ struct LiveMachineSheet: View {
             await stream.run(
                 device: device,
                 machineName: machine.name,
+                hostId: machine.hostId,
                 expanded: true,
                 settleBeforeSingleShot: stream.image != nil && machine.actionSeq > 0,
                 fleet: model.fleet

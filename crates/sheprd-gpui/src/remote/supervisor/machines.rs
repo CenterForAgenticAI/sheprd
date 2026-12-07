@@ -6,19 +6,23 @@
 use super::*;
 use crate::{SheprdWindow, machine::live, teleport::Host, window::main_window::MainWindow};
 use gpui::Context;
-use sheprd_remote_control::control::machines::{FrameAsk, MachineSessions};
+use sheprd_remote_control::control::machines::{FrameAsk, FrameFailure, MachineSessions};
+use std::collections::VecDeque;
 
 /// How long to wait before retrying after a daemon that does not yet know
 /// `MachineFrameAsks` refuses it.
 const RETRY: Duration = Duration::from_secs(10);
 /// Most concurrent phone frame captures running at once.
 const MAX_RUNNING: usize = 4;
+/// Maximum queued asks held locally while `MAX_RUNNING` captures are active.
+const MAX_PENDING: usize = 32;
 
 #[derive(Default)]
 pub(super) struct MachineFrames {
     polling: bool,
     retry_at: Option<Instant>,
     running: usize,
+    pending: VecDeque<FrameAsk>,
     last_version: u64,
 }
 
@@ -75,6 +79,7 @@ impl Supervisor {
             || !has_machines
             || waiting
             || supervisor.machine_frames.polling
+            || !supervisor.machine_frames.pending.is_empty()
             || supervisor.machine_frames.running >= MAX_RUNNING
         {
             return;
@@ -101,16 +106,33 @@ impl Supervisor {
         };
         supervisor.machine_frames.retry_at = None;
         for ask in asks {
-            Self::answer_machine_frame(cx, ask);
+            if ask.valid() && supervisor.machine_frames.pending.len() < MAX_PENDING {
+                supervisor.machine_frames.pending.push_back(ask);
+            }
         }
-        // Immediately re-arm so the next frame request wakes with <1ms latency.
+        Self::drain_machine_frame_asks(cx);
+        // Re-arm immediately when capacity remains so the next frame request wakes with <1ms latency.
         Self::poll_machine_frames(cx);
     }
 
-    fn answer_machine_frame(cx: &mut App, ask: FrameAsk) {
-        if !ask.valid() {
-            return;
+    fn drain_machine_frame_asks(cx: &mut App) {
+        loop {
+            let next = {
+                let supervisor = cx.global_mut::<Self>();
+                if supervisor.machine_frames.running >= MAX_RUNNING {
+                    None
+                } else {
+                    supervisor.machine_frames.pending.pop_front()
+                }
+            };
+            let Some(ask) = next else {
+                break;
+            };
+            Self::answer_machine_frame(cx, ask);
         }
+    }
+
+    fn answer_machine_frame(cx: &mut App, ask: FrameAsk) {
         let supervisor = cx.global_mut::<Self>();
         let Some(address) = supervisor.address.clone() else {
             return;
@@ -118,8 +140,20 @@ impl Supervisor {
         let send = supervisor.send;
         supervisor.machine_frames.running += 1;
 
-        let remote = resolve_remote_for_machine(&ask.name, cx);
-        let capture = live::capture(ask.name, remote, ask.width, ask.quality, ask.since, cx);
+        let capture = match ask.host.as_deref() {
+            None => live::capture(ask.name, None, ask.width, ask.quality, ask.since, cx),
+            Some(endpoint_id) => match resolve_remote_endpoint(endpoint_id, cx) {
+                Some(remote) => live::capture(
+                    ask.name,
+                    Some(remote),
+                    ask.width,
+                    ask.quality,
+                    ask.since,
+                    cx,
+                ),
+                None => Task::ready(Err(FrameFailure::NotFound)),
+            },
+        };
         let executor = cx.background_executor().clone();
         cx.spawn(async move |cx| {
             let captured = capture.await;
@@ -136,6 +170,7 @@ impl Supervisor {
                 let supervisor = cx.global_mut::<Self>();
                 supervisor.machine_frames.running =
                     supervisor.machine_frames.running.saturating_sub(1);
+                Self::drain_machine_frame_asks(cx);
                 Self::poll_machine_frames(cx);
             });
         })
@@ -143,8 +178,7 @@ impl Supervisor {
     }
 }
 
-fn resolve_remote_for_machine(name: &str, cx: &App) -> Option<(Host, String, String)> {
-    let (endpoint_id, _) = live::remote_host_for(name, cx)?;
+fn resolve_remote_endpoint(endpoint_id: &str, cx: &App) -> Option<(Host, String, String)> {
     for window in MainWindow::all(cx) {
         if let Ok(Some(found)) = window.read_with(cx, |view, _| {
             let known = view.endpoints.iter().find(|e| e.id == endpoint_id)?;

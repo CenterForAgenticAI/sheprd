@@ -415,7 +415,7 @@ private fun LiveMachineLoop(
     val actionTrigger = if (state.mode == MachineStreamMode.ON_ACTION) machine.actionSeq else 0L
     val manualTrigger = if (state.mode == MachineStreamMode.ON_ACTION) state.refreshToken else 0
 
-    LaunchedEffect(device, machine.name, expanded, enabled, resumed, state.mode, actionTrigger, manualTrigger) {
+    LaunchedEffect(device, machine.name, machine.hostId, expanded, enabled, resumed, state.mode, actionTrigger, manualTrigger) {
         if (!enabled || !resumed || state.mode == MachineStreamMode.PAUSED) return@LaunchedEffect
         if (state.mode == MachineStreamMode.ON_ACTION && state.bitmap != null && machine.actionSeq > 0L) {
             delay(220L)
@@ -423,7 +423,7 @@ private fun LiveMachineLoop(
         while (isActive) {
             val (width, quality) = state.pacer.requestParams(expanded)
             val started = System.currentTimeMillis()
-            val result = fleet.loadMachineFrame(device, machine.name, width, quality, state.lastHash)
+            val result = fleet.loadMachineFrame(device, machine.name, machine.hostId, width, quality, state.lastHash)
             val rtt = (System.currentTimeMillis() - started).coerceAtLeast(0L)
             val delayMs = result.fold(
                 onSuccess = { frame ->

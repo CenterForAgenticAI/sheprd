@@ -91,6 +91,7 @@ pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: 
     if !peek && let Some(response) = machine_claims::check(caller, name.as_str(), cx) {
         return incoming.respond(response);
     }
+    let notify_done = !peek && action.is_some();
     if !peek {
         let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
             .map(std::borrow::Cow::into_owned);
@@ -100,7 +101,7 @@ pub(super) fn serve(caller: &Caller, op: TabOp, incoming: socket::Incoming, cx: 
             crate::machine::live::note_pane_use(pane, name.to_string(), None, false, cx);
         }
     }
-    work.run(name, incoming, cx);
+    work.run(name, notify_done, incoming, cx);
 }
 
 /// Whether `op` from `caller` must hold the machine's claim when one is
@@ -145,8 +146,9 @@ impl Work {
         }
     }
 
-    fn run(self, name: Name, incoming: socket::Incoming, cx: &mut App) {
+    fn run(self, name: Name, notify_done: bool, incoming: socket::Incoming, cx: &mut App) {
         let device = name.to_string();
+        let finish_name = device.clone();
         let reply: gpui::Task<agent::Result<Response>> = match self {
             Self::Hello => {
                 let task = agent::hello(&name, cx);
@@ -188,11 +190,14 @@ impl Work {
                 })
             }
         };
-        cx.background_executor()
-            .spawn(async move {
-                incoming.respond(reply.await.unwrap_or_else(|error| refused(&error)));
-            })
-            .detach();
+        cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+            let outcome = reply.await;
+            incoming.respond(outcome.unwrap_or_else(|error| refused(&error)));
+            if notify_done {
+                cx.update(|cx| crate::machine::live::note_action_finished(finish_name, None, cx));
+            }
+        })
+        .detach();
     }
 }
 

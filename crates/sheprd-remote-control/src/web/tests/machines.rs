@@ -30,6 +30,7 @@ async fn home_lists_active_machines_and_serves_conditional_jpeg_frames() {
             os: "linux".into(),
             state: "running".into(),
             host: None,
+            host_id: None,
             panes: vec!["w1:p2".into()],
             workspaces: vec!["w1".into()],
             action_seq: 4,

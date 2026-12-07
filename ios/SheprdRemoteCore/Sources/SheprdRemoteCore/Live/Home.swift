@@ -78,11 +78,12 @@ public struct Home: Codable, Hashable, Sendable {
 
     /// An active virtual machine session on or borrowed by this computer.
     public struct Machine: Codable, Hashable, Sendable, Identifiable {
-        public var id: String { host.map { "\($0):\(name)" } ?? name }
+        public var id: String { (hostId ?? host).map { "\($0):\(name)" } ?? name }
         public var name: String
         public var os: String
         public var state: String
         public var host: String?
+        public var hostId: String?
         public var panes: [String]
         public var workspaces: [String]
         public var actionSeq: UInt64
@@ -90,11 +91,12 @@ public struct Home: Codable, Hashable, Sendable {
 
         public var isRunning: Bool { state == "running" }
 
-        public init(name: String, os: String, state: String, host: String? = nil, panes: [String] = [], workspaces: [String] = [], actionSeq: UInt64 = 0, lastAction: String? = nil) {
+        public init(name: String, os: String, state: String, host: String? = nil, hostId: String? = nil, panes: [String] = [], workspaces: [String] = [], actionSeq: UInt64 = 0, lastAction: String? = nil) {
             self.name = name
             self.os = os
             self.state = state
             self.host = host
+            self.hostId = hostId
             self.panes = panes
             self.workspaces = workspaces
             self.actionSeq = actionSeq
@@ -107,6 +109,7 @@ public struct Home: Codable, Hashable, Sendable {
             os = try container.decode(String.self, forKey: .os)
             state = try container.decode(String.self, forKey: .state)
             host = try container.decodeIfPresent(String.self, forKey: .host)
+            hostId = try container.decodeIfPresent(String.self, forKey: .hostId)
             panes = try container.decodeIfPresent([String].self, forKey: .panes) ?? []
             workspaces = try container.decodeIfPresent([String].self, forKey: .workspaces) ?? []
             actionSeq = try container.decodeIfPresent(UInt64.self, forKey: .actionSeq) ?? 0
@@ -115,6 +118,7 @@ public struct Home: Codable, Hashable, Sendable {
 
         enum CodingKeys: String, CodingKey {
             case name, os, state, host, panes, workspaces
+            case hostId = "host_id"
             case actionSeq = "action_seq"
             case lastAction = "last_action"
         }

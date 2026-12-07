@@ -113,6 +113,7 @@ class RemoteClient(
 
     suspend fun getMachineFrame(
         name: String,
+        hostId: String?,
         width: Int,
         quality: Int,
         since: String?,
@@ -120,6 +121,7 @@ class RemoteClient(
     ): MachineFrameResult = withContext(Dispatchers.IO) {
         val qs = buildString {
             append("width=").append(width).append("&quality=").append(quality)
+            if (!hostId.isNullOrEmpty()) append("&host=").append(q(hostId))
             if (!since.isNullOrEmpty()) append("&since=").append(seg(since))
         }
         val req = Request.Builder()

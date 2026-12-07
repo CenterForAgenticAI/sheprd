@@ -45,6 +45,7 @@ data class Home(
         val os: String,
         val state: String,
         val host: String? = null,
+        @SerialName("host_id") val hostId: String? = null,
         val panes: List<String> = emptyList(),
         val workspaces: List<String> = emptyList(),
         @SerialName("action_seq") val actionSeq: Long = 0L,

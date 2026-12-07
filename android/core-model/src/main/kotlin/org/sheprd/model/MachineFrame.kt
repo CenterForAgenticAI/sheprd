@@ -37,10 +37,12 @@ enum class MachineStreamMode(val label: String) {
  * with an Eco (2.5s–5s, 480px q=45) mode for cellular/low-bandwidth links.
  */
 class MachineFramePacer(
-    var mode: MachineStreamMode = MachineStreamMode.LIVE,
+    initialMode: MachineStreamMode = MachineStreamMode.LIVE,
     var width: Int = 640,
 ) {
-    var resumeMode: MachineStreamMode = if (mode == MachineStreamMode.PAUSED) MachineStreamMode.LIVE else mode
+    var mode: MachineStreamMode = initialMode
+        private set
+    var resumeMode: MachineStreamMode = if (initialMode == MachineStreamMode.PAUSED) MachineStreamMode.LIVE else initialMode
         private set
     var unchangedStreak: Int = 0
         private set

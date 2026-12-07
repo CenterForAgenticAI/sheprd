@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreMedia
 import CoreVideo
+import Darwin
 import Foundation
 import ImageIO
 import ScreenCaptureKit
@@ -81,6 +82,9 @@ private final class StreamRunner: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private var lastHash: UInt64 = 0
     private var hasLastHash = false
     private var stopped = false
+    private var handshakeSent = false
+    private var socketClosed = false
+    private var pendingInitialFrame: (hash: UInt64, jpeg: Data)?
     private var scStream: SCStream?
 
     init(connection: Int32, fullWidth: Int, fullHeight: Int, width: Int, quality: Int, maxFps: Int) {
@@ -113,7 +117,10 @@ private final class StreamRunner: NSObject, SCStreamOutput, SCStreamDelegate, @u
                 let stream = SCStream(filter: filter, configuration: config, delegate: self)
                 try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.outputQueue)
                 try await stream.startCapture()
-                self.setStream(stream)
+                if !self.installStreamIfRunning(stream) {
+                    // Caller already timed out or stopped while startCapture() was in flight.
+                    try? await stream.stopCapture()
+                }
             } catch {
                 startResult.error = error.localizedDescription
             }
@@ -121,28 +128,52 @@ private final class StreamRunner: NSObject, SCStreamOutput, SCStreamDelegate, @u
         }
 
         guard started.wait(timeout: .now() + .seconds(8)) == .success else {
-            sendReply(Refusal.failed("timed out starting ScreenCaptureKit stream").reply)
+            stop()
+            writeLock.withLock {
+                sendReply(Refusal.failed("timed out starting ScreenCaptureKit stream").reply)
+                socketClosed = true
+            }
+            drainOutputQueue()
             return
         }
         if let err = startResult.error {
-            sendReply(Refusal.failed("cannot start stream: \(err)").reply)
+            stop()
+            writeLock.withLock {
+                sendReply(Refusal.failed("cannot start stream: \(err)").reply)
+                socketClosed = true
+            }
+            drainOutputQueue()
             return
         }
 
-        // Send initial JSON handshake reply on port 7470 before switching to binary frames.
-        sendReply([
-            "ok": true,
-            "stream": true,
-            "width": fullWidth,
-            "height": fullHeight,
-        ])
+        // Send initial JSON handshake reply under writeLock before releasing any
+        // binary SHFM frames, then flush any initial frame buffered during startup.
+        let initialOk: Bool = writeLock.withLock {
+            sendReply([
+                "ok": true,
+                "stream": true,
+                "width": fullWidth,
+                "height": fullHeight,
+            ])
+            handshakeSent = true
+            if let buffered = pendingInitialFrame {
+                pendingInitialFrame = nil
+                return writeFrameLocked(hash: buffered.hash, flags: 0, jpeg: buffered.jpeg)
+            }
+            return true
+        }
+        if !initialOk {
+            stop()
+        }
 
         // Watch the socket for host live-reconfigure frames (`SHCF`) or EOF disconnect.
+        let controlDone = DispatchSemaphore(value: 0)
         Thread.detachNewThread { [weak self] in
+            defer { controlDone.signal() }
             self?.readControlLoop()
         }
 
-        // Send lightweight 24-byte heartbeats while idle so broken connections close promptly.
+        // Send lightweight 28-byte heartbeats while idle so broken connections close promptly.
         while !isStopped() {
             if done.wait(timeout: .now() + .seconds(5)) == .success {
                 break
@@ -154,11 +185,17 @@ private final class StreamRunner: NSObject, SCStreamOutput, SCStreamDelegate, @u
             }
         }
 
-        // Ensure ScreenCaptureKit stops immediately so idle CPU returns to 0%.
-        stateLock.lock()
-        let stream = scStream
-        scStream = nil
-        stateLock.unlock()
+        // Stop capture and wait for both the control reader thread and output queue
+        // to finish before returning so the caller can safely close `connection`.
+        stop()
+        _ = Darwin.shutdown(connection, SHUT_RDWR)
+        _ = controlDone.wait(timeout: .now() + .seconds(2))
+
+        let stream: SCStream? = stateLock.withLock {
+            let current = scStream
+            scStream = nil
+            return current
+        }
         if let stream {
             let stopDone = DispatchSemaphore(value: 0)
             Task {
@@ -167,12 +204,25 @@ private final class StreamRunner: NSObject, SCStreamOutput, SCStreamDelegate, @u
             }
             _ = stopDone.wait(timeout: .now() + .seconds(2))
         }
+        writeLock.withLock {
+            socketClosed = true
+            pendingInitialFrame = nil
+        }
+        drainOutputQueue()
     }
 
-    private func setStream(_ stream: SCStream) {
+    private func installStreamIfRunning(_ stream: SCStream) -> Bool {
         stateLock.withLock {
+            if stopped {
+                return false
+            }
             scStream = stream
+            return true
         }
+    }
+
+    private func drainOutputQueue() {
+        outputQueue.sync {}
     }
 
     private func makeConfig() -> SCStreamConfiguration {
@@ -287,6 +337,19 @@ private final class StreamRunner: NSObject, SCStreamOutput, SCStreamDelegate, @u
     private func writeFrame(hash: UInt64, flags: UInt32, jpeg: Data?) -> Bool {
         writeLock.lock()
         defer { writeLock.unlock() }
+        if socketClosed {
+            return false
+        }
+        if !handshakeSent {
+            if flags == 0, let jpeg {
+                pendingInitialFrame = (hash: hash, jpeg: jpeg)
+            }
+            return true
+        }
+        return writeFrameLocked(hash: hash, flags: flags, jpeg: jpeg)
+    }
+
+    private func writeFrameLocked(hash: UInt64, flags: UInt32, jpeg: Data?) -> Bool {
         var header = Data(capacity: 28)
         appendBE(&header, frameMagic)
         appendBE(&header, UInt32(clamping: fullWidth))

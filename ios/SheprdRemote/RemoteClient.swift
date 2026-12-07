@@ -182,12 +182,16 @@ final class RemoteClient: Sendable {
     /// returning `.unchanged` (0-byte `304 Not Modified`) when the screen matches `since`.
     func machineFrame(
         name: String,
+        hostId: String? = nil,
         width: Int,
         quality: Int,
         since: String?,
         bearer: String
     ) async throws -> MachineFrameResult {
         var params = ["width": "\(width)", "quality": "\(quality)"]
+        if let hostId, !hostId.isEmpty {
+            params["host"] = hostId
+        }
         if let since, !since.isEmpty {
             params["since"] = since
         }

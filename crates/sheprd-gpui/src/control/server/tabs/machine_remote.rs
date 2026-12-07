@@ -103,12 +103,14 @@ pub(super) fn serve(
         endpoint: id.clone(),
     };
     let name = machine_name(&request);
+    let mut notify_action_done: Option<(String, String)> = None;
     if !name.is_empty() {
         let pane = crate::control::origin(caller.pane_id.as_deref(), caller.terminal_id.as_deref())
             .map(std::borrow::Cow::into_owned);
         if matches!(request, TabOp::MachineRelease { .. }) {
             crate::machine::live::note_pane_release(pane, name, cx);
         } else if let Some((kind, action_label)) = crate::machine::live::describe_tab_op(&request) {
+            notify_action_done = Some((name.to_owned(), id.clone()));
             crate::machine::live::note_action(
                 pane,
                 name.to_owned(),
@@ -151,6 +153,7 @@ pub(super) fn serve(
         target: Some(target),
         handle,
         running: None,
+        notify_action_done,
     };
     if job.request.takes_slot() && !always {
         let machine = machine_name(&job.request).to_owned();
@@ -231,6 +234,7 @@ struct Job {
     target: Option<Target>,
     handle: MainWindow,
     running: Option<Running>,
+    notify_action_done: Option<(String, String)>,
 }
 
 struct Running {
@@ -289,6 +293,9 @@ impl Job {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take()?;
+        if let Some((machine_name, host_id)) = self.notify_action_done.take() {
+            crate::machine::live::note_action_finished(machine_name, Some(host_id), cx);
+        }
         if let (Response::Done { .. }, Some((endpoint, name))) = (&response, &running.open) {
             let location = crate::browser::Location::RemoteMachine {
                 endpoint: endpoint.clone(),

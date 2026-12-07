@@ -111,6 +111,11 @@ pub(crate) struct StreamFrame {
     pub(crate) hash: String,
     pub(crate) width: u32,
     pub(crate) height: u32,
+    /// Actual pixel width of the encoded JPEG payload (may be larger than what
+    /// an Eco phone requested if a desktop viewer is also attached).
+    pub(crate) encoded_width: u32,
+    /// JPEG quality used to encode this payload.
+    pub(crate) encoded_quality: u8,
     pub(crate) jpeg: Arc<[u8]>,
     pub(crate) image: Arc<Image>,
     pub(crate) seq: u64,
@@ -614,11 +619,21 @@ fn run_reader(
         }
 
         seq = seq.wrapping_add(1);
+        let spec = *shared
+            .desired
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let encoded_width =
+            image::ImageReader::with_format(std::io::Cursor::new(&jpeg), image::ImageFormat::Jpeg)
+                .into_dimensions()
+                .map_or(spec.width, |(w, _)| w);
         let image = Arc::new(Image::from_bytes(ImageFormat::Jpeg, jpeg.clone()));
         let frame = Arc::new(StreamFrame {
             hash: format!("{:016x}", header.hash),
             width: header.screen_w,
             height: header.screen_h,
+            encoded_width,
+            encoded_quality: spec.quality,
             jpeg: Arc::<[u8]>::from(jpeg),
             image,
             seq,

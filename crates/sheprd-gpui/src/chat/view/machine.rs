@@ -221,7 +221,8 @@ impl SheprdWindow {
     ) -> Option<AnyElement> {
         let bound = self.chat_bound_machine(chat, cx)?;
         let pane_id = chat.target.pane_id.clone();
-        let recent_action = live::last_action(&bound.name, cx);
+        let host_id = bound.remote.as_ref().map(|(id, _)| id.as_str());
+        let recent_action = live::last_action(&bound.name, host_id, cx);
 
         // Muse-style auto-surface: when an agent interacts with a running VM
         // bound to this chat and the user has not dismissed the panel, open it
@@ -320,6 +321,18 @@ impl SheprdWindow {
                             } else {
                                 0
                             };
+                        // Persist pushed frame in `Watch` so pausing freezes the last image.
+                        if let Some(watch) = cx
+                            .default_global::<ChatMachineWatches>()
+                            .0
+                            .get_mut(&pane_id)
+                        {
+                            watch.frame = frame.clone();
+                            watch.frame_size = frame_size;
+                            watch.frame_bytes = frame_bytes;
+                            watch.hash = Some(streamed.hash.clone());
+                            watch.problem = None;
+                        }
                     }
                 }
                 StreamStatus::Unsupported => {
@@ -330,6 +343,15 @@ impl SheprdWindow {
                         frame = Some(streamed.image.clone());
                         frame_size = (streamed.width, streamed.height);
                         frame_bytes = streamed.jpeg.len();
+                        if let Some(watch) = cx
+                            .default_global::<ChatMachineWatches>()
+                            .0
+                            .get_mut(&pane_id)
+                        {
+                            watch.frame = frame.clone();
+                            watch.frame_size = frame_size;
+                            watch.frame_bytes = frame_bytes;
+                        }
                     }
                     problem = Some(msg);
                 }
@@ -849,7 +871,11 @@ impl SheprdWindow {
                 let took = started.elapsed();
 
                 let delay = this.update(cx, |_, cx| {
-                    let seq = live::activity_seq(&name, cx);
+                    let host_id = cx
+                        .try_global::<ChatMachineWatches>()
+                        .and_then(|w| w.0.get(&pane_id))
+                        .and_then(|w| w.remote.as_ref().map(|(id, _)| id.clone()));
+                    let seq = live::activity_seq(&name, host_id.as_deref(), cx);
                     let watches = cx.default_global::<ChatMachineWatches>();
                     let Some(watch) = watches.0.get_mut(&pane_id) else {
                         return None;

@@ -7,6 +7,9 @@
 //! mode), and caches captured frames briefly so concurrent desktop + mobile
 //! viewers share one guest capture.
 
+mod cadence;
+pub(crate) use cadence::{Cadence, StreamMode};
+
 use crate::{
     browser::{Location, Store},
     control::protocol::{
@@ -38,139 +41,6 @@ const CACHE_TTL: Duration = Duration::from_millis(200);
 const MAX_CACHED: usize = 16;
 /// Maximum pane bindings kept in memory.
 const MAX_BINDINGS: usize = 128;
-
-/// Live cadence bounds (ms): fast when active, exponential backoff when idle.
-const LIVE_FAST_MS: u64 = 450;
-const LIVE_MAX_IDLE_MS: u64 = 3_000;
-/// Slow ("Eco") cadence bounds (ms): minimal CPU and bandwidth.
-const SLOW_FAST_MS: u64 = 2_500;
-const SLOW_MAX_IDLE_MS: u64 = 5_000;
-/// RTT threshold above which requested frame width shrinks to keep latency low.
-const SLOW_RTT: Duration = Duration::from_millis(550);
-/// RTT threshold below which requested frame width can grow back.
-const QUICK_RTT: Duration = Duration::from_millis(160);
-
-/// Streaming cadence chosen by the viewer.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(crate) enum StreamMode {
-    /// Fast adaptive updates (~2 fps when changing, backs off to 3s when idle).
-    #[default]
-    Live,
-    /// Low-bandwidth periodic updates (2.5s active, 5s idle, 480px q=45).
-    Slow,
-    /// No frames fetched.
-    Paused,
-}
-
-impl StreamMode {
-    pub(crate) fn toggle_speed(self) -> Self {
-        match self {
-            Self::Live => Self::Slow,
-            Self::Slow | Self::Paused => Self::Live,
-        }
-    }
-
-    pub(crate) fn toggle_pause(self, resume_to: Self) -> Self {
-        match self {
-            Self::Paused => match resume_to {
-                Self::Paused => Self::Live,
-                other => other,
-            },
-            Self::Live | Self::Slow => Self::Paused,
-        }
-    }
-}
-
-/// Adaptive pacing and resolution controller for one live VM viewer.
-#[derive(Clone, Debug)]
-pub(crate) struct Cadence {
-    pub(crate) mode: StreamMode,
-    /// Last non-paused mode to restore when resuming.
-    pub(crate) resume_mode: StreamMode,
-    pub(crate) unchanged_streak: u32,
-    pub(crate) width: u32,
-    pub(crate) last_activity_seq: u64,
-}
-
-impl Default for Cadence {
-    fn default() -> Self {
-        Self {
-            mode: StreamMode::Live,
-            resume_mode: StreamMode::Live,
-            unchanged_streak: 0,
-            width: 640,
-            last_activity_seq: 0,
-        }
-    }
-}
-
-impl Cadence {
-    pub(crate) fn set_mode(&mut self, mode: StreamMode) {
-        if mode != StreamMode::Paused {
-            self.resume_mode = mode;
-        }
-        self.mode = mode;
-        self.unchanged_streak = 0;
-    }
-
-    /// Target `(width, quality)` for the next frame request, adapted to mode,
-    /// expanded height (`tall`), and recent capture RTT.
-    pub(crate) fn params(&self, tall: bool) -> (u32, u8) {
-        match self.mode {
-            StreamMode::Slow => (self.width.min(480).max(256), 45),
-            StreamMode::Live | StreamMode::Paused => {
-                let cap = if tall { 960 } else { 640 };
-                let quality = if tall { 65 } else { 55 };
-                (self.width.min(cap).max(256), quality)
-            }
-        }
-    }
-
-    /// Records a completed frame fetch and returns the delay before the next one.
-    pub(crate) fn on_frame(
-        &mut self,
-        changed: bool,
-        took: Duration,
-        activity_seq: u64,
-        tall: bool,
-    ) -> Duration {
-        let activity_bumped = activity_seq != self.last_activity_seq;
-        self.last_activity_seq = activity_seq;
-        let max_width = match self.mode {
-            StreamMode::Slow => 480,
-            StreamMode::Live | StreamMode::Paused => {
-                if tall {
-                    960
-                } else {
-                    640
-                }
-            }
-        };
-        if took > SLOW_RTT {
-            self.width = (self.width * 3 / 4).clamp(256, max_width);
-        } else if took < QUICK_RTT {
-            self.width = (self.width + 64).clamp(256, max_width);
-        }
-        if changed || activity_bumped {
-            self.unchanged_streak = 0;
-        } else {
-            self.unchanged_streak = self.unchanged_streak.saturating_add(1);
-        }
-        self.next_delay()
-    }
-
-    /// Delay before the next capture based on current mode and idle streak.
-    pub(crate) fn next_delay(&self) -> Duration {
-        let (base, max) = match self.mode {
-            StreamMode::Live => (LIVE_FAST_MS, LIVE_MAX_IDLE_MS),
-            StreamMode::Slow => (SLOW_FAST_MS, SLOW_MAX_IDLE_MS),
-            StreamMode::Paused => return Duration::from_secs(60),
-        };
-        let shift = self.unchanged_streak.min(4);
-        let ms = base.saturating_mul(1u64 << shift).min(max);
-        Duration::from_millis(ms)
-    }
-}
 
 /// Resolved VM associated with a chat pane.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -241,8 +111,8 @@ pub(crate) struct MachineAction {
 #[derive(Default)]
 pub(crate) struct LiveMachines {
     panes: HashMap<String, PaneBinding>,
-    activity: HashMap<String, u64>,
-    actions: HashMap<String, MachineAction>,
+    activity: HashMap<(String, Option<String>), u64>,
+    actions: HashMap<(String, Option<String>), MachineAction>,
     cache: HashMap<FrameCacheKey, CachedFrame>,
     version: u64,
 }
@@ -272,9 +142,10 @@ pub(crate) fn note_pane_use(
     cx: &mut App,
 ) {
     let now = Instant::now();
+    let host_id = remote.as_ref().map(|(id, _)| id.clone());
     let live = cx.default_global::<LiveMachines>();
     live.prune(now);
-    *live.activity.entry(name.clone()).or_default() += 1;
+    *live.activity.entry((name.clone(), host_id)).or_default() += 1;
     if let Some(pane) = pane.filter(|p| !p.is_empty()) {
         if live.panes.len() >= MAX_BINDINGS && !live.panes.contains_key(&pane) {
             if let Some(oldest) = live
@@ -314,12 +185,14 @@ pub(crate) fn note_action(
     label: String,
     cx: &mut App,
 ) {
+    let host_id = remote.as_ref().map(|(id, _)| id.clone());
     note_pane_use(pane, name.clone(), remote, false, cx);
     let sanitized = sanitize_action_label(&label);
+    let key = (name, host_id);
     let live = cx.default_global::<LiveMachines>();
-    let seq = live.activity.get(&name).copied().unwrap_or(1);
+    let seq = live.activity.get(&key).copied().unwrap_or(1);
     live.actions.insert(
-        name,
+        key,
         MachineAction {
             seq,
             kind,
@@ -327,6 +200,24 @@ pub(crate) fn note_action(
             at: Instant::now(),
         },
     );
+    live.bump_version();
+    cx.refresh_windows();
+}
+
+/// Advances `action_seq` once an agent action completes so mobile viewers in
+/// "On action" mode capture the final post-action screen (without re-firing
+/// desktop click ripples).
+pub(crate) fn note_action_finished(name: String, host_id: Option<String>, cx: &mut App) {
+    let key = (name, host_id);
+    let live = cx.default_global::<LiveMachines>();
+    let seq = {
+        let entry = live.activity.entry(key.clone()).or_default();
+        *entry += 1;
+        *entry
+    };
+    if let Some(action) = live.actions.get_mut(&key) {
+        action.seq = seq;
+    }
     live.bump_version();
     cx.refresh_windows();
 }
@@ -391,10 +282,11 @@ pub(crate) fn describe_tab_op(op: &TabOp) -> Option<(ActionKind, String)> {
     }
 }
 
-/// Returns the most recent agent interaction on VM `name`, if any.
-pub(crate) fn last_action(name: &str, cx: &App) -> Option<MachineAction> {
+/// Returns the most recent agent interaction on VM `(name, host_id)`, if any.
+pub(crate) fn last_action(name: &str, host_id: Option<&str>, cx: &App) -> Option<MachineAction> {
+    let key = (name.to_owned(), host_id.map(str::to_owned));
     cx.try_global::<LiveMachines>()
-        .and_then(|live| live.actions.get(name).cloned())
+        .and_then(|live| live.actions.get(&key).cloned())
 }
 
 fn sanitize_action_label(text: &str) -> String {
@@ -414,21 +306,24 @@ fn sanitize_action_label(text: &str) -> String {
 /// Records that `pane` released its claim on VM `name`.
 pub(crate) fn note_pane_release(pane: Option<String>, name: &str, cx: &mut App) {
     let live = cx.default_global::<LiveMachines>();
-    *live.activity.entry(name.to_owned()).or_default() += 1;
+    let mut host_id = None;
     if let Some(pane) = pane
         && let Some(binding) = live.panes.get_mut(&pane)
         && binding.name == name
     {
+        host_id = binding.remote.as_ref().map(|(id, _)| id.clone());
         binding.claimed = false;
         binding.updated_at = Instant::now();
     }
+    *live.activity.entry((name.to_owned(), host_id)).or_default() += 1;
     live.bump_version();
 }
 
-/// Current activity sequence number for VM `name`.
-pub(crate) fn activity_seq(name: &str, cx: &App) -> u64 {
+/// Current activity sequence number for VM `(name, host_id)`.
+pub(crate) fn activity_seq(name: &str, host_id: Option<&str>, cx: &App) -> u64 {
+    let key = (name.to_owned(), host_id.map(str::to_owned));
     cx.try_global::<LiveMachines>()
-        .and_then(|live| live.activity.get(name).copied())
+        .and_then(|live| live.activity.get(&key).copied())
         .unwrap_or(0)
 }
 
@@ -526,6 +421,7 @@ pub(crate) fn remote_snapshot(boot_id: String, cx: &App) -> MachineSessions {
                 os,
                 state,
                 host: None,
+                host_id: None,
                 panes: Vec::new(),
                 workspaces: Vec::new(),
                 action_seq: 0,
@@ -541,18 +437,20 @@ pub(crate) fn remote_snapshot(boot_id: String, cx: &App) -> MachineSessions {
             {
                 continue;
             }
+            let host_id = binding.remote.as_ref().map(|(id, _)| id.clone());
             let host = binding.remote.as_ref().map(|(_, label)| label.clone());
             let (os, state) = machine_os_and_state(&binding.name, binding.remote.is_some());
             if !binding.claimed && !matches!(state.as_str(), "running" | "starting") {
                 continue;
             }
             let entry = by_key
-                .entry((binding.name.clone(), host.clone()))
+                .entry((binding.name.clone(), host_id.clone()))
                 .or_insert_with(|| MachineSession {
                     name: binding.name.clone(),
                     os,
                     state,
                     host,
+                    host_id,
                     panes: Vec::new(),
                     workspaces: Vec::new(),
                     action_seq: 0,
@@ -583,6 +481,7 @@ pub(crate) fn remote_snapshot(boot_id: String, cx: &App) -> MachineSessions {
                             os: "macos".into(),
                             state: "running".into(),
                             host: Some(endpoint.clone()),
+                            host_id: Some(endpoint.clone()),
                             panes: Vec::new(),
                             workspaces: Vec::new(),
                             action_seq: 0,
@@ -601,13 +500,13 @@ pub(crate) fn remote_snapshot(boot_id: String, cx: &App) -> MachineSessions {
 
     if let Some(live) = cx.try_global::<LiveMachines>() {
         let now = Instant::now();
-        for session in by_key.values_mut() {
-            if let Some(action) = live.actions.get(&session.name) {
+        for (key, session) in &mut by_key {
+            if let Some(action) = live.actions.get(key) {
                 session.action_seq = action.seq;
                 if now.saturating_duration_since(action.at) < Duration::from_secs(12) {
                     session.last_action = Some(action.label.clone());
                 }
-            } else if let Some(&seq) = live.activity.get(&session.name) {
+            } else if let Some(&seq) = live.activity.get(key) {
                 session.action_seq = seq;
             }
         }
@@ -619,33 +518,6 @@ pub(crate) fn remote_snapshot(boot_id: String, cx: &App) -> MachineSessions {
     }
     let machines: Vec<MachineSession> = by_key.into_values().take(MAX_MACHINES).collect();
     MachineSessions { boot_id, machines }
-}
-
-/// Looks up the remote host `(endpoint_id, label)` for `name` if it is a
-/// borrowed VM rather than a local one.
-pub(crate) fn remote_host_for(name: &str, cx: &App) -> Option<(String, String)> {
-    if let Some(live) = cx.try_global::<LiveMachines>()
-        && let Some(remote) = live
-            .panes
-            .values()
-            .find(|b| b.name == name)
-            .and_then(|b| b.remote.clone())
-    {
-        return Some(remote);
-    }
-    if let Some(store) = cx.try_global::<Store>() {
-        for tab in store.tabs() {
-            if let Some(Location::RemoteMachine {
-                endpoint,
-                name: tab_name,
-            }) = tab.location.as_ref()
-                && tab_name.as_str() == name
-            {
-                return Some((endpoint.clone(), endpoint.clone()));
-            }
-        }
-    }
-    None
 }
 
 /// Captures a scaled JPEG frame for a local or borrowed VM, checking the short
@@ -750,19 +622,57 @@ pub(crate) fn capture(
             return Task::ready(Err(FrameFailure::NotRunning));
         }
         // Serve directly from the persistent guest push stream when active
-        // (zero extra guest capture, <1ms latency, 0 bytes on 304 match).
+        // (zero extra guest capture). When a higher-res/higher-quality desktop
+        // viewer is sharing the stream, downscale/re-encode on the host and
+        // cache so Eco phones never download desktop-sized JPEGs.
         if let Some(streamed) = super::stream::touch_remote_frame(&name, width, quality, cx) {
-            let jpeg = if since.as_deref() == Some(streamed.hash.as_str()) {
-                None
-            } else {
-                Some(streamed.jpeg.clone())
-            };
-            return Task::ready(Ok(CapturedFrame {
-                hash: streamed.hash.clone(),
-                width: streamed.width,
-                height: streamed.height,
-                jpeg,
-            }));
+            if streamed.encoded_width <= width && streamed.encoded_quality <= quality {
+                let jpeg = if since.as_deref() == Some(streamed.hash.as_str()) {
+                    None
+                } else {
+                    Some(streamed.jpeg.clone())
+                };
+                return Task::ready(Ok(CapturedFrame {
+                    hash: streamed.hash.clone(),
+                    width: streamed.width,
+                    height: streamed.height,
+                    jpeg,
+                }));
+            }
+            let derived_hash = format!("{}-{width}-{quality}", streamed.hash);
+            if since.as_deref() == Some(derived_hash.as_str()) {
+                return Task::ready(Ok(CapturedFrame {
+                    hash: derived_hash,
+                    width: streamed.width,
+                    height: streamed.height,
+                    jpeg: None,
+                }));
+            }
+            let background = cx.background_executor().clone();
+            let transcoded = background.spawn(async move {
+                crate::machine::remote::frame::transcode_jpeg(
+                    &streamed.jpeg,
+                    (streamed.width, streamed.height),
+                    &streamed.hash,
+                    width,
+                    quality,
+                    since.as_deref(),
+                )
+                .map(|frame| CapturedFrame {
+                    hash: frame.hash,
+                    width: frame.width,
+                    height: frame.height,
+                    jpeg: frame.jpeg.map(Arc::<[u8]>::from),
+                })
+                .map_err(|_| FrameFailure::Unavailable)
+            });
+            return cx.spawn(async move |cx: &mut AsyncApp| {
+                let result = transcoded.await;
+                if let Ok(ref captured) = result {
+                    cache_frame(cache_key, captured, cx);
+                }
+                result
+            });
         }
         let task = crate::machine::agent::frame(&parsed_name, width, quality, since, cx);
         cx.spawn(async move |cx: &mut AsyncApp| {
@@ -925,48 +835,4 @@ pub(crate) fn extract_machine_from_command(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cadence_backs_off_when_idle_and_snaps_back_on_change_or_activity() {
-        let mut cadence = Cadence::default();
-        assert_eq!(cadence.next_delay(), Duration::from_millis(LIVE_FAST_MS));
-
-        let d1 = cadence.on_frame(false, Duration::from_millis(80), 0, false);
-        assert_eq!(d1, Duration::from_millis(LIVE_FAST_MS * 2));
-        let d2 = cadence.on_frame(false, Duration::from_millis(80), 0, false);
-        assert_eq!(d2, Duration::from_millis(LIVE_FAST_MS * 4));
-        let d3 = cadence.on_frame(false, Duration::from_millis(80), 0, false);
-        assert_eq!(d3, Duration::from_millis(LIVE_MAX_IDLE_MS));
-
-        // Agent activity immediately resets backoff.
-        let d4 = cadence.on_frame(false, Duration::from_millis(80), 1, false);
-        assert_eq!(d4, Duration::from_millis(LIVE_FAST_MS));
-
-        // Slow mode uses longer intervals and lower width/quality.
-        cadence.set_mode(StreamMode::Slow);
-        assert_eq!(cadence.params(true), (480, 45));
-        assert_eq!(cadence.next_delay(), Duration::from_millis(SLOW_FAST_MS));
-    }
-
-    #[test]
-    fn extracts_running_machine_name_from_shell_command() {
-        let running: BTreeSet<String> = ["linux-dev".into(), "mac-1".into()].into_iter().collect();
-        assert_eq!(
-            extract_machine_from_command("sheprd machine exec linux-dev -- uname -a", &running),
-            Some("linux-dev".into())
-        );
-        assert_eq!(
-            extract_machine_from_command(
-                "/usr/local/bin/sheprd machine screenshot mac-1 /tmp/a.png",
-                &running
-            ),
-            Some("mac-1".into())
-        );
-        assert_eq!(
-            extract_machine_from_command("cargo test --workspace", &running),
-            None
-        );
-    }
-}
+mod tests;

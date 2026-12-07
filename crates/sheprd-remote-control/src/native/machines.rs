@@ -50,6 +50,8 @@ pub(crate) struct Machine {
     pub(crate) state: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) host_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) panes: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -71,6 +73,7 @@ impl Machine {
             os: session.os.clone(),
             state: session.state.clone(),
             host: session.host.clone(),
+            host_id: session.host_id.clone(),
             panes: session.panes.clone(),
             workspaces: session.workspaces.clone(),
             action_seq: session.action_seq,
@@ -92,6 +95,7 @@ impl Home {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct CacheKey {
     name: String,
+    host: Option<String>,
     width: u32,
     quality: u8,
 }
@@ -242,6 +246,7 @@ impl Mailbox {
     fn request(
         &self,
         name: String,
+        host: Option<String>,
         width: u32,
         quality: u8,
         since: Option<String>,
@@ -250,6 +255,7 @@ impl Mailbox {
         let now = Instant::now();
         let cache_key = CacheKey {
             name: name.clone(),
+            host: host.clone(),
             width,
             quality,
         };
@@ -301,6 +307,7 @@ impl Mailbox {
         inner.queued.push_back(FrameAsk {
             id,
             name,
+            host,
             width,
             quality,
             since,
@@ -309,11 +316,19 @@ impl Mailbox {
         Ok(RequestState::Wait(rx))
     }
 
-    fn prune_timed_out(&self, name: &str, width: u32, quality: u8, since: &Option<String>) {
+    fn prune_timed_out(
+        &self,
+        name: &str,
+        host: &Option<String>,
+        width: u32,
+        quality: u8,
+        since: &Option<String>,
+    ) {
         let mut inner = self.inner();
         let key = FlightKey {
             cache: CacheKey {
                 name: name.to_owned(),
+                host: host.clone(),
                 width,
                 quality,
             },
@@ -338,6 +353,8 @@ enum RequestState {
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct FrameQuery {
     #[serde(default)]
+    host: Option<String>,
+    #[serde(default)]
     width: Option<u32>,
     #[serde(default)]
     quality: Option<u8>,
@@ -345,7 +362,7 @@ pub(crate) struct FrameQuery {
     since: Option<String>,
 }
 
-/// `GET /api/v2/machines/{name}/frame?width=640&quality=55&since=<hash>`:
+/// `GET /api/v2/machines/{name}/frame?host=<id>&width=640&quality=55&since=<hash>`:
 /// returns raw JPEG bytes (`200 OK`) or `304 Not Modified` (0 bytes) when the
 /// screen has not changed since `since` / `If-None-Match`.
 pub(crate) async fn frame(
@@ -355,14 +372,23 @@ pub(crate) async fn frame(
     headers: HeaderMap,
     Query(query): Query<FrameQuery>,
 ) -> Response {
+    let requested_host = query
+        .host
+        .filter(|h| !h.is_empty() && h.len() <= 256 && !h.chars().any(char::is_control));
     let boot = state.hub.layout().boot.clone();
-    let advertised = {
+    let resolved_host = {
         let sessions = state.machines.borrow();
-        sessions.boot_id == boot && sessions.get(&name).is_some()
+        if sessions.boot_id != boot {
+            None
+        } else {
+            sessions
+                .find(&name, requested_host.as_deref())
+                .map(|session| session.host_id.clone())
+        }
     };
-    if !advertised {
+    let Some(host) = resolved_host else {
         return error_response(StatusCode::NOT_FOUND, "that virtual machine is not active");
-    }
+    };
     let width = normalize_width(query.width);
     let quality = normalize_quality(query.quality);
     let since = query
@@ -375,10 +401,13 @@ pub(crate) async fn frame(
         })
         .filter(|h| !h.is_empty() && h.len() <= MAX_HASH_BYTES && !h.chars().any(char::is_control));
 
-    let pending = match state
-        .machine_frames
-        .request(name.clone(), width, quality, since.clone())
-    {
+    let pending = match state.machine_frames.request(
+        name.clone(),
+        host.clone(),
+        width,
+        quality,
+        since.clone(),
+    ) {
         Ok(RequestState::Immediate(resolved)) => resolved,
         Ok(RequestState::Wait(mut rx)) => match tokio::time::timeout(FRAME_WAIT, rx.recv()).await {
             Ok(Ok(resolved)) => resolved,
@@ -386,7 +415,7 @@ pub(crate) async fn frame(
                 drop(rx);
                 state
                     .machine_frames
-                    .prune_timed_out(&name, width, quality, &since);
+                    .prune_timed_out(&name, &host, width, quality, &since);
                 return error_response(
                     StatusCode::GATEWAY_TIMEOUT,
                     "timed out waiting for a virtual machine frame",
@@ -465,8 +494,12 @@ mod tests {
     fn coalesces_concurrent_requests_and_caches_decoded_jpeg() {
         let mailbox = Mailbox::default();
         mailbox.seen();
-        let req1 = mailbox.request("linux-dev".into(), 640, 55, None).unwrap();
-        let req2 = mailbox.request("linux-dev".into(), 640, 55, None).unwrap();
+        let req1 = mailbox
+            .request("linux-dev".into(), None, 640, 55, None)
+            .unwrap();
+        let req2 = mailbox
+            .request("linux-dev".into(), None, 640, 55, None)
+            .unwrap();
         let asks = mailbox.take(Duration::from_millis(10));
         assert_eq!(asks.len(), 1);
         let id = asks[0].id;
@@ -495,7 +528,7 @@ mod tests {
         }
         // Subsequent conditional request hits short-TTL cache with 0 captures!
         let cached = mailbox
-            .request("linux-dev".into(), 640, 55, Some("abc123".into()))
+            .request("linux-dev".into(), None, 640, 55, Some("abc123".into()))
             .unwrap();
         assert!(matches!(
             cached,

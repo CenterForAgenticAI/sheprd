@@ -399,6 +399,7 @@ async function route(event) {
   app.path = location.pathname;
   delete document.documentElement.dataset.sheet;
   stopStream();
+  resetVmLive();
   term.history = null;
   term.held = "";
   app.views++;
@@ -1871,6 +1872,7 @@ const savedVmMode = (() => {
 const vmLive = {
   open: false,
   name: "",
+  host: "",
   mode: savedVmMode,
   paused: false,
   hash: "",
@@ -1887,6 +1889,21 @@ function stopVmLive() {
   vmLive.timer = null;
   if (vmLive.abort) vmLive.abort.abort();
   vmLive.abort = null;
+}
+
+function resetVmLive() {
+  stopVmLive();
+  vmLive.open = false;
+  vmLive.name = "";
+  vmLive.host = "";
+  vmLive.paused = false;
+  vmLive.hash = "";
+  vmLive.streak = 0;
+  vmLive.actionSeq = 0;
+  if (vmLive.blobUrl) {
+    URL.revokeObjectURL(vmLive.blobUrl);
+    vmLive.blobUrl = "";
+  }
 }
 
 function setVmStatus(text) {
@@ -1917,9 +1934,8 @@ function syncVmAction() {
     pill.classList.toggle("hidden", !action);
   }
   if (seq > vmLive.actionSeq) {
-    const hadSeq = vmLive.actionSeq > 0;
     vmLive.actionSeq = seq;
-    if (vmLive.open && !vmLive.paused && hadSeq) {
+    if (vmLive.open && !vmLive.paused) {
       vmLive.streak = 0;
       if (vmLive.mode === "action") {
         stopVmLive();
@@ -1933,10 +1949,13 @@ async function pollVmFrame(singleShot = false) {
   if (!vmLive.open || document.visibilityState === "hidden") return;
   if (vmLive.paused && !singleShot) return;
   const panel = document.getElementById("chat-vm-panel");
-  if (!panel || !vmLive.name || !app.session?.token) return stopVmLive();
+  if (!panel || panel.classList.contains("hidden") || !vmLive.name || panel.dataset.vmName !== vmLive.name || !app.session?.token) {
+    return resetVmLive();
+  }
   const width = vmLive.mode === "slow" ? Math.min(vmLive.width, 480) : vmLive.width;
   const quality = vmLive.mode === "slow" ? 45 : vmLive.mode === "action" ? 65 : 55;
   const params = new URLSearchParams({ width: String(width), quality: String(quality) });
+  if (vmLive.host) params.set("host", vmLive.host);
   if (vmLive.hash) params.set("since", vmLive.hash);
   const ctrl = new AbortController();
   vmLive.abort = ctrl;
@@ -1991,21 +2010,23 @@ document.addEventListener("click", (event) => {
   const toggle = event.target.closest?.("[data-vm-toggle]");
   if (toggle) {
     const name = toggle.getAttribute("data-vm-toggle") || "";
+    const host = toggle.getAttribute("data-vm-host") || "";
     const panel = document.getElementById("chat-vm-panel");
     if (!panel || !name) return;
-    if (vmLive.open && vmLive.name === name) {
-      vmLive.open = false;
-      stopVmLive();
+    if (vmLive.open && vmLive.name === name && vmLive.host === host) {
+      resetVmLive();
       panel.classList.add("hidden");
       return;
     }
-    stopVmLive();
+    resetVmLive();
     vmLive.open = true;
     vmLive.name = name;
+    vmLive.host = host;
     vmLive.paused = false;
     vmLive.hash = "";
     vmLive.streak = 0;
     vmLive.actionSeq = Number(toggle.getAttribute("data-vm-action-seq") || "0") || 0;
+    panel.dataset.vmName = name;
     const title = panel.querySelector("[data-vm-title]");
     if (title) title.textContent = name;
     updateVmControls();
@@ -2015,8 +2036,7 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (event.target.closest?.("[data-vm-close]")) {
-    vmLive.open = false;
-    stopVmLive();
+    resetVmLive();
     document.getElementById("chat-vm-panel")?.classList.add("hidden");
     return;
   }

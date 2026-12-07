@@ -53,9 +53,12 @@ pub struct MachineSession {
     pub os: String,
     /// Lifecycle state (`running`, `starting`, `saving`, `stopped`, etc.).
     pub state: String,
-    /// Remote host label when borrowed from another Mac; absent when local.
+    /// Remote host display label when borrowed from another Mac; absent when local.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// Stable remote host endpoint ID when borrowed; absent when local.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
     /// Chat pane IDs currently bound to or actively using this VM.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub panes: Vec<String>,
@@ -84,14 +87,34 @@ impl MachineSessions {
             && self
                 .machines
                 .iter()
-                .map(|m| (&m.name, &m.host))
+                .map(|m| (&m.name, &m.host_id))
                 .collect::<HashSet<_>>()
                 .len()
                 == self.machines.len()
     }
 
-    pub fn get(&self, name: &str) -> Option<&MachineSession> {
-        self.machines.iter().find(|machine| machine.name == name)
+    pub fn find(&self, name: &str, host_id: Option<&str>) -> Option<&MachineSession> {
+        if let Some(host_id) = host_id {
+            return self
+                .machines
+                .iter()
+                .find(|m| m.name == name && m.host_id.as_deref() == Some(host_id));
+        }
+        // When host is omitted (legacy clients), prefer a local VM first, then a
+        // uniquely named borrowed VM.
+        if let Some(local) = self
+            .machines
+            .iter()
+            .find(|m| m.name == name && m.host_id.is_none())
+        {
+            return Some(local);
+        }
+        let mut matches = self.machines.iter().filter(|m| m.name == name);
+        let first = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Some(first)
     }
 }
 
@@ -101,6 +124,7 @@ impl MachineSession {
             && valid_label(&self.os)
             && valid_label(&self.state)
             && self.host.as_deref().is_none_or(valid_label)
+            && self.host_id.as_deref().is_none_or(valid_id)
             && self.panes.len() <= MAX_LINKS_PER_MACHINE
             && self.workspaces.len() <= MAX_LINKS_PER_MACHINE
             && self.panes.iter().all(|id| valid_id(id))
@@ -130,6 +154,9 @@ fn valid_id(text: &str) -> bool {
 pub struct FrameAsk {
     pub id: AskId,
     pub name: String,
+    /// Stable remote host endpoint ID when requesting a borrowed VM; `None` for local.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
     pub width: u32,
     pub quality: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,6 +166,7 @@ pub struct FrameAsk {
 impl FrameAsk {
     pub fn valid(&self) -> bool {
         valid_label(&self.name)
+            && self.host.as_deref().is_none_or(valid_id)
             && (MIN_FRAME_WIDTH..=MAX_FRAME_WIDTH).contains(&self.width)
             && (MIN_FRAME_QUALITY..=MAX_FRAME_QUALITY).contains(&self.quality)
             && self.since.as_deref().is_none_or(|h| {
@@ -249,6 +277,7 @@ mod tests {
                 os: "linux".into(),
                 state: "running".into(),
                 host: None,
+                host_id: None,
                 panes: vec!["w1:p1".into()],
                 workspaces: vec!["w1".into()],
                 action_seq: 3,
@@ -262,5 +291,25 @@ mod tests {
             machines: vec![valid.machines[0].clone(), valid.machines[0].clone()],
         };
         assert!(!dup.valid());
+
+        // Same VM name on local + borrowed host is valid and disambiguated by host_id.
+        let mut borrowed = valid.machines[0].clone();
+        borrowed.host = Some("Mac Studio".into());
+        borrowed.host_id = Some("ep-studio".into());
+        let both = MachineSessions {
+            boot_id: "boot-1".into(),
+            machines: vec![valid.machines[0].clone(), borrowed],
+        };
+        assert!(both.valid());
+        assert_eq!(
+            both.find("linux-dev", None).map(|m| m.host_id.as_deref()),
+            Some(None)
+        );
+        assert_eq!(
+            both.find("linux-dev", Some("ep-studio"))
+                .and_then(|m| m.host_id.as_deref()),
+            Some("ep-studio")
+        );
+        assert!(both.find("linux-dev", Some("ep-unknown")).is_none());
     }
 }
