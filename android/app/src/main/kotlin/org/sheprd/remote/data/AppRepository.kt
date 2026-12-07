@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +15,8 @@ import kotlinx.serialization.builtins.serializer
 import org.sheprd.model.ActivityGrouping
 import org.sheprd.model.AgentSort
 import org.sheprd.model.AppAppearance
+import org.sheprd.model.AppFont
+import org.sheprd.model.AppTextSize
 import org.sheprd.model.Computer
 import org.sheprd.model.Home
 import org.sheprd.model.LinkOpening
@@ -30,6 +33,8 @@ private val Context.dataStore by preferencesDataStore(name = "sheprd_prefs")
 
 data class UserSettings(
     val appearance: AppAppearance = AppAppearance.SYSTEM,
+    val appFont: AppFont = AppFont.SYSTEM,
+    val textSize: AppTextSize = AppTextSize.STANDARD,
     val dynamicColor: Boolean = true,
     val linkOpening: LinkOpening = LinkOpening.IN_APP,
     val liveStyle: LiveActivityStyle = LiveActivityStyle.STANDARD,
@@ -51,13 +56,16 @@ data class UserSettings(
     val shortcuts: TextShortcuts = TextShortcuts(),
     val relays: List<SavedRelay> = defaultRelays,
     val githubToken: String = "",
+    val githubRefreshToken: String = "",
+    val githubTokenExpiresAtMs: Long = 0L,
     val githubHost: String = "github.com",
     val githubLogin: String = "",
+    val githubSection: String = "pullRequests",
 ) {
     companion object {
         val defaultRelays = listOf(
-            SavedRelay("https://us.relay.sheprd.org", name = "US Relay", region = "us"),
-            SavedRelay("https://eu.relay.sheprd.org", name = "EU Relay", region = "eu"),
+            SavedRelay("https://sfo3.relay.sheprd.org", name = "San Francisco", region = "sfo3"),
+            SavedRelay("https://ams3.relay.sheprd.org", name = "Amsterdam", region = "ams3"),
         )
     }
 }
@@ -73,6 +81,8 @@ class AppRepository(private val context: Context) {
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { p ->
         UserSettings(
             appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,
+            appFont = p[KEY_APP_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: AppFont.SYSTEM,
+            textSize = p[KEY_TEXT_SIZE]?.let { runCatching { AppTextSize.valueOf(it) }.getOrNull() } ?: AppTextSize.STANDARD,
             dynamicColor = p[KEY_DYNAMIC_COLOR] ?: true,
             linkOpening = p[KEY_LINK_OPENING]?.let { runCatching { LinkOpening.valueOf(it) }.getOrNull() } ?: LinkOpening.IN_APP,
             liveStyle = p[KEY_LIVE_STYLE]?.let { runCatching { LiveActivityStyle.valueOf(it) }.getOrNull() } ?: LiveActivityStyle.STANDARD,
@@ -95,8 +105,11 @@ class AppRepository(private val context: Context) {
             relays = p[KEY_RELAYS]?.let { runCatching { SheprdJson.decodeFromString(ListSerializer(SavedRelay.serializer()), it) }.getOrNull() }
                 ?: UserSettings.defaultRelays,
             githubToken = p[KEY_GH_TOKEN] ?: "",
+            githubRefreshToken = p[KEY_GH_REFRESH_TOKEN] ?: "",
+            githubTokenExpiresAtMs = p[KEY_GH_TOKEN_EXPIRES_MS] ?: 0L,
             githubHost = p[KEY_GH_HOST] ?: "github.com",
             githubLogin = p[KEY_GH_LOGIN] ?: "",
+            githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
         )
     }
 
@@ -104,6 +117,8 @@ class AppRepository(private val context: Context) {
         context.dataStore.edit { p ->
             val current = UserSettings(
                 appearance = p[KEY_APPEARANCE]?.let { runCatching { AppAppearance.valueOf(it) }.getOrNull() } ?: AppAppearance.SYSTEM,
+                appFont = p[KEY_APP_FONT]?.let { runCatching { AppFont.valueOf(it) }.getOrNull() } ?: AppFont.SYSTEM,
+                textSize = p[KEY_TEXT_SIZE]?.let { runCatching { AppTextSize.valueOf(it) }.getOrNull() } ?: AppTextSize.STANDARD,
                 dynamicColor = p[KEY_DYNAMIC_COLOR] ?: true,
                 linkOpening = p[KEY_LINK_OPENING]?.let { runCatching { LinkOpening.valueOf(it) }.getOrNull() } ?: LinkOpening.IN_APP,
                 liveStyle = p[KEY_LIVE_STYLE]?.let { runCatching { LiveActivityStyle.valueOf(it) }.getOrNull() } ?: LiveActivityStyle.STANDARD,
@@ -126,11 +141,16 @@ class AppRepository(private val context: Context) {
                 relays = p[KEY_RELAYS]?.let { runCatching { SheprdJson.decodeFromString(ListSerializer(SavedRelay.serializer()), it) }.getOrNull() }
                     ?: UserSettings.defaultRelays,
                 githubToken = p[KEY_GH_TOKEN] ?: "",
+                githubRefreshToken = p[KEY_GH_REFRESH_TOKEN] ?: "",
+                githubTokenExpiresAtMs = p[KEY_GH_TOKEN_EXPIRES_MS] ?: 0L,
                 githubHost = p[KEY_GH_HOST] ?: "github.com",
                 githubLogin = p[KEY_GH_LOGIN] ?: "",
+                githubSection = p[KEY_GH_SECTION] ?: "pullRequests",
             )
             val next = transform(current)
             p[KEY_APPEARANCE] = next.appearance.name
+            p[KEY_APP_FONT] = next.appFont.name
+            p[KEY_TEXT_SIZE] = next.textSize.name
             p[KEY_DYNAMIC_COLOR] = next.dynamicColor
             p[KEY_LINK_OPENING] = next.linkOpening.name
             p[KEY_LIVE_STYLE] = next.liveStyle.name
@@ -152,8 +172,11 @@ class AppRepository(private val context: Context) {
             p[KEY_SHORTCUTS] = SheprdJson.encodeToString(TextShortcuts.serializer(), next.shortcuts)
             p[KEY_RELAYS] = SheprdJson.encodeToString(ListSerializer(SavedRelay.serializer()), next.relays)
             p[KEY_GH_TOKEN] = next.githubToken
+            p[KEY_GH_REFRESH_TOKEN] = next.githubRefreshToken
+            p[KEY_GH_TOKEN_EXPIRES_MS] = next.githubTokenExpiresAtMs
             p[KEY_GH_HOST] = next.githubHost
             p[KEY_GH_LOGIN] = next.githubLogin
+            p[KEY_GH_SECTION] = next.githubSection
         }
     }
 
@@ -187,6 +210,8 @@ class AppRepository(private val context: Context) {
 
     companion object {
         private val KEY_APPEARANCE = stringPreferencesKey("appearance")
+        private val KEY_APP_FONT = stringPreferencesKey("app_font")
+        private val KEY_TEXT_SIZE = stringPreferencesKey("text_size")
         private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val KEY_LINK_OPENING = stringPreferencesKey("link_opening")
         private val KEY_LIVE_STYLE = stringPreferencesKey("live_style")
@@ -208,7 +233,10 @@ class AppRepository(private val context: Context) {
         private val KEY_SHORTCUTS = stringPreferencesKey("text_shortcuts")
         private val KEY_RELAYS = stringPreferencesKey("saved_relays")
         private val KEY_GH_TOKEN = stringPreferencesKey("github_token")
+        private val KEY_GH_REFRESH_TOKEN = stringPreferencesKey("github_refresh_token")
+        private val KEY_GH_TOKEN_EXPIRES_MS = longPreferencesKey("github_token_expires_ms")
         private val KEY_GH_HOST = stringPreferencesKey("github_host")
         private val KEY_GH_LOGIN = stringPreferencesKey("github_login")
+        private val KEY_GH_SECTION = stringPreferencesKey("github_section")
     }
 }

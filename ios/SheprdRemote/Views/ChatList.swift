@@ -209,7 +209,14 @@ private struct SectionHeader: View {
                 } else if let status {
                     StatusDot(status: status)
                 }
-                Text(title).lineLimit(1)
+                if status == nil && !starred, let sep = title.range(of: " · ", options: .backwards) {
+                    let workspace = Text(String(title[..<sep.lowerBound])).fontWeight(.semibold)
+                    let dot = Text(" · ").foregroundStyle(.tertiary)
+                    let host = Text(String(title[sep.upperBound...])).italic().foregroundStyle(.secondary)
+                    Text("\(workspace)\(dot)\(host)").lineLimit(1)
+                } else {
+                    Text(title).lineLimit(1)
+                }
                 Text(count, format: .number).foregroundStyle(.secondary).monospacedDigit()
                 Spacer(minLength: 0)
             }

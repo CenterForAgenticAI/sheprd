@@ -5,7 +5,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -165,10 +167,17 @@ data class DeviceFlowStart(
 
 @Serializable
 data class LeaseAnswer(
+    val host: String? = null,
     val token: String,
     val login: String? = null,
+    @SerialName("expires_at") val expiresAtSec: Long? = null,
     @SerialName("expires_ms") val expiresMs: Long? = null,
-)
+    val source: String? = null,
+) {
+    /** Expiry timestamp in Unix milliseconds, or null when the token does not expire (`gh`). */
+    val expiresAtMs: Long?
+        get() = expiresMs ?: expiresAtSec?.let { it * 1000L }
+}
 
 /** Direct GitHub GraphQL & REST client matching `SheprdGitHub`. */
 class GitHubClient(
@@ -202,16 +211,20 @@ class GitHubClient(
             """.trimIndent()
 
             val root = graphql(host, token, query)
-            val data = root["data"]?.jsonObject ?: return@withContext PullRequestLists()
-            val mineObj = data["mine"]?.jsonObject
-            val reqObj = data["requested"]?.jsonObject
-            PullRequestLists(
-                mine = parseNodes(mineObj?.get("nodes")?.jsonArray, host),
-                reviewRequested = parseNodes(reqObj?.get("nodes")?.jsonArray, host),
-                mineTotal = mineObj?.get("issueCount")?.jsonPrimitive?.intOrNull ?: 0,
-                reviewRequestedTotal = reqObj?.get("issueCount")?.jsonPrimitive?.intOrNull ?: 0,
-            )
+            parsePullListsResponse(root, host)
         }
+
+    internal fun parsePullListsResponse(root: JsonObject, host: String): PullRequestLists {
+        val data = root["data"].asObj() ?: return PullRequestLists()
+        val mineObj = data["mine"].asObj()
+        val reqObj = data["requested"].asObj()
+        return PullRequestLists(
+            mine = parseNodes(mineObj?.get("nodes").asArr(), host),
+            reviewRequested = parseNodes(reqObj?.get("nodes").asArr(), host),
+            mineTotal = mineObj?.get("issueCount").asPrim()?.intOrNull ?: 0,
+            reviewRequestedTotal = reqObj?.get("issueCount").asPrim()?.intOrNull ?: 0,
+        )
+    }
 
     suspend fun fetchPullDetail(
         token: String,
@@ -259,32 +272,32 @@ class GitHubClient(
             put("number", number)
         }
         val root = graphql(host, token, query, vars)
-        val pr = root["data"]?.jsonObject?.get("repository")?.jsonObject?.get("pullRequest")?.jsonObject
+        val pr = root["data"].asObj()?.get("repository").asObj()?.get("pullRequest").asObj()
             ?: error("Pull request not found")
         val summary = parsePrNode(pr, host, owner, repo)
         val comments = mutableListOf<PullRequestComment>()
-        pr["comments"]?.jsonObject?.get("nodes")?.jsonArray?.forEach { node ->
-            val obj = node.jsonObject
+        pr["comments"].asObj()?.get("nodes").asArr()?.forEach { node ->
+            val obj = node.asObj() ?: return@forEach
             comments.add(
                 PullRequestComment(
-                    id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    author = obj["author"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull ?: "ghost",
-                    body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                    createdAt = obj["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    id = obj["id"].asPrim()?.contentOrNull.orEmpty(),
+                    author = obj["author"].asObj()?.get("login").asPrim()?.contentOrNull ?: "ghost",
+                    body = obj["body"].asPrim()?.contentOrNull.orEmpty(),
+                    createdAt = obj["createdAt"].asPrim()?.contentOrNull.orEmpty(),
                 ),
             )
         }
-        pr["reviews"]?.jsonObject?.get("nodes")?.jsonArray?.forEach { node ->
-            val obj = node.jsonObject
-            val body = obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty()
-            val state = obj["state"]?.jsonPrimitive?.contentOrNull
+        pr["reviews"].asObj()?.get("nodes").asArr()?.forEach { node ->
+            val obj = node.asObj() ?: return@forEach
+            val body = obj["body"].asPrim()?.contentOrNull.orEmpty()
+            val state = obj["state"].asPrim()?.contentOrNull
             if (body.isNotBlank() || state in setOf("APPROVED", "CHANGES_REQUESTED")) {
                 comments.add(
                     PullRequestComment(
-                        id = obj["id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                        author = obj["author"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull ?: "ghost",
+                        id = obj["id"].asPrim()?.contentOrNull.orEmpty(),
+                        author = obj["author"].asObj()?.get("login").asPrim()?.contentOrNull ?: "ghost",
                         body = body.ifBlank { state.orEmpty() },
-                        createdAt = obj["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        createdAt = obj["createdAt"].asPrim()?.contentOrNull.orEmpty(),
                         isReview = true,
                         reviewState = state,
                     ),
@@ -292,33 +305,163 @@ class GitHubClient(
             }
         }
         val checks = mutableListOf<PullRequestCheckItem>()
-        val rollup = pr["commits"]?.jsonObject?.get("nodes")?.jsonArray?.firstOrNull()
-            ?.jsonObject?.get("commit")?.jsonObject?.get("statusCheckRollup")?.jsonObject
-        rollup?.get("contexts")?.jsonObject?.get("nodes")?.jsonArray?.forEach { node ->
-            val obj = node.jsonObject
-            val name = obj["name"]?.jsonPrimitive?.contentOrNull
-                ?: obj["context"]?.jsonPrimitive?.contentOrNull
+        val rollup = pr["commits"].asObj()?.get("nodes").asArr()?.firstOrNull()
+            .asObj()?.get("commit").asObj()?.get("statusCheckRollup").asObj()
+        rollup?.get("contexts").asObj()?.get("nodes").asArr()?.forEach { node ->
+            val obj = node.asObj() ?: return@forEach
+            val name = obj["name"].asPrim()?.contentOrNull
+                ?: obj["context"].asPrim()?.contentOrNull
                 ?: return@forEach
-            val status = obj["status"]?.jsonPrimitive?.contentOrNull
-                ?: obj["state"]?.jsonPrimitive?.contentOrNull
+            val status = obj["status"].asPrim()?.contentOrNull
+                ?: obj["state"].asPrim()?.contentOrNull
                 ?: "PENDING"
-            val conclusion = obj["conclusion"]?.jsonPrimitive?.contentOrNull
-                ?: obj["state"]?.jsonPrimitive?.contentOrNull
-            val url = obj["detailsUrl"]?.jsonPrimitive?.contentOrNull
-                ?: obj["targetUrl"]?.jsonPrimitive?.contentOrNull
+            val conclusion = obj["conclusion"].asPrim()?.contentOrNull
+                ?: obj["state"].asPrim()?.contentOrNull
+            val url = obj["detailsUrl"].asPrim()?.contentOrNull
+                ?: obj["targetUrl"].asPrim()?.contentOrNull
             checks.add(PullRequestCheckItem(name, status, conclusion, url))
         }
         PullRequestDetail(
             summary = summary,
-            body = pr["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            baseBranch = pr["baseRefName"]?.jsonPrimitive?.contentOrNull ?: "main",
-            headBranch = pr["headRefName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            mergeable = pr["mergeable"]?.jsonPrimitive?.contentOrNull ?: "UNKNOWN",
-            reviewDecision = pr["reviewDecision"]?.jsonPrimitive?.contentOrNull,
+            body = pr["body"].asPrim()?.contentOrNull.orEmpty(),
+            baseBranch = pr["baseRefName"].asPrim()?.contentOrNull ?: "main",
+            headBranch = pr["headRefName"].asPrim()?.contentOrNull.orEmpty(),
+            mergeable = pr["mergeable"].asPrim()?.contentOrNull ?: "UNKNOWN",
+            reviewDecision = pr["reviewDecision"].asPrim()?.contentOrNull,
             comments = comments.sortedBy { it.createdAt },
             checks = checks,
-            changedFiles = pr["changedFiles"]?.jsonPrimitive?.intOrNull ?: 0,
+            changedFiles = pr["changedFiles"].asPrim()?.intOrNull ?: 0,
         )
+    }
+
+    /** Returns the subset of [among] (`owner/repo`) that the authenticated viewer contributes to. */
+    suspend fun fetchContributedRepositories(
+        token: String,
+        host: String = "github.com",
+        among: List<String>,
+    ): List<String> = withContext(Dispatchers.IO) {
+        val sanitized = sanitizeRepositories(among)
+        if (sanitized.isEmpty()) return@withContext emptyList()
+        val varsDecl = sanitized.indices.joinToString(", ") { "\$o$it: String!, \$n$it: String!" }
+        val lookups = sanitized.indices.joinToString("\n") {
+            "  r$it: repository(owner: \$o$it, name: \$n$it) { nameWithOwner viewerPermission }"
+        }
+        val query = """
+            query($varsDecl) {
+              viewer {
+                repositoriesContributedTo(first: $CONTRIBUTED_LIMIT, includeUserRepositories: true, contributionTypes: [COMMIT, PULL_REQUEST, PULL_REQUEST_REVIEW, REPOSITORY]) {
+                  nodes { nameWithOwner }
+                }
+              }
+            $lookups
+            }
+        """.trimIndent()
+        val vars = buildJsonObject {
+            sanitized.forEachIndexed { idx, full ->
+                val slash = full.indexOf('/')
+                put("o$idx", full.substring(0, slash))
+                put("n$idx", full.substring(slash + 1))
+            }
+        }
+        val root = graphql(host, token, query, vars)
+        parseContributedResponse(root, sanitized)
+    }
+
+    /**
+     * Fetches recent issues across checked-out [repositories] (or `involves:@me` when empty),
+     * plus issues assigned to and created by `@me`, in one GraphQL request.
+     * Every search query is passed as a GraphQL variable, never interpolated.
+     */
+    suspend fun fetchIssueLists(
+        token: String,
+        host: String = "github.com",
+        states: Set<IssueFilter.State> = IssueFilter.openStates,
+        repositories: List<String> = emptyList(),
+        searchesRecent: Boolean = true,
+    ): IssueLists = withContext(Dispatchers.IO) {
+        val effectiveStates = states.ifEmpty { IssueFilter.openStates }
+        val spec = buildIssueSearchSpec(effectiveStates, repositories, searchesRecent)
+        val vars = buildJsonObject {
+            spec.variables.forEach { (k, v) -> put(k, v) }
+        }
+        val root = graphql(host, token, spec.query, vars)
+        parseIssueSearchResponse(root, host, spec, effectiveStates)
+    }
+
+    /** Fetches an issue's description, reactions, labels, assignees, and conversation timeline. */
+    suspend fun fetchIssueDetail(
+        token: String,
+        host: String,
+        owner: String,
+        repo: String,
+        number: Long,
+    ): IssueDetail = withContext(Dispatchers.IO) {
+        val query = """
+            query(${"$"}owner: String!, ${"$"}repo: String!, ${"$"}number: Int!) {
+              repository(owner: ${"$"}owner, name: ${"$"}repo) {
+                nameWithOwner
+                issue(number: ${"$"}number) {
+                  id number title url state stateReason body createdAt
+                  viewerCanReact
+                  reactionGroups { content viewerHasReacted reactors { totalCount } }
+                  author { login }
+                  labels(first: $DETAIL_LABEL_LIMIT) { nodes { name color } }
+                  assignees(first: $DETAIL_ASSIGNEE_LIMIT) { nodes { login } }
+                  timelineItems(last: $TIMELINE_LIMIT, itemTypes: [ISSUE_COMMENT, LABELED_EVENT, ASSIGNED_EVENT, CROSS_REFERENCED_EVENT, CLOSED_EVENT, REOPENED_EVENT]) {
+                    totalCount
+                    pageInfo { hasPreviousPage }
+                    nodes {
+                      __typename
+                      ... on IssueComment { id author { login } createdAt body }
+                      ... on LabeledEvent { id actor { login } createdAt label { name color } }
+                      ... on AssignedEvent { id actor { login } createdAt assignee { ... on User { login } ... on Bot { login } ... on Mannequin { login } } }
+                      ... on CrossReferencedEvent {
+                        id actor { login } createdAt
+                        source {
+                          __typename
+                          ... on PullRequest { number title }
+                          ... on Issue { number title }
+                        }
+                      }
+                      ... on ClosedEvent { id actor { login } createdAt stateReason }
+                      ... on ReopenedEvent { id actor { login } createdAt }
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+        val vars = buildJsonObject {
+            put("owner", owner)
+            put("repo", repo)
+            put("number", number)
+        }
+        val root = graphql(host, token, query, vars)
+        parseIssueDetailResponse(root, host, owner, repo)
+    }
+
+    /** Adds or removes an emoji reaction on a GitHub GraphQL subject and returns updated reaction groups. */
+    suspend fun setReaction(
+        token: String,
+        host: String,
+        subjectId: String,
+        content: ReactionContent,
+        add: Boolean,
+    ): List<ReactionGroup> = withContext(Dispatchers.IO) {
+        val op = if (add) "addReaction" else "removeReaction"
+        val query = """
+            mutation(${"$"}subjectId: ID!, ${"$"}content: ReactionContent!) {
+              $op(input: { subjectId: ${"$"}subjectId, content: ${"$"}content }) {
+                subject { reactionGroups { content viewerHasReacted reactors { totalCount } } }
+              }
+            }
+        """.trimIndent()
+        val vars = buildJsonObject {
+            put("subjectId", subjectId)
+            put("content", content.wire)
+        }
+        val root = graphql(host, token, query, vars)
+        parseReactionResponse(root, add)
     }
 
     suspend fun startDeviceFlow(clientId: String, host: String = "github.com"): DeviceFlowStart =
@@ -365,21 +508,21 @@ class GitHubClient(
     private fun parseNodes(nodes: JsonArray?, host: String): List<GitHubPullSummary> {
         if (nodes == null) return emptyList()
         return nodes.mapNotNull { el ->
-            val obj = el as? JsonObject ?: return@mapNotNull null
-            val repoObj = obj["repository"]?.jsonObject ?: return@mapNotNull null
-            val owner = repoObj["owner"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val repo = repoObj["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+            val obj = el.asObj() ?: return@mapNotNull null
+            val repoObj = obj["repository"].asObj() ?: return@mapNotNull null
+            val owner = repoObj["owner"].asObj()?.get("login").asPrim()?.contentOrNull ?: return@mapNotNull null
+            val repo = repoObj["name"].asPrim()?.contentOrNull ?: return@mapNotNull null
             parsePrNode(obj, host, owner, repo)
         }
     }
 
     private fun parsePrNode(obj: JsonObject, host: String, owner: String, repo: String): GitHubPullSummary {
-        val isDraft = obj["isDraft"]?.jsonPrimitive?.booleanOrNull == true
-        val state = obj["state"]?.jsonPrimitive?.contentOrNull ?: "OPEN"
-        val rollupState = obj["commits"]?.jsonObject?.get("nodes")?.jsonArray?.firstOrNull()
-            ?.jsonObject?.get("commit")?.jsonObject?.get("statusCheckRollup")?.jsonObject
-            ?.get("state")?.jsonPrimitive?.contentOrNull
-        val review = obj["reviewDecision"]?.jsonPrimitive?.contentOrNull
+        val isDraft = obj["isDraft"].asPrim()?.booleanOrNull == true
+        val state = obj["state"].asPrim()?.contentOrNull ?: "OPEN"
+        val rollupState = obj["commits"].asObj()?.get("nodes").asArr()?.firstOrNull()
+            .asObj()?.get("commit").asObj()?.get("statusCheckRollup").asObj()
+            ?.get("state").asPrim()?.contentOrNull
+        val review = obj["reviewDecision"].asPrim()?.contentOrNull
         val tone = when {
             state == "MERGED" -> Home.PullRequest.Tone.MERGED
             isDraft -> Home.PullRequest.Tone.OTHER
@@ -392,23 +535,403 @@ class GitHubClient(
             host = host,
             owner = owner,
             repo = repo,
-            number = obj["number"]?.jsonPrimitive?.longOrNull ?: 0L,
-            title = obj["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            url = obj["url"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            author = obj["author"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull.orEmpty(),
-            branch = obj["headRefName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            number = obj["number"].asPrim()?.longOrNull ?: 0L,
+            title = obj["title"].asPrim()?.contentOrNull.orEmpty(),
+            url = obj["url"].asPrim()?.contentOrNull.orEmpty(),
+            author = obj["author"].asObj()?.get("login").asPrim()?.contentOrNull.orEmpty(),
+            branch = obj["headRefName"].asPrim()?.contentOrNull.orEmpty(),
             draft = isDraft,
             state = state,
             tone = tone,
-            additions = obj["additions"]?.jsonPrimitive?.intOrNull ?: 0,
-            deletions = obj["deletions"]?.jsonPrimitive?.intOrNull ?: 0,
-            commentsCount = obj["comments"]?.jsonObject?.get("totalCount")?.jsonPrimitive?.intOrNull ?: 0,
-            updatedAt = obj["updatedAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-            createdAt = obj["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            additions = obj["additions"].asPrim()?.intOrNull ?: 0,
+            deletions = obj["deletions"].asPrim()?.intOrNull ?: 0,
+            commentsCount = obj["comments"].asObj()?.get("totalCount").asPrim()?.intOrNull ?: 0,
+            updatedAt = obj["updatedAt"].asPrim()?.contentOrNull.orEmpty(),
+            createdAt = obj["createdAt"].asPrim()?.contentOrNull.orEmpty(),
         )
     }
 
+    private fun JsonElement?.asObj(): JsonObject? = this as? JsonObject
+    private fun JsonElement?.asArr(): JsonArray? = this as? JsonArray
+    private fun JsonElement?.asPrim(): JsonPrimitive? = this as? JsonPrimitive
+
+    internal data class IssueSearchGroup(
+        val suffix: String,
+        val recentNames: List<String>,
+    )
+
+    internal data class IssueSearchSpec(
+        val query: String,
+        val variables: Map<String, String>,
+        val groups: List<IssueSearchGroup>,
+        val searchesRecent: Boolean,
+    )
+
     companion object {
+        private const val ISSUE_LIMIT = 50
+        private const val ISSUE_LABEL_LIMIT = 6
+        private const val ISSUE_ASSIGNEE_LIMIT = 5
+        private const val REPOSITORY_CHUNK_LIMIT = 12
+        private const val REPOSITORIES_KEPT = 50
+        private const val CONTRIBUTED_LIMIT = 100
+        private const val TIMELINE_LIMIT = 50
+        private const val DETAIL_LABEL_LIMIT = 12
+        private const val DETAIL_ASSIGNEE_LIMIT = 10
+        private val TEAM_PERMISSIONS = setOf("TRIAGE", "WRITE", "MAINTAIN", "ADMIN")
+
+        fun sanitizeRepositories(raw: List<String>): List<String> {
+            val seen = HashSet<String>()
+            val kept = ArrayList<String>()
+            for (entry in raw) {
+                val parts = entry.split('/')
+                if (parts.size != 2) continue
+                val owner = GitHubTextSanitizer.validName(parts[0]) ?: continue
+                val repo = GitHubTextSanitizer.validName(parts[1]) ?: continue
+                val full = "$owner/$repo".lowercase()
+                if (seen.add(full)) {
+                    kept.add(full)
+                    if (kept.size >= REPOSITORIES_KEPT) break
+                }
+            }
+            return kept
+        }
+
+        internal fun buildIssueSearchSpec(
+            states: Set<IssueFilter.State>,
+            repositories: List<String>,
+            searchesRecent: Boolean,
+        ): IssueSearchSpec {
+            val validRepos = sanitizeRepositories(repositories)
+            val repoChunks = validRepos.chunked(REPOSITORY_CHUNK_LIMIT) { chunk ->
+                chunk.joinToString(" ") { "repo:$it" }
+            }
+            val effectiveStates = states.ifEmpty { IssueFilter.openStates }
+            val stateDefs = buildList {
+                if (IssueFilter.State.OPEN in effectiveStates) add("" to "is:open")
+                if (IssueFilter.State.CLOSED in effectiveStates) add("Closed" to "is:closed")
+            }.ifEmpty { listOf("" to "is:open") }
+
+            val variables = LinkedHashMap<String, String>()
+            val groups = ArrayList<IssueSearchGroup>()
+            for ((suffix, qualifier) in stateDefs) {
+                val recentNames = ArrayList<String>()
+                if (searchesRecent) {
+                    if (repoChunks.isEmpty()) {
+                        val name = "recent$suffix"
+                        recentNames.add(name)
+                        variables[name] = "is:issue $qualifier involves:@me archived:false sort:updated-desc"
+                    } else {
+                        repoChunks.forEachIndexed { idx, chunk ->
+                            val name = if (idx == 0) "recent$suffix" else "recent$suffix${idx + 1}"
+                            recentNames.add(name)
+                            variables[name] = "is:issue $qualifier $chunk archived:false sort:updated-desc"
+                        }
+                    }
+                }
+                variables["assigned$suffix"] = "is:issue $qualifier assignee:@me archived:false sort:updated-desc"
+                variables["created$suffix"] = "is:issue $qualifier author:@me archived:false sort:updated-desc"
+                groups.add(IssueSearchGroup(suffix = suffix, recentNames = recentNames))
+            }
+
+            val varDecls = variables.keys.joinToString(", ") { "\$$it: String!" }
+            val searches = variables.keys.joinToString("\n") {
+                "  $it: search(type: ISSUE, query: \$$it, first: $ISSUE_LIMIT) { issueCount nodes { ...SearchedIssue } }"
+            }
+            val query = """
+                query($varDecls) {
+                  viewer { login }
+                $searches
+                }
+                fragment SearchedIssue on Issue {
+                  number title state stateReason updatedAt
+                  author { login }
+                  repository { name owner { login } }
+                  labels(first: $ISSUE_LABEL_LIMIT) { nodes { name color } }
+                  assignees(first: $ISSUE_ASSIGNEE_LIMIT) { nodes { login } }
+                  comments { totalCount }
+                }
+            """.trimIndent()
+            return IssueSearchSpec(query = query, variables = variables, groups = groups, searchesRecent = searchesRecent)
+        }
+
+        internal fun parseContributedResponse(root: JsonObject, sanitizedRepos: List<String>): List<String> {
+            val data = root["data"]?.jsonObject ?: error(graphqlErrorMessage(root) ?: "Missing GraphQL data")
+            val contributed = HashSet<String>()
+            val nodes = data["viewer"]?.jsonObject
+                ?.get("repositoriesContributedTo")?.jsonObject
+                ?.get("nodes")?.jsonArray
+            nodes?.take(CONTRIBUTED_LIMIT)?.forEach { el ->
+                val name = (el as? JsonObject)?.get("nameWithOwner")?.jsonPrimitive?.contentOrNull
+                if (!name.isNullOrBlank()) contributed.add(name.lowercase())
+            }
+            sanitizedRepos.forEachIndexed { idx, full ->
+                val perm = data["r$idx"]?.jsonObject?.get("viewerPermission")?.jsonPrimitive?.contentOrNull
+                if (perm != null && perm in TEAM_PERMISSIONS) {
+                    contributed.add(full)
+                }
+            }
+            return sanitizedRepos.filter { it in contributed }
+        }
+
+        internal fun parseIssueSearchResponse(
+            root: JsonObject,
+            host: String,
+            spec: IssueSearchSpec,
+            states: Set<IssueFilter.State>,
+        ): IssueLists {
+            val data = root["data"]?.jsonObject ?: error(graphqlErrorMessage(root) ?: "Missing GraphQL data")
+            val viewer = GitHubTextSanitizer.validName(
+                data["viewer"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+            )?.lowercase()
+
+            val merged = LinkedHashMap<String, GitHubIssueSummary>()
+            var recentTotal = 0
+
+            fun ingest(searchObj: JsonObject, markAssigned: Boolean, markCreated: Boolean) {
+                val nodes = searchObj["nodes"]?.jsonArray ?: return
+                for (el in nodes.take(ISSUE_LIMIT)) {
+                    val obj = el as? JsonObject ?: continue
+                    val parsed = parseIssueNode(obj, host, viewer) ?: continue
+                    val issue = parsed.copy(
+                        isAssignedToMe = parsed.isAssignedToMe || markAssigned,
+                        isCreatedByMe = parsed.isCreatedByMe || markCreated,
+                    )
+                    val existing = merged[issue.id]
+                    if (existing != null) {
+                        merged[issue.id] = existing.copy(
+                            isAssignedToMe = existing.isAssignedToMe || issue.isAssignedToMe,
+                            isCreatedByMe = existing.isCreatedByMe || issue.isCreatedByMe,
+                        )
+                    } else {
+                        merged[issue.id] = issue
+                    }
+                }
+            }
+
+            for (group in spec.groups) {
+                val assigned = data["assigned${group.suffix}"]?.jsonObject
+                val created = data["created${group.suffix}"]?.jsonObject
+                val recents = if (spec.searchesRecent) group.recentNames.map { data[it]?.jsonObject } else emptyList()
+                if (assigned == null || created == null || recents.any { it == null }) {
+                    error(graphqlErrorMessage(root) ?: "Incomplete issue search response")
+                }
+                for (recent in recents.filterNotNull()) {
+                    val count = (recent["issueCount"]?.jsonPrimitive?.intOrNull ?: 0).coerceIn(0, 1_000_000)
+                    recentTotal += count
+                    ingest(recent, markAssigned = false, markCreated = false)
+                }
+                ingest(assigned, markAssigned = true, markCreated = false)
+                ingest(created, markAssigned = false, markCreated = true)
+            }
+
+            val items = merged.values.toList()
+            return IssueLists(
+                items = items,
+                total = maxOf(recentTotal, items.size),
+                states = states.ifEmpty { IssueFilter.openStates },
+            ).sorted(IssueSort.UPDATED)
+        }
+
+        internal fun parseIssueDetailResponse(
+            root: JsonObject,
+            host: String,
+            owner: String,
+            repo: String,
+        ): IssueDetail {
+            val repoObj = root["data"]?.jsonObject?.get("repository")?.jsonObject
+                ?: error(graphqlErrorMessage(root) ?: "Repository not found")
+            val issueObj = repoObj["issue"]?.jsonObject
+                ?: error(graphqlErrorMessage(root) ?: "Issue not found")
+            val number = issueObj["number"]?.jsonPrimitive?.longOrNull ?: error("Malformed issue number")
+            if (number <= 0L) error("Malformed issue number")
+
+            val timelineObj = issueObj["timelineItems"]?.jsonObject
+            val rawNodes = timelineObj?.get("nodes")?.jsonArray.orEmpty()
+            val items = rawNodes.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                parseTimelineItem(obj)
+            }
+            val hasPrev = timelineObj?.get("pageInfo")?.jsonObject?.get("hasPreviousPage")?.jsonPrimitive?.booleanOrNull == true
+            val totalCount = timelineObj?.get("totalCount")?.jsonPrimitive?.intOrNull ?: 0
+            val earlier = if (hasPrev) (totalCount - rawNodes.size).coerceAtLeast(0) else 0
+
+            val rawUrl = issueObj["url"]?.jsonPrimitive?.contentOrNull
+            val safeUrl = GitHubTextSanitizer.validHttpsUrl(rawUrl) ?: "https://$host/$owner/$repo/issues/$number"
+
+            return IssueDetail(
+                id = GitHubTextSanitizer.validNodeId(issueObj["id"]?.jsonPrimitive?.contentOrNull),
+                host = host,
+                owner = owner,
+                repo = repo,
+                number = number,
+                title = GitHubTextSanitizer.cleanLine(issueObj["title"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                url = safeUrl,
+                state = GitHubIssueState.fromWire(issueObj["state"]?.jsonPrimitive?.contentOrNull),
+                stateReason = GitHubIssueStateReason.fromWire(issueObj["stateReason"]?.jsonPrimitive?.contentOrNull),
+                author = GitHubTextSanitizer.validName(
+                    issueObj["author"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+                ),
+                body = GitHubTextSanitizer.cleanBody(
+                    issueObj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    limit = GitHubTextSanitizer.MAX_BODY_LEN,
+                ),
+                viewerCanReact = issueObj["viewerCanReact"]?.jsonPrimitive?.booleanOrNull == true,
+                reactions = parseReactionGroups(issueObj["reactionGroups"]?.jsonArray),
+                createdAt = issueObj["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                labels = parseIssueLabels(issueObj["labels"]?.jsonObject?.get("nodes")?.jsonArray, DETAIL_LABEL_LIMIT),
+                assignees = parseLogins(issueObj["assignees"]?.jsonObject?.get("nodes")?.jsonArray, DETAIL_ASSIGNEE_LIMIT),
+                timeline = items,
+                earlierItems = earlier,
+            )
+        }
+
+        internal fun parseReactionResponse(root: JsonObject, add: Boolean): List<ReactionGroup> {
+            val op = if (add) "addReaction" else "removeReaction"
+            val groups = root["data"]?.jsonObject
+                ?.get(op)?.jsonObject
+                ?.get("subject")?.jsonObject
+                ?.get("reactionGroups")?.jsonArray
+                ?: error(graphqlErrorMessage(root) ?: "Reaction update failed")
+            return parseReactionGroups(groups)
+        }
+
+        private fun parseIssueNode(obj: JsonObject, host: String, viewer: String?): GitHubIssueSummary? {
+            val number = obj["number"]?.jsonPrimitive?.longOrNull ?: return null
+            if (number <= 0L) return null
+            val rawTitle = obj["title"]?.jsonPrimitive?.contentOrNull ?: return null
+            val repoObj = obj["repository"]?.jsonObject ?: return null
+            val owner = GitHubTextSanitizer.validName(
+                repoObj["owner"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+            ) ?: return null
+            val repo = GitHubTextSanitizer.validName(repoObj["name"]?.jsonPrimitive?.contentOrNull) ?: return null
+            val author = GitHubTextSanitizer.validName(
+                obj["author"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+            )
+            val assignees = parseLogins(obj["assignees"]?.jsonObject?.get("nodes")?.jsonArray, ISSUE_ASSIGNEE_LIMIT)
+            val createdByMe = viewer != null && author?.equals(viewer, ignoreCase = true) == true
+            val assignedToMe = viewer != null && assignees.any { it.equals(viewer, ignoreCase = true) }
+
+            return GitHubIssueSummary(
+                host = host,
+                owner = owner,
+                repo = repo,
+                number = number,
+                title = GitHubTextSanitizer.cleanLine(rawTitle, GitHubTextSanitizer.MAX_TITLE_LEN),
+                url = "https://$host/$owner/$repo/issues/$number",
+                state = GitHubIssueState.fromWire(obj["state"]?.jsonPrimitive?.contentOrNull),
+                stateReason = GitHubIssueStateReason.fromWire(obj["stateReason"]?.jsonPrimitive?.contentOrNull),
+                author = author,
+                assignees = assignees,
+                labels = parseIssueLabels(obj["labels"]?.jsonObject?.get("nodes")?.jsonArray, ISSUE_LABEL_LIMIT),
+                commentCount = (obj["comments"]?.jsonObject?.get("totalCount")?.jsonPrimitive?.intOrNull ?: 0)
+                    .coerceIn(0, 1_000_000),
+                updatedAt = obj["updatedAt"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                isAssignedToMe = assignedToMe,
+                isCreatedByMe = createdByMe,
+            )
+        }
+
+        private fun parseIssueLabels(nodes: JsonArray?, limit: Int): List<GitHubIssueLabel> {
+            if (nodes == null) return emptyList()
+            val seen = HashSet<String>()
+            val out = ArrayList<GitHubIssueLabel>()
+            for (el in nodes.take(limit)) {
+                val obj = el as? JsonObject ?: continue
+                val rawName = obj["name"]?.jsonPrimitive?.contentOrNull ?: continue
+                val name = GitHubTextSanitizer.cleanLine(rawName, GitHubTextSanitizer.MAX_LABEL_LEN)
+                if (name.isEmpty() || !seen.add(name.lowercase())) continue
+                val color = GitHubTextSanitizer.validHexColor(obj["color"]?.jsonPrimitive?.contentOrNull)
+                out.add(GitHubIssueLabel(name = name, color = color))
+            }
+            return out
+        }
+
+        private fun parseLogins(nodes: JsonArray?, limit: Int): List<String> {
+            if (nodes == null) return emptyList()
+            val seen = HashSet<String>()
+            val out = ArrayList<String>()
+            for (el in nodes.take(limit)) {
+                val obj = el as? JsonObject ?: continue
+                val login = GitHubTextSanitizer.validName(obj["login"]?.jsonPrimitive?.contentOrNull) ?: continue
+                if (seen.add(login.lowercase())) out.add(login)
+            }
+            return out
+        }
+
+        private fun parseReactionGroups(nodes: JsonArray?): List<ReactionGroup> {
+            if (nodes == null) return emptyList()
+            return nodes.mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val content = ReactionContent.fromWire(obj["content"]?.jsonPrimitive?.contentOrNull)
+                    ?: return@mapNotNull null
+                val count = obj["reactors"]?.jsonObject?.get("totalCount")?.jsonPrimitive?.intOrNull ?: 0
+                if (count <= 0) return@mapNotNull null
+                val reacted = obj["viewerHasReacted"]?.jsonPrimitive?.booleanOrNull == true
+                ReactionGroup(content = content, count = count, viewerHasReacted = reacted)
+            }
+        }
+
+        private fun parseTimelineItem(obj: JsonObject): IssueTimelineItem? {
+            val type = obj["__typename"]?.jsonPrimitive?.contentOrNull ?: return null
+            val actor = GitHubTextSanitizer.validName(
+                (obj["author"]?.jsonObject ?: obj["actor"]?.jsonObject)?.get("login")?.jsonPrimitive?.contentOrNull
+            )
+            val date = obj["createdAt"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val id = obj["id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: "$type:$date:${actor.orEmpty()}"
+            val kind: IssueTimelineItem.Kind = when (type) {
+                "IssueComment" -> IssueTimelineItem.Kind.Comment(
+                    body = GitHubTextSanitizer.cleanBody(
+                        obj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        limit = GitHubTextSanitizer.MAX_COMMENT_LEN,
+                    ),
+                )
+
+                "LabeledEvent" -> {
+                    val labelObj = obj["label"]?.jsonObject ?: return null
+                    val name = GitHubTextSanitizer.cleanLine(
+                        labelObj["name"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        GitHubTextSanitizer.MAX_LABEL_LEN,
+                    )
+                    if (name.isEmpty()) return null
+                    val color = GitHubTextSanitizer.validHexColor(labelObj["color"]?.jsonPrimitive?.contentOrNull)
+                    IssueTimelineItem.Kind.Labeled(GitHubIssueLabel(name, color))
+                }
+
+                "AssignedEvent" -> {
+                    val login = GitHubTextSanitizer.validName(
+                        obj["assignee"]?.jsonObject?.get("login")?.jsonPrimitive?.contentOrNull
+                    ) ?: return null
+                    IssueTimelineItem.Kind.Assigned(login)
+                }
+
+                "CrossReferencedEvent" -> {
+                    val source = obj["source"]?.jsonObject ?: return null
+                    val number = source["number"]?.jsonPrimitive?.longOrNull ?: return null
+                    if (number <= 0L) return null
+                    val title = GitHubTextSanitizer.cleanLine(
+                        source["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        GitHubTextSanitizer.MAX_CROSS_REF_TITLE_LEN,
+                    )
+                    IssueTimelineItem.Kind.CrossReferenced(
+                        number = number,
+                        title = title,
+                        isPullRequest = source["__typename"]?.jsonPrimitive?.contentOrNull == "PullRequest",
+                    )
+                }
+
+                "ClosedEvent" -> IssueTimelineItem.Kind.Closed(
+                    reason = GitHubIssueStateReason.fromWire(obj["stateReason"]?.jsonPrimitive?.contentOrNull),
+                )
+
+                "ReopenedEvent" -> IssueTimelineItem.Kind.Reopened
+                else -> return null
+            }
+            return IssueTimelineItem(id = id, actor = actor, date = date, kind = kind)
+        }
+
+        private fun graphqlErrorMessage(root: JsonObject): String? =
+            root["errors"]?.jsonArray?.firstOrNull()?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+
         /** Sample PRs for Demo Mode so users can inspect PRs before signing in. */
         val demoLists: PullRequestLists = PullRequestLists(
             reviewRequested = listOf(

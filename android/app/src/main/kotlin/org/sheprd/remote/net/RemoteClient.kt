@@ -1,18 +1,34 @@
 package org.sheprd.remote.net
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import org.sheprd.fleetlog.FleetApiStatus
+import org.sheprd.fleetlog.FleetJoinRequest
+import org.sheprd.fleetlog.FleetJoined
+import org.sheprd.fleetlog.FleetSyncApplied
+import org.sheprd.fleetlog.FleetSyncRequest
+import org.sheprd.fleetlog.HostLink
+import org.sheprd.fleetlog.HostPairRequest
+import org.sheprd.fleetlog.HostState
+import org.sheprd.fleetlog.HostsResponse
 import org.sheprd.github.LeaseAnswer
 import org.sheprd.model.ApiModels
 import org.sheprd.model.ChangeList
@@ -328,6 +344,32 @@ class RemoteClient(
     suspend fun sendTestPush(testId: String, bearer: String): PushApiPayloads.TestAnswer =
         send("POST", "/api/apns/test", bodyJson = PushApiPayloads.testPushRequestJson(testId), bearer = bearer)
 
+    /** Reads this computer's fleet view and member standing (`GET /api/v2/fleet?member=ID`). */
+    suspend fun getFleetStatus(memberHex: String? = null, bearer: String): FleetApiStatus {
+        val path = if (memberHex.isNullOrBlank()) "/api/v2/fleet" else "/api/v2/fleet?member=${q(memberHex)}"
+        return send("GET", path, bearer = bearer)
+    }
+
+    /** Submits this phone's signed bundle to join the computer's fleet (`POST /api/v2/fleet/join`). */
+    suspend fun joinFleet(req: FleetJoinRequest, bearer: String): FleetJoined =
+        send("POST", "/api/v2/fleet/join", bodyJson = SheprdJson.encodeToString(FleetJoinRequest.serializer(), req), bearer = bearer)
+
+    /** Syncs signed fleet operations with this computer (`POST /api/v2/fleet/sync`). */
+    suspend fun syncFleet(req: FleetSyncRequest, bearer: String): FleetSyncApplied =
+        send("POST", "/api/v2/fleet/sync", bodyJson = SheprdJson.encodeToString(FleetSyncRequest.serializer(), req), bearer = bearer)
+
+    /** Lists the other SSH/cloud hosts this computer knows (`GET /api/v2/hosts`). */
+    suspend fun listHosts(bearer: String): List<HostLink> =
+        send<HostsResponse>("GET", "/api/v2/hosts", bearer = bearer).hosts
+
+    /** Hands over a freshly generated device key for [host] (`POST /api/v2/hosts/{host}/pair`). */
+    suspend fun pairHost(host: String, publicKey: String, bearer: String): HostState = withContext(Dispatchers.IO) {
+        val body = SheprdJson.encodeToString(HostPairRequest.serializer(), HostPairRequest(publicKey))
+        val text = executeRaw("POST", "/api/v2/hosts/${seg(host)}/pair", body, bearer, 20)
+        val obj = SheprdJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject
+        HostState.fromJson(obj)
+    }
+
     private suspend inline fun <reified T> send(
         method: String,
         path: String,
@@ -384,7 +426,7 @@ class RemoteClient(
             }
         }
 
-    private fun executeRaw(
+    private suspend fun executeRaw(
         method: String,
         path: String,
         bodyJson: String?,
@@ -399,10 +441,33 @@ class RemoteClient(
             else -> builder.method(method, (bodyJson ?: "{}").toRequestBody("application/json".toMediaType()))
         }
         val callClient = client.newBuilder().readTimeout(timeoutSec, TimeUnit.SECONDS).build()
-        callClient.newCall(builder.build()).execute().use { res ->
-            val text = res.body?.string().orEmpty()
-            if (!res.isSuccessful) throw RemoteStatusException(res.code, extractRefusal(res.code, text))
-            return text
+        val call = callClient.newCall(builder.build())
+        return suspendCancellableCoroutine { cont ->
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(
+                object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (cont.isActive) cont.resumeWithException(e)
+                    }
+
+                    override fun onResponse(call: Call, response: Response) {
+                        try {
+                            response.use { res ->
+                                val text = res.body?.string().orEmpty()
+                                if (!res.isSuccessful) {
+                                    if (cont.isActive) {
+                                        cont.resumeWithException(RemoteStatusException(res.code, extractRefusal(res.code, text)))
+                                    }
+                                    return
+                                }
+                                if (cont.isActive) cont.resume(text)
+                            }
+                        } catch (e: Exception) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        }
+                    }
+                },
+            )
         }
     }
 

@@ -1,5 +1,6 @@
 package org.sheprd.remote.ui.chat
 
+import android.util.LruCache
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -71,11 +72,25 @@ import org.sheprd.model.InlineTextSize
 import org.sheprd.model.InteractionPayload
 import org.sheprd.model.MarkdownBlock
 import org.sheprd.model.ScreenEffect
+import org.sheprd.remote.ui.theme.LocalCodeFontFamily
 import org.sheprd.remote.ui.theme.SheprdColors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
+
+private val agentMessageCache = object : LruCache<String, AgentMessage>(256) {}
+
+internal fun cachedAgentMessage(text: String): AgentMessage {
+    synchronized(agentMessageCache) {
+        agentMessageCache.get(text)?.let { return it }
+    }
+    val parsed = AgentMessage.parse(text)
+    synchronized(agentMessageCache) {
+        agentMessageCache.put(text, parsed)
+    }
+    return parsed
+}
 
 /** Renders a parsed [AgentMessage] with Markdown, `:big[...]` sizes, bubble effects, and interactive cards. */
 @Composable
@@ -84,7 +99,7 @@ fun AgentMessageView(
     onReplayScreenEffect: (ScreenEffect) -> Unit,
     onSendQuickReply: (String) -> Unit,
 ) {
-    val parsed = remember(text) { AgentMessage.parse(text) }
+    val parsed = remember(text) { cachedAgentMessage(text) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         parsed.parts.forEach { part ->
@@ -109,99 +124,104 @@ fun AgentMessageView(
 fun MarkdownBlocksView(blocks: List<MarkdownBlock>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         blocks.forEach { block ->
-            when (block) {
-                is MarkdownBlock.Paragraph -> SizedInlineMarkdownText(block.text)
-                is MarkdownBlock.Heading -> {
-                    val style = when (block.level) {
-                        1 -> MaterialTheme.typography.headlineSmall
-                        2 -> MaterialTheme.typography.titleLarge
-                        else -> MaterialTheme.typography.titleMedium
+            MarkdownBlockItem(block)
+        }
+    }
+}
+
+@Composable
+internal fun MarkdownBlockItem(block: MarkdownBlock) {
+    when (block) {
+        is MarkdownBlock.Paragraph -> SizedInlineMarkdownText(block.text)
+        is MarkdownBlock.Heading -> {
+            val style = when (block.level) {
+                1 -> MaterialTheme.typography.headlineSmall
+                2 -> MaterialTheme.typography.titleLarge
+                else -> MaterialTheme.typography.titleMedium
+            }
+            Text(
+                InlineTextSize.plain(block.text),
+                style = style.copy(fontWeight = FontWeight.Bold),
+            )
+        }
+
+        is MarkdownBlock.Code -> {
+            Surface(
+                color = SheprdColors.TerminalBackground,
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(10.dp)) {
+                    block.language?.let { lang ->
+                        Text(lang, style = MaterialTheme.typography.labelSmall, color = Color(0xFF8B949E))
+                        Spacer(Modifier.height(4.dp))
                     }
                     Text(
-                        InlineTextSize.plain(block.text),
-                        style = style.copy(fontWeight = FontWeight.Bold),
+                        text = block.text,
+                        color = SheprdColors.TerminalForeground,
+                        fontFamily = LocalCodeFontFamily.current,
+                        fontSize = 13.sp,
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                     )
                 }
-
-                is MarkdownBlock.Code -> {
-                    Surface(
-                        color = SheprdColors.TerminalBackground,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(10.dp)) {
-                            block.language?.let { lang ->
-                                Text(lang, style = MaterialTheme.typography.labelSmall, color = Color(0xFF8B949E))
-                                Spacer(Modifier.height(4.dp))
-                            }
-                            Text(
-                                text = block.text,
-                                color = SheprdColors.TerminalForeground,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 12.sp,
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            )
-                        }
-                    }
-                }
-
-                is MarkdownBlock.BulletList -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        block.items.forEachIndexed { idx, item ->
-                            Row(modifier = Modifier.padding(start = (item.depth * 14).dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val prefix = when {
-                                    item.checked == true -> "☑"
-                                    item.checked == false -> "☐"
-                                    block.ordered -> "${block.start + idx}."
-                                    else -> "•"
-                                }
-                                Text(prefix, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                                SizedInlineMarkdownText(item.text)
-                            }
-                        }
-                    }
-                }
-
-                is MarkdownBlock.Quote -> {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.small)
-                            .padding(10.dp),
-                    ) {
-                        Box(Modifier.width(3.dp).height(20.dp).background(MaterialTheme.colorScheme.primary))
-                        Spacer(Modifier.width(10.dp))
-                        SizedInlineMarkdownText(block.text)
-                    }
-                }
-
-                is MarkdownBlock.Table -> {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    ) {
-                        Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                block.header.forEach { cell ->
-                                    Text(cell, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(100.dp))
-                                }
-                            }
-                            HorizontalDivider()
-                            block.rows.forEach { row ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    row.forEach { cell ->
-                                        Text(cell, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(100.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                MarkdownBlock.Rule -> HorizontalDivider()
             }
         }
+
+        is MarkdownBlock.BulletList -> {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                block.items.forEachIndexed { idx, item ->
+                    Row(modifier = Modifier.padding(start = (item.depth * 14).dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val prefix = when {
+                            item.checked == true -> "☑"
+                            item.checked == false -> "☐"
+                            block.ordered -> "${block.start + idx}."
+                            else -> "•"
+                        }
+                        Text(prefix, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        SizedInlineMarkdownText(item.text)
+                    }
+                }
+            }
+        }
+
+        is MarkdownBlock.Quote -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.small)
+                    .padding(10.dp),
+            ) {
+                Box(Modifier.width(3.dp).height(20.dp).background(MaterialTheme.colorScheme.primary))
+                Spacer(Modifier.width(10.dp))
+                SizedInlineMarkdownText(block.text)
+            }
+        }
+
+        is MarkdownBlock.Table -> {
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            ) {
+                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        block.header.forEach { cell ->
+                            Text(cell, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(100.dp))
+                        }
+                    }
+                    HorizontalDivider()
+                    block.rows.forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            row.forEach { cell ->
+                                Text(cell, style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(100.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        MarkdownBlock.Rule -> HorizontalDivider()
     }
 }
 
@@ -277,7 +297,7 @@ private fun androidx.compose.ui.text.AnnotatedString.Builder.appendInlineMarkdow
 }
 
 @Composable
-private fun BubbleEffectView(effect: BubbleEffect, blocks: List<MarkdownBlock>) {
+internal fun BubbleEffectView(effect: BubbleEffect, blocks: List<MarkdownBlock>) {
     var replayCount by remember { mutableIntStateOf(0) }
     var revealed by remember { mutableStateOf(effect != BubbleEffect.INK) }
     val scale = remember { Animatable(1f) }
@@ -331,7 +351,7 @@ private fun BubbleEffectView(effect: BubbleEffect, blocks: List<MarkdownBlock>) 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentInteractionCard(
+internal fun AgentInteractionCard(
     interaction: AgentInteraction,
     onQuickReply: (String) -> Unit,
 ) {

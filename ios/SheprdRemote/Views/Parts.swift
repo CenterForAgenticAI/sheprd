@@ -129,6 +129,7 @@ private struct AgentLabels: View {
 }
 
 struct ChatRowLabel: View {
+    @Environment(\.appFont) private var appFont
     @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     var item: ChatItem
@@ -141,15 +142,20 @@ struct ChatRowLabel: View {
     var showsPullRequest = true
 
     var body: some View {
-        // The timer and status share the title's line, so the detail
-        // line below runs the full width.
-        HStack(spacing: 12) {
+        let place = RowPlace.place(
+            computer: showsComputer ? item.computer.name : nil,
+            workspace: showsWorkspace ? item.workspace : nil
+        )
+        // The timer and status share the title's line, host + workspace get
+        // their own styled metadata line, and the preview runs full width.
+        HStack(alignment: place != nil ? .top : .center, spacing: 12) {
             AgentIcon(agent: item.chat.agent)
                 .statusBadge(StatusMark(status: item.chat.status, asking: item.question != nil))
-            VStack(alignment: .leading, spacing: 2) {
+                .padding(.top, place != nil ? 2 : 0)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(title).lineLimit(RowLines.clamped(titleLines))
-                        .fontWeight(item.unread ? .semibold : nil)
+                        .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if item.drafted {
                         Image(systemName: "pencil.circle.fill")
@@ -164,13 +170,29 @@ struct ChatRowLabel: View {
                         LastAnswer(date: date, unread: item.unread)
                     }
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    detail.font(.subheadline).foregroundStyle(item.unread ? .primary : .secondary).lineLimit(RowLines.clamped(lines))
+                if let place {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        place
+                            .font(appFont.font(for: .footnote))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityValue(showsWorkspace && !showsPullRequest && item.workspace.merged ? "Pull request merged" : "")
+                        if showsPullRequest { WorkspacePullRequestBadge(workspace: item.workspace).fixedSize() }
+                    }
+                    detail
+                        .font(appFont.font(for: .subheadline))
+                        .foregroundStyle(item.unread ? .primary : .secondary)
+                        .lineLimit(RowLines.clamped(lines))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityValue(showsWorkspace && !showsPullRequest && item.workspace.merged ? "Pull request merged" : "")
-                    // Its workspace's pull request, colored by state, says at a
-                    // glance whether the agent's work is ready or failing.
-                    if showsPullRequest { WorkspacePullRequestBadge(workspace: item.workspace).fixedSize() }
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        detail
+                            .font(appFont.font(for: .subheadline))
+                            .foregroundStyle(item.unread ? .primary : .secondary)
+                            .lineLimit(RowLines.clamped(lines))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if showsPullRequest { WorkspacePullRequestBadge(workspace: item.workspace).fixedSize() }
+                    }
                 }
                 AgentLabels(tags: item.workspace.rowLabels(agent: item.chat.labels))
             }
@@ -224,41 +246,52 @@ struct ChatRowLabel: View {
         }
     }
 
-    private func line(said: String?) -> AttributedString {
-        let line = RowPlace.line([
-            showsComputer ? AttributedString(item.computer.name) : nil,
-            showsWorkspace ? RowPlace.name(of: item.workspace) : nil,
-            said.map { AttributedString($0) },
-        ])
+    private func line(said: String?) -> String {
+        if let said, !said.isEmpty { return said }
         // Never a blank line: a chat with nothing said yet says so.
-        guard line.characters.isEmpty else { return line }
-        return AttributedString(item.working ? String(localized: "Working…") : String(localized: "No messages yet"))
+        return item.working ? String(localized: "Working…") : String(localized: "No messages yet")
     }
 }
 
-/// Where a row's agent runs, on the line under its title.
+/// Where a row's agent runs, styled to separate location metadata from the
+/// message preview: host in subtle *italic*, workspace title in medium weight
+/// (or merged purple once its pull request merges).
 enum RowPlace {
-    /// A workspace's name, in the color its pull request's badge has once
-    /// merged, so a row whose badge is hidden still says it is done.
-    static func name(of workspace: Home.Workspace) -> AttributedString {
-        var name = AttributedString(workspace.label)
-        if workspace.merged { name.foregroundColor = Home.PullRequest.Tone.merged.color }
-        return name
+    static func computer(_ name: String) -> Text {
+        Text(name)
+            .italic()
+            .foregroundStyle(Color.secondary.opacity(0.85))
     }
 
-    static func line(_ parts: [AttributedString?]) -> AttributedString {
-        parts.compactMap { $0 }.reduce(into: AttributedString()) { line, part in
-            if !line.characters.isEmpty { line.append(AttributedString(" · ")) }
-            line.append(part)
+    static func workspace(_ workspace: Home.Workspace) -> Text {
+        let base = Text(workspace.label).fontWeight(.medium)
+        if workspace.merged {
+            return base.foregroundStyle(Home.PullRequest.Tone.merged.color)
+        }
+        return base.foregroundStyle(Color.primary.opacity(0.78))
+    }
+
+    static func place(computer: String?, workspace: Home.Workspace?) -> Text? {
+        switch (computer, workspace) {
+        case let (host?, ws?):
+            let sep = Text(" · ").foregroundStyle(.tertiary)
+            return Text("\(Self.computer(host))\(sep)\(Self.workspace(ws))")
+        case let (host?, nil):
+            return Self.computer(host)
+        case let (nil, ws?):
+            return Self.workspace(ws)
+        case (nil, nil):
+            return nil
         }
     }
 }
 
 /// A terminal tab with an agent in it, such as `claude` run in a shell,
 /// drawn like a chat row; it opens the terminal. A terminal glyph starts its
-/// detail line, so it reads apart from a chat, and what its screen last
-/// showed follows where it runs.
+/// detail line, so it reads apart from a chat, and host + workspace sit on a
+/// styled metadata row above the preview.
 struct AgentTerminalRowLabel: View {
+    @Environment(\.appFont) private var appFont
     @AppStorage(RowLines.key) private var lines = RowLines.detailDefault
     @AppStorage(RowLines.titleKey) private var titleLines = RowLines.titleDefault
     var item: TerminalItem
@@ -272,23 +305,45 @@ struct AgentTerminalRowLabel: View {
     var showsPullRequest = true
 
     var body: some View {
-        HStack(spacing: 12) {
+        let place = showsWorkspace
+            ? RowPlace.place(computer: showsComputer ? item.computer.name : nil, workspace: item.workspace)
+            : nil
+        HStack(alignment: place != nil ? .top : .center, spacing: 12) {
             AgentIcon(agent: item.agent?.name)
                 .statusBadge(StatusMark(status: item.agent?.status ?? .unknown))
-            VStack(alignment: .leading, spacing: 2) {
+                .padding(.top, place != nil ? 2 : 0)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(item.title).lineLimit(RowLines.clamped(titleLines))
-                        .fontWeight(item.unread ? .semibold : nil)
+                        .font(appFont.font(for: .body, weight: item.unread ? .semibold : .regular))
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if !item.needsYou, !item.working, let date = item.changed { LastAnswer(date: date, unread: item.unread) }
                 }
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("\(Image(systemName: "apple.terminal")) \(detail)")
-                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(RowLines.clamped(lines))
+                if let place {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        place
+                            .font(appFont.font(for: .footnote))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityValue(showsWorkspace && !showsPullRequest && item.workspace.merged ? "Pull request merged" : "")
+                        if showsPullRequest { WorkspacePullRequestBadge(workspace: item.workspace).fixedSize() }
+                    }
+                    Text("\(Image(systemName: "apple.terminal")) \(terminalPreview)")
+                        .font(appFont.font(for: .subheadline))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(RowLines.clamped(lines))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityLabel(Text("Terminal: \(detail)"))
-                        .accessibilityValue(showsWorkspace && !showsPullRequest && item.workspace.merged ? "Pull request merged" : "")
-                    if showsPullRequest { WorkspacePullRequestBadge(workspace: item.workspace).fixedSize() }
+                        .accessibilityLabel(Text("Terminal: \(terminalPreview)"))
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(Image(systemName: "apple.terminal")) \(tabPreview)")
+                            .font(appFont.font(for: .subheadline))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(RowLines.clamped(lines))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityLabel(Text("Terminal: \(tabPreview)"))
+                        if showsPullRequest { WorkspacePullRequestBadge(workspace: item.workspace).fixedSize() }
+                    }
                 }
                 AgentLabels(tags: item.workspace.rowLabels(agent: item.agent?.labels))
             }
@@ -297,15 +352,14 @@ struct AgentTerminalRowLabel: View {
         .overlay(alignment: .leading) { UnreadDot(unread: item.unread).offset(x: -15) }
     }
 
-    private var detail: AttributedString {
-        let preview = (item.terminal.agent?.preview?.trimmingCharacters(in: .whitespacesAndNewlines))
-            .flatMap { $0.isEmpty ? nil : AttributedString($0) }
-        guard showsWorkspace else { return RowPlace.line([AttributedString(tabName), preview]) }
-        return RowPlace.line([
-            showsComputer ? AttributedString(item.computer.name) : nil,
-            RowPlace.name(of: item.workspace),
-            preview,
-        ])
+    private var terminalPreview: String {
+        let preview = item.terminal.agent?.preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return preview.isEmpty ? tabName : preview
+    }
+
+    private var tabPreview: String {
+        let preview = item.terminal.agent?.preview?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return preview.isEmpty ? tabName : "\(tabName) · \(preview)"
     }
 
     /// The tab's name, unless Sheprd only numbered it or it repeats the
@@ -349,6 +403,7 @@ struct LastAnswer: View {
 /// question open the chat, to read what the question refers to.
 struct AnswerCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.appFont) private var appFont
     var item: ChatItem
     var question: Permission
     @State private var sending = false
@@ -360,9 +415,11 @@ struct AnswerCard: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         AgentIcon(agent: item.chat.agent, size: 24)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(item.chat.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text("\(item.computer.name) · \(item.workspace.label)").font(.caption).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.chat.title).font(appFont.font(for: .subheadline, weight: .semibold)).lineLimit(1)
+                            if let place = RowPlace.place(computer: item.computer.name, workspace: item.workspace) {
+                                place.font(appFont.font(for: .caption)).lineLimit(1)
+                            }
                         }
                     }
                     AgentLabels(tags: item.workspace.rowLabels(agent: item.chat.labels))

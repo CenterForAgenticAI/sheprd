@@ -24,6 +24,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Local loopback proxy (`https://127.0.0.1:<ephemeralPort>`) that tunnels each TCP connection
@@ -31,6 +32,10 @@ import java.util.concurrent.TimeUnit
  *
  * OkHttp connects to `https://127.0.0.1:<port>` with the computer's pinned CA TrustManager,
  * giving full TLS authentication + post-quantum E2E relay transport with zero changes to API callers.
+ *
+ * When [pairingSecret] is provided, the first accepted connection dials using the one-shot
+ * pairing key and pairing tunnel handshake; subsequent connections dial with [dialKey] and
+ * [tunnelLocalKey].
  */
 class RelayProxy(
     private val relayEndpoint: String,
@@ -39,9 +44,11 @@ class RelayProxy(
     private val dialKey: RelayProof.P256KeyPair,
     private val tunnelLocalKey: Tunnel.X25519KeyPair,
     private val httpClient: OkHttpClient = sharedRelayHttpClient,
+    private val pairingSecret: ByteArray? = null,
 ) : Closeable {
     private val serverSocket = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
     private val scope = CoroutineScope(Dispatchers.IO + Job())
+    private val pairingDialAvailable = AtomicBoolean(pairingSecret != null)
 
     val port: Int get() = serverSocket.localPort
     val origin: String get() = "https://127.0.0.1:$port"
@@ -64,6 +71,12 @@ class RelayProxy(
     private suspend fun bridgeSocket(socket: Socket) {
         socket.use { sock ->
             sock.tcpNoDelay = true
+            val secret = if (pairingSecret != null && pairingDialAvailable.compareAndSet(true, false)) {
+                pairingSecret
+            } else {
+                null
+            }
+            val activeDialKey = if (secret != null) RelayProof.pairingDialKey(secret) else dialKey
             val wsUrl = buildDialUrl(relayEndpoint, routeBytes)
             val proofName = RelayProof.proofName(relayEndpoint)
             val tunnelReady = CompletableDeferred<Pair<WebSocket, Tunnel.Transport>>()
@@ -80,14 +93,24 @@ class RelayProxy(
                                 val nonce = Base64Url.decode(msg.challenge)
                                     ?: throw IllegalStateException("Bad relay challenge nonce")
                                 val signed = RelayProof.dialSigned(proofName, nonce, routeBytes)
-                                webSocket.send(RelayProof.Hello.sign(dialKey, signed).toJsonString())
+                                webSocket.send(RelayProof.Hello.sign(activeDialKey, signed).toJsonString())
                             }
                             msg.status == "ready" -> {
-                                val (init, first) = Tunnel.Initiator.session(
-                                    local = tunnelLocalKey,
-                                    listener = listenerIdentity,
-                                    route = routeBytes,
-                                )
+                                val (init, first) = if (secret != null) {
+                                    Tunnel.Initiator.pairing(
+                                        local = tunnelLocalKey,
+                                        listenerX25519 = listenerIdentity.x25519,
+                                        listenerFingerprint = listenerIdentity.fingerprint,
+                                        route = routeBytes,
+                                        secret = secret,
+                                    )
+                                } else {
+                                    Tunnel.Initiator.session(
+                                        local = tunnelLocalKey,
+                                        listener = listenerIdentity,
+                                        route = routeBytes,
+                                    )
+                                }
                                 initiator = init
                                 webSocket.send(Tunnel.Frame.encode(first).toByteString())
                             }

@@ -1,11 +1,18 @@
 package org.sheprd.remote.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -18,10 +25,19 @@ import kotlinx.coroutines.launch
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.sheprd.fleetlog.FleetApiHost
 import org.sheprd.fleetlog.FleetStatus
+import org.sheprd.fleetlog.HostLink
+import org.sheprd.github.ComputerWorkspaces
 import org.sheprd.github.GitHubClient
+import org.sheprd.github.IssueDemoData
+import org.sheprd.github.IssueDetail
+import org.sheprd.github.IssueFilter
+import org.sheprd.github.IssueLists
 import org.sheprd.github.PullRequestDetail
 import org.sheprd.github.PullRequestLists
+import org.sheprd.github.ReactionContent
+import org.sheprd.github.ReactionGroup
 import org.sheprd.model.ApiModels
 import org.sheprd.model.ChangeList
 import org.sheprd.model.ChangeScope
@@ -30,6 +46,7 @@ import org.sheprd.model.ChatItem
 import org.sheprd.model.ChatSnapshot
 import org.sheprd.model.Computer
 import org.sheprd.model.Cursor
+import org.sheprd.model.CursorChange
 import org.sheprd.model.DemoData
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Home
@@ -53,6 +70,7 @@ import org.sheprd.model.TermSize
 import org.sheprd.model.TerminalItem
 import org.sheprd.model.Transcript
 import org.sheprd.model.applyChange
+import org.sheprd.nearby.NearbyComputer
 import org.sheprd.remote.net.DeviceKey
 import org.sheprd.remote.net.NearbyDiscovery
 import org.sheprd.remote.net.RelayManager
@@ -72,6 +90,7 @@ enum class MachineLinkState {
     OUTDATED,
 }
 
+@Immutable
 data class MachineState(
     val computer: Computer,
     val status: MachineLinkState = MachineLinkState.CONNECTING,
@@ -83,6 +102,7 @@ data class MachineState(
         get() = if (home?.needsUpdate == true) MachineLinkState.OUTDATED else status
 }
 
+@Immutable
 data class ChatViewState(
     val key: PaneKey,
     val transcript: Transcript? = null,
@@ -91,6 +111,7 @@ data class ChatViewState(
     val problem: String? = null,
 )
 
+@Immutable
 data class TermViewState(
     val key: PaneKey,
     val screen: TermScreen? = null,
@@ -106,35 +127,64 @@ sealed class PairingState {
     data class Failed(val message: String) : PairingState()
 }
 
+@Immutable
 data class FleetUiState(
     val machines: List<MachineState> = emptyList(),
     val demoMode: Boolean = false,
     val syncing: Boolean = false,
     val notice: String? = null,
     val fleetStatus: FleetStatus = FleetStatus(),
+    val hostLinksByDevice: Map<String, List<HostLink>> = emptyMap(),
+    val postingHosts: Set<String> = emptySet(),
     val pullRequests: PullRequestLists? = null,
     val pullRequestsLoading: Boolean = false,
     val pullRequestsError: String? = null,
+    val issues: IssueLists? = null,
+    val issuesLoading: Boolean = false,
+    val issuesError: String? = null,
 ) {
     val hasComputers: Boolean get() = machines.isNotEmpty()
-    val waitingCount: Int get() = machines.sumOf { it.home?.waiting ?: 0 }
+    val waitingCount: Int by lazy(LazyThreadSafetyMode.NONE) {
+        machines.sumOf { it.home?.waiting ?: 0 }
+    }
 
-    val chatItems: List<ChatItem>
-        get() = machines.flatMap { m ->
+    val chatItems: List<ChatItem> by lazy(LazyThreadSafetyMode.NONE) {
+        machines.flatMap { m ->
             m.home?.workspaces.orEmpty().flatMap { ws ->
                 ws.chats.map { ChatItem(m.computer, ws, it) }
             }
         }
+    }
 
-    val terminalItems: List<TerminalItem>
-        get() = machines.flatMap { m ->
+    val terminalItems: List<TerminalItem> by lazy(LazyThreadSafetyMode.NONE) {
+        machines.flatMap { m ->
             m.home?.workspaces.orEmpty().flatMap { ws ->
                 ws.terminals.map { TerminalItem(m.computer, ws, it) }
             }
         }
+    }
 
-    val agentTerminals: List<TerminalItem>
-        get() = terminalItems.filter { it.agent != null }
+    val agentTerminals: List<TerminalItem> by lazy(LazyThreadSafetyMode.NONE) {
+        terminalItems.filter { it.agent != null }
+    }
+
+    fun computerWorkspaces(): List<ComputerWorkspaces> =
+        machines.map { m ->
+            ComputerWorkspaces(
+                device = m.computer.device,
+                computer = m.computer.name,
+                workspaces = m.home?.workspaces.orEmpty(),
+            )
+        }
+
+    fun gitHubRepositories(host: String = "github.com"): List<String> =
+        machines.flatMap { m ->
+            m.home?.workspaces.orEmpty().mapNotNull { ws ->
+                val gh = ws.github ?: return@mapNotNull null
+                if (!gh.host.equals(host, ignoreCase = true)) return@mapNotNull null
+                gh.fullName
+            }
+        }
 
     fun voiceCatalog(): VoiceCatalog = VoiceCatalog(
         computers = machines.map { VoiceCatalog.Host(it.computer.device, it.computer.name) },
@@ -170,14 +220,65 @@ class FleetController(
     private val _state = MutableStateFlow(FleetUiState())
     val state: StateFlow<FleetUiState> = _state.asStateFlow()
 
-    private val _pairing = MutableStateFlow<PairingState>(PairingState.Idle)
-    val pairing: StateFlow<PairingState> = _pairing.asStateFlow()
+    private val pairingCoordinator = PairingCoordinator(
+        scope = scope,
+        nearby = nearby,
+        relayManager = relayManager,
+        onPaired = { addComputer(it) },
+    )
+    val pairing: StateFlow<PairingState> = pairingCoordinator.state
+
+    private val fleetMembership = FleetMembershipCoordinator(
+        context = context,
+        scope = scope,
+        relayManager = relayManager,
+        computersProvider = { _state.value.machines.map { it.computer } },
+        sessionProvider = { device -> sessionFor(device) },
+        onComputerLinked = { addComputer(it) },
+        onUpdateComputer = { device, transform -> updateComputer(device, transform) },
+    )
+
+    private val hostLinks = HostLinksCoordinator(
+        scope = scope,
+        computersProvider = { _state.value.machines.map { it.computer } },
+        sessionProvider = { device -> sessionFor(device) },
+        onHostPaired = { addComputer(it) },
+    )
+
+    val githubAuth: GitHubCoordinator = GitHubCoordinator(
+        scope = scope,
+        repository = repository,
+        settings = settings,
+        sessionFor = { device -> sessionFor(device) },
+        invalidateSession = { device -> cachedSessions.remove(device) },
+        onCredentialsChanged = {
+            if (settings.value.githubToken.isBlank()) {
+                _state.update {
+                    it.copy(
+                        pullRequests = null,
+                        pullRequestsError = null,
+                        issues = null,
+                        issuesError = null,
+                    )
+                }
+            }
+            refreshPullRequests()
+            refreshIssues()
+        },
+    )
 
     private val chats = ConcurrentHashMap<PaneKey, MutableStateFlow<ChatViewState>>()
+    private val pendingChatChanges = ConcurrentHashMap<PaneKey, MutableList<CursorChange>>()
+    private val chatFlushJobs = ConcurrentHashMap<PaneKey, Job>()
     private val terms = ConcurrentHashMap<PaneKey, MutableStateFlow<TermViewState>>()
     private val activeLinks = ConcurrentHashMap<String, LinkRunner>()
     private val cachedSessions = ConcurrentHashMap<String, Pair<RemoteClient, String>>()
     private val subscribedViews = ConcurrentHashMap<String, MutableSet<LiveView>>()
+    @Volatile private var cacheSaveJob: Job? = null
+    @Volatile private var surfaceSyncJob: Job? = null
+    @Volatile private var lastSurfaceSignature: String? = null
+    @Volatile private var prRefreshJob: Job? = null
+    @Volatile private var issueRefreshJob: Job? = null
 
     init {
         val saved = repository.loadComputers()
@@ -192,7 +293,58 @@ class FleetController(
             }
             saved.forEach { startLink(it) }
         }
+        scope.launch {
+            fleetMembership.status.collect { st ->
+                _state.update { it.copy(fleetStatus = st) }
+            }
+        }
+        scope.launch {
+            hostLinks.rowsByDevice.collect { rows ->
+                _state.update { it.copy(hostLinksByDevice = rows) }
+            }
+        }
+        scope.launch {
+            hostLinks.posting.collect { posting ->
+                _state.update { it.copy(postingHosts = posting) }
+            }
+        }
+        fleetMembership.onComputersChanged()
         push.refreshFcmTokenIfAvailable { onFcmTokenRefreshed(it) }
+        registerNetworkMonitor()
+    }
+
+    private fun registerNetworkMonitor() {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        runCatching {
+            cm.registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        reconnectOffline(includeStalledConnecting = false)
+                    }
+                },
+            )
+        }
+    }
+
+    /** Called when the activity returns to the foreground; wakes stalled/offline links immediately. */
+    fun onForeground() {
+        reconnectOffline(includeStalledConnecting = true)
+    }
+
+    private fun reconnectOffline(includeStalledConnecting: Boolean) {
+        if (_state.value.demoMode) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        _state.value.machines.forEach { m ->
+            val runner = activeLinks[m.computer.device]
+            val shouldReconnect = when (m.status) {
+                MachineLinkState.OFFLINE -> true
+                MachineLinkState.CONNECTING -> includeStalledConnecting && (runner == null || runner.isStalled(now))
+                else -> false
+            }
+            if (shouldReconnect) {
+                runner?.reconnectNow() ?: startLink(m.computer)
+            }
+        }
     }
 
     fun startDemo() {
@@ -210,6 +362,7 @@ class FleetController(
                 machines = demoMachines,
                 demoMode = true,
                 pullRequests = GitHubClient.demoLists,
+                issues = IssueDemoData.demoLists,
             )
         }
         syncSystemSurfaces()
@@ -222,6 +375,7 @@ class FleetController(
                 demoMode = false,
                 machines = saved.map { pc -> MachineState(pc, MachineLinkState.CONNECTING) },
                 pullRequests = null,
+                issues = null,
             )
         }
         saved.forEach { startLink(it) }
@@ -233,75 +387,46 @@ class FleetController(
     }
 
     fun resetPairing() {
-        _pairing.value = PairingState.Idle
+        pairingCoordinator.reset()
     }
 
     fun pairWithLink(rawLink: String) {
-        scope.launch {
-            try {
-                val link = PairingLink.parse(rawLink)
-                _pairing.value = PairingState.Claiming(link.origin)
-                val key = DeviceKey.create()
-                val relayKeys = relayManager.createEphemeralKeys()
-                val client = RemoteClient(link.origin, link.fingerprint)
-                val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercaseChar() }} ${Build.MODEL}"
-                val claim = client.claim(
-                    ApiModels.ClaimRequest(
-                        token = link.token,
-                        name = deviceName,
-                        publicKey = key.publicKeyBase64Url,
-                        relay = relayKeys.wirePublic(),
-                    ),
-                )
-                _pairing.value = PairingState.WaitingApproval("Computer", claim.code)
+        pairingCoordinator.pairWithLink(rawLink)
+    }
 
-                // Poll for desktop dual-approval up to 3 minutes
-                repeat(120) {
-                    delay(1500)
-                    val status = client.claimStatus(claim.claim)
-                    when (status.state) {
-                        "approved" -> {
-                            val deviceId = status.device ?: error("Missing device id")
-                            runCatching { relayManager.saveKeys(deviceId, relayKeys) }
-                            val pc = Computer(
-                                device = deviceId,
-                                name = status.computer ?: "Computer",
-                                origins = status.origins?.ifEmpty { listOf(link.origin) } ?: listOf(link.origin),
-                                fingerprint = status.fingerprint ?: link.fingerprint,
-                                keyKind = key.kind,
-                                keyRef = key.keyRef,
-                            )
-                            addComputer(pc)
-                            _pairing.value = PairingState.Paired(pc)
-                            return@launch
-                        }
-
-                        "denied" -> {
-                            _pairing.value = PairingState.Failed("Pairing was denied on the computer.")
-                            return@launch
-                        }
-
-                        "expired" -> {
-                            _pairing.value = PairingState.Failed("Pairing request expired. Try again.")
-                            return@launch
-                        }
-                    }
-                }
-                _pairing.value = PairingState.Failed("Timed out waiting for approval on the computer.")
-            } catch (e: Exception) {
-                _pairing.value = PairingState.Failed(e.message ?: "Pairing failed")
-            }
-        }
+    fun pairWithNearby(computer: NearbyComputer) {
+        pairingCoordinator.pairWithNearby(computer)
     }
 
     fun addComputer(computer: Computer) {
         if (_state.value.demoMode) exitDemo()
-        val updated = repository.loadComputers().filterNot { it.device == computer.device } + computer
+        val existing = repository.loadComputers()
+        // Never overwrite a directly paired computer with a vouched/fleet-linked copy of the same host.
+        if (computer.via != null && existing.any { it.fingerprint == computer.fingerprint && it.via == null }) {
+            fleetMembership.onComputersChanged()
+            hostLinks.onComputersChanged()
+            return
+        }
+        val replaced = existing.filter {
+            it.device == computer.device || (it.fingerprint == computer.fingerprint && it.via != null)
+        }
+        replaced.forEach { old ->
+            if (old.device != computer.device) {
+                activeLinks.remove(old.device)?.stop()
+                cachedSessions.remove(old.device)
+            }
+        }
+        val updated = existing.filterNot { old -> replaced.any { it.device == old.device } } + computer
         repository.saveComputers(updated)
         _state.update { st ->
-            st.copy(machines = st.machines.filterNot { it.computer.device == computer.device } + MachineState(computer))
+            st.copy(
+                machines = st.machines.filterNot { m -> replaced.any { it.device == m.computer.device } } +
+                    MachineState(computer),
+            )
         }
         startLink(computer)
+        fleetMembership.onComputersChanged()
+        hostLinks.onComputersChanged()
     }
 
     fun forgetComputer(computer: Computer) {
@@ -314,10 +439,42 @@ class FleetController(
         DeviceKey.delete(computer)
         push.onComputerRemoved(computer.device)
         relayManager.removeComputer(computer.device)
+        hostLinks.forget(computer)
         val remaining = repository.loadComputers().filterNot { it.device == computer.device }
         repository.saveComputers(remaining)
         _state.update { st -> st.copy(machines = st.machines.filterNot { it.computer.device == computer.device }) }
+        fleetMembership.onComputersChanged()
+        hostLinks.onComputersChanged()
         syncSystemSurfaces()
+    }
+
+    fun joinFleet() {
+        if (_state.value.demoMode) return
+        fleetMembership.join()
+    }
+
+    fun cancelFleetJoin() {
+        if (_state.value.demoMode) return
+        fleetMembership.cancelJoin()
+    }
+
+    fun linkFleetHosts(hosts: List<FleetApiHost> = emptyList()) {
+        if (_state.value.demoMode) return
+        fleetMembership.linkHosts(hosts)
+    }
+
+    fun refreshFleet() {
+        if (_state.value.demoMode) return
+        fleetMembership.refresh()
+    }
+
+    fun dismissFleetOffer() {
+        fleetMembership.dismissOffer()
+    }
+
+    fun pairVouchedHost(throughDevice: String, hostId: String) {
+        if (_state.value.demoMode) return
+        hostLinks.pairHost(throughDevice, hostId)
     }
 
     fun updateComputer(device: String, transform: (Computer) -> Computer) {
@@ -333,7 +490,9 @@ class FleetController(
         if (_state.value.demoMode) return
         _state.value.machines.forEach { m ->
             activeLinks[m.computer.device]?.reconnectNow() ?: startLink(m.computer)
+            if (m.computer.via == null) hostLinks.onComputerOnline(m.computer, force = true)
         }
+        fleetMembership.refresh()
     }
 
     fun observeChat(key: PaneKey): StateFlow<ChatViewState> {
@@ -349,12 +508,21 @@ class FleetController(
             return flow.asStateFlow()
         }
         subscribe(key.device, LiveView.Chat(key.pane))
+        val wsOpen = activeLinks[key.device]?.isOpen == true
         scope.launch {
+            // When the live WebSocket is already open, it pushes ChatSnapshotEvent immediately.
+            // Wait briefly before falling back to HTTP to avoid fetching and decoding a multi-MB
+            // snapshot twice on every chat open.
+            if (wsOpen) {
+                delay(1_200L)
+                if (flow.value.transcript != null) return@launch
+            }
             runCatching {
                 val (client, bearer) = sessionFor(key.device)
                 val snap: ChatSnapshot = client.getChat(key.pane, bearer)
-                flow.update {
-                    it.copy(transcript = snap.transcript, cursor = snap.cursor, connected = snap.connected, problem = null)
+                flow.update { cur ->
+                    if (cur.transcript != null) cur
+                    else cur.copy(transcript = snap.transcript, cursor = snap.cursor, connected = snap.connected, problem = null)
                 }
             }.onFailure { err ->
                 flow.update { if (it.transcript == null) it.copy(problem = err.message) else it }
@@ -364,6 +532,8 @@ class FleetController(
     }
 
     fun closeChat(key: PaneKey) {
+        chatFlushJobs.remove(key)?.cancel()
+        pendingChatChanges.remove(key)
         if (!DemoData.owns(key.device)) unsubscribe(key.device, LiveView.Chat(key.pane))
     }
 
@@ -642,55 +812,130 @@ class FleetController(
         }
     }
 
-    fun refreshPullRequests() {
+    fun setGitHubSection(section: String) {
+        scope.launch {
+            repository.updateSettings { it.copy(githubSection = section) }
+        }
+    }
+
+    private suspend fun resolveGitHubToken(host: String): String =
+        githubAuth.resolveToken(host, _state.value.machines)
+
+    private suspend fun <T> withGitHubRetry(host: String, block: suspend (String) -> T): Result<T> {
+        val token = resolveGitHubToken(host)
+        if (token.isBlank()) return Result.failure(IllegalStateException("NO_GITHUB_TOKEN"))
+        val first = runCatching { block(token) }
+        val err = first.exceptionOrNull() ?: return first
+        if (settings.value.githubToken.isBlank() && err.message?.contains("(401)") == true) {
+            githubAuth.evictLease(host)
+            val refreshed = resolveGitHubToken(host)
+            if (refreshed.isNotBlank()) return runCatching { block(refreshed) }
+        }
+        return first
+    }
+
+    fun refreshPullRequests(force: Boolean = true) {
         if (_state.value.demoMode) {
             _state.update { it.copy(pullRequests = GitHubClient.demoLists, pullRequestsError = null) }
             return
         }
-        scope.launch {
+        if (!force && prRefreshJob?.isActive == true) return
+        prRefreshJob?.cancel()
+        prRefreshJob = scope.launch {
             _state.update { it.copy(pullRequestsLoading = true, pullRequestsError = null) }
-            val cfg = settings.value
-            var token = cfg.githubToken
-            val host = cfg.githubHost.ifBlank { "github.com" }
-
-            // Try leasing a GitHub token from any online paired computer if user has not signed in directly
-            if (token.isBlank()) {
-                for (m in _state.value.machines) {
-                    if (m.status != MachineLinkState.ONLINE) continue
-                    val leased = runCatching {
-                        val (client, bearer) = sessionFor(m.computer.device)
-                        client.githubTokenLease(host, bearer).token
-                    }.getOrNull()
-                    if (!leased.isNullOrBlank()) {
-                        token = leased
-                        break
-                    }
+            val host = settings.value.githubHost.ifBlank { "github.com" }
+            val res = withGitHubRetry(host) { token -> github.fetchPullLists(token, host) }
+            res
+                .onSuccess { lists ->
+                    android.util.Log.d("SheprdGitHub", "Loaded PRs: mine=${lists.mine.size}, reviewRequested=${lists.reviewRequested.size}")
+                    _state.update { it.copy(pullRequests = lists, pullRequestsLoading = false, pullRequestsError = null) }
                 }
-            }
-
-            if (token.isBlank()) {
-                _state.update { it.copy(pullRequestsLoading = false, pullRequestsError = null) }
-                return@launch
-            }
-
-            runCatching { github.fetchPullLists(token, host) }
-                .onSuccess { lists -> _state.update { it.copy(pullRequests = lists, pullRequestsLoading = false) } }
-                .onFailure { err -> _state.update { it.copy(pullRequestsLoading = false, pullRequestsError = err.message) } }
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    val message = if (err.message == "NO_GITHUB_TOKEN") null else err.message
+                    if (message != null) android.util.Log.w("SheprdGitHub", "PR refresh failed: $message")
+                    _state.update { it.copy(pullRequestsLoading = false, pullRequestsError = message) }
+                }
         }
     }
 
     suspend fun loadPullRequestDetail(host: String, owner: String, repo: String, number: Long): Result<PullRequestDetail> {
-        val cfg = settings.value
-        val token = cfg.githubToken.ifBlank {
-            _state.value.machines.firstNotNullOfOrNull { m ->
-                runCatching {
-                    val (c, b) = sessionFor(m.computer.device)
-                    c.githubTokenLease(host, b).token
-                }.getOrNull()
-            }.orEmpty()
-        }
-        if (token.isBlank()) return Result.failure(IllegalStateException("Sign in to GitHub in Settings to inspect pull request details."))
+        val token = resolveGitHubToken(host)
+        if (token.isBlank()) return Result.failure(IllegalStateException("Sign in to GitHub to inspect pull request details."))
         return runCatching { github.fetchPullDetail(token, host, owner, repo, number) }
+    }
+
+    fun refreshIssues(
+        states: Set<IssueFilter.State> = IssueFilter.openStates,
+        contributedOnly: Boolean = true,
+        force: Boolean = true,
+    ) {
+        if (_state.value.demoMode) {
+            _state.update { it.copy(issues = IssueDemoData.demoLists, issuesError = null) }
+            return
+        }
+        if (!force && issueRefreshJob?.isActive == true) return
+        issueRefreshJob?.cancel()
+        issueRefreshJob = scope.launch {
+            _state.update { it.copy(issuesLoading = true, issuesError = null) }
+            val host = settings.value.githubHost.ifBlank { "github.com" }
+            val knownRepos = _state.value.gitHubRepositories(host)
+            val res = withGitHubRetry(host) { token ->
+                val sanitizedKnown = GitHubClient.sanitizeRepositories(knownRepos)
+                val searchedRepos = if (contributedOnly && sanitizedKnown.isNotEmpty()) {
+                    runCatching { github.fetchContributedRepositories(token, host, sanitizedKnown) }
+                        .getOrDefault(sanitizedKnown)
+                } else {
+                    sanitizedKnown
+                }
+                val searchesRecent = searchedRepos.isNotEmpty() || sanitizedKnown.isEmpty()
+                github.fetchIssueLists(
+                    token = token,
+                    host = host,
+                    states = states,
+                    repositories = searchedRepos,
+                    searchesRecent = searchesRecent,
+                )
+            }
+            res
+                .onSuccess { lists ->
+                    android.util.Log.d("SheprdGitHub", "Loaded issues: count=${lists.items.size}, total=${lists.total}")
+                    _state.update { it.copy(issues = lists, issuesLoading = false, issuesError = null) }
+                }
+                .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    val message = if (err.message == "NO_GITHUB_TOKEN") null else err.message
+                    if (message != null) android.util.Log.w("SheprdGitHub", "Issue refresh failed: $message")
+                    _state.update { it.copy(issuesLoading = false, issuesError = message) }
+                }
+        }
+    }
+
+    suspend fun loadIssueDetail(host: String, owner: String, repo: String, number: Long): Result<IssueDetail> {
+        if (_state.value.demoMode) {
+            return Result.success(IssueDemoData.demoDetail(host, owner, repo, number))
+        }
+        val token = resolveGitHubToken(host)
+        if (token.isBlank()) {
+            return Result.failure(IllegalStateException("Sign in to GitHub in Settings to inspect issue details."))
+        }
+        return runCatching { github.fetchIssueDetail(token, host, owner, repo, number) }
+    }
+
+    suspend fun toggleIssueReaction(
+        host: String,
+        subjectId: String,
+        content: ReactionContent,
+        add: Boolean,
+    ): Result<List<ReactionGroup>> {
+        if (_state.value.demoMode) {
+            return Result.success(listOf(ReactionGroup(content = content, count = if (add) 1 else 0, viewerHasReacted = add)).filter { it.count > 0 })
+        }
+        val token = resolveGitHubToken(host)
+        if (token.isBlank()) {
+            return Result.failure(IllegalStateException("Sign in to GitHub or share a computer's sign-in to react."))
+        }
+        return runCatching { github.setReaction(token, host, subjectId, content, add) }
     }
 
     fun clearCache() {
@@ -703,24 +948,77 @@ class FleetController(
         val machine = _state.value.machines.firstOrNull { it.computer.device == device }
             ?: error("Unknown computer")
         val key = DeviceKey.load(machine.computer)
-        var lastError: Exception = IllegalStateException("Computer is offline")
         val directOrigins = machine.computer.sessionOrigins(machine.activeOrigin)
-        val fallbackOrigins = relayManager.proxyOrigins(machine.computer)
-        for (origin in (directOrigins + fallbackOrigins).distinct()) {
+        val fallbackOrigins = relayManager.proxyOrigins(machine.computer).filter { it !in directOrigins }
+
+        var lastError: Exception = IllegalStateException("Computer is offline")
+        if (directOrigins.isNotEmpty()) {
             try {
-                val client = RemoteClient(origin, machine.computer.fingerprint)
-                val session = client.startSession(machine.computer.device, key)
-                val pair = client to session.token
-                cachedSessions[device] = pair
-                return pair
+                val winner = raceOrigins(directOrigins, machine.computer, key)
+                cachedSessions[device] = winner
+                return winner
             } catch (e: UnauthorizedDeviceException) {
                 updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
+                throw e
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        if (fallbackOrigins.isNotEmpty()) {
+            try {
+                val winner = raceOrigins(fallbackOrigins, machine.computer, key)
+                cachedSessions[device] = winner
+                return winner
+            } catch (e: UnauthorizedDeviceException) {
+                updateMachineStatus(device, MachineLinkState.REVOKED, diagnostic = e.message)
+                throw e
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 lastError = e
             }
         }
         throw lastError
+    }
+
+    /** Races [origins] in parallel, returning the first authenticated session and cancelling the rest. */
+    private suspend fun raceOrigins(
+        origins: List<String>,
+        computer: Computer,
+        key: DeviceKey,
+    ): Pair<RemoteClient, String> = coroutineScope {
+        val results = Channel<Result<Pair<RemoteClient, String>>>(origins.size)
+        for (origin in origins) {
+            launch {
+                val res = try {
+                    val client = RemoteClient(origin, computer.fingerprint)
+                    val session = client.startSession(computer.device, key)
+                    Result.success(client to session.token)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+                results.send(res)
+            }
+        }
+        var lastError: Throwable = IllegalStateException("Computer is offline")
+        repeat(origins.size) {
+            val res = results.receive()
+            res.getOrNull()?.let { winner ->
+                coroutineContext.cancelChildren()
+                return@coroutineScope winner
+            }
+            val err = res.exceptionOrNull()
+            if (err is UnauthorizedDeviceException) {
+                coroutineContext.cancelChildren()
+                throw err
+            }
+            if (err != null) lastError = err
+        }
+        throw (lastError as? Exception) ?: IllegalStateException(lastError.message ?: "Computer is offline")
     }
 
     private fun startLink(computer: Computer) {
@@ -766,6 +1064,7 @@ class FleetController(
     private fun handleLiveEvent(device: String, event: LiveEvent) {
         when (event) {
             is LiveEvent.HomeEvent -> {
+                val hadGitHubHosts = !event.home.githubHosts.isNullOrEmpty()
                 _state.update { st ->
                     st.copy(
                         machines = st.machines.map { m ->
@@ -773,13 +1072,22 @@ class FleetController(
                         },
                     )
                 }
-                val cacheMap = _state.value.machines.mapNotNull { m -> m.home?.let { m.computer.device to it } }.toMap()
-                repository.saveCachedHomes(cacheMap)
+                if (!_state.value.demoMode && hadGitHubHosts) {
+                    if (_state.value.pullRequests == null) {
+                        refreshPullRequests(force = false)
+                    }
+                    if (_state.value.issues == null) {
+                        refreshIssues(force = false)
+                    }
+                }
+                scheduleCacheSave()
                 syncSystemSurfaces()
             }
 
             is LiveEvent.ChatSnapshotEvent -> {
                 val key = PaneKey(device, event.pane)
+                chatFlushJobs.remove(key)?.cancel()
+                pendingChatChanges.remove(key)
                 chats.getOrPut(key) { MutableStateFlow(ChatViewState(key)) }.value =
                     ChatViewState(key, event.transcript, event.cursor, event.connected, null)
             }
@@ -791,14 +1099,14 @@ class FleetController(
 
             is LiveEvent.ChatChanges -> {
                 val key = PaneKey(device, event.pane)
-                chats[key]?.update { st ->
-                    var transcript = st.transcript ?: return@update st
-                    var cursor = st.cursor
-                    for (cc in event.changes) {
-                        transcript = runCatching { transcript.applyChange(cc.change) }.getOrDefault(transcript)
-                        cursor = cc.cursor
+                val queue = pendingChatChanges.getOrPut(key) { mutableListOf() }
+                synchronized(queue) { queue.addAll(event.changes) }
+                if (chatFlushJobs[key]?.isActive != true) {
+                    chatFlushJobs[key] = scope.launch {
+                        // Coalesce bursty streaming token deltas into ~25 Hz state emissions.
+                        delay(40L)
+                        flushChatChanges(key)
                     }
-                    st.copy(transcript = transcript, cursor = cursor)
                 }
             }
 
@@ -835,12 +1143,55 @@ class FleetController(
         }
     }
 
+    private fun flushChatChanges(key: PaneKey) {
+        val queue = pendingChatChanges[key] ?: return
+        val batch = synchronized(queue) {
+            if (queue.isEmpty()) return
+            val copy = queue.toList()
+            queue.clear()
+            copy
+        }
+        chats[key]?.update { st ->
+            var transcript = st.transcript ?: return@update st
+            var cursor = st.cursor
+            for (cc in batch) {
+                transcript = runCatching { transcript.applyChange(cc.change) }.getOrDefault(transcript)
+                cursor = cc.cursor
+            }
+            st.copy(transcript = transcript, cursor = cursor)
+        }
+    }
+
+    private fun scheduleCacheSave() {
+        if (cacheSaveJob?.isActive == true) return
+        cacheSaveJob = scope.launch {
+            delay(3_000L)
+            val cacheMap = _state.value.machines.mapNotNull { m -> m.home?.let { m.computer.device to it } }.toMap()
+            runCatching { repository.saveCachedHomes(cacheMap) }
+        }
+    }
+
     private fun syncSystemSurfaces() {
         val st = _state.value
         val cfg = settings.value
-        scope.launch {
+        val sig = buildString {
+            append(st.waitingCount).append('|')
+            append(cfg.liveStyle.name).append('|').append(cfg.activityGrouping.name).append('|')
+            for (m in st.machines) {
+                append(m.computer.device).append(':').append(m.status.ordinal)
+                    .append(':').append(m.home?.waiting ?: -1)
+                    .append(':').append(m.home?.working ?: -1).append(';')
+            }
+        }
+        if (sig == lastSurfaceSignature) return
+        lastSurfaceSignature = sig
+        if (surfaceSyncJob?.isActive == true) return
+        surfaceSyncJob = scope.launch {
+            delay(1_000L)
+            val latestSt = _state.value
+            val latestCfg = settings.value
             runCatching { NeedsYouWidget.refresh(context) }
-            runCatching { SheprdNotifications.syncLiveProgress(context, st, cfg) }
+            runCatching { SheprdNotifications.syncLiveProgress(context, latestSt, latestCfg) }
         }
     }
 
@@ -900,12 +1251,18 @@ class FleetController(
     private inner class LinkRunner(private val computer: Computer) {
         private var job: Job? = null
         @Volatile private var ws: WebSocket? = null
+        @Volatile private var attemptStartedMs: Long = 0L
+
+        val isOpen: Boolean get() = ws != null
+
+        fun isStalled(nowMs: Long): Boolean = ws == null && nowMs - attemptStartedMs > 3_000L
 
         fun start() {
             job?.cancel()
             job = scope.launch {
                 var backoffMs = 1500L
                 while (isActive) {
+                    attemptStartedMs = android.os.SystemClock.elapsedRealtime()
                     updateMachineStatus(computer.device, MachineLinkState.CONNECTING)
                     try {
                         val (client, bearer) = sessionFor(computer.device)
@@ -918,6 +1275,7 @@ class FleetController(
                                 override fun onOpen(webSocket: WebSocket, response: Response) {
                                     ws = webSocket
                                     backoffMs = 1500L
+                                    android.util.Log.d("SheprdLive", "WS open origin=${client.origin} device=${computer.device}")
                                     updateMachineStatus(computer.device, MachineLinkState.ONLINE, origin = client.origin)
                                     webSocket.send(LiveRequest.Subscribe(LiveView.Home).toJsonObject().toString())
                                     subscribedViews[computer.device]?.forEach { v ->
@@ -938,17 +1296,30 @@ class FleetController(
                                         if (updatedRelay != null && updatedRelay != currentComputer.relay) {
                                             updateComputer(computer.device) { it.copy(relay = updatedRelay) }
                                         }
+                                        fleetMembership.onComputerOnline(currentComputer, client, bearer)
+                                        hostLinks.onComputerOnline(currentComputer)
                                     }
                                 }
 
                                 override fun onMessage(webSocket: WebSocket, text: String) {
                                     // A home change that cannot be applied ends the socket.
                                     runCatching { liveHome.event(text) }
-                                        .onSuccess { event -> event?.let { handleLiveEvent(computer.device, it) } }
-                                        .onFailure { webSocket.cancel() }
+                                        .onSuccess { event ->
+                                            if (event != null) {
+                                                android.util.Log.d("SheprdLive", "WS event=${event::class.simpleName} (${text.length} chars)")
+                                                handleLiveEvent(computer.device, event)
+                                            } else {
+                                                android.util.Log.w("SheprdLive", "Unrecognized/undecodable live event (${text.length} chars, prefix=${text.take(160)})")
+                                            }
+                                        }
+                                        .onFailure { err ->
+                                            android.util.Log.w("SheprdLive", "Live socket event failed (${err.message}); reconnecting")
+                                            webSocket.cancel()
+                                        }
                                 }
 
                                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                                    android.util.Log.w("SheprdLive", "WS failure: ${t::class.simpleName}: ${t.message} code=${response?.code}")
                                     ws = null
                                     cachedSessions.remove(computer.device)
                                     updateMachineStatus(computer.device, MachineLinkState.OFFLINE, diagnostic = t.message)
@@ -956,6 +1327,7 @@ class FleetController(
                                 }
 
                                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                                    android.util.Log.d("SheprdLive", "WS closed code=$code reason=$reason")
                                     ws = null
                                     done.complete(Unit)
                                 }
