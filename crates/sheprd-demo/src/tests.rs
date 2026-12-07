@@ -677,6 +677,7 @@ fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
             since: None,
             version: VERSION,
             drafts: false,
+            auth: false,
         },
     )
     .unwrap();
