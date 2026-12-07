@@ -20,6 +20,7 @@ import org.sheprd.github.GitHubDeviceFlow
 import org.sheprd.remote.net.RemoteClient
 import org.sheprd.remote.net.RemoteStatusException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "SheprdGitHub"
 private const val RENEWAL_MARGIN_MS = 5 * 60 * 1000L
@@ -87,6 +88,7 @@ class GitHubCoordinator(
     private val leases = ConcurrentHashMap<String, CachedLease>()
     private val leaseMutexes = ConcurrentHashMap<String, Mutex>()
     private val refreshMutex = Mutex()
+    private val credentialEpoch = AtomicLong(0L)
     private var deviceFlowJob: Job? = null
 
     private fun mutexForHost(host: String): Mutex =
@@ -134,18 +136,23 @@ class GitHubCoordinator(
 
     /** Clears own saved GitHub credentials and cached leases. */
     fun signOut() {
+        // Bump epoch immediately so any in-flight token refresh cannot persist credentials
+        // after sign-out is requested, even while waiting on the refresh lock.
+        credentialEpoch.incrementAndGet()
         cancelDeviceSignIn()
         leases.clear()
         _activeLease.value = null
         _lastLeaseIssue.value = null
         scope.launch {
-            repository.updateSettings {
-                it.copy(
-                    githubToken = "",
-                    githubRefreshToken = "",
-                    githubTokenExpiresAtMs = 0L,
-                    githubLogin = "",
-                )
+            refreshMutex.withLock {
+                repository.updateSettings {
+                    it.copy(
+                        githubToken = "",
+                        githubRefreshToken = "",
+                        githubTokenExpiresAtMs = 0L,
+                        githubLogin = "",
+                    )
+                }
             }
             onCredentialsChanged()
         }
@@ -225,14 +232,17 @@ class GitHubCoordinator(
                         val tokenExpiresAtMs = poll.expiresInSec?.let {
                             System.currentTimeMillis() + it * 1000L
                         } ?: 0L
-                        repository.updateSettings {
-                            it.copy(
-                                githubHost = targetHost,
-                                githubToken = poll.accessToken,
-                                githubRefreshToken = poll.refreshToken.orEmpty(),
-                                githubTokenExpiresAtMs = tokenExpiresAtMs,
-                                githubLogin = login,
-                            )
+                        credentialEpoch.incrementAndGet()
+                        refreshMutex.withLock {
+                            repository.updateSettings {
+                                it.copy(
+                                    githubHost = targetHost,
+                                    githubToken = poll.accessToken,
+                                    githubRefreshToken = poll.refreshToken.orEmpty(),
+                                    githubTokenExpiresAtMs = tokenExpiresAtMs,
+                                    githubLogin = login,
+                                )
+                            }
                         }
                         _lastLeaseIssue.value = null
                         _deviceSignIn.value = GitHubDeviceSignInState.SignedIn(login = login.ifBlank { "GitHub" })
@@ -271,6 +281,7 @@ class GitHubCoordinator(
         }
 
         return refreshMutex.withLock {
+            val epoch = credentialEpoch.get()
             val latest = settings.value
             val latestHost = latest.githubHost.trim().lowercase().ifEmpty { "github.com" }
             if (latestHost != host) return@withLock ""
@@ -285,30 +296,37 @@ class GitHubCoordinator(
                 authClient.refreshAccessToken(refresh, GitHubDeviceFlow.CLIENT_ID, host)
             }.getOrElse { err ->
                 Log.w(TAG, "GitHub token refresh network error: ${err.message}")
+                if (credentialEpoch.get() != epoch) return@withLock ""
                 return@withLock if (latestExp > System.currentTimeMillis()) latest.githubToken else ""
             }
+
+            if (credentialEpoch.get() != epoch) return@withLock ""
 
             when (result) {
                 is DeviceFlowPollResult.Authorized -> {
                     val nextExp = result.expiresInSec?.let { System.currentTimeMillis() + it * 1000L } ?: 0L
-                    var persistedForHost = false
+                    var persistedForSession = false
                     repository.updateSettings {
                         val curHost = it.githubHost.trim().lowercase().ifEmpty { "github.com" }
-                        if (curHost != host) return@updateSettings it
-                        persistedForHost = true
+                        if (credentialEpoch.get() != epoch || curHost != host || it.githubRefreshToken != refresh) {
+                            return@updateSettings it
+                        }
+                        persistedForSession = true
                         it.copy(
                             githubToken = result.accessToken,
                             githubRefreshToken = result.refreshToken ?: it.githubRefreshToken,
                             githubTokenExpiresAtMs = nextExp,
                         )
                     }
-                    if (persistedForHost) result.accessToken else ""
+                    if (persistedForSession) result.accessToken else ""
                 }
                 is DeviceFlowPollResult.RefreshRejected -> {
                     Log.w(TAG, "GitHub refresh token rejected; clearing expired own sign-in")
                     repository.updateSettings {
                         val curHost = it.githubHost.trim().lowercase().ifEmpty { "github.com" }
-                        if (curHost != host) return@updateSettings it
+                        if (credentialEpoch.get() != epoch || curHost != host || it.githubRefreshToken != refresh) {
+                            return@updateSettings it
+                        }
                         it.copy(
                             githubToken = "",
                             githubRefreshToken = "",
@@ -318,7 +336,10 @@ class GitHubCoordinator(
                     }
                     ""
                 }
-                else -> if (latestExp > System.currentTimeMillis()) latest.githubToken else ""
+                else -> {
+                    if (credentialEpoch.get() != epoch) ""
+                    else if (latestExp > System.currentTimeMillis()) latest.githubToken else ""
+                }
             }
         }
     }
