@@ -375,13 +375,9 @@ impl SheprdWindow {
         // A workspace the app keeps has no Herdr 1 panes: a pane command no
         // herdr-core pane took must not reach Herdr 1's focused one. A review
         // in front still searches its changes.
-        let searches_review = matches!(
-            command,
-            Command::Find | Command::FindNext | Command::FindPrevious
-        ) && self.focused_review(window, cx).is_some();
         if self.kept_in_front().is_some()
             && crate::core_terminals::acts_on_panes(command)
-            && !searches_review
+            && !self.searches_review(command, window, cx)
         {
             return;
         }

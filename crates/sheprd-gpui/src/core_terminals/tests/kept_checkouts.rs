@@ -137,6 +137,14 @@ fn mods_follow_the_tab_shown_in_a_kept_workspace(cx: &mut TestAppContext) {
         assert_eq!(state.focus.unwrap().tab.as_deref(), Some(tab.as_str()));
         let workspace = state.workspaces.iter().find(|w| w.id == id).unwrap();
         assert!(workspace.focused);
+        // The app keeps it, and herdr-core runs its tab.
+        assert_eq!(workspace.keeper, sheprd_mods::Keeper::Sheprd);
+        assert!(
+            workspace
+                .tabs
+                .iter()
+                .all(|t| t.backend == sheprd_mods::Backend::Core)
+        );
         let focused: Vec<_> = workspace
             .tabs
             .iter()
