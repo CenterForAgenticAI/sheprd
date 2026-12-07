@@ -1,6 +1,7 @@
 //! `herdr-acp`: runs an ACP agent in a terminal pane, draws the conversation
 //! there, and lets Sheprd attach to it.
 
+mod agent_auth;
 mod agents;
 mod app;
 mod attach;

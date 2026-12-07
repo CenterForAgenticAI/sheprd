@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QrCodeScanner
@@ -208,6 +209,7 @@ fun EmptyStateView(
 fun OnboardingEmptyView(
     nearbyCount: Int,
     onPair: () -> Unit,
+    onDeployServer: () -> Unit,
     onExploreDemo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -242,20 +244,31 @@ fun OnboardingEmptyView(
         }
         Spacer(Modifier.height(22.dp))
         Text(
-            text = "Control Sheprd from Android",
+            text = "Get started with Sheprd",
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "Pair with Sheprd on your Mac, Linux, or Windows computer to monitor agents, approve permissions, review diffs, and run terminals over end-to-end encrypted connections.",
+            text = "Deploy a Sheprd server on DigitalOcean in ~2 minutes with no existing computer, or pair one that already runs Sheprd.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(28.dp))
         Button(
+            onClick = onDeployServer,
+            modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+            shape = RoundedCornerShape(16.dp),
+            contentPadding = PaddingValues(vertical = 14.dp),
+        ) {
+            Icon(Icons.Rounded.Bolt, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text("Deploy a Sheprd Server")
+        }
+        Spacer(Modifier.height(10.dp))
+        FilledTonalButton(
             onClick = onPair,
             modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
             shape = RoundedCornerShape(16.dp),
@@ -263,7 +276,7 @@ fun OnboardingEmptyView(
         ) {
             Icon(Icons.Rounded.QrCodeScanner, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text(if (nearbyCount > 0) "Pair Nearby Computer ($nearbyCount found)" else "Pair a Computer")
+            Text(if (nearbyCount > 0) "Pair Nearby Computer ($nearbyCount found)" else "Pair an Existing Computer")
         }
         Spacer(Modifier.height(12.dp))
         OutlinedCard(
