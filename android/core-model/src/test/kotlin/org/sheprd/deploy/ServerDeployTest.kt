@@ -59,6 +59,8 @@ class ServerDeployTest {
             ),
         )
         assertTrue(rendered.startsWith("#cloud-config\n"))
+        assertTrue(rendered.contains("ssh_pwauth: false"))
+        assertTrue(rendered.contains("ssh_pwauth: false\n"))
         assertTrue(rendered.contains("/opt/sheprd-relay/compose.yml"))
         assertTrue(rendered.contains("/opt/sheprd-server/setup.sh"))
 

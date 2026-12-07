@@ -151,6 +151,7 @@ public enum ServerCloudInit {
 
         return """
         #cloud-config
+        ssh_pwauth: false
         write_files:
           - path: /etc/sysctl.d/90-sheprd-relay.conf
             permissions: "0644"

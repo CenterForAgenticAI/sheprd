@@ -114,6 +114,7 @@ object ServerCloudInit {
 
         return buildString {
             appendLine("#cloud-config")
+            appendLine("ssh_pwauth: false")
             appendLine("write_files:")
             appendLine("  - path: /etc/sysctl.d/90-sheprd-relay.conf")
             appendLine("    permissions: \"0644\"")

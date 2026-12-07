@@ -50,6 +50,8 @@ struct ServerDeployTests {
             agents: [.claude, .opencode, .kimi]
         ))
         #expect(rendered.hasPrefix("#cloud-config\n"))
+        #expect(rendered.contains("ssh_pwauth: false"))
+        #expect(rendered.contains("ssh_pwauth: false\n"))
         #expect(rendered.contains("/opt/sheprd-relay/compose.yml"))
         #expect(rendered.contains("/opt/sheprd-server/setup.sh"))
 

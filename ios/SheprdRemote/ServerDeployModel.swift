@@ -112,6 +112,8 @@ final class ServerDeployModel {
     func saveTokenAndRefresh() async {
         accountGeneration &+= 1
         let gen = accountGeneration
+        signingIn = false
+        authAnchor = nil
         errorMessage = nil
         do {
             let cleaned = try DigitalOceanClient.cleanToken(token)
@@ -165,6 +167,7 @@ final class ServerDeployModel {
         token = ""
         loadingCatalog = false
         signingIn = false
+        authAnchor = nil
         catalog = DigitalOceanCatalog()
         errorMessage = nil
         if case let .oauth(tokens) = oldAuth {

@@ -152,6 +152,8 @@ fn cloud_init_embeds_pinned_core_relay_and_enrollment() {
     .unwrap();
 
     assert!(rendered.starts_with("#cloud-config\n"));
+    assert!(rendered.contains("ssh_pwauth: false"));
+    assert!(rendered.contains("ssh_pwauth: false\n"));
     assert!(rendered.contains("/opt/sheprd-relay/compose.yml"));
     assert!(rendered.contains("/opt/sheprd-relay/Caddyfile"));
     assert!(rendered.contains("/opt/sheprd-server/setup.sh"));
