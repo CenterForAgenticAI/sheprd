@@ -439,16 +439,26 @@ impl SheprdWindow {
     }
 
     /// Cached pull request for `workspace` on `view`, using the same canonical
-    /// input the sidebar and prefetch use.
+    /// input and fallback the sidebar uses.
     pub(crate) fn cached_workspace_pr(
         &self,
         view: &View,
         workspace: &sheprd_session::Workspace,
     ) -> Option<crate::pull_request::PullRequest> {
-        let input = crate::pull_request::session_workspace_input(workspace, &view.origin)?;
+        let primary = crate::pull_request::session_workspace_input(workspace, &view.origin);
+        if let Some(input) = primary.as_ref()
+            && let Some(pr) = self.menu.pr_cache.peek_input(view, input)
+        {
+            return Some(pr.clone());
+        }
+        let fallback = crate::pull_request::session_workspace_fallback_input(
+            workspace,
+            &view.origin,
+            primary.as_ref(),
+        )?;
         self.menu
             .pr_cache
-            .peek_input(view, &input)
+            .peek_input(view, &fallback)
             .map(|pr| pr.clone())
     }
 

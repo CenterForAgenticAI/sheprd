@@ -47,8 +47,9 @@ pub(crate) fn kept_input(workspace: &sheprd_session::Workspace, remote: bool) ->
 }
 
 /// Canonical lookup key for any session workspace (Herdr 1 or app-kept
-/// Herdr 2, local or remote). Shared by the sidebar, closed-project sync,
-/// and cached workspace lookups so every surface addresses one cache entry.
+/// Herdr 2, local or remote). Preserves the `left_checkout` check so a
+/// Herdr 1 main checkout whose shell moved into another repository resolves
+/// to its current directory, matching `workspace_input` and `listed_git_inputs`.
 pub(crate) fn session_workspace_input(
     workspace: &sheprd_session::Workspace,
     origin: &Origin,
@@ -59,7 +60,10 @@ pub(crate) fn session_workspace_input(
     let branch = workspace.branch.as_deref().filter(|branch| {
         !branch.is_empty() && branch.len() <= 1024 && !branch.chars().any(char::is_control)
     })?;
-    if let Some(tree) = workspace.worktree.as_ref() {
+    let worktree = workspace.worktree.as_ref().filter(|tree| {
+        tree.linked || !sheprd_github::checkout::left_checkout(&tree.key, &workspace.cwd)
+    });
+    if let Some(tree) = worktree {
         return key_input_on(&tree.key, Some(branch), origin).ok();
     }
     (*origin == Origin::Local && std::path::Path::new(&workspace.cwd).is_absolute()).then(|| {
@@ -69,6 +73,42 @@ pub(crate) fn session_workspace_input(
             branch: branch.to_owned(),
         }
     })
+}
+
+/// Alternate PR lookup key for a Herdr 1 workspace when the primary
+/// [`session_workspace_input`] has no cached entry:
+/// - If `left_checkout` switched the primary key to `cwd`, falls back to the
+///   workspace's saved `worktree.key` (covering a main checkout whose focused
+///   pane wandered off while another tab stayed in the kept repository, which
+///   `snapshot_workspace_input` keeps under `tree.key`).
+/// - Otherwise on `Origin::Local`, falls back to `cwd` if the PR was cached
+///   by directory before repository metadata arrived.
+pub(crate) fn session_workspace_fallback_input(
+    workspace: &sheprd_session::Workspace,
+    origin: &Origin,
+    primary: Option<&Input>,
+) -> Option<Input> {
+    if workspace.keeper != sheprd_session::Keeper::Herdr1 {
+        return None;
+    }
+    let branch = workspace.branch.as_deref().filter(|branch| {
+        !branch.is_empty() && branch.len() <= 1024 && !branch.chars().any(char::is_control)
+    })?;
+    let candidate = if primary.is_some_and(|input| input.repo_key.is_some()) {
+        (*origin == Origin::Local && std::path::Path::new(&workspace.cwd).is_absolute()).then(
+            || Input {
+                checkout: Some(workspace.cwd.clone()),
+                repo_key: None,
+                branch: branch.to_owned(),
+            },
+        )
+    } else {
+        workspace
+            .worktree
+            .as_ref()
+            .and_then(|tree| key_input_on(&tree.key, Some(branch), origin).ok())
+    };
+    candidate.filter(|fallback| primary != Some(fallback))
 }
 
 /// Cached pull request status for a checkout, combining its PR lookup with

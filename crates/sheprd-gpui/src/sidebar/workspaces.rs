@@ -488,24 +488,40 @@ pub(super) fn workspace_badge_with_saved_pr(
     let pr_input = pr.and_then(|(_, view)| {
         crate::pull_request::session_workspace_input(workspace, &view.origin)
     });
-    let ahead = git.and_then(|git| {
-        pr_input
-            .as_ref()
-            .and_then(|input| git.ahead_for_input(input))
-            .or_else(|| checkout.and_then(|(key, branch)| git.ahead(key, branch)))
+    let pr_fallback = pr.and_then(|(_, view)| {
+        crate::pull_request::session_workspace_fallback_input(
+            workspace,
+            &view.origin,
+            pr_input.as_ref(),
+        )
     });
-    // Commits past a merged pull request need a new one, so its number and
-    // counts give way rather than read as covering them.
-    let (pr, unopened) = match pr
-        .zip(pr_input.as_ref())
-        .and_then(|((cache, view), input)| {
+    let ahead_for = |lookup: &crate::pull_request::Input| {
+        git.and_then(|git| {
+            git.ahead_for_input(lookup).or_else(|| {
+                lookup
+                    .repo_key
+                    .as_deref()
+                    .and_then(|key| git.ahead(key, &lookup.branch))
+            })
+        })
+    };
+    let status_for = |lookup: &crate::pull_request::Input| {
+        pr.and_then(|(cache, view)| {
             crate::pull_request::checkout_status(
                 cache,
                 view,
-                input,
-                saved_pr.is_none().then_some(ahead).flatten(),
+                lookup,
+                saved_pr.is_none().then(|| ahead_for(lookup)).flatten(),
             )
-        }) {
+        })
+    };
+    // Commits past a merged pull request need a new one, so its number and
+    // counts give way rather than read as covering them.
+    let (pr, unopened) = match pr_input
+        .as_ref()
+        .and_then(status_for)
+        .or_else(|| pr_fallback.as_ref().and_then(status_for))
+    {
         Some(crate::pull_request::CheckoutStatus::PullRequest(pr)) => (Some(pr.clone()), false),
         Some(crate::pull_request::CheckoutStatus::Unopened(_)) => (None, true),
         None => (
