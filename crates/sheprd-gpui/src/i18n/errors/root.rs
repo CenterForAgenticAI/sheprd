@@ -105,7 +105,7 @@ impl Localize for Error {
             Self::Io(error) => error.to_string(),
             Self::Json(error) => error.to_string(),
             Self::Keymap(error) => error.localize(),
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "linux"))]
             Self::LaunchAtLogin(error) => error.localize(),
             Self::LinkedFileMissing { path: file } => {
                 fl!("error-linked-file-missing", path = path(file))
