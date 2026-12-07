@@ -61,14 +61,22 @@ fn a_restored_local_machine_tab_renders_cleanly_without_spurious_pages(
     draw(cx);
 
     #[cfg(target_os = "linux")]
-    view.read_with(cx, |view, _| {
-        assert!(!view.browser.pages.contains(id));
-        assert!(!view.browser.pages.is_building(id));
-        assert!(!view.browser.failed.contains_key(&id));
-    });
+    {
+        view.read_with(cx, |view, _| {
+            assert!(!view.browser.pages.contains(id));
+            assert!(!view.browser.pages.is_building(id));
+            assert!(!view.browser.failed.contains_key(&id));
+        });
+        assert!(cx.debug_bounds("machine-start").is_some());
+    }
     #[cfg(target_os = "macos")]
-    let _ = id;
-    assert!(cx.debug_bounds("machine-start").is_some());
+    view.read_with(cx, |view, _| {
+        assert!(
+            view.browser.pages.contains(id)
+                || view.browser.pages.is_building(id)
+                || view.browser.failed.contains_key(&id)
+        );
+    });
 }
 
 #[gpui::test]

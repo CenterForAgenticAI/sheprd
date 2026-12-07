@@ -9,11 +9,13 @@ use super::{Location, Store};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use crate::machine::Name;
 use crate::{SheprdWindow, i18n::fl, window::Flash};
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, div, rgb};
+use gpui::{
+    AnyElement, Context, Div, InteractiveElement, IntoElement, ParentElement, Styled, Window, div,
+    rgb,
+};
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use gpui::{
-    App, InteractiveElement, Stateful, StatefulInteractiveElement, WeakEntity,
-    prelude::FluentBuilder as _, px, svg,
+    App, Stateful, StatefulInteractiveElement, WeakEntity, prelude::FluentBuilder as _, px, svg,
 };
 
 impl SheprdWindow {
