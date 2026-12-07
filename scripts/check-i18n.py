@@ -54,6 +54,13 @@ INFO_PLIST = Path("assets/macos/Info.plist")
 INSTALLER = Path("scripts/release/installer")
 DESKTOP_ENTRY = Path("scripts/release/org.sheprd.Sheprd.desktop")
 SYSTEM_ONLY = Path("crates/sheprd-gpui/system-only-locales.txt")
+# The Desktop Entry Specification uses POSIX locale names (lang_COUNTRY), not
+# BCP 47 script subtags, so map script-tagged catalogs to their desktop tags.
+DESKTOP_TAGS = {
+    "zh-Hans": "zh_CN",
+    "zh-Hant": "zh_TW",
+}
+DESKTOP_LANGUAGES = {tag: language for language, tag in DESKTOP_TAGS.items()}
 MIGRATED = "// i18n: migrated"
 DATA = "// i18n: data"
 # A capitalized word, or two lowercase words with a space between, outside
@@ -373,12 +380,12 @@ def platform(
     # The plain Comment is the English one.
     commented = {FALLBACK} if re.search(r"^Comment=", desktop, re.MULTILINE) else set()
     for tag in LOCALIZED_KEY.findall(desktop):
-        language = tag.replace("_", "-")
+        language = DESKTOP_LANGUAGES.get(tag, tag.replace("_", "-"))
         if language not in languages:
             errors.append(f"{DESKTOP_ENTRY}: [{tag}] is not one of the app's languages")
         commented.add(language)
     for language in sorted(required - commented):
-        tag = language.replace("-", "_")
+        tag = DESKTOP_TAGS.get(language, language.replace("-", "_"))
         errors.append(f"{DESKTOP_ENTRY}: no Comment[{tag}] for {language}")
     return errors
 

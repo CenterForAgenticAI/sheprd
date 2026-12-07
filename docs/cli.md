@@ -599,6 +599,7 @@ pairs, approves, or changes a setting from here. Remote control must be on.
 | `phone guide TEXT [--highlight TARGET]` | Replace the persistent top banner, optionally highlighting a control; maximum three lines including the source |
 | `phone guide --clear` | Clear this computer's banner and highlight; tapping the banner also dismisses both and opens the caller's chat, and its close button only dismisses |
 | `phone show TEXT` | A note on the phone, from this computer's agent (at most 500 characters); tapping it opens the caller's chat |
+| `phone paste [TEXT]` | Put TEXT, else the text piped in, on the phone's clipboard (up to 16 KiB, kept as it is), with a note saying so that does not repeat it. The iOS app must be active to accept the paste. It stays on that phone only, not on the person's other devices, for 10 minutes. Pipe a secret, such as a token, rather than putting it on the command line; a terminal on standard input is refused |
 | `phone luau DIR [--screen NAME] [--watch]` | Lay a Luau screen's `.luau` files (a folder named as the app's, such as `ios/Luau/pull-requests`) over the ones the app bundles; it reloads keeping its state, and the answer lists what loading found: problems (exits 1), warnings, the last logs. `--watch` pushes again on every save until stopped, prints each answer (one JSON object a line with `--json`), and pushes again every 3 seconds a save the phone did not take, as while it is locked. A debug build of the app only; a TestFlight or App Store build refuses |
 | `phone luau DIR --reset` | Back to the bundled Luau of that screen |
 | `phone share FILE` | Publish a private copy on this computer and print its seven-day chat link. With `--json`, read the `url` field. For an iOS (`.ipa`) or Android (`.apk`) app, also open its install link on a relay that serves them and print its page; `--json` adds `install` (`page`, `install`, `title`, `version`), or `install_error` |
@@ -627,7 +628,7 @@ example, `phone guide "This controls push delivery" --highlight push-relay
 --device ID` opens Notifications and highlights the push-relay switch. Guides
 remain until cleared or dismissed, or the phone backgrounds, locks, or revokes
 that computer's permission. Repeating `guide` updates the existing banner.
-Run from a Herdr pane, `show`, `guide`, and `highlight` name the caller's pane
+Run from a Herdr pane, `show`, `paste`, `guide`, and `highlight` name the caller's pane
 (`HERDR_PANE_ID`), so a tap on the note brings the person back to that agent's
 chat, or its terminal; from outside a pane, or for a pane the phone does not
 list, the tap only dismisses it. Opening, highlighting, and guiding do not
@@ -638,7 +639,7 @@ use those row IDs. Desktop guidance is scoped to the caller's main window and
 shared with its Settings window.
 
 Exits 1 when the phone refuses (locked, or agents turned off for this
-computer) or a name is two phones', 2 for a blank or overlong note, 5 for
+computer) or a name is two phones', 2 for a blank or overlong note or paste, 5 for
 a pane or workspace not on this computer, and 7 when the phone does not
 answer within a few seconds, as when it went to the background. `--json`
 gives the daemon's answer: `{"answer": "phones", "phones": [{"device",
@@ -651,6 +652,7 @@ of `locked`, `not_found`, `off`, or `other`.
 sheprd phone open
 sheprd phone open changes
 sheprd phone show "Tests pass; the PR is ready for review"
+pass show relay/listen-token | sheprd phone paste --device ID
 sheprd phone luau ios/Luau/pull-requests --watch
 sheprd phone snapshot --out /tmp/phone.jpg
 sheprd phone state --json

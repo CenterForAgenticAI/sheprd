@@ -361,7 +361,7 @@ local function effective_layout_id(state, app): string
 end
 
 local function lists_height(state: any): number
-	return math.max(state.height - (state.build or 0) - state.header - state.sidebar_title - state.devices - 6, 0)
+	return math.max(state.height - (state.menu_bar or 0) - (state.build or 0) - state.header - state.sidebar_title - state.devices - 6, 0)
 end
 
 local function agents_height(state: any): number
@@ -460,6 +460,7 @@ return mod {
 			layout_customize = false,
 			layout_menu = false,
 			left = 300,
+			menu_bar = 0,
 			mods_synced = false,
 			move_seq = 1,
 			overview_body_open = previous and previous.overview_body_open or false,
@@ -483,6 +484,7 @@ return mod {
 			state.full_header = msg.full_header
 			state.height = msg.height or state.height
 			state.left = msg.left
+			state.menu_bar = msg.menu_bar or 0
 			state.sidebar_region = msg.sidebar_region
 			state.zen = msg.zen
 			state.sidebar_title = msg.sidebar_title or 0
@@ -955,6 +957,7 @@ return mod {
 			grow = true,
 			gap = "none",
 			ui.row { width = 0, height = 0, shrink = false, region "host" },
+			ui.row { height = state.menu_bar, shrink = false, gap = "none", region "menu_bar" },
 			if state.full_header then ui.row { height = state.header, shrink = false, region "full_header" } else false,
 			workspace_row,
 			switcher_btn,

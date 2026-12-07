@@ -9,7 +9,7 @@ use gpui::{
     SharedString, TextLayout, Window, prelude::*, px,
 };
 #[cfg(test)]
-use gpui::{ArenaClearNeeded, Context, Entity, Modifiers, point, size};
+use gpui::{ArenaClearNeeded, Entity, Modifiers, point, size};
 #[cfg(test)]
 use sheprd_client::ConnectTarget;
 use sheprd_client::protocol::*;
@@ -57,9 +57,7 @@ mod drafted_agents;
 #[cfg(test)]
 mod favorite_agents;
 #[cfg(test)]
-mod fixture;
-#[cfg(test)]
-pub(crate) use fixture::fixture_window;
+mod fixture_window;
 #[cfg(test)]
 mod fold_all_hosts;
 #[cfg(test)]
@@ -707,3 +705,6 @@ pub(crate) fn run_frames(
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
 }
+
+#[cfg(test)]
+pub(crate) use fixture_window::fixture_window;

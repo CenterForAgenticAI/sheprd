@@ -1,10 +1,7 @@
-//! Shared headless [`SheprdWindow`] fixture used by sidebar layout tests.
-
-use super::snapshot;
-use crate::{LiveState, SheprdWindow, WheelAccumulator};
-use gpui::{Bounds, Context, Task, Window, prelude::*};
+use super::*;
+use crate::{LiveState, WheelAccumulator};
+use gpui::{Context, Task};
 use sheprd_client::{ConnectOptions, ConnectTarget};
-use std::sync::Arc;
 
 pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>) -> SheprdWindow {
     let sidebar_view = {
@@ -35,6 +32,8 @@ pub(crate) fn fixture_window(window: &mut Window, cx: &mut Context<SheprdWindow>
         chrome_region: None,
         hosted: false,
         hosted_full_header: None,
+        hosted_menu_bar: false,
+        hosted_menu_bar_seen: Default::default(),
         hosts_popover: false,
         chat_drafts: Default::default(),
         chat_rail_width: crate::panel_resize::CHAT_RAIL,
