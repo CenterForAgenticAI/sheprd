@@ -69,9 +69,10 @@ impl Daemon {
         match target {
             ConnectTarget::Local => Some(Self::Default),
             ConnectTarget::Session { name, .. } => Some(Self::Session(name.clone())),
-            ConnectTarget::Ssh { .. } | ConnectTarget::Wsl { .. } | ConnectTarget::Socket(_) => {
-                None
-            }
+            ConnectTarget::Ssh { .. }
+            | ConnectTarget::Wsl { .. }
+            | ConnectTarget::Socket(_)
+            | ConnectTarget::Demo { .. } => None,
             #[cfg(feature = "cloud")]
             ConnectTarget::Cloud { .. } => None,
         }

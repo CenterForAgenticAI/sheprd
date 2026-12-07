@@ -6,35 +6,38 @@
 //! owns lifecycle transitions, view attachment policy, capacity admission, and
 //! capability checks.
 
+#[cfg(target_os = "macos")]
+use super::backend::apple::{self, AppleVm as HostVm, View};
+#[cfg(target_os = "linux")]
+use super::backend::kvm::{KvmVm as HostVm, RfbSession};
 use super::{
-    Display, Error, Name, Result, agent,
-    backend::{
-        StopReason,
-        apple::{self, AppleVm, View},
-    },
-    configuration::Bundle,
-    metadata::MachineCapabilities,
-    quit, store,
+    Display, Error, Name, Result, agent, backend::StopReason, configuration::Bundle,
+    metadata::MachineCapabilities, quit, store,
 };
 use gpui::{App, AsyncApp, Task};
+#[cfg(target_os = "macos")]
+use std::path::PathBuf;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
-    os::fd::OwnedFd,
-    path::PathBuf,
     rc::Rc,
 };
 
 /// A machine that exists, its backend handle, and its active capabilities.
 #[derive(Clone)]
 struct Live {
-    vm: AppleVm,
+    vm: HostVm,
     capabilities: MachineCapabilities,
+    /// Guest RAM allocation in GiB, used to enforce host memory headroom.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    memory_gib: u16,
     /// Whether the user asked for the display to follow the tab.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fit: bool,
 }
 
 impl Live {
+    #[cfg(target_os = "macos")]
     fn auto_resize(&self) -> bool {
         self.fit && self.capabilities.dynamic_display
     }
@@ -71,7 +74,8 @@ pub(crate) enum Status {
 
 struct Entry {
     phase: Phase,
-    /// Every tab's view on it, each shown it once it runs.
+    /// Every tab's native view on it (macOS), each shown once it runs.
+    #[cfg(target_os = "macos")]
     views: Vec<View>,
     /// Its files are going, so nothing may start it.
     held: bool,
@@ -81,6 +85,7 @@ impl Default for Entry {
     fn default() -> Self {
         Self {
             phase: Phase::Stopped,
+            #[cfg(target_os = "macos")]
             views: Vec::new(),
             held: false,
         }
@@ -148,8 +153,16 @@ pub(super) fn live_capabilities(name: &Name) -> Option<MachineCapabilities> {
     })
 }
 
-/// Opens a host-to-guest agent transport connection to running machine `name`.
-pub(super) fn connect_agent(name: &Name, port: u32, cx: &mut App) -> Task<agent::Result<OwnedFd>> {
+/// Exchanges one framed JSON request/reply with the guest agent in running
+/// machine `name`, handling transport serialization inside the host backend.
+pub(super) fn exchange_agent(
+    name: &Name,
+    port: u32,
+    request: agent::Request,
+    read_timeout: std::time::Duration,
+    write_timeout: std::time::Duration,
+    cx: &mut App,
+) -> Task<agent::Result<Vec<u8>>> {
     let vm = MACHINES.with(
         |machines| match machines.borrow().get(name).map(|m| &m.phase) {
             Some(Phase::Running(live)) => Some(live.vm.clone()),
@@ -157,9 +170,45 @@ pub(super) fn connect_agent(name: &Name, port: u32, cx: &mut App) -> Task<agent:
         },
     );
     match vm {
-        Some(vm) => vm.connect_vsock(name, port, cx),
+        #[cfg(target_os = "macos")]
+        Some(vm) => {
+            let task = vm.connect_vsock(name, port, cx);
+            let background = cx.background_executor().clone();
+            cx.spawn(async move |_: &mut AsyncApp| {
+                let fd = task.await?;
+                background
+                    .spawn(async move {
+                        let stream = std::os::unix::net::UnixStream::from(fd);
+                        stream
+                            .set_read_timeout(Some(read_timeout))
+                            .map_err(agent::Error::Io)?;
+                        stream
+                            .set_write_timeout(Some(write_timeout))
+                            .map_err(agent::Error::Io)?;
+                        agent::exchange_on(&stream, &request, None)
+                    })
+                    .await
+            })
+        }
+        #[cfg(target_os = "linux")]
+        Some(vm) => {
+            let _ = port;
+            vm.exchange_agent(name, request, read_timeout, write_timeout, cx)
+        }
         None => Task::ready(Err(agent::Error::NotRunning(name.clone()))),
     }
+}
+
+/// Live local RFB display session for a running Linux KVM VM, if active.
+#[cfg(target_os = "linux")]
+pub(crate) fn display_session(name: &Name) -> Option<RfbSession> {
+    MACHINES.with(|machines| {
+        machines
+            .borrow()
+            .get(name)
+            .and_then(|entry| entry.phase.live())
+            .and_then(|live| live.vm.display_session())
+    })
 }
 
 /// The machines taking this host's memory and CPU, whether a tab shows them
@@ -184,11 +233,18 @@ pub(crate) fn running() -> Vec<Name> {
 
 /// Starting and saving guests still occupy a slot. Called on the app thread.
 pub(crate) fn capacity() -> crate::control::protocol::tabs::MachineCapacity {
-    crate::control::protocol::tabs::MachineCapacity::new(
-        u32::try_from(running().len())
-            .unwrap_or(u32::MAX)
-            .saturating_add(u32::from(crate::machine::install::occupies_slot())),
-    )
+    let in_use = u32::try_from(running().len())
+        .unwrap_or(u32::MAX)
+        .saturating_add(u32::from(crate::machine::install::occupies_slot()));
+    #[cfg(target_os = "linux")]
+    {
+        let limit = super::Limits::host_kvm_slot_limit(super::settings::configured_max_active());
+        crate::control::protocol::tabs::MachineCapacity::new_with_limit(in_use, limit)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        crate::control::protocol::tabs::MachineCapacity::new(in_use)
+    }
 }
 
 /// Opening an already active guest needs no new slot.
@@ -219,6 +275,7 @@ fn check_capacity_for(
 }
 
 /// A new view on machine `name`, started if it is not running.
+#[cfg(target_os = "macos")]
 pub(crate) fn view(name: &Name, cx: &mut App) -> Result<View> {
     let view = apple::create_view()?;
     with(name, |machine| {
@@ -232,6 +289,7 @@ pub(crate) fn view(name: &Name, cx: &mut App) -> Result<View> {
 }
 
 /// Forgets `view`, whose tab closed. The machine goes on running.
+#[cfg(target_os = "macos")]
 pub(crate) fn release(view: &View) {
     MACHINES.with(|machines| {
         for machine in machines.borrow_mut().values_mut() {
@@ -245,6 +303,7 @@ pub(crate) fn release(view: &View) {
 /// that stopped leaves its views.
 fn set_phase(name: &Name, phase: Phase, cx: &mut App) {
     with(name, |machine| {
+        #[cfg(target_os = "macos")]
         if machine.phase.live().is_some() && phase.live().is_none() {
             for view in &machine.views {
                 apple::detach_view(view);
@@ -276,7 +335,7 @@ pub(crate) fn start(name: &Name, cx: &mut App) {
     APP.with(|app| {
         app.get_or_init(|| cx.to_async());
     });
-    quit::install();
+    quit::install(cx);
     set_phase(name, Phase::Starting(None), cx);
     let name = name.clone();
     let read = cx.background_executor().spawn({
@@ -307,25 +366,50 @@ pub(crate) fn start(name: &Name, cx: &mut App) {
     .detach();
 }
 
+/// Total RAM (in GiB) committed to currently active guests other than `excluding`.
+#[cfg(target_os = "linux")]
+fn allocated_memory_gib(excluding: &Name) -> u32 {
+    MACHINES.with(|machines| {
+        machines
+            .borrow()
+            .iter()
+            .filter(|(other, _)| *other != excluding)
+            .filter_map(|(_, entry)| entry.phase.live())
+            .fold(0u32, |acc, live| {
+                acc.saturating_add(u32::from(live.memory_gib))
+            })
+    })
+}
+
 /// Builds machine `name` from `bundle`, shows it in the views waiting for it,
 /// and boots or resumes it.
 fn build(name: &Name, bundle: &Bundle, cx: &mut App) -> Result<()> {
-    let vm = AppleVm::create(name.clone(), bundle)?;
+    #[cfg(target_os = "linux")]
+    super::Limits::host_check_memory_budget(
+        allocated_memory_gib(name),
+        bundle.settings.memory_gib,
+    )?;
+    let vm = HostVm::create(name.clone(), bundle)?;
     let live = Live {
         vm,
         capabilities: bundle.capabilities(),
+        memory_gib: bundle.settings.memory_gib,
         fit: bundle.settings.display == Display::Fit,
     };
+    #[cfg(target_os = "macos")]
     with(name, |machine| {
         for view in &machine.views {
             apple::attach_view(view, &live.vm, live.auto_resize());
         }
     });
     set_phase(name, Phase::Starting(Some(live.clone())), cx);
+    #[cfg(target_os = "macos")]
     match &bundle.saved {
         Some(state) if live.capabilities.save_restore => restore(name, live, state.clone(), cx),
         _ => boot(name, live, cx),
     }
+    #[cfg(target_os = "linux")]
+    boot(name, live, cx);
     Ok(())
 }
 
@@ -343,6 +427,7 @@ fn started(name: Name, live: Live) -> impl FnOnce(Option<String>, &mut App) + 's
 }
 
 /// Removes machine `name`'s saved state off the main thread, then calls `then`.
+#[cfg(target_os = "macos")]
 fn discard(name: Name, cx: &mut App, then: impl FnOnce(Name, Result<()>, &mut App) + 'static) {
     let removal = cx.background_executor().spawn({
         let name = name.clone();
@@ -358,6 +443,7 @@ fn discard(name: Name, cx: &mut App, then: impl FnOnce(Name, Result<()>, &mut Ap
 /// Gives up on a machine whose saved state cannot be removed. Its guest must
 /// not run while that state remains: the next launch would resume it over a
 /// disk that moved on. Stopped here the two still match.
+#[cfg(target_os = "macos")]
 fn abandon(name: Name, live: &Live, error: Error, cx: &mut App) {
     halt(live, cx, move |refusal, cx| {
         if let Some(message) = refusal {
@@ -370,6 +456,7 @@ fn abandon(name: Name, live: &Live, error: Error, cx: &mut App) {
 /// Resumes from `state`. The state goes before the guest runs: resumed twice,
 /// it would no longer match the disk. One that cannot be read boots afresh,
 /// as after a power cut.
+#[cfg(target_os = "macos")]
 fn restore(name: &Name, live: Live, state: PathBuf, cx: &mut App) {
     let vm = live.vm.clone();
     let name = name.clone();
@@ -414,18 +501,30 @@ pub(crate) fn suspend(name: &Name, cx: &mut App) -> Result<()> {
             capability: "save/restore",
         });
     }
-    let state = store::state_file(name)?;
-    set_phase(name, Phase::Saving(live.clone()), cx);
-    let name = name.clone();
-    let vm = live.vm.clone();
-    vm.pause(cx.to_async(), move |error, cx| match error {
-        Some(message) => refused(&name, &live, &message, cx),
-        None => save(name, live, &state, cx),
-    });
-    Ok(())
+    #[cfg(target_os = "macos")]
+    {
+        let state = store::state_file(name)?;
+        set_phase(name, Phase::Saving(live.clone()), cx);
+        let name = name.clone();
+        let vm = live.vm.clone();
+        vm.pause(cx.to_async(), move |error, cx| match error {
+            Some(message) => refused(&name, &live, &message, cx),
+            None => save(name, live, &state, cx),
+        });
+        Ok(())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = cx;
+        Err(Error::UnsupportedCapability {
+            name: name.clone(),
+            capability: "save/restore",
+        })
+    }
 }
 
 /// Writes the paused machine to `state`, then stops it.
+#[cfg(target_os = "macos")]
 fn save(name: Name, live: Live, state: &std::path::Path, cx: &mut App) {
     let vm = live.vm.clone();
     vm.save_state(state, cx.to_async(), move |error, cx| {
@@ -445,6 +544,7 @@ fn save(name: Name, live: Live, state: &std::path::Path, cx: &mut App) {
     });
 }
 
+#[cfg(target_os = "macos")]
 fn refused(name: &Name, live: &Live, message: &str, cx: &mut App) {
     tracing::warn!(%name, %message, "Cannot save a machine");
     set_phase(name, Phase::Running(live.clone()), cx);
@@ -477,6 +577,28 @@ pub(super) fn force_stop_running(name: &Name, cx: &mut App) {
         set_phase(name, Phase::Saving(live.clone()), cx);
         force_stop(name, &live, cx);
     }
+}
+
+/// Synchronously terminates every active Linux KVM guest during app quit so no
+/// QEMU or `swtpm` process can outlive Sheprd.
+#[cfg(target_os = "linux")]
+pub(super) fn force_stop_all_sync() {
+    let vms: Vec<HostVm> = MACHINES.with(|machines| {
+        let mut map = machines.borrow_mut();
+        let mut live_vms = Vec::new();
+        for entry in map.values_mut() {
+            if let Some(live) = entry.phase.live() {
+                live_vms.push(live.vm.clone());
+                entry.phase = Phase::Stopped;
+            }
+        }
+        live_vms
+    });
+    std::thread::scope(|scope| {
+        for vm in &vms {
+            scope.spawn(move || vm.force_stop_sync());
+        }
+    });
 }
 
 /// Asks the guest to shut down, as its power button would. It may ask its
@@ -513,6 +635,7 @@ pub(crate) fn delete(name: &Name, cx: &mut App, done: impl FnOnce(Result<()>, &m
                 MACHINES.with(|machines| {
                     if let Some(entry) = machines.borrow_mut().get_mut(&name) {
                         *entry = Entry {
+                            #[cfg(target_os = "macos")]
                             views: std::mem::take(&mut entry.views),
                             ..Entry::default()
                         };

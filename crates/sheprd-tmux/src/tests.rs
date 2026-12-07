@@ -159,7 +159,10 @@ fn joined_capture_preserves_wraps_distinct_from_newlines() {
         match msg {
             control::Message::Resize(size) => emulator.resize(size),
             control::Message::Bytes(bytes) => emulator.feed(&bytes),
-            control::Message::Exit(_) | control::Message::Failed(_) | control::Message::Wake => {}
+            control::Message::Exit(_)
+            | control::Message::Closed { .. }
+            | control::Message::Failed(_)
+            | control::Message::Wake => {}
         }
     }
     let HistoryAnswer::Text(text) = emulator.history(&History::Text).unwrap() else {
@@ -220,6 +223,57 @@ fn full_input_queue_waits_and_drains_output_without_disconnecting() {
         panic!("expected text");
     };
     assert!(text.contains("echoed"), "screen missing output: {text:?}");
+}
+
+#[test]
+fn a_client_closed_by_a_stopped_server_is_a_loss_not_an_end() {
+    use sheprd_backend::{SurfaceUpdate, Terminal};
+    let size = Size::new(10, 4).unwrap();
+    let (cmd_tx, _cmd_rx) = mpsc::sync_channel(1);
+    let (out_tx, out_rx) = mpsc::sync_channel(2);
+    let mut terminal = TmuxTerminal::for_test(cmd_tx, out_rx, size);
+    out_tx
+        .send(control::Message::Closed { server_gone: true })
+        .unwrap();
+    assert!(matches!(
+        terminal.next(Duration::from_millis(50)),
+        Err(Error::ServerStopped)
+    ));
+
+    // Without a server to ask, as in tests, a bare `%exit` stays an end.
+    let (cmd_tx, _cmd_rx) = mpsc::sync_channel(1);
+    let (out_tx, out_rx) = mpsc::sync_channel(2);
+    let mut terminal = TmuxTerminal::for_test(cmd_tx, out_rx, size);
+    out_tx
+        .send(control::Message::Closed { server_gone: false })
+        .unwrap();
+    let updates = terminal.next(Duration::from_millis(50)).unwrap();
+    assert!(
+        updates
+            .iter()
+            .any(|update| matches!(update, SurfaceUpdate::Ended(_)))
+    );
+
+    let (tx, rx) = mpsc::sync_channel(4);
+    for (line, gone) in [("%exit", false), ("%exit server exited unexpectedly", true)] {
+        control::read(Cursor::new(format!("{line}\n")), "%1", 100, "s", &tx, None).unwrap();
+        assert!(matches!(
+            rx.recv().unwrap(),
+            control::Message::Closed { server_gone } if server_gone == gone
+        ));
+    }
+}
+
+#[test]
+fn only_the_attached_server_proves_its_session_ended() {
+    let id = Tmux::named_id("ended").unwrap();
+    let other = Tmux::named_id("other").unwrap();
+    assert!(terminal::ended_on("42 \n", 42, &id), "no session left");
+    assert!(terminal::ended_on(&format!("42 {other} \n"), 42, &id));
+    assert!(!terminal::ended_on(&format!("42 {other} {id} \n"), 42, &id));
+    // A new server on the socket never had the session: a loss, not an end.
+    assert!(!terminal::ended_on("43 \n", 42, &id));
+    assert!(!terminal::ended_on("", 42, &id));
 }
 
 #[cfg(unix)]

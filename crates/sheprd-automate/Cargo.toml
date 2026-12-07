@@ -13,9 +13,12 @@ workspace = true
 
 [dependencies]
 sheprd-automation           = { features = ["engine"], workspace = true }
+# The desktop's terminal backend choice, and tmux as one of them.
+sheprd-backend.workspace    = true
 sheprd-chat-protocol.workspace = true
 sheprd-client.workspace     = true
 sheprd-core-client.workspace = true
+sheprd-tmux.workspace       = true
 # Plan usage of AI providers, for the usage_check step.
 sheprd-usage.workspace      = true
 jiff.workspace             = true

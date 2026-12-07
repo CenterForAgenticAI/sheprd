@@ -1,0 +1,235 @@
+//! What the demo's chats say: the conversation before the demo began, the
+//! turn each one is in, and the replies a prompt gets. Every name and file
+//! is invented.
+
+use super::{
+    Step,
+    tasks::{TASKS, Task},
+};
+use sheprd_chat_protocol::{PlanStatus, ToolContent, ToolKind};
+
+/// One chat's conversation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Story {
+    /// Claude adding rate limits to a login endpoint.
+    RateLimits,
+    /// Codex migrating billing tables, asking before it touches the database.
+    Billing,
+    /// A generated project's chat: [`super::tasks::TASKS`]'s row, wrapping.
+    Task(u8),
+}
+
+impl Story {
+    pub(crate) fn agent(self) -> &'static str {
+        match self {
+            Self::RateLimits => "Claude",
+            Self::Billing => "Codex",
+            Self::Task(index) => task(index).agent,
+        }
+    }
+
+    /// The name the agent reports itself by.
+    pub(crate) fn app(self) -> &'static str {
+        match self {
+            Self::RateLimits => "claude",
+            Self::Billing => "codex",
+            Self::Task(index) => task(index).app,
+        }
+    }
+
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::RateLimits => "Add rate limiting to the login endpoint",
+            Self::Billing => "Migrate the billing tables",
+            Self::Task(index) => task(index).title,
+        }
+    }
+
+    /// The turns before the demo began, each a prompt and what followed.
+    pub(crate) fn history(self) -> Vec<(&'static str, Vec<Step>)> {
+        match self {
+            Self::RateLimits => vec![(
+                "Where do we check passwords on login?",
+                vec![
+                    Step::Tool {
+                        kind: ToolKind::Search,
+                        title: "Search \"verify_password\" in src/",
+                        content: text(
+                            "src/auth/login.rs:42: let ok = verify_password(&user.hash, &form.password)?;",
+                        ),
+                    },
+                    Step::Say(
+                        "Passwords are checked in `src/auth/login.rs`, in `login()`:\n\n```rust\nlet user = users::by_email(&db, &form.email).await?;\nlet ok = verify_password(&user.hash, &form.password)?;\nif !ok {\n    return Err(AuthError::BadCredentials);\n}\n```\n\nNothing limits how often it runs, so a client can try passwords as fast as it likes.",
+                    ),
+                ],
+            )],
+            Self::Billing => vec![(
+                "How are amounts stored in the billing tables?",
+                vec![
+                    Step::Tool {
+                        kind: ToolKind::Read,
+                        title: "Read migrations/0031_invoices.sql",
+                        content: text(
+                            "CREATE TABLE invoice_lines (\n  id BIGSERIAL PRIMARY KEY,\n  amount NUMERIC(12, 4) NOT NULL\n);",
+                        ),
+                    },
+                    Step::Say(
+                        "Amounts are `NUMERIC(12, 4)` in dollars. Rounding happens in three places in the code: two round half up and the third rounds half to even.",
+                    ),
+                ],
+            )],
+            Self::Task(index) => task(index).history(),
+        }
+    }
+
+    /// The prompt and turn a working chat is in when the demo opens.
+    pub(crate) fn opening(self) -> (&'static str, Vec<Step>) {
+        match self {
+            Self::RateLimits => (
+                "Add rate limiting to the login endpoint: 5 tries a minute per IP and per account.",
+                rate_limits(),
+            ),
+            Self::Billing => (
+                "Move billing amounts to integer cents and round half to even everywhere.",
+                billing(),
+            ),
+            Self::Task(index) => (task(index).title, task(index).opening()),
+        }
+    }
+
+    /// The turn a prompt gets: the agent looks, changes something, and
+    /// says what it did. The words do not depend on the prompt.
+    pub(crate) fn reply(self, _prompt: &str) -> Vec<Step> {
+        let path = match self {
+            Self::RateLimits => "src/auth/limits.rs",
+            Self::Billing => "src/billing/round.rs",
+            Self::Task(_) => "src/lib.rs",
+        };
+        vec![
+            Step::Think("Let me look at what that touches before changing anything."),
+            Step::Tool {
+                kind: ToolKind::Search,
+                title: "Search the codebase",
+                content: text("4 files match"),
+            },
+            Step::Tool {
+                kind: ToolKind::Edit,
+                title: "Edit the code",
+                content: vec![diff(
+                    path,
+                    Some("// TODO\n"),
+                    "// Written by the demo: no file changed on disk.\n",
+                )],
+            },
+            Step::Say(
+                "Done. This is a demo, so nothing ran and no file changed; `sheprd demo journal` lists what this would have done.",
+            ),
+        ]
+    }
+}
+
+fn rate_limits() -> Vec<Step> {
+    vec![
+        Step::Plan(vec![
+            ("Find where login is handled", PlanStatus::Completed),
+            (
+                "Add a limiter keyed by IP and by account",
+                PlanStatus::InProgress,
+            ),
+            ("Return 429 with Retry-After", PlanStatus::Pending),
+            ("Cover it with tests", PlanStatus::Pending),
+        ]),
+        Step::Think(
+            "Two keys: the client IP and the account email. A sliding window in the existing Redis keeps it working across the three API replicas, and the middleware stack already has a place for it before the handler.",
+        ),
+        Step::Tool {
+            kind: ToolKind::Read,
+            title: "Read src/auth/session.rs",
+            content: text("pub struct Session { pub redis: RedisPool, ... }"),
+        },
+        Step::Tool {
+            kind: ToolKind::Edit,
+            title: "Edit src/auth/limits.rs",
+            content: vec![diff(
+                "src/auth/limits.rs",
+                None,
+                "use std::time::Duration;\n\n/// Five tries a minute, per IP and per account.\npub const LOGIN_LIMIT: Limit = Limit { tries: 5, window: Duration::from_secs(60) };\n\npub async fn check(redis: &RedisPool, keys: [&str; 2]) -> Result<(), Retry> {\n    for key in keys {\n        let count = redis.incr_window(key, LOGIN_LIMIT.window).await?;\n        if count > LOGIN_LIMIT.tries {\n            return Err(Retry::after(LOGIN_LIMIT.window));\n        }\n    }\n    Ok(())\n}\n",
+            )],
+        },
+        Step::Tool {
+            kind: ToolKind::Edit,
+            title: "Edit src/auth/login.rs",
+            content: vec![diff(
+                "src/auth/login.rs",
+                Some(
+                    "pub async fn login(form: Form<Login>, db: Db) -> Result<Session> {\n    let user = users::by_email(&db, &form.email).await?;\n",
+                ),
+                "pub async fn login(form: Form<Login>, db: Db, ip: ClientIp) -> Result<Session> {\n    limits::check(&db.redis, [&ip.to_string(), &form.email]).await?;\n    let user = users::by_email(&db, &form.email).await?;\n",
+            )],
+        },
+        Step::Tool {
+            kind: ToolKind::Execute,
+            title: "cargo test auth",
+            content: text("running 9 tests\n.........\ntest result: ok. 9 passed; 0 failed"),
+        },
+        Step::Plan(vec![
+            ("Find where login is handled", PlanStatus::Completed),
+            (
+                "Add a limiter keyed by IP and by account",
+                PlanStatus::Completed,
+            ),
+            ("Return 429 with Retry-After", PlanStatus::Completed),
+            ("Cover it with tests", PlanStatus::Completed),
+        ]),
+        Step::Say(
+            "Login is now limited to **5 tries a minute** per IP and per account:\n\n- `src/auth/limits.rs` counts tries in a sliding window in Redis, so every replica shares it.\n- `login()` checks both keys first and answers `429 Too Many Requests` with `Retry-After`.\n- Three new tests cover allowing, blocking, and the window resetting.\n\nAll 9 auth tests pass.",
+        ),
+    ]
+}
+
+fn billing() -> Vec<Step> {
+    vec![
+        Step::Think(
+            "Integer cents removes the three rounding paths at once. The migration converts existing rows in place, so it needs a transaction and a backup table first.",
+        ),
+        Step::Tool {
+            kind: ToolKind::Edit,
+            title: "Write migrations/0042_billing_cents.sql",
+            content: vec![diff(
+                "migrations/0042_billing_cents.sql",
+                None,
+                "BEGIN;\nCREATE TABLE invoice_lines_backup AS TABLE invoice_lines;\nALTER TABLE invoice_lines ADD COLUMN amount_cents BIGINT;\nUPDATE invoice_lines SET amount_cents = round(amount * 100);\nALTER TABLE invoice_lines DROP COLUMN amount;\nCOMMIT;\n",
+            )],
+        },
+        Step::Ask {
+            title: "psql -f migrations/0042_billing_cents.sql on the staging database",
+        },
+        Step::Tool {
+            kind: ToolKind::Execute,
+            title: "psql -f migrations/0042_billing_cents.sql",
+            content: text("BEGIN\nSELECT 18342\nALTER TABLE\nUPDATE 18342\nALTER TABLE\nCOMMIT"),
+        },
+        Step::Say(
+            "The staging database now stores **18,342** invoice lines in integer cents, with a backup table kept beside them. Next I'll switch the three rounding paths to one `round_half_even` helper.",
+        ),
+    ]
+}
+
+fn text(text: &str) -> Vec<ToolContent> {
+    vec![ToolContent::Text {
+        text: text.to_owned(),
+    }]
+}
+
+fn diff(path: &str, old: Option<&str>, new: &str) -> ToolContent {
+    ToolContent::Diff {
+        new: new.to_owned(),
+        old: old.map(str::to_owned),
+        path: path.to_owned(),
+    }
+}
+
+/// The generated chat `index` names, wrapping round the table.
+fn task(index: u8) -> &'static Task {
+    &TASKS[usize::from(index) % TASKS.len()]
+}

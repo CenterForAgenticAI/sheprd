@@ -8,7 +8,7 @@ use super::{Error, STAGING, forget_abandoned, qcow2, seed};
 use crate::machine::{
     Display, Limits, Name, Result, Settings,
     configuration::{LINUX_DEFAULT_HEIGHT, LINUX_DEFAULT_WIDTH},
-    metadata::{self, GuestMetadata, ImageIdentity},
+    metadata::{self, GuestArch, GuestMetadata, ImageIdentity},
     store::{self, DISK, EFI_VARS, IDENTITY, SEED_ISO},
 };
 use std::{
@@ -21,10 +21,11 @@ use std::{
 /// Default Linux desktop image identifier.
 pub(crate) const DEFAULT_IMAGE_ID: &str = "ubuntu-wayland";
 
-/// One pinned ARM64 Linux cloud image offered for provisioning.
+/// One pinned Linux cloud image offered for provisioning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct CatalogEntry {
     pub(crate) id: &'static str,
+    pub(crate) arch: GuestArch,
     pub(crate) name: &'static str,
     pub(crate) version: &'static str,
     pub(crate) url: &'static str,
@@ -38,8 +39,9 @@ pub(crate) struct CatalogEntry {
 }
 
 /// Pinned Ubuntu 24.04.5 LTS ARM64 image validated in the Phase 1 spike.
-pub(crate) const UBUNTU_WAYLAND: CatalogEntry = CatalogEntry {
+pub(crate) const UBUNTU_WAYLAND_ARM64: CatalogEntry = CatalogEntry {
     id: DEFAULT_IMAGE_ID,
+    arch: GuestArch::Arm64,
     name: "Ubuntu 24.04.5 LTS (Wayland)",
     version: "24.04.5-20261017",
     url: "https://cloud-images.ubuntu.com/noble/20261017/noble-server-cloudimg-arm64.img",
@@ -51,21 +53,43 @@ pub(crate) const UBUNTU_WAYLAND: CatalogEntry = CatalogEntry {
     default_memory_gib: 4,
 };
 
-#[allow(dead_code)] // Listed by Settings UI and CLI in Phase 5.
-pub(crate) const CATALOG: &[CatalogEntry] = &[UBUNTU_WAYLAND];
+/// Pinned Ubuntu 24.04.5 LTS x86_64 image for Linux KVM hosts.
+pub(crate) const UBUNTU_WAYLAND_AMD64: CatalogEntry = CatalogEntry {
+    id: DEFAULT_IMAGE_ID,
+    arch: GuestArch::X86_64,
+    name: "Ubuntu 24.04.5 LTS (Wayland)",
+    version: "24.04.5-20261017",
+    url: "https://cloud-images.ubuntu.com/noble/20261017/noble-server-cloudimg-amd64.img",
+    sha256: "04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94",
+    disk_bytes: 16 << 30,
+    min_cpus: 2,
+    min_memory_gib: 2,
+    default_cpus: 4,
+    default_memory_gib: 4,
+};
 
-/// Looks up a pinned Linux image by `id`.
-#[allow(dead_code)] // Called by `begin_linux` and Phase 5 CLI.
+/// Default Ubuntu Wayland entry matching this host's CPU architecture.
+#[allow(dead_code)]
+#[cfg(target_arch = "aarch64")]
+pub(crate) const UBUNTU_WAYLAND: CatalogEntry = UBUNTU_WAYLAND_ARM64;
+#[allow(dead_code)]
+#[cfg(not(target_arch = "aarch64"))]
+pub(crate) const UBUNTU_WAYLAND: CatalogEntry = UBUNTU_WAYLAND_AMD64;
+
+pub(crate) const CATALOG: &[CatalogEntry] = &[UBUNTU_WAYLAND_ARM64, UBUNTU_WAYLAND_AMD64];
+
+/// Looks up a pinned Linux image by `id` for the host's CPU architecture.
 pub(crate) fn find(id: &str) -> std::result::Result<&'static CatalogEntry, Error> {
+    let arch = GuestArch::host();
     CATALOG
         .iter()
-        .find(|entry| entry.id == id)
+        .find(|entry| entry.id == id && entry.arch == arch)
         .ok_or_else(|| Error::UnknownImage(id.to_owned()))
 }
 
 /// File name under `machine-downloads/` for `entry`.
 pub(super) fn download_filename(entry: &CatalogEntry) -> String {
-    format!("{}-{}.img", entry.id, entry.version) // i18n: data
+    format!("{}-{}-{}.img", entry.id, entry.arch.name(), entry.version) // i18n: data
 }
 
 /// Persisted image provenance recorded in `guest.json`.
@@ -138,7 +162,14 @@ pub(super) fn prepare_in(
     let id_path = folder.join(IDENTITY);
     fs::write(&id_path, request.identity).map_err(|source| store::write_error(&id_path, source))?;
 
+    #[cfg(target_os = "macos")]
     let guest = GuestMetadata::linux_apple_efi(Some(image_identity(request.entry)), false);
+    #[cfg(target_os = "linux")]
+    let guest = GuestMetadata::linux_kvm(
+        request.entry.arch,
+        Some(image_identity(request.entry)),
+        false,
+    );
     metadata::write_in(folder, &guest)?;
     store::write_settings(folder, &first_settings(request.entry, request.limits))?;
 

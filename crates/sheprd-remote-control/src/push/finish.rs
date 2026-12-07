@@ -25,6 +25,7 @@ pub(super) fn finished(agent: &Seen<'_>, privacy: Privacy) -> Notification {
         body,
     );
     finished.subtitle = String::new();
+    finished.transcript = agent.observable;
     finished
 }
 

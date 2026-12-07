@@ -169,6 +169,10 @@ pub enum ConnectTarget {
     /// A WSL distribution on this Windows machine, attached through `wsl.exe`
     /// running the same bridge an SSH host runs.
     Wsl { distro: String, session: String },
+    /// A made-up host of Sheprd's demo: its herdr-core answers inside the
+    /// demo app (`sheprd-demo`), and nothing reaches a machine. Never saved
+    /// or dialed outside the demo.
+    Demo { host: String },
 }
 
 /// Whether a name may become a session directory. Both ends derive the same
@@ -209,7 +213,7 @@ impl ConnectTarget {
     /// this machine's.
     pub fn is_remote(&self) -> bool {
         match self {
-            Self::Ssh { .. } | Self::Wsl { .. } => true,
+            Self::Ssh { .. } | Self::Wsl { .. } | Self::Demo { .. } => true,
             #[cfg(feature = "cloud")]
             Self::Cloud { .. } => true,
             _ => false,

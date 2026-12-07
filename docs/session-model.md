@@ -16,12 +16,14 @@ and pane process ID. A Sheprd chat publishes its status, title and endpoint
 through the session environment, including while its view is detached. The
 tmux server owns the programs and their scrollback. Stopping that server or
 rebooting the host ends those processes. When an owning view reopens after a new
-host boot, the adapter recreates its managed shell or ACP chat with the same
-pane ID. A shell reopens in the folder it was last in: the desktop's inventory
+host boot, or after the server that ran it stopped within the same boot, the
+adapter recreates its managed shell or ACP chat with the same pane ID. A
+reopened chat helper first proves the previous helper and the agent it
+started gone. A shell reopens in the folder it was last in: the desktop's inventory
 saves a running shell's new folder to its recovery record when tmux reports
 that it moved. Tabs the desktop saved in a Herdr 1 workspace keep that backend,
 so the desktop starts Herdr 1 for them at launch even with tmux selected. The ACP helper records the endpoint, built-in agent, session ID and
-provider history directories and workspace labels on the machine that runs the chat. A tmux-enabled remote service also reopens recorded chats on startup after a host reboot, even with the desktop closed. It requires
+provider history directories and workspace labels on the machine that runs the chat. A tmux-enabled remote service also reopens recorded chats after a host reboot or a stopped server, at startup and every 30 seconds, even with the desktop closed. It requires
 the provider to load that exact session. Shell screen contents and arbitrary
 programs have no comparable continuation protocol.
 
@@ -40,13 +42,13 @@ turn and approvals can be implemented against the T3 server. The existing
 
 | Feature | Current dependency | Interface needed |
 | --- | --- | --- |
-| Phone and web terminal control | `sheprd-remote-control/src/hub/core` attaches to a core and reads its shared spaces document | Use the terminal traits for the screen, driving lease, input and scrollback. Give shared layout storage its own revisioned read/write interface. |
+| Phone and web terminal control | Phones read, type into, scroll, hold the size of and close Herdr 2 and tmux panes, and split, zoom, rename and close saved Herdr 2 and tmux tabs with Sheprd open or closed (`hub/core/arrange.rs`, `hub/tmux/{pane,arrange}.rs`). Each backend is still reached through its own module, not the terminal traits; layouts live in Sheprd's saved tabs, the core's spaces document and the daemon's own `core-tabs.json` | Use the terminal traits for the screen, driving lease, input and scrollback. Give shared layout storage its own revisioned read/write interface. A daemon-owned layout for tmux terminals no saved tab holds yet. |
 | Teleport | `sheprd-remote/src/teleport` prepares and resumes terminals on the destination core | Select the destination backend and track a verified source, destination and transfer receipt before closing a source pane. |
-| Fan-out and orchestrator | `sheprd-remote/src/work/owned_agent` checks core ownership labels and the live foreground process before messaging or ending an agent | Provide an owned-agent interface with atomic labelled spawn, process identity checks, readiness and recovery. |
-| Scheduled automations | `sheprd-automate/src/drive.rs` selects Herdr or herdr-core independently of the desktop preference | Extend the automation drive with the same owned-agent operations and persist the selected backend in each run. |
+| Fan-out and orchestrator | `sheprd-remote/src/work/owned_agent` starts agents with an atomic ownership label and checks it, the saved launch and the live foreground process before messaging or ending one, through `core_cli` on any scriptable host, so Herdr 2 lanes and runs work on SSH, cloud and WSL hosts too. With tmux selected they still run in herdr-core | A tmux implementation needs a readiness and foreground-identity signal for an agent's own command line; tmux reports only the program's name, and only Sheprd chats publish status. Chat lanes would also need chat-aware recovery (the saved `sheprd-acp` argv and endpoint) and endpoint-based messaging. |
+| Scheduled automations | `sheprd-automate/src/drive.rs` follows the desktop's `terminal_backend` on the same host unless `config.toml` sets `terminals`, and drives Herdr 1, herdr-core or tmux; each step and agent row records its backend | On tmux, terminal-mode agent steps are refused for the same missing readiness signal; chat-mode steps run. Remote hosts follow their own desktop settings file only when one exists there. |
 | Converting an existing CLI agent into a chat | Herdr 2: `sheprd-core-client/src/convert.rs` verifies the current process and its recorded conversation. tmux: `sheprd-tmux/src/convert.rs` checks the job in front of the pane's shell, its PID and birth, and Claude's own record of that process | Claude converts on tmux. Codex, Copilot and OpenCode need a per-pane turn-status reporter for tmux before Sheprd may interrupt one. |
-| Agent notes and remote browser requests | The desktop delivers notes and acknowledges remote requests through herdr-core | Route replies through the owning backend and verify that the same agent still owns the receiving pane. |
-| Recovery after stopping tmux within the same host boot | Automatic chat recovery is scoped to host reboots and saved owning panes | A same-boot restore needs proof that the old agent has exited. |
+| Agent notes and remote browser requests | Replies go through the owning backend: Herdr 1 tokens, the control socket for local Herdr 2 and tmux, and terminal labels for remote Herdr 2 (open, reload, feedback, ack). Remote tmux panes have no route; notes for a remote Herdr 2 or tmux plain agent wait for `feedback` instead of being typed | Verify that the same agent still owns the receiving pane (today: agent name for local Herdr 2, daemon boot for Herdr 1, nothing for remote Herdr 2 or tmux), and a remote tmux request channel. |
+| Recovery after only a tmux chat's helper is lost | A pane whose helper exits while its server runs shows as ended; recovery covers reboots and stopped servers | Treat a nonzero helper exit in a live server as loss, as herdr-core's kept terminals do, with the same guard against a running agent. |
 | Inline images in Herdr 2 and tmux panes | The driving Herdr 2 view answers kitty `a=q` checks that herdr-core hands it. herdr-core leaves the pty's pixel size at zero and repaints no images on attach; tmux answers terminal queries itself | The core sets the pty's pixel size from the viewer's cell size and repaints kept images to a new viewer. tmux has no route for a viewer's answers, so detection there stays unsupported. |
 | Personal tmux servers | The desktop lists Sheprd's dedicated server | Moonmux demonstrates read-only discovery on other sockets. External pane identities need the host, server lifetime and pane ID, and explicit ownership before a destructive operation. |
 
@@ -80,7 +82,7 @@ it lists Herdr 2 work beside Herdr 1's.
 | Tab strip | Herdr 1's tabs only while its workspace is in front (`herdr_workspace_in_front`) |
 | Palette Go To and jump list | Kept workspaces added beside Herdr 1's rows |
 | Workspace menu | Kept workspaces: rename, close, a note once Git names the checkout, new and deleted worktrees, which the app makes with Git (`sheprd_remote::work`), fan-out, and worktree scripts, which run in herdr-core tabs (`worktree_scripts::kept`) |
-| Fan-out, smart dispatch, orchestrator | Kept workspaces on this computer: Git makes the worktree and the agent starts in a herdr-core shell (`sheprd_remote::work`); the app keeps a workspace for each checkout |
+| Fan-out, smart dispatch, orchestrator | Kept workspaces on this computer and on connected SSH, cloud and WSL hosts (`dispatch_keeps`): Git makes the worktree, fan-out and orchestrator agents start in a labelled herdr-core terminal (`sheprd_remote::work::owned_agent`), and the app keeps a workspace for each checkout. With tmux selected, smart dispatch opens tmux tabs while fan-out and orchestrator agents stay in herdr-core; orchestrator chat dispatch needs local Herdr 1 |
 | Merged cleanup | Kept linked checkouts whose cached pull request merged (`merged_cleanup::kept`), with host-scoped repository, branch, HEAD, dirty-state and archive-script revalidation; PR discovery is still limited to the origins supported by the GitHub cache |
 | Git status, pull request prefetch, worktree rule, notes | Kept workspaces whose folder Git names (`core_terminals::checkouts`) |
 | Agent checkpoints | Yes: `sheprd_vcs::checkpoint::Checkpoints::observe` takes a `Session`; Herdr 2's is watched as its own endpoint |

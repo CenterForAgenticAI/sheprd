@@ -138,11 +138,19 @@ of those. Functions cannot be messages, so a tree stays plain data.
 | Topic | Value |
 | --- | --- |
 | `hosts` | List of `{ id, name, connected }` |
-| `workspaces` | List of `{ id, host, name, focused, tabs = { { id, name, focused } } }` |
-| `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status }` |
+| `workspaces` | List of `{ id, host, name, focused, keeper, tabs = { { id, name, focused, backend } } }` |
+| `agents` | `{ all, idle, working, blocked, done }`, each a list of `{ id, host, workspace, name, status, backend }` |
 | `chat` | Active chat state (or `nil`): `{ pane, busy, read_only, plan, subagents, shells, monitors, tasks, changed, pull_requests, labels }` |
 | `focus` | `{ host, workspace, tab, name, path }`: the selected host's focused workspace, its name and folder |
 | `usage`, `pull_request` | Not filled yet |
+
+`keeper` says who keeps a workspace: `"herdr"` for Herdr 1's, `"sheprd"` for
+those Sheprd keeps over Herdr 2 and tmux. `backend` says what runs a tab's or
+an agent's terminal: `"herdr"`, `"core"` (Herdr 2), or `"tmux"`. IDs are only
+unique within one host and backend: a Herdr 2 tab's ID is Sheprd's tab number
+and its agent's ID is the terminal's. A command a mod runs while a Sheprd
+workspace is in front with no terminal pane to act on does nothing and shows a
+warning saying so.
 
 ### Elements
 

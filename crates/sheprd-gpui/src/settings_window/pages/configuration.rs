@@ -16,26 +16,29 @@ pub(in crate::settings_window) fn open_path(reveal: bool, path: PathBuf, cx: &mu
     cx.background_executor()
         .spawn(async move {
             #[cfg(target_os = "macos")]
-            let mut command = {
+            {
                 let mut command = sheprd_client::new_command("open");
                 if reveal {
                     command.arg("-R");
                 }
                 command.arg(&path);
-                command
-            };
+                if let Err(error) = command.status() {
+                    tracing::warn!("Unable to open {}: {error}", path.display());
+                }
+            }
             #[cfg(target_os = "linux")]
-            let mut command = {
-                let mut command = sheprd_client::new_command("xdg-open");
-                command.arg(if reveal {
-                    path.parent().unwrap_or(&path)
+            {
+                let result = if reveal {
+                    crate::file_manager::reveal_async(&path).await
                 } else {
-                    &path
-                });
-                command
-            };
-            if let Err(error) = command.status() {
-                tracing::warn!("Unable to open {}: {error}", path.display());
+                    sheprd_client::new_command("xdg-open")
+                        .arg(&path)
+                        .status()
+                        .map(|_| ())
+                };
+                if let Err(error) = result {
+                    tracing::warn!("Unable to open {}: {error}", path.display());
+                }
             }
         })
         .detach();

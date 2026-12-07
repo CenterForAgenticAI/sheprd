@@ -89,7 +89,9 @@ pub fn answers(address: &Path, limit: Duration) -> bool {
 
 fn response_timeout(request: &Request) -> Duration {
     match request {
-        Request::ShareCreate { .. }
+        // Opening an install link may wait for a relay to start listening.
+        Request::InstallLink { .. }
+        | Request::ShareCreate { .. }
         | Request::SharePreview {
             source: Some(_), ..
         } => SHARE_TIMEOUT,
@@ -114,6 +116,17 @@ pub fn request(address: &Path, request: &Request) -> Result<Response, Error> {
         Response::Error { code, message } => Err(Error::Daemon { code, message }),
         response => Ok(response),
     }
+}
+
+/// A shared mobile app's install link, open on a relay for an hour: the
+/// page with its Install button, and the direct install URL (`itms-services`
+/// for iOS, `app.apk` for Android).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct InstallLink {
+    pub page: String,
+    pub install: String,
+    pub title: String,
+    pub version: String,
 }
 
 /// A pairing in progress, named by the daemon.
@@ -387,6 +400,12 @@ pub enum Request {
     /// answers what came of each, within [`ASK_WAIT`]. An older daemon
     /// closes without answering.
     TestPush,
+    /// Opens the install link of the shared `.ipa` whose store key is
+    /// `file` (`sheprd://file/{file}`), on the nearest relay that serves
+    /// them, as a phone asking for it does: [`Response::InstallLink`].
+    InstallLink {
+        file: String,
+    },
     /// Agents driving a paired phone's app (`phone`): the phones that let
     /// them, or a drive, answered once the phone says what it did or
     /// [`ASK_WAIT`] passes. An older daemon closes without answering.
@@ -449,6 +468,8 @@ pub enum Request {
 #[serde(rename_all = "snake_case", tag = "response")]
 pub enum Response {
     Status(Status),
+    /// An install link opened for a shared app.
+    InstallLink(InstallLink),
     Offer(Offer),
     Pairing(PairingState),
     /// A pairing link, and how long it may be claimed.
@@ -573,8 +594,11 @@ pub enum ErrorCode {
     Unsupported,
     /// Nearby pairing needs the pairing dialog open on the computer.
     NoPairing,
-    /// A pairing link needs this computer to listen on a relay.
+    /// A pairing link needs this computer to listen on a relay; an install
+    /// link, on one that serves them.
     NoRelays,
+    /// The shared file is not an iOS app that can be installed.
+    NotAnApp,
     /// The daemon could not write its state; nothing changed, and the
     /// same request may succeed later.
     Unsaved,
