@@ -19,7 +19,7 @@ use sheprd_backend::TerminalId;
 enum AgentPane {
     /// A pane of the Herdr 1 endpoint that reaches the step's machine.
     Herdr { endpoint: String, pane: String },
-    /// A terminal of this computer's herdr-core.
+    /// A terminal of this computer's herdr-core or tmux server.
     Core(TerminalId),
 }
 
@@ -346,18 +346,16 @@ impl SheprdWindow {
 
     /// The pane an agent step runs in, when this window shows it: the
     /// endpoint that reaches the step's machine has a pane by that ID, or it
-    /// is a herdr-core terminal on this computer, whose core the window joins.
+    /// is a herdr-core or tmux terminal on this computer, which the window
+    /// opens as it opens its own.
     fn automation_pane(
         &self,
         host: &HostState,
         terminals: Terminals,
         pane: &str,
     ) -> Option<AgentPane> {
-        if terminals == Terminals::HerdrCore {
-            return (host.machine == super::super::Machine::Local)
-                .then(|| TerminalId::new(pane).ok())
-                .flatten()
-                .map(AgentPane::Core);
+        if matches!(terminals, Terminals::HerdrCore | Terminals::Tmux) {
+            return automation_terminal(&host.machine, terminals, pane).map(AgentPane::Core);
         }
         self.endpoints
             .iter()
@@ -455,3 +453,27 @@ pub(crate) fn total_usage(steps: &[StepRecord]) -> Usage {
         peak_memory: total.peak_memory.max(step.usage.peak_memory),
     })
 }
+
+/// The terminal an agent step on `machine` names, when this window can open
+/// it: one of this computer's, of the backend the step recorded, so a
+/// herdr-core address is never opened as a tmux session or the reverse.
+fn automation_terminal(
+    machine: &super::super::Machine,
+    terminals: Terminals,
+    pane: &str,
+) -> Option<TerminalId> {
+    let id = TerminalId::new(pane).ok()?;
+    let owner = match terminals {
+        Terminals::HerdrCore => sheprd_backend::TerminalBackend::Core,
+        // A build without tmux cannot show its terminals.
+        Terminals::Tmux if cfg!(feature = "tmux") => sheprd_backend::TerminalBackend::Tmux,
+        Terminals::Tmux | Terminals::Herdr => return None,
+    };
+    (*machine == super::super::Machine::Local
+        && sheprd_backend::TerminalBackend::owner(&id) == owner)
+        .then_some(id)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests;

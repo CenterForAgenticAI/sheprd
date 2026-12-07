@@ -21,7 +21,7 @@ fn only_a_closed_pane_ends_an_agent_not_a_failed_read() {
     }
     let home = fixture.root();
     Sampler::default()
-        .sample(&store, &fixture.drive, &home)
+        .sample(&store, std::slice::from_ref(&fixture.drive), &home)
         .unwrap();
     let live = store
         .agents(true)
@@ -35,6 +35,39 @@ fn only_a_closed_pane_ends_an_agent_not_a_failed_read() {
         "a failed read is not an exit: {live:?}"
     );
     assert!(!live.contains(&"gone".to_owned()), "{live:?}");
+}
+
+#[test]
+fn a_herdr_1_agent_still_ends_after_the_host_moves_to_tmux() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    for (position, pane) in [(1, "w1p1"), (2, "gone")] {
+        store
+            .add_agent(&AgentRow {
+                run: 1,
+                position,
+                path: "script".to_owned(),
+                harness: "claude".to_owned(),
+                pane: pane.to_owned(),
+                cwd: "/tmp".to_owned(),
+                started_at: now(),
+                ..AgentRow::default()
+            })
+            .unwrap();
+    }
+    // The daemon drove Herdr 1, then tmux: the earlier drive stays for its
+    // agents, so a closed pane no longer counts toward max_agents.
+    let drives = [fixture.drive.clone(), Drive::Tmux(TmuxDrive::new())];
+    Sampler::default()
+        .sample(&store, &drives, &fixture.root())
+        .unwrap();
+    let live = store
+        .agents(true)
+        .unwrap()
+        .into_iter()
+        .map(|agent| agent.pane)
+        .collect::<Vec<_>>();
+    assert_eq!(live, ["w1p1"]);
 }
 
 fn core_terminal(address: &str, state: &str, status: Option<&str>) -> Terminal {
@@ -89,7 +122,7 @@ fn a_herdr_1_agent_outlives_a_switch_to_herdr_core_until_its_day_ends() {
     // the agent past its day.
     let drive = Drive::HerdrCore(HerdrCore::new(None));
     Sampler::default()
-        .sample(&store, &drive, &fixture.root())
+        .sample(&store, std::slice::from_ref(&drive), &fixture.root())
         .unwrap();
     let live: Vec<u32> = store
         .agents(true)
@@ -208,7 +241,7 @@ fn existing_agent_counts_only_new_tokens_and_never_double_counts_overlapping_ste
     .unwrap();
 
     Sampler::default()
-        .sample(&store, &fixture.drive, &home)
+        .sample(&store, std::slice::from_ref(&fixture.drive), &home)
         .unwrap();
 
     let all = store.run_agents(1).unwrap();
