@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -90,6 +91,7 @@ private const val PAIR_LOG_TAG = "SheprdPair"
 fun PairSheet(
     fleet: FleetController,
     onDismiss: () -> Unit,
+    onOpenDeployServer: () -> Unit = {},
 ) {
     val pairingState by fleet.pairing.collectAsState()
     val allNearby by fleet.nearby.computers.collectAsState()
@@ -218,6 +220,43 @@ fun PairSheet(
                 }
 
                 PairingState.Idle -> {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Deploy a Sheprd Server",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    "Launch a beefy DigitalOcean droplet + private relay in ~2 min, auto-paired.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenDeployServer()
+                                },
+                            ) {
+                                Text("Deploy")
+                            }
+                        }
+                    }
                     Text(
                         "In Sheprd on your computer, open Remote Control → Pair Device.",
                         style = MaterialTheme.typography.bodySmall,

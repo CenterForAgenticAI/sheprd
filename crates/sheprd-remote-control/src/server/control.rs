@@ -136,6 +136,27 @@ pub(crate) fn answer(state: &State, stop: &watch::Sender<bool>, request: Request
             return Response::Done;
         }
         Request::PushStatus => return Response::PushStatus(state.pushes.status(&state.apns)),
+        Request::RelayInfo => {
+            let Some(info) = state
+                .relay
+                .as_ref()
+                .and_then(|relay| relay.offer())
+                .filter(control::host_relay::Info::valid)
+            else {
+                return Response::Error {
+                    code: ErrorCode::Other,
+                    message: "this computer listens on no relay".into(), // i18n: data
+                };
+            };
+            return Response::RelayInfo(Box::new(control::RelayInfoReport {
+                computer: state.computer.clone(),
+                fingerprint: state.fingerprint.clone(),
+                origins: state.origins(),
+                identity: info.identity,
+                route: info.route,
+                relays: info.relays,
+            }));
+        }
         Request::InstallLink { file } => {
             use crate::relay::install::{Refusal, open};
             return match open(state, &file) {
