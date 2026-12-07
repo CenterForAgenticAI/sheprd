@@ -96,12 +96,12 @@ impl SheprdWindow {
             Ok(display) => display,
             Err(notice) => notice,
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(Location::Machine { name }) = &tab.location
             && tab.scope.is_local()
             && let Some(guide) = self.render_machine_guide(name, cx)
         {
-            // The display shrinks to make room, and Apple's view follows it.
+            // The display shrinks to make room beside the docked setup guide.
             return div()
                 .size_full()
                 .flex()

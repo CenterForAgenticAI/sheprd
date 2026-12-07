@@ -11,7 +11,6 @@
 //! may well be set up. Once an agent answers with both permissions, its
 //! machine is marked ready, and so is every image saved from it. The guide
 //! lives here, in memory, so every window showing the machine agrees.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use super::{Name, Status, agent, image, status, store};
 use crate::i18n::Localize as _;
@@ -328,9 +327,7 @@ fn watch(name: Name, generation: u64, cx: &mut App) {
                         agent::hello(&name, cx)
                     });
                     let answer = asked.await;
-                    let permissions = answer
-                        .ok()
-                        .map(|hello| (hello.accessibility, hello.screen_recording));
+                    let permissions = answer.ok().as_ref().map(hello_permissions);
                     cx.update(|cx| {
                         let answered = with(&name, |guide| {
                             (guide.generation == generation).then(|| {
@@ -360,6 +357,17 @@ fn watch(name: Name, generation: u64, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Maps a guest agent's `hello` reply to the guide's `(input, screen)`
+/// readiness pair, supporting both legacy macOS booleans and capability-based
+/// agents on Linux/Windows/custom guests.
+fn hello_permissions(hello: &agent::Hello) -> (bool, bool) {
+    let caps = hello.effective_capabilities();
+    let input =
+        hello.accessibility || (caps.desktop_ready && caps.pointer && caps.keyboard && caps.text);
+    let screen = hello.screen_recording || (caps.desktop_ready && caps.screenshot);
+    (input, screen)
 }
 
 #[cfg(test)]
