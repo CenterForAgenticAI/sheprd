@@ -250,6 +250,7 @@ share at least two of its keywords and were not shown yet in that chat.
 | `progress busy\|done [--label TEXT]`, `progress failed [PERCENT] [--label TEXT]` | Work with no known end, finished work (cleared after 8 seconds), or work that stopped short. A report nobody updates for 30 minutes goes by itself |
 | `progress [status]`, `progress clear` | What your space shows now, or remove it |
 | `worktree list` | List app-kept Git workspaces on the caller's host, with host, workspace, path, branch and linked-checkout status; unopened Git checkouts are in the Existing picker. A workspace on a main checkout another one already uses gets a fifth column, `shared:checkout`, or `shared:contended` while agents work in both; JSON has it as `shared_checkout` |
+| `space create [DIR] [--label NAME] [--backend BACKEND] [--focus\|--no-focus]` | Create a new space (workspace) in the background on the caller's host, or on the selected host outside a workspace. Without `--backend`, picks the backend you used last (`herdr`, `herdr-core`, or `tmux`) when the host can run it, else the backend with the most open spaces, else your terminal backend setting. Pass `--backend herdr`, `herdr-core`, or `tmux` to override (and remember it as your last-used backend). `DIR` defaults to the caller's or frontmost workspace folder (relative paths are resolved here, and local paths are checked off the UI thread); `--label` sets its display name; `--focus` switches the window to the new space (`--no-focus` is accepted for compatibility). Waits until the space's first terminal starts and opens its tab (returning the failure and cleaning up the workspace if the backend refuses); prints tab-separated `host`, `workspace`, `backend`, `label`, `path`, and `pane` (pass `pane` to `sheprd chat new --pane ID` on Herdr 1, Herdr 2, or tmux); `--json` returns `{host, workspace, backend, label, path, pane?}` |
 | `space closed [list] [--repo PATH] [--gone] [--merged]` | The closed spaces the window's hosts keep: the dotted Spaces rows of folders whose last tab closed, kept so they can reopen. One tab-separated line each: ID, folder state (`exists`, `gone`, or `unknown` off this computer), last pull request (`#328 merged`), branch, label, and folder; JSON has `id`, `host`, `label`, `path`, `exists`, `branch`, `repository` (the Git directory), `linked`, and `pr` (`number`, `state`, `url`); an answer too long for one message keeps the first spaces and counts the rest in `omitted`. A `--repo` naming one space's folder stands for that space's whole repository. `--repo` keeps one repository's spaces (its main checkout, its Git directory, or a space's folder; relative paths are resolved here), `--gone` those whose folder no longer exists, `--merged` those whose pull request was merged; filters narrow together. Folders are checked off the UI thread. Exits 4 when none match |
 | `space closed forget ID... \| --gone \| --merged \| --repo PATH \| --all [--dry-run]` | Forget closed spaces so their rows leave every window's sidebar: those named by ID (all must exist, else exit 5 and nothing goes), those matching every filter given, or with `--all` every one. Only the reopen entry goes: no folder, branch, or terminal is touched, which is why nothing asks to confirm, as the sidebar's Remove Project does not. `--dry-run` prints what would go. Rows of linked worktrees whose checkout was removed also go by themselves while the app runs |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
@@ -603,6 +604,7 @@ pairs, approves, or changes a setting from here. Remote control must be on.
 | `phone guide TEXT [--highlight TARGET]` | Replace the persistent top banner, optionally highlighting a control; maximum three lines including the source |
 | `phone guide --clear` | Clear this computer's banner and highlight; tapping the banner also dismisses both and opens the caller's chat, and its close button only dismisses |
 | `phone show TEXT` | A note on the phone, from this computer's agent (at most 500 characters); tapping it opens the caller's chat |
+| `phone paste [TEXT]` | Put TEXT, else the text piped in, on the phone's clipboard (up to 16 KiB, kept as it is), with a note saying so that does not repeat it. The iOS app must be active to accept the paste. It stays on that phone only, not on the person's other devices, for 10 minutes. Pipe a secret, such as a token, rather than putting it on the command line; a terminal on standard input is refused |
 | `phone luau DIR [--screen NAME] [--watch]` | Lay a Luau screen's `.luau` files (a folder named as the app's, such as `ios/Luau/pull-requests`) over the ones the app bundles; it reloads keeping its state, and the answer lists what loading found: problems (exits 1), warnings, the last logs. `--watch` pushes again on every save until stopped, prints each answer (one JSON object a line with `--json`), and pushes again every 3 seconds a save the phone did not take, as while it is locked. A debug build of the app only; a TestFlight or App Store build refuses |
 | `phone luau DIR --reset` | Back to the bundled Luau of that screen |
 | `phone share FILE` | Publish a private copy on this computer and print its seven-day chat link. With `--json`, read the `url` field. For an iOS (`.ipa`) or Android (`.apk`) app, also open its install link on a relay that serves them and print its page; `--json` adds `install` (`page`, `install`, `title`, `version`), or `install_error` |
@@ -631,7 +633,7 @@ example, `phone guide "This controls push delivery" --highlight push-relay
 --device ID` opens Notifications and highlights the push-relay switch. Guides
 remain until cleared or dismissed, or the phone backgrounds, locks, or revokes
 that computer's permission. Repeating `guide` updates the existing banner.
-Run from a Herdr pane, `show`, `guide`, and `highlight` name the caller's pane
+Run from a Herdr pane, `show`, `paste`, `guide`, and `highlight` name the caller's pane
 (`HERDR_PANE_ID`), so a tap on the note brings the person back to that agent's
 chat, or its terminal; from outside a pane, or for a pane the phone does not
 list, the tap only dismisses it. Opening, highlighting, and guiding do not
@@ -642,7 +644,7 @@ use those row IDs. Desktop guidance is scoped to the caller's main window and
 shared with its Settings window.
 
 Exits 1 when the phone refuses (locked, or agents turned off for this
-computer) or a name is two phones', 2 for a blank or overlong note, 5 for
+computer) or a name is two phones', 2 for a blank or overlong note or paste, 5 for
 a pane or workspace not on this computer, and 7 when the phone does not
 answer within a few seconds, as when it went to the background. `--json`
 gives the daemon's answer: `{"answer": "phones", "phones": [{"device",
@@ -655,6 +657,7 @@ of `locked`, `not_found`, `off`, or `other`.
 sheprd phone open
 sheprd phone open changes
 sheprd phone show "Tests pass; the PR is ready for review"
+pass show relay/listen-token | sheprd phone paste --device ID
 sheprd phone luau ios/Luau/pull-requests --watch
 sheprd phone snapshot --out /tmp/phone.jpg
 sheprd phone state --json

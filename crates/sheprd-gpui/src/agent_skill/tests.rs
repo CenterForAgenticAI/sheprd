@@ -144,6 +144,7 @@ fn the_skill_teaches_background_previews_the_kit_and_page_results() {
         "HerdrKit.variants(",
         "herdr.send(",
         "sheprd browser example",
+        "sheprd space create",
     ] {
         assert!(SKILL.contains(taught), "{taught}");
     }
