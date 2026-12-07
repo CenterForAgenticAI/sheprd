@@ -1,7 +1,7 @@
 use super::*;
 use crate::chat::visual::thumbnail::linux::{
     Attempt, CommandSpec, ffmpeg_command, ffmpegthumbnailer_command, generate_with, gs_command,
-    pdftoppm_command, read_resized, run_command,
+    has_valid_header, header_matches_extension, pdftoppm_command, read_resized, run_command,
 };
 use std::{
     ffi::OsString,
@@ -20,6 +20,15 @@ fn png_bytes(width: u32, height: u32) -> Vec<u8> {
         .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
         .unwrap();
     bytes
+}
+
+fn assert_bounded_png(bytes: &[u8], label: &str) {
+    let (width, height) =
+        image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png)
+            .into_dimensions()
+            .unwrap();
+    assert!(width > 0 && width <= 256, "{label}: {width}x{height}");
+    assert!(height > 0 && height <= 256, "{label}: {width}x{height}");
 }
 
 #[test]
@@ -66,6 +75,8 @@ fn gs_command_arguments_use_safer_single_page_png_output() {
             "-dFirstPage=1",
             "-dLastPage=1",
             "-r72",
+            "-dPDFFitPage",
+            "-g256x256",
             "-sOutputFile=/tmp/sheprd-thumb/gs.png",
             "-f",
             "/tmp/attachments/-flag-name.pdf",
@@ -106,6 +117,8 @@ fn ffmpegthumbnailer_and_ffmpeg_command_arguments_match_expected_flags() {
             "-y",
             "-v",
             "error",
+            "-protocol_whitelist",
+            "file",
             "-ss",
             "00:00:01",
             "-i",
@@ -119,7 +132,7 @@ fn ffmpegthumbnailer_and_ffmpeg_command_arguments_match_expected_flags() {
     );
 
     let ff_0s = ffmpeg_command(input, out_dir, "00:00:00", "ffmpeg-0s.png");
-    assert_eq!(ff_0s.args[4], OsString::from("00:00:00"));
+    assert_eq!(ff_0s.args[6], OsString::from("00:00:00"));
     assert_eq!(ff_0s.output, out_dir.join("ffmpeg-0s.png"));
 }
 
@@ -218,7 +231,7 @@ fn video_prefers_ffmpegthumbnailer_then_ffmpeg_at_one_second_then_zero() {
     let mut calls = Vec::new();
     let bytes = generate_with(thumbnail::Kind::Video, path, out_dir, |spec| {
         let seek = if spec.program == "ffmpeg" {
-            spec.args[4].to_string_lossy().into_owned()
+            spec.args[6].to_string_lossy().into_owned()
         } else {
             String::new()
         };
@@ -371,6 +384,57 @@ fn run_command_reports_missing_tools_expired_deadlines_and_missing_outputs() {
 }
 
 #[test]
+fn header_validation_rejects_disguised_playlists_and_accepts_containers() {
+    let playlists: &[&[u8]] = &[
+        b"#EXTM3U\n#EXT-X-TARGETDURATION:10\nhttp://attacker.invalid/seg.ts\n",
+        b"<?xml version=\"1.0\"?><MPD><BaseURL>http://attacker.invalid/</BaseURL></MPD>",
+        b"ffconcat version 1.0\nfile http://attacker.invalid/clip.mp4\n",
+        b"v=0\no=- 0 0 IN IP4 127.0.0.1\n",
+    ];
+    for ext in ["avi", "m4v", "mkv", "mov", "mp4", "pdf", "webm"] {
+        for payload in playlists {
+            assert!(
+                !header_matches_extension(ext, payload),
+                "{ext} must reject disguised playlist"
+            );
+        }
+    }
+
+    assert!(header_matches_extension("pdf", b"%PDF-1.7\n1 0 obj"));
+    assert!(header_matches_extension(
+        "mp4",
+        b"\x00\x00\x00\x20ftypisom\x00\x00\x02\x00"
+    ));
+    assert!(header_matches_extension("m4v", b"\x00\x00\x00\x18ftypM4V "));
+    assert!(header_matches_extension("mov", b"\x00\x00\x00\x14ftypqt  "));
+    assert!(header_matches_extension(
+        "mkv",
+        &[0x1A, 0x45, 0xDF, 0xA3, 0x9F]
+    ));
+    assert!(header_matches_extension(
+        "webm",
+        &[0x1A, 0x45, 0xDF, 0xA3, 0x01]
+    ));
+    assert!(header_matches_extension(
+        "avi",
+        b"RIFF\x24\x00\x00\x00AVI LIST"
+    ));
+
+    let root = tempfile::tempdir().unwrap();
+    let disguised = root.path().join("playlist.mp4");
+    std::fs::write(&disguised, playlists[0]).unwrap();
+    assert!(!has_valid_header(&disguised));
+    assert!(matches!(
+        thumbnail::draw(&file(&disguised)),
+        Err(visual::Error::Thumbnail(thumbnail::Error::Unavailable))
+    ));
+
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/attachments");
+    assert!(has_valid_header(&fixtures.join("Review report.pdf")));
+    assert!(has_valid_header(&fixtures.join("Video walkthrough.mp4")));
+}
+
+#[test]
 fn linux_pdf_tools_render_fixture_within_bounds_when_installed() {
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/attachments/Review report.pdf");
@@ -385,26 +449,82 @@ fn linux_pdf_tools_render_fixture_within_bounds_when_installed() {
         match run_command(&spec, deadline) {
             Attempt::Produced(bytes) => {
                 rendered_any = true;
-                let (width, height) =
-                    image::ImageReader::with_format(Cursor::new(&bytes), image::ImageFormat::Png)
-                        .into_dimensions()
-                        .unwrap();
-                assert!(
-                    width > 0 && width <= 256,
-                    "{}: {width}x{height}",
-                    spec.program
-                );
-                assert!(
-                    height > 0 && height <= 256,
-                    "{}: {width}x{height}",
-                    spec.program
-                );
+                assert_bounded_png(&bytes, spec.program);
             }
             Attempt::MissingTool => {}
             Attempt::Failed(error) => {
                 panic!("{} failed on fixture PDF: {error}", spec.program);
             }
         }
+    }
+
+    // Verify Ghostscript bounds even a huge page directly to <= 256px.
+    let huge_pdf = root.path().join("huge.pdf");
+    std::fs::write(
+        &huge_pdf,
+        b"%PDF-1.4\n\
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n\
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 20000 10000]>>endobj\n\
+xref\n0 4\n\
+0000000000 65535 f \n\
+0000000009 00000 n \n\
+0000000052 00000 n \n\
+0000000101 00000 n \n\
+trailer<</Size 4/Root 1 0 R>>\n\
+startxref\n167\n%%EOF\n",
+    )
+    .unwrap();
+    match run_command(&gs_command(&huge_pdf, root.path()), deadline) {
+        Attempt::Produced(bytes) => assert_bounded_png(&bytes, "gs-huge"),
+        Attempt::MissingTool => {}
+        Attempt::Failed(error) => panic!("gs failed on huge-page PDF: {error}"),
+    }
+
+    if rendered_any {
+        let drawn = thumbnail::draw(&file(&fixture)).unwrap();
+        assert!(drawn.width > 0. && drawn.width <= 256.);
+        assert!(drawn.height > 0. && drawn.height <= 256.);
+        assert!(drawn.texture.as_bytes(0).unwrap().len() <= 256 * 256 * 4);
+    }
+}
+
+#[test]
+fn linux_video_tools_render_fixture_within_bounds_when_installed() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/attachments/Video walkthrough.mp4");
+    let root = tempfile::tempdir().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+
+    let mut rendered_any = false;
+    match run_command(&ffmpegthumbnailer_command(&fixture, root.path()), deadline) {
+        Attempt::Produced(bytes) => {
+            rendered_any = true;
+            assert_bounded_png(&bytes, "ffmpegthumbnailer");
+        }
+        Attempt::MissingTool => {}
+        Attempt::Failed(error) => {
+            panic!("ffmpegthumbnailer failed on fixture video: {error}");
+        }
+    }
+
+    // Exercise the real `ffmpeg` fallback chain, including the 00:00:01 -> 00:00:00
+    // retry on the 1-second fixture clip.
+    let mut ffmpeg_missing = false;
+    let ffmpeg_result = generate_with(thumbnail::Kind::Video, &fixture, root.path(), |spec| {
+        if spec.program == "ffmpegthumbnailer" {
+            return Attempt::MissingTool;
+        }
+        let attempt = run_command(spec, deadline);
+        if matches!(attempt, Attempt::MissingTool) {
+            ffmpeg_missing = true;
+        }
+        attempt
+    });
+    if !ffmpeg_missing {
+        let bytes = ffmpeg_result.unwrap();
+        rendered_any = true;
+        assert_bounded_png(&bytes, "ffmpeg");
     }
 
     if rendered_any {

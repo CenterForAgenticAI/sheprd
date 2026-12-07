@@ -5,7 +5,7 @@ use super::{Error, Kind, MAX_BYTES, MAX_SIDE, TIMEOUT, kind, read, read_bounded_
 use crate::chat::visual;
 use std::{
     ffi::OsString,
-    io::{Cursor, ErrorKind},
+    io::{Cursor, ErrorKind, Read},
     path::{Path, PathBuf},
     process::Stdio,
     time::Instant,
@@ -33,6 +33,9 @@ pub(super) fn generate(path: &Path) -> Result<Vec<u8>, Error> {
         return Err(Error::Unavailable);
     }
     let kind = kind(path).ok_or(Error::Unavailable)?;
+    if !has_valid_header(path) {
+        return Err(Error::Unavailable);
+    }
     let directory = tempfile::Builder::new()
         .prefix("sheprd-thumbnail-")
         .tempdir()?;
@@ -40,6 +43,53 @@ pub(super) fn generate(path: &Path) -> Result<Vec<u8>, Error> {
     generate_with(kind, path, directory.path(), |spec| {
         run_command(spec, deadline)
     })
+}
+
+/// Verifies that `path`'s leading bytes match a local PDF or video container
+/// for its extension before any external tool probes it. Disguised text
+/// playlists (HLS `#EXTM3U`, DASH `<MPD`, `ffconcat`) are rejected here so
+/// neither `ffmpegthumbnailer` nor `ffmpeg` can fetch embedded network URLs.
+pub(super) fn has_valid_header(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|ext| ext.to_str()) else {
+        return false;
+    };
+    let Ok(file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut header = Vec::new();
+    if file.take(1024).read_to_end(&mut header).is_err() {
+        return false;
+    }
+    header_matches_extension(ext, &header)
+}
+
+pub(super) fn header_matches_extension(ext: &str, bytes: &[u8]) -> bool {
+    if ext.eq_ignore_ascii_case("pdf") {
+        return bytes.windows(5).any(|window| window == b"%PDF-");
+    }
+    if ext.eq_ignore_ascii_case("mkv") || ext.eq_ignore_ascii_case("webm") {
+        return bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
+    }
+    if ext.eq_ignore_ascii_case("avi") {
+        return bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"AVI ";
+    }
+    if ext.eq_ignore_ascii_case("mp4")
+        || ext.eq_ignore_ascii_case("m4v")
+        || ext.eq_ignore_ascii_case("mov")
+    {
+        if bytes.len() < 8 {
+            return false;
+        }
+        let size = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let atom = &bytes[4..8];
+        return match atom {
+            b"ftyp" => (8..=4096).contains(&size),
+            b"moov" | b"mdat" | b"free" | b"skip" | b"wide" => size == 0 || size == 1 || size >= 8,
+            b"pnot" if ext.eq_ignore_ascii_case("mov") => size == 0 || size == 1 || size >= 8,
+            _ => false,
+        };
+    }
+    false
 }
 
 pub(super) fn generate_with(
@@ -133,6 +183,10 @@ pub(super) fn gs_command(path: &Path, output_dir: &Path) -> CommandSpec {
             OsString::from("-dFirstPage=1"),
             OsString::from("-dLastPage=1"),
             OsString::from("-r72"),
+            // Fit directly into a 256×256 raster so large or scanned PDFs do
+            // not allocate huge bitmaps or trip the 2 MiB output cap.
+            OsString::from("-dPDFFitPage"),
+            OsString::from("-g256x256"),
             output_arg,
             OsString::from("-f"),
             path.as_os_str().to_owned(),
@@ -174,6 +228,10 @@ pub(super) fn ffmpeg_command(
             OsString::from("-y"),
             OsString::from("-v"),
             OsString::from("error"),
+            // Restrict input probing strictly to local files so embedded URLs
+            // can never trigger network requests.
+            OsString::from("-protocol_whitelist"),
+            OsString::from("file"),
             OsString::from("-ss"),
             OsString::from(seek),
             OsString::from("-i"),
