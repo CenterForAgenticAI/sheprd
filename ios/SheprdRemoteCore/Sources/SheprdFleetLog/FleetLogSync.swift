@@ -146,9 +146,11 @@ public enum FleetLogSync {
             let next = try replica.map { try $0.applying(answer.ops, at: now()) }
                 ?? FleetReplica.apply(fleet: fleet, me: me, log: nil, ops: answer.ops, at: now())
             replica = next
-            // Only advance the frontier once every operation in the page
-            // verified cleanly; refused pages must not count as progress.
-            guard next.refused == 0 else { break }
+            // Only advance the frontier when every refusal was a verified
+            // capacity refusal (`full`): forged or invalid operations must
+            // never count as progress, while a full log still advances past
+            // ordinary operations to receive later removals.
+            guard next.refused <= next.full else { break }
             let progressed = frontier.advance(answer.ops)
             frontier.merge(next.known)
             // Stop once the computer has no more pages or repeats operations

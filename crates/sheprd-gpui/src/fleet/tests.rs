@@ -22,6 +22,7 @@ fn link(standing: Standing, ago: Duration, synced: &[&str]) -> (Link, Instant) {
         running: false,
         retry_merge: false,
         host: None,
+        pull_resume: None,
         standing,
         offer: None,
     };
@@ -467,4 +468,23 @@ fn mid_sync_remote_errors_do_not_downgrade_a_proven_member_to_outside() {
         follow_up_asked(Ok(Asked::Removed("host-a".into())), "host-a"),
         Ok(Err(Standing::Removed))
     ));
+}
+
+#[test]
+fn link_clears_pull_resume_on_settle_and_restart() {
+    let mut machine = Link {
+        pull_resume: Some(("host-a".into(), vec!["a".repeat(64)])),
+        ..Link::default()
+    };
+    machine.settle(
+        Standing::Member,
+        vec!["b".repeat(64)],
+        vec!["c".repeat(64)],
+        Some("host-a".into()),
+    );
+    assert!(machine.pull_resume.is_none());
+
+    machine.pull_resume = Some(("host-a".into(), vec!["d".repeat(64)]));
+    machine.restart();
+    assert!(machine.pull_resume.is_none());
 }

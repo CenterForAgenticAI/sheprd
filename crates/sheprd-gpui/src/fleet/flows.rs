@@ -315,7 +315,7 @@ async fn hand_removal(
             // Confirm on the next check that the host's own returned heads
             // actually include the removal before marking it Removed.
             verifying = true;
-            ask_heads = heads.clone();
+            ask_heads = sync::bound_heads(&heads);
         }
     }
     Err(Error::TooLarge)
@@ -342,14 +342,18 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
     // The host this machine last proved to be, if any: one the fleet
     // removed that now answers as an outsider has forgotten the fleet.
     let mut was = None;
+    let mut resume: Option<(String, Vec<String>)> = None;
     Fleet::set_link(cx, &id, |link| {
         link.running = true;
         link.last = Some(Instant::now());
         was = link.host.clone();
+        resume = link.pull_resume.clone();
     });
     let executor = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         let mut proven_as = None;
+        let mut next_resume: Option<(String, Vec<String>)> = None;
+        let mut pull_done = false;
         let outcome = async {
             let view = match daemon(&client, Ask::Status).await? {
                 Answer::Status {
@@ -388,10 +392,14 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 .collect();
             let is_member = view.members.iter().any(|member| member.id == view.me);
             let target = &machine.target;
+            let mut pull_frontier = sync::Frontier::from_hex(&view.heads);
+            if let Some((_, ref resume_heads)) = resume {
+                pull_frontier.merge_hex(resume_heads);
+            }
             let (mut theirs, proven) = match ask_proven(
                 &executor,
                 target,
-                view.heads.clone(),
+                pull_frontier.heads(),
                 &fleet,
                 &live_hosts,
                 &removed,
@@ -649,7 +657,26 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     hand_removal(&client, &executor, target, &fleet, &proven, theirs.heads).await?;
                 return Ok((standing, Vec::new(), Vec::new()));
             }
-            let mut pull_frontier = sync::Frontier::from_hex(&view.heads);
+            if resume.as_ref().is_some_and(|(host, _)| host != &proven) {
+                pull_frontier = sync::Frontier::from_hex(&view.heads);
+                let fresh = match follow_up_asked(
+                    ask_proven(
+                        &executor,
+                        target,
+                        pull_frontier.heads(),
+                        &fleet,
+                        &live_hosts,
+                        &removed,
+                        &removed_members,
+                    )
+                    .await,
+                    &proven,
+                )? {
+                    Ok(fresh) => fresh,
+                    Err(standing) => return Ok((standing, Vec::new(), Vec::new())),
+                };
+                theirs = fresh;
+            }
             let mut ours;
             let mut parts = 1;
             loop {
@@ -661,7 +688,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 // verified frontier so the daemon does not serialize 256 KiB
                 // of ops we discard.
                 let export_for = if final_round {
-                    theirs.heads.clone()
+                    sync::bound_heads(&theirs.heads)
                 } else {
                     pull_frontier.heads()
                 };
@@ -678,23 +705,27 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                     },
                 )
                 .await?;
-                // Only advance the frontier once our daemon verified the page
-                // with zero refusals: a hostile peer feeding forged ops must
-                // neither add heads nor count as pagination progress.
-                if ours.refused > 0 {
+                // Only advance the frontier when every refusal was a verified
+                // capacity refusal (`Error::Full` on a full log): forged or
+                // invalid ops must neither add heads nor count as progress,
+                // while a full log still advances to receive later removals.
+                if ours.unverified_refused() > 0 {
                     if more {
                         return Err(Error::Unexpected);
                     }
+                    pull_done = true;
                     break;
                 }
                 let progressed = pull_frontier.advance_summary(&page);
                 pull_frontier.merge_hex(&ours.heads);
                 if !more {
+                    pull_done = true;
                     break;
                 }
                 if !progressed {
                     return Err(Error::Unexpected);
                 }
+                next_resume = Some((proven.clone(), pull_frontier.heads()));
                 if parts >= MAX_SYNC_ROUNDS {
                     return Err(Error::TooLarge);
                 }
@@ -719,7 +750,7 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
             }
             let mut heads = theirs.heads;
             let mut push_frontier = sync::Frontier::from_hex(&heads);
-            for _ in 0..MAX_SYNC_ROUNDS {
+            for round in 0..MAX_SYNC_ROUNDS {
                 if ours.ops.is_empty() {
                     break;
                 }
@@ -742,6 +773,9 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                 push_frontier.merge_hex(&heads);
                 if !more || !progressed {
                     break;
+                }
+                if round + 1 >= MAX_SYNC_ROUNDS {
+                    return Err(Error::TooLarge);
                 }
                 ours = applied(
                     &client,
@@ -803,6 +837,11 @@ pub(super) fn sync(cx: &mut App, id: String, machine: Machine, fleet: String, au
                         link.running = false;
                         link.retry_merge = false;
                         link.standing = Standing::Failed;
+                        if pull_done || matches!(error, Error::Unexpected) {
+                            link.pull_resume = None;
+                        } else if let Some(resume_state) = next_resume {
+                            link.pull_resume = Some(resume_state);
+                        }
                     });
                 }
             }

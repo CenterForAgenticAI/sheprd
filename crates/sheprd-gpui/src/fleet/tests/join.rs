@@ -168,6 +168,7 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
         heads,
         ops: Vec::new(),
         refused: 0,
+        full: 0,
         more: false,
         proof: signer.map(|id| Proof {
             certificate: id.to_owned(),
