@@ -45,6 +45,12 @@ pub(crate) fn bar(cx: &App) -> Vec<Menu> {
         )
 }
 
+/// The macOS Dock (and Windows taskbar) menu: demo entry outside the demo,
+/// reset/exit inside it.
+pub(crate) fn dock_menu() -> Vec<MenuItem> {
+    crate::demo::ui::menu_items()
+}
+
 /// Installs the menu bar, checking the layout the latest config picked.
 pub(crate) fn install(cx: &mut App) {
     let menus = bar(cx);
@@ -54,6 +60,7 @@ pub(crate) fn install(cx: &mut App) {
             .map(|menu| (menu.name.clone(), menu.disabled))
             .collect(),
     ));
+    cx.set_dock_menu(dock_menu());
     if let Some(host) = cx.try_global::<HostMenus>().map(|host| host.0.clone()) {
         host(cx);
         return;
@@ -436,6 +443,11 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action(fl!("menus-logs"), ShowLogs),
             ],
+        },
+        Menu {
+            name: fl!("menus-help").into(),
+            disabled: false,
+            items: crate::demo::ui::menu_items(),
         },
     ];
     // Below About and its separator: the demo's own items in the demo,

@@ -122,11 +122,43 @@ fn qa_menu_shows_only_with_its_feature_flag() {
             .map(|menu| menu.name.to_string())
             .collect()
     };
-    let mut expected = vec!["Sheprd", "File", "Edit", "View", "Terminal", "Window"];
+    let mut expected = vec![
+        "Sheprd", "File", "Edit", "View", "Terminal", "Window", "Help",
+    ];
     assert_eq!(names(&config), expected);
     config.features.qa_menu = true;
     expected.push("QA");
     assert_eq!(names(&config), expected);
+}
+
+#[test]
+fn help_and_dock_menus_offer_demo_presets() {
+    let menus = menus(&Config::default());
+    let help = menus
+        .iter()
+        .find(|menu| menu.name.as_ref() == "Help")
+        .unwrap();
+    for items in [&help.items, &dock_menu()] {
+        let submenu = items
+            .iter()
+            .find_map(|item| match item {
+                MenuItem::Submenu(menu) if menu.name.as_ref() == "Try the Demo" => Some(menu),
+                _ => None,
+            })
+            .unwrap();
+        let presets: Vec<_> = submenu
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                MenuItem::Action { action, .. } => Some(action),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(presets.len(), sheprd_demo::Preset::ALL.len());
+        for (action, preset) in presets.into_iter().zip(sheprd_demo::Preset::ALL) {
+            assert!(action.partial_eq(&crate::actions::TryDemo { preset }));
+        }
+    }
 }
 
 #[test]

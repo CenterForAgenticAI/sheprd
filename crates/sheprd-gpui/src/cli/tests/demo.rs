@@ -1,5 +1,6 @@
 use super::*;
 use control::{ControlCommand, DemoCommand};
+use std::path::PathBuf;
 
 fn demo(args: &[&str]) -> Result<ControlCommand, CliError> {
     let mut all = vec!["demo"];
@@ -17,15 +18,57 @@ fn demo_shows_status_by_default_and_takes_each_verb() {
     assert_eq!(
         demo(&["start"]).unwrap(),
         command(DemoCommand::Start {
-            preset: sheprd_demo::Preset::Team,
+            options: sheprd_demo::LaunchOptions::default(),
             phone: None,
+            profile: None,
         })
     );
     assert_eq!(
         demo(&["start", "--preset", "starter"]).unwrap(),
         command(DemoCommand::Start {
-            preset: sheprd_demo::Preset::Starter,
+            options: sheprd_demo::LaunchOptions {
+                preset: sheprd_demo::Preset::Starter,
+                ..Default::default()
+            },
             phone: None,
+            profile: None,
+        })
+    );
+    assert_eq!(
+        demo(&[
+            "start",
+            "--preset",
+            "stress",
+            "--scenario",
+            "pr-failing-checks",
+            "--seed",
+            "99",
+            "--hosts",
+            "4",
+            "--agents",
+            "20",
+            "--tps",
+            "120",
+            "--clock",
+            "manual",
+            "--bare",
+            "--profile",
+            "/tmp/custom-demo",
+        ])
+        .unwrap(),
+        command(DemoCommand::Start {
+            options: sheprd_demo::LaunchOptions {
+                preset: sheprd_demo::Preset::Stress,
+                scenario: Some("pr-failing-checks".to_owned()),
+                seed: 99,
+                hosts: Some(4),
+                agents: Some(20),
+                tps: Some(120),
+                clock: sheprd_demo::ClockMode::Manual,
+                bare: true,
+            },
+            phone: None,
+            profile: Some(PathBuf::from("/tmp/custom-demo")),
         })
     );
     assert_eq!(demo(&["stop"]).unwrap(), command(DemoCommand::Stop));
@@ -33,33 +76,66 @@ fn demo_shows_status_by_default_and_takes_each_verb() {
         demo(&["reset"]).unwrap(),
         command(DemoCommand::Reset {
             preset: None,
+            options: None,
             phone: None,
+            profile: None,
         })
     );
     assert_eq!(
         demo(&["reset", "--preset", "warrior"]).unwrap(),
         command(DemoCommand::Reset {
             preset: Some(sheprd_demo::Preset::Warrior),
+            options: None,
             phone: None,
+            profile: None,
         })
     );
     assert_eq!(
         demo(&["journal"]).unwrap(),
-        command(DemoCommand::Journal { lines: 50 })
+        command(DemoCommand::Journal {
+            lines: 50,
+            follow: false,
+            kind: None,
+        })
     );
     assert_eq!(
-        demo(&["journal", "--lines", "5"]).unwrap(),
-        command(DemoCommand::Journal { lines: 5 })
+        demo(&["journal", "--lines", "5", "--follow", "--kind", "pr_action"]).unwrap(),
+        command(DemoCommand::Journal {
+            lines: 5,
+            follow: true,
+            kind: Some(sheprd_demo::Effect::PrAction),
+        })
     );
+    assert_eq!(
+        demo(&["tick"]).unwrap(),
+        command(DemoCommand::Tick { steps: 1 })
+    );
+    assert_eq!(
+        demo(&["tick", "12"]).unwrap(),
+        command(DemoCommand::Tick { steps: 12 })
+    );
+    assert_eq!(
+        demo(&["set", "t1", "blocked"]).unwrap(),
+        command(DemoCommand::Set {
+            agent: "t1".to_owned(),
+            state: sheprd_demo::AgentState::Blocked,
+        })
+    );
+    assert_eq!(demo(&["stats"]).unwrap(), command(DemoCommand::Stats));
 }
 
 #[test]
 fn demo_refuses_unknown_verbs_and_misplaced_options() {
     assert!(demo(&["launch"]).is_err());
     assert!(demo(&["journal", "--lines", "0"]).is_err());
+    assert!(demo(&["journal", "--kind", "bogus"]).is_err());
     assert!(demo(&["start", "--lines", "5"]).is_err());
+    assert!(demo(&["start", "--follow"]).is_err());
     assert!(demo(&["start", "--preset", "huge"]).is_err());
+    assert!(demo(&["start", "--clock", "fast"]).is_err());
     assert!(demo(&["stop", "--preset", "team"]).is_err());
+    assert!(demo(&["tick", "0"]).is_err());
+    assert!(demo(&["set", "t1", "bogus"]).is_err());
 }
 
 #[test]
@@ -69,15 +145,17 @@ fn demo_start_takes_a_phone_and_pair_takes_a_target() {
     assert_eq!(
         demo(&["start", "--phone"]).unwrap(),
         command(DemoCommand::Start {
-            preset: sheprd_demo::Preset::Team,
+            options: sheprd_demo::LaunchOptions::default(),
             phone: Some(Reach::ThisComputer),
+            profile: None,
         })
     );
     assert_eq!(
         demo(&["start", "--phone", "--lan"]).unwrap(),
         command(DemoCommand::Start {
-            preset: sheprd_demo::Preset::Team,
+            options: sheprd_demo::LaunchOptions::default(),
             phone: Some(Reach::Network),
+            profile: None,
         })
     );
     assert_eq!(

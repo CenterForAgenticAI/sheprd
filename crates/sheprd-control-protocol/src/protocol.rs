@@ -5,6 +5,7 @@
 pub mod app;
 pub mod chat;
 pub mod cloud;
+pub mod demo;
 pub mod events;
 pub mod fleet;
 pub mod hosts;
@@ -52,7 +53,8 @@ pub enum Placement {
 /// 26: `host` `automation_run` (triggering approved automations with
 /// `--selection` or explicit typed inputs).
 /// 27: `work` `closed_list` and `closed_forget` (closed Spaces rows).
-pub const PROTOCOL_VERSION: u32 = 27;
+/// 28: `demo` (`tick`, `set`, `stats`) and `TabKind::DemoJournal`.
+pub const PROTOCOL_VERSION: u32 = 28;
 
 /// Older apps and clients know only tabs, so a tab is left off the wire.
 fn is_tab(placement: &Placement) -> bool {
@@ -92,6 +94,7 @@ macro_rules! relay {
             Request::Phone(call) => $($borrow)+ call.caller.via,
             Request::Mod(call) => $($borrow)+ call.caller.via,
             Request::Modal(call) => $($borrow)+ call.caller.via,
+            Request::Demo(call) => $($borrow)+ call.caller.via,
         }
     };
 }
@@ -145,6 +148,8 @@ pub enum Request {
     Fleet(Call<fleet::FleetOp>),
     #[serde(rename = "phone")]
     Phone(Call<phone::Ask>),
+    #[serde(rename = "demo")]
+    Demo(Call<demo::DemoOp>),
 }
 
 /// A `herdr-gpui://` link the shell started a second copy of the app with.
@@ -430,6 +435,9 @@ pub enum Response {
     },
     Phone {
         answer: phone::Answer,
+    },
+    Demo {
+        reply: demo::Reply,
     },
     Error {
         code: ErrorCode,

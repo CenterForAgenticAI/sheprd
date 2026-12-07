@@ -427,7 +427,9 @@ impl SheprdWindow {
                 | Command::ToggleFullScreen
                 | Command::CycleWindows
                 | Command::CloseWindow
-                | Command::ReloadConfig => 2,
+                | Command::ReloadConfig
+                | Command::TryDemo
+                | Command::DemoJournal => 2,
                 Command::OpenNotificationTarget => 1,
             };
             groups[group].1.push((

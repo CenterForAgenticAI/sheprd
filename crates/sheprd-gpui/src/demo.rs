@@ -13,14 +13,17 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 // i18n: migrated
 
+pub(crate) mod automations;
 mod error;
+pub(crate) mod journal_tab;
 pub(crate) mod phone;
 mod profile;
+mod seed;
 pub(crate) mod ui;
 mod window;
 
 pub(crate) use error::Error;
-pub(crate) use profile::{Profile, launch, profiles};
+pub(crate) use profile::{Profile, launch, launch_with, profiles};
 
 use std::{ffi::OsString, path::PathBuf, process::ExitCode, sync::OnceLock};
 
@@ -37,7 +40,7 @@ const ICON_ICNS: &[u8] = &[];
 /// each scene, the first this computer's.
 struct Active {
     profile: Profile,
-    preset: sheprd_demo::Preset,
+    options: sheprd_demo::LaunchOptions,
     servers: Vec<(sheprd_demo::Scene, sheprd_demo::Server)>,
 }
 
@@ -45,7 +48,89 @@ static ACTIVE: OnceLock<Active> = OnceLock::new();
 
 /// The preset the demo app opened with; `None` outside the demo.
 pub(crate) fn preset() -> Option<sheprd_demo::Preset> {
-    ACTIVE.get().map(|active| active.preset)
+    ACTIVE.get().map(|active| active.options.preset)
+}
+
+/// Full launch options the demo app opened with; `None` outside the demo.
+pub(crate) fn launch_options() -> Option<&'static sheprd_demo::LaunchOptions> {
+    ACTIVE.get().map(|active| &active.options)
+}
+
+/// Whether this demo was started with `--bare` (banner hidden for captures).
+pub(crate) fn bare() -> bool {
+    ACTIVE.get().is_some_and(|active| active.options.bare)
+}
+
+/// Advances all demo servers by `steps` ticks; returns the local server's
+/// cumulative tick count.
+pub(crate) fn tick(steps: u32) -> u64 {
+    let Some(active) = ACTIVE.get() else {
+        return 0;
+    };
+    let mut local_ticks = 0;
+    for (index, (_, server)) in active.servers.iter().enumerate() {
+        let t = server.tick(steps);
+        if index == 0 {
+            local_ticks = t;
+        }
+    }
+    local_ticks
+}
+
+/// Forces matching agents across all demo servers into `state`.
+pub(crate) fn set_agent_state(agent: &str, state: sheprd_demo::AgentState) -> usize {
+    let Some(active) = ACTIVE.get() else {
+        return 0;
+    };
+    active
+        .servers
+        .iter()
+        .map(|(_, server)| server.set_agent_state(agent, state))
+        .sum()
+}
+
+/// Aggregated runtime metrics across all demo servers for `sheprd demo stats`.
+pub(crate) fn stats() -> Option<sheprd_control_protocol::protocol::demo::DemoStats> {
+    let active = ACTIVE.get()?;
+    let mut terminals = 0;
+    let mut agents = 0;
+    let mut chats = 0;
+    let mut streams_in_flight = 0;
+    let mut ticks = 0;
+    let mut events_sent = 0;
+    let mut events_missed = 0;
+    for (index, (_, server)) in active.servers.iter().enumerate() {
+        let s = server.stats();
+        terminals += s.terminals;
+        agents += s.agents;
+        chats += s.chats;
+        streams_in_flight += s.streams_in_flight;
+        if index == 0 {
+            ticks = s.ticks;
+        }
+        events_sent += s.events_sent;
+        events_missed += s.events_missed;
+    }
+    let journal_entries = active
+        .servers
+        .first()
+        .map_or(0, |(_, s)| s.journal().deliveries().len());
+    Some(sheprd_control_protocol::protocol::demo::DemoStats {
+        preset: active.options.preset.name().to_owned(),
+        scenario: active.options.scenario.clone(),
+        clock: active.options.clock.name().to_owned(),
+        bare: active.options.bare,
+        seed: active.options.seed,
+        hosts: active.servers.len(),
+        terminals,
+        agents,
+        chats,
+        streams_in_flight,
+        ticks,
+        events_sent,
+        events_missed,
+        journal_entries,
+    })
 }
 
 /// Whether this process is the demo app.
@@ -56,6 +141,14 @@ pub(crate) fn active() -> bool {
 /// The demo app's own profile; `None` outside the demo.
 pub(crate) fn current() -> Option<&'static Profile> {
     ACTIVE.get().map(|active| &active.profile)
+}
+
+/// The demo's shared journal; `None` outside the demo.
+pub(crate) fn journal() -> Option<sheprd_demo::Journal> {
+    ACTIVE
+        .get()
+        .and_then(|active| active.servers.first())
+        .map(|(_, server)| server.journal().clone())
 }
 
 /// Records in the demo's journal what an action of the app's own would
@@ -121,19 +214,19 @@ pub(crate) fn enter(args: &mut Vec<OsString>) -> Option<ExitCode> {
         return None;
     }
     args.remove(0);
-    let (preset, phone) = match options(args) {
-        Ok(options) => options,
+    let (launch_opts, phone, explicit_profile) = match options(args) {
+        Ok(parsed) => parsed,
         Err(word) => {
             eprintln!(
                 // i18n: data
-                "sheprd --demo: {word:?} is not --preset starter|team|warrior, --phone, or --lan"
+                "sheprd --demo: {word:?} is not --preset, --scenario, --seed, --hosts, --agents, --tps, --clock, --bare, --profile, --phone, or --lan"
             );
             return Some(ExitCode::from(2));
         }
     };
     let result = match std::env::var_os(profile::VARIABLE) {
         None => home()
-            .and_then(|home| launch(&home, preset, phone))
+            .and_then(|home| launch_with(&home, &launch_opts, phone, explicit_profile))
             .map(|profile| {
                 // i18n: data
                 println!("Started the Sheprd demo in {}", profile.root().display());
@@ -151,25 +244,90 @@ pub(crate) fn enter(args: &mut Vec<OsString>) -> Option<ExitCode> {
     })
 }
 
-/// The launcher's options at the head of `args`, taken from them:
-/// `--preset NAME` (the team when none), and `--phone`, with `--lan` for
-/// phones on the local network too. The first word that is none of them,
-/// or a preset no demo has, is the error.
+/// The launcher's options at the head of `args`, taken from them.
 fn options(
     args: &mut Vec<OsString>,
-) -> Result<(sheprd_demo::Preset, Option<phone::Reach>), String> {
-    let mut preset = sheprd_demo::Preset::default();
+) -> Result<
+    (
+        sheprd_demo::LaunchOptions,
+        Option<phone::Reach>,
+        Option<PathBuf>,
+    ),
+    String,
+> {
+    let mut opts = sheprd_demo::LaunchOptions::default();
     let (mut phone, mut lan) = (false, false);
+    let mut explicit_profile = None;
+    let take_next = |args: &mut Vec<OsString>| -> String {
+        if args.is_empty() {
+            String::new()
+        } else {
+            args.remove(0).to_string_lossy().into_owned()
+        }
+    };
     while let Some(word) = args.first().map(|arg| arg.to_string_lossy().into_owned()) {
         match word.as_str() {
             "--preset" => {
                 args.remove(0);
-                let name = if args.is_empty() {
-                    String::new()
-                } else {
-                    args.remove(0).to_string_lossy().into_owned()
-                };
-                preset = sheprd_demo::Preset::parse(&name).ok_or(name)?;
+                let name = take_next(args);
+                opts.preset = sheprd_demo::Preset::parse(&name).ok_or(name)?;
+            }
+            "--scenario" => {
+                args.remove(0);
+                let name = take_next(args);
+                if name.is_empty() {
+                    return Err("--scenario".to_owned());
+                }
+                opts.scenario = Some(name);
+            }
+            "--seed" => {
+                args.remove(0);
+                let raw = take_next(args);
+                opts.seed = raw.parse().map_err(|_| raw)?;
+            }
+            "--hosts" => {
+                args.remove(0);
+                let raw = take_next(args);
+                let n: usize = raw.parse().map_err(|_| raw.clone())?;
+                if n == 0 || n > 32 {
+                    return Err(raw);
+                }
+                opts.hosts = Some(n);
+            }
+            "--agents" => {
+                args.remove(0);
+                let raw = take_next(args);
+                let n: usize = raw.parse().map_err(|_| raw.clone())?;
+                if n == 0 || n > 500 {
+                    return Err(raw);
+                }
+                opts.agents = Some(n);
+            }
+            "--tps" => {
+                args.remove(0);
+                let raw = take_next(args);
+                let n: u32 = raw.parse().map_err(|_| raw.clone())?;
+                if n == 0 || n > 2000 {
+                    return Err(raw);
+                }
+                opts.tps = Some(n);
+            }
+            "--clock" => {
+                args.remove(0);
+                let raw = take_next(args);
+                opts.clock = sheprd_demo::ClockMode::parse(&raw).ok_or(raw)?;
+            }
+            "--bare" => {
+                args.remove(0);
+                opts.bare = true;
+            }
+            "--profile" => {
+                args.remove(0);
+                let raw = take_next(args);
+                if raw.is_empty() {
+                    return Err("--profile".to_owned());
+                }
+                explicit_profile = Some(PathBuf::from(raw));
             }
             "--phone" => {
                 args.remove(0);
@@ -187,7 +345,7 @@ fn options(
         (true, false) => Some(phone::Reach::ThisComputer),
         (true, true) => Some(phone::Reach::Network),
     };
-    Ok((preset, reach))
+    Ok((opts, reach, explicit_profile))
 }
 
 /// Inside the demo app: seals it off and starts its core.
@@ -213,9 +371,10 @@ fn start(profile: Profile) -> Result<(), Error> {
     sheprd_client::seal_commands(allowed);
     crate::app_icon::set_host(ICON_PNG, ICON_ICNS);
     let journal = sheprd_demo::Journal::to_file(&profile.journal())?;
-    let preset = profile.preset();
+    let options = profile.options();
+    let (scenes, failing_pr_checks) = sheprd_demo::Preset::resolve(&options)?;
     let mut servers = Vec::new();
-    for scene in preset.scenes() {
+    for scene in scenes {
         // Chats listen where the app looks for this computer's; another
         // host's agents stay in their terminals.
         let chats = servers
@@ -224,11 +383,11 @@ fn start(profile: Profile) -> Result<(), Error> {
             .flatten();
         let host = sheprd_demo::Host {
             name: scene.host().to_owned(),
-            scene,
+            scene: scene.clone(),
             projects: profile.projects().join(scene.host()),
             chats,
         };
-        let server = sheprd_demo::Server::new(&host, journal.clone())?;
+        let server = sheprd_demo::Server::new_with_options(&host, journal.clone(), &options)?;
         // This computer's core is found at its socket, as a real one is.
         if servers.is_empty() {
             server.listen(&socket)?;
@@ -238,10 +397,20 @@ fn start(profile: Profile) -> Result<(), Error> {
     // Tells `sheprd demo status` and the opt-in demo check which process
     // to look at.
     std::fs::write(profile.root().join("pid"), std::process::id().to_string())?;
+    if let Some((scene, _)) = servers.first() {
+        let local_projects = scene.projects();
+        seed::install(
+            &profile,
+            scene.host(),
+            &local_projects,
+            &journal,
+            failing_pr_checks,
+        );
+    }
     phone::start(&profile)?;
     let _ = ACTIVE.set(Active {
         profile,
-        preset,
+        options,
         servers,
     });
     Ok(())

@@ -108,10 +108,41 @@ impl Profile {
 
     /// The preset the demo was started with; the team when none is saved.
     pub(crate) fn preset(&self) -> sheprd_demo::Preset {
-        std::fs::read_to_string(self.root.join("preset"))
+        self.options().preset
+    }
+
+    /// Full launch options saved in `options.json`, falling back to `preset`.
+    pub(crate) fn options(&self) -> sheprd_demo::LaunchOptions {
+        if let Ok(text) = std::fs::read_to_string(self.root.join("options.json"))
+            && let Ok(options) = serde_json::from_str::<sheprd_demo::LaunchOptions>(&text)
+        {
+            return options;
+        }
+        let preset = std::fs::read_to_string(self.root.join("preset"))
             .ok()
             .and_then(|name| sheprd_demo::Preset::parse(name.trim()))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        sheprd_demo::LaunchOptions {
+            preset,
+            ..sheprd_demo::LaunchOptions::default()
+        }
+    }
+
+    /// Sends a `demo` control request (`tick`, `set`, `stats`) to the running
+    /// demo app in this profile over its own control socket. Blocking.
+    pub(crate) fn call_demo(
+        &self,
+        op: sheprd_control_protocol::protocol::demo::DemoOp,
+    ) -> Result<sheprd_control_protocol::protocol::demo::Reply, Error> {
+        let path = socket::address(&self.state_dir()).map_err(Error::Quit)?;
+        let request = Request::Demo(Call {
+            caller: Caller::default(),
+            op,
+        });
+        match socket::call(&path, &request).map_err(Error::Quit)? {
+            Response::Demo { reply } => Ok(reply),
+            _ => Err(Error::NotRunning),
+        }
     }
 
     /// Makes the folders and the settings a demo opens with: herdr-core for
@@ -245,13 +276,37 @@ pub(crate) fn launch(
     preset: sheprd_demo::Preset,
     phone: Option<super::phone::Reach>,
 ) -> Result<Profile, Error> {
-    clean(home);
-    let stamp = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis());
-    let profile = Profile::new(home.join(format!("{stamp:x}-{:x}", std::process::id())));
+    let options = sheprd_demo::LaunchOptions {
+        preset,
+        ..sheprd_demo::LaunchOptions::default()
+    };
+    launch_with(home, &options, phone, None)
+}
+
+/// Launches the demo app with full [`sheprd_demo::LaunchOptions`] and an
+/// optional explicit `--profile` directory (reused instead of creating a new
+/// timestamped folder under `home`). Blocking: run off the UI thread.
+#[cfg(unix)]
+pub(crate) fn launch_with(
+    home: &Path,
+    options: &sheprd_demo::LaunchOptions,
+    phone: Option<super::phone::Reach>,
+    explicit_profile: Option<PathBuf>,
+) -> Result<Profile, Error> {
+    let profile = match explicit_profile {
+        Some(dir) => Profile::new(dir),
+        None => {
+            clean(home);
+            let stamp = SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map_or(0, |since| since.as_millis());
+            Profile::new(home.join(format!("{stamp:x}-{:x}", std::process::id())))
+        }
+    };
     profile.create()?;
-    std::fs::write(profile.root.join("preset"), preset.name())?;
+    std::fs::write(profile.root.join("preset"), options.preset.name())?;
+    let json = serde_json::to_string_pretty(options).map_err(std::io::Error::other)?;
+    std::fs::write(profile.root.join("options.json"), json)?;
     if let Some(reach) = phone {
         profile.set_phone(reach)?;
     }
@@ -309,6 +364,16 @@ pub(crate) fn launch(
     _home: &Path,
     _preset: sheprd_demo::Preset,
     _phone: Option<super::phone::Reach>,
+) -> Result<Profile, Error> {
+    Err(Error::Unsupported)
+}
+
+#[cfg(not(unix))]
+pub(crate) fn launch_with(
+    _home: &Path,
+    _options: &sheprd_demo::LaunchOptions,
+    _phone: Option<super::phone::Reach>,
+    _explicit_profile: Option<PathBuf>,
 ) -> Result<Profile, Error> {
     Err(Error::Unsupported)
 }

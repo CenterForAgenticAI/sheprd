@@ -3,11 +3,16 @@
 // serves yet (`Error::Unsupported`) and the serving code goes unused there.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+pub mod beads;
 mod chat;
+pub mod github;
 pub mod journal;
+pub mod repos;
 mod scenario;
 mod script;
 mod server;
+pub mod spec;
+pub mod traces;
 mod world;
 
 // Every test drives a Unix socket.
@@ -17,6 +22,10 @@ mod tests;
 
 pub use journal::{Effect, Entry, Journal};
 pub use scenario::{Preset, Scene};
+pub use spec::{
+    AgentSpec, AgentState, ClockMode, HostSpec, LaunchOptions, ProjectSpec, ScenarioFile,
+    ServerStats,
+};
 
 use std::{
     path::{Path, PathBuf},
@@ -41,6 +50,8 @@ pub enum Error {
     Hello,
     #[error("the demo scenario is inconsistent")]
     Scenario,
+    #[error("could not read demo scenario file: {0}")]
+    ScenarioFile(String),
     #[error("the demo core is not available on this platform yet")]
     Unsupported,
 }
@@ -73,27 +84,63 @@ impl Server {
     /// `journal`. Clients reach it through [`Self::listen`] or
     /// [`Self::connect`].
     pub fn new(host: &Host, journal: Journal) -> Result<Self, Error> {
+        Self::new_with_options(host, journal, &LaunchOptions::default())
+    }
+
+    /// Builds `host`'s opening scene with full [`LaunchOptions`] (seed,
+    /// streaming rate, and auto vs. manual clock).
+    pub fn new_with_options(
+        host: &Host,
+        journal: Journal,
+        options: &LaunchOptions,
+    ) -> Result<Self, Error> {
         for project in host.scene.projects() {
-            std::fs::create_dir_all(host.projects.join(project))?;
+            repos::init_demo_repo(&host.projects.join(&project), &project)?;
         }
         let mut world = world::World::new(&host.name, journal.clone());
         scenario::populate(
             &mut world,
-            host.scene,
+            &host.scene,
             &host.projects,
             host.chats.as_deref(),
+            options.seed,
         )?;
+        world.set_words_per_tick(options.words_per_tick());
         let world = Arc::new(Mutex::new(world));
         let alive = Arc::new(AtomicBool::new(true));
-        let clock = (Arc::clone(&world), Arc::clone(&alive));
-        std::thread::Builder::new()
-            .name("demo-core-clock".into())
-            .spawn(move || server::clock(&clock.0, &clock.1))?;
+        if options.clock == ClockMode::Auto {
+            let clock = (Arc::clone(&world), Arc::clone(&alive));
+            std::thread::Builder::new()
+                .name("demo-core-clock".into())
+                .spawn(move || server::clock(&clock.0, &clock.1))?;
+        }
         Ok(Self {
             alive,
             journal,
             world,
         })
+    }
+
+    /// Advances the simulation by `steps` ticks (used by `--clock manual` and
+    /// `sheprd demo tick`). Returns the total tick count on this server.
+    pub fn tick(&self, steps: u32) -> u64 {
+        let mut world = server::lock(&self.world);
+        for _ in 0..steps.max(1) {
+            world.tick();
+        }
+        world.stats().ticks
+    }
+
+    /// Forces agents matching `target` (terminal address, agent app name, or
+    /// `"all"`) into `state`, emitting status and title events. Returns how
+    /// many agents matched.
+    pub fn set_agent_state(&self, target: &str, state: AgentState) -> usize {
+        server::lock(&self.world).set_agent_state(target, state)
+    }
+
+    /// Snapshot of this demo server's runtime metrics.
+    pub fn stats(&self) -> ServerStats {
+        server::lock(&self.world).stats()
     }
 
     /// [`Self::new`], then serving on the Unix socket `socket`.

@@ -28,10 +28,12 @@ pub enum Preset {
     Team,
     /// Eight hosts, dozens of projects and agents.
     Warrior,
+    /// Twelve hosts, ~300 agents, fast streaming and status churn.
+    Stress,
 }
 
 impl Preset {
-    pub const ALL: [Self; 3] = [Self::Starter, Self::Team, Self::Warrior];
+    pub const ALL: [Self; 4] = [Self::Starter, Self::Team, Self::Warrior, Self::Stress];
 
     /// Its name on the command line.
     pub fn name(self) -> &'static str {
@@ -39,6 +41,7 @@ impl Preset {
             Self::Starter => "starter",
             Self::Team => "team",
             Self::Warrior => "warrior",
+            Self::Stress => "stress",
         }
     }
 
@@ -53,14 +56,48 @@ impl Preset {
             Self::Team => vec![Scene::Studio, Scene::BuildBox, Scene::Sprite],
             Self::Warrior => [Scene::Command, Scene::BuildBox, Scene::Sprite]
                 .into_iter()
-                .chain((0..generated::FLEET.len()).map(|host| Scene::Fleet(host as u8)))
+                .chain((0..generated::WARRIOR_FLEET).map(|host| Scene::Fleet(host as u8)))
                 .collect(),
+            Self::Stress => (0..12u8).map(Scene::Stress).collect(),
         }
+    }
+
+    /// Resolves scenes and `failing_pr_checks` for full [`crate::spec::LaunchOptions`],
+    /// honoring `--scenario`, `--hosts`, `--agents`, and `--seed`.
+    pub fn resolve(
+        options: &crate::spec::LaunchOptions,
+    ) -> Result<(Vec<Scene>, bool), crate::Error> {
+        if let Some(name) = &options.scenario {
+            if let Some(preset) = Self::parse(name) {
+                return Ok((preset.scenes(), false));
+            }
+            if let Some(file) = crate::spec::ScenarioFile::load(name)? {
+                let scenes = file
+                    .hosts
+                    .into_iter()
+                    .map(|spec| Scene::Custom(Box::new(spec)))
+                    .collect();
+                return Ok((scenes, file.failing_pr_checks));
+            }
+        }
+        if options.hosts.is_some() || options.agents.is_some() {
+            let hosts = options
+                .hosts
+                .unwrap_or_else(|| options.preset.scenes().len());
+            let agents = options.agents.unwrap_or(hosts * 4);
+            let specs = generated::scaled_hosts(hosts, agents, options.seed);
+            let scenes = specs
+                .into_iter()
+                .map(|spec| Scene::Custom(Box::new(spec)))
+                .collect();
+            return Ok((scenes, false));
+        }
+        Ok((options.preset.scenes(), false))
     }
 }
 
 /// What a demo host opens with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scene {
     /// The starter's computer: two projects and two agents.
     Starter,
@@ -75,11 +112,15 @@ pub enum Scene {
     Sprite,
     /// One of the warrior's other hosts, by its index.
     Fleet(u8),
+    /// One of the stress preset's 12 hosts (0 = `demo-studio`).
+    Stress(u8),
+    /// A declarative host loaded from a TOML scenario or `--hosts`/`--agents`.
+    Custom(Box<crate::spec::HostSpec>),
 }
 
 impl Scene {
     /// The projects it shows, as folders under the host's `projects`.
-    pub fn projects(self) -> Vec<String> {
+    pub fn projects(&self) -> Vec<String> {
         let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         match self {
             Self::Starter => names(&["acme-api", "acme-web"]),
@@ -91,17 +132,23 @@ impl Scene {
             }
             Self::BuildBox => names(&["ml-pipeline", "data-etl"]),
             Self::Sprite => names(&["landing-page", "docs-site"]),
-            Self::Fleet(host) => generated::fleet_names(host),
+            Self::Fleet(host) => generated::fleet_names(*host),
+            Self::Stress(host) => generated::stress_names(*host),
+            Self::Custom(spec) => spec.projects.iter().map(|p| p.name.clone()).collect(),
         }
     }
 
     /// The host's name.
-    pub fn host(self) -> &'static str {
+    pub fn host(&self) -> &str {
         match self {
-            Self::Starter | Self::Studio | Self::Command => "demo-studio",
-            Self::BuildBox => "build-box",
-            Self::Sprite => "gpu-sprite",
-            Self::Fleet(host) => generated::FLEET[usize::from(host) % generated::FLEET.len()],
+            Self::Starter | Self::Studio | Self::Command | Self::Stress(0) => "demo-studio",
+            Self::BuildBox | Self::Stress(1) => "build-box",
+            Self::Sprite | Self::Stress(2) => "gpu-sprite",
+            Self::Fleet(host) => generated::FLEET[usize::from(*host) % generated::FLEET.len()],
+            Self::Stress(host) => {
+                generated::FLEET[usize::from(host.saturating_sub(3)) % generated::FLEET.len()]
+            }
+            Self::Custom(spec) => &spec.name,
         }
     }
 }
@@ -109,9 +156,10 @@ impl Scene {
 /// Fills `world` with `scene`, its projects under `projects`.
 pub(crate) fn populate(
     world: &mut World,
-    scene: Scene,
+    scene: &Scene,
     projects: &Path,
     chats: Option<&Path>,
+    seed: u64,
 ) -> Result<(), crate::Error> {
     let mut builder = Builder {
         world,
@@ -127,7 +175,9 @@ pub(crate) fn populate(
         Scene::Command => generated::command(&mut builder)?,
         Scene::BuildBox => scenes::build_box(&mut builder)?,
         Scene::Sprite => scenes::sprite(&mut builder)?,
-        Scene::Fleet(host) => generated::fleet(&mut builder, host)?,
+        Scene::Fleet(host) => generated::fleet(&mut builder, *host)?,
+        Scene::Stress(host) => generated::stress(&mut builder, *host, seed)?,
+        Scene::Custom(spec) => generated::custom(&mut builder, spec)?,
     }
     let value = builder.spaces.to_value()?;
     builder.world.set_doc(DOC, value);

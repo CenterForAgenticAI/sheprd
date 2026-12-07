@@ -238,6 +238,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) device_themes: device_themes::DeviceThemes,
     /// The Devices overview's activity history and open tabs.
     pub(crate) devices_overview: crate::devices_overview::Overview,
+    pub(crate) demo_journal: crate::demo::journal_tab::JournalTabState,
     /// A worktree or workspace being created on another host.
     pub(crate) dispatch_job: Option<crate::dispatch::Job>,
     /// Dispatched worktrees' setup scripts, waiting for their hosts in order.
@@ -834,6 +835,7 @@ impl SheprdWindow {
             self.poll_machines(false);
         }
         self.poll_devices_overview(cx);
+        self.poll_demo_journal(cx);
         self.poll_core_terminals(window, cx);
         self.poll_overview(cx);
         self.poll_security(cx);

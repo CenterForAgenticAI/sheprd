@@ -62,6 +62,9 @@ fn run_on(
     idle: Duration,
     cancelled: &AtomicBool,
 ) -> Result<Vec<u8>, Error> {
+    if crate::demo::active() {
+        return Ok(crate::demo::automations::run(args));
+    }
     let limits = ScriptLimits {
         output: OUTPUT,
         idle,

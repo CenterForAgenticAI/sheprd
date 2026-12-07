@@ -112,3 +112,5 @@ commands-workspace-picker = Go To
 commands-worktree-notes = Worktree Notes
 
 commands-new-tmux-terminal = New tmux Terminal
+commands-try-demo = Try the Demo
+commands-demo-journal = Open Demo Journal

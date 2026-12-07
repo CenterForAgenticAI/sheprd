@@ -220,7 +220,9 @@ pub fn request(command: Command, snapshot: &ClientShellSnapshot) -> Option<(Meth
         | Command::PreviousAgent
         | Command::NextAgent
         | Command::AgentNumber(_)
-        | Command::ReloadConfig => return None,
+        | Command::ReloadConfig
+        | Command::TryDemo
+        | Command::DemoJournal => return None,
     })
 }
 

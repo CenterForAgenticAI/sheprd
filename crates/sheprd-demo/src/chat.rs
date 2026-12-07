@@ -104,6 +104,10 @@ pub(crate) struct Chat {
     turn_started: u64,
     /// Whether a turn ended that nobody has followed up on.
     finished: bool,
+    /// Words streamed per clock tick (from `--tps`).
+    words_per_tick: usize,
+    /// Forced state set by `sheprd demo set`, cleared on next prompt.
+    forced_state: Option<crate::spec::AgentState>,
     /// The status the terminal last reported, so a change made between
     /// ticks, such as a prompt, is reported on the next one.
     reported: serde_json::Value,
@@ -133,6 +137,8 @@ impl Chat {
             doing: None,
             turn_started: 0,
             finished: false,
+            words_per_tick: WORDS_PER_TICK,
+            forced_state: None,
             reported: serde_json::Value::Null,
         };
         for (prompt, steps) in story.history() {
@@ -155,11 +161,71 @@ impl Chat {
         chat
     }
 
+    /// Sets how many words stream per 500 ms tick.
+    pub(crate) fn set_words_per_tick(&mut self, words: usize) {
+        self.words_per_tick = words.max(1);
+    }
+
+    /// Forces the chat into `state` (for `sheprd demo set`).
+    pub(crate) fn set_state(&mut self, state: crate::spec::AgentState) {
+        self.forced_state = Some(state);
+        match state {
+            crate::spec::AgentState::Working => {
+                self.finished = false;
+                if self.doing.is_none() {
+                    let (_, steps) = self.story.opening();
+                    self.begin(steps);
+                }
+            }
+            crate::spec::AgentState::Blocked => {
+                self.finished = false;
+                if !matches!(self.doing, Some(Doing::Asking { .. })) {
+                    self.start(Step::Ask {
+                        title: "Run verification command in sandbox",
+                    });
+                }
+            }
+            crate::spec::AgentState::Done => {
+                self.doing = None;
+                self.steps.clear();
+                self.turn_started = 0;
+                self.finished = true;
+            }
+            crate::spec::AgentState::Idle | crate::spec::AgentState::Failed => {
+                self.doing = None;
+                self.steps.clear();
+                self.turn_started = 0;
+                self.finished = false;
+            }
+        }
+        self.reported = self.status();
+    }
+
     /// The OSC 7501 status the agent's terminal reports: working while a
     /// turn runs, blocked while it asks, done once a turn ended unread.
     pub(crate) fn status(&self) -> serde_json::Value {
         let app = self.story.app();
         let title = self.story.title();
+        if let Some(forced) = self.forced_state {
+            return match forced {
+                crate::spec::AgentState::Working => {
+                    serde_json::json!({"app": app, "state": "working", "msg": "", "title": title})
+                }
+                crate::spec::AgentState::Blocked => serde_json::json!({
+                    "app": app, "state": "blocked", "kind": "permission",
+                    "msg": "Waiting for permission", "title": title,
+                }),
+                crate::spec::AgentState::Done => {
+                    serde_json::json!({"app": app, "state": "done", "msg": "Finished", "title": title})
+                }
+                crate::spec::AgentState::Idle => {
+                    serde_json::json!({"app": app, "state": "idle", "msg": "", "title": title})
+                }
+                crate::spec::AgentState::Failed => {
+                    serde_json::json!({"app": app, "state": "failed", "msg": "Turn failed", "title": title})
+                }
+            };
+        }
         match &self.doing {
             Some(Doing::Asking { .. }) => serde_json::json!({
                 "app": app, "state": "blocked", "kind": "permission",
@@ -207,9 +273,8 @@ impl Chat {
     pub(crate) fn tick(&mut self) -> Changed {
         match self.doing.take() {
             Some(Doing::Streaming { id, mut rest }) => {
-                let chunk: Vec<_> = (0..WORDS_PER_TICK)
-                    .filter_map(|_| rest.pop_front())
-                    .collect();
+                let words = self.words_per_tick;
+                let chunk: Vec<_> = (0..words).filter_map(|_| rest.pop_front()).collect();
                 if !chunk.is_empty() {
                     self.apply(Change::Append {
                         id,
@@ -247,6 +312,7 @@ impl Chat {
 
     /// Text the terminal was sent, as `terminal.send` gives it: a prompt.
     pub(crate) fn prompt(&mut self, text: &str) {
+        self.forced_state = None;
         self.user(text);
         let steps = self.story.reply(text);
         if self.turn_started > 0 {

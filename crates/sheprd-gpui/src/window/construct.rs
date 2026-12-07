@@ -225,6 +225,7 @@ impl SheprdWindow {
             device_tags,
             device_themes: Default::default(),
             devices_overview: Default::default(),
+            demo_journal: Default::default(),
             dispatch_job: None,
             dispatch_setups: Default::default(),
             editor_open: None,

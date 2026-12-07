@@ -505,6 +505,14 @@ impl SheprdWindow {
                 self.install_browser_skill(window, cx);
                 return;
             }
+            Command::TryDemo => {
+                crate::demo::ui::try_demo(sheprd_demo::Preset::default(), cx);
+                return;
+            }
+            Command::DemoJournal => {
+                self.open_demo_journal(window, cx);
+                return;
+            }
             Command::Palette | Command::WorkspacePicker => {
                 self.open_palette(
                     if command == Command::WorkspacePicker {

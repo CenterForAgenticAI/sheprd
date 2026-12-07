@@ -1,7 +1,9 @@
-//! `demo`: start, find, stop, and read demos, the second app with made-up
-//! projects and agents (`docs/demo-mode-plan.md`), and pair a phone with one.
+//! `demo`: start, find, stop, control, and read demos, the second app with
+//! made-up projects and agents (`docs/demo-mode-plan.md`), and pair a phone
+//! with one.
 use super::{Args, CliError, unknown};
 use crate::demo::phone::{Reach, Target};
+use std::path::PathBuf;
 
 /// The most journal entries `demo journal` prints.
 pub const MAX_JOURNAL: usize = 10_000;
@@ -9,39 +11,77 @@ const DEFAULT_JOURNAL: usize = 50;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DemoCommand {
-    /// Start a demo of `preset` in a new profile, showing on phones as
-    /// `phone` says.
+    /// Start a demo with `options` in a new (or explicit `--profile`) folder,
+    /// showing on phones as `phone` says.
     Start {
-        preset: sheprd_demo::Preset,
+        options: sheprd_demo::LaunchOptions,
         phone: Option<Reach>,
+        profile: Option<PathBuf>,
     },
     /// Every demo profile and whether a demo runs in it.
     Status,
     /// Ask every running demo to quit.
     Stop,
-    /// Stop every running demo and start a fresh one of `preset`, else of
-    /// the newest demo's, on phones as `phone` says, else as it did.
+    /// Stop every running demo and start a fresh one, inheriting options from
+    /// the newest demo unless overridden.
     Reset {
         preset: Option<sheprd_demo::Preset>,
+        options: Option<sheprd_demo::LaunchOptions>,
         phone: Option<Reach>,
+        profile: Option<PathBuf>,
     },
     /// The newest demo's last `lines` journal entries: what its requests
-    /// would have done.
-    Journal { lines: usize },
+    /// would have done. With `follow`, streams new lines as they arrive.
+    Journal {
+        lines: usize,
+        follow: bool,
+        kind: Option<sheprd_demo::Effect>,
+    },
     /// A pairing link for the newest demo that shows on phones, approved
     /// once the phone at `target` claims it.
     Pair { target: Target },
+    /// Advance a manual-clock (or running) demo by `steps` ticks.
+    Tick { steps: u32 },
+    /// Force agents matching `agent` into `state` (`working|blocked|done|idle|failed`).
+    Set {
+        agent: String,
+        state: sheprd_demo::AgentState,
+    },
+    /// Print runtime stats for the newest running demo.
+    Stats,
 }
 
 pub(super) fn demo(args: &mut Args) -> Result<DemoCommand, CliError> {
     let lines = args.number("--lines", 1..=MAX_JOURNAL)?;
-    let preset = match args.text_option("--preset")? {
+    let follow = args.flag("--follow");
+    let kind = match args.text_option("--kind")? {
         Some(name) => Some(
-            sheprd_demo::Preset::parse(&name)
-                .ok_or(CliError::InvalidValue("--preset starter|team|warrior"))?,
+            sheprd_demo::Effect::parse(&name).ok_or(CliError::InvalidValue("--kind <effect>"))?,
         ),
         None => None,
     };
+    let preset = match args.text_option("--preset")? {
+        Some(name) => Some(
+            sheprd_demo::Preset::parse(&name).ok_or(CliError::InvalidValue(
+                "--preset starter|team|warrior|stress",
+            ))?,
+        ),
+        None => None,
+    };
+    let scenario = args.text_option("--scenario")?;
+    let seed = args.number("--seed", 0..=u64::MAX)?;
+    let hosts = args.number("--hosts", 1..=32)?;
+    let agents = args.number("--agents", 1..=500)?;
+    let tps = args.number("--tps", 1..=2000)?;
+    let clock = match args.text_option("--clock")? {
+        Some(name) => Some(
+            sheprd_demo::ClockMode::parse(&name)
+                .ok_or(CliError::InvalidValue("--clock auto|manual"))?,
+        ),
+        None => None,
+    };
+    let bare = args.flag("--bare");
+    let profile = args.text_option("--profile")?.map(PathBuf::from);
     let lan = args.flag("--lan");
     let phone = match (args.flag("--phone") || lan, lan) {
         (false, _) => None,
@@ -63,35 +103,108 @@ pub(super) fn demo(args: &mut Args) -> Result<DemoCommand, CliError> {
             "one of --simulator, --emulator, or --device",
         ));
     }
+    let has_launch_flags = preset.is_some()
+        || scenario.is_some()
+        || seed.is_some()
+        || hosts.is_some()
+        || agents.is_some()
+        || tps.is_some()
+        || clock.is_some()
+        || bare
+        || profile.is_some()
+        || phone.is_some();
+
     let Some(verb) = args.verb() else {
+        if has_launch_flags || lines.is_some() || follow || kind.is_some() || target.is_some() {
+            return Err(CliError::InvalidValue(
+                "options require a demo subcommand (start, reset, journal, pair, tick, set, stats)",
+            ));
+        }
         return Ok(DemoCommand::Status);
     };
+
+    let build_options = || sheprd_demo::LaunchOptions {
+        preset: preset.unwrap_or_default(),
+        scenario: scenario.clone(),
+        seed: seed.unwrap_or(42),
+        hosts: hosts.map(|n| n as usize),
+        agents: agents.map(|n| n as usize),
+        tps: tps.map(|n| n as u32),
+        clock: clock.unwrap_or_default(),
+        bare,
+    };
+
     let command = match verb.to_str() {
         Some("start") => DemoCommand::Start {
-            preset: preset.unwrap_or_default(),
+            options: build_options(),
             phone,
+            profile: profile.clone(),
         },
         Some("status") => DemoCommand::Status,
         Some("stop") => DemoCommand::Stop,
-        Some("reset") => DemoCommand::Reset { preset, phone },
+        Some("reset") => {
+            let any_extra = scenario.is_some()
+                || seed.is_some()
+                || hosts.is_some()
+                || agents.is_some()
+                || tps.is_some()
+                || clock.is_some()
+                || bare;
+            DemoCommand::Reset {
+                preset,
+                options: any_extra.then(build_options),
+                phone,
+                profile: profile.clone(),
+            }
+        }
         Some("journal") => DemoCommand::Journal {
             lines: lines.unwrap_or(DEFAULT_JOURNAL),
+            follow,
+            kind,
         },
         Some("pair") => DemoCommand::Pair {
             target: target.unwrap_or(Target::Simulator),
         },
+        Some("tick") => {
+            let steps = match args.optional_text()? {
+                Some(raw) => {
+                    let parsed: u32 = raw
+                        .parse()
+                        .map_err(|_| CliError::InvalidValue("tick steps must be 1..=10000"))?;
+                    if parsed == 0 || parsed > 10_000 {
+                        return Err(CliError::InvalidValue("tick steps must be 1..=10000"));
+                    }
+                    parsed
+                }
+                None => 1,
+            };
+            DemoCommand::Tick { steps }
+        }
+        Some("set") => {
+            let agent = args.required_text("AGENT")?;
+            let raw_state = args.required_text("STATE")?;
+            let state = sheprd_demo::AgentState::parse(&raw_state)
+                .ok_or(CliError::InvalidValue("working|blocked|done|idle|failed"))?;
+            DemoCommand::Set { agent, state }
+        }
+        Some("stats") => DemoCommand::Stats,
         _ => return Err(unknown("demo", verb)),
     };
+
     let starts = matches!(
         command,
         DemoCommand::Start { .. } | DemoCommand::Reset { .. }
     );
-    if lines.is_some() && !matches!(command, DemoCommand::Journal { .. }) {
-        return Err(CliError::InvalidValue("--lines goes with demo journal"));
-    }
-    if (preset.is_some() || phone.is_some()) && !starts {
+    if (lines.is_some() || follow || kind.is_some())
+        && !matches!(command, DemoCommand::Journal { .. })
+    {
         return Err(CliError::InvalidValue(
-            "--preset, --phone, and --lan go with demo start and demo reset",
+            "--lines, --follow, and --kind go with demo journal",
+        ));
+    }
+    if has_launch_flags && !starts {
+        return Err(CliError::InvalidValue(
+            "--preset, --scenario, --seed, --hosts, --agents, --tps, --clock, --bare, --profile, --phone, and --lan go with demo start and demo reset",
         ));
     }
     if target.is_some() && !matches!(command, DemoCommand::Pair { .. }) {

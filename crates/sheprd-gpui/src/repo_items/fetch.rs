@@ -124,6 +124,17 @@ pub(super) fn fetch_branch(
     item: &Item,
     cancelled: &impl Fn() -> bool,
 ) -> crate::Result<()> {
+    if crate::demo::active() {
+        crate::demo::record(
+            sheprd_demo::Effect::GitFetch,
+            format!(
+                "Would have fetched {} from {}",
+                item.fetch_refspec(),
+                item.remote.name()
+            ),
+        );
+        return Ok(());
+    }
     let deadline = Instant::now() + FETCH_TIMEOUT;
     if let crate::pull_request::Origin::Ssh(host) = &target.host {
         let directory = target

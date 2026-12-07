@@ -393,6 +393,7 @@ impl TabKind {
             Self::Review => "review",
             Self::Orchestrator => "orchestrator",
             Self::Devices => "devices",
+            Self::DemoJournal => "demo_journal",
             Self::CoreTerminal => "core_terminal",
             Self::Machine => "machine",
             Self::Editor => "editor",
@@ -415,6 +416,8 @@ pub enum TabKind {
     Review,
     Orchestrator,
     Devices,
+    /// The live journal of recorded effects inside the demo app.
+    DemoJournal,
     /// A herdr-core (Herdr 2) terminal the app draws.
     CoreTerminal,
     /// The workspace's VS Code tab.

@@ -209,7 +209,7 @@ fn every_scene_serves_over_a_socket_pair_with_agents_and_workspaces() {
     for scene in scenes {
         let host = Host {
             name: scene.host().into(),
-            scene,
+            scene: scene.clone(),
             projects: dir.path().join(scene.host()),
             chats: None,
         };
@@ -312,7 +312,7 @@ fn census(preset: Preset) -> (usize, usize) {
     for (index, scene) in preset.scenes().into_iter().enumerate() {
         let host = Host {
             name: scene.host().into(),
-            scene,
+            scene: scene.clone(),
             projects: dir.path().join(scene.host()),
             chats: (index == 0).then(|| dir.path().join("acp")),
         };
@@ -340,7 +340,155 @@ fn every_preset_shows_both_terminal_agents_and_chats_and_grows() {
     assert!(warrior.0 + warrior.1 >= 40, "{warrior:?}");
     assert!(warrior.1 > team.1, "{warrior:?}");
     assert_eq!(Preset::Warrior.scenes().len(), 8);
+    assert_eq!(Preset::Stress.scenes().len(), 12);
     for preset in Preset::ALL {
         assert_eq!(Preset::parse(preset.name()), Some(preset));
     }
+}
+
+#[test]
+fn demo_repos_initialize_with_gix_and_beads_marker() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo_dir = dir.path().join("acme-api");
+    repos::init_demo_repo(&repo_dir, "acme-api").unwrap();
+    let repo = gix::open(&repo_dir).unwrap();
+    let remote = repo.find_remote("origin").unwrap();
+    let url = remote
+        .url(gix::remote::Direction::Fetch)
+        .unwrap()
+        .to_bstring()
+        .to_string();
+    assert!(url.contains("github.com/acme/acme-api.git"), "{url}");
+    assert!(repo_dir.join(".beads").join("metadata.json").is_file());
+    let head = std::fs::read_to_string(repo_dir.join(".git").join("HEAD")).unwrap();
+    assert!(head.contains("feat/rate-limit-middleware"), "{head}");
+}
+
+#[test]
+fn demo_github_and_beads_answer_reads_and_journal_mutations() {
+    let journal = Journal::default();
+    let gh = github::DemoGitHub::new("demo-studio", journal.clone(), true);
+    let github::Reply::Json(200, user) = gh.handle("GET", "/user", None) else {
+        panic!("expected user json");
+    };
+    assert_eq!(user["login"], "demo-engineer");
+
+    let alerts_query = serde_json::json!({
+        "query": "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { hasVulnerabilityAlertsEnabled vulnerabilityAlerts(first: 100, states: OPEN) { totalCount nodes { number } } } }",
+        "variables": { "owner": "acme", "repo": "acme-api" }
+    });
+    let github::Reply::Json(200, alerts) = gh.handle("POST", "/graphql", Some(&alerts_query))
+    else {
+        panic!("expected alerts json");
+    };
+    assert!(
+        alerts["data"]["repository"]["vulnerabilityAlerts"]["totalCount"]
+            .as_u64()
+            .unwrap()
+            >= 1
+    );
+
+    let github::Reply::Json(200, merged) =
+        gh.handle("PUT", "/repos/acme/acme-api/pulls/142/merge", None)
+    else {
+        panic!("expected merge json");
+    };
+    assert_eq!(merged["merged"], true);
+    assert_eq!(journal.deliveries_of(Effect::PrAction).len(), 1);
+
+    let beads = beads::DemoBeads::new("demo-studio", journal.clone());
+    let (list, blocked) = beads.sync("/demo/acme-api");
+    let list_json: serde_json::Value = serde_json::from_slice(&list).unwrap();
+    let blocked_json: serde_json::Value = serde_json::from_slice(&blocked).unwrap();
+    assert_eq!(list_json.as_array().unwrap().len(), 4);
+    assert_eq!(blocked_json.as_array().unwrap().len(), 1);
+    assert!(beads.claim("/demo/acme-api", "acme-102").is_some());
+    beads.delete("/demo/acme-api", "acme-104");
+    assert_eq!(journal.deliveries_of(Effect::BeadsAction).len(), 2);
+}
+
+#[test]
+fn demo_traces_seed_writes_claude_and_codex_jsonl() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let projects_dir = dir.path().join("projects");
+    let projects = vec!["acme-api".to_owned(), "acme-web".to_owned()];
+    traces::seed(&home, &projects_dir, &projects).unwrap();
+    let claude = home
+        .join(".claude")
+        .join("projects")
+        .join("-demo-acme-api")
+        .join("demo-claude-00.jsonl");
+    assert!(claude.is_file());
+    let text = std::fs::read_to_string(&claude).unwrap();
+    assert!(text.ends_with('\n'));
+    for line in text.lines() {
+        let parsed: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert!(parsed["timestamp"].is_string());
+    }
+}
+
+#[test]
+fn manual_clock_set_state_stats_and_toml_scenarios_work() {
+    let toml_text = r#"
+name = "custom-shot"
+seed = 123
+tps = 30
+failing_pr_checks = true
+
+[[hosts]]
+name = "demo-studio"
+
+[[hosts.projects]]
+name = "acme-api"
+
+[[hosts.projects.agents]]
+kind = "claude"
+task = "Inspect burst window"
+state = "blocked"
+chat = false
+"#;
+    let parsed = ScenarioFile::from_toml(toml_text).unwrap();
+    assert_eq!(parsed.name, "custom-shot");
+    assert!(parsed.failing_pr_checks);
+    assert_eq!(parsed.hosts.len(), 1);
+
+    let dir = tempfile::tempdir().unwrap();
+    let opts = LaunchOptions {
+        preset: Preset::Starter,
+        scenario: Some("pr-failing-checks".to_owned()),
+        seed: 7,
+        hosts: None,
+        agents: None,
+        tps: Some(20),
+        clock: ClockMode::Manual,
+        bare: true,
+    };
+    let (scenes, failing) = Preset::resolve(&opts).unwrap();
+    assert!(failing);
+    assert_eq!(scenes.len(), 1);
+
+    let host = Host {
+        name: scenes[0].host().to_owned(),
+        scene: scenes[0].clone(),
+        projects: dir.path().join(scenes[0].host()),
+        chats: None,
+    };
+    let server = Server::new_with_options(&host, Journal::default(), &opts).unwrap();
+    assert_eq!(server.stats().ticks, 0);
+    assert_eq!(server.tick(3), 3);
+    assert_eq!(server.stats().ticks, 3);
+    let matched = server.set_agent_state("all", AgentState::Failed);
+    assert!(matched >= 1);
+
+    let scaled = LaunchOptions {
+        hosts: Some(3),
+        agents: Some(9),
+        seed: 42,
+        ..Default::default()
+    };
+    let (s1, _) = Preset::resolve(&scaled).unwrap();
+    let (s2, _) = Preset::resolve(&scaled).unwrap();
+    assert_eq!(s1, s2, "same seed must produce identical scenarios");
+    assert_eq!(s1.len(), 3);
 }
