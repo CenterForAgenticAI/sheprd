@@ -12,6 +12,9 @@ on:
     paths:
       - 'android/**'
       - '!android/**/*.md'
+      - 'android/PlayStore/**'
+      - 'website/site/privacy/index.html'
+      - 'website/site/support/index.html'
       # Shared daemon wire fixtures and relay test vectors verified by Kotlin tests.
       - 'crates/sheprd-remote-control/src/native.rs'
       - 'crates/sheprd-remote-control/src/native/**'
@@ -26,6 +29,9 @@ on:
     paths:
       - 'android/**'
       - '!android/**/*.md'
+      - 'android/PlayStore/**'
+      - 'website/site/privacy/index.html'
+      - 'website/site/support/index.html'
       - 'crates/sheprd-remote-control/src/native.rs'
       - 'crates/sheprd-remote-control/src/native/**'
       - 'crates/sheprd-remote-control/src/control/fleet.rs'

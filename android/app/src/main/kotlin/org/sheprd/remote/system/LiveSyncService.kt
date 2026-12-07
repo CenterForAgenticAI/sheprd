@@ -33,9 +33,11 @@ class LiveSyncService : Service() {
         }
         try {
             ServiceCompat.startForeground(this, SERVICE_NOTIFICATION_ID, notif, fgsType)
+            isRunning = true
         } catch (_: IllegalStateException) {
             // Android 12+ throws ForegroundServiceStartNotAllowedException (a subclass of
             // IllegalStateException) if the app transitioned to background before startForeground.
+            isRunning = false
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -45,7 +47,13 @@ class LiveSyncService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         // Android 15 (targetSdk 35) enforces a 6-hour limit on dataSync foreground services and
         // throws RemoteServiceException unless the service stops itself in onTimeout.
+        isRunning = false
         stopSelf(startId)
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -53,17 +61,25 @@ class LiveSyncService : Service() {
     companion object {
         private const val SERVICE_NOTIFICATION_ID = 4150
 
-        fun setRunning(context: Context, enabled: Boolean) {
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        fun setRunning(context: Context, enabled: Boolean): Boolean {
             val intent = Intent(context, LiveSyncService::class.java)
             if (!enabled) {
+                isRunning = false
                 context.stopService(intent)
-                return
+                return true
             }
-            try {
+            return try {
                 ContextCompat.startForegroundService(context, intent)
+                true
             } catch (_: IllegalStateException) {
                 // Covers ForegroundServiceStartNotAllowedException (subclass of
                 // IllegalStateException on API 31+) if invoked while backgrounded.
+                isRunning = false
+                false
             }
         }
     }

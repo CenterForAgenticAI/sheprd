@@ -53,7 +53,8 @@ declares `android.permission.FOREGROUND_SERVICE_DATA_SYNC`.
 - **Camera (`CAMERA`):** Optional (`android:required="false"`). Used to scan the pairing QR
   code shown on the user's desktop Sheprd window and to attach photos to a chat.
 - **Microphone (`RECORD_AUDIO`):** Optional (`android:required="false"`). Used for
-  on-device voice dictation and spoken commands when the user taps the microphone button.
+  voice dictation and spoken commands via Android's configured system speech recognizer when
+  the user taps the microphone button.
 - **Bluetooth (`BLUETOOTH_SCAN` with `neverForLocation`, `BLUETOOTH_CONNECT`):** Optional
   (`android:required="false"`). Used for nearby pairing with a desktop computer and optional
   desk-presence detection. Never used for location.

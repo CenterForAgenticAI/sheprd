@@ -44,7 +44,7 @@
 
   <h2>What stays on your phone</h2>
   <ul>
-    <li>The computers you paired: their names, addresses, and certificate fingerprints, stored in iOS Keychain or Android Keystore-backed app storage. The key that proves your phone is yours is generated in the Secure Enclave (iOS) or hardware-backed Android Keystore (StrongBox/TEE) and never leaves the device.</li>
+    <li>The computers you paired: their names, addresses, and certificate fingerprints, stored in iOS Keychain or Android app-private sandboxed storage (excluded from Android cloud backups via <code>allowBackup="false"</code>). On iOS, the key that proves your phone is yours is made in the Secure Enclave and never leaves it. On Android, the app generates a hardware-backed Android Keystore (StrongBox/TEE) key when supported, falling back to a software key stored in app-private storage if Keystore generation is unavailable.</li>
     <li>The last view of each computer and recent chats, so the app opens at once. It is stored protected by your device lock, excluded from cloud backups on Android (<code>allowBackup="false"</code>), and Settings &gt; Privacy &amp; Storage clears it. Unpairing a computer deletes its copy.</li>
     <li>Your settings, drafts, and text shortcuts.</li>
   </ul>
@@ -53,8 +53,8 @@
   <p>The app talks directly to Sheprd on the computers you paired, over your network, Tailscale, or a Sheprd relay. Prompts you send, answers to agents' questions, photos and files you attach, terminal input, and diagnostics you choose to send all go to that computer. When a relay carries the connection, it is end-to-end encrypted: the relay passes encrypted bytes and sees only the IP addresses, timing, and size of the traffic, and keeps no logs of them.</p>
 
   <h2>Optional voice services</h2>
-  <p>Built-in Apple speech (iOS) and Android on-device speech run on your device. When you choose a cloud voice or preview one, the app sends the text to ElevenLabs, OpenAI, Google (Gemini), Deepgram or OpenRouter using your own account. Spoken text can include chat titles, workspace names and task descriptions. OpenRouter routes synthesis to its model provider. The provider’s billing and data retention policies apply.</p>
-  <p>Your phone saves the active voice key in its device-only Keychain or Android Keystore-wrapped storage. When you approve pairing, the devices copy the active account across the authenticated connection if only one has a voice account. Disconnect removes the local copy. To invalidate all copies, revoke the key with the provider. If you choose Wispr Flow for dictation, its keyboard handles your audio under your Wispr settings.</p>
+  <p>On iOS, Apple speech runs on your device. On Android, spoken dictation uses the device's configured system speech recognizer (which runs on-device where supported, or through your device's configured speech recognition service under Android system settings). When you choose a cloud voice or preview one, the app sends the text to ElevenLabs, OpenAI, Google (Gemini), Deepgram or OpenRouter using your own account. Spoken text can include chat titles, workspace names and task descriptions. OpenRouter routes synthesis to its model provider. The provider’s billing and data retention policies apply.</p>
+  <p>Your phone saves the active voice key in its device-only Keychain (iOS) or app-private storage (Android). When you approve pairing, the devices copy the active account across the authenticated connection if only one has a voice account. Disconnect removes the local copy. To invalidate all copies, revoke the key with the provider. If you choose Wispr Flow for dictation, its keyboard handles your audio under your Wispr settings.</p>
 
   <h2>Notifications and the push relay</h2>
   <p>Apple Push Notification service (APNs) on iOS and Firebase Cloud Messaging (FCM) on Android deliver notifications for this app only when sent with Sheprd's push credentials, so pushes go through a small server we run, the push relay at push.sheprd.org. It is on by default, and you can turn it off in Settings &gt; Notifications &gt; Push Relay.</p>
@@ -69,7 +69,7 @@
   <h2>Permissions</h2>
   <ul>
     <li><strong>Camera:</strong> to scan a computer's pairing code, and to take photos you send to a chat.</li>
-    <li><strong>Microphone and speech recognition:</strong> for dictated prompts and spoken commands, transcribed on your phone by the built-in recognizer.</li>
+    <li><strong>Microphone and speech recognition:</strong> for dictated prompts and spoken commands, transcribed by Apple's on-device recognizer on iOS or the device's configured system speech recognizer on Android.</li>
     <li><strong>Bluetooth and local network:</strong> to find and pair your computers nearby, and, if you turn on presence, to tell them you are at the desk. On Android, Bluetooth scanning is declared <code>neverForLocation</code> and never collects location data.</li>
     <li><strong>Face ID / Biometrics:</strong> before a chat may run every tool without asking, or to unlock the app when Biometric App Lock is enabled.</li>
     <li><strong>Notifications &amp; optional background live sync:</strong> for questions, finished turns, and errors from your agents, plus an optional user-enabled foreground sync notification on Android for live agent progress.</li>

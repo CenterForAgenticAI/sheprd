@@ -20,7 +20,7 @@ read it.
 | Category | Data type | Collected | Shared | Optional | Purpose |
 | --- | --- | --- | --- | --- | --- |
 | Device or other IDs | Device or other IDs (FCM registration token) | Yes | No | Yes (can disable Push Relay in Settings) | App functionality |
-| Audio / Messages (optional) | Other user-generated text sent to user-selected cloud voice provider | Yes (only if user enables a cloud voice provider) | No | Yes (off by default; on-device Android speech is default) | App functionality |
+| Audio / Messages (optional) | Voice dictation audio processed by Android's configured system speech recognizer (may use the user's configured speech service if not on-device), or text sent to a user-selected cloud TTS provider | Yes (only when user taps Voice dictation or enables a cloud voice provider) | No | Yes (off by default; user-initiated) | App functionality |
 | Everything else (Location, Personal info, Financial, Health, Photos/Videos, Contacts, App activity, Diagnostics) | — | No | No | — | — |
 
 ### Notes for Reviewers

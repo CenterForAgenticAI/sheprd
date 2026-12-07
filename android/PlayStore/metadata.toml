@@ -28,7 +28,7 @@ ANSWER FROM THE LOCK SCREEN
 End-to-end encrypted push notifications and optional ongoing Live Progress notifications show what each agent is doing and let you allow, deny, or reply directly from the notification shade.
 
 READ, REPLY, AND SPEAK
-Open any chat to read the full conversation, inspect sub-agents and plans, attach photos, and send the next prompt. Use on-device voice dictation or spoken commands, or switch between clean system typefaces and bundled coding fonts like Fira Code and Monaspace.
+Open any chat to read the full conversation, inspect sub-agents and plans, attach photos, and send the next prompt. Use voice dictation or spoken commands, or switch between clean system typefaces and bundled coding fonts like Fira Code and Monaspace.
 
 TERMINALS IN YOUR POCKET
 Open an always-dark ANSI terminal tab with pinch-to-zoom, swipe history scroll, and a customizable two-row key bar for Control, Alt, Escape, Tab, and arrows.
@@ -37,7 +37,7 @@ WORKSPACES, DIFFS, AND PULL REQUESTS
 Browse each computer's repositories and worktrees, inspect uncommitted and branch diffs, follow pull requests and issues, and check CI logs from your phone or tablet.
 
 PRIVATE BY DESIGN
-Sheprd talks directly to your own computers over your local network, Tailscale, or an end-to-end encrypted Noise + ML-KEM-768 relay tunnel. Nothing runs on your phone, there is no Sheprd account, there are no ads or analytics, and hardware-backed Android Keystore keys protect your paired connections.
+Sheprd talks directly to your own computers over your local network, Tailscale, or an end-to-end encrypted Noise + ML-KEM-768 relay tunnel. Nothing runs on your phone, there is no Sheprd account, there are no ads or analytics, and Android Keystore-backed keys (where supported) protect your paired connections.
 
 Requires Sheprd on a Mac, Linux, or Windows computer (free at sheprd.org). No computer handy? Tap Explore the Demo on the first screen to try chats, diffs, pull requests, and terminals with sample data.
 """
