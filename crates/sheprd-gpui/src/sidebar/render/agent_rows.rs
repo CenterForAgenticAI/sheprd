@@ -193,8 +193,15 @@ impl SheprdWindow {
         let name = tab_name.as_deref().unwrap_or(agent_name);
         let pane = agent.pane().filter(|pane| pane != name);
         let place = (!nested).then(|| agent.place()).flatten();
-        let status = status_text(agent.status());
-        let state = agent.state_label(&status);
+        // Working while its chat still runs something after the turn; the
+        // integration's own words name the status the daemon reported.
+        let shown = self.listed_status(index, &agent);
+        let status = status_text(shown);
+        let state = if shown == agent.status() {
+            agent.state_label(&status)
+        } else {
+            std::borrow::Cow::Borrowed(status.as_str())
+        };
         let spoken = crate::sidebar::accessibility::agent_name(
             agent_name,
             pane.as_deref(),
@@ -249,7 +256,7 @@ impl SheprdWindow {
                 key: format!("agent-{id}"),
                 name,
                 icon,
-                status: agent.status(),
+                status: shown,
                 place,
                 pane,
                 status_text: self

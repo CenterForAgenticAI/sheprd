@@ -504,6 +504,13 @@ impl Auth {
         }
     }
     pub fn poll(&mut self) -> bool {
+        self.poll_showing_quota(true)
+    }
+
+    /// [`Self::poll`], where the quota's counts matter only while `shown`:
+    /// they move with every request, and each change redraws the window.
+    /// Gaining, losing, or waiting out a depleted quota always counts.
+    pub fn poll_showing_quota(&mut self, shown: bool) -> bool {
         let store = self.store;
         let account = self.account.clone();
         let changed = self.poll_with_store(move |token| save(token, store, &account));
@@ -525,7 +532,12 @@ impl Auth {
             .and_then(|quota| quota.retry_after(chrono::Utc::now()))
             .map(|wait| wait.as_secs().div_ceil(60).max(1));
         let previous_minutes = std::mem::replace(&mut self.quota_minutes, minutes);
-        changed || previous != self.quota || previous_minutes != minutes
+        let quota = if shown {
+            previous != self.quota
+        } else {
+            previous.is_some() != self.quota.is_some()
+        };
+        changed || quota || previous_minutes != minutes
     }
 
     pub fn quota(&self) -> Option<crate::quota::Quota> {

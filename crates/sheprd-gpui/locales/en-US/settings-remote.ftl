@@ -111,7 +111,6 @@ settings-remote-pair-connected = { $count ->
     } Scan a code with another phone's camera to add it.
 settings-remote-pair-button = Pair device…
 settings-remote-pair-no-window = Open a Sheprd window to pair a device.
-settings-remote-pair-dialog-open = Close the open dialog, then pair the device.
 
 settings-remote-history-reload-failed = Saved; host daemon reload not queued: { $error }
 

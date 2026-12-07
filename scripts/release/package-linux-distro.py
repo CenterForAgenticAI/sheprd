@@ -22,7 +22,7 @@ ARCHES = {"x86_64-unknown-linux-gnu": "amd64", "aarch64-unknown-linux-gnu": "arm
 # (nfpm packager, published extension)
 FORMATS = (("deb", "deb"), ("rpm", "rpm"), ("archlinux", "pkg.tar.zst"))
 TREE = {
-    "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd",
+    "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd", "bin/sheprd-notify",
     *(f"bin/{prefix}-{helper}" for prefix in ("sheprd", "herdr")
       for helper in ("acp", "automate", "nearby", "remote-control")),
     "share/applications/org.sheprd.Sheprd.desktop",
@@ -39,14 +39,17 @@ TREE = {
 DEPENDS = {
     "deb": ["libc6 (>= 2.39)", "libgcc-s1", "libasound2t64 | libasound2", "libfreetype6", "libfontconfig1",
             "libxcb1", "libxkbcommon0", "libxkbcommon-x11-0", "libwayland-client0", "libvulkan1",
+            "libgtk-3-0t64 | libgtk-3-0", "libwebkit2gtk-4.1-0", "libsoup-3.0-0",
             "wl-clipboard", "xclip"],
     # Soname requirements resolve on any RPM distribution, not only Fedora.
     "rpm": ["libc.so.6(GLIBC_2.39)(64bit)", *(f"{soname}()(64bit)" for soname in (
         "libgcc_s.so.1", "libasound.so.2", "libfreetype.so.6", "libfontconfig.so.1", "libxcb.so.1",
         "libxkbcommon.so.0", "libxkbcommon-x11.so.0", "libwayland-client.so.0",
-        "libvulkan.so.1")), "wl-clipboard", "xclip"],
+        "libvulkan.so.1", "libgtk-3.so.0", "libgdk-3.so.0", "libwebkit2gtk-4.1.so.0",
+        "libsoup-3.0.so.0")), "wl-clipboard", "xclip"],
     "archlinux": ["glibc>=2.39", "gcc-libs", "alsa-lib", "freetype2", "fontconfig", "libxcb", "libxkbcommon",
-                  "libxkbcommon-x11", "wayland", "vulkan-icd-loader", "wl-clipboard", "xclip"],
+                  "libxkbcommon-x11", "wayland", "vulkan-icd-loader", "gtk3", "webkit2gtk-4.1", "libsoup3",
+                  "wl-clipboard", "xclip"],
 }
 RECOMMENDS = {
     "deb": ["mesa-vulkan-drivers | vulkan-icd", "fonts-dejavu-core"],

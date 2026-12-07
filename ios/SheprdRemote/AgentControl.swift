@@ -100,7 +100,7 @@ final class AgentControl {
 
     /// Does what `computer`'s agent asked and answers it.
     func perform(_ id: UInt64, _ command: AgentCommand, from computer: Computer, model: AppModel) {
-        let answer = { (outcome: AgentOutcome) in model.fleet.driven(id, outcome, device: computer.device) }
+        let answer = { (outcome: AgentOutcome) in _ = model.fleet.driven(id, outcome, device: computer.device) }
         guard allows(computer) else { return answer(.refused(.off)) }
         let locked = LockState.shared.hidesNames
         switch command {
@@ -108,6 +108,23 @@ final class AgentControl {
             answer(.done(state(for: computer, model: model)))
         case .unknown:
             answer(.refused(.other))
+        // Retrying shows nothing, so it is allowed behind the lock too;
+        // there a name is not looked up, so the answer never says which
+        // computers are paired: every link not online retries instead.
+        case let .retry(name):
+            var device: String?
+            if let name, !locked {
+                guard let named = Self.device(named: name, model: model) else { return answer(.refused(.notFound)) }
+                device = named
+            }
+            log.notice("an agent on \(computer.name, privacy: .public) asked to retry links")
+            if !locked {
+                banner = Banner(computer: model.displayName(computer), text: "Reconnecting, asked by an agent on \(model.displayName(computer))", note: false)
+            }
+            // Answered first: restarting the asking computer's own link
+            // would drop the answer.
+            let reply = model.fleet.driven(id, .done(state(for: computer, model: model)), device: computer.device)
+            model.fleet.retry(only: device, after: reply)
         case _ where locked:
             answer(.refused(.locked))
         case .clearGuide:
@@ -171,6 +188,10 @@ final class AgentControl {
             #else
             answer(.refused(.other))
             #endif
+        case let .links(name):
+            guard let links = Self.links(name, asking: computer.device, model: model) else { return answer(.refused(.notFound)) }
+            log.notice("an agent on \(computer.name, privacy: .public) read the links")
+            answer(.links(links))
         case let .open(screen):
             guard open(screen, on: computer.device, model: model) else { return answer(.refused(.notFound)) }
             log.notice("an agent on \(computer.name, privacy: .public) opened \(String(describing: screen), privacy: .public)")
@@ -262,6 +283,11 @@ final class AgentControl {
             guard Self.lists(workspace, on: device, fleet: model.fleet) else { return false }
             model.pendingTab = .home
             model.pendingWorkspace = WorkspaceKey(device: device, workspace: workspace)
+        case let .computer(name):
+            guard let shown = Self.device(named: name, model: model) else { return false }
+            // Before the tab, whose change clears an iPad's workspace sheet.
+            model.pendingComputer = shown
+            model.pendingTab = .workspaces
         }
         return true
     }
@@ -283,7 +309,7 @@ final class AgentControl {
             lists(workspace, on: device, fleet: fleet) ? .workspace(WorkspaceKey(device: device, workspace: workspace)) : nil
         case let .changes(workspace):
             lists(workspace, on: device, fleet: fleet) ? .changes(WorkspaceKey(device: device, workspace: workspace)) : nil
-        case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace: nil
+        case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace, .computer: nil
         }
     }
 
@@ -295,10 +321,13 @@ final class AgentControl {
         if let item = fleet.chatItems.first(where: { $0.computer.device == device && ScreenLink.pane($0.chat.pane, isNamed: pane) }) {
             return .chat(PaneKey(device: device, pane: item.chat.pane), title: item.chat.title)
         }
-        let terminal = fleet.terminalItems.first { item in
-            item.computer.device == device && item.agent?.pane.map { ScreenLink.pane($0, isNamed: pane) } == true
+        for item in fleet.terminalItems where item.computer.device == device {
+            if let listed = item.terminal.panes.first(where: { ScreenLink.pane($0.pane, isNamed: pane) }),
+               item.terminal.opensAsChat(pane: listed.pane) {
+                let title = item.agent?.pane == listed.pane ? item.title : (listed.label ?? item.terminal.label)
+                return .chat(PaneKey(device: device, pane: listed.pane), title: title)
+            }
         }
-        if case let .chat(key, title)? = terminal?.route { return .chat(key, title: title) }
         return nil
     }
 
@@ -343,7 +372,8 @@ final class AgentControl {
 
     static func showsOnly(_ screen: AgentScreen?, device: String, paired: [String]) -> Bool {
         switch screen {
-        case nil: false
+        // A computer's page may be another's.
+        case nil, .computer: false
         case .chat, .term, .workspace, .changes: true
         case .home, .workspaces, .pullRequests, .settings, .settingsPage, .newWorkspace:
             paired.allSatisfy { $0 == device }

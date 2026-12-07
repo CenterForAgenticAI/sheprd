@@ -13,6 +13,7 @@ use crate::{
 };
 use sheprd_remote_control::control::phone::{Command, Outcome, Phone, PhoneState, Refusal, Screen};
 
+mod links;
 mod luau;
 
 pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<Output> {
@@ -103,6 +104,12 @@ pub(super) fn phone(command: PhoneCommand, context: &Context) -> crate::Result<O
                 ),
                 Asked::Paste,
             )
+        }
+        PhoneCommand::Links { device, computer } => {
+            (drive(device, Command::Links { computer }), Asked::Links)
+        }
+        PhoneCommand::Retry { device, computer } => {
+            (drive(device, Command::Retry { computer }), Asked::Retry)
         }
         PhoneCommand::Open { device, target } => {
             let command = open(target, context)?;
@@ -199,6 +206,8 @@ pub(super) enum Asked {
     Open,
     Show,
     Paste,
+    Links,
+    Retry,
 }
 
 const NO_PHONE: &str = "No phone that lets agents open screens is connected: the Sheprd app must be open on it, with Let agents open screens on for this computer";
@@ -232,6 +241,7 @@ pub(super) fn output(answer: &Answer, asked: Asked) -> crate::Result<Output> {
         Outcome::Luau { .. } | Outcome::Snapshot { .. } => {
             Output::data(format!("Done on {}", phone.name), answer)
         }
+        Outcome::Links { links } => Output::data(links::text(phone, links), answer),
     }
 }
 
@@ -240,12 +250,13 @@ fn done(phone: &Phone, state: &PhoneState, asked: Asked) -> String {
     match asked {
         Asked::Show => format!("Shown on {name}"),
         Asked::Paste => format!("Copied to {name}'s clipboard"),
+        Asked::Retry => format!("{name} is reconnecting; see phone links in a few seconds"),
         _ if state.locked => format!("{name} is locked"),
         Asked::Open => match &state.screen {
             Some(screen) => format!("{name} shows {}", label(screen)),
             None => format!("Opened on {name}"),
         },
-        Asked::State | Asked::Phones => match &state.screen {
+        Asked::State | Asked::Phones | Asked::Links => match &state.screen {
             Some(screen) => format!("{name} shows {}", label(screen)),
             None => format!("{name} shows another computer's screen, or a form"),
         },
@@ -256,9 +267,11 @@ fn refused(phone: &Phone, reason: Refusal) -> String {
     let name = &phone.name;
     match reason {
         Refusal::Locked => format!("{name} is locked; its person unlocks the app first"),
-        Refusal::NotFound => format!("{name} does not list that yet; try again in a moment"),
+        Refusal::NotFound => format!(
+            "{name} does not list that yet (a pane, workspace, or paired computer); try again in a moment"
+        ),
         Refusal::Off => format!("{name} no longer lets agents on this computer open screens"),
-        Refusal::Other => format!("{name} refused"),
+        Refusal::Other => format!("{name} refused; its app may be too old for this command"),
     }
 }
 
@@ -275,6 +288,7 @@ pub(super) fn label(screen: &Screen) -> String {
         Screen::Term { pane } => format!("terminal {pane}"),
         Screen::Workspace { workspace } => format!("workspace {workspace}"),
         Screen::Changes { workspace } => format!("the changes of workspace {workspace}"),
+        Screen::Computer { computer } => format!("the page of computer {computer}"),
     }
 }
 

@@ -53,6 +53,18 @@ pub(crate) fn keeper(
     Some(Box::new(keeper))
 }
 
+/// Held for the life of a chat that a tmux pane could reopen, before its
+/// agent starts: refuses while the pane's previous chat or agent runs.
+pub(crate) fn tmux_guard(options: &crate::cli::Options) -> anyhow::Result<Option<std::fs::File>> {
+    #[cfg(feature = "tmux")]
+    return tmux::guard(&options.agent, options.attach);
+    #[cfg(not(feature = "tmux"))]
+    {
+        let _ = options;
+        Ok(None)
+    }
+}
+
 /// A detached view or a failed agent is not a request to forget continuity.
 pub(crate) fn expected_end(input: &crate::session::Input) -> bool {
     matches!(

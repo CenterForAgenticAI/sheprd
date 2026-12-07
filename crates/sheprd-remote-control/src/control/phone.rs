@@ -12,8 +12,10 @@
 
 use crate::control::DeviceId;
 
+mod links;
 mod luau;
 mod settings;
+pub use links::{Attempt, AttemptResult, Link, LinkStatus};
 pub use luau::{
     LuauReport, MAX_LUAU_BYTES, MAX_LUAU_FILES, MAX_REPORT_LINES, valid_files, valid_path,
     valid_screen,
@@ -66,6 +68,11 @@ pub enum Screen {
     Changes {
         workspace: String,
     },
+    /// A paired computer's page, with how the phone reaches it, by the
+    /// name the phone shows or its device id there.
+    Computer {
+        computer: String,
+    },
 }
 
 impl Screen {
@@ -74,6 +81,7 @@ impl Screen {
         match self {
             Self::Chat { pane } | Self::Term { pane } => valid_id(pane),
             Self::Workspace { workspace } | Self::Changes { workspace } => valid_id(workspace),
+            Self::Computer { computer } => valid_id(computer),
             Self::Home
             | Self::Workspaces
             | Self::PullRequests
@@ -151,6 +159,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<String>,
     },
+    /// How the phone reaches each paired computer, or only `computer` in
+    /// full: its addresses' last tries and recent link log.
+    Links {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
+    /// The phone retries its links now, every one not online, or only
+    /// `computer`'s.
+    Retry {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
 }
 
 /// What the daemon tells a phone to do, on the live socket as
@@ -195,6 +215,15 @@ pub enum Drive {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from: Option<Screen>,
     },
+    /// The phone answers with [`Outcome::Links`].
+    Links {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
+    Retry {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
 }
 
 /// What the phone shows, as it reports it.
@@ -231,6 +260,10 @@ pub enum Outcome {
     Snapshot {
         upload: String,
     },
+    /// How the phone reaches its computers, cut to fit the live socket.
+    Links {
+        links: Vec<Link>,
+    },
 }
 
 /// Why a phone did not do what it was told.
@@ -239,7 +272,8 @@ pub enum Outcome {
 pub enum Refusal {
     /// Its app is locked.
     Locked,
-    /// It knows no such pane or workspace of this computer yet.
+    /// It knows no such pane or workspace of this computer yet, or no
+    /// paired computer by that name.
     NotFound,
     /// Its person turned agents off for this computer.
     Off,

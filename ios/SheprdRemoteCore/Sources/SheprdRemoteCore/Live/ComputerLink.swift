@@ -29,6 +29,8 @@ public enum LinkUpdate: Hashable, Sendable {
     /// Why each address failed, once as the link goes offline: the status
     /// keeps a short reason for the screen, and a retry says the same again.
     case unreachable([String])
+    /// How one address fares in the current race, as it happens.
+    case attempt(origin: String, AddressAttempt)
 }
 
 /// Failures the I/O closures report that change what the link does next.
@@ -193,6 +195,16 @@ public actor ComputerLink {
         wakeUp()
     }
 
+    /// Asked to reconnect, as an agent's `sheprd phone retry` does: leaves
+    /// an open socket, which can look open over a path that stopped
+    /// carrying traffic, and tries every address again now.
+    public func restart() {
+        guard let connection else { return networkChanged() }
+        attempt = 0
+        retryNow = true
+        connection.close()
+    }
+
     /// A call to `origin` that began at `started` got no answer. A socket
     /// over a path that stopped carrying traffic can look open for a minute
     /// or more, so this leaves it and tries every address again. A failure
@@ -331,6 +343,8 @@ public actor ComputerLink {
         let candidates = origins
         let io = io
         let fingerprint = fingerprint
+        let continuation = continuation
+        for origin in candidates { continuation.yield(.attempt(origin: origin, .trying)) }
         return await withTaskGroup(of: Probe.self) { group in
             for (index, origin) in candidates.enumerated() {
                 group.addTask {
@@ -340,10 +354,16 @@ public actor ComputerLink {
                     do {
                         let answer = try await io.ping(origin)
                         guard Self.normalized(answer) == fingerprint else {
+                            continuation.yield(.attempt(origin: origin, .failed(AddressAttempt.anotherComputer)))
                             return .failed("\(origin): another computer answered")
                         }
+                        continuation.yield(.attempt(origin: origin, .answered))
                         return .found(origin)
                     } catch {
+                        // Lost the race to another address: nothing to say.
+                        if !Task.isCancelled {
+                            continuation.yield(.attempt(origin: origin, .failed(AddressAttempt.reason(error))))
+                        }
                         let summary = PathFailure.summary(error, after: ContinuousClock.now - started)
                         return .failed("\(origin): \(summary)")
                     }

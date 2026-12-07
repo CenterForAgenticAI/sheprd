@@ -28,3 +28,13 @@ fn this_process_is_read_and_stable() {
     assert_eq!(local_identity(pid), Some(first));
     assert!(first.started > 0);
 }
+
+#[test]
+fn the_terminals_foreground_group_is_the_eighth_stat_field() {
+    let stat = "123 (zsh) S 1 123 123 34816 4567 4194304 0 0 0 0\n";
+    assert_eq!(parse_foreground_group(stat), Some(4567));
+    // No controlling terminal.
+    let stat = "123 (daemon) S 1 123 123 0 -1 4194304 0 0 0 0\n";
+    assert_eq!(parse_foreground_group(stat), None);
+    assert_eq!(parse_foreground_group("123 (cut"), None);
+}

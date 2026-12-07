@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.launch
 import org.sheprd.model.PaneKey
 import org.sheprd.model.WorkspaceKey
+import org.sheprd.remote.data.AgentDriver
 import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.system.BiometricGuard
 import org.sheprd.remote.ui.chat.ChatScreen
@@ -128,6 +129,7 @@ fun RootScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP && settings.requireBiometricLock) {
                 unlocked = false
+                fleet.driver.unlocked = false
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -140,6 +142,15 @@ fun RootScreen(
 
     fun pop() {
         if (detailStack.isNotEmpty()) detailStack = detailStack.dropLast(1)
+    }
+
+    // What agents driving this app (`sheprd phone`) may know of, and the computer pages they open.
+    LaunchedEffect(unlocked) { fleet.driver.unlocked = unlocked }
+    LaunchedEffect(tab, detailStack) { fleet.driver.front = agentFront(tab, detailStack.lastOrNull()) }
+    LaunchedEffect(fleet) {
+        fleet.driver.opens.collect { device ->
+            if (detailStack.lastOrNull() != DetailRoute.Computer(device)) push(DetailRoute.Computer(device))
+        }
     }
 
     LaunchedEffect(state.notice) {
@@ -365,6 +376,26 @@ fun RootScreen(
     newProjectDevice?.let { dev ->
         NewProjectSheet(fleet = fleet, device = dev, onDismiss = { newProjectDevice = null })
     }
+}
+
+/** The screen in front, as an agent driving this app reads it. */
+private fun agentFront(tab: RootTab, detail: DetailRoute?): AgentDriver.Front = when (detail) {
+    null -> AgentDriver.Front(
+        AgentDriver.tabScreen(
+            when (tab) {
+                RootTab.HOME -> "home"
+                RootTab.WORKSPACES -> "workspaces"
+                RootTab.PRS -> "pull_requests"
+                RootTab.SETTINGS -> "settings"
+            },
+        ),
+    )
+    // Another computer hears nothing of which computer's page is open.
+    is DetailRoute.Computer -> AgentDriver.Front(AgentDriver.computerScreen(detail.device), detail.device)
+    is DetailRoute.Chat -> AgentDriver.paneScreen("chat", "pane", detail.key.pane, detail.key.device)
+    is DetailRoute.Term -> AgentDriver.paneScreen("term", "pane", detail.key.pane, detail.key.device)
+    is DetailRoute.Workspace -> AgentDriver.paneScreen("workspace", "workspace", detail.key.workspace, detail.key.device)
+    is DetailRoute.Changes -> AgentDriver.paneScreen("changes", "workspace", detail.key.workspace, detail.key.device)
 }
 
 @Composable

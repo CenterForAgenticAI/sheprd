@@ -459,6 +459,7 @@ fn gauge(value: f32, warn: f32, height: f32, theme: &Theme) -> Div {
 pub(super) fn details(reading: &Reading, host: &Host) -> String {
     let mut lines = vec![match host {
         Host::Local => fl!("system-load-this-machine"),
+        Host::Demo => fl!("system-load-demo"),
         Host::Ssh(target) => target.clone(),
         Host::Wsl(distro) => fl!("system-load-wsl", distro = distro.as_str()),
         #[cfg(feature = "azure")]

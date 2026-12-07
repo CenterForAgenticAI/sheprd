@@ -13,6 +13,7 @@ pub(crate) struct Stores {
     app_rename: crate::app_rename::AppRename,
     browser_tabs: crate::browser::Store,
     cached_checkouts: crate::core_terminals::CachedCheckouts,
+    capacity: crate::capacity::Capacity,
     chat_drafts: crate::chat::drafts::Drafts,
     chat_modes: crate::chat::modes::Remembered,
     dispatch_history: crate::dispatch::History,
@@ -59,6 +60,7 @@ impl Stores {
             app_rename: read(personal, crate::app_rename::AppRename::load),
             browser_tabs,
             cached_checkouts: read(personal, crate::core_terminals::CachedCheckouts::load),
+            capacity: read(personal, crate::capacity::Capacity::load),
             chat_drafts: read(personal, crate::chat::drafts::Drafts::load),
             chat_modes: read(personal, crate::chat::modes::Remembered::load),
             dispatch_history: read(personal, crate::dispatch::History::load),
@@ -93,6 +95,7 @@ impl Stores {
         }
         self.browser_tabs.install(cx);
         self.cached_checkouts.install(cx);
+        self.capacity.install(cx);
         self.group_layouts.install(cx);
         self.worktree_notes.install(cx);
         self.review_viewed.install(cx);

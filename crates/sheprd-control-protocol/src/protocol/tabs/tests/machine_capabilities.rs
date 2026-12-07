@@ -97,7 +97,12 @@ fn agent_info_falls_back_to_macos_permissions_when_capabilities_absent() {
 
 #[test]
 fn guest_os_and_arch_names_and_parsers_match() {
-    for os in [GuestOs::Macos, GuestOs::Linux] {
+    for os in [
+        GuestOs::Custom,
+        GuestOs::Linux,
+        GuestOs::Macos,
+        GuestOs::Windows,
+    ] {
         assert_eq!(GuestOs::parse(os.name()), Some(os));
         assert_eq!(
             serde_json::to_string(&os).unwrap(),
@@ -105,6 +110,7 @@ fn guest_os_and_arch_names_and_parsers_match() {
         );
     }
     assert_eq!(GuestOs::parse("mac"), Some(GuestOs::Macos));
+    assert_eq!(GuestOs::parse("win"), Some(GuestOs::Windows));
     assert_eq!(GuestOs::parse("dos"), None);
 
     for arch in [GuestArch::Arm64, GuestArch::X86_64] {
@@ -117,4 +123,21 @@ fn guest_os_and_arch_names_and_parsers_match() {
     assert_eq!(GuestArch::parse("aarch64"), Some(GuestArch::Arm64));
     assert_eq!(GuestArch::parse("amd64"), Some(GuestArch::X86_64));
     assert_eq!(GuestArch::parse("mips"), None);
+}
+
+#[test]
+fn kvm_guest_capabilities_round_trip() {
+    for caps in [
+        MachineCapabilities::linux_kvm(),
+        MachineCapabilities::windows_kvm(),
+        MachineCapabilities::custom_kvm(),
+    ] {
+        assert!(caps.graceful_shutdown);
+        assert!(!caps.save_restore);
+        let wire = serde_json::to_string(&caps).unwrap();
+        assert_eq!(
+            serde_json::from_str::<MachineCapabilities>(&wire).unwrap(),
+            caps
+        );
+    }
 }

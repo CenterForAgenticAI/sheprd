@@ -90,9 +90,9 @@ impl TypedFrom {
         origin
     }
 
-    /// A phone's prompt typed at `origin`: [`Self::authenticated`], and
-    /// spoken when the phone says so, the one part of its `claimed` origin
-    /// only it can know.
+    /// A phone's prompt typed at `origin`: [`Self::authenticated`], spoken
+    /// when the phone says so, and showing suggestions when it says it
+    /// does: the parts of its `claimed` origin only it can know.
     pub(crate) fn prompt(
         origin: Origin,
         claimed: Option<&Origin>,
@@ -100,6 +100,7 @@ impl TypedFrom {
     ) -> Origin {
         let mut origin = Self::authenticated(origin, device);
         origin.spoken = claimed.is_some_and(|claimed| claimed.spoken);
+        origin.suggests = claimed.is_some_and(|claimed| claimed.suggests);
         origin
     }
 }

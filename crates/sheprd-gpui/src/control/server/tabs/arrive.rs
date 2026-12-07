@@ -294,11 +294,11 @@ pub(super) fn machine(
     if !key.0.is_local() {
         return incoming.respond(Response::error(
             ErrorCode::InvalidRequest,
-            "A virtual Mac runs on this computer; open it from a workspace on this computer",
+            "A virtual machine runs on this computer; open it from a workspace on this computer",
         ));
     }
     let resolved = std::rc::Rc::new(std::cell::RefCell::new(None));
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     {
         let ready = resolved.clone();
         let read = cx
@@ -309,7 +309,7 @@ pub(super) fn machine(
         })
         .detach();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         *resolved.borrow_mut() = Some(Ok::<_, crate::machine::Error>(name));
     }
@@ -322,7 +322,7 @@ pub(super) fn machine(
                 Ok(name) => name,
                 Err(error) => return Some(Response::error(ErrorCode::Failed, error.to_string())),
             };
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if let Err(error) = crate::machine::check_capacity(&name) {
                 return Some(Response::error(ErrorCode::Busy, error.to_string()));
             }
@@ -334,7 +334,7 @@ pub(super) fn machine(
             let _ = setup;
             let response =
                 background_tab(key.clone(), Location::Machine { name: name.clone() }, cx);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             if matches!(response, Response::Tab { .. }) {
                 crate::machine::start(&name, cx);
             }
@@ -422,10 +422,10 @@ pub(super) fn review(caller: &Caller, incoming: socket::Incoming, cx: &mut App) 
 
 pub(super) fn px0(caller: &Caller, incoming: socket::Incoming, cx: &mut App) {
     open_background(caller, incoming, cx, |view, index, workspace, cx| {
-        if !crate::browser::EMBEDDED || view.px0_root_at(index, workspace).is_none() {
+        if !crate::browser::embedded() || view.px0_root_at(index, workspace).is_none() {
             return Err(Response::error(
                 ErrorCode::Unsupported,
-                "px0 needs a local workspace and embedded pages (macOS or Windows)",
+                "px0 needs a local workspace and embedded pages (macOS, Windows, or Linux on X11)",
             ));
         }
         let scope = crate::browser::scope(&view.endpoints[index]);

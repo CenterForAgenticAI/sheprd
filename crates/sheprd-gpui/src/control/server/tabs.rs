@@ -88,7 +88,12 @@ pub(super) fn serve(
             machine_claims::serve(caller, op, incoming, cx);
         }
         TabOp::MachineList => machines::list(incoming, cx),
-        TabOp::MachineNew { name, image } => machines::new(&caller, name, image, incoming, cx),
+        TabOp::MachineNew {
+            name,
+            image,
+            os,
+            iso,
+        } => machines::new(&caller, name, image, os, iso, incoming, cx),
         TabOp::MachineSet {
             name,
             cpus,
