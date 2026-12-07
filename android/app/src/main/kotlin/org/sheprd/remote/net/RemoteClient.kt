@@ -25,6 +25,7 @@ import org.sheprd.model.Created
 import org.sheprd.model.FileDiff
 import org.sheprd.model.Fingerprint
 import org.sheprd.model.Home
+import org.sheprd.model.InstallLink
 import org.sheprd.model.MachineFrameResult
 import org.sheprd.model.NewChatRequest
 import org.sheprd.model.NewOptions
@@ -163,20 +164,59 @@ class RemoteClient(
         return sendBinary<Answer>("POST", "/api/chat/${seg(pane)}/upload", bytes, bearer, timeoutSec = 60).id
     }
 
-    suspend fun downloadSharedFile(fileId: String, destFile: File, bearer: String): File =
+    suspend fun downloadSharedFile(
+        fileId: String,
+        destFile: File,
+        bearer: String,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> },
+    ): File =
         withContext(Dispatchers.IO) {
+            destFile.parentFile?.mkdirs()
+            val partFile = File(destFile.parentFile, "${destFile.name}.part")
             val req = Request.Builder()
                 .url("$origin/api/v2/files/${seg(fileId)}")
                 .header("Authorization", "Bearer $bearer")
                 .build()
-            client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build().newCall(req).execute().use { res ->
-                if (!res.isSuccessful) throw RemoteStatusException(res.code, "Could not download file (HTTP ${res.code})")
-                res.body?.byteStream()?.use { input ->
-                    destFile.outputStream().use { output -> input.copyTo(output) }
-                } ?: error("Empty response body")
-                destFile
+            try {
+                client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build().newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) throw RemoteStatusException(res.code, "Could not download file (HTTP ${res.code})")
+                    val body = res.body ?: error("Empty response body")
+                    val total = body.contentLength()
+                    onProgress(0L, total)
+                    body.byteStream().use { input ->
+                        partFile.outputStream().use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var copied = 0L
+                            var lastReported = 0L
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                output.write(buffer, 0, read)
+                                copied += read
+                                if (copied - lastReported >= 64 * 1024L || (total > 0L && copied >= total)) {
+                                    lastReported = copied
+                                    onProgress(copied, total)
+                                }
+                            }
+                            onProgress(copied, total)
+                        }
+                    }
+                    if (destFile.exists()) destFile.delete()
+                    if (!partFile.renameTo(destFile)) {
+                        partFile.copyTo(destFile, overwrite = true)
+                        partFile.delete()
+                    }
+                    destFile
+                }
+            } catch (e: Exception) {
+                partFile.delete()
+                throw e
             }
         }
+
+    /** Opens a temporary 1-hour relay install link for a shared `.ipa` or `.apk`. */
+    suspend fun installLink(fileId: String, bearer: String): InstallLink =
+        send("GET", "/api/v2/files/${seg(fileId)}/install", bearer = bearer, timeoutSec = 25)
 
     suspend fun newOptions(bearer: String): NewOptions = send("GET", "/api/v2/new", bearer = bearer)
 

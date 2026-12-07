@@ -759,7 +759,7 @@ impl SheprdWindow {
         self.poll_copy_mode(window, cx);
         #[cfg(windows)]
         crate::taskbar::button::track(window);
-        #[cfg(any(target_os = "macos", windows))]
+        #[cfg(any(target_os = "macos", target_os = "linux", windows))]
         crate::app_badge::sync(window.window_handle().window_id(), &self.endpoints, cx);
         self.observe_agent_work(window, cx);
         self.cancel_stale_image();

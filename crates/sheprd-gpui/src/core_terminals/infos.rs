@@ -14,12 +14,30 @@ use std::{
 /// How often the list is read again.
 const EVERY: Duration = Duration::from_secs(2);
 
+/// How long a failed tmux probe suppresses automatic tmux selection before
+/// another probe may retry (so a transient SSH outage recovers after reconnect).
+const TMUX_FAILURE_TTL: Duration = Duration::from_secs(30);
+
 type Inventory = Result<Vec<TerminalInfo>, super::Error>;
 
 #[derive(Default)]
 struct Listed {
     core: Option<Inventory>,
     tmux: Option<Inventory>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TmuxState {
+    /// Tmux has not been probed on this host yet, or a prior failure expired.
+    #[default]
+    Unknown,
+    /// Tmux answered a probe or terminal start on this host.
+    Available,
+    /// A recent tmux probe or terminal start failed on this host. Automatic
+    /// selection skips tmux until the failure expires; explicit requests may retry.
+    Unavailable,
+    /// Tmux cannot run on this build or host transport (structural).
+    Unsupported,
 }
 
 #[derive(Default)]
@@ -34,7 +52,8 @@ pub(super) struct Infos {
     /// Lists read so far.
     lists: u64,
     core_read: Option<Instant>,
-    tmux_available: bool,
+    tmux_state: TmuxState,
+    tmux_failed_at: Option<Instant>,
     /// The list on its way, and when it was asked for.
     pending: Option<(Instant, Receiver<Listed>)>,
 }
@@ -88,18 +107,43 @@ impl Infos {
     }
 
     pub(super) fn tmux_available(&self) -> bool {
-        self.tmux_available
+        self.tmux_state == TmuxState::Available
+    }
+
+    pub(super) fn tmux_state(&self) -> TmuxState {
+        if self.tmux_state == TmuxState::Unavailable
+            && self
+                .tmux_failed_at
+                .is_some_and(|at| at.elapsed() >= TMUX_FAILURE_TTL)
+        {
+            return TmuxState::Unknown;
+        }
+        self.tmux_state
+    }
+
+    pub(super) fn set_tmux_state(&mut self, state: TmuxState) -> bool {
+        let was_available = self.tmux_available();
+        self.tmux_state = state;
+        self.tmux_failed_at = (state == TmuxState::Unavailable).then(Instant::now);
+        was_available != self.tmux_available()
     }
 
     /// Forgets a previous tmux reachability result once tmux is no longer
     /// being polled for this host, so a closed remote tmux session cannot
-    /// leave an unreachable machine appearing online.
+    /// leave an unreachable machine appearing online. Keeps unknown
+    /// availability separate from a confirmed failure.
     pub(super) fn clear_tmux_available(&mut self) -> bool {
-        std::mem::replace(&mut self.tmux_available, false)
+        if self.tmux_state == TmuxState::Available {
+            self.tmux_state = TmuxState::Unknown;
+            self.tmux_failed_at = None;
+            true
+        } else {
+            false
+        }
     }
 
     /// How many lists have been read; none means nothing is known yet.
-    #[cfg(any(target_os = "macos", windows, test))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
     pub(super) fn lists(&self) -> u64 {
         self.lists
     }
@@ -145,7 +189,19 @@ impl Infos {
     /// Marks tmux as available or unavailable on this host for tests.
     #[cfg(test)]
     pub(super) fn set_tmux_available_for_test(&mut self, available: bool) {
-        self.tmux_available = available;
+        self.set_tmux_state(if available {
+            TmuxState::Available
+        } else {
+            TmuxState::Unavailable
+        });
+    }
+
+    /// Ages a recorded tmux failure past `TMUX_FAILURE_TTL` for tests.
+    #[cfg(all(test, feature = "tmux"))]
+    pub(super) fn expire_tmux_failure_for_test(&mut self) {
+        if self.tmux_state == TmuxState::Unavailable {
+            self.tmux_failed_at = Instant::now().checked_sub(TMUX_FAILURE_TTL);
+        }
     }
 
     /// Records a terminal just started, until the next list replaces it,
@@ -179,9 +235,14 @@ impl Infos {
                     let mut succeeded = false;
                     for (tmux, result) in [(false, listed.core), (true, listed.tmux)] {
                         if tmux {
-                            let available = result.as_ref().is_some_and(Result::is_ok);
-                            changed |= available != self.tmux_available;
-                            self.tmux_available = available;
+                            if let Some(outcome) = result.as_ref() {
+                                let next = if outcome.is_ok() {
+                                    TmuxState::Available
+                                } else {
+                                    TmuxState::Unavailable
+                                };
+                                changed |= self.set_tmux_state(next);
+                            }
                         } else if result.as_ref().is_some_and(Result::is_ok) {
                             self.core_read = Some(asked);
                         }

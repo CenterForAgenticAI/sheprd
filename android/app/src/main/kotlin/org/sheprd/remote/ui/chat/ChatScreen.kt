@@ -6,6 +6,11 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +46,8 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarOutline
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Tune
@@ -79,7 +86,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -99,6 +111,7 @@ import org.sheprd.model.OptionKind
 import org.sheprd.model.PaneKey
 import org.sheprd.model.PlanStatus
 import org.sheprd.model.ScreenEffect
+import org.sheprd.model.SharedFileLink
 import org.sheprd.model.ToolContent
 import org.sheprd.model.ToolStatus
 import org.sheprd.model.Transcript
@@ -107,6 +120,7 @@ import org.sheprd.remote.data.FleetController
 import org.sheprd.remote.ui.components.AnswerCard
 import org.sheprd.remote.ui.components.ContextRing
 import org.sheprd.remote.ui.components.WorkingOrbit
+import org.sheprd.remote.ui.components.openWebLink
 import org.sheprd.remote.ui.theme.SheprdColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -141,15 +155,19 @@ fun ChatScreen(
         ?.home
         ?.machineFor(key.pane, workspace?.id)
     val title = item?.chat?.title?.takeIf { it.isNotBlank() } ?: terminal?.title ?: fallbackTitle
+    val favoriteKey = item?.key ?: terminal?.let { t -> t.agent?.pane?.let { PaneKey(t.computer.device, it) } }
+    val isFavorite = item?.favorite ?: terminal?.favorite ?: false
     val transcript = chatState.transcript
 
     var promptsOnly by remember { mutableStateOf(false) }
+    var hideSessionRibbon by remember { mutableStateOf(false) }
     var showSessionSheet by remember { mutableStateOf(false) }
     var showActivityPanel by remember { mutableStateOf(false) }
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
     val liveMachineState = remember(key) { LiveMachineViewerState() }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
+    var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     var draft by remember { mutableStateOf("") }
     var pickedImages by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var sending by remember { mutableStateOf(false) }
@@ -157,6 +175,40 @@ fun ChatScreen(
     val composerFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
+    val ribbonThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val ribbonScrollConnection = remember(ribbonThresholdPx) {
+        object : NestedScrollConnection {
+            private var accumulated = 0f
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || consumed.y == 0f) return Offset.Zero
+                // Dragging downward (consumed.y > 0) scrolls up toward earlier messages.
+                accumulated = if ((accumulated > 0f && consumed.y < 0f) || (accumulated < 0f && consumed.y > 0f)) {
+                    consumed.y
+                } else {
+                    accumulated + consumed.y
+                }
+                if (accumulated >= ribbonThresholdPx) {
+                    hideSessionRibbon = true
+                    accumulated = 0f
+                } else if (accumulated <= -ribbonThresholdPx) {
+                    hideSessionRibbon = false
+                    accumulated = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(listState.canScrollForward, promptsOnly) {
+        if (!listState.canScrollForward || promptsOnly) hideSessionRibbon = false
+    }
+
+    fun toggleFavorite() {
+        val target = favoriteKey ?: return
+        if (settings.haptics) view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        fleet.setFavorite(target, !isFavorite)
+    }
 
     // Sends the composer's text and pictures, or types the text into a read-only chat's terminal.
     fun submit(text: String, uris: List<Uri>, onSent: () -> Unit) {
@@ -268,19 +320,35 @@ fun ChatScreen(
                 }
                 val modeName = tr.modes?.let { m -> m.available.firstOrNull { it.id == m.current }?.name }
                 val ribbon = listOfNotNull(tr.agent, modelName, modeName).joinToString(" · ")
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth().clickable { if (terminal == null) showSessionSheet = true },
+                AnimatedVisibility(
+                    visible = !hideSessionRibbon,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth().clickable { if (terminal == null) showSessionSheet = true },
                     ) {
-                        if (tr.answering) WorkingOrbit(size = 11.dp)
-                        Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (tr.runningActivities > 0) {
-                            Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (tr.answering) WorkingOrbit(size = 11.dp)
+                            Text(ribbon, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (tr.runningActivities > 0) {
+                                Text("${tr.runningActivities} running", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                            if (favoriteKey != null) {
+                                IconButton(onClick = { toggleFavorite() }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                                        contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                                        tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -337,7 +405,7 @@ fun ChatScreen(
                     else -> {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().nestedScroll(ribbonScrollConnection),
                             contentPadding = PaddingValues(16.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
@@ -348,6 +416,14 @@ fun ChatScreen(
                                     onReplayEffect = { activeScreenEffect = it },
                                     onQuickReply = { reply ->
                                         scope.launch { fleet.sendChatCommand(key, ChatCommand.Prompt(reply)) }
+                                    },
+                                    onOpenLink = { url ->
+                                        val shared = SharedFileLink.parse(url)
+                                        if (shared != null) {
+                                            activeSharedFile = shared
+                                        } else {
+                                            openWebLink(context, url, settings.linkOpening)
+                                        }
                                     },
                                 )
                             }
@@ -510,6 +586,9 @@ fun ChatScreen(
     if (showSessionSheet && transcript != null) {
         SessionSettingsSheet(
             transcript = transcript,
+            canFavorite = favoriteKey != null,
+            isFavorite = isFavorite,
+            onToggleFavorite = { toggleFavorite() },
             onDismiss = { showSessionSheet = false },
             onCommand = { cmd -> scope.launch { fleet.sendChatCommand(key, cmd) } },
         )
@@ -522,6 +601,15 @@ fun ChatScreen(
             onStopActivity = { callId -> scope.launch { fleet.sendChatCommand(key, ChatCommand.StopActivity(callId)) } },
         )
     }
+
+    activeSharedFile?.let { shared ->
+        SharedFileSheet(
+            fleet = fleet,
+            deviceId = key.device,
+            file = shared,
+            onDismiss = { activeSharedFile = null },
+        )
+    }
 }
 
 @Composable
@@ -530,6 +618,7 @@ private fun TurnDocumentCard(
     promptsOnly: Boolean,
     onReplayEffect: (ScreenEffect) -> Unit,
     onQuickReply: (String) -> Unit,
+    onOpenLink: (String) -> Unit,
 ) {
     var toolsExpanded by remember { mutableStateOf(false) }
 
@@ -611,6 +700,7 @@ private fun TurnDocumentCard(
                     text = kind.text,
                     onReplayScreenEffect = onReplayEffect,
                     onSendQuickReply = onQuickReply,
+                    onOpenLink = onOpenLink,
                 )
 
                 is EntryKind.NoticeEntry -> Surface(
@@ -641,6 +731,9 @@ private fun TurnDocumentCard(
 @Composable
 private fun SessionSettingsSheet(
     transcript: Transcript,
+    canFavorite: Boolean,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onDismiss: () -> Unit,
     onCommand: (ChatCommand) -> Unit,
 ) {
@@ -649,7 +742,22 @@ private fun SessionSettingsSheet(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Session Settings", style = MaterialTheme.typography.titleLarge)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Session Settings", style = MaterialTheme.typography.titleLarge)
+                if (canFavorite) {
+                    IconButton(onClick = onToggleFavorite) {
+                        Icon(
+                            if (isFavorite) Icons.Default.Star else Icons.Default.StarOutline,
+                            contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                            tint = if (isFavorite) SheprdColors.PrWaiting else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
 
             ListItem(
                 headlineContent = { Text("Auto-accept tool calls") },

@@ -339,6 +339,11 @@ ios-testflight: ios-fleet-ffi
     echo "Credentials ready (key $ASC_KEY_ID, team $APPLE_TEAM_ID)."
     sh ios/tools/testflight.sh
 
+# Build Sheprd for the team's devices and share it with paired phones, to
+# install over the air through a relay that serves install links.
+ios-ota: ios-fleet-ffi
+    sh ios/tools/ota.sh
+
 # Render the native screen mockups in a headless simulator.
 ios-mockups appearance="dark" round="2":
     ios/Mockups/render.sh {{appearance}} {{round}}
@@ -351,9 +356,14 @@ android-fleet-ffi:
 android-test:
     cd android && ./gradlew :core-tunnel:test :core-model:test :core-nearby:test :core-relay:test :core-terminal:test :core-github:test :core-voice:test :core-fleet-log:test
 
-# Assemble the Android debug APK.
+# Assemble the Android direct (sideload / OTA) debug APK.
 android-build:
-    cd android && ./gradlew :app:assembleDebug
+    cd android && ./gradlew :app:assembleDirectDebug
+
+# Build the Android direct APK and share it with paired phones for over-the-air
+# install (encrypted in-app download + temporary relay install page).
+android-ota:
+    bash android/tools/ota.sh
 
 test-mockup-wait:
     python3 .claude/skills/gpui-mockup/scripts/test_wait.py

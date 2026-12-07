@@ -28,6 +28,11 @@ struct SessionSheet: View {
     /// Share This Session is open.
     @State private var sharing = false
 
+    private var favoriteTarget: FavoriteTarget? {
+        guard let item = model.fleet.chatItems.first(where: { $0.key == key }) else { return nil }
+        return FavoriteTarget(key: item.key, favorite: item.chat.favorite == true)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -64,6 +69,21 @@ struct SessionSheet: View {
             .onAppear { if UserDefaults.standard.bool(forKey: "share") { sharing = true } }
             #endif
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let favorite = favoriteTarget {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            toggleFavorite(favorite)
+                        } label: {
+                            FavoriteStarIcon(favorite: favorite.favorite)
+                        }
+                        .haptic(.selection, trigger: favorite.favorite)
+                        .accessibilityIdentifier("session-favorite-button")
+                        .accessibilityLabel(favorite.favorite ? "Remove from Favorites" : "Add to Favorites")
+                        .accessibilityAddTraits(favorite.favorite ? .isSelected : [])
+                    }
+                }
+            }
             .overlay(alignment: .top) { SyncBar().ignoresSafeArea(edges: .top) }
         }
     }
@@ -329,6 +349,17 @@ struct SessionSheet: View {
 
     // MARK: Actions
 
+    private func toggleFavorite(_ target: FavoriteTarget) {
+        Task {
+            do {
+                try await model.fleet.setFavorite(!target.favorite, for: target.key)
+                problem = nil
+            } catch {
+                problem = error.localizedDescription
+            }
+        }
+    }
+
     private func close() {
         closing = true
         Task {
@@ -383,7 +414,10 @@ struct SessionSheet: View {
         let save = model.pickStart(command, agent: store.transcript?.agent ?? "")
         Task {
             problem = await model.fleet.send(command, to: key)
-            if problem == nil { save?() }
+            if problem == nil {
+                save?()
+                if case let .setAgent(agent) = command { model.recentAgent = agent }
+            }
         }
     }
 

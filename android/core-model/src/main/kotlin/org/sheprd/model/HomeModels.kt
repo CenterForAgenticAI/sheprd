@@ -335,8 +335,17 @@ data class NewOptions(
     /** Project root directories offered for `POST /api/v2/projects`. */
     val rootPaths: List<String> get() = roots.map { it.path }
 
-    fun agent(preferring: String): AgentChoice? =
-        agents.firstOrNull { it.id == preferring } ?: agents.firstOrNull()
+    fun agent(preferring: String): AgentChoice? = agent(listOf(preferring))
+
+    /** Keeps the first offered agent named in [preferring], skipping blank/null entries, else the first available one. */
+    fun agent(preferring: List<String?>): AgentChoice? {
+        for (id in preferring) {
+            if (!id.isNullOrBlank()) {
+                agents.firstOrNull { it.id == id }?.let { return it }
+            }
+        }
+        return agents.firstOrNull()
+    }
 }
 
 @Serializable

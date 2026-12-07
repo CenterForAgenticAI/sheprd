@@ -5,7 +5,7 @@ use crate::{
     apps::{self, Apps},
     attest::{AndroidVerifier, Verifier},
     credential::Issuer,
-    fcm::{FcmConfig, FcmSender},
+    fcm::FcmConfig,
     handle::Keyring,
     limit::Rates,
     relay::{DualGateway, Relay},
@@ -35,7 +35,26 @@ pub async fn serve(options: Options) -> Result<()> {
     if options.check {
         let secrets = Secrets::load(&options.secrets)?;
         for app in &secrets.apps {
-            tracing::info!(app, host = secrets.environment.name(), "would push for");
+            tracing::info!(
+                platform = "apns",
+                app,
+                host = secrets.environment.name(),
+                "would push for"
+            );
+        }
+        let environment = match secrets.environment {
+            Host::Production => "production",
+            Host::Sandbox => "sandbox",
+        };
+        for (app, project) in &secrets.fcm_apps {
+            tracing::info!(
+                platform = "fcm",
+                app,
+                project,
+                environment,
+                host = "fcm.googleapis.com",
+                "would push for"
+            );
         }
         return Ok(());
     }
@@ -74,6 +93,8 @@ pub(crate) struct Secrets {
     /// The dashboard's and `/metrics`'s token, when the operator set one.
     dashboard: Option<Account>,
     environment: Host,
+    /// Each FCM app, as `(package_name, project_id)`, in order.
+    pub(crate) fcm_apps: Vec<(String, String)>,
     gateway: DualGateway,
     issuer: Issuer,
     keys: Keyring,
@@ -106,13 +127,29 @@ impl Secrets {
             .map(|config| config.configs().iter().map(apps::name).collect())
             .unwrap_or_default();
         let android = fcm_config.as_ref().map(FcmConfig::verifier);
+        let fcm_apps = fcm_config
+            .as_ref()
+            .map(|config| {
+                config
+                    .apps
+                    .iter()
+                    .map(|app| {
+                        (
+                            app.package_name.clone(),
+                            app.service_account.project_id().to_owned(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let apns_senders = apns_config
             .map(Apps::into_senders)
             .transpose()?
             .unwrap_or_default();
-        let fcm_sender = fcm_config
-            .map(|config| FcmSender::new(config.service_account))
-            .transpose()?;
+        let fcm_senders = fcm_config
+            .map(FcmConfig::into_senders)
+            .transpose()?
+            .unwrap_or_default();
 
         let previous = dir.join("relay-key-previous.pem");
         let keys = Keyring::new(
@@ -131,7 +168,8 @@ impl Secrets {
             attestations,
             dashboard: read_dashboard_token(&dir.join("dashboard-token"))?,
             environment,
-            gateway: DualGateway::new(apns_senders, fcm_sender),
+            fcm_apps,
+            gateway: DualGateway::new(apns_senders, fcm_senders),
             issuer,
             keys,
             platforms,
@@ -146,6 +184,7 @@ async fn run(options: &Options, store: impl Store) -> Result<()> {
         attestations,
         dashboard,
         environment,
+        fcm_apps,
         gateway,
         issuer,
         keys,
@@ -179,13 +218,17 @@ async fn run(options: &Options, store: impl Store) -> Result<()> {
         tracing::info!("the dashboard and /metrics are off: add dashboard-token to the secrets");
     }
     for app in &apps {
-        tracing::info!(app, "pushes for");
+        tracing::info!(platform = "apns", app, "pushes for");
+    }
+    for (app, project) in &fcm_apps {
+        tracing::info!(platform = "fcm", app, project, "pushes for");
     }
     tracing::info!(
         address = %options.listen,
         host = environment.name(),
         platforms,
         apps = apps.len(),
+        fcm_apps = fcm_apps.len(),
         "the relay is listening"
     );
     axum::serve(

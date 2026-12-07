@@ -36,7 +36,7 @@ struct NewWorkspaceSheet: View {
     /// The workspace's name; empty, the computer names it.
     @State private var title = ""
     @State private var opens = NewWorkspaceRequest.Opens.chat
-    @State private var agent = "claude"
+    @State private var agent = ""
     @State private var prompt = ""
     @State private var problem: String?
     /// When Create was tapped, while the computer works on it.
@@ -297,7 +297,7 @@ struct NewWorkspaceSheet: View {
                 ?? checkout.flatMap { loaded.folders.contains($0) ? $0 : nil }
                 ?? loaded.folders.first { URL(filePath: $0).lastPathComponent == name }
                 ?? loaded.recent.first
-            agent = loaded.agent(preferring: agent)?.id ?? ""
+            agent = loaded.agent(preferring: [agent, model.recentAgent, "claude"])?.id ?? ""
         } catch where !Task.isCancelled {
             problem = error.localizedDescription
         } catch {}

@@ -107,6 +107,7 @@ fn a_split_is_answered_once_its_pane_is_in_the_tab() {
         spawn: Spawn::default(),
         file: None,
         backend: crate::config::TerminalBackend::Core,
+        notify: None,
     }]);
     assert!(terminals.settled_phone_split(now).is_none());
     assert!(matches!(
@@ -150,6 +151,7 @@ fn a_split_that_never_lands_is_refused() {
         spawn: Spawn::default(),
         file: None,
         backend: crate::config::TerminalBackend::Core,
+        notify: None,
     }]);
     assert!(terminals.settled_phone_split(now).is_none());
     assert_eq!(
@@ -244,4 +246,35 @@ fn a_show_is_the_windows_not_a_tab_change() {
         terminals.phone_change(&ask(1, "t1", Op::Show)),
         Some(Change::Answered(Answer::Failed(Failure::Refused)))
     ));
+}
+
+#[gpui::test]
+fn a_saved_tab_no_window_shows_yet_is_loaded_for_the_phone(cx: &mut gpui::TestAppContext) {
+    use crate::browser::{Location, Store, scope};
+    let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
+    let tab = cx.update(|_, cx| {
+        let scope = scope(&view.read(cx).endpoints[0]);
+        let mut panes = Panes::single(id("t1"));
+        panes.split(&id("t1"), Axis::Row, id("t2")).unwrap();
+        let location = Location::core_terminal(panes, false);
+        // A workspace this window has not shown since it started.
+        Store::update(cx, |store| {
+            store.open(scope, "elsewhere", Some(location), None)
+        })
+        .unwrap()
+    });
+    let zoom = ask(tab.number(), "t2", Op::Zoom);
+    let made =
+        cx.update(|window, cx| view.update(cx, |view, cx| view.phone_layout(&zoom, window, cx)));
+    assert_eq!(made, None, "no window holds it before it is loaded");
+    let made = cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.load_core_tab(tab, cx);
+            view.phone_layout(&zoom, window, cx)
+        })
+    });
+    assert_eq!(made, Some(Some(Answer::Done)));
+    view.read_with(cx, |view, _| {
+        assert!(view.core_terminals.tabs[&tab].zoom.is_open());
+    });
 }
