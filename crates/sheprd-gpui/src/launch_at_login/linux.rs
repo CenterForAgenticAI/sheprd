@@ -12,6 +12,7 @@ use rustix::{
     fs::{AtFlags, FileType, Mode, OFlags, mkdirat, open, openat, renameat, statat, unlinkat},
     io::Errno,
 };
+use sheprd_client::local_path::PathError;
 use std::{
     ffi::OsString,
     fs::{self, File},
@@ -33,20 +34,49 @@ const EXEC_RESERVED: &[char] = &[
 
 /// Filesystem access: call off the UI thread.
 pub(super) fn state() -> Result<State, Error> {
-    let config_root = sheprd_client::local_path::config_root()?;
+    let config_root = autostart_config_root()?;
     state_in(&config_root)
 }
 
 /// Writes or removes the autostart desktop entry. Filesystem access: call off
 /// the UI thread.
 pub(super) fn set(enabled: bool) -> Result<(), Error> {
-    let config_root = sheprd_client::local_path::config_root()?;
+    let config_root = autostart_config_root()?;
     let executable = if enabled {
         Some(resolve_executable()?)
     } else {
         None
     };
     set_in(&config_root, executable.as_deref())
+}
+
+/// Resolves the desktop session's XDG config root directly from the process
+/// environment (`XDG_CONFIG_HOME`, falling back to `$HOME/.config`).
+///
+/// Unlike Sheprd's own config files, XDG Autostart must NOT use
+/// `sheprd_client::local_var`'s adopted login-shell `XDG_CONFIG_HOME`: the
+/// desktop session manager reads the desktop environment (or `~/.config`), not
+/// shell profiles, so writing to a shell-only `XDG_CONFIG_HOME` would leave
+/// the entry invisible at login.
+fn autostart_config_root() -> Result<PathBuf, PathError> {
+    autostart_config_root_with(|name| std::env::var_os(name))
+}
+
+fn autostart_config_root_with(
+    var: impl Fn(&str) -> Option<OsString>,
+) -> Result<PathBuf, PathError> {
+    let get = |name| var(name).filter(|value| !value.is_empty());
+    if let Some(value) = get("XDG_CONFIG_HOME") {
+        let path = PathBuf::from(value);
+        if path.is_absolute() {
+            return Ok(path);
+        }
+        return Err(PathError::RelativeConfigRoot);
+    }
+    let home = get("HOME")
+        .map(PathBuf::from)
+        .ok_or(PathError::MissingHome)?;
+    Ok(home.join(".config"))
 }
 
 fn resolve_executable() -> Result<PathBuf, Error> {

@@ -320,3 +320,51 @@ fn resolve_executable_prefers_valid_appimage_else_current_exe() {
     assert!(matches!(err, Error::CurrentExe(_)));
     assert!(err.source().is_some());
 }
+
+#[test]
+fn autostart_config_root_reads_process_xdg_or_falls_back_to_home() {
+    let env = |pairs: &[(&str, &str)]| {
+        let pairs: Vec<(String, OsString)> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_owned(), OsString::from(v)))
+            .collect();
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        }
+    };
+
+    assert_eq!(
+        autostart_config_root_with(env(&[
+            ("XDG_CONFIG_HOME", "/custom/xdg"),
+            ("HOME", "/home/me")
+        ]))
+        .unwrap(),
+        PathBuf::from("/custom/xdg")
+    );
+    assert_eq!(
+        autostart_config_root_with(env(&[("HOME", "/home/me")])).unwrap(),
+        PathBuf::from("/home/me/.config")
+    );
+    assert_eq!(
+        autostart_config_root_with(env(&[("XDG_CONFIG_HOME", ""), ("HOME", "/home/me")])).unwrap(),
+        PathBuf::from("/home/me/.config")
+    );
+    assert_eq!(
+        autostart_config_root_with(env(&[
+            ("XDG_CONFIG_HOME", "relative/xdg"),
+            ("HOME", "/home/me")
+        ])),
+        Err(PathError::RelativeConfigRoot)
+    );
+    assert_eq!(
+        autostart_config_root_with(env(&[])),
+        Err(PathError::MissingHome)
+    );
+    assert_eq!(
+        autostart_config_root_with(env(&[("HOME", "")])),
+        Err(PathError::MissingHome)
+    );
+}
