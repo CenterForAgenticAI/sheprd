@@ -101,6 +101,15 @@ final class SearchResultsController: UIViewController, UITableViewDelegate {
             controller.homeStyle = nil
             controller.reloadAll()
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(differentiateWithoutColorChanged),
+            name: UIAccessibility.differentiateWithoutColorDidChangeNotification, object: nil
+        )
+    }
+
+    @objc private func differentiateWithoutColorChanged() {
+        homeStyle = nil
+        reloadAll()
     }
 
     override func viewDidLayoutSubviews() {

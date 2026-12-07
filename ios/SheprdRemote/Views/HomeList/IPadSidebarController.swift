@@ -99,6 +99,15 @@ final class IPadSidebarController: UIViewController, UITableViewDelegate {
             controller.currentStyle = nil
             controller.reloadAll()
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(differentiateWithoutColorChanged),
+            name: UIAccessibility.differentiateWithoutColorDidChangeNotification, object: nil
+        )
+    }
+
+    @objc private func differentiateWithoutColorChanged() {
+        currentStyle = nil
+        reloadAll()
     }
 
     override func viewDidLayoutSubviews() {
