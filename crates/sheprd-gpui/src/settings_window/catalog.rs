@@ -468,6 +468,8 @@ pub(super) const CATALOG: &[Entry] = &[
     feature(Feature::MoonframeTools),
     feature(Feature::MoonframeWindow),
     feature(Feature::QaMenu),
+    #[cfg(feature = "rex")]
+    feature(Feature::Rex),
     feature(Feature::SidebarHoverMenu),
     // keep-sorted end
     // Under the flags; its button works while the MCP server is on.

@@ -3,7 +3,6 @@
 
 use crate::{
     Endpoint, Error, Result,
-    endpoint::is_owned_unix_socket,
     wire::{
         CONTROL_PATH, CONTROL_SUBPROTOCOL, ControlFrame, ControlRequest, DATA_PATH,
         DATA_TERMINAL_SUBPROTOCOL, DataChunk, DataConnectTicket, DataFrameParser,
@@ -103,7 +102,7 @@ fn connect_unix(
     path: &std::path::Path,
     timeout: Duration,
 ) -> Result<std::os::unix::net::UnixStream> {
-    if !is_owned_unix_socket(path) {
+    if !crate::endpoint::is_owned_unix_socket(path) {
         return Err(Error::UntrustedSocket(path.display().to_string()));
     }
     let stream = std::os::unix::net::UnixStream::connect(path)?;
