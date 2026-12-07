@@ -55,6 +55,10 @@ struct RunningState {
     qmp: Option<qmp::QmpClient>,
     rfb: Option<RfbSession>,
     agent_tcp_host_port: Option<u16>,
+    /// Set once the guest TCP listener has proven it rejects unauthenticated
+    /// requests, preventing unauthenticated listeners from exposing the guest
+    /// to other local users or sibling SLIRP VMs.
+    tcp_auth_verified: bool,
     stopping_intentionally: bool,
 }
 
@@ -132,19 +136,27 @@ impl KvmVm {
             let stop_state = state.clone();
             let stop_agent = vm.agent_stream.clone();
             let qmp = qmp::QmpClient::connect(vm.runtime.qmp_sock.clone(), move |failure| {
-                let intentional = stop_state
-                    .lock()
-                    .map(|guard| guard.stopping_intentionally)
-                    .unwrap_or(false);
-                if let Ok(mut guard) = stop_state.lock() {
-                    if let Some(rfb) = guard.rfb.take() {
-                        rfb.close();
+                let (intentional, rfb, proc) = match stop_state.lock() {
+                    Ok(mut guard) => {
+                        guard.qmp = None;
+                        guard.agent_tcp_host_port = None;
+                        guard.tcp_auth_verified = false;
+                        (
+                            guard.stopping_intentionally,
+                            guard.rfb.take(),
+                            guard.process.take(),
+                        )
                     }
-                    if let Some(proc) = guard.process.take() {
-                        proc.wait_stopped();
-                    }
-                    guard.qmp = None;
-                    guard.agent_tcp_host_port = None;
+                    Err(_) => (false, None, None),
+                };
+                // Close RFB and reap/stop QEMU *after* releasing `stop_state`
+                // so display rendering and `force_stop_sync()` can never block
+                // or deadlock waiting on the mutex (e.g. `-no-shutdown` guests).
+                if let Some(rfb) = rfb {
+                    rfb.close();
+                }
+                if let Some(proc) = proc {
+                    proc.wait_stopped();
                 }
                 if let Ok(mut stream) = stop_agent.try_lock() {
                     *stream = None;
@@ -220,6 +232,7 @@ impl KvmVm {
             Ok(mut guard) => {
                 guard.stopping_intentionally = true;
                 guard.agent_tcp_host_port = None;
+                guard.tcp_auth_verified = false;
                 (guard.qmp.take(), guard.rfb.take(), guard.process.take())
             }
             Err(_) => return,
@@ -300,29 +313,31 @@ impl KvmVm {
                             reason: reason.to_owned(),
                         });
                     }
-                    let tcp_port = state
+                    let (tcp_port, already_verified) = state
                         .lock()
                         .ok()
-                        .and_then(|guard| guard.agent_tcp_host_port);
+                        .map(|guard| (guard.agent_tcp_host_port, guard.tcp_auth_verified))
+                        .unwrap_or((None, false));
                     let Some(port) = tcp_port else {
                         return Err(agent::Error::Unreachable {
                             name,
                             reason: "no forwarded TCP port configured".to_owned(),
                         });
                     };
-                    let stream =
-                        TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), agent::CONNECT)
-                            .map_err(|error| agent::Error::Unreachable {
-                                name,
-                                reason: error.to_string(),
-                            })?;
-                    stream
-                        .set_read_timeout(Some(read_timeout))
-                        .map_err(agent::Error::Io)?;
-                    stream
-                        .set_write_timeout(Some(write_timeout))
-                        .map_err(agent::Error::Io)?;
-                    agent::exchange_on(&stream, &request, Some(&auth_token))
+                    if !already_verified {
+                        verify_tcp_agent_enforces_auth(port, &name, read_timeout, write_timeout)?;
+                        if let Ok(mut guard) = state.lock() {
+                            guard.tcp_auth_verified = true;
+                        }
+                    }
+                    exchange_tcp_once(
+                        port,
+                        &name,
+                        &request,
+                        Some(&auth_token),
+                        read_timeout,
+                        write_timeout,
+                    )
                 }
                 AgentTransport::Vsock => Err(agent::Error::Unreachable {
                     name,
@@ -349,6 +364,57 @@ pub(crate) fn new_identity() -> Vec<u8> {
     let mut bytes = [0u8; 16];
     let _ = getrandom::fill(&mut bytes);
     bytes.to_vec()
+}
+
+fn exchange_tcp_once(
+    port: u16,
+    name: &Name,
+    request: &agent::Request,
+    auth: Option<&str>,
+    read_timeout: Duration,
+    write_timeout: Duration,
+) -> agent::Result<Vec<u8>> {
+    let stream = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), agent::CONNECT)
+        .map_err(|error| agent::Error::Unreachable {
+            name: name.clone(),
+            reason: error.to_string(),
+        })?;
+    stream
+        .set_read_timeout(Some(read_timeout))
+        .map_err(agent::Error::Io)?;
+    stream
+        .set_write_timeout(Some(write_timeout))
+        .map_err(agent::Error::Io)?;
+    agent::exchange_on(&stream, request, auth)
+}
+
+/// Probes the guest TCP listener with an unauthenticated `hello` request and
+/// refuses the transport unless the guest explicitly rejects it (`ok: false`).
+/// This ensures sibling SLIRP VMs (`10.0.2.2`) and other local users cannot
+/// drive a guest whose listener was started without `--auth-token`.
+fn verify_tcp_agent_enforces_auth(
+    port: u16,
+    name: &Name,
+    read_timeout: Duration,
+    write_timeout: Duration,
+) -> agent::Result<()> {
+    let probe_timeout = read_timeout.min(Duration::from_secs(5));
+    let raw = exchange_tcp_once(
+        port,
+        name,
+        &agent::Request::Hello,
+        None,
+        probe_timeout,
+        write_timeout,
+    )?;
+    let value: serde_json::Value = serde_json::from_slice(&raw).map_err(agent::Error::Reply)?;
+    if value.get("ok").and_then(serde_json::Value::as_bool) != Some(false) {
+        return Err(agent::Error::Unreachable {
+            name: name.clone(),
+            reason: "guest TCP agent accepted an unauthenticated probe; configure --auth-token on the guest listener".to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// Copies the host OVMF/AAVMF NVRAM template into `efi_vars` so each VM gets
@@ -551,5 +617,60 @@ mod tests {
 
         server.join().expect("server thread");
         assert_eq!(accepted.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn tcp_auth_probe_rejects_unauthenticated_listener_and_accepts_enforcing_listener() {
+        use std::net::TcpListener;
+
+        let name = Name::try_from("custom-tcp".to_owned()).expect("name");
+
+        // Case 1: insecure guest listener accepts unauthenticated `hello` -> refused.
+        let bad_listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind bad");
+        let bad_port = bad_listener.local_addr().expect("addr").port();
+        let bad_server = std::thread::spawn(move || {
+            let (mut conn, _) = bad_listener.accept().expect("accept bad");
+            let mut hdr = [0u8; 4];
+            conn.read_exact(&mut hdr).expect("hdr");
+            let len = u32::from_be_bytes(hdr) as usize;
+            let mut body = vec![0u8; len];
+            conn.read_exact(&mut body).expect("body");
+            let reply = br#"{"ok":true,"version":1}"#;
+            conn.write_all(&(reply.len() as u32).to_be_bytes())
+                .expect("len");
+            conn.write_all(reply).expect("reply");
+        });
+        let bad_res = verify_tcp_agent_enforces_auth(
+            bad_port,
+            &name,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        );
+        assert!(matches!(bad_res, Err(agent::Error::Unreachable { .. })));
+        bad_server.join().expect("bad server");
+
+        // Case 2: enforcing guest listener rejects unauthenticated `hello` (`ok: false`) -> verified.
+        let good_listener = TcpListener::bind(("127.0.0.1", 0)).expect("bind good");
+        let good_port = good_listener.local_addr().expect("addr").port();
+        let good_server = std::thread::spawn(move || {
+            let (mut conn, _) = good_listener.accept().expect("accept good");
+            let mut hdr = [0u8; 4];
+            conn.read_exact(&mut hdr).expect("hdr");
+            let len = u32::from_be_bytes(hdr) as usize;
+            let mut body = vec![0u8; len];
+            conn.read_exact(&mut body).expect("body");
+            let reply = br#"{"ok":false,"error":"invalid","message":"missing auth"}"#;
+            conn.write_all(&(reply.len() as u32).to_be_bytes())
+                .expect("len");
+            conn.write_all(reply).expect("reply");
+        });
+        let good_res = verify_tcp_agent_enforces_auth(
+            good_port,
+            &name,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        );
+        assert!(good_res.is_ok());
+        good_server.join().expect("good server");
     }
 }

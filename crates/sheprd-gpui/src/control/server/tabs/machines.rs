@@ -154,16 +154,20 @@ pub(super) fn list(incoming: socket::Incoming, cx: &mut App) {
     .detach();
 }
 
-/// `settings` with `changes`, checked against this Mac.
+/// `settings` with `changes`, checked against this host's limits for `guest_os`.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn changed(settings: Settings, changes: Changes) -> machine::Result<Settings> {
+fn changed(
+    guest_os: sheprd_control_protocol::protocol::tabs::GuestOs,
+    settings: Settings,
+    changes: Changes,
+) -> machine::Result<Settings> {
     let (cpus, memory_gib, display) = changes;
     let settings = Settings {
         cpus: cpus.unwrap_or(settings.cpus),
         memory_gib: memory_gib.unwrap_or(settings.memory_gib),
         display: display.map_or(Ok(settings.display), |display| display.parse())?,
     };
-    Limits::host().check(&settings)?;
+    Limits::host_for_guest(guest_os).check(&settings)?;
     Ok(settings)
 }
 
@@ -173,7 +177,9 @@ pub(super) fn set(name: String, changes: Changes, incoming: socket::Incoming, cx
         return;
     };
     let write = cx.background_executor().spawn(async move {
-        machine::update_settings(&name, |settings| changed(settings, changes))?;
+        machine::update_settings_with_guest(&name, |guest_os, settings| {
+            changed(guest_os, settings, changes)
+        })?;
         Ok::<_, machine::Error>(name)
     });
     cx.spawn(async move |_: &mut gpui::AsyncApp| {

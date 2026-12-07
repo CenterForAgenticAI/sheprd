@@ -514,6 +514,58 @@ def serve_virtio_serial(path: str, server: AgentServer) -> int:
     return 0
 
 
+MIN_AUTH_TOKEN_LEN = 32
+
+
+def validate_tcp_auth_token(token: str | None) -> str:
+    """Validates that TCP listening mode has a strong printable ASCII secret."""
+    if (
+        not token
+        or len(token) < MIN_AUTH_TOKEN_LEN
+        or not all(33 <= ord(ch) <= 126 for ch in token)
+    ):
+        raise ValueError(
+            f"--tcp-port requires --auth-token of at least {MIN_AUTH_TOKEN_LEN} printable ASCII characters"
+        )
+    return token
+
+
+def serve_tcp(host: str, port: int, server: AgentServer) -> int:
+    """Serves token-authenticated requests over TCP for custom KVM guests."""
+    validate_tcp_auth_token(server._auth_token)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((host, port))
+    sock.listen(16)
+    sock.settimeout(0.5)
+    print(f"listening on tcp {host}:{port}", flush=True)
+
+    def _on_signal(_signum: int, _frame: Any) -> None:
+        server.request_stop()
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    try:
+        while not server._stopping:
+            try:
+                conn, _peer = sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                if server._stopping:
+                    break
+                raise
+            thread = threading.Thread(
+                target=server.serve_connection, args=(conn,), daemon=True
+            )
+            thread.start()
+    finally:
+        sock.close()
+        server.wait_drained(5.0)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sheprd Linux Wayland guest agent")
     parser.add_argument("--port", type=int, default=AGENT_PORT, help="vsock port to listen on")
@@ -523,12 +575,25 @@ def main() -> int:
         help=f"virtio-serial device path (auto-detected at {VIRTIO_SERIAL_PATH})",
     )
     parser.add_argument(
+        "--tcp-port",
+        type=int,
+        default=None,
+        help="TCP port to listen on (requires --auth-token >= 32 printable ASCII chars)",
+    )
+    parser.add_argument(
+        "--tcp-host",
+        default="0.0.0.0",
+        help="bind address for --tcp-port (default: 0.0.0.0 inside guest)",
+    )
+    parser.add_argument(
         "--auth-token",
         default=os.environ.get("SHEPRD_AGENT_AUTH_TOKEN"),
-        help="optional shared secret required in every request's 'auth' field",
+        help="shared secret required in every request's 'auth' field (mandatory with --tcp-port)",
     )
     args = parser.parse_args()
     server = AgentServer(auth_token=args.auth_token)
+    if args.tcp_port is not None:
+        return serve_tcp(args.tcp_host, args.tcp_port, server)
     if args.virtio_serial:
         return serve_virtio_serial(args.virtio_serial, server)
     if os.path.exists(VIRTIO_SERIAL_PATH):

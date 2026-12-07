@@ -420,6 +420,16 @@ class AgentProtocolTests(unittest.TestCase):
             if w_fd != -1:
                 os.close(w_fd)
 
+    def test_tcp_mode_requires_strong_auth_token(self) -> None:
+        with self.assertRaises(ValueError):
+            agent.validate_tcp_auth_token(None)
+        with self.assertRaises(ValueError):
+            agent.validate_tcp_auth_token("short")
+        with self.assertRaises(ValueError):
+            agent.validate_tcp_auth_token("a" * 31 + " ")
+        token = "t" * 32
+        self.assertEqual(agent.validate_tcp_auth_token(token), token)
+
 
 if __name__ == "__main__":
     unittest.main()

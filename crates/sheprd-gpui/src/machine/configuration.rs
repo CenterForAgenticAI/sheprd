@@ -331,7 +331,14 @@ fn optional_validated_iso(path: &Path) -> Result<Option<PathBuf>> {
         Err(source) => return Err(store::read_error(path, source)),
         Ok(_) => {}
     }
-    let canonical = fs::canonicalize(path).map_err(|source| store::read_error(path, source))?;
+    let canonical = match fs::canonicalize(path) {
+        Ok(canonical) => canonical,
+        // After Windows is installed, users often move or delete the original
+        // installer ISO; treat a dangling installer symlink as absent optional
+        // media so the installed VM still boots.
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => return Err(store::read_error(path, source)),
+    };
     if !canonical.is_file() {
         return Err(Error::InvalidMetadata {
             path: path.to_owned(),

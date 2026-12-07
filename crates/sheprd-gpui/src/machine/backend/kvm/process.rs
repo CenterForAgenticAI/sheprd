@@ -214,12 +214,27 @@ impl QemuProcess {
         let _ = fs::remove_dir_all(&self.runtime_dir);
     }
 
-    /// Reaps QEMU after a graceful shutdown without sending `SIGKILL` unless needed.
+    /// Reaps QEMU after a graceful shutdown, falling back to `SIGKILL` after a
+    /// short grace window if QEMU stays alive (for example, a Custom VM started
+    /// with `-no-shutdown` that pauses after emitting QMP `SHUTDOWN`).
     pub(crate) fn wait_stopped(&self) {
         if let Ok(mut guard) = self.child.lock()
             && let Some(mut child) = guard.take()
         {
-            let _ = child.wait();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) => break,
+                    Ok(None) if std::time::Instant::now() < deadline => {
+                        thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                }
+            }
         }
         if let Ok(mut guard) = self.swtpm.lock()
             && let Some(mut swtpm) = guard.take()

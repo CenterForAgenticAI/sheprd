@@ -111,6 +111,7 @@ pub(in crate::machine) fn build(
     let effective_tpm;
     let effective_transport;
     let mut tcp_agent_guest_port = None;
+    let mut sata_controller_added = false;
 
     match profile {
         KvmProfile::LinuxDesktop => {
@@ -130,6 +131,8 @@ pub(in crate::machine) fn build(
                 DriveInterface::Virtio,
                 DriveMedia::Disk,
                 false,
+                bundle.guest.arch,
+                &mut sata_controller_added,
             );
             if let Some(seed) = seed_iso {
                 push_drive(
@@ -140,6 +143,8 @@ pub(in crate::machine) fn build(
                     DriveInterface::Virtio,
                     DriveMedia::Disk,
                     true,
+                    bundle.guest.arch,
+                    &mut sata_controller_added,
                 );
             }
             push_display_device(
@@ -183,6 +188,8 @@ pub(in crate::machine) fn build(
                 disk_iface,
                 DriveMedia::Disk,
                 false,
+                bundle.guest.arch,
+                &mut sata_controller_added,
             );
             let mut next_idx = 1;
             if let Some(seed) = seed_iso {
@@ -194,6 +201,8 @@ pub(in crate::machine) fn build(
                     DriveInterface::Sata,
                     DriveMedia::Cdrom,
                     true,
+                    bundle.guest.arch,
+                    &mut sata_controller_added,
                 );
                 next_idx += 1;
             }
@@ -206,6 +215,8 @@ pub(in crate::machine) fn build(
                     DriveInterface::Sata,
                     DriveMedia::Cdrom,
                     true,
+                    bundle.guest.arch,
+                    &mut sata_controller_added,
                 );
                 next_idx += 1;
             }
@@ -266,11 +277,20 @@ pub(in crate::machine) fn build(
                     DriveInterface::Virtio,
                     DriveMedia::Disk,
                     false,
+                    custom.arch,
+                    &mut sata_controller_added,
                 );
             } else {
                 for (index, drive) in custom.drives.iter().enumerate() {
                     let resolved = resolve_drive_path(folder, drive, &config_path)?;
-                    push_custom_drive(&mut args, index, drive, &resolved);
+                    push_custom_drive(
+                        &mut args,
+                        index,
+                        drive,
+                        &resolved,
+                        custom.arch,
+                        &mut sata_controller_added,
+                    );
                 }
             }
             push_display_device(&mut args, custom.arch, custom.display, width, height);
@@ -371,7 +391,14 @@ fn push_pflash(args: &mut Vec<String>, code: &Path, vars: &Path) {
     ));
 }
 
-fn push_custom_drive(args: &mut Vec<String>, index: usize, drive: &CustomDrive, resolved: &Path) {
+fn push_custom_drive(
+    args: &mut Vec<String>,
+    index: usize,
+    drive: &CustomDrive,
+    resolved: &Path,
+    arch: GuestArch,
+    sata_controller_added: &mut bool,
+) {
     push_drive(
         args,
         index,
@@ -380,9 +407,12 @@ fn push_custom_drive(args: &mut Vec<String>, index: usize, drive: &CustomDrive, 
         drive.interface,
         drive.media,
         drive.readonly,
+        arch,
+        sata_controller_added,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn push_drive(
     args: &mut Vec<String>,
     index: usize,
@@ -391,6 +421,8 @@ fn push_drive(
     interface: DriveInterface,
     media: DriveMedia,
     readonly: bool,
+    arch: GuestArch,
+    sata_controller_added: &mut bool,
 ) {
     let id = format!("drive{index}");
     let ro = if readonly { ",readonly=on" } else { "" };
@@ -404,6 +436,18 @@ fn push_drive(
             args.push(format!("virtio-blk-pci,drive={id}"));
         }
         DriveInterface::Sata => {
+            // ARM64 `virt` has no built-in ICH9 AHCI controller (unlike x86_64
+            // `q35`), so add one explicitly before attaching `ide-hd`/`ide-cd`.
+            let bus = if arch == GuestArch::Arm64 {
+                if !*sata_controller_added {
+                    args.push("-device".to_owned());
+                    args.push("ich9-ahci,id=sheprd-ahci".to_owned());
+                    *sata_controller_added = true;
+                }
+                format!(",bus=sheprd-ahci.{index}")
+            } else {
+                String::new()
+            };
             args.push("-drive".to_owned());
             args.push(format!("id={id},if=none,format={fmt},file={escaped}{ro}"));
             let dev = match media {
@@ -411,7 +455,7 @@ fn push_drive(
                 DriveMedia::Disk => "ide-hd",
             };
             args.push("-device".to_owned());
-            args.push(format!("{dev},drive={id}"));
+            args.push(format!("{dev},drive={id}{bus}"));
         }
         DriveInterface::Nvme => {
             args.push("-drive".to_owned());
@@ -748,5 +792,46 @@ mod tests {
             escape_qemu_opt_value(Path::new("/tmp/a,b/c,file=evil.img")),
             "/tmp/a,,b/c,,file=evil.img"
         );
+    }
+
+    #[test]
+    fn builds_windows_args_on_arm64_with_explicit_ahci_controller() {
+        let dir = tempfile::tempdir().ok();
+        let Some(dir) = dir else { return };
+        let bundle = Bundle {
+            guest: GuestMetadata::windows_kvm(GuestArch::Arm64, None),
+            boot: BootFiles::Kvm {
+                identity: vec![9, 9, 9, 9],
+                efi_vars: dir.path().join("efi-vars.bin"),
+                seed_iso: None,
+                serial_log: None,
+                extra_isos: vec![dir.path().join("install.iso")],
+            },
+            disk: dir.path().join("disk.img"),
+            settings: Settings {
+                cpus: 4,
+                memory_gib: 8,
+                display: Display::Fixed {
+                    width: 1920,
+                    height: 1080,
+                },
+            },
+            saved: None,
+            guide: None,
+        };
+        let spec = build(
+            dir.path(),
+            &bundle,
+            &fake_host(),
+            &fake_runtime(dir.path()),
+            None,
+        );
+        assert!(spec.is_ok());
+        let Ok(spec) = spec else { return };
+        let joined = spec.args.join(" ");
+        assert!(joined.contains("-machine virt,accel=kvm"));
+        assert!(joined.contains("-device ich9-ahci,id=sheprd-ahci"));
+        assert!(joined.contains("ide-hd,drive=drive0,bus=sheprd-ahci.0"));
+        assert!(joined.contains("ide-cd,drive=drive1,bus=sheprd-ahci.1"));
     }
 }

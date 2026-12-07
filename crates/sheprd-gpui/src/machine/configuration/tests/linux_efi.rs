@@ -122,4 +122,15 @@ fn linux_kvm_bundle_rejects_symlinked_artifacts_and_non_iso_install_links() {
         extra_isos[0],
         fs::canonicalize(&valid_iso).expect("canon iso")
     );
+
+    // Dangling install.iso symlink (after user removes the installer ISO
+    // post-install) is treated as absent optional media so the VM still boots.
+    let dangling_vm = make_clean("dangling-iso-vm");
+    let gone_iso = outside.path().join("removed-installer.iso");
+    symlink(&gone_iso, dangling_vm.join("install.iso")).expect("dangling iso symlink");
+    let loaded_dangling = Bundle::read_in(&dangling_vm, false).expect("dangling iso allowed");
+    let BootFiles::Kvm { extra_isos, .. } = loaded_dangling.boot else {
+        panic!("expected BootFiles::Kvm");
+    };
+    assert!(extra_isos.is_empty());
 }
