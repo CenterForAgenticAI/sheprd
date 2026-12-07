@@ -438,6 +438,14 @@ pub(crate) fn menus(config: &Config) -> Vec<Menu> {
             ],
         },
     ];
+    // Below About and its separator: the demo's own items in the demo,
+    // else the way into it, then a separator of their own.
+    if let Some(app) = menus.first_mut() {
+        let at = app.items.len().min(2);
+        let mut demo = crate::demo::ui::menu_items();
+        demo.push(MenuItem::separator());
+        app.items.splice(at..at, demo);
+    }
     if config.features.qa_menu {
         menus.push(qa_menu());
     }
@@ -473,12 +481,12 @@ fn qa_menu() -> Menu {
                 },
             )
             .checked(pseudo == Some(Pseudo::Bidi)),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             MenuItem::action(
                 fl!("menus-qa-badge-enable"),
                 crate::actions::SetBadgePreview { enabled: true },
             ),
-            #[cfg(any(target_os = "macos", windows))]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             MenuItem::action(
                 fl!("menus-qa-badge-disable"),
                 crate::actions::SetBadgePreview { enabled: false },

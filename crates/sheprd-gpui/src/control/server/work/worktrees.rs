@@ -1,15 +1,22 @@
 //! App-kept worktree commands use the same host-scoped dialogs as the menu.
-use super::{Source, Watches, find, flows::bring_forward, in_window, selected_workspace, socket};
+use super::{
+    super::window_for, Source, Watches, find, flows::bring_forward, not_found, selected_workspace,
+    socket,
+};
 use crate::{
     SheprdWindow,
     control::protocol::{
         Caller, ErrorCode, Response,
         work::{CREATE_WAIT_SECONDS, Reply, WorktreeInfo},
     },
+    core_terminals::Host,
     menu::{KeptAnswer, KeptCreated, KeptNotMade, Page, WorkspaceAction},
 };
 use gpui::{App, Context, Point, Window};
-use std::time::Duration;
+use std::{
+    sync::mpsc::{Receiver, TryRecvError, sync_channel},
+    time::Duration,
+};
 
 pub(super) enum Dialog {
     /// The branch, the backend, and the base to start from.
@@ -113,6 +120,45 @@ fn checked<'a>(
     Ok(id)
 }
 
+enum CreateNowStep {
+    Done(Response),
+    Creating(KeptAnswer),
+    Probing {
+        rx: Receiver<bool>,
+        host: Host,
+        endpoint_id: String,
+        id: String,
+        keeper: sheprd_session::Keeper,
+        branch: Option<String>,
+        base: Option<String>,
+    },
+}
+
+fn start_worktree_create(
+    view: &mut SheprdWindow,
+    id: &str,
+    branch: Option<String>,
+    base: Option<&str>,
+    backend: sheprd_backend::WorktreeBackend,
+    cx: &mut Context<SheprdWindow>,
+) -> Result<KeptAnswer, Response> {
+    let answer = KeptAnswer::default();
+    let told = answer.clone();
+    let made = if backend == sheprd_backend::WorktreeBackend::HERDR {
+        view.create_herdr_worktree_now(id, branch, base, told)
+    } else {
+        view.create_kept_worktree_now(id, branch, base, Some(backend), told, cx)
+    };
+    match made {
+        Ok(()) => Ok(answer),
+        Err(error @ crate::Error::InvalidBranchName) => Err(Response::error(
+            ErrorCode::InvalidRequest,
+            error.to_string(),
+        )),
+        Err(error) => Err(Response::error(ErrorCode::Failed, error.to_string())),
+    }
+}
+
 /// Creates a worktree of the caller's workspace at once, without the
 /// dialog, on any backend: Herdr 1's daemon makes a Herdr 1 one, Git the
 /// others, which the app keeps a workspace for. Answers once its workspace
@@ -124,42 +170,141 @@ pub(super) fn create_now(
     watches: &mut Watches,
     cx: &mut App,
 ) {
-    let answer = KeptAnswer::default();
-    let told = answer.clone();
-    let started = in_window(&caller, cx, |view, _, cx| {
+    let handle = match window_for(&caller, cx) {
+        Ok(handle) => handle,
+        Err(response) => {
+            incoming.respond(response);
+            return;
+        }
+    };
+    let step = match handle.update(cx, |view, _, cx| {
         let id = match checked(view, &caller, &dialog) {
             Ok(id) => id,
-            Err(error) => return error,
+            Err(error) => return CreateNowStep::Done(error),
         };
         let Dialog::Create(branch, backend, base) = dialog else {
-            return Response::error(ErrorCode::InvalidRequest, "Only a creation runs at once");
+            return CreateNowStep::Done(Response::error(
+                ErrorCode::InvalidRequest,
+                "Only a creation runs at once",
+            ));
         };
         let keeper = view
             .sessions(view.selected_endpoint)
             .workspace(&id)
             .map_or(sheprd_session::Keeper::App, |workspace| workspace.keeper);
-        let backend = backend.unwrap_or_else(|| view.cli_worktree_backend(keeper, cx));
-        let made = if backend == sheprd_backend::WorktreeBackend::HERDR {
-            view.create_herdr_worktree_now(&id, branch, base.as_deref(), told)
-        } else {
-            view.create_kept_worktree_now(&id, branch, base.as_deref(), Some(backend), told, cx)
-        };
-        match made {
-            Ok(()) => Response::done("Creating the worktree"),
-            Err(error @ crate::Error::InvalidBranchName) => {
-                Response::error(ErrorCode::InvalidRequest, error.to_string())
+        if backend.is_none() && view.cli_worktree_needs_tmux_probe(keeper, cx) {
+            let endpoint = &view.endpoints[view.selected_endpoint];
+            let endpoint_id = endpoint.id.clone();
+            let host = Host::of(&crate::browser::scope(endpoint));
+            if let Some(probe) = view.probe_tmux_provider(&host) {
+                let (send, rx) = sync_channel(1);
+                match std::thread::Builder::new()
+                    .name("worktree-tmux-probe".into())
+                    .spawn(move || {
+                        let _ = send.send(probe());
+                    }) {
+                    Ok(_) => {
+                        return CreateNowStep::Probing {
+                            rx,
+                            host,
+                            endpoint_id,
+                            id,
+                            keeper,
+                            branch,
+                            base,
+                        };
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "Could not start the worktree tmux probe");
+                        return CreateNowStep::Done(Response::error(
+                            ErrorCode::Failed,
+                            "Could not check tmux availability on this host",
+                        ));
+                    }
+                }
             }
-            Err(error) => Response::error(ErrorCode::Failed, error.to_string()),
+            view.core_terminals.record_tmux_state(&host, false);
         }
-    });
-    if matches!(started, Response::Error { .. }) {
-        incoming.respond(started);
-        return;
-    }
+        let backend = backend.unwrap_or_else(|| view.cli_worktree_backend(keeper, cx));
+        match start_worktree_create(view, &id, branch, base.as_deref(), backend, cx) {
+            Ok(answer) => CreateNowStep::Creating(answer),
+            Err(response) => CreateNowStep::Done(response),
+        }
+    }) {
+        Ok(step) => step,
+        Err(_) => {
+            incoming.respond(Response::error(ErrorCode::NoWindow, "The window closed"));
+            return;
+        }
+    };
+    let mut state = match step {
+        CreateNowStep::Done(response) => {
+            incoming.respond(response);
+            return;
+        }
+        other => Some(other),
+    };
     watches.add(
         incoming,
         Duration::from_secs(CREATE_WAIT_SECONDS),
-        move |_| answer.take().map(created),
+        move |cx| {
+            let current = state.take()?;
+            match current {
+                CreateNowStep::Done(response) => Some(response),
+                CreateNowStep::Creating(answer) => match answer.take() {
+                    Some(result) => Some(created(result)),
+                    None => {
+                        state = Some(CreateNowStep::Creating(answer));
+                        None
+                    }
+                },
+                CreateNowStep::Probing {
+                    rx,
+                    host,
+                    endpoint_id,
+                    id,
+                    keeper,
+                    branch,
+                    base,
+                } => match rx.try_recv() {
+                    Err(TryRecvError::Empty) => {
+                        state = Some(CreateNowStep::Probing {
+                            rx,
+                            host,
+                            endpoint_id,
+                            id,
+                            keeper,
+                            branch,
+                            base,
+                        });
+                        None
+                    }
+                    Err(TryRecvError::Disconnected) => Some(Response::error(
+                        ErrorCode::Failed,
+                        "Could not check tmux availability on this host",
+                    )),
+                    Ok(tmux_ok) => match handle.update(cx, |view, _, cx| {
+                        view.core_terminals.record_tmux_state(&host, tmux_ok);
+                        if view
+                            .endpoints
+                            .get(view.selected_endpoint)
+                            .is_none_or(|endpoint| endpoint.id != endpoint_id)
+                        {
+                            return Err(not_found("The workspace's host is no longer selected"));
+                        }
+                        let backend = view.cli_worktree_backend(keeper, cx);
+                        start_worktree_create(view, &id, branch, base.as_deref(), backend, cx)
+                    }) {
+                        Ok(Ok(answer)) => {
+                            state = Some(CreateNowStep::Creating(answer));
+                            None
+                        }
+                        Ok(Err(response)) => Some(response),
+                        Err(_) => Some(Response::error(ErrorCode::NoWindow, "The window closed")),
+                    },
+                },
+            }
+        },
         Response::error(
             ErrorCode::Timeout,
             "The worktree was not made in time; Sheprd shows what happened",

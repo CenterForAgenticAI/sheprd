@@ -1,0 +1,24 @@
+[package]
+description            = "Sheprd's demo mode: a made-up herdr-core with scripted agents, and a journal of what the person's actions would have done"
+edition.workspace      = true
+license.workspace      = true
+name                   = "sheprd-demo"
+publish.workspace      = true
+rust-version.workspace = true
+version.workspace      = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace              = true
+serde_json.workspace         = true
+sheprd-backend.workspace     = true
+sheprd-chat-protocol.workspace = true
+sheprd-core-client.workspace = true
+sheprd-session.workspace     = true
+thiserror.workspace          = true
+tracing.workspace            = true
+
+[dev-dependencies]
+tempfile.workspace = true

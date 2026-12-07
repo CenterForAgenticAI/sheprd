@@ -26,7 +26,9 @@ actions!(
         ShowUpdatePreview,
         ShowUpdateDownloadPreview,
         ShowUpdateHomebrewPreview,
-        ToggleSlowAnimations
+        ToggleSlowAnimations,
+        ResetDemo,
+        ExitDemo
     ]
 );
 
@@ -79,6 +81,13 @@ pub(crate) struct SetChatLayout {
     pub(crate) mode: crate::config::ChatLayoutMode,
 }
 
+/// Opens a demo of `preset`, from the app menu's Try the Demo.
+#[derive(Clone, PartialEq, serde::Deserialize, Action)]
+#[action(no_json)]
+pub(crate) struct TryDemo {
+    pub(crate) preset: sheprd_demo::Preset,
+}
+
 /// Picks how tab strips draw their tabs, from View > Tab Layout.
 #[derive(Clone, PartialEq, serde::Deserialize, Action)]
 #[action(no_json)]
@@ -105,7 +114,7 @@ pub(crate) struct TogglePseudoLocale {
 #[action(no_json)]
 pub(crate) struct ShowSystemNotificationPreview;
 
-#[cfg(any(target_os = "macos", windows, test))]
+#[cfg(any(target_os = "macos", target_os = "linux", windows, test))]
 #[derive(Clone, PartialEq, serde::Deserialize, Action)]
 #[action(no_json)]
 pub(crate) struct SetBadgePreview {

@@ -12,6 +12,7 @@ mod host_setup;
 mod info;
 mod kept_pr;
 mod muting;
+mod pause_all;
 mod pause_tag;
 mod ports;
 mod pr;

@@ -390,6 +390,7 @@ fn native_history(
 }
 
 pub(crate) fn run(options: Options) -> anyhow::Result<()> {
+    let _pane = crate::restore::tmux_guard(&options)?;
     let _owner = crate::restore::core::lock()?;
     let claimed = crate::restore::core::claim_launch()?;
     run_owned(claimed, options)

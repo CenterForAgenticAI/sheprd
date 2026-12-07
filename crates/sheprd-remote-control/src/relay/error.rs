@@ -6,6 +6,8 @@ pub enum Error {
     Auth(#[from] crate::auth::Error),
     #[error(transparent)]
     Client(#[from] sheprd_relay::client::Error),
+    #[error("could not send a shared app to an install link's fetch")]
+    Install(#[source] std::io::Error),
     #[error("a desktop's SSH session failed")]
     Ssh(#[source] std::io::Error),
     #[error("a stored relay key is not one")]

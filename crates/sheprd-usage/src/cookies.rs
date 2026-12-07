@@ -2,26 +2,127 @@
 //! is only behind a signed-in dashboard. Only providers the config asks for
 //! reach this, and only on this machine: remote hosts have no browser here.
 //!
-//! Chromium browsers encrypt cookie values with a key kept in the login
-//! keychain ("Chrome Safe Storage" and the like), so the first read asks the
-//! user for Keychain access. The key is kept for the life of the worker so it
-//! asks once. Safari's store needs Full Disk Access; without it Safari is
-//! skipped quietly. Other apps' Keychain items the user refused are kept
-//! here too, so a denied prompt is not shown again on every refresh; pressing
-//! Allow in the panel again forgets them so macOS can ask once more.
+//! Chromium browsers encrypt cookie values with a key kept in the OS keyring
+//! ("Chrome Safe Storage" and the like). On macOS (`v10`), the first read asks
+//! the user for Keychain access and keeps the key for the life of the worker.
+//! On Linux, `v10` cookies use Chromium's fixed fallback password (`"peanuts"`)
+//! while `v11` cookies use the password stored in the freedesktop Secret
+//! Service (GNOME Keyring, KWallet, KeePassXC), queried lazily only when a
+//! matching `v11` cookie is present and never popping unlock dialogs on locked
+//! collections. Safari's store needs Full Disk Access; without it Safari is
+//! skipped quietly. Other apps' Keychain items the user refused are kept here
+//! too, so a denied prompt is not shown again on every refresh; pressing Allow
+//! in the panel again forgets them so the OS keyring can be tried once more.
+
+#[cfg(target_os = "linux")]
+pub(super) mod secret_service;
 
 use super::model::Provider;
+use secrecy::SecretString;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use zeroize::Zeroizing;
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) const CHROME_SECRET_SCHEMA: &str = "chrome_libsecret_os_crypt_password_v2";
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const CHROME_DUMMY_SCHEMA: &str = "_chrome_dummy_schema_for_unlocking";
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub(super) const LINUX_PBKDF2_ROUNDS: u32 = 1;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MACOS_PBKDF2_ROUNDS: u32 = 1003;
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const LINUX_V10_PASSWORD: &[u8] = b"peanuts";
+
+/// How long a missing/timed-out browser keyring lookup is cached before
+/// retrying, so providers within one refresh share the miss while later
+/// refreshes pick up a newly started Secret Service or browser sign-in.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+pub(super) const MISSING_KEY_RETRY: Duration = Duration::from_secs(60);
+
+/// Result of querying the OS keyring for one browser's cookie key.
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+#[derive(Clone)]
+pub(super) enum KeyLookup {
+    Found(Zeroizing<[u8; 16]>),
+    /// No keyring service was available, lookup timed out, or this browser had
+    /// no stored password at the recorded instant; retried after
+    /// [`MISSING_KEY_RETRY`] or on manual refresh.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Missing(Instant),
+    /// The keyring prompt was denied or the collection/item is locked.
+    Refused,
+}
+
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+impl KeyLookup {
+    fn key(&self) -> Option<Zeroizing<[u8; 16]>> {
+        match self {
+            Self::Found(key) => Some(key.clone()),
+            Self::Missing(_) | Self::Refused => None,
+        }
+    }
+
+    fn is_found(&self) -> bool {
+        matches!(self, Self::Found(_))
+    }
+
+    fn is_missing(&self) -> bool {
+        matches!(self, Self::Missing(_))
+    }
+
+    fn is_refused(&self) -> bool {
+        matches!(self, Self::Refused)
+    }
+
+    fn is_expired(&self, now: Instant) -> bool {
+        match self {
+            Self::Missing(at) => now.saturating_duration_since(*at) >= MISSING_KEY_RETRY,
+            Self::Found(_) | Self::Refused => false,
+        }
+    }
+}
+
+/// Chromium AES-128-CBC cookie encryption prefix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CookieVersion {
+    V10,
+    V11,
+}
+
+/// Keys available to decrypt Chromium AES-128-CBC cookie values.
+#[derive(Clone, Default)]
+pub(super) struct Keys {
+    pub(super) v10: Option<Zeroizing<[u8; 16]>>,
+    pub(super) v11: Option<Zeroizing<[u8; 16]>>,
+}
+
+impl Keys {
+    fn for_version(version: CookieVersion, key: Zeroizing<[u8; 16]>) -> Self {
+        match version {
+            CookieVersion::V10 => Self {
+                v10: Some(key),
+                v11: None,
+            },
+            CookieVersion::V11 => Self {
+                v10: None,
+                v11: Some(key),
+            },
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CookieJar {
-    /// Each browser's cookie key once read, or None when it cannot be.
-    keys: HashMap<&'static str, Option<Zeroizing<[u8; 16]>>>,
+    /// Each browser's keyring-backed cookie key once queried (macOS `v10`,
+    /// Linux `v11`).
+    keys: HashMap<&'static str, KeyLookup>,
+    /// Cached Linux `v10` fallback key (`"peanuts"`, 1 PBKDF2 round).
+    #[cfg(not(target_os = "macos"))]
+    linux_v10_key: Option<Zeroizing<[u8; 16]>>,
     /// Keychain items another app owns that could not be read on this
     /// machine, usually because the user denied the prompt.
     refused: HashSet<(Provider, String)>,
@@ -43,22 +144,51 @@ impl CookieJar {
         self.refused.insert((provider, item));
     }
 
-    /// Whether some browser's cookie key could not be read, which on a Mac
-    /// almost always means its Keychain prompt was denied.
+    /// Whether some browser's cookie key could not be read because the OS
+    /// keyring denied access or was locked.
     pub(super) fn key_refused(&self) -> bool {
-        self.keys.values().any(Option::is_none)
+        self.keys.values().any(KeyLookup::is_refused)
     }
 
     /// Forgets what `provider` was refused, and which browser keys could not
-    /// be read, so the next read asks macOS again.
+    /// be read, so the next read asks the OS keyring again.
     pub(super) fn forgive(&mut self, provider: Provider) {
         self.refused.retain(|(refused, _)| *refused != provider);
-        self.keys.retain(|_, key| key.is_some());
+        self.keys.retain(|_, key| key.is_found());
+    }
+
+    /// Forgets cached missing/timed-out browser key lookups on manual refresh
+    /// while keeping found keys and remembered refusals intact.
+    pub(super) fn forget_missing(&mut self) {
+        self.keys.retain(|_, key| !key.is_missing());
+    }
+
+    #[cfg(test)]
+    pub(super) fn record_key(&mut self, browser: &'static str, lookup: KeyLookup) {
+        self.keys.insert(browser, lookup);
+    }
+
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    pub(super) fn resolve_cached(
+        &mut self,
+        browser: &'static str,
+        now: Instant,
+        lookup: impl FnOnce() -> KeyLookup,
+    ) -> Option<Zeroizing<[u8; 16]>> {
+        if let Some(entry) = self.keys.get(browser)
+            && !entry.is_expired(now)
+        {
+            return entry.key();
+        }
+        let outcome = lookup();
+        let key = outcome.key();
+        self.keys.insert(browser, outcome);
+        key
     }
 
     /// `name=value; …` for cookies of `domains` (and their subdomains) from the
     /// first browser that has them all, or any of them when `names` is empty.
-    pub fn header(&mut self, domains: &[&str], names: &[&str]) -> Option<String> {
+    pub fn header(&mut self, domains: &[&str], names: &[&str]) -> Option<SecretString> {
         let browsers = chromium_browsers();
         let mut found = None;
         for browser in &browsers {
@@ -84,17 +214,51 @@ impl CookieJar {
         store: &Path,
         domains: &[&str],
     ) -> Option<Vec<Cookie>> {
-        let key = self
-            .keys
-            .entry(browser.name)
-            .or_insert_with(|| browser.key())
-            .clone()?;
-        chromium_cookies(store, domains, &key)
+        chromium_cookies(store, domains, |version| self.key_for(browser, version))
+    }
+
+    fn key_for(
+        &mut self,
+        browser: &Browser,
+        version: CookieVersion,
+    ) -> Option<Zeroizing<[u8; 16]>> {
+        #[cfg(target_os = "macos")]
+        {
+            match version {
+                CookieVersion::V10 => {
+                    self.resolve_cached(browser.spec.name, Instant::now(), || browser.macos_key())
+                }
+                CookieVersion::V11 => None,
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            match version {
+                CookieVersion::V10 => Some(
+                    self.linux_v10_key
+                        .get_or_insert_with(|| derive(LINUX_V10_PASSWORD, LINUX_PBKDF2_ROUNDS))
+                        .clone(),
+                ),
+                CookieVersion::V11 => {
+                    #[cfg(target_os = "linux")]
+                    {
+                        self.resolve_cached(browser.spec.name, Instant::now(), || {
+                            secret_service::lookup(&browser.spec)
+                        })
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        let _ = browser;
+                        None
+                    }
+                }
+            }
+        }
     }
 }
 
 /// The header when every wanted name is present; any cookies when none are named.
-fn complete(cookies: &[Cookie], names: &[&str]) -> Option<String> {
+fn complete(cookies: &[Cookie], names: &[&str]) -> Option<SecretString> {
     let chosen: Vec<&Cookie> = if names.is_empty() {
         cookies.iter().collect()
     } else {
@@ -107,13 +271,19 @@ fn complete(cookies: &[Cookie], names: &[&str]) -> Option<String> {
         }
         chosen
     };
-    (!chosen.is_empty()).then(|| {
-        chosen
-            .iter()
-            .map(|cookie| format!("{}={}", cookie.name, cookie.value))
-            .collect::<Vec<_>>()
-            .join("; ")
-    })
+    if chosen.is_empty() {
+        return None;
+    }
+    let mut header = Zeroizing::new(String::new());
+    for (index, cookie) in chosen.iter().enumerate() {
+        if index > 0 {
+            header.push_str("; ");
+        }
+        header.push_str(&cookie.name);
+        header.push('=');
+        header.push_str(&cookie.value);
+    }
+    Some(SecretString::from(std::mem::take(&mut *header)))
 }
 
 pub(super) fn matches_domain(host: &str, domain: &str) -> bool {
@@ -122,11 +292,136 @@ pub(super) fn matches_domain(host: &str, domain: &str) -> bool {
     host == domain || host.ends_with(&format!(".{domain}"))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BrowserSpec {
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    pub name: &'static str,
+    pub directory: &'static str,
+    /// Keychain service name on macOS and Secret Service item label on Linux.
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    pub keychain: &'static str,
+    /// Linux Secret Service `application` attribute used by Chromium `os_crypt`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub application: &'static str,
+}
+
+#[cfg(target_os = "macos")]
+pub(super) const CHROMIUM_BROWSERS: &[BrowserSpec] = &[
+    BrowserSpec {
+        name: "Chrome",
+        directory: "Google/Chrome",
+        keychain: "Chrome Safe Storage",
+        application: "chrome",
+    },
+    BrowserSpec {
+        name: "Brave",
+        directory: "BraveSoftware/Brave-Browser",
+        keychain: "Brave Safe Storage",
+        application: "brave",
+    },
+    BrowserSpec {
+        name: "Edge",
+        directory: "Microsoft Edge",
+        keychain: "Microsoft Edge Safe Storage",
+        application: "microsoft-edge",
+    },
+    BrowserSpec {
+        name: "Arc",
+        directory: "Arc/User Data",
+        keychain: "Arc Safe Storage",
+        application: "arc",
+    },
+    BrowserSpec {
+        name: "Chromium",
+        directory: "Chromium",
+        keychain: "Chromium Safe Storage",
+        application: "chromium",
+    },
+];
+
+#[cfg(not(target_os = "macos"))]
+pub(super) const CHROMIUM_BROWSERS: &[BrowserSpec] = &[
+    BrowserSpec {
+        name: "Chrome",
+        directory: "google-chrome",
+        keychain: "Chrome Safe Storage",
+        application: "chrome",
+    },
+    BrowserSpec {
+        name: "Brave",
+        directory: "BraveSoftware/Brave-Browser",
+        keychain: "Brave Safe Storage",
+        application: "brave",
+    },
+    BrowserSpec {
+        name: "Edge",
+        directory: "microsoft-edge",
+        keychain: "Microsoft Edge Safe Storage",
+        application: "microsoft-edge",
+    },
+    BrowserSpec {
+        name: "Arc",
+        directory: "arc",
+        keychain: "Arc Safe Storage",
+        application: "arc",
+    },
+    BrowserSpec {
+        name: "Chromium",
+        directory: "chromium",
+        keychain: "Chromium Safe Storage",
+        application: "chromium",
+    },
+];
+
+/// Secret Service search attributes for a Chromium-based browser on Linux.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn secret_service_attributes(spec: &BrowserSpec) -> [(&'static str, &'static str); 1] {
+    [("application", spec.application)]
+}
+
+/// Public metadata for a candidate Secret Service item, inspected before
+/// reading its secret.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SecretItemMeta<'a> {
+    pub label: &'a str,
+    pub schema: Option<&'a str>,
+}
+
+/// Orders candidate Secret Service items matching `application` from best to
+/// fallback while excluding Chromium's dummy unlock-check entry.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn rank_secret_service_items(
+    spec: &BrowserSpec,
+    items: &[SecretItemMeta<'_>],
+) -> Vec<usize> {
+    let mut ranked: Vec<(u8, usize)> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            item.schema != Some(CHROME_DUMMY_SCHEMA)
+                && !item.label.ends_with(" Safe Storage Control")
+        })
+        .map(|(index, item)| {
+            let schema_matches = item.schema == Some(CHROME_SECRET_SCHEMA);
+            let label_matches = item.label == spec.keychain;
+            let priority = match (schema_matches, label_matches) {
+                (true, true) => 0,
+                (true, false) => 1,
+                (false, true) => 2,
+                (false, false) => 3,
+            };
+            (priority, index)
+        })
+        .collect();
+    ranked.sort_by_key(|(priority, _)| *priority);
+    ranked.into_iter().map(|(_, index)| index).collect()
+}
+
 struct Browser {
-    name: &'static str,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    spec: BrowserSpec,
     root: PathBuf,
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    keychain: &'static str,
 }
 
 fn chromium_browsers() -> Vec<Browser> {
@@ -134,32 +429,15 @@ fn chromium_browsers() -> Vec<Browser> {
         return Vec::new();
     };
     #[cfg(target_os = "macos")]
-    let (base, list) = (
-        home.join("Library/Application Support"),
-        [
-            ("Chrome", "Google/Chrome", "Chrome Safe Storage"),
-            ("Brave", "BraveSoftware/Brave-Browser", "Brave Safe Storage"),
-            ("Edge", "Microsoft Edge", "Microsoft Edge Safe Storage"),
-            ("Arc", "Arc/User Data", "Arc Safe Storage"),
-            ("Chromium", "Chromium", "Chromium Safe Storage"),
-        ],
-    );
+    let base = home.join("Library/Application Support");
     #[cfg(not(target_os = "macos"))]
-    let (base, list) = (
-        home.join(".config"),
-        [
-            ("Chrome", "google-chrome", ""),
-            ("Brave", "BraveSoftware/Brave-Browser", ""),
-            ("Edge", "microsoft-edge", ""),
-            ("Arc", "arc", ""),
-            ("Chromium", "chromium", ""),
-        ],
-    );
-    list.into_iter()
-        .map(|(name, directory, keychain)| Browser {
-            name,
-            root: base.join(directory),
-            keychain,
+    let base = home.join(".config");
+    CHROMIUM_BROWSERS
+        .iter()
+        .copied()
+        .map(|spec| Browser {
+            root: base.join(spec.directory),
+            spec,
         })
         .filter(|browser| browser.root.is_dir())
         .collect()
@@ -188,36 +466,28 @@ impl Browser {
     }
 
     #[cfg(target_os = "macos")]
-    fn key(&self) -> Option<Zeroizing<[u8; 16]>> {
+    fn macos_key(&self) -> KeyLookup {
         let mut command = sheprd_client::new_command("/usr/bin/security");
-        command.args(["find-generic-password", "-w", "-s", self.keychain]);
-        let (success, password) = super::probe::output(
+        command.args(["find-generic-password", "-w", "-s", self.spec.keychain]);
+        let Ok((success, password)) = super::probe::output(
             &mut command,
             Duration::from_secs(60),
             "read the browser's cookie key",
-        )
-        .ok()?;
+        ) else {
+            return KeyLookup::Refused;
+        };
         if !success {
-            return None;
+            return KeyLookup::Refused;
         }
-        let password = Zeroizing::new(
-            String::from_utf8(password.to_vec())
-                .ok()?
-                .trim_end()
-                .to_owned(),
-        );
-        Some(derive(password.as_bytes(), 1003))
-    }
-
-    /// Linux Chromium without a keyring integration encrypts with a fixed
-    /// password; values under a keyring (`v11`) are not readable here.
-    #[cfg(not(target_os = "macos"))]
-    fn key(&self) -> Option<Zeroizing<[u8; 16]>> {
-        Some(derive(b"peanuts", 1))
+        let Ok(password) = std::str::from_utf8(&password) else {
+            return KeyLookup::Refused;
+        };
+        let password = Zeroizing::new(password.trim_end().to_owned());
+        KeyLookup::Found(derive(password.as_bytes(), MACOS_PBKDF2_ROUNDS))
     }
 }
 
-fn derive(password: &[u8], rounds: u32) -> Zeroizing<[u8; 16]> {
+pub(super) fn derive(password: &[u8], rounds: u32) -> Zeroizing<[u8; 16]> {
     let mut key = Zeroizing::new([0u8; 16]);
     pbkdf2::pbkdf2_hmac::<sha1::Sha1>(password, b"saltysalt", rounds, key.as_mut());
     key
@@ -226,7 +496,11 @@ fn derive(password: &[u8], rounds: u32) -> Zeroizing<[u8; 16]> {
 /// Chrome counts microseconds from 1601.
 const CHROME_EPOCH_OFFSET: u64 = 11_644_473_600;
 
-fn chromium_cookies(store: &Path, domains: &[&str], key: &[u8; 16]) -> Option<Vec<Cookie>> {
+pub(super) fn chromium_cookies(
+    store: &Path,
+    domains: &[&str],
+    mut key_for: impl FnMut(CookieVersion) -> Option<Zeroizing<[u8; 16]>>,
+) -> Option<Vec<Cookie>> {
     // Immutable: the browser holds the database open and locked.
     let uri = format!("file:{}?immutable=1", store.display());
     let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI;
@@ -267,7 +541,14 @@ fn chromium_cookies(store: &Path, domains: &[&str], key: &[u8; 16]) -> Option<Ve
             continue;
         }
         let value = if value.is_empty() {
-            match decrypt(&encrypted, key, version >= 24) {
+            let Some(cookie_version) = encrypted_version(&encrypted) else {
+                continue;
+            };
+            let Some(key) = key_for(cookie_version) else {
+                continue;
+            };
+            let keys = Keys::for_version(cookie_version, key);
+            match decrypt(&encrypted, &keys, version >= 24) {
                 Some(value) => value,
                 None => continue,
             }
@@ -283,11 +564,27 @@ fn chromium_cookies(store: &Path, domains: &[&str], key: &[u8; 16]) -> Option<Ve
     Some(cookies)
 }
 
-/// `v10` values are AES-128-CBC with a blank IV. Since database version 24
-/// the plaintext starts with a SHA-256 of the host, which is dropped.
-pub(super) fn decrypt(encrypted: &[u8], key: &[u8; 16], hashed_host: bool) -> Option<String> {
+fn encrypted_version(encrypted: &[u8]) -> Option<CookieVersion> {
+    if encrypted.starts_with(b"v10") {
+        Some(CookieVersion::V10)
+    } else if encrypted.starts_with(b"v11") {
+        Some(CookieVersion::V11)
+    } else {
+        None
+    }
+}
+
+/// `v10` and `v11` values are AES-128-CBC with a blank (16-space) IV. Since
+/// database version 24 the plaintext starts with a 32-byte SHA-256 of the
+/// host, which is dropped.
+pub(super) fn decrypt(encrypted: &[u8], keys: &Keys, hashed_host: bool) -> Option<String> {
     use aes::cipher::{BlockModeDecrypt, KeyIvInit, block_padding::Pkcs7};
-    let body = encrypted.strip_prefix(b"v10")?;
+    let (prefix, body) = encrypted.split_at_checked(3)?;
+    let key = match prefix {
+        b"v10" => keys.v10.as_deref()?,
+        b"v11" => keys.v11.as_deref()?,
+        _ => return None,
+    };
     let mut buffer = Zeroizing::new(body.to_vec());
     let plain = cbc::Decryptor::<aes::Aes128>::new(key.into(), &[b' '; 16].into())
         .decrypt_padded::<Pkcs7>(&mut buffer)
@@ -297,7 +594,7 @@ pub(super) fn decrypt(encrypted: &[u8], key: &[u8; 16], hashed_host: bool) -> Op
     } else {
         plain
     };
-    String::from_utf8(plain.to_vec()).ok()
+    std::str::from_utf8(plain).ok().map(str::to_owned)
 }
 
 fn safari(domains: &[&str]) -> Option<Vec<Cookie>> {

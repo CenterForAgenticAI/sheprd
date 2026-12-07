@@ -2,6 +2,8 @@
 //! opening a phone never starts another user's terminal runtime.
 
 mod arrange;
+#[cfg(feature = "tmux")]
+pub(super) use arrange::{Error as ArrangeError, SavedTabs as HeldTabs};
 pub(crate) use arrange::{Keeper, arrangeable};
 mod chats;
 pub(super) mod checkouts;

@@ -12,6 +12,10 @@ use futures_util::{
 };
 #[cfg(feature = "quic-server")]
 use quinn::{RecvStream, SendStream, VarInt};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, ReadHalf, WriteHalf};
+
+/// The most bytes read from a pipe at once.
+const PIPE_CHUNK: usize = 64 * 1024;
 
 /// A dialer or listener, ready to be spliced.
 #[derive(Debug)]
@@ -21,6 +25,9 @@ pub enum Peer {
     Socket(Box<WebSocket>),
     #[cfg(feature = "quic-server")]
     Stream { recv: RecvStream, send: SendStream },
+    /// One end of an in-process pipe: the relay itself as a peer, as when
+    /// it fetches an install link's app for a plain HTTP client.
+    Pipe(DuplexStream),
 }
 
 impl Peer {
@@ -33,6 +40,10 @@ impl Peer {
             }
             #[cfg(feature = "quic-server")]
             Self::Stream { recv, send } => (Source::Stream(recv), Sink::Stream(send)),
+            Self::Pipe(pipe) => {
+                let (read, write) = tokio::io::split(pipe);
+                (Source::Pipe(read), Sink::Pipe(write))
+            }
         }
     }
 }
@@ -53,6 +64,7 @@ pub(crate) enum Source {
     Socket(SplitStream<WebSocket>),
     #[cfg(feature = "quic-server")]
     Stream(RecvStream),
+    Pipe(ReadHalf<DuplexStream>),
 }
 
 impl Source {
@@ -72,6 +84,16 @@ impl Source {
                 Ok(Some(chunk)) => Next::Data(chunk.bytes),
                 Ok(None) | Err(_) => Next::End,
             },
+            Self::Pipe(read) => {
+                let mut bytes = vec![0; max.clamp(1, PIPE_CHUNK)];
+                match read.read(&mut bytes).await {
+                    Ok(0) | Err(_) => Next::End,
+                    Ok(n) => {
+                        bytes.truncate(n);
+                        Next::Data(Bytes::from(bytes))
+                    }
+                }
+            }
         }
     }
 }
@@ -80,6 +102,7 @@ pub(crate) enum Sink {
     Socket(SplitSink<WebSocket, Message>),
     #[cfg(feature = "quic-server")]
     Stream(SendStream),
+    Pipe(WriteHalf<DuplexStream>),
 }
 
 impl Sink {
@@ -89,6 +112,7 @@ impl Sink {
             Self::Socket(socket) => socket.send(Message::Binary(bytes)).await.is_ok(),
             #[cfg(feature = "quic-server")]
             Self::Stream(send) => send.write_chunk(bytes).await.is_ok(),
+            Self::Pipe(write) => write.write_all(&bytes).await.is_ok(),
         }
     }
 
@@ -109,6 +133,11 @@ impl Sink {
                     End::Closed => send.finish(),
                     _ => send.reset(VarInt::from_u32(stream_code(end))),
                 };
+            }
+            // A pipe has no codes: its reader sees the end of the bytes,
+            // and knows from their count whether they all came.
+            Self::Pipe(write) => {
+                let _ = write.shutdown().await;
             }
         }
     }

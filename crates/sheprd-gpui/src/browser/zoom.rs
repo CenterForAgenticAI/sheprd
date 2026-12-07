@@ -42,7 +42,7 @@ impl Zoom {
     /// `rect`, in CSS pixels of a page drawn at this zoom, in its web view's
     /// own points, which a snapshot of the view is asked for. They match only
     /// at 100%: at 150% a CSS pixel covers one and a half points.
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "linux", test))]
     pub(crate) fn view_rect(self, rect: super::annotate::Rect) -> super::annotate::Rect {
         let factor = self.factor();
         super::annotate::Rect {
