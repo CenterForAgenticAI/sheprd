@@ -1,20 +1,34 @@
 //! Local system text-to-speech fallback for voice replies: `/usr/bin/say` on
 //! macOS, and `spd-say`, `espeak-ng`, or `espeak` on Linux when installed on
-//! `PATH`. Always invoked from a background worker with clean cancellation.
+//! `PATH`. Spoken text is passed over stdin (never argv or a shell) and run on
+//! a background worker with clean cancellation.
 
-use std::io;
 #[cfg(any(target_os = "linux", all(test, unix)))]
-use std::{borrow::Cow, ffi::OsStr, path::Path};
+use std::{ffi::OsStr, path::Path};
 #[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 use std::{
-    io::Write,
+    io::{self, Write},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::{Command, ExitStatus, Stdio},
     time::Duration,
 };
 
 #[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 const POLL: Duration = Duration::from_millis(10);
+
+/// Failure starting or running the local system speech synthesizer.
+#[derive(Debug, thiserror::Error)]
+pub(super) enum Error {
+    #[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+    #[error("System speech failed: {0}")]
+    Io(#[from] io::Error),
+    #[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
+    #[error("System speech exited with {0}")]
+    Exit(ExitStatus),
+    #[cfg(not(any(target_os = "macos", target_os = "linux", all(test, unix))))]
+    #[error("System speech is unavailable on this platform")]
+    Unsupported,
+}
 
 /// Local system speech synthesizer chosen for the current platform.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,15 +63,15 @@ impl SystemVoice {
 
     /// Reads `text` aloud with the detected system synthesizer, killing the
     /// child process as soon as `cancelled` becomes true.
-    pub(super) fn speak(&self, text: &str, cancelled: impl Fn() -> bool) -> io::Result<()> {
+    pub(super) fn speak(&self, text: &str, cancelled: impl Fn() -> bool) -> Result<(), Error> {
         #[cfg(target_os = "macos")]
         {
-            // Text on standard input, so a piece starting with "-" is not an option.
-            run_child(
-                sheprd_client::new_command(&self.program),
-                Some(text),
-                cancelled,
-            )
+            if text.is_empty() {
+                return Ok(());
+            }
+            // Text on standard input, so a piece starting with "-" is not an option
+            // and spoken text never appears in process arguments.
+            run_child(sheprd_client::new_command(&self.program), text, cancelled)
         }
         #[cfg(target_os = "linux")]
         {
@@ -66,7 +80,7 @@ impl SystemVoice {
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
             let _ = (text, cancelled);
-            Ok(())
+            Err(Error::Unsupported)
         }
     }
 }
@@ -92,12 +106,35 @@ impl LinuxEngine {
         }
     }
 
-    /// Fixed arguments placed before the spoken text. Every engine ends with
-    /// `--` so untrusted agent text starting with `-` is never treated as a flag.
-    const fn prefix_args(self) -> &'static [&'static str] {
+    /// Fixed flags instructing each engine to read text from stdin rather than
+    /// argv, keeping spoken replies out of `/proc/<pid>/cmdline` and immune to
+    /// option parsing.
+    const fn stdin_args(self) -> &'static [&'static str] {
         match self {
-            Self::SpdSay => &["--wait", "--"],
-            Self::EspeakNg | Self::Espeak => &["--"],
+            Self::SpdSay => &["--wait", "--pipe-mode"],
+            Self::EspeakNg | Self::Espeak => &["--stdin"],
+        }
+    }
+
+    /// Formats `text` for this engine's stdin stream.
+    fn format_stdin(self, text: &str) -> String {
+        let mut clean = text.replace('\0', "");
+        match self {
+            Self::SpdSay => {
+                // `spd-say --pipe-mode` reads line by line and treats lines
+                // beginning with `!-!` as SSIP commands. Flatten newlines into
+                // spaces, neutralize any leading `!-!`, and end with `\n`.
+                clean = clean.replace(['\r', '\n'], " ");
+                if clean.trim().is_empty() {
+                    return String::new();
+                }
+                if clean.starts_with("!-!") {
+                    clean.insert(0, ' ');
+                }
+                clean.push('\n');
+                clean
+            }
+            Self::EspeakNg | Self::Espeak => clean,
         }
     }
 }
@@ -131,23 +168,18 @@ impl LinuxVoice {
         None
     }
 
-    fn build_command(&self, text: &str) -> Command {
+    fn build_command(&self) -> Command {
         let mut command = sheprd_client::new_command(&self.program);
-        command.args(self.engine.prefix_args()).arg(text);
+        command.args(self.engine.stdin_args());
         command
     }
 
-    fn speak(&self, text: &str, cancelled: impl Fn() -> bool) -> io::Result<()> {
-        // Strip NUL bytes so untrusted text never fails execve argv validation.
-        let clean: Cow<'_, str> = if text.contains('\0') {
-            Cow::Owned(text.replace('\0', ""))
-        } else {
-            Cow::Borrowed(text)
-        };
-        if clean.is_empty() {
+    fn speak(&self, text: &str, cancelled: impl Fn() -> bool) -> Result<(), Error> {
+        let payload = self.engine.format_stdin(text);
+        if payload.is_empty() {
             return Ok(());
         }
-        run_child(self.build_command(&clean), None, cancelled)
+        run_child(self.build_command(), &payload, cancelled)
     }
 }
 
@@ -165,38 +197,58 @@ fn runnable(path: &Path) -> bool {
     metadata.is_file()
 }
 
-/// Runs `command` with optional stdin text, killing and reaping the child as
-/// soon as `cancelled` turns true.
+/// Runs `command` with `stdin_text` piped to standard input, killing and
+/// reaping the child as soon as `cancelled` turns true and reporting non-zero
+/// exit statuses.
 #[cfg(any(target_os = "macos", target_os = "linux", all(test, unix)))]
 fn run_child(
     mut command: Command,
-    stdin_text: Option<&str>,
+    stdin_text: &str,
     cancelled: impl Fn() -> bool,
-) -> io::Result<()> {
+) -> Result<(), Error> {
     if cancelled() {
         return Ok(());
     }
     command
-        .stdin(if stdin_text.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let mut child = command.spawn()?;
-    let written = match (stdin_text, child.stdin.take()) {
-        (Some(text), Some(mut input)) => input.write_all(text.as_bytes()),
-        _ => Ok(()),
+    let written = match child.stdin.take() {
+        Some(mut input) => input.write_all(stdin_text.as_bytes()),
+        None => Ok(()),
     };
-    loop {
-        if written.is_err() || cancelled() {
+    if let Err(err) = written {
+        if cancelled() {
             let _ = child.kill();
             child.wait()?;
-            return if cancelled() { Ok(()) } else { written };
-        }
-        if child.try_wait()?.is_some() {
             return Ok(());
+        }
+        if let Some(status) = child.try_wait()?
+            && !status.success()
+        {
+            return Err(Error::Exit(status));
+        }
+        let _ = child.kill();
+        let status = child.wait()?;
+        return if !status.success() && err.kind() == io::ErrorKind::BrokenPipe {
+            Err(Error::Exit(status))
+        } else {
+            Err(Error::Io(err))
+        };
+    }
+    loop {
+        if cancelled() {
+            let _ = child.kill();
+            child.wait()?;
+            return Ok(());
+        }
+        if let Some(status) = child.try_wait()? {
+            return if status.success() || cancelled() {
+                Ok(())
+            } else {
+                Err(Error::Exit(status))
+            };
         }
         std::thread::sleep(POLL);
     }

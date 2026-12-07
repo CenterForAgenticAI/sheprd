@@ -79,18 +79,17 @@ fn resolves_symlinked_tts_binary() {
 }
 
 #[test]
-fn builds_flag_safe_argv_for_every_linux_engine() {
-    let dash_text = "-v --help -r 100";
+fn uses_static_stdin_flags_with_no_spoken_text_in_argv() {
     for (engine, expected) in [
-        (LinuxEngine::SpdSay, vec!["--wait", "--", dash_text]),
-        (LinuxEngine::EspeakNg, vec!["--", dash_text]),
-        (LinuxEngine::Espeak, vec!["--", dash_text]),
+        (LinuxEngine::SpdSay, vec!["--wait", "--pipe-mode"]),
+        (LinuxEngine::EspeakNg, vec!["--stdin"]),
+        (LinuxEngine::Espeak, vec!["--stdin"]),
     ] {
         let voice = LinuxVoice {
             program: PathBuf::from(format!("/usr/bin/{}", engine.binary_name())),
             engine,
         };
-        let command = voice.build_command(dash_text);
+        let command = voice.build_command();
         let args: Vec<&OsStr> = command.get_args().collect();
         let expected: Vec<&OsStr> = expected.into_iter().map(OsStr::new).collect();
         assert_eq!(args, expected);
@@ -98,13 +97,15 @@ fn builds_flag_safe_argv_for_every_linux_engine() {
 }
 
 #[test]
-fn passes_dash_prefixed_and_shell_metacharacter_text_verbatim() {
+fn passes_dash_prefixed_and_shell_metacharacter_text_over_stdin_without_leaking_argv() {
     let dir = tempfile::tempdir().unwrap();
-    let recorded = dir.path().join("argv.txt");
+    let recorded_argv = dir.path().join("argv.txt");
+    let recorded_stdin = dir.path().join("stdin.txt");
     let pwned = dir.path().join("pwned");
     let script = format!(
-        "for arg in \"$@\"; do printf '%s\\0' \"$arg\"; done > '{}'",
-        recorded.display()
+        "for arg in \"$@\"; do printf '%s\\0' \"$arg\"; done > '{argv}'\ncat > '{stdin}'",
+        argv = recorded_argv.display(),
+        stdin = recorded_stdin.display()
     );
     make_executable(dir.path(), "spd-say", &script);
 
@@ -118,25 +119,38 @@ fn passes_dash_prefixed_and_shell_metacharacter_text_verbatim() {
         !pwned.exists(),
         "spoken text must never be interpreted by a shell"
     );
-    let raw = std::fs::read(&recorded).unwrap();
-    let argv: Vec<&[u8]> = raw
+    let raw_argv = std::fs::read(&recorded_argv).unwrap();
+    let argv: Vec<&[u8]> = raw_argv
         .split(|byte| *byte == 0)
         .filter(|part| !part.is_empty())
         .collect();
     assert_eq!(
         argv,
-        vec![b"--wait".as_slice(), b"--".as_slice(), hostile.as_bytes()]
+        vec![b"--wait".as_slice(), b"--pipe-mode".as_slice()],
+        "spoken text must stay out of argv so other local users cannot read it"
     );
+    let stdin = std::fs::read_to_string(&recorded_stdin).unwrap();
+    assert_eq!(stdin, format!("{hostile}\n"));
+}
+
+#[test]
+fn neutralizes_spd_say_pipe_mode_commands_and_newlines() {
+    let formatted =
+        LinuxEngine::SpdSay.format_stdin("!-!SET SELF RATE 100\n!-!SET SELF VOICE FEMALE1");
+    assert_eq!(
+        formatted,
+        " !-!SET SELF RATE 100 !-!SET SELF VOICE FEMALE1\n"
+    );
+    assert!(!formatted.starts_with("!-!"));
+    assert_eq!(formatted.lines().count(), 1);
+    assert_eq!(LinuxEngine::SpdSay.format_stdin("  \n\r\0  "), "");
 }
 
 #[test]
 fn strips_nul_bytes_and_skips_empty_text() {
     let dir = tempfile::tempdir().unwrap();
-    let recorded = dir.path().join("argv.txt");
-    let script = format!(
-        "for arg in \"$@\"; do printf '%s\\n' \"$arg\"; done > '{}'",
-        recorded.display()
-    );
+    let recorded = dir.path().join("stdin.txt");
+    let script = format!("cat > '{}'", recorded.display());
     make_executable(dir.path(), "espeak-ng", &script);
 
     let path = join_paths(&[dir.path()]);
@@ -146,10 +160,37 @@ fn strips_nul_bytes_and_skips_empty_text() {
     voice.speak("\0", || false).unwrap();
     assert!(!recorded.exists());
 
-    // Embedded NUL bytes are stripped so execve never fails with InvalidInput.
     voice.speak("hello\0-world", || false).unwrap();
     let content = std::fs::read_to_string(&recorded).unwrap();
-    assert_eq!(content, "--\nhello-world\n");
+    assert_eq!(content, "hello-world");
+}
+
+#[test]
+fn nonzero_exit_status_returns_exit_error() {
+    let dir = tempfile::tempdir().unwrap();
+    make_executable(dir.path(), "spd-say", "cat > /dev/null\nexit 1");
+
+    let path = join_paths(&[dir.path()]);
+    let voice = LinuxVoice::detect_in_path(Some(&path)).unwrap();
+    let err = voice.speak("hello", || false).unwrap_err();
+    assert!(
+        matches!(err, Error::Exit(status) if status.code() == Some(1)),
+        "expected Exit(1), got {err:?}"
+    );
+}
+
+#[test]
+fn immediate_nonzero_exit_before_reading_stdin_returns_exit_error() {
+    let dir = tempfile::tempdir().unwrap();
+    make_executable(dir.path(), "espeak", "exit 7");
+
+    let path = join_paths(&[dir.path()]);
+    let voice = LinuxVoice::detect_in_path(Some(&path)).unwrap();
+    let err = voice.speak("hello", || false).unwrap_err();
+    assert!(
+        matches!(err, Error::Exit(status) if status.code() == Some(7)),
+        "expected Exit(7), got {err:?}"
+    );
 }
 
 #[test]
