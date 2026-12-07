@@ -61,9 +61,13 @@ pub(crate) fn bare() -> bool {
     ACTIVE.get().is_some_and(|active| active.options.bare)
 }
 
-/// Advances all demo servers by `steps` ticks; returns the local server's
-/// cumulative tick count.
+/// Maximum simulation ticks accepted by a single `demo tick` request.
+pub(crate) const MAX_TICK_STEPS: u32 = 10_000;
+
+/// Advances all demo servers by `steps` ticks (clamped to `1..=MAX_TICK_STEPS`);
+/// returns the local server's cumulative tick count.
 pub(crate) fn tick(steps: u32) -> u64 {
+    let steps = steps.clamp(1, MAX_TICK_STEPS);
     let Some(active) = ACTIVE.get() else {
         return 0;
     };

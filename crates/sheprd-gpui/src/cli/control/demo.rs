@@ -214,7 +214,7 @@ pub(super) fn demo(args: &mut Args) -> Result<DemoCommand, CliError> {
                     let parsed: u32 = raw
                         .parse()
                         .map_err(|_| CliError::InvalidValue("tick steps must be 1..=10000"))?;
-                    if parsed == 0 || parsed > 10_000 {
+                    if parsed == 0 || parsed > crate::demo::MAX_TICK_STEPS {
                         return Err(CliError::InvalidValue("tick steps must be 1..=10000"));
                     }
                     parsed
