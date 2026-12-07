@@ -308,10 +308,10 @@ with `pairing_key`; the device dials with the private half. See
 ## Install links
 
 A relay whose operator turns them on (`--install-links on`, which needs
-`--public-host`) installs an iOS app a listener shares over the air. iOS
-fetches the manifest and the app itself, over plain HTTPS, signed in
-nowhere, so these routes are the one place the relay carries content in
-the clear.
+`--public-host`) installs an iOS or Android app a listener shares over the
+air. iOS fetches the manifest and `.ipa` itself, over plain HTTPS, signed
+in nowhere, and Android browsers fetch the `.apk` directly, so these
+routes are the one place the relay carries content in the clear.
 
 A link is a route and a 32-byte secret, base64url. Both sides derive a dial
 key from the secret, as for pairing:
@@ -323,23 +323,25 @@ for counter in 0, 1, 2, …:
 ```
 
 The listener names its public half among its dial keys for as long as the
-link should work. The app is described by a query: `b` the bundle id
-(letters, digits, `.`, `-`), `v` its version (those and `+`), `t` its
-name (no control characters, at most 64 characters).
+link should work. The app is described by a query: `b` the bundle or
+application id (letters, digits, `.`, `-`, `_`), `v` its version (those
+and `+`), `t` its name (no control characters, at most 64 characters), and
+optional `p` (`ios`, the default when absent, or `android`).
 
 | Route | Answer |
 | --- | --- |
-| `GET /install/{route}/{secret}?b&v&t` | A page with an Install button: the `itms-services` link to the manifest |
-| `GET /install/{route}/{secret}/manifest.plist?b&v&t` | The manifest, written by the relay from the query, naming `…/app.ipa` |
-| `GET /install/{route}/{secret}/app.ipa` | The app, fetched from the listener |
+| `GET /install/{route}/{secret}?b&v&t[&p=android]` | A page with an Install button: the `itms-services` link to the manifest for iOS, or `…/app.apk` for Android |
+| `GET /install/{route}/{secret}/manifest.plist?b&v&t` | The iOS manifest, written by the relay from the query, naming `…/app.ipa` |
+| `GET /install/{route}/{secret}/app.ipa` | The iOS app, fetched from the listener (`application/octet-stream`) |
+| `GET /install/{route}/{secret}/app.apk` | The Android app, fetched from the listener (`application/vnd.android.package-archive`) |
 
-For `app.ipa` the relay dials `route` with the derived key, signing
-`"sheprd-relay/install-dial/signed/v1\0" ‖ route`, through the same checks
-and limits as any dial: a key the listener does not name answers 404. The
-listener answers that session in the clear, not end to end: the app's
-length as 8 bytes, big-endian (0 when it has nothing), then that many
-bytes, which the relay sends on as the response. Fetches count against the
-caller's dial rate.
+For `app.ipa` and `app.apk` the relay dials `route` with the derived key,
+signing `"sheprd-relay/install-dial/signed/v1\0" ‖ route`, through the
+same checks and limits as any dial: a key the listener does not name
+answers 404. The listener answers that session in the clear, not end to
+end: the app's length as 8 bytes, big-endian (0 when it has nothing), then
+that many bytes, which the relay sends on as the response. Fetches count
+against the caller's dial rate.
 
 ## Message framing (optional)
 

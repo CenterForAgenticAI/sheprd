@@ -50,6 +50,7 @@ fn links_are_given_on_the_nearest_relay_that_serves_them() {
         bundle: "so.pen.app".into(),
         version: "1.0".into(),
         title: "App".into(),
+        platform: Platform::Ios,
     };
     assert!(matches!(
         relays.install_link("a-App.ipa", &app, 4, Duration::ZERO),
@@ -121,6 +122,7 @@ fn a_link_whose_key_would_not_fit_on_the_relay_is_refused() {
         bundle: "so.pen.app".into(),
         version: "1.0".into(),
         title: "App".into(),
+        platform: Platform::Ios,
     };
     let relay = Endpoint::parse("https://relay.example").unwrap();
     relays.set_install_links(&relay, Some(true));
@@ -158,6 +160,40 @@ fn a_link_whose_key_would_not_fit_on_the_relay_is_refused() {
 fn a_name_is_an_app_only_by_its_ascii_suffix() {
     assert!(is_ipa("x-Sheprd.ipa") && is_ipa("x-Sheprd.IPA") && is_ipa("aé.ipa"));
     assert!(!is_ipa(".ipa") && !is_ipa("x.mp4"));
+    assert!(is_apk("x-Sheprd.apk") && is_apk("x-Sheprd.APK") && is_apk("aé.apk"));
+    assert!(!is_apk(".apk") && !is_apk("x.ipa"));
+    assert_eq!(package_platform("x-Sheprd.ipa"), Some(Platform::Ios));
+    assert_eq!(package_platform("x-Sheprd.apk"), Some(Platform::Android));
+    assert_eq!(package_platform("x-Sheprd.zip"), None);
     // A multibyte character where the suffix would start does not panic.
     assert!(!is_ipa("aéabc") && !is_ipa("éé"));
+    assert!(!is_apk("aéabc") && !is_apk("éé"));
+}
+
+#[test]
+fn android_install_link_points_at_app_apk_and_marks_platform() {
+    let (_dir, relays) = relays();
+    let app = App {
+        bundle: "org.sheprd.remote".into(),
+        version: "20261206.1".into(),
+        title: "Sheprd".into(),
+        platform: Platform::Android,
+    };
+    let relay = Endpoint::parse("https://relay.example").unwrap();
+    relays.set_install_links(&relay, Some(true));
+    let link = relays
+        .install_link("a-Sheprd.apk", &app, 4, Duration::ZERO)
+        .unwrap();
+    let secret = URL_SAFE_NO_PAD.encode(relays.install_secret("a-Sheprd.apk"));
+    let route = relays.keys.route();
+    assert_eq!(
+        link.page,
+        format!(
+            "https://relay.example/install/{route}/{secret}?b=org.sheprd.remote&v=20261206.1&t=Sheprd&p=android"
+        )
+    );
+    assert_eq!(
+        link.install,
+        format!("https://relay.example/install/{route}/{secret}/app.apk")
+    );
 }

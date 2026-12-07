@@ -1,7 +1,8 @@
-//! Install links: an iOS app shared with `sheprd phone share`, installed
-//! over the air through a relay that serves them (`sheprd_relay::install`).
+//! Install links: an iOS (`.ipa`) or Android (`.apk`) app shared with
+//! `sheprd phone share`, installed over the air through a relay that
+//! serves them (`sheprd_relay::install`).
 //!
-//! A paired phone asks for a shared `.ipa`'s link
+//! A paired phone asks for a shared app's link
 //! (`GET /api/v2/files/{key}/install`). Its secret is derived from this
 //! computer's route key and the file, so the same file always has the same
 //! link and nothing is stored. Asking opens the link for [`WINDOW`]: this
@@ -10,13 +11,18 @@
 //! the bytes, not the end-to-end tunnel. Past the window the key goes, and
 //! the relay reaches nothing with the link.
 
+pub(crate) mod apk;
 pub(crate) mod ipa;
 
 use super::Relays;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hkdf::Hkdf;
 use sha2::Sha256;
-use sheprd_relay::{Endpoint, RouteId, install::App, wire::Key};
+use sheprd_relay::{
+    Endpoint, RouteId,
+    install::{App, Platform},
+    wire::Key,
+};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -51,7 +57,7 @@ pub(crate) use crate::control::InstallLink as Link;
 pub(crate) enum Refusal {
     #[error("no shared file by that name, or it expired")]
     Gone,
-    #[error("only an iOS app (.ipa) can be installed: {0}")]
+    #[error("only an iOS (.ipa) or Android (.apk) app can be installed: {0}")]
     NotAnApp(String),
     #[error(
         "none of this computer's relays serves install links: turn them on (--install-links on) on a relay it listens on"
@@ -64,11 +70,11 @@ pub(crate) enum Refusal {
 }
 
 /// Opens the install link of the shared file `key`. Blocking: it reads the
-/// app's `Info.plist`, and may wait for a relay to start listening.
+/// app's manifest (`Info.plist` for `.ipa`, `AndroidManifest.xml` for
+/// `.apk`), and may wait for a relay to start listening.
 pub(crate) fn open(state: &crate::web::State, key: &str) -> Result<Link, Refusal> {
-    if !is_ipa(key) {
-        return Err(Refusal::NotAnApp("its name does not end in .ipa".into()));
-    }
+    let platform = package_platform(key)
+        .ok_or_else(|| Refusal::NotAnApp("its name does not end in .ipa or .apk".into()))?;
     // Read once, not under the auth lock while waiting: a relay's
     // listener reads the devices to start.
     let state_dir = state.auth().state_dir().to_owned();
@@ -77,7 +83,14 @@ pub(crate) fn open(state: &crate::web::State, key: &str) -> Result<Link, Refusal
     if !crate::app::shared_files::available(&meta) {
         return Err(Refusal::Gone);
     }
-    let app = ipa::app(&path).map_err(|error| Refusal::NotAnApp(error.to_string()))?;
+    let app = match platform {
+        Platform::Ios => ipa::app(&path),
+        Platform::Android => {
+            let filename = shared_filename(key);
+            apk::app(&path, filename)
+        }
+    }
+    .map_err(|error| Refusal::NotAnApp(error.to_string()))?;
     let room = super::listen::install_room(state);
     state
         .relay
@@ -92,8 +105,36 @@ const LISTEN_WAIT: Duration = Duration::from_secs(15);
 
 /// Whether a shared file's name is an iOS app's.
 pub(crate) fn is_ipa(key: &str) -> bool {
+    has_ascii_suffix(key, b".ipa")
+}
+
+/// Whether a shared file's name is an Android app's.
+pub(crate) fn is_apk(key: &str) -> bool {
+    has_ascii_suffix(key, b".apk")
+}
+
+/// The platform implied by a shared file's suffix, if it is an installable
+/// mobile app.
+pub(crate) fn package_platform(key: &str) -> Option<Platform> {
+    if is_ipa(key) {
+        Some(Platform::Ios)
+    } else if is_apk(key) {
+        Some(Platform::Android)
+    } else {
+        None
+    }
+}
+
+fn has_ascii_suffix(key: &str, suffix: &[u8]) -> bool {
     let key = key.as_bytes();
-    key.len() > 4 && key[key.len() - 4..].eq_ignore_ascii_case(b".ipa")
+    key.len() > suffix.len() && key[key.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
+}
+
+/// The original filename portion after the 36-byte UUID prefix and hyphen.
+fn shared_filename(key: &str) -> Option<&str> {
+    (key.len() > 37 && key.as_bytes().get(36) == Some(&b'-'))
+        .then(|| key.get(37..))
+        .flatten()
 }
 
 impl Relays {
@@ -232,10 +273,16 @@ impl Relays {
         };
         let secret = URL_SAFE_NO_PAD.encode(secret);
         let query = app.query();
-        let manifest = relay.install_manifest(&route, &secret, &query);
+        let install = match app.platform {
+            Platform::Ios => {
+                let manifest = relay.install_manifest(&route, &secret, &query);
+                sheprd_relay::install::itms_services(manifest.as_str())
+            }
+            Platform::Android => relay.install_apk(&route, &secret).to_string(),
+        };
         Ok(Link {
             page: relay.install(&route, &secret, &query).to_string(),
-            install: sheprd_relay::install::itms_services(manifest.as_str()),
+            install,
             title: app.title.clone(),
             version: app.version.clone(),
         })

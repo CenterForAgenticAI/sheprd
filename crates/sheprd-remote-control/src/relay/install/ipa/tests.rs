@@ -146,6 +146,7 @@ fn an_ipa_names_its_app_from_its_info_plist_stored_or_deflated() {
                 bundle: "so.pen.herdr.remote".into(),
                 version: "1.4".into(),
                 title: "Sheprd".into(),
+                platform: Platform::Ios,
             }
         );
     }
@@ -190,6 +191,7 @@ fn an_xml_info_plist_reads_the_same() {
             bundle: "so.pen.app".into(),
             version: "2.0".into(),
             title: "A & B".into(),
+            platform: Platform::Ios,
         }
     );
 }

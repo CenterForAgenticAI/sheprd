@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     hub::Accepted,
-    install::{App, itms_services, manifest_text},
+    install::{App, Platform, itms_services, manifest_text},
     route::install_dial_key,
     splice::Peer,
 };
@@ -85,6 +85,7 @@ async fn an_install_link_writes_its_page_and_manifest_from_its_query_escaped() {
         bundle: "so.pen.app".into(),
         version: "202612061200".into(),
         title: "Sheprd <dev>".into(),
+        platform: Platform::Ios,
     };
     assert_eq!(
         manifest,
@@ -212,4 +213,85 @@ async fn another_site_cannot_reach_install_routes_or_earn_its_visitors_bans() {
         assert!(matches!(status, 404 | 429), "{status}");
     }
     assert!(!hub.is_banned(address));
+}
+
+#[tokio::test]
+async fn an_android_install_link_serves_a_download_page_and_apk() {
+    let (app, hub) = relay(true);
+    let route = RouteId::from_bytes([2; 32]);
+    let android_query = "b=org.sheprd.remote&v=1.0.0-debug&t=Sheprd&p=android";
+    let base = format!("https://relay.example{}", link(&route));
+
+    let (status, _, body) = get(&app, &format!("{}?{android_query}", link(&route))).await;
+    assert_eq!(status, 200);
+    let page = String::from_utf8(body).unwrap();
+    assert!(page.contains("<h1>Sheprd</h1>"));
+    assert!(page.contains("Version 1.0.0-debug"));
+    assert!(page.contains(&format!("href=\"{base}/app.apk\"")));
+    assert!(!page.contains("itms-services://"));
+
+    // Android has no iOS manifest, and unknown platforms are refused.
+    assert_eq!(
+        get(
+            &app,
+            &format!("{}/manifest.plist?{android_query}", link(&route))
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        get(
+            &app,
+            &format!("{}?b=org.sheprd&v=1&t=Sheprd&p=other", link(&route))
+        )
+        .await
+        .0,
+        404
+    );
+
+    // Embedded cross-site requests to app.apk are refused; top-level navigation works.
+    let apk_path = format!("{}/app.apk", link(&route));
+    let embedded = [
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-mode", "no-cors"),
+        ("sec-fetch-dest", "image"),
+    ];
+    assert_eq!(get_with(&app, &apk_path, &embedded).await, 403);
+
+    let mut listener = hub.register(route, "127.0.0.2".parse().unwrap()).unwrap();
+    let key = public(&install_dial_key(&SECRET));
+    listener.set_dial_keys(&[key]);
+    let fetch = tokio::spawn({
+        let (app, apk_path) = (app.clone(), apk_path.clone());
+        async move { get(&app, &apk_path).await }
+    });
+    let incoming = listener.incoming.recv().await.unwrap();
+    let accepted = hub.accept(incoming.session).unwrap();
+    let (mut computer, relay_end) = tokio::io::duplex(64);
+    accepted
+        .send(Accepted {
+            peer: Peer::Pipe(relay_end),
+            permit: None,
+            window: None,
+        })
+        .unwrap();
+    let apk = b"PK\x03\x04 android apk bytes";
+    computer
+        .write_all(&(apk.len() as u64).to_be_bytes())
+        .await
+        .unwrap();
+    computer.write_all(apk).await.unwrap();
+    computer.shutdown().await.unwrap();
+    let (status, headers, body) = fetch.await.unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(
+        headers["content-type"],
+        "application/vnd.android.package-archive"
+    );
+    assert_eq!(
+        headers["content-disposition"],
+        "attachment; filename=\"app.apk\""
+    );
+    assert_eq!(body, apk);
 }

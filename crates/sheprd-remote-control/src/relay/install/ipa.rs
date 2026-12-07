@@ -4,7 +4,7 @@
 //! and XML, string values at the top level) for that one file.
 
 use flate2::read::DeflateDecoder;
-use sheprd_relay::install::App;
+use sheprd_relay::install::{App, Platform};
 use std::{
     fs::File,
     io::{self, Read, Seek as _, SeekFrom},
@@ -23,7 +23,12 @@ fn invalid(what: &'static str) -> io::Error {
 
 /// The app in the `.ipa` at `path`. Blocking.
 pub(crate) fn app(path: &Path) -> io::Result<App> {
-    let plist = info_plist(&mut File::open(path)?)?;
+    let plist = read_zip_entry(
+        &mut File::open(path)?,
+        MAX_PLIST,
+        is_info_plist,
+        "no Payload/*.app/Info.plist: not an iOS app",
+    )?;
     let field = |name: &str| string(&plist, name);
     let bundle = field("CFBundleIdentifier").ok_or_else(|| invalid("no CFBundleIdentifier"))?;
     let version = field("CFBundleShortVersionString")
@@ -36,6 +41,7 @@ pub(crate) fn app(path: &Path) -> io::Result<App> {
         bundle,
         version,
         title,
+        platform: Platform::Ios,
     };
     if app.is_valid() {
         Ok(app)
@@ -67,8 +73,13 @@ fn is_info_plist(name: &[u8]) -> bool {
     matches!(parts.as_slice(), ["Payload", app, "Info.plist"] if app.ends_with(".app") && app.len() > 4)
 }
 
-/// The unpacked bytes of the app's `Info.plist`.
-fn info_plist(file: &mut File) -> io::Result<Vec<u8>> {
+/// The unpacked bytes of the first ZIP entry whose name satisfies `matches`.
+pub(super) fn read_zip_entry(
+    file: &mut File,
+    max_unpacked: u64,
+    matches: impl Fn(&[u8]) -> bool,
+    missing: &'static str,
+) -> io::Result<Vec<u8>> {
     let size = file.seek(SeekFrom::End(0))?;
     let tail_len = size.min(MAX_TAIL);
     file.seek(SeekFrom::Start(size - tail_len))?;
@@ -104,15 +115,15 @@ fn info_plist(file: &mut File) -> io::Result<Vec<u8>> {
         let name = entry
             .get(46..46 + name_len)
             .ok_or_else(|| invalid("short entry"))?;
-        if is_info_plist(name) {
-            if unpacked > MAX_PLIST {
-                return Err(invalid("an Info.plist too large to read"));
+        if matches(name) {
+            if unpacked > max_unpacked {
+                return Err(invalid("a manifest too large to read"));
             }
-            return entry_bytes(file, local, method, compressed, unpacked);
+            return entry_bytes(file, local, method, compressed, unpacked, max_unpacked);
         }
         at += 46 + name_len + extra_len + comment_len;
     }
-    Err(invalid("no Payload/*.app/Info.plist: not an iOS app"))
+    Err(invalid(missing))
 }
 
 fn entry_bytes(
@@ -121,6 +132,7 @@ fn entry_bytes(
     method: usize,
     compressed: u64,
     unpacked: u64,
+    max_unpacked: u64,
 ) -> io::Result<Vec<u8>> {
     let mut header = [0; 30];
     file.seek(SeekFrom::Start(local))?;
@@ -133,14 +145,14 @@ fn entry_bytes(
     let data = Read::take(&mut *file, compressed);
     let mut out = Vec::new();
     match method {
-        0 => data.take(MAX_PLIST).read_to_end(&mut out)?,
+        0 => data.take(max_unpacked).read_to_end(&mut out)?,
         8 => DeflateDecoder::new(data)
-            .take(MAX_PLIST)
+            .take(max_unpacked)
             .read_to_end(&mut out)?,
-        _ => return Err(invalid("an Info.plist packed in a way this cannot read")),
+        _ => return Err(invalid("a manifest packed in a way this cannot read")),
     };
     if out.len() as u64 != unpacked {
-        return Err(invalid("a damaged Info.plist"));
+        return Err(invalid("a damaged manifest"));
     }
     Ok(out)
 }

@@ -242,15 +242,19 @@ pub(super) fn label(screen: &Screen) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests;
 
-/// `phone share`: the file's chat link; for an iOS app, also its install
-/// link, which the daemon opens on a relay that serves them. An app whose
-/// install link cannot open is still shared, with the reason.
+/// `phone share`: the file's chat link; for an iOS (`.ipa`) or Android
+/// (`.apk`) app, also its install link, which the daemon opens on a relay
+/// that serves them. An app whose install link cannot open is still
+/// shared, with the reason.
 fn share(path: &std::path::Path) -> crate::Result<Output> {
     use sheprd_remote_control::{app::shared_files, control};
     let state = crate::remote::state_dir()?;
     let url = shared_files::publish(&state, path)?;
     let file = shared_files::link_key(&url)
-        .filter(|key| key.to_ascii_lowercase().ends_with(".ipa"))
+        .filter(|key| {
+            let lower = key.to_ascii_lowercase();
+            lower.ends_with(".ipa") || lower.ends_with(".apk")
+        })
         .map(str::to_owned);
     let Some(file) = file else {
         return Output::data(&url, &serde_json::json!({"url": url}));

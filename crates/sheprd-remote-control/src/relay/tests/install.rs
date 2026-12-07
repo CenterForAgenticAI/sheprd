@@ -3,7 +3,7 @@
 //! links.
 
 use super::*;
-use crate::relay::install::ipa::tests::ipa;
+use crate::relay::install::{apk::tests::apk, ipa::tests::ipa};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_shared_app_installs_through_a_relay_that_serves_links() {
@@ -133,4 +133,65 @@ async fn a_shared_app_installs_through_a_relay_that_serves_links() {
     .await
     .unwrap();
     assert_eq!(status, 404);
+
+    // An Android APK opens an Android install link and streams app.apk through the same relay.
+    let android_pkg = apk(
+        "org.sheprd.remote.debug",
+        Some("1.0.0-debug"),
+        Some(179659900),
+        Some("Sheprd"),
+        true,
+    );
+    let apk_source = dir.path().join("Sheprd-android.apk");
+    std::fs::write(&apk_source, &android_pkg).unwrap();
+    let apk_url = crate::app::shared_files::publish(dir.path(), &apk_source).unwrap();
+    let apk_key = crate::app::shared_files::link_key(&apk_url)
+        .unwrap()
+        .to_owned();
+
+    let mut request = crate::web::tests::get(&format!("/api/v2/files/{apk_key}/install"));
+    request.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {token}").parse().unwrap(),
+    );
+    let (status, _, body) = send(&shared, request).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let apk_link: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(apk_link["title"], "Sheprd");
+    assert_eq!(apk_link["version"], "1.0.0-debug");
+    let apk_page = apk_link["page"].as_str().unwrap().to_owned();
+    let apk_install = apk_link["install"].as_str().unwrap().to_owned();
+    assert!(apk_page.contains("p=android"), "{apk_page}");
+    assert!(apk_install.ends_with("/app.apk"), "{apk_install}");
+
+    let agent = ureq::Agent::new_with_defaults();
+    let html = tokio::task::spawn_blocking({
+        let agent = agent.clone();
+        move || {
+            agent
+                .get(&apk_page)
+                .call()
+                .unwrap()
+                .body_mut()
+                .read_to_string()
+                .unwrap()
+        }
+    })
+    .await
+    .unwrap();
+    assert!(html.contains("/app.apk"), "{html}");
+    let fetched_apk = tokio::task::spawn_blocking(move || {
+        agent
+            .get(&apk_install)
+            .call()
+            .unwrap()
+            .body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert_eq!(fetched_apk, android_pkg);
 }

@@ -118,8 +118,9 @@ pub fn request(address: &Path, request: &Request) -> Result<Response, Error> {
     }
 }
 
-/// A shared iOS app's install link, open on a relay for an hour: the page
-/// with its Install button, and the `itms-services` link that button opens.
+/// A shared mobile app's install link, open on a relay for an hour: the
+/// page with its Install button, and the direct install URL (`itms-services`
+/// for iOS, `app.apk` for Android).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct InstallLink {
     pub page: String,

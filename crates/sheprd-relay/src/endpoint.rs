@@ -154,6 +154,12 @@ impl Endpoint {
         url
     }
 
+    /// The package an Android install link's page points the browser at.
+    #[must_use]
+    pub fn install_apk(&self, route: &RouteId, secret: &str) -> Url {
+        self.http(&format!("install/{route}/{secret}/app.apk"))
+    }
+
     /// The listener's control socket.
     #[must_use]
     pub fn listen(&self) -> Url {

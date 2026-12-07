@@ -42,9 +42,8 @@ pub(super) async fn download(
         .into_response())
 }
 
-/// Opens the install link of a shared `.ipa`, on the nearest relay that
-/// serves them, and says where it is: the phone opens its `install` URL
-/// and iOS takes it from there.
+/// Opens the install link of a shared `.ipa` or `.apk`, on the nearest
+/// relay that serves them, and says where it is.
 pub(super) async fn install(
     _: Device,
     State(state): State<Shared>,
@@ -62,7 +61,7 @@ pub(super) async fn install(
         Refusal::Gone => ApiError::NotFound,
         Refusal::NotAnApp(why) => {
             tracing::info!(%why, "a shared file has no install link");
-            ApiError::Invalid("this file is not an iOS app that can be installed")
+            ApiError::Invalid("this file is not an iOS or Android app that can be installed")
         }
         Refusal::Full => ApiError::Invalid(
             "this computer names as many devices as a relay takes, leaving no room for an install link: revoke one to make room",

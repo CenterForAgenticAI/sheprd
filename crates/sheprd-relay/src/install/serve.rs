@@ -1,6 +1,6 @@
 //! The install routes, on a relay that turned them on.
 
-use super::{App, MAX_PACKAGE, escape, itms_services, manifest_text};
+use super::{App, MAX_PACKAGE, Platform, escape, itms_services, manifest_text};
 use crate::{
     RouteId, broker,
     metrics::Kind,
@@ -30,20 +30,20 @@ const PIPE: usize = 256 * 1024;
 ///
 /// A page on another site cannot reach them from its visitors' browsers,
 /// to spend their addresses' dial rate or start dials: iOS fetches the
-/// manifest and the app with no `Sec-Fetch-Site`, and Safari opening the
-/// page from a link elsewhere is a top-level navigation, which is let
-/// through to the page alone.
+/// manifest and `.ipa` with no `Sec-Fetch-Site`, while Safari/Chrome
+/// opening the page or downloading `.apk` from a link elsewhere is a
+/// top-level navigation (or same-origin from the page), which is let
+/// through while embedded tags/scripts are refused.
 pub(crate) fn routes() -> Router<Shared> {
     let fetched = Router::new()
         .route("/install/{route}/{secret}/manifest.plist", get(manifest))
-        .route("/install/{route}/{secret}/app.ipa", get(package))
+        .route("/install/{route}/{secret}/app.ipa", get(package_ipa))
         .route_layer(axum::middleware::from_fn(refuse_cross_site));
-    Router::new()
-        .route(
-            "/install/{route}/{secret}",
-            get(page).route_layer(axum::middleware::from_fn(refuse_embedded)),
-        )
-        .merge(fetched)
+    let navigated = Router::new()
+        .route("/install/{route}/{secret}", get(page))
+        .route("/install/{route}/{secret}/app.apk", get(package_apk))
+        .route_layer(axum::middleware::from_fn(refuse_embedded));
+    navigated.merge(fetched)
 }
 
 async fn refuse_cross_site(request: Request, next: Next) -> Response {
@@ -120,7 +120,18 @@ async fn page(
     if !app.is_valid() {
         return not_found();
     }
-    let link = itms_services(&format!("{base}/manifest.plist?{}", app.query()));
+    let (link, button, hint) = match app.platform {
+        Platform::Ios => (
+            itms_services(&format!("{base}/manifest.plist?{}", app.query())),
+            "Install",
+            "",
+        ),
+        Platform::Android => (
+            format!("{base}/app.apk"),
+            "Download APK",
+            "<p class=\"hint\">Open the downloaded APK to install.</p>",
+        ),
+    };
     let title = escape(&app.title);
     let version = escape(&app.version);
     let html = format!(
@@ -136,6 +147,7 @@ body {{ font: -apple-system-body; font-family: -apple-system, system-ui, sans-se
 main {{ text-align: center; padding: 2rem; }}
 h1 {{ font-size: 1.6rem; margin: 0 0 .25rem; }}
 p {{ color: #aaa; margin: 0 0 2rem; }}
+p.hint {{ font-size: .9rem; margin: 1.25rem 0 0; }}
 a {{ display: inline-block; padding: .9rem 2.4rem; border-radius: 999px; background: #0a84ff; color: #fff; text-decoration: none; font-weight: 600; font-size: 1.1rem; }}
 </style>
 </head>
@@ -143,7 +155,8 @@ a {{ display: inline-block; padding: .9rem 2.4rem; border-radius: 999px; backgro
 <main>
 <h1>{title}</h1>
 <p>Version {version}</p>
-<a href="{link}">Install</a>
+<a href="{link}">{button}</a>
+{hint}
 </main>
 </body>
 </html>
@@ -181,7 +194,7 @@ async fn manifest(
     let (Some(base), Some(Query(app))) = (base(&shared, &route, &secret), app.ok()) else {
         return not_found();
     };
-    if !app.is_valid() {
+    if !app.is_valid() || app.platform != Platform::Ios {
         return not_found();
     }
     (
@@ -200,11 +213,50 @@ async fn manifest(
         .into_response()
 }
 
-async fn package(
+async fn package_ipa(
     State(shared): State<Shared>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path((route, secret)): Path<(String, String)>,
     headers: HeaderMap,
+) -> Response {
+    package(
+        shared,
+        peer,
+        route,
+        secret,
+        headers,
+        "application/octet-stream",
+        "attachment; filename=\"app.ipa\"",
+    )
+    .await
+}
+
+async fn package_apk(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Path((route, secret)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    package(
+        shared,
+        peer,
+        route,
+        secret,
+        headers,
+        "application/vnd.android.package-archive",
+        "attachment; filename=\"app.apk\"",
+    )
+    .await
+}
+
+async fn package(
+    shared: Shared,
+    peer: SocketAddr,
+    route: String,
+    secret: String,
+    headers: HeaderMap,
+    content_type: &'static str,
+    content_disposition: &'static str,
 ) -> Response {
     let hub = &shared.hub;
     let address = shared.address(peer, &headers);
@@ -249,11 +301,8 @@ async fn package(
         StatusCode::OK,
         [
             (header::CONTENT_LENGTH, length.to_string()),
-            (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
-            (
-                header::CONTENT_DISPOSITION,
-                "attachment; filename=\"app.ipa\"".to_owned(),
-            ),
+            (header::CONTENT_TYPE, content_type.to_owned()),
+            (header::CONTENT_DISPOSITION, content_disposition.to_owned()),
             (header::CACHE_CONTROL, "no-store".to_owned()),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_owned()),
         ],
