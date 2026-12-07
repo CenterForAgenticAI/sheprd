@@ -23,6 +23,11 @@ pub const MAX_HEADS: usize = 64;
 pub const MAX_APPLY_HEADS: usize = super::MAX_OPS;
 /// The most distinct operation ids a [`Frontier`] tracks in one exchange.
 pub const MAX_FRONTIER_SEEN: usize = super::saved::MAX_HELD;
+/// Most ancestor locators a daemon emits for common-ancestor discovery.
+pub const MAX_LOCATORS: usize = 32;
+/// Most head/locator ids sent in one `Apply::heads` list, matching the
+/// HTTP sync endpoint's `MAX_HEADS` bound.
+pub const MAX_SYNC_HEADS: usize = 64;
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
@@ -100,6 +105,10 @@ pub struct Applied {
     /// has a certificate authority to sign with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<Proof>,
+    /// Current heads plus exponentially spaced ancestors, hex, for sync
+    /// negotiation with divergent peers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locators: Vec<String>,
 }
 
 /// What a computer answering a `fleet apply` signs: the domain, the
@@ -201,6 +210,94 @@ pub fn answer(log: &Log, caller_heads: &[OpId], refused: usize) -> Applied {
         full: 0,
         more,
         proof: None,
+        locators: log
+            .sync_locators(MAX_LOCATORS)
+            .iter()
+            .map(ToString::to_string)
+            .collect(),
+    }
+}
+
+/// Tracks the frontier (sink operations) of pages already exchanged during a
+/// multi-part sync.
+///
+/// When two peers hold >[`MAX_ANSWER_BYTES`] logs with divergent heads and a
+/// page contains only operations the receiver already had, the receiver's own
+/// heads do not move. Passing this frontier alongside `heads` and `locators`
+/// in the next [`Apply::heads`] ensures the sender's `missing_for` marks every
+/// operation already sent in earlier pages as known, guaranteeing forward
+/// progress even against older daemons that do not emit `locators`.
+#[derive(Clone, Debug, Default)]
+pub struct PageFrontier {
+    tips: Vec<OpId>,
+}
+
+impl PageFrontier {
+    /// Records the operations in one exchanged page ([`Applied::ops`]),
+    /// advancing the frontier to the sinks of all pages seen so far.
+    pub fn record_encoded(&mut self, encoded_ops: &[String]) {
+        let ops: Vec<Op> = encoded_ops
+            .iter()
+            .filter_map(|text| {
+                let bytes = URL_SAFE_NO_PAD.decode(text).ok()?;
+                Op::decode(&bytes).ok()
+            })
+            .collect();
+        self.record_ops(&ops);
+    }
+
+    /// Records decoded operations from one exchanged page.
+    pub fn record_ops(&mut self, ops: &[Op]) {
+        if ops.is_empty() {
+            return;
+        }
+        let mut referenced = std::collections::HashSet::new();
+        let mut page_ids = std::collections::HashSet::with_capacity(ops.len());
+        for op in ops {
+            page_ids.insert(op.id());
+            for &parent in op.parents() {
+                referenced.insert(parent);
+            }
+        }
+        self.tips
+            .retain(|tip| !referenced.contains(tip) && !page_ids.contains(tip));
+        for op in ops {
+            let id = op.id();
+            if !referenced.contains(&id) && !self.tips.contains(&id) {
+                self.tips.push(id);
+            }
+        }
+        if self.tips.len() > MAX_LOCATORS {
+            let drop = self.tips.len() - MAX_LOCATORS;
+            self.tips.drain(..drop);
+        }
+    }
+
+    /// Builds the [`Apply::heads`] list for the next sync request: `heads`
+    /// first, then the recorded page frontier (newest first so recent pages
+    /// are never truncated), then `locators`, deduplicated and capped at
+    /// [`MAX_SYNC_HEADS`].
+    #[must_use]
+    pub fn heads(&self, heads: &[String], locators: &[String]) -> Vec<String> {
+        let mut out = Vec::with_capacity(
+            (heads.len() + self.tips.len() + locators.len()).min(MAX_SYNC_HEADS),
+        );
+        let mut seen = std::collections::HashSet::new();
+        let mut push = |id: String| {
+            if out.len() < MAX_SYNC_HEADS && seen.insert(id.clone()) {
+                out.push(id);
+            }
+        };
+        for head in heads {
+            push(head.clone());
+        }
+        for tip in self.tips.iter().rev() {
+            push(tip.to_string());
+        }
+        for locator in locators {
+            push(locator.clone());
+        }
+        out
     }
 }
 

@@ -1,47 +1,19 @@
 use super::*;
 
+/// The shared text, written with the app's own catalog.
 #[test]
 fn title_names_the_agent_and_what_it_wants() {
     assert_eq!(
-        title(SemanticNotificationKind::NeedsAttention, "Claude"),
+        text::title(News::NeedsYou, "Claude", &Messages),
         "\u{2068}Claude\u{2069} needs you"
     );
     assert_eq!(
-        title(SemanticNotificationKind::Finished, "Codex"),
+        text::title(News::Finished, "Codex", &Messages),
         "\u{2068}Codex\u{2069} finished"
     );
 }
 
-#[test]
-fn body_shows_the_task_over_the_place() {
-    assert_eq!(
-        text(Some("Fix login"), "Claude", Some("api · tests")).as_deref(),
-        Some("Fix login\napi · tests")
-    );
-    // A title that only repeats the agent's name says nothing more.
-    assert_eq!(
-        text(Some(" Claude "), "Claude", Some("api")).as_deref(),
-        Some("api")
-    );
-    assert_eq!(
-        text(Some("Fix login"), "Claude", None).as_deref(),
-        Some("Fix login")
-    );
-    assert_eq!(text(None, "Claude", None), None);
-    // Terminal titles are untrusted: controls are dropped.
-    assert_eq!(
-        text(Some("a\u{1b}[31mb"), "Claude", None).as_deref(),
-        Some("a[31mb")
-    );
-}
-
-#[test]
-fn one_tag_per_terminal() {
-    let terminal = TerminalId::new("t-1").unwrap();
-    assert_eq!(tag(&terminal), "herdr-core:t-1");
-}
-
-fn posted(system: bool, finished: bool, kind: SemanticNotificationKind) -> Vec<String> {
+fn posted(system: bool, finished: bool, kind: News) -> Vec<String> {
     let mut cx = gpui::TestAppContext::single();
     let (view, cx) = cx.add_window_view(crate::sidebar::layout_tests::fixture_window);
     cx.update(|_, cx| super::super::install_registry(cx));
@@ -65,16 +37,13 @@ fn posted(system: bool, finished: bool, kind: SemanticNotificationKind) -> Vec<S
 #[test]
 fn a_herdr_2_agent_posts_only_with_system_delivery() {
     assert_eq!(
-        posted(true, true, SemanticNotificationKind::NeedsAttention),
+        posted(true, true, News::NeedsYou),
         ["herdr-core:t-7|\u{2068}Agent\u{2069} needs you|"]
     );
-    assert!(posted(false, true, SemanticNotificationKind::NeedsAttention).is_empty());
+    assert!(posted(false, true, News::NeedsYou).is_empty());
     // Finished notices can be turned off on their own.
-    assert!(posted(true, false, SemanticNotificationKind::Finished).is_empty());
-    assert_eq!(
-        posted(true, true, SemanticNotificationKind::Finished).len(),
-        1
-    );
+    assert!(posted(true, false, News::Finished).is_empty());
+    assert_eq!(posted(true, true, News::Finished).len(), 1);
 }
 
 #[test]
@@ -88,12 +57,7 @@ fn a_click_on_a_herdr_2_notification_is_routed_to_its_window() {
         view.update(cx, |view, cx| {
             view.config.notifications.enabled = false;
             view.config.notifications.system = true;
-            view.post_core_notification(
-                MainWindow::Root(handle),
-                &terminal,
-                SemanticNotificationKind::Finished,
-                cx,
-            );
+            view.post_core_notification(MainWindow::Root(handle), &terminal, News::Finished, cx);
         });
     });
     // The click goes to the agent's terminal, not a Herdr 1 notice.
@@ -101,7 +65,13 @@ fn a_click_on_a_herdr_2_notification_is_routed_to_its_window() {
         let registry = cx.global::<Registry>();
         let posted = registry.find("herdr-core:t-8").unwrap();
         assert!(matches!(&posted.target, Target::Core(id) if *id == terminal));
-        assert!(!super::super::open("herdr-core:t-9", cx));
+        // An agent the app never posted about, as the daemon's are, waits
+        // while the window has yet to list its agents.
+        assert!(super::super::open("herdr-core:t-9", cx));
+        // A link anyone can open names no agent without the daemon's
+        // signature, however well its tag guesses one.
+        assert!(!super::super::open_link("herdr-core:t-9", cx));
+        assert!(!super::super::open_link("herdr-core:t-9~0123", cx));
     });
     // A click on it with no tab holding the agent leaves the window as is.
     cx.simulate_system_notification_response(gpui::SystemNotificationResponse {
@@ -149,12 +119,7 @@ fn a_banner_names_the_agent_another_window_holds() {
         view.update(cx, |view, cx| {
             view.config.notifications.enabled = false;
             view.config.notifications.system = true;
-            view.post_core_notification(
-                MainWindow::Root(handle),
-                &terminal,
-                SemanticNotificationKind::NeedsAttention,
-                cx,
-            );
+            view.post_core_notification(MainWindow::Root(handle), &terminal, News::NeedsYou, cx);
         });
     });
     let shown = cx.shown_system_notifications();

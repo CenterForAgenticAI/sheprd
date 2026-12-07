@@ -113,27 +113,45 @@ struct AgentFilterMenu: View {
     private var choices: AgentFilterChoices {
         let computers = model.shownComputers
         let tag = ComputerTags.active(model.tagFilter.tag, among: computers)
+        let shownDevices = model.tagFilter.shown(among: computers)
+        let workspaces = model.fleet.signals.filterWorkspaces.filter { shownDevices.contains($0.device) }
+        let activeScope: AgentScope? = if let chosen = model.agentScopeStore.scope {
+            workspaces.contains { ws in
+                switch chosen {
+                case let .repository(name): ws.repositoryName == name
+                case let .workspace(device, id): ws.device == device && ws.id == id
+                }
+            } ? chosen : nil
+        } else {
+            nil
+        }
+        var grouped: [String: [FleetSignals.FilterWorkspace]] = [:]
+        for ws in workspaces where ws.runsAgent {
+            grouped[ws.repositoryName, default: []].append(ws)
+        }
+        let repos: [AgentFilterChoices.Repository] = grouped
+            .sorted { $0.key.localizedStandardCompare($1.key) == .orderedAscending }
+            .map { repoName, places in
+                let multiDevice = Set(places.map(\.device)).count > 1
+                let items = places.map { ws -> AgentFilterChoices.Place in
+                    let base = ws.label == repoName ? (ws.branch ?? ws.label) : ws.label
+                    let title: String = if multiDevice, let comp = computers.first(where: { $0.device == ws.device }) {
+                        "\(base) · \(model.displayName(comp))"
+                    } else {
+                        base
+                    }
+                    return .init(title: title, scope: .workspace(device: ws.device, id: ws.id))
+                }
+                return .init(name: repoName, scope: .repository(repoName), places: items)
+            }
         return AgentFilterChoices(
             tags: ComputerTags.all(in: computers),
             tag: tag,
             hosts: computers.filter { $0.matches(tag: tag) }.map { .init(device: $0.device, name: model.displayName($0)) },
             device: ComputerTags.active(device: model.tagFilter.device, tag: tag, among: computers),
-            scope: model.agentScope,
-            repositories: AgentScope.choices(among: model.shownHomes).map { choice in
-                .init(name: choice.name, scope: choice.scope, places: choice.places.map { .init(title: label($0, in: choice), scope: $0.scope) })
-            }
+            scope: activeScope,
+            repositories: repos
         )
-    }
-
-    /// The workspace's branch when it is the repository's own checkout, as
-    /// the Workspaces tab shows it, and its computer when the repository is
-    /// on more than one.
-    private func label(_ place: AgentScope.Place, in choice: AgentScope.Choice) -> String {
-        let workspace = place.workspace
-        let name = workspace.label == choice.name ? workspace.branch ?? workspace.label : workspace.label
-        guard Set(choice.places.map(\.device)).count > 1,
-              let computer = model.shownComputers.first(where: { $0.device == place.device }) else { return name }
-        return "\(name) · \(model.displayName(computer))"
     }
 }
 

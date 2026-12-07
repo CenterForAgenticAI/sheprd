@@ -30,18 +30,28 @@ class DeviceKey(
     private val privateKey: PrivateKey,
     private val publicKey: ECPublicKey,
 ) {
+    /** 65-byte uncompressed SEC1 public key (`0x04 || X || Y`). */
+    val publicKeyUncompressed65: ByteArray
+        get() = encodeSec1Uncompressed(publicKey)
+
+    /** 33-byte compressed SEC1 public key (`0x02/0x03 || X`). */
+    val publicKeyCompressed33: ByteArray
+        get() = encodeSec1Compressed(publicKey)
+
     /** 65-byte uncompressed SEC1 public key (`0x04 || X || Y`) encoded as unpadded base64url. */
     val publicKeyBase64Url: String
-        get() = Base64Url.encode(encodeSec1Uncompressed(publicKey))
+        get() = Base64Url.encode(publicKeyUncompressed65)
 
-    /** Signs [message] with ECDSA P-256 SHA-256 and returns 64-byte P1363 `r || s` base64url. */
-    fun signBase64Url(message: ByteArray): String {
+    /** Signs [message] with ECDSA P-256 SHA-256 and returns raw 64-byte IEEE P1363 `r || s`. */
+    fun signRaw(message: ByteArray): ByteArray {
         val sig = Signature.getInstance("SHA256withECDSA")
         sig.initSign(privateKey)
         sig.update(message)
-        val der = sig.sign()
-        return Base64Url.encode(derToP1363(der))
+        return derToP1363(sig.sign())
     }
+
+    /** Signs [message] with ECDSA P-256 SHA-256 and returns 64-byte P1363 `r || s` base64url. */
+    fun signBase64Url(message: ByteArray): String = Base64Url.encode(signRaw(message))
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
@@ -59,21 +69,23 @@ class DeviceKey(
             }
         }
 
-        fun load(computer: Computer): DeviceKey = when (computer.keyKind) {
+        fun load(computer: Computer): DeviceKey = load(computer.keyKind, computer.keyRef)
+
+        fun load(kind: Computer.KeyKind, keyRef: String): DeviceKey = when (kind) {
             Computer.KeyKind.HARDWARE_KEYSTORE -> {
                 val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-                val entry = ks.getEntry(computer.keyRef, null) as? KeyStore.PrivateKeyEntry
-                    ?: error("Keystore key ${computer.keyRef} missing")
+                val entry = ks.getEntry(keyRef, null) as? KeyStore.PrivateKeyEntry
+                    ?: error("Keystore key $keyRef missing")
                 DeviceKey(
                     kind = Computer.KeyKind.HARDWARE_KEYSTORE,
-                    keyRef = computer.keyRef,
+                    keyRef = keyRef,
                     privateKey = entry.privateKey,
                     publicKey = entry.certificate.publicKey as ECPublicKey,
                 )
             }
 
             Computer.KeyKind.SOFTWARE -> {
-                val pkcs8 = Base64Url.decode(computer.keyRef) ?: error("Invalid software key encoding")
+                val pkcs8 = Base64Url.decode(keyRef) ?: error("Invalid software key encoding")
                 val kf = KeyFactory.getInstance("EC")
                 val priv = kf.generatePrivate(PKCS8EncodedKeySpec(pkcs8))
                 // Re-derive public key via BouncyCastle when loading software key
@@ -85,15 +97,17 @@ class DeviceKey(
                     ecPriv.params,
                 )
                 val pub = kf.generatePublic(pubSpec) as ECPublicKey
-                DeviceKey(Computer.KeyKind.SOFTWARE, computer.keyRef, priv, pub)
+                DeviceKey(Computer.KeyKind.SOFTWARE, keyRef, priv, pub)
             }
         }
 
-        fun delete(computer: Computer) {
-            if (computer.keyKind != Computer.KeyKind.HARDWARE_KEYSTORE || computer.keyRef.isEmpty()) return
+        fun delete(computer: Computer) = delete(computer.keyKind, computer.keyRef)
+
+        fun delete(kind: Computer.KeyKind, keyRef: String) {
+            if (kind != Computer.KeyKind.HARDWARE_KEYSTORE || keyRef.isEmpty()) return
             try {
                 val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-                if (ks.containsAlias(computer.keyRef)) ks.deleteEntry(computer.keyRef)
+                if (ks.containsAlias(keyRef)) ks.deleteEntry(keyRef)
             } catch (_: Exception) {
             }
         }
@@ -134,6 +148,12 @@ class DeviceKey(
             val x = toFixed32(pub.w.affineX)
             val y = toFixed32(pub.w.affineY)
             return byteArrayOf(0x04) + x + y
+        }
+
+        internal fun encodeSec1Compressed(pub: ECPublicKey): ByteArray {
+            val x = toFixed32(pub.w.affineX)
+            val prefix: Byte = if (pub.w.affineY.testBit(0)) 0x03 else 0x02
+            return byteArrayOf(prefix) + x
         }
 
         /** Converts ASN.1 DER ECDSA signature (`SEQUENCE { INTEGER r, INTEGER s }`) to 64-byte `r || s`. */

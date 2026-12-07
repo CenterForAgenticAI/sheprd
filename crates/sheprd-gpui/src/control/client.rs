@@ -25,6 +25,7 @@ mod work;
 
 #[cfg(feature = "mockup")]
 pub(crate) use notes::send_notes;
+pub(super) use open::directory as open_directory;
 
 use super::{
     ErrorCode,
@@ -354,6 +355,9 @@ pub(crate) fn status(error: &crate::Error) -> u8 {
         crate::Error::LinkInput(crate::control::link_input::Error::Read(_)) => exit::REFUSED,
         crate::Error::LinkInput(_) => exit::USAGE,
         crate::Error::Control(crate::control::Error::Unavailable { .. }) => exit::NOT_RUNNING,
+        // No demo to stop or read is nothing yet, not Sheprd missing.
+        crate::Error::Demo(crate::demo::Error::NotRunning) => exit::NOTHING,
+        crate::Error::Demo(crate::demo::Error::Unsupported) => exit::UNSUPPORTED,
         crate::Error::ChatPullRequests(error) => chat_pull_requests_status(error),
         // A file that could not be read is a failure; a brief that is not
         // one is the caller's to fix.
@@ -592,9 +596,11 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         ControlCommand::Processes { pane, terminal } => {
             local::processes(pane.as_deref(), terminal.as_deref())
         }
+        ControlCommand::Notifications => local::notifications(),
         ControlCommand::Usage => hosts::usage(context),
         ControlCommand::UsagePick => hosts::usage_pick(context),
         ControlCommand::System => hosts::system(context),
+        ControlCommand::Capacity { range } => hosts::capacity(context, range),
         ControlCommand::Security(command) => hosts::security(command, context),
         ControlCommand::Automation(command) => hosts::automation(command, context),
         ControlCommand::Remote(command) => remote::remote(command, context),
@@ -623,6 +629,7 @@ pub(crate) fn dispatch(command: ControlCommand, context: &Context) -> crate::Res
         } => events::events(after, follow, wait, kinds, context),
         ControlCommand::Wait { what, timeout } => events::wait(what, timeout, context),
         ControlCommand::Logs { path, lines } => local::logs(path, lines),
+        ControlCommand::Demo(command) => local::demo(command),
         ControlCommand::Update(command) => settings::update(command, context),
         ControlCommand::Diagnostics { output } => local::diagnostics(&output),
         ControlCommand::Integrations(command) => settings::integrations(command, context),

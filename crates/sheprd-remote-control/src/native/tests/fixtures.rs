@@ -132,6 +132,7 @@ pub(super) fn home() -> Home {
         last_turn_ended_ms: None,
         agent: "Claude".into(),
         usage_percent: Some(42),
+        running: 1,
     };
     let pull_requests = PullRequests {
         boot_id: "b".into(),
@@ -172,6 +173,7 @@ pub(super) fn home() -> Home {
             cpu: 47,
             load5_tenths: Some(42),
             memory: 67,
+            memory_bytes: Some(34_359_738_368),
         }),
         summaries: [("p1".to_owned(), summary)].into(),
         pull_requests: &pull_requests,

@@ -26,6 +26,7 @@ fn sessions() -> Sessions {
         }))
     };
     Sessions {
+        births: Default::default(),
         herdr_1: session(vec![
             workspace("a", Some(("repo-a", false))),
             workspace("b", None),

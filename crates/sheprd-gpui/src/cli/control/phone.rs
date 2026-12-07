@@ -34,6 +34,12 @@ pub enum PhoneCommand {
         device: Option<String>,
         text: String,
     },
+    /// Text for the phone's clipboard; `None` reads it from standard input,
+    /// which keeps a secret out of the command line.
+    Paste {
+        device: Option<String>,
+        text: Option<String>,
+    },
     /// A Luau screen's files, laid over its bundled ones on the phone; or,
     /// with `reset`, the bundled ones again.
     Luau {
@@ -51,6 +57,16 @@ pub enum PhoneCommand {
     Snapshot {
         device: Option<String>,
         out: Option<PathBuf>,
+    },
+    /// How the phone reaches its computers, or `computer` in full.
+    Links {
+        device: Option<String>,
+        computer: Option<String>,
+    },
+    /// The phone retries its links now, or `computer`'s.
+    Retry {
+        device: Option<String>,
+        computer: Option<String>,
     },
 }
 
@@ -122,6 +138,18 @@ pub(super) fn phone(args: &mut Args) -> Result<PhoneCommand, CliError> {
             }
             PhoneCommand::Show { device, text }
         }
+        // Words are joined as `show`'s; piped text goes as it is.
+        Some("paste") => {
+            let text = args.words()?;
+            if let Some(text) = &text
+                && !phone::valid_paste(text)
+            {
+                return Err(CliError::InvalidValue(
+                    "TEXT: at most 16 KiB, not empty, no NUL",
+                ));
+            }
+            PhoneCommand::Paste { device, text }
+        }
         Some("luau") => {
             let screen = args.text_option("--screen")?;
             let watch = args.flag("--watch");
@@ -151,8 +179,28 @@ pub(super) fn phone(args: &mut Args) -> Result<PhoneCommand, CliError> {
             device,
             out: args.option("--out")?.map(PathBuf::from),
         },
+        Some("links") => PhoneCommand::Links {
+            device,
+            computer: computer(args)?,
+        },
+        Some("retry") => PhoneCommand::Retry {
+            device,
+            computer: computer(args)?,
+        },
         _ => return Err(unknown("phone", verb)),
     })
+}
+
+/// A paired computer as the phone names it, or its device id there.
+fn computer(args: &mut Args) -> Result<Option<String>, CliError> {
+    let computer = args.optional_text()?;
+    if computer
+        .as_deref()
+        .is_some_and(|name| !phone::valid_id(name))
+    {
+        return Err(CliError::InvalidValue("COMPUTER: a name or device id"));
+    }
+    Ok(computer)
 }
 
 fn target(args: &mut Args) -> Result<PhoneTarget, CliError> {
@@ -177,6 +225,12 @@ fn target(args: &mut Args) -> Result<PhoneTarget, CliError> {
             },
         }),
         "new-workspace" => PhoneTarget::Screen(Screen::NewWorkspace),
+        "computer" => PhoneTarget::Screen(Screen::Computer {
+            computer: computer(args)?.ok_or(CliError::MissingArgument {
+                command: "phone open computer",
+                what: "COMPUTER",
+            })?,
+        }),
         "chat" => PhoneTarget::Screen(Screen::Chat {
             pane: pane(args, "phone open chat")?,
         }),

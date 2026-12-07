@@ -36,7 +36,6 @@ impl TabId {
 impl TabId {
     /// The `n`th page a chat shows in a message. Store tabs count up from
     /// one, so these count down from the top and the two never meet.
-    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) const fn panel(n: u64) -> Self {
         Self(u64::MAX - n)
     }
@@ -46,7 +45,6 @@ impl TabId {
     }
 
     /// Whether this is a chat's page rather than a store tab.
-    #[cfg(any(target_os = "macos", windows, test))]
     pub(crate) const fn is_panel(self) -> bool {
         self.0 > u64::MAX / 2
     }
@@ -469,7 +467,10 @@ impl Store {
     fn with_tabs(mut tabs: Vec<Tab>, writer: Option<state_file::Writer<Saved>>) -> Self {
         // Earlier builds hosted the orchestrator in a tab; its sections now
         // own it, so such tabs are dropped rather than restored.
-        tabs.retain(|tab| !matches!(tab.location, Some(Location::Orchestrator { .. })));
+        tabs.retain(|tab| {
+            !matches!(tab.location, Some(Location::Orchestrator { .. }))
+                && (crate::demo::active() || !matches!(tab.location, Some(Location::DemoJournal)))
+        });
         let next = tabs.iter().map(|tab| tab.id.0 + 1).max().unwrap_or(0);
         Self {
             _owner: None,
@@ -778,9 +779,17 @@ impl Store {
     /// another tab of the same core still types into, as one a pane moved
     /// to.
     pub(crate) fn take_ending(&mut self) -> Vec<Ending> {
+        let ending = self.pending_ending();
+        self.ending.clear();
+        ending
+    }
+
+    /// What [`Self::take_ending`] would take, read without writing: every
+    /// write to the store redraws each window.
+    pub(crate) fn pending_ending(&self) -> Vec<Ending> {
         let mut ending: Vec<Ending> = Vec::new();
-        for queued in std::mem::take(&mut self.ending) {
-            let (host, terminal) = &queued;
+        for queued in &self.ending {
+            let (host, terminal) = queued;
             let held = self.tabs.iter().any(|tab| {
                 matches!(
                     &tab.location,
@@ -788,11 +797,17 @@ impl Store {
                         if panes.contains(terminal) && Host::of(&tab.scope) == *host
                 )
             });
-            if !held && !ending.contains(&queued) {
-                ending.push(queued);
+            if !held && !ending.contains(queued) {
+                ending.push(queued.clone());
             }
         }
         ending
+    }
+
+    /// Whether [`Self::take_ending`] would drop part of the queue: a
+    /// terminal another tab still types into, or one queued twice.
+    pub(crate) fn ending_drops(&self) -> bool {
+        self.pending_ending().len() != self.ending.len()
     }
 
     /// Queues `terminals` of a tab already closed to end, as a layout split
@@ -864,6 +879,13 @@ impl Store {
             self.save();
         }
         changed
+    }
+
+    /// Whether [`Self::visited`] with `title` would change tab `id`'s title,
+    /// read without writing: every write to the store redraws each window.
+    pub(crate) fn retitles(&self, id: TabId, title: &str) -> bool {
+        let title = clean_title(title);
+        !title.is_empty() && self.get(id).is_some_and(|tab| tab.title != title)
     }
 
     /// Zooms a tab's page. Returns whether its zoom changed.

@@ -10,7 +10,6 @@ settings-notifications-section-sound = 소리
 
 settings-notifications-delivery-off = 끔
 settings-notifications-delivery-herdr = Sheprd
-settings-notifications-delivery-terminal = 터미널
 settings-notifications-delivery-system = 시스템
 settings-notifications-finished-description = 끄면 에이전트 턴이 끝날 때의 알림을 앱 안에서도, 시스템에서도 보내지 않습니다. “주의 필요” 알림은 계속 보입니다.
 settings-notifications-position-description = 컨트롤은 실제로 적용되는 값을 보여 줍니다. 관리 파일의 재정의가 있으면 그 값이 우선합니다.

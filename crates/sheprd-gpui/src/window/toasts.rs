@@ -382,8 +382,8 @@ impl SheprdWindow {
     /// Whether `overlay` shows now, as its render decides: toasts count ones
     /// still sliding out, and nothing shows
     /// over an open menu or in a window too small.
-    /// Only Windows hides pages under these.
-    #[cfg(windows)]
+    /// Windows and Linux hide pages under these.
+    #[cfg(not(target_os = "macos"))]
     pub(crate) fn overlay_shown(&self, overlay: crate::browser::Overlay) -> bool {
         use crate::browser::Overlay;
         if self.menu.page.is_some() {

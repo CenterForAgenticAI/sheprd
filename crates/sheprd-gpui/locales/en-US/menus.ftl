@@ -8,6 +8,7 @@ menus-settings = Settings
 menus-keyboard-shortcuts = Keyboard Shortcuts
 menus-check-for-updates = Check for Updates...
 menus-update-all-sheprd = Update All Sheprd...
+menus-set-up-all-hosts = Set Up All Hosts...
 menus-hide-herdr = Hide Sheprd
 menus-hide-others = Hide Others
 menus-show-all = Show All
@@ -69,6 +70,8 @@ menus-new-window = New Window
 menus-cycle-through-windows = Cycle Through Windows
 menus-close-window = Close Window
 menus-logs = Logs
+
+menus-help = Help
 
 ## QA, shown when the qa_menu feature is on: previews for checking by hand.
 

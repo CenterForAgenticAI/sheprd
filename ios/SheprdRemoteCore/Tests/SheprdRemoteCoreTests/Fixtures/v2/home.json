@@ -10,7 +10,8 @@
       "cores": 10,
       "cpu": 47,
       "load5_tenths": 42,
-      "memory": 67
+      "memory": 67,
+      "memory_bytes": 34359738368
     },
     "working": 2,
     "version": "20261106.1",
@@ -66,7 +67,8 @@
               "questions": 1,
               "last_text": "Added Equalize Splits.",
               "turn_started_ms": 1761670000000,
-              "usage_percent": 42
+              "usage_percent": 42,
+              "running": 1
             }
           },
           {
@@ -94,7 +96,8 @@
                 "pane": "p2",
                 "label": null,
                 "cwd": "/work",
-                "focused": true
+                "focused": true,
+                "transcript": true
               }
             ],
             "agent": {

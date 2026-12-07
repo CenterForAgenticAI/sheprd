@@ -34,6 +34,9 @@ pub enum Error {
     Remote(#[from] super::remote::Error),
     #[error("the window moved to another connection before the chat could start")]
     Stale,
+    #[cfg(feature = "tmux")]
+    #[error("{0}")]
+    Tmux(#[source] std::sync::Arc<sheprd_tmux::Error>),
     #[error("{0}")]
     Type(#[source] std::sync::Arc<crate::Error>),
     #[error("could not start the worker")]

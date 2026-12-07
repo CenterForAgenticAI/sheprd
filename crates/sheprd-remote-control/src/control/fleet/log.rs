@@ -181,6 +181,50 @@ impl Log {
             .collect()
     }
 
+    /// Up to `limit` operation ids representing what this log holds, for a
+    /// peer's [`Self::missing_for`]: its current heads first, followed by
+    /// exponentially spaced earlier operations in graph order down to the
+    /// oldest held operation (and checkpoint root, if any). Sending these
+    /// lets a peer whose heads have diverged find a recent common ancestor in
+    /// one round trip rather than restarting from operation 0.
+    #[must_use]
+    pub fn sync_locators(&self, limit: usize) -> Vec<OpId> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let mut locators = Vec::with_capacity(limit.min(self.ops.len() + 1));
+        let mut seen = HashSet::new();
+        let mut push = |id: OpId| -> bool {
+            if locators.len() < limit && seen.insert(id) {
+                locators.push(id);
+            }
+            locators.len() < limit
+        };
+        for &head in &self.heads {
+            if !push(head) {
+                break;
+            }
+        }
+        if let Ok(graph) = self.graph()
+            && !graph.order.is_empty()
+        {
+            let last = graph.order.len() - 1;
+            let mut step = 1usize;
+            loop {
+                let index = last.saturating_sub(step);
+                if !push(graph.order[index].id()) || index == 0 {
+                    break;
+                }
+                step = step.saturating_mul(2);
+            }
+            let _ = push(graph.order[0].id());
+        }
+        if let Some(root) = &self.root {
+            let _ = push(root.id());
+        }
+        locators
+    }
+
     /// Removals waiting for their parents whose signature already checks
     /// out against a live member's key: what a daemon suspends at once,
     /// before their history arrives (`docs/relay-plan.md`, Removals

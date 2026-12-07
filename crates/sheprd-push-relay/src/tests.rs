@@ -31,6 +31,7 @@ mod credential;
 mod dashboard;
 mod devices;
 mod fcm;
+mod fcm_multi_app;
 mod handle;
 mod handle_fixture;
 mod limit;
@@ -114,6 +115,8 @@ struct Apple {
     /// The app each APNs push in `sent` went with.
     apps: Arc<Mutex<Vec<AppId>>>,
     fcm_answers: Arc<Mutex<VecDeque<crate::fcm::Result<Outcome>>>>,
+    /// The app each FCM push in `fcm_sent` went with.
+    fcm_apps: Arc<Mutex<Vec<AppId>>>,
     fcm_sent: Arc<Mutex<Vec<(FcmToken, Push)>>>,
     sent: Arc<Mutex<Vec<(DeviceToken, Push)>>>,
 }
@@ -129,6 +132,10 @@ impl Apple {
 
     fn apps(&self) -> Vec<AppId> {
         self.apps.lock().unwrap().clone()
+    }
+
+    fn fcm_apps(&self) -> Vec<AppId> {
+        self.fcm_apps.lock().unwrap().clone()
     }
 
     fn sent(&self) -> Vec<(DeviceToken, Push)> {
@@ -162,10 +169,12 @@ impl Gateway for Apple {
 
     async fn post_fcm(
         &self,
+        app: AppId,
         token: &FcmToken,
         push: &Push,
         _now_s: u64,
     ) -> crate::fcm::Result<Outcome> {
+        self.fcm_apps.lock().unwrap().push(app);
         self.fcm_sent
             .lock()
             .unwrap()

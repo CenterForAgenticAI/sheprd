@@ -144,6 +144,39 @@ fn a_native_family_alias_is_accepted_without_accepting_missing_names() -> anyhow
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_fontdb_resolves_generic_and_secondary_aliases_without_accepting_missing_names() {
+    use crate::config::fonts::database_resolves_alias;
+
+    let mut db = fontdb::Database::new();
+    db.push_face_info(fontdb::FaceInfo {
+        id: fontdb::ID::dummy(),
+        source: fontdb::Source::Binary(Arc::new(Vec::<u8>::new())),
+        index: 0,
+        families: vec![
+            (FAMILY.to_owned(), fontdb::Language::English_UnitedStates),
+            (ALIAS.to_owned(), fontdb::Language::English_UnitedStates),
+        ],
+        post_script_name: String::new(),
+        style: fontdb::Style::Normal,
+        weight: fontdb::Weight::NORMAL,
+        stretch: fontdb::Stretch::Normal,
+        monospaced: true,
+    });
+    db.set_monospace_family(FAMILY);
+    db.set_sans_serif_family("Uninstalled Sans");
+
+    assert!(database_resolves_alias(&db, "monospace"));
+    assert!(database_resolves_alias(&db, "Monospace"));
+    assert!(database_resolves_alias(&db, ALIAS));
+    assert!(database_resolves_alias(&db, &ALIAS.to_lowercase()));
+    assert!(!database_resolves_alias(&db, "sans-serif"));
+    assert!(!database_resolves_alias(&db, "sans serif"));
+    assert!(!database_resolves_alias(&db, "Missing Fixture"));
+    assert!(!database_resolves_alias(&db, "   "));
+}
+
 // Only the operating-system font boundary is faked; GPUI's resolution stays real.
 struct AliasFontPlatform;
 

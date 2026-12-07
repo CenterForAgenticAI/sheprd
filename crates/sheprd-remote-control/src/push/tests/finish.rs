@@ -12,6 +12,7 @@ fn finish(workspace: &'static str, tab: &'static str, privacy: Privacy) -> Notif
             title: tab,
             workspace,
         },
+        observable: false,
         status: AgentStatus::Done,
         task: Some("Fix the flaky socket test"),
     };

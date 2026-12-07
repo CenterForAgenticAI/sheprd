@@ -98,6 +98,15 @@ fn execute(command: Command) -> Result<(), Error> {
         }
         return Ok(());
     }
+    // A pane of this host's tmux server: its processes and the agent's own
+    // records are read here, and no core takes part.
+    if let Command::Convert { terminal, agent } = &command
+        && terminal.starts_with("tmux-")
+    {
+        let endpoint = convert_tmux(terminal, *agent)?;
+        writeln!(std::io::stdout().lock(), "{endpoint}")?;
+        return Ok(());
+    }
     // Resolve and validate the report's environment before reading stdin or
     // connecting. The core validates the payload and its producing process.
     let report_socket = if matches!(command, Command::Report(_)) {
@@ -156,6 +165,32 @@ fn execute(command: Command) -> Result<(), Error> {
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "tmux")]
+fn convert_tmux(
+    terminal: &str,
+    agent: sheprd_chat_protocol::Agent,
+) -> Result<sheprd_chat_protocol::EndpointId, Error> {
+    let terminal = sheprd_backend::TerminalId::new(terminal)
+        .map_err(|_| crate::cli::Error::InvalidTerminal)?;
+    let program = std::env::current_exe()?;
+    let home = std::env::home_dir().ok_or(Error::NoHome)?;
+    Ok(sheprd_tmux::Tmux::new(0).convert(
+        &terminal,
+        agent,
+        &program,
+        &home,
+        &AtomicBool::new(false),
+    )?)
+}
+
+#[cfg(not(feature = "tmux"))]
+fn convert_tmux(
+    _terminal: &str,
+    _agent: sheprd_chat_protocol::Agent,
+) -> Result<sheprd_chat_protocol::EndpointId, Error> {
+    Err(Error::TmuxDisabled)
 }
 
 pub(crate) fn exit_code(discover: bool, error: &crate::Error) -> u8 {

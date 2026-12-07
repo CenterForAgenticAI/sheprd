@@ -46,6 +46,11 @@ impl Localize for Error {
                 step = step(*at),
                 error = source.localize()
             ),
+            Self::Tmux { step: at, source } => fl!(
+                "error-remote-teleport-tmux",
+                step = step(*at),
+                error = source.to_string()
+            ),
             Self::Decode { step: at, .. } => {
                 fl!("error-remote-teleport-decode", step = step(*at))
             }
@@ -66,6 +71,11 @@ impl Localize for Error {
                     path = path.as_str()
                 )
             }
+            Self::ArgumentsJoined { program, host } => fl!(
+                "error-remote-teleport-arguments-joined",
+                program = program.as_str(),
+                host = host.as_str()
+            ),
             Self::CoreMissing { host } => {
                 fl!("error-remote-teleport-core-missing", host = host.as_str())
             }
@@ -111,6 +121,14 @@ impl Localize for Error {
                 panes = *panes,
                 most = *most
             ),
+            Self::TmuxHandoffUnavailable { agent, host } => fl!(
+                "error-remote-teleport-tmux-handoff-unavailable",
+                agent = *agent,
+                host = host.as_str()
+            ),
+            Self::TmuxMissing { host } => {
+                fl!("error-remote-teleport-tmux-missing", host = host.as_str())
+            }
             Self::WorkerStopped => fl!("error-remote-teleport-worker-stopped"),
             Self::SpaceGone { host } => {
                 fl!("error-remote-teleport-space-gone", host = host.as_str())

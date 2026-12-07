@@ -166,15 +166,12 @@ fn a_proven_live_host_with_no_log_triggers_handover_while_removed_hosts_do_not()
     let applied = |fleet: &str, heads: Vec<String>, signer: Option<&str>| Applied {
         fleet: fleet.to_owned(),
         heads,
-        ops: Vec::new(),
-        refused: 0,
-        full: 0,
-        more: false,
         proof: signer.map(|id| Proof {
             certificate: id.to_owned(),
             key: String::new(),
             signature: String::new(),
         }),
+        ..Applied::default()
     };
     let prove = |theirs: &Applied, _nonce: &str, hosts: &[String]| {
         let id = &theirs.proof.as_ref()?.certificate;

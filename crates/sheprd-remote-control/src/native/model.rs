@@ -205,6 +205,15 @@ pub(crate) struct ChatSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) last_turn_ended_ms: Option<u64>,
     pub(crate) usage_percent: Option<u8>,
+    /// Work its agent started that still runs after its turn, such as a
+    /// background shell, so its row keeps working; absent when none runs,
+    /// and from older computers.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub(crate) running: usize,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -273,6 +282,10 @@ pub(crate) struct Pane {
     /// does not say, and from older servers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) job: Option<hub::Job>,
+    /// Whether this pane runs an agent whose conversation opens as a
+    /// read-only chat (`view: chat` on this pane); absent from older servers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) transcript: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -454,6 +467,7 @@ impl From<Summary> for ChatSummary {
             turn_started_ms: summary.turn_started_ms,
             last_turn_ended_ms: summary.last_turn_ended_ms,
             usage_percent: summary.usage_percent,
+            running: summary.running,
         }
     }
 }
@@ -518,6 +532,14 @@ fn terminal(
                 cwd: pane.cwd.clone(),
                 focused: pane.focused,
                 job: pane.job.clone(),
+                transcript: terminal
+                    .agents
+                    .iter()
+                    .chain(terminal.agent.iter())
+                    .any(|agent| {
+                        agent.pane == pane.pane
+                            && hub::observable(&agent.pane, agent.name.as_deref())
+                    }),
             })
             .collect(),
         agent: terminal.agent.as_ref().map(|agent| TerminalAgent {

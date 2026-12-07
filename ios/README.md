@@ -31,7 +31,7 @@ The native app for Sheprd's remote control (`docs/ios-app-plan.md`).
 
 | Path | What |
 | --- | --- |
-| `project.yml` | XcodeGen spec for the `SheprdRemote` app and the `SheprdRemoteWidgets` extension: iOS 26, Swift 6 with complete concurrency checking, iPhone and iPad |
+| `project.yml` | XcodeGen spec for the `SheprdRemote` app and the `SheprdRemoteWidgets` extension: iOS 26.4, Swift 6 with complete concurrency checking, iPhone and iPad |
 | `SheprdRemoteCore/` | Swift package with no UIKit: the transcript model and its reducer, the v2 API's messages, `ComputerLink` (address racing, resubscription, backoff), pairing links, fingerprints, session signatures, sealed notifications |
 | `SheprdRemoteCore/Sources/SheprdFleetLog/` | The phone's own copy of the fleet log: replayed and checked by the Rust `sheprd-fleet-ffi` crate, linked as `SheprdFleetFFI` (`tools/build-fleet-ffi.sh` builds it, `just ios-test` and `just ios-build` run it first), drafts checked before Face ID, and sync with any computer of the fleet. Linked by the app alone |
 | `SheprdRemoteCore/Sources/SheprdGitHub/` | The phone's GitHub client, its own target over `SheprdRemoteCore` (never the reverse) and linked by the app alone: hosts, leased and signed-in tokens, the GraphQL and REST reads, pull requests, checks, and their logs |
@@ -73,6 +73,23 @@ python3 ios/tools/test_app_store.py # the App Store listing's limits
   cannot drift apart.
 - **Generated files:** the `.xcodeproj`, Info.plists, and entitlements are
   not committed. Edit `project.yml` and run `xcodegen` again.
+
+## Pairing with Sheprd's demo
+
+For screenshots and demos with made-up projects and agents, pair the
+simulator with a desktop demo instead of a sandbox daemon on your own
+sessions (`docs/demo-mode-plan.md`):
+
+```sh
+cargo build -p sheprd-gpui -p sheprd-remote-control --locked
+target/debug/sheprd demo start --preset team --phone   # starter|team|warrior
+target/debug/sheprd demo pair --simulator              # prints the link, then approves the claim
+xcrun simctl launch DEVICE so.pen.herdr.remote -provisionalAlerts YES -pairLink LINK
+```
+
+The demo's daemon reads only the demo and names the computer
+`demo-studio`. `--lan` with `--phone`, and `demo pair --device`, pair a
+phone on the local network.
 
 ## The simulator loop
 
@@ -199,6 +216,13 @@ Everything Luau is behind `PullRequestsTab`, `SheprdRemote/Luau/`, and
   times every frame and the memory (`PullRequestsBench.swift`). On a device,
   pass the same arguments and read `Documents/prs-bench.json` or the
   `PRS_BENCH` log line.
+- **Scroll benchmarks:** `tools/home_bench.sh SIMULATOR_UDID [RUNS] [SCALE]`
+  builds optimized, repeats the demo SCALE times (`-demoScale`, 20 lists
+  about 180 agents) with its computers reporting every 0.3 s
+  (`-demoChurn`; `CHURN=NO` turns that off), then scrolls end to end
+  timing every frame (`HomeBench.swift`, `Documents/home-bench.json`).
+  Set `SCREEN=home|workspaces|prs|issues|chat` (default `home`) to measure
+  any of those screens (`SKIP_BUILD=1` reuses the installed build).
 
 ## Files shared in chat
 
@@ -207,6 +231,27 @@ play it in the native video player. Supported documents open in Quick Look.
 Use Share to keep a copy in Files. Closing the viewer releases its temporary
 copy. Only the link is stored in the chat. Desktop agents create these links
 with [`sheprd phone share FILE`](../docs/cli.md#phone).
+
+A shared iOS app (`.ipa`) is installed rather than previewed: the viewer
+asks the computer to open its install link (`GET /api/v2/files/{key}/install`)
+and Install hands the `itms-services` link to iOS.
+
+## Over-the-air builds
+
+`just ios-ota` builds the app signed for the team's registered devices
+(Development signing with the Xcode account signed in on the Mac; no App
+Store Connect key or YubiKey) and runs `sheprd phone share` on the `.ipa`.
+Tap the link in the chat, then Install: iOS fetches the app through a relay
+this computer listens on and installs it over the current copy, from any
+network. The relay must serve install links (`--install-links on`); the
+command prints why when none does, and the link's page, which also installs
+it from Safari, when one does. A link works for an hour after it is opened.
+
+Unlike every other relay session, the app crosses the relay readable: the
+relay, and anyone holding the link, can fetch it while it is open. A
+development build replaces a TestFlight one, gets push alerts through the
+sandbox, and needs Developer Mode on the phone; reinstall from TestFlight to
+go back.
 
 ## Speaking voices and dictation
 
@@ -521,8 +566,8 @@ the phone: Apple sees only "Sheprd", "New activity", and ciphertext.
    the app.
 6. **Test push from this iPhone.** With the push relay on, Settings >
    Notifications > Send Test Push from This iPhone needs no computer online.
-   The phone makes (or reuses) a push relay handle for its own alert token
-   and posts a test alert to `POST /v1/push` on this build's push relay
+   The phone makes (or reuses) a push relay handle for its own alert token,
+   separate from the ones it gives each computer, and posts a test alert to `POST /v1/push` on this build's push relay
    (`push-sandbox.sheprd.org` for Xcode builds, `push.sheprd.org`
    otherwise), shaped like a computer's test push: the same cover,
    `mutable-content`, and `sealed` field under the same seal.

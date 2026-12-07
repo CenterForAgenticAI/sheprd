@@ -57,6 +57,7 @@ enum GitHubSample {
     }
 
     static var issueLists: IssueLists {
+        if let bench = PullRequestsBench.issues { return bench }
         func issue(
             _ owner: String, _ repo: String, _ number: UInt64, _ title: String, ago: TimeInterval,
             state: GitHubIssueState = .open, stateReason: GitHubIssueStateReason = .none,

@@ -17,6 +17,7 @@ use std::time::Instant;
 
 mod attachments;
 mod menu_keys;
+pub(super) mod space_title;
 pub(super) mod visuals;
 
 impl SheprdWindow {
@@ -159,8 +160,10 @@ impl SheprdWindow {
         let painted = self.chat_turns.panes();
         let shown = |pane: &str| on_screen.iter().chain(&painted).any(|shown| shown == pane);
         changed |= self.chats.poll(now, shown);
+        changed |= self.name_generated_core_spaces(cx);
         changed |= self.poll_chat_voice(shown, window, cx);
         self.sync_chat_interactions(window, cx);
+        self.poll_chat_components(window, cx);
         self.chats.log_focused_attachment(
             focusing.as_deref(),
             &known,
@@ -316,6 +319,7 @@ impl SheprdWindow {
         }
         self.follow_chat_focus(window, cx);
         self.follow_core_chat_focus(window, cx);
+        changed |= self.poll_chat_rail(window, cx);
         // The views are drawn with the terminal, so a surface redraw shows
         // them without rebuilding the cached sidebar.
         if changed {
@@ -673,9 +677,9 @@ impl SheprdWindow {
         let key = event.keystroke.key.as_str();
         match key {
             "tab" if found > 0 => match chosen {
-                Some(super::shortcuts::Chosen::Shortcut(text)) => {
+                Some(super::shortcuts::Chosen::Shortcut { id, text }) => {
                     let picked = super::shortcuts::Picked::Slash;
-                    self.use_chat_shortcut(pane_id, &text, picked, window, cx);
+                    self.use_chat_shortcut(pane_id, &id, &text, picked, window, cx);
                 }
                 Some(super::shortcuts::Chosen::Command(name)) => {
                     self.complete_chat_command(pane_id, &name, window, cx);

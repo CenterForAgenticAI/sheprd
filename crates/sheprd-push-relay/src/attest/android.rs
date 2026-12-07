@@ -16,6 +16,7 @@
 //!    its configured APK signing certificate SHA-256 digests.
 
 use super::{Error, KeyId, certificate, is_ca, issued_by};
+use crate::apps::AppId;
 use sha2::{Digest as _, Sha256};
 use x509_parser::{oid_registry::Oid, time::ASN1Time};
 
@@ -54,18 +55,34 @@ impl SecurityLevel {
 /// What a valid Android key attestation proves.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct AndroidAttested {
+    /// Which of the verifier's Android apps the key belongs to.
+    pub app: AppId,
     pub public_key: [u8; 65],
     pub security_level: SecurityLevel,
 }
 
-/// Verifies Android Key Attestation chains for one Android package and its
-/// signing certificate digests against trusted attestation roots.
+/// One Android app accepted by [`AndroidVerifier`].
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AndroidApp {
+    pub allow_software: bool,
+    pub package_name: String,
+    pub signature_digests: Vec<[u8; 32]>,
+}
+
+impl AndroidApp {
+    /// The app's id: the first bytes of the SHA-256 of its package name.
+    #[must_use]
+    pub fn app_id(&self) -> AppId {
+        AppId::of(&self.package_name)
+    }
+}
+
+/// Verifies Android Key Attestation chains for one or more Android apps and
+/// their signing certificate digests against trusted attestation roots.
 #[derive(Clone, Debug)]
 pub struct AndroidVerifier {
-    allow_software: bool,
-    package_name: String,
+    apps: Vec<AndroidApp>,
     roots: Vec<Vec<u8>>,
-    signature_digests: Vec<[u8; 32]>,
 }
 
 impl AndroidVerifier {
@@ -76,12 +93,26 @@ impl AndroidVerifier {
         roots: Vec<Vec<u8>>,
         allow_software: bool,
     ) -> Self {
-        Self {
-            allow_software,
-            package_name,
+        Self::with_apps(
+            vec![AndroidApp {
+                allow_software,
+                package_name,
+                signature_digests,
+            }],
             roots,
-            signature_digests,
-        }
+        )
+    }
+
+    /// For each of `apps`, in order, against `roots`. The first is the one a
+    /// credential naming no app belongs to.
+    #[must_use]
+    pub fn with_apps(apps: Vec<AndroidApp>, roots: Vec<Vec<u8>>) -> Self {
+        Self { apps, roots }
+    }
+
+    /// The apps it takes attestations for, in order.
+    pub fn apps(&self) -> impl Iterator<Item = AppId> + '_ {
+        self.apps.iter().map(AndroidApp::app_id)
     }
 
     /// Checks `chain` (leaf first, root or intermediate last) for `key_id`,
@@ -93,6 +124,21 @@ impl AndroidVerifier {
         key_id: &KeyId,
         client_data_hash: &[u8; 32],
         now_s: u64,
+    ) -> Result<AndroidAttested, Error> {
+        self.verify_package(chain, key_id, client_data_hash, now_s, None)
+    }
+
+    /// Checks `chain` as [`Self::verify`] does, selecting `requested_package`
+    /// when provided. When `requested_package` is `None`, the attestation must
+    /// match exactly one configured app so shared-UID packages cannot silently
+    /// receive another app's credential or policy.
+    pub fn verify_package(
+        &self,
+        chain: &[Vec<u8>],
+        key_id: &KeyId,
+        client_data_hash: &[u8; 32],
+        now_s: u64,
+        requested_package: Option<&str>,
     ) -> Result<AndroidAttested, Error> {
         if !(MIN_CHAIN..=MAX_CHAIN).contains(&chain.len()) || self.roots.is_empty() {
             return Err(Error::Format);
@@ -156,23 +202,43 @@ impl AndroidVerifier {
             .flatten()
             .ok_or(Error::Format)?;
         let parsed = parse_key_description(extension.value)?;
-        if !self.allow_software && !parsed.security_level.is_hardware() {
-            return Err(Error::SecurityLevel);
-        }
         if parsed.challenge != client_data_hash {
             return Err(Error::Nonce);
         }
-        if !parsed.packages.contains(&self.package_name.as_bytes()) {
-            return Err(Error::App);
+        let app = match requested_package {
+            Some(package_name) => {
+                if !parsed.packages.contains(&package_name.as_bytes()) {
+                    return Err(Error::App);
+                }
+                self.apps
+                    .iter()
+                    .find(|app| app.package_name == package_name)
+                    .ok_or(Error::App)?
+            }
+            None => {
+                let mut matches = self
+                    .apps
+                    .iter()
+                    .filter(|app| parsed.packages.contains(&app.package_name.as_bytes()));
+                let first = matches.next().ok_or(Error::App)?;
+                if matches.next().is_some() {
+                    return Err(Error::App);
+                }
+                first
+            }
+        };
+        if !app.allow_software && !parsed.security_level.is_hardware() {
+            return Err(Error::SecurityLevel);
         }
         if !parsed.signature_digests.iter().any(|sig| {
-            self.signature_digests
+            app.signature_digests
                 .iter()
                 .any(|want| *sig == want.as_slice())
         }) {
             return Err(Error::App);
         }
         Ok(AndroidAttested {
+            app: app.app_id(),
             public_key,
             security_level: parsed.security_level,
         })

@@ -159,7 +159,8 @@ public enum PushRelayOutcome: Equatable, Sendable {
     case delivered
     /// The credential ran out: the phone must attest again.
     case expired
-    /// APNs no longer knows the token, or the handle was revoked.
+    /// APNs no longer knows the token, or the handle was revoked: the
+    /// caller forgets the handle, so the next try makes a new one.
     case gone
     case limited
     /// The push relay would not open the handle, or its kind does not
@@ -210,7 +211,7 @@ public enum PushRelayOutcome: Equatable, Sendable {
         case .expired:
             "The push relay credential ran out. This phone attests again on the next try; send it again."
         case .gone:
-            "APNs no longer knows this phone's notification token. Reopen the app to get a new one, then try again."
+            "The push relay or APNs no longer took this phone's handle. This phone makes a new one on the next try; send it again. If that fails too, APNs no longer knows this phone's notification token: reopen the app."
         case .limited:
             "The push relay or APNs is limiting pushes to this phone. Try again in a minute."
         case .refused:

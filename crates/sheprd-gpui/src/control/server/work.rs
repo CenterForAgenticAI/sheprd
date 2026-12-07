@@ -13,11 +13,14 @@ mod mute;
 mod notes;
 mod progress;
 mod remote;
+mod spaces;
 #[cfg(test)]
 mod tests;
 mod worktrees;
 
 pub(super) use flows::bring_forward;
+pub(crate) use remote::Served as RemoteServed;
+pub(crate) use worktrees::Creating as RemoteCreation;
 
 use super::{Watches, in_free_window, in_window, not_found, socket, target};
 use crate::{
@@ -55,6 +58,27 @@ pub(super) fn serve(
         super::tabs::finished::close_finished_local(caller, ids, dry_run, incoming, watches, cx);
         return;
     }
+    if let WorkOp::SpaceCreate {
+        cwd,
+        label,
+        backend,
+        focus,
+    } = op
+    {
+        spaces::create(
+            caller,
+            spaces::CreateArgs {
+                cwd,
+                label,
+                backend,
+                focus,
+            },
+            incoming,
+            watches,
+            cx,
+        );
+        return;
+    }
     let ask = match op {
         WorkOp::ClosedList { filter } => closed::Ask::List(filter),
         WorkOp::ClosedForget(forget) => closed::Ask::Forget(forget),
@@ -70,6 +94,7 @@ fn serve_now(caller: Caller, op: WorkOp, incoming: socket::Incoming, cx: &mut Ap
         | WorkOp::CloseFinishedTabs { .. }
         | WorkOp::ClosedList { .. }
         | WorkOp::ClosedForget(_)
+        | WorkOp::SpaceCreate { .. }
         | WorkOp::KeptCreate { yes: true, .. } => unreachable!(),
         WorkOp::ProjectGroups {} => in_window(&caller, cx, |view, _, cx| {
             let found = match find(view, &caller) {

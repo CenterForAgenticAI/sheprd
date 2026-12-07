@@ -17,6 +17,7 @@ mod guests;
 mod harnesses;
 mod media;
 mod naming;
+mod next_step;
 mod notices;
 mod origin;
 mod pull_requests;

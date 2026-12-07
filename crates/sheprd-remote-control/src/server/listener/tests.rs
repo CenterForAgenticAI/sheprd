@@ -23,9 +23,10 @@ async fn ip_connections_without_sni_select_the_destination_certificate() {
             .unwrap(),
         );
         let tcp = bind(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0).unwrap();
-        let port = tcp.local_addr().unwrap().port();
+        let local = tcp.local_addr().unwrap();
+        let port = local.port();
         let config = Arc::new(crate::tls::server_config(resolver.clone()).unwrap());
-        let mut listener = TlsListener::new(tcp, config, resolver.clone());
+        let mut listener = TlsListener::new(async move { tcp }, local, config, resolver.clone());
         let mut roots = rustls::RootCertStore::empty();
         roots.add(authority.ca_der().to_vec().into()).unwrap();
         let config = rustls::ClientConfig::builder_with_provider(Arc::new(

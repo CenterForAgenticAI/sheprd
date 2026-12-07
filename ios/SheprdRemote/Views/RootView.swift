@@ -159,10 +159,7 @@ struct RootView: View {
                 workspacesPath.append(route)
             } else {
                 tab = .home
-                if let replaced { homePath.removeAll { $0.showsTerminal(replaced) } }
-                if homePath.last?.opensSameTab(as: route) != true {
-                    homePath.append(route)
-                }
+                Route.navigate(route, in: &homePath, replacing: replaced)
             }
             model.pendingRoute = nil
         }
@@ -217,7 +214,7 @@ struct RootView: View {
                 .slidesTabBar(hidden: !homePath.isEmpty || !model.hasComputers)
                 .connectionToast(pairing: $window.pairing)
             }
-            .badge(model.fleet.waiting)
+            .badge(model.fleet.signals.waiting)
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 NavigationStack(path: $workspacesPath) { WorkspacesTab(query: $workspacesQuery).makesRoomForConnectionToast().withRoutes() }
                     .slidesTabBar(hidden: !workspacesPath.isEmpty)
@@ -335,6 +332,8 @@ extension RootView {
             model.pendingRoute = .chat(.activitySample, title: "Rail on iOS")
         } else if defaults.string(forKey: "sampleChat") == "effects" {
             model.pendingRoute = .chat(.effectsSample, title: "Release checks")
+        } else if defaults.string(forKey: "sampleChat") == "bench" {
+            model.pendingRoute = .chat(.benchSample, title: "Scroll performance")
         } else if defaults.bool(forKey: "sampleChat") {
             model.pendingRoute = .chat(.sample, title: "Weather widget")
         }
@@ -345,6 +344,7 @@ extension RootView {
             }
         }
         await PullRequestsBench.runIfAsked(model: model)
+        await HomeBench.runIfAsked()
     }
 }
 #endif

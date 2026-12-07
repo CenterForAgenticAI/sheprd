@@ -112,3 +112,18 @@ fn patches_cover_every_region_the_stream_replaces() {
         );
     }
 }
+
+#[test]
+fn a_suggested_next_message_is_never_shown() {
+    let mut transcript = Transcript::new("Claude");
+    transcript.entries = vec![entry(
+        1,
+        EntryKind::Agent {
+            text: "Tests pass.\n::next Commit and open a PR\n```\n::next In code\n```".into(),
+        },
+    )];
+    let html = chat(&workspace(vec![]), &row("p1"), &view(transcript), 0).into_string();
+    assert!(html.contains("Tests pass."));
+    assert!(!html.contains("Commit and open a PR"), "{html}");
+    assert!(html.contains("::next In code"));
+}

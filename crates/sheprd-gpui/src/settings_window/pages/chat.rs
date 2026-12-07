@@ -4,7 +4,7 @@
 use super::{SettingsWindow, on_value, ui};
 use crate::settings_window::inputs::NumberField;
 use crate::{
-    config::{ChatLauncher, ChatLayoutMode, HtmlRender, preferences::Preference},
+    config::{ChatLauncher, ChatLayoutMode, ChatRailMode, HtmlRender, preferences::Preference},
     i18n::fl,
 };
 use gpui::{prelude::*, *};
@@ -18,25 +18,20 @@ impl SettingsWindow {
     pub(in crate::settings_window) fn render_chat(&self, cx: &mut Context<Self>) -> Div {
         let theme = &self.theme;
         let page = div().flex().flex_col();
-        let voice_drill = self.drill_row(
-            "chat-drill-voice",
-            super::super::Section::Voice,
-            None,
-            false,
-            cx,
-        );
-        let shortcuts_drill = self.drill_row(
-            "chat-drill-text-shortcuts",
-            super::super::Section::TextShortcuts,
-            None,
-            true,
-            cx,
-        );
         let drill_section = div()
             .flex()
             .flex_col()
             .child(ui::section(theme, &fl!("settings-drill-agents-more"), None))
-            .child(ui::card(theme).child(voice_drill).child(shortcuts_drill));
+            .child(self.drill_card(
+                &[
+                    ("chat-drill-voice", super::super::Section::Voice),
+                    (
+                        "chat-drill-text-shortcuts",
+                        super::super::Section::TextShortcuts,
+                    ),
+                ],
+                cx,
+            ));
         if !self.config.features.acp_chats {
             return page
                 .child(
@@ -60,6 +55,25 @@ impl SettingsWindow {
             .iter()
             .map(|&mode| (mode, mode.label()))
             .collect();
+        let mut rail_modes = vec![ChatRailMode::Luau, ChatRailMode::Classic];
+        if let Some(source) = self.source.upgrade() {
+            for name in source.read(cx).mods.chat_rail_mod_names() {
+                let mode = ChatRailMode::Mod(name);
+                if !rail_modes.contains(&mode) {
+                    rail_modes.push(mode);
+                }
+            }
+        }
+        if !rail_modes.contains(&chat.rail) {
+            rail_modes.push(chat.rail.clone());
+        }
+        let rail_options: Vec<_> = rail_modes
+            .iter()
+            .enumerate()
+            .map(|(index, mode)| (index, mode.label()))
+            .collect();
+        let rail_selected = rail_modes.iter().position(|mode| mode == &chat.rail);
+        let rail_modes_for_pick = rail_modes;
         let view_card = ui::card(theme)
             .child(
                 ui::row(theme, "chat-layout", fl!("settings-chat-layout"))
@@ -73,6 +87,23 @@ impl SettingsWindow {
                         enabled,
                         on_value(cx, |this, mode, _, cx| {
                             this.save_preference(Preference::ChatLayout(mode), cx)
+                        }),
+                    )),
+            )
+            .child(
+                ui::row(theme, "chat-rail", fl!("settings-chat-rail"))
+                    .description(fl!("settings-chat-rail-description"))
+                    .stacked()
+                    .control(ui::segmented(
+                        theme,
+                        "chat-rail-control",
+                        &rail_options,
+                        rail_selected,
+                        enabled,
+                        on_value(cx, move |this, index, _, cx| {
+                            if let Some(mode) = rail_modes_for_pick.get(index).cloned() {
+                                this.save_preference(Preference::ChatRail(mode), cx);
+                            }
                         }),
                     )),
             )
@@ -103,6 +134,20 @@ impl SettingsWindow {
                     "chat-auto-convert-toggle",
                     chat.auto_convert,
                     Preference::ChatAutoConvert(!chat.auto_convert),
+                    cx,
+                )),
+            )
+            .child(
+                ui::row(
+                    theme,
+                    "chat-auto-rename-spaces",
+                    fl!("settings-chat-auto-rename-spaces"),
+                )
+                .description(fl!("settings-chat-auto-rename-spaces-description"))
+                .switch(self.preference_toggle(
+                    "chat-auto-rename-spaces-toggle",
+                    chat.auto_rename_spaces,
+                    Preference::ChatAutoRenameSpaces(!chat.auto_rename_spaces),
                     cx,
                 )),
             )

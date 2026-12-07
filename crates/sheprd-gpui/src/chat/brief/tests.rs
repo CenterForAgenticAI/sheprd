@@ -23,6 +23,7 @@ fn the_program_is_told_the_file_and_who_wrote_it() {
     let brief = Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
+        copy: None,
         file: PathBuf::from("/tmp/b.md"),
         from: Some(Agent::Codex),
     };
@@ -60,6 +61,7 @@ fn a_typed_line_reads_the_file_from_the_environment() {
     let brief = Brief {
         endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
         parent: None,
+        copy: None,
         file: PathBuf::from("/a path/with 'quotes'.md"),
         from: Some(Agent::Claude),
     };
@@ -76,4 +78,50 @@ fn a_typed_line_reads_the_file_from_the_environment() {
             "--brief-file \"$SHEPRD_BRIEF_FILE\" --brief-from claude "
         );
     }
+}
+
+/// The host is asked whether its program lists the brief option; only the
+/// probe's own word, on a line of its own, says it does.
+#[test]
+fn a_hosts_program_takes_briefs_only_when_its_probe_says_so() {
+    let script = remote::probe_script();
+    assert!(script.contains("--help"), "{script}");
+    assert!(script.contains("grep -q -e --brief-file"), "{script}");
+    assert!(script.ends_with("exit 0"), "{script}");
+    assert!(remote::takes_briefs(b"takes-briefs\n"));
+    assert!(!remote::takes_briefs(b""));
+    assert!(!remote::takes_briefs(b"sheprd-acp is not installed here\n"));
+    assert!(!remote::takes_briefs(b"no takes-briefs here\n"));
+}
+
+/// A brief is copied only to another host, and only once.
+#[test]
+fn a_brief_is_not_copied_to_this_machine_or_twice() {
+    let brief = Brief {
+        endpoint: "00112233445566778899aabbccddeeff".parse().unwrap(),
+        parent: None,
+        copy: None,
+        file: PathBuf::from("/tmp/b.md"),
+        from: None,
+    };
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    assert!(matches!(
+        stage(&brief, &sheprd_client::ConnectTarget::Local, &stop),
+        Err(Error::NotRemote)
+    ));
+    let host = sheprd_client::ConnectTarget::Ssh {
+        target: "host".into(),
+        session: "default".into(),
+    };
+    let copied = Brief {
+        copy: Some(Copy {
+            target: host.clone(),
+            path: "/tmp/herdr-upload.abcdefabcdef/b.md".into(),
+        }),
+        ..brief
+    };
+    assert!(matches!(
+        stage(&copied, &host, &stop),
+        Err(Error::NotRemote)
+    ));
 }

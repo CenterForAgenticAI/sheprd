@@ -148,6 +148,9 @@ pub(super) struct Branches {
 pub(crate) struct WorktreeSource {
     pub(super) tab: Tab,
     pub(crate) backend: Option<super::worktree_backend::Backend>,
+    /// The backend the last worktree was created on from this dialog, read
+    /// as it opened: offered first where the host can run it.
+    pub(super) last_backend: Option<super::worktree_backend::Backend>,
     pub(super) search: Entity<SearchInput>,
     /// The workspace name for a typed branch. Left empty, the daemon keeps its
     /// own default label.
@@ -404,6 +407,7 @@ impl SheprdWindow {
         self.menu.worktree = Some(WorktreeSource {
             tab: Tab::New,
             backend: None,
+            last_backend: crate::worktree_landing::Remembered::backend(cx),
             search,
             name,
             written: proposal.clone(),

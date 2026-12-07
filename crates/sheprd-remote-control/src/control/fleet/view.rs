@@ -24,6 +24,11 @@ pub struct View {
     /// The log's heads, hex: Sheprd syncs a machine again when they move.
     #[serde(default)]
     pub heads: Vec<String>,
+    /// Current heads plus exponentially spaced ancestors, hex, for sync
+    /// negotiation so divergent peers locate a common ancestor without
+    /// restarting from operation 0.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locators: Vec<String>,
     /// The host this computer is in the fleet as, hex, when it holds the
     /// log as a shared host rather than as a member: `me` is then in no
     /// member list, and that is no removal.
@@ -115,6 +120,11 @@ impl View {
             suspended: suspended.iter().map(ToString::to_string).collect(),
             pending: log.pending(),
             heads: log.heads().iter().map(ToString::to_string).collect(),
+            locators: log
+                .sync_locators(super::sync::MAX_LOCATORS)
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
             hosted: None,
         }
     }

@@ -1,5 +1,6 @@
-//! What `update` asks the app to do. `herdr.run` and `herdr.timer` build
-//! these as plain tables; they leave the mod as data and are checked here.
+//! What `update` asks the app to do. `herdr.run`, `herdr.timer`, and
+//! `herdr.send` build these as plain tables; they leave the mod as data and
+//! are checked here.
 
 use crate::{Data, Problem, node::command_named};
 use mlua::Value;
@@ -10,6 +11,9 @@ const MAX_EFFECTS: usize = 16;
 /// Timers fire no faster than this, so a mod cannot spin the app.
 pub(crate) const MIN_TIMER: Duration = Duration::from_secs(1);
 const MAX_TIMER: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest summary `herdr.send` takes, in characters; data is bounded
+/// as any [`Data`] is.
+pub const MAX_SUMMARY: usize = 300;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
@@ -17,6 +21,16 @@ pub enum Effect {
     Run(Command),
     /// Sends `msg` to `update` once, after `after`.
     Timer { after: Duration, msg: Data },
+    /// Hands the agent's chat a result, such as what the person picked in
+    /// a component the agent drew in a message. Only such components can;
+    /// the app puts it in the chat's message box for the person to send.
+    Send { summary: String, data: Data },
+    /// Opens the tool card for `call_id` in the active chat.
+    ChatInspect(String),
+    /// Stops the running background work `call_id` in the active chat.
+    ChatStop(String),
+    /// Opens an `https://` URL in the user's browser.
+    OpenUrl(String),
 }
 
 type Found<T> = Result<T, (String, Problem)>;
@@ -26,7 +40,12 @@ pub(crate) fn read(value: &Value) -> Found<Vec<Effect>> {
     let table = match value {
         Value::Nil => return Ok(Vec::new()),
         Value::Table(table) => table,
-        _ => return Err(expected("effects", "a list of herdr.run or herdr.timer")),
+        _ => {
+            return Err(expected(
+                "effects",
+                "a list of herdr.run, herdr.timer, or herdr.send",
+            ));
+        }
     };
     let length = table.raw_len();
     if length > MAX_EFFECTS {
@@ -47,7 +66,7 @@ pub(crate) fn read(value: &Value) -> Found<Vec<Effect>> {
 fn one(value: &Value, at: &str) -> Found<Effect> {
     let data = Data::read(value).map_err(|(inner, problem)| (format!("{at}{inner}"), problem))?;
     let Data::Map(mut map) = data else {
-        return Err(expected(at, "herdr.run(...) or herdr.timer(...)"));
+        return Err(expected(at, KINDS));
     };
     let kind = map.remove("effect");
     let effect = match kind {
@@ -73,13 +92,62 @@ fn one(value: &Value, at: &str) -> Found<Effect> {
             let msg = map.remove("msg").unwrap_or(Data::Nil);
             Effect::Timer { after, msg }
         }
-        _ => return Err(expected(at, "herdr.run(...) or herdr.timer(...)")),
+        Some(Data::String(kind)) if kind == "send" => {
+            let summary = match map.remove("summary") {
+                Some(Data::String(summary)) => summary,
+                None | Some(Data::Nil) => String::new(),
+                Some(_) => return Err(expected(&format!("{at}.summary"), "a string")),
+            };
+            if summary.chars().count() > MAX_SUMMARY {
+                return Err(expected(&format!("{at}.summary"), "at most 300 characters"));
+            }
+            let data = map.remove("data").unwrap_or(Data::Nil);
+            if summary.trim().is_empty() && data == Data::Nil {
+                return Err((format!("{at}.summary"), Problem::Missing));
+            }
+            Effect::Send { summary, data }
+        }
+        Some(Data::String(kind)) if kind == "chat_inspect" => {
+            let Some(Data::String(call_id)) = map.remove("call_id") else {
+                return Err((format!("{at}.call_id"), Problem::Missing));
+            };
+            if call_id.trim().is_empty() {
+                return Err((format!("{at}.call_id"), Problem::Empty));
+            }
+            Effect::ChatInspect(call_id)
+        }
+        Some(Data::String(kind)) if kind == "chat_stop" => {
+            let Some(Data::String(call_id)) = map.remove("call_id") else {
+                return Err((format!("{at}.call_id"), Problem::Missing));
+            };
+            if call_id.trim().is_empty() {
+                return Err((format!("{at}.call_id"), Problem::Empty));
+            }
+            Effect::ChatStop(call_id)
+        }
+        Some(Data::String(kind)) if kind == "open_url" => {
+            let Some(Data::String(url)) = map.remove("url") else {
+                return Err((format!("{at}.url"), Problem::Missing));
+            };
+            if !url.starts_with("https://")
+                || url.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
+                return Err(expected(
+                    &format!("{at}.url"),
+                    "an https:// URL without whitespace or control characters",
+                ));
+            }
+            Effect::OpenUrl(url)
+        }
+        _ => return Err(expected(at, KINDS)),
     };
     if let Some(key) = map.into_keys().next() {
         return Err((at.to_owned(), Problem::Unknown(key)));
     }
     Ok(effect)
 }
+
+const KINDS: &str = "herdr.run(...), herdr.timer(...), herdr.send(...), or a chat effect";
 
 fn expected(at: &str, expected: &'static str) -> (String, Problem) {
     (at.to_owned(), Problem::Expected { expected })

@@ -31,6 +31,14 @@ fn update_install_is_unconfirmed_unless_said() {
 }
 
 #[test]
+fn host_setup_opens_its_window() {
+    assert_eq!(
+        command(&["host", "setup"]).unwrap(),
+        ControlCommand::Host(HostCommand::Setup)
+    );
+}
+
+#[test]
 fn host_update_names_a_host_or_the_callers() {
     assert_eq!(
         command(&["host", "update", "studio"]).unwrap(),

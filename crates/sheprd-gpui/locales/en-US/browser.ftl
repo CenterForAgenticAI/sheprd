@@ -1,8 +1,8 @@
 # Browser tabs: web pages and files an agent wrote, shown beside a
 # workspace's terminals.
 
-browser-unsupported = Browser tabs need macOS or Windows
-browser-no-pages = This build cannot show pages
+browser-unsupported = Browser tabs need macOS, Windows, or Linux on X11
+browser-no-pages = Embedded pages need macOS, Windows, or Linux on X11
 browser-open-workspace-first = Open a workspace first
 browser-too-many-tabs = Too many browser tabs are open
 
@@ -17,7 +17,7 @@ browser-annotate = Annotate
 # system could not create the page, in its own words.
 browser-page-failed = Could not show this page: { $error }
 browser-page-empty = Type an address above and press Return.
-browser-page-unsupported = This build cannot show pages in the window; open it in the system browser.
+browser-page-unsupported = This session cannot show pages in the window; open it in the system browser.
 browser-page-loading = Loading…
 
 # Tab titles. A new tab has no address yet.
@@ -27,5 +27,22 @@ browser-tab-review = Review · { $branch }
 # An orchestrator tab. $repo is a repository's name.
 browser-tab-orchestrator = Orchestrator · { $repo }
 browser-tab-devices = Devices
+browser-tab-demo-journal = Demo Journal
 browser-tab-terminal = Terminal
 browser-tab-machine = { $name }
+
+# Confirmation card when a local page opened in the system browser calls
+# `herdr.send(...)`. The page cannot confirm or send on its own.
+# $summary is the one-line summary the page sent.
+browser-loopback-result-title = The page sent a result: { $summary }
+browser-loopback-result-title-empty = The page sent a result
+browser-loopback-result-question = Send to agent?
+browser-loopback-result-no-agent = No agent pane is linked; copy the result instead.
+browser-loopback-result-send = Send to agent
+browser-loopback-result-copy = Copy
+browser-loopback-result-dismiss = Dismiss
+browser-loopback-result-sent = Sent result to agent
+browser-loopback-result-kept = Kept result for agent
+browser-loopback-result-copied = Result copied
+# Shown when more than one page result is waiting for confirmation.
+browser-loopback-result-queued = 1 of { $count }

@@ -38,6 +38,7 @@ mod salvage;
 mod saved_bounds;
 mod saved_checkpoint;
 mod settled;
+mod sync_pagination;
 mod vectors;
 
 /// A fixed "now": 2027-01-15.

@@ -16,14 +16,16 @@ use crate::{
     process::Meter,
     runner::{now, start_of_day},
     store::{AgentRow, Store},
+    tmux::TmuxDrive,
     usage,
 };
 use sheprd_automation::report::Terminals;
+use sheprd_backend::TerminalInfo;
 use sheprd_core_client::wire::{StatusState, Terminal, TerminalState};
 use std::{
     collections::HashMap,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread,
@@ -34,14 +36,20 @@ pub const INTERVAL: Duration = Duration::from_secs(60);
 const IDLE_DONE: i64 = 600;
 const AT_MOST: i64 = 86_400;
 
-/// Samples until `stop` is set; checks it every second.
-pub fn run(paths: &Paths, drive: &Drive, log: &Logbook, stop: &Arc<AtomicBool>) {
+/// Samples until `stop` is set; checks it every second. `drives` holds every
+/// drive the daemon has driven since it started, the current one last, so
+/// agents started before a change of backend are still seen to end.
+pub fn run(paths: &Paths, drives: &Mutex<Vec<Drive>>, log: &Logbook, stop: &Arc<AtomicBool>) {
     let mut sampler = Sampler::default();
     let home = usage::home_dir();
     loop {
+        let current = drives
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         match Store::open(&paths.database()) {
             Ok(store) => {
-                if let Err(error) = sampler.sample(&store, drive, &home) {
+                if let Err(error) = sampler.sample(&store, &current, &home) {
                     log.warn(format!("sampling agents: {error}"));
                 }
             }
@@ -78,34 +86,53 @@ impl Sampler {
     fn sample(
         &mut self,
         store: &Store,
-        drive: &Drive,
+        drives: &[Drive],
         home: &std::path::Path,
     ) -> crate::Result<()> {
+        let herdr = drives.iter().rev().find_map(|drive| match drive {
+            Drive::Herdr(herdr) => Some(herdr),
+            _ => None,
+        });
+        // Only the drive the host uses now may start a core to look; an
+        // earlier one reads a core that still runs, or nothing.
+        let core = match drives.last() {
+            Some(Drive::HerdrCore(core)) => Some(core),
+            _ => None,
+        };
         let now = now();
         let day = start_of_day();
         let agents = store.agents(true)?;
+        let has = |terminals| agents.iter().any(|agent| agent.terminals == terminals);
         // One list serves every herdr-core agent; failing, it proves nothing.
-        let terminals = match drive {
-            Drive::HerdrCore(core)
-                if agents
-                    .iter()
-                    .any(|agent| agent.terminals == Terminals::HerdrCore) =>
-            {
-                listed(core)
-            }
-            _ => None,
+        // On a host that drives another backend now, a core that still runs
+        // is read, but none is started just to look.
+        let terminals = match core {
+            _ if !has(Terminals::HerdrCore) => None,
+            Some(core) => listed(core),
+            None => HerdrCore::running_terminals().ok().flatten(),
         };
+        // tmux lists its sessions in one call too, whatever the host drives
+        // now: reading Sheprd's tmux server needs no setting.
+        let tmux = TmuxDrive::new();
+        let sessions = has(Terminals::Tmux)
+            .then(|| tmux.terminals().ok())
+            .flatten();
         for mut agent in agents {
             let key = (agent.run, agent.position);
-            let look = match (agent.terminals, drive) {
-                (Terminals::Herdr, Drive::Herdr(herdr)) => look_herdr(herdr, &agent.pane),
-                (Terminals::HerdrCore, _) => terminals
+            let look = match agent.terminals {
+                Terminals::Herdr => herdr
+                    .map(|herdr| look_herdr(herdr, &agent.pane))
+                    // Not driven since the daemon started: nothing here can
+                    // see its pane, so only the day's limit ends it.
+                    .unwrap_or_default(),
+                Terminals::HerdrCore => terminals
                     .as_deref()
                     .map(|terminals| look_core(terminals, &agent.pane))
                     .unwrap_or_default(),
-                // The host moved to another Herdr since the agent started:
-                // nothing here can see it, so only the day's limit ends it.
-                (Terminals::Herdr, Drive::HerdrCore(_)) => Look::default(),
+                Terminals::Tmux => sessions
+                    .as_deref()
+                    .map(|sessions| look_tmux(&tmux, sessions, &agent.pane))
+                    .unwrap_or_default(),
             };
             let since = if agent.existing {
                 usage::existing_window(agent.started_at)
@@ -201,6 +228,24 @@ fn look_core(terminals: &[Terminal], address: &str) -> Look {
             .as_ref()
             .is_some_and(|status| matches!(status.state, StatusState::Idle | StatusState::Done)),
         root: terminal.pid.and_then(|pid| u32::try_from(pid).ok()),
+        session: None,
+    }
+}
+
+/// A tmux session: gone from the server, or its program ended, is gone.
+/// Its chat reports idle and done; tokens come from the agent's files.
+fn look_tmux(tmux: &TmuxDrive, sessions: &[TerminalInfo], id: &str) -> Look {
+    let Some(session) = sessions.iter().find(|session| session.id.as_str() == id) else {
+        return Look {
+            gone: true,
+            ..Look::default()
+        };
+    };
+    let gone = !crate::tmux::live(session);
+    Look {
+        gone,
+        quiet: crate::tmux::quiet(session),
+        root: (!gone).then(|| tmux.root_pid(id)).flatten(),
         session: None,
     }
 }

@@ -5,6 +5,7 @@
 // i18n: migrated
 mod creations;
 mod dispatch;
+mod herdr_request;
 mod kept;
 mod kept_request;
 mod kept_worktrees;
@@ -21,6 +22,7 @@ mod shared_notice;
 mod source;
 mod target;
 
+pub(crate) use creations::SpaceCreationClaim;
 pub(crate) use kept_request::{
     Answer as KeptAnswer, Created as KeptCreated, NotMade as KeptNotMade,
 };

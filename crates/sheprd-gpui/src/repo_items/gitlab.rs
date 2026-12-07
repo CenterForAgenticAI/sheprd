@@ -27,6 +27,9 @@ pub(super) fn project(
     deadline: Instant,
     cancelled: &impl Fn() -> bool,
 ) -> crate::Result<Option<Project>> {
+    if crate::demo::active() {
+        return Ok(None);
+    }
     for remote in [Remote::Origin, Remote::Upstream] {
         let Some(url) = remote_url(target, remote, deadline, cancelled)? else {
             continue;

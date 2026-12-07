@@ -52,6 +52,8 @@ impl SheprdWindow {
         };
         // Found by what looks for main windows, whatever the window's root.
         super::main_window::MainWindow::register(window, cx);
+        #[cfg(target_os = "linux")]
+        crate::browser::linux::observe_window(window);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         // Created by the first window; each later one shares its PR answers.
@@ -183,6 +185,7 @@ impl SheprdWindow {
             app_update_notes: Default::default(),
             app_update_notes_scroll: ScrollHandle::new(),
             arrival: None,
+            auto_rename: Default::default(),
             automations: Default::default(),
             avatars: None,
             backdrop: Default::default(),
@@ -214,6 +217,7 @@ impl SheprdWindow {
             creations: Default::default(),
             daemon_text: Default::default(),
             deliveries: Default::default(),
+            demo_journal: Default::default(),
             details_position: Default::default(),
             device_drag: None,
             device_filter: Default::default(),
@@ -250,6 +254,8 @@ impl SheprdWindow {
             host_drops: sidebar::HostDrops::default(),
             hosted: false,
             hosted_full_header: None,
+            hosted_menu_bar: false,
+            hosted_menu_bar_seen: Default::default(),
             hosts_popover: false,
             hover: None,
             hover_menu: None,
@@ -274,6 +280,7 @@ impl SheprdWindow {
             local_error: error,
             local_ports: Default::default(),
             local_ports_search,
+            machines: Default::default(),
             mark_layer,
             marked: String::new(),
             marked_selection: None,

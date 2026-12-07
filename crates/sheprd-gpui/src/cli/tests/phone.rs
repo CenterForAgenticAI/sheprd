@@ -97,6 +97,30 @@ fn phone_show_takes_the_rest_as_its_note() {
 }
 
 #[test]
+fn phone_paste_takes_its_words_or_reads_a_pipe() {
+    assert_eq!(
+        command(&["phone", "paste", "--device", "iPhone", "git", "status"]),
+        PhoneCommand::Paste {
+            device: Some("iPhone".into()),
+            text: Some("git status".into())
+        }
+    );
+    // No words: the client reads the text piped in.
+    assert_eq!(
+        command(&["phone", "paste"]),
+        PhoneCommand::Paste {
+            device: None,
+            text: None
+        }
+    );
+    let long = "x".repeat(16 * 1024 + 1);
+    assert!(matches!(
+        parse(&["phone", "paste", &long]),
+        Err(CliError::InvalidValue(_))
+    ));
+}
+
+#[test]
 fn phone_guidance_and_settings_targets() {
     use sheprd_remote_control::control::phone::{Highlight, SettingsPage};
     for page in SettingsPage::ALL {
@@ -202,4 +226,36 @@ fn shares_a_local_file_without_a_phone_target() {
         command(&["phone", "share", "my demo.mov"]),
         PhoneCommand::Share("my demo.mov".into())
     );
+}
+
+#[test]
+fn phone_links_and_retry_take_an_optional_computer() {
+    assert_eq!(
+        command(&["phone", "links"]),
+        PhoneCommand::Links {
+            device: None,
+            computer: None
+        }
+    );
+    assert_eq!(
+        command(&["phone", "links", "m4max", "--device", "iPhone"]),
+        PhoneCommand::Links {
+            device: Some("iPhone".into()),
+            computer: Some("m4max".into())
+        }
+    );
+    assert_eq!(
+        command(&["phone", "retry", "m4max"]),
+        PhoneCommand::Retry {
+            device: None,
+            computer: Some("m4max".into())
+        }
+    );
+    assert_eq!(
+        opens(&["phone", "open", "computer", "m4max"]),
+        PhoneTarget::Screen(Screen::Computer {
+            computer: "m4max".into()
+        })
+    );
+    assert!(parse(&["phone", "open", "computer"]).is_err());
 }
