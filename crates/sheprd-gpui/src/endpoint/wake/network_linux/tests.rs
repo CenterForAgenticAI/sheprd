@@ -40,14 +40,31 @@ fn loopback_v6() -> Interface {
     iface_v6("lo", 1, Ipv6Addr::LOCALHOST, IfOperStatus::Up)
 }
 
-fn nlmsg(nlmsg_type: u16, payload: &[u8]) -> Vec<u8> {
+fn default_v4_route(oif: u32, gateway: Ipv4Addr, priority: u32) -> DefaultRoute {
+    DefaultRoute {
+        family: AF_INET,
+        dst_len: 0,
+        dst: None,
+        table: 254,
+        oif,
+        gateway: Some(IpAddr::V4(gateway)),
+        priority,
+    }
+}
+
+fn nlmsg_with_flags(nlmsg_type: u16, flags: u16, payload: &[u8]) -> Vec<u8> {
     let total_len = NLMSG_HDRLEN + payload.len();
     let aligned_len = align4(total_len).unwrap_or(total_len);
     let mut out = vec![0u8; aligned_len];
     out[0..4].copy_from_slice(&(total_len as u32).to_ne_bytes());
     out[4..6].copy_from_slice(&nlmsg_type.to_ne_bytes());
+    out[6..8].copy_from_slice(&flags.to_ne_bytes());
     out[NLMSG_HDRLEN..total_len].copy_from_slice(payload);
     out
+}
+
+fn nlmsg(nlmsg_type: u16, payload: &[u8]) -> Vec<u8> {
+    nlmsg_with_flags(nlmsg_type, 0, payload)
 }
 
 fn link_msg(nlmsg_type: u16, ifi_index: u32, ifi_flags: u32) -> Vec<u8> {
@@ -64,12 +81,52 @@ fn addr_msg(nlmsg_type: u16, ifa_scope: u8, ifa_index: u32) -> Vec<u8> {
     nlmsg(nlmsg_type, &payload)
 }
 
-fn rtattr_u32(rta_type: u16, value: u32) -> Vec<u8> {
-    let mut out = vec![0u8; 8];
-    out[0..2].copy_from_slice(&(8u16).to_ne_bytes());
+fn rtattr(rta_type: u16, data: &[u8]) -> Vec<u8> {
+    let total_len = RTATTR_HDRLEN + data.len();
+    let aligned_len = align4(total_len).unwrap_or(total_len);
+    let mut out = vec![0u8; aligned_len];
+    out[0..2].copy_from_slice(&(total_len as u16).to_ne_bytes());
     out[2..4].copy_from_slice(&rta_type.to_ne_bytes());
-    out[4..8].copy_from_slice(&value.to_ne_bytes());
+    out[RTATTR_HDRLEN..total_len].copy_from_slice(data);
     out
+}
+
+fn rtattr_u32(rta_type: u16, value: u32) -> Vec<u8> {
+    rtattr(rta_type, &value.to_ne_bytes())
+}
+
+fn rtnexthop(flags: u8, ifindex: i32, nested_attrs: &[u8]) -> Vec<u8> {
+    let total_len = RTNEXTHOP_LEN + nested_attrs.len();
+    let aligned_len = align4(total_len).unwrap_or(total_len);
+    let mut out = vec![0u8; aligned_len];
+    out[0..2].copy_from_slice(&(total_len as u16).to_ne_bytes());
+    out[2] = flags;
+    out[4..8].copy_from_slice(&ifindex.to_ne_bytes());
+    out[RTNEXTHOP_LEN..total_len].copy_from_slice(nested_attrs);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn route_msg_full(
+    nlmsg_type: u16,
+    nlmsg_flags: u16,
+    family: u8,
+    dst_len: u8,
+    rtm_table: u8,
+    rtm_scope: u8,
+    rtm_type: u8,
+    rtm_flags: u32,
+    attrs: &[u8],
+) -> Vec<u8> {
+    let mut payload = vec![0u8; RTMSG_LEN + attrs.len()];
+    payload[0] = family;
+    payload[1] = dst_len;
+    payload[4] = rtm_table;
+    payload[6] = rtm_scope;
+    payload[7] = rtm_type;
+    payload[8..12].copy_from_slice(&rtm_flags.to_ne_bytes());
+    payload[RTMSG_LEN..].copy_from_slice(attrs);
+    nlmsg_with_flags(nlmsg_type, nlmsg_flags, &payload)
 }
 
 fn route_msg(
@@ -80,23 +137,23 @@ fn route_msg(
     rtm_flags: u32,
     attrs: &[u8],
 ) -> Vec<u8> {
-    let mut payload = vec![0u8; RTMSG_LEN + attrs.len()];
-    payload[4] = rtm_table;
-    payload[6] = rtm_scope;
-    payload[7] = rtm_type;
-    payload[8..12].copy_from_slice(&rtm_flags.to_ne_bytes());
-    payload[RTMSG_LEN..].copy_from_slice(attrs);
-    nlmsg(nlmsg_type, &payload)
+    route_msg_full(
+        nlmsg_type, 0, AF_INET, 0, rtm_table, rtm_scope, rtm_type, rtm_flags, attrs,
+    )
 }
 
 #[test]
 fn offline_to_online_increments_restored() {
     let mut tracker = NetworkTracker::new();
-    let offline = NetworkSnapshot::from_interfaces(&[loopback_v4(), loopback_v6()]);
-    let wifi = NetworkSnapshot::from_interfaces(&[
-        loopback_v4(),
-        iface_v4("wlan0", 3, Ipv4Addr::new(192, 168, 1, 42), IfOperStatus::Up),
-    ]);
+    let offline =
+        NetworkSnapshot::from_interfaces_and_routes(&[loopback_v4(), loopback_v6()], Some(&[]));
+    let wifi = NetworkSnapshot::from_interfaces_and_routes(
+        &[
+            loopback_v4(),
+            iface_v4("wlan0", 3, Ipv4Addr::new(192, 168, 1, 42), IfOperStatus::Up),
+        ],
+        Some(&[default_v4_route(3, Ipv4Addr::new(192, 168, 1, 1), 600)]),
+    );
 
     assert_eq!(tracker.observe(offline.clone(), false), None);
     assert_eq!(
@@ -110,26 +167,87 @@ fn offline_to_online_increments_restored() {
 }
 
 #[test]
-fn online_to_changed_online_increments_changed() {
+fn default_route_removal_and_restoration_with_unchanged_addresses_increments_restored() {
     let mut tracker = NetworkTracker::new();
-    let wifi = NetworkSnapshot::from_interfaces(&[
-        loopback_v4(),
-        iface_v4("wlan0", 3, Ipv4Addr::new(192, 168, 1, 42), IfOperStatus::Up),
-    ]);
-    let wifi_and_vpn = NetworkSnapshot::from_interfaces(&[
-        loopback_v4(),
-        iface_v4("wlan0", 3, Ipv4Addr::new(192, 168, 1, 42), IfOperStatus::Up),
-        iface_v4(
-            "tailscale0",
-            6,
-            Ipv4Addr::new(100, 99, 80, 46),
-            IfOperStatus::Up,
-        ),
-    ]);
-    let ethernet = NetworkSnapshot::from_interfaces(&[
+    let ifaces = [
         loopback_v4(),
         iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
-    ]);
+    ];
+    let with_route = NetworkSnapshot::from_interfaces_and_routes(
+        &ifaces,
+        Some(&[default_v4_route(2, Ipv4Addr::new(10, 0, 0, 1), 100)]),
+    );
+    let without_route = NetworkSnapshot::from_interfaces_and_routes(&ifaces, Some(&[]));
+
+    assert!(with_route.is_usable());
+    assert!(!without_route.is_usable());
+
+    assert_eq!(tracker.observe(with_route.clone(), false), None);
+    // Default route disappears while eth0 keeps its address: transition offline.
+    assert_eq!(tracker.observe(without_route, true), None);
+    // Default route returns while addresses never changed: must count as restored.
+    assert_eq!(
+        tracker.observe(with_route, true),
+        Some(ChangeKind::Restored)
+    );
+}
+
+#[test]
+fn active_local_bridge_during_wifi_outage_does_not_block_restored() {
+    let mut tracker = NetworkTracker::new();
+    let docker = iface_v4("docker0", 4, Ipv4Addr::new(172, 17, 0, 1), IfOperStatus::Up);
+    let wifi = iface_v4("wlan0", 3, Ipv4Addr::new(192, 168, 1, 42), IfOperStatus::Up);
+    let wifi_route = default_v4_route(3, Ipv4Addr::new(192, 168, 1, 1), 600);
+
+    let online = NetworkSnapshot::from_interfaces_and_routes(
+        &[loopback_v4(), docker.clone(), wifi],
+        Some(&[wifi_route]),
+    );
+    // Wi-Fi drops and default route disappears, but docker0 stays UP with an IP.
+    let bridge_only =
+        NetworkSnapshot::from_interfaces_and_routes(&[loopback_v4(), docker], Some(&[]));
+
+    assert!(online.is_usable());
+    assert!(!bridge_only.is_usable());
+
+    assert_eq!(tracker.observe(online.clone(), false), None);
+    assert_eq!(tracker.observe(bridge_only, true), None);
+    assert_eq!(tracker.observe(online, true), Some(ChangeKind::Restored));
+}
+
+#[test]
+fn online_to_changed_online_increments_changed() {
+    let mut tracker = NetworkTracker::new();
+    let wifi_route = default_v4_route(3, Ipv4Addr::new(192, 168, 1, 1), 600);
+    let eth_route = default_v4_route(2, Ipv4Addr::new(10, 0, 0, 1), 100);
+
+    let wifi = NetworkSnapshot::from_interfaces_and_routes(
+        &[
+            loopback_v4(),
+            iface_v4("wlan0", 3, Ipv4Addr::new(192, 168, 1, 42), IfOperStatus::Up),
+        ],
+        Some(std::slice::from_ref(&wifi_route)),
+    );
+    let wifi_and_vpn = NetworkSnapshot::from_interfaces_and_routes(
+        &[
+            loopback_v4(),
+            iface_v4("wlan0", 3, Ipv4Addr::new(192, 168, 1, 42), IfOperStatus::Up),
+            iface_v4(
+                "tailscale0",
+                6,
+                Ipv4Addr::new(100, 99, 80, 46),
+                IfOperStatus::Up,
+            ),
+        ],
+        Some(std::slice::from_ref(&wifi_route)),
+    );
+    let ethernet = NetworkSnapshot::from_interfaces_and_routes(
+        &[
+            loopback_v4(),
+            iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
+        ],
+        Some(&[eth_route]),
+    );
 
     // First observation establishes baseline without triggering.
     assert_eq!(tracker.observe(wifi.clone(), false), None);
@@ -148,65 +266,255 @@ fn online_to_changed_online_increments_changed() {
         tracker.observe(ethernet.clone(), false),
         Some(ChangeKind::Changed)
     );
-    // Route change with identical interface addresses still counts as changed.
+    // Non-default route change with identical interface addresses counts as changed.
     assert_eq!(
         tracker.observe(ethernet.clone(), true),
         Some(ChangeKind::Changed)
     );
-    // Identical interface snapshot without a route change is ignored.
+    // Identical interface and route snapshot without a route signal is ignored.
     assert_eq!(tracker.observe(ethernet, false), None);
 }
 
 #[test]
 fn loopback_down_and_link_local_interfaces_are_ignored() {
     let mut tracker = NetworkTracker::new();
-    let only_noise = NetworkSnapshot::from_interfaces(&[
-        loopback_v4(),
-        loopback_v6(),
-        iface_v4("lo", 1, Ipv4Addr::new(10, 255, 255, 1), IfOperStatus::Up),
-        iface_v4(
-            "virbr0",
-            5,
-            Ipv4Addr::new(192, 168, 122, 1),
-            IfOperStatus::Unknown,
-        ),
-        iface_v4("eth0", 2, Ipv4Addr::new(169, 254, 1, 2), IfOperStatus::Up),
-        iface_v6(
-            "wlan0",
-            3,
-            Ipv6Addr::new(0xfe80, 0, 0, 0, 1, 2, 3, 4),
-            IfOperStatus::Up,
-        ),
-    ]);
+    let only_noise = NetworkSnapshot::from_interfaces_and_routes(
+        &[
+            loopback_v4(),
+            loopback_v6(),
+            iface_v4("lo", 1, Ipv4Addr::new(10, 255, 255, 1), IfOperStatus::Up),
+            iface_v4(
+                "virbr0",
+                5,
+                Ipv4Addr::new(192, 168, 122, 1),
+                IfOperStatus::Unknown,
+            ),
+            iface_v4("eth0", 2, Ipv4Addr::new(169, 254, 1, 2), IfOperStatus::Up),
+            iface_v6(
+                "wlan0",
+                3,
+                Ipv6Addr::new(0xfe80, 0, 0, 0, 1, 2, 3, 4),
+                IfOperStatus::Up,
+            ),
+        ],
+        Some(&[
+            default_v4_route(1, Ipv4Addr::LOCALHOST, 100),
+            default_v4_route(5, Ipv4Addr::new(192, 168, 122, 1), 100),
+            default_v4_route(2, Ipv4Addr::new(169, 254, 1, 1), 100),
+        ]),
+    );
     assert!(!only_noise.is_usable());
     assert!(only_noise.loopback_indices.contains(&1));
 
-    assert_eq!(tracker.observe(only_noise.clone(), false), None);
-    // Adding another loopback address or link-local address stays offline.
-    let more_noise = NetworkSnapshot::from_interfaces(&[
-        loopback_v4(),
-        iface_v4("lo", 1, Ipv4Addr::new(127, 0, 0, 2), IfOperStatus::Up),
-        iface_v4(
-            "virbr0",
-            5,
-            Ipv4Addr::new(192, 168, 122, 1),
-            IfOperStatus::Down,
-        ),
-    ]);
+    assert_eq!(tracker.observe(only_noise, false), None);
+    // Adding another loopback address or down interface stays offline.
+    let more_noise = NetworkSnapshot::from_interfaces_and_routes(
+        &[
+            loopback_v4(),
+            iface_v4("lo", 1, Ipv4Addr::new(127, 0, 0, 2), IfOperStatus::Up),
+            iface_v4(
+                "virbr0",
+                5,
+                Ipv4Addr::new(192, 168, 122, 1),
+                IfOperStatus::Down,
+            ),
+        ],
+        Some(&[]),
+    );
     assert_eq!(tracker.observe(more_noise, true), None);
 
     // Loopback-only churn while already online is ignored too.
-    let online = NetworkSnapshot::from_interfaces(&[
-        loopback_v4(),
-        iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
-    ]);
-    let online_with_extra_lo = NetworkSnapshot::from_interfaces(&[
-        loopback_v4(),
-        iface_v4("lo", 1, Ipv4Addr::new(127, 0, 0, 2), IfOperStatus::Up),
-        iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
-    ]);
+    let eth_route = default_v4_route(2, Ipv4Addr::new(10, 0, 0, 1), 100);
+    let online = NetworkSnapshot::from_interfaces_and_routes(
+        &[
+            loopback_v4(),
+            iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
+        ],
+        Some(std::slice::from_ref(&eth_route)),
+    );
+    let online_with_extra_lo = NetworkSnapshot::from_interfaces_and_routes(
+        &[
+            loopback_v4(),
+            iface_v4("lo", 1, Ipv4Addr::new(127, 0, 0, 2), IfOperStatus::Up),
+            iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
+        ],
+        Some(&[eth_route]),
+    );
     assert_eq!(tracker.observe(online, false), Some(ChangeKind::Restored));
     assert_eq!(tracker.observe(online_with_extra_lo, false), None);
+}
+
+#[test]
+fn default_route_family_must_match_interface_address_family() {
+    let ifaces = [
+        loopback_v4(),
+        iface_v4("eth0", 2, Ipv4Addr::new(10, 0, 0, 18), IfOperStatus::Up),
+    ];
+    let v6_only_route = DefaultRoute {
+        family: AF_INET6,
+        dst_len: 0,
+        dst: None,
+        table: 254,
+        oif: 2,
+        gateway: Some(IpAddr::V6(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1))),
+        priority: 100,
+    };
+    let snapshot = NetworkSnapshot::from_interfaces_and_routes(&ifaces, Some(&[v6_only_route]));
+    assert!(!snapshot.is_usable());
+
+    // Fallback when routes are unavailable (`None`) still uses address presence.
+    let fallback = NetworkSnapshot::from_interfaces_and_routes(&ifaces, None);
+    assert!(fallback.is_usable());
+}
+
+#[test]
+fn route_dump_parser_extracts_default_split_default_and_multipath_routes() {
+    let loopback = BTreeSet::from([1u32]);
+
+    // IPv4 default route on eth0 (oif 2).
+    let mut attrs_v4 = rtattr_u32(RTA_OIF, 2);
+    attrs_v4.extend_from_slice(&rtattr(RTA_GATEWAY, &[10, 0, 0, 1]));
+    attrs_v4.extend_from_slice(&rtattr_u32(RTA_PRIORITY, 100));
+    let mut packet = route_msg_full(
+        RTM_NEWROUTE,
+        0,
+        AF_INET,
+        0,
+        254,
+        0,
+        RTN_UNICAST,
+        0,
+        &attrs_v4,
+    );
+
+    // Split-tunnel VPN default 128.0.0.0/1 on wg0 (oif 7) in custom table 51820.
+    let mut attrs_split = rtattr_u32(RTA_TABLE, 51820);
+    attrs_split.extend_from_slice(&rtattr(RTA_DST, &[128, 0, 0, 0]));
+    attrs_split.extend_from_slice(&rtattr_u32(RTA_OIF, 7));
+    packet.extend_from_slice(&route_msg_full(
+        RTM_NEWROUTE,
+        0,
+        AF_INET,
+        1,
+        0,
+        0,
+        RTN_UNICAST,
+        0,
+        &attrs_split,
+    ));
+
+    // ECMP multipath IPv6 default route: one linkdown nexthop (ignored) + one live nexthop.
+    let gw6 = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+    let mut nh_bytes = rtnexthop(
+        RTNH_F_LINKDOWN as u8,
+        2,
+        &rtattr(RTA_GATEWAY, &gw6.octets()),
+    );
+    nh_bytes.extend_from_slice(&rtnexthop(0, 3, &rtattr(RTA_GATEWAY, &gw6.octets())));
+    let attrs_mp = rtattr(RTA_MULTIPATH, &nh_bytes);
+    packet.extend_from_slice(&route_msg_full(
+        RTM_NEWROUTE,
+        0,
+        AF_INET6,
+        0,
+        254,
+        0,
+        RTN_UNICAST,
+        0,
+        &attrs_mp,
+    ));
+
+    // Ignored routes: subnet (/24), linkdown default, local table, loopback oif.
+    packet.extend_from_slice(&route_msg_full(
+        RTM_NEWROUTE,
+        0,
+        AF_INET,
+        24,
+        254,
+        253,
+        RTN_UNICAST,
+        0,
+        &rtattr_u32(RTA_OIF, 4),
+    ));
+    packet.extend_from_slice(&route_msg_full(
+        RTM_NEWROUTE,
+        0,
+        AF_INET,
+        0,
+        254,
+        0,
+        RTN_UNICAST,
+        RTNH_F_LINKDOWN,
+        &rtattr_u32(RTA_OIF, 2),
+    ));
+    packet.extend_from_slice(&route_msg_full(
+        RTM_NEWROUTE,
+        0,
+        AF_INET,
+        0,
+        RT_TABLE_LOCAL,
+        0,
+        RTN_UNICAST,
+        0,
+        &rtattr_u32(RTA_OIF, 2),
+    ));
+    packet.extend_from_slice(&route_msg_full(
+        RTM_NEWROUTE,
+        0,
+        AF_INET,
+        0,
+        254,
+        0,
+        RTN_UNICAST,
+        0,
+        &rtattr_u32(RTA_OIF, 1),
+    ));
+    packet.extend_from_slice(&nlmsg_with_flags(NLMSG_DONE, NLM_F_DUMP_INTR, &[]));
+
+    let mut routes = Vec::new();
+    let step = parse_route_dump_packet(&packet, &loopback, &mut routes);
+    assert_eq!(step, RouteDumpStep::Done { dump_intr: true });
+    assert_eq!(routes.len(), 3);
+    assert_eq!(
+        routes[0],
+        default_v4_route(2, Ipv4Addr::new(10, 0, 0, 1), 100)
+    );
+    assert_eq!(
+        routes[1],
+        DefaultRoute {
+            family: AF_INET,
+            dst_len: 1,
+            dst: Some(IpAddr::V4(Ipv4Addr::new(128, 0, 0, 0))),
+            table: 51820,
+            oif: 7,
+            gateway: None,
+            priority: 0,
+        }
+    );
+    assert_eq!(
+        routes[2],
+        DefaultRoute {
+            family: AF_INET6,
+            dst_len: 0,
+            dst: None,
+            table: 254,
+            oif: 3,
+            gateway: Some(IpAddr::V6(gw6)),
+            priority: 0,
+        }
+    );
+
+    // NLMSG_ERROR returns typed errno cleanly.
+    let err_payload = (-1i32).to_ne_bytes();
+    let mut err_routes = Vec::new();
+    assert_eq!(
+        parse_route_dump_packet(
+            &nlmsg(NLMSG_ERROR, &err_payload),
+            &loopback,
+            &mut err_routes
+        ),
+        RouteDumpStep::Error(Errno::EPERM)
+    );
 }
 
 #[test]
