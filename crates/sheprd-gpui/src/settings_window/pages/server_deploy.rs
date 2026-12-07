@@ -254,8 +254,9 @@ impl SettingsWindow {
                     }
                     let stored = StoredAuth::OAuth(tokens.clone());
                     server_deploy::save_auth(Some(&stored)).map_err(|e| {
-                        server_deploy::Error::OAuth(format!(
-                            "Could not save DigitalOcean credentials: {e}"
+                        server_deploy::Error::OAuth(fl!(
+                            "server-deploy-error-save-credentials",
+                            error = e.to_string()
                         ))
                     })?;
                     let catalog = Client::default().fetch_catalog(&tokens.access_token);
@@ -387,7 +388,10 @@ impl SettingsWindow {
         let task = cx.background_executor().spawn(async move {
             let catalog = Client::default().fetch_catalog(&raw)?;
             server_deploy::save_token(Some(&raw)).map_err(|e| {
-                server_deploy::Error::OAuth(format!("Could not save DigitalOcean token: {e}"))
+                server_deploy::Error::OAuth(fl!(
+                    "server-deploy-error-save-token",
+                    error = e.to_string()
+                ))
             })?;
             Ok::<AccountCatalog, server_deploy::Error>(catalog)
         });

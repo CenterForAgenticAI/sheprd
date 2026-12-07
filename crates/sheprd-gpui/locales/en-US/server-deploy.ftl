@@ -23,6 +23,8 @@ server-deploy-token-save = Save & Load
 server-deploy-token-loading = Loading…
 server-deploy-token-forget = Forget
 server-deploy-token-refresh = Refresh
+server-deploy-error-save-credentials = Could not save DigitalOcean credentials: { $error }
+server-deploy-error-save-token = Could not save DigitalOcean token: { $error }
 
 server-deploy-section-spec = Server power & region
 server-deploy-presets-label = Quick presets
