@@ -62,21 +62,22 @@ fn warm_up() {
     });
 }
 
+fn drain(pipe: Option<impl Read + Send + 'static>) -> thread::JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    })
+}
+
 fn wait(mut child: Child, args: &[&str], limit: Duration) -> Output {
-    // Drain stdout and stderr concurrently so output larger than the OS pipe
-    // buffer (64 KiB on macOS) cannot block the child before `try_wait` sees it exit.
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let mut stderr = child.stderr.take().expect("piped stderr");
-    let out_reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr.read_to_end(&mut buf);
-        buf
-    });
+    // Drain stdout and stderr while waiting: output larger than the OS pipe
+    // buffer (such as `browser skill` with a long Nix store binary path)
+    // blocks the child on write and deadlocks a `try_wait` loop.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let deadline = Instant::now() + limit;
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
@@ -87,8 +88,8 @@ fn wait(mut child: Child, args: &[&str], limit: Duration) -> Output {
             let status = child.wait().unwrap();
             let output = Output {
                 status,
-                stdout: out_reader.join().unwrap_or_default(),
-                stderr: err_reader.join().unwrap_or_default(),
+                stdout: stdout.join().unwrap(),
+                stderr: stderr.join().unwrap(),
             };
             panic!("CLI {args:?} did not exit before timeout: {output:?}");
         }
@@ -96,8 +97,8 @@ fn wait(mut child: Child, args: &[&str], limit: Duration) -> Output {
     };
     Output {
         status,
-        stdout: out_reader.join().unwrap(),
-        stderr: err_reader.join().unwrap(),
+        stdout: stdout.join().unwrap(),
+        stderr: stderr.join().unwrap(),
     }
 }
 
