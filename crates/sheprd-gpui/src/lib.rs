@@ -78,6 +78,8 @@ pub mod embed;
 mod endpoint;
 mod error;
 mod fan_out;
+#[cfg(any(target_os = "linux", test))]
+mod file_manager;
 mod find;
 mod fleet;
 mod font_picker;
