@@ -421,11 +421,11 @@ impl sheprd_backend::Terminal for TmuxTerminal {
             }
         }
         let mut updates = self.surface.updates(&mut self.emulator, self.ended);
-        let latest_status = updates.iter().rev().find_map(|update| match update {
-            SurfaceUpdate::ProgramStatus(status) => Some(status.clone()),
+        let latest_root_status = updates.iter().rev().find_map(|update| match update {
+            SurfaceUpdate::ProgramStatus(status) if status.id.is_none() => Some(status.clone()),
             _ => None,
         });
-        if let Some(status) = latest_status {
+        if let Some(status) = latest_root_status {
             self.publish_osc_status(&status);
         }
         if let Some(exit) = self.pending_exit.take() {

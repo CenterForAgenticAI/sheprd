@@ -317,6 +317,18 @@ fn block_to_info(
     })
 }
 
+/// Outcome of applying one `rex.control.v1` event to [`TreeState`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TreeEvent {
+    /// Incremental inventory delta.
+    Change(Box<Change>),
+    /// A structural or previously unseen session/block change arrived; the
+    /// watcher must refresh from `session.list` and emit [`Change::Resync`].
+    ResyncNeeded,
+    /// Event does not affect terminal inventory.
+    Ignored,
+}
+
 /// Live projected inventory maintained from `session.list` + `rex.control.v1`
 /// server-pushed events, producing [`Change`] deltas for `WatchBackend`.
 #[derive(Debug, Default)]
@@ -333,21 +345,32 @@ impl TreeState {
         Self { terminals }
     }
 
+    /// Replaces the entire projected inventory from a fresh `session.list`
+    /// snapshot and returns the new list.
+    pub fn replace(&mut self, sessions: &[RexSession]) -> Vec<TerminalInfo> {
+        self.terminals.clear();
+        for info in flatten_terminals(sessions) {
+            self.terminals.insert(info.id.clone(), info);
+        }
+        self.snapshot()
+    }
+
     pub fn snapshot(&self) -> Vec<TerminalInfo> {
         self.terminals.values().cloned().collect()
     }
 
-    /// Applies a single `rex.control.v1` event frame and returns any resulting
-    /// [`Change`] delta. Returns `None` for events that do not affect inventory
-    /// or `Some(Change::Resync(..))` when the caller should refresh the tree.
-    pub fn apply_event(&mut self, frame: &ControlFrame) -> Option<Change> {
+    /// Applies a single `rex.control.v1` event frame. Structural changes
+    /// (new sessions, new blocks, layout edits, or updates referencing a block
+    /// not yet in the snapshot) return [`TreeEvent::ResyncNeeded`] so new
+    /// terminals are never silently dropped.
+    pub fn apply_event(&mut self, frame: &ControlFrame) -> TreeEvent {
         let ControlFrame::Event {
             event,
             session_id,
             payload,
         } = frame
         else {
-            return None;
+            return TreeEvent::Ignored;
         };
         let session_id = session_id
             .as_deref()
@@ -359,30 +382,54 @@ impl TreeState {
             .and_then(|addr| addr.to_terminal_id().ok());
 
         match event.as_str() {
-            "block.closed" | "block_closed" => {
-                let id = id?;
-                self.terminals.remove(&id).map(|_| Change::Removed(id))
+            "session.created" | "session_created" | "session.closed" | "session_closed"
+            | "window.created" | "window_created" | "window.closed" | "window_closed"
+            | "block.created" | "block_created" | "layout.changed" | "layout_changed" => {
+                TreeEvent::ResyncNeeded
             }
+            "block.closed" | "block_closed" => match id {
+                Some(id) => self.terminals.remove(&id).map_or(TreeEvent::Ignored, |_| {
+                    TreeEvent::Change(Box::new(Change::Removed(id)))
+                }),
+                None => TreeEvent::ResyncNeeded,
+            },
             "block.pwd_changed" | "pwd_changed" => {
-                let id = id?;
-                let pwd = payload
+                let Some(id) = id else {
+                    return TreeEvent::Ignored;
+                };
+                let Some(pwd) = payload
                     .get("pwd")
                     .or_else(|| payload.get("cwd"))
-                    .and_then(|v| v.as_str())?;
-                let info = self.terminals.get_mut(&id)?;
+                    .and_then(|v| v.as_str())
+                else {
+                    return TreeEvent::Ignored;
+                };
+                let Some(info) = self.terminals.get_mut(&id) else {
+                    return TreeEvent::ResyncNeeded;
+                };
                 info.cwd = Some(PathBuf::from(pwd));
-                Some(Change::Upsert(info.clone()))
+                TreeEvent::Change(Box::new(Change::Upsert(info.clone())))
             }
             "block.title_changed" | "title_changed" => {
-                let id = id?;
-                let title = payload.get("title").and_then(|v| v.as_str())?;
-                let info = self.terminals.get_mut(&id)?;
+                let Some(id) = id else {
+                    return TreeEvent::Ignored;
+                };
+                let Some(title) = payload.get("title").and_then(|v| v.as_str()) else {
+                    return TreeEvent::Ignored;
+                };
+                let Some(info) = self.terminals.get_mut(&id) else {
+                    return TreeEvent::ResyncNeeded;
+                };
                 info.title = (!title.is_empty()).then(|| title.to_owned());
-                Some(Change::Upsert(info.clone()))
+                TreeEvent::Change(Box::new(Change::Upsert(info.clone())))
             }
             "block.status_changed" | "program_status" | "session_event" => {
-                let id = id?;
-                let info = self.terminals.get_mut(&id)?;
+                let Some(id) = id else {
+                    return TreeEvent::Ignored;
+                };
+                let Some(info) = self.terminals.get_mut(&id) else {
+                    return TreeEvent::ResyncNeeded;
+                };
                 if let Some(status_val) = payload.get("status")
                     && let Ok(status) = serde_json::from_value::<RexBlockStatus>(status_val.clone())
                 {
@@ -393,17 +440,17 @@ impl TreeState {
                     if let Some(title) = status.title.filter(|s| !s.is_empty()) {
                         info.title = Some(title);
                     }
-                    return Some(Change::Upsert(info.clone()));
+                    return TreeEvent::Change(Box::new(Change::Upsert(info.clone())));
                 }
                 if let Some(code) = payload.get("exit_code").and_then(|v| v.as_i64()) {
                     info.state = RunState::Exited(Exit {
                         code: i32::try_from(code).ok(),
                     });
-                    return Some(Change::Upsert(info.clone()));
+                    return TreeEvent::Change(Box::new(Change::Upsert(info.clone())));
                 }
-                None
+                TreeEvent::Ignored
             }
-            _ => None,
+            _ => TreeEvent::Ignored,
         }
     }
 }

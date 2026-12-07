@@ -238,3 +238,42 @@ fn osc_133_semantic_prompt_marks() {
         })]
     );
 }
+
+#[test]
+fn osc_7501_distinct_ids_and_osc_133_bursts_do_not_overwrite_each_other() {
+    let mut emu = fed(
+        10,
+        2,
+        b"\x1b]7501;state=working:app=codex\x07\
+          \x1b]7501;state=done:app=codex\x07\
+          \x1b]7501;state=working:id=build/tests:app=cargo\x07\
+          \x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07",
+    );
+    let events = emu.take_events();
+    assert_eq!(
+        events,
+        vec![
+            Event::ProgramStatus(ProgramStatus {
+                app: Some("codex".into()),
+                id: None,
+                kind: None,
+                msg: None,
+                progress: None,
+                state: ProgramState::Done,
+                title: None,
+            }),
+            Event::ProgramStatus(ProgramStatus {
+                app: Some("cargo".into()),
+                id: Some("build/tests".into()),
+                kind: None,
+                msg: None,
+                progress: None,
+                state: ProgramState::Working,
+                title: None,
+            }),
+            Event::Prompt(PromptMark::CommandFinished { exit_code: Some(0) }),
+            Event::Prompt(PromptMark::PromptStart),
+            Event::Prompt(PromptMark::CommandStart),
+        ]
+    );
+}

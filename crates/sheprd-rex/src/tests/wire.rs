@@ -9,7 +9,7 @@ use serde_json::json;
 use std::path::PathBuf;
 
 #[test]
-fn parses_endpoints_for_unix_tcp_and_ssh() {
+fn parses_endpoints_for_unix_tcp_ipv6_port80_and_ssh() {
     assert_eq!(
         Endpoint::parse("/tmp/rex.sock").unwrap(),
         Endpoint::Unix(PathBuf::from("/tmp/rex.sock"))
@@ -20,17 +20,35 @@ fn parses_endpoints_for_unix_tcp_and_ssh() {
     );
     assert_eq!(
         Endpoint::parse("127.0.0.1:7297").unwrap(),
-        Endpoint::Tcp {
-            host: "127.0.0.1".into(),
-            port: 7297,
-        }
+        Endpoint::tcp("127.0.0.1", 7297)
     );
     assert_eq!(
         Endpoint::parse("tcp://100.64.0.5:7297").unwrap(),
-        Endpoint::Tcp {
-            host: "100.64.0.5".into(),
-            port: 7297,
-        }
+        Endpoint::tcp("100.64.0.5", 7297)
+    );
+    // Explicit and default port 80.
+    assert_eq!(
+        Endpoint::parse("127.0.0.1:80").unwrap(),
+        Endpoint::tcp("127.0.0.1", 80)
+    );
+    assert_eq!(
+        Endpoint::parse("ws://127.0.0.1:80").unwrap(),
+        Endpoint::tcp("127.0.0.1", 80)
+    );
+    assert_eq!(
+        Endpoint::parse("http://localhost:80").unwrap(),
+        Endpoint::tcp("localhost", 80)
+    );
+    // IPv6 stores bare address without brackets and formats URI with one pair.
+    let ipv6 = Endpoint::parse("ws://[::1]:7297").unwrap();
+    assert_eq!(ipv6, Endpoint::tcp("::1", 7297));
+    assert_eq!(
+        ipv6.ws_uri("/api/control", None),
+        "ws://[::1]:7297/api/control"
+    );
+    assert_eq!(
+        Endpoint::parse("[::1]:80").unwrap(),
+        Endpoint::tcp("::1", 80)
     );
     assert_eq!(
         Endpoint::parse("ssh://dev@buildbox/run/rex.sock").unwrap(),
@@ -40,6 +58,8 @@ fn parses_endpoints_for_unix_tcp_and_ssh() {
         }
     );
     assert!(Endpoint::parse("").is_err());
+    assert!(Endpoint::parse("localhost").is_err());
+    assert!(Endpoint::parse("tcp://127.0.0.1").is_err());
     assert!(Endpoint::parse("ftp://example.com:21").is_err());
 }
 

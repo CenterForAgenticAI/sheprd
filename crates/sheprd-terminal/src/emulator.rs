@@ -30,7 +30,16 @@ use sheprd_backend::{
     WorkingDirectory,
 };
 use sheprd_protocol::{ClientPaneInputEvent, FrameData, SurfaceGraphicsScene};
-use std::{fmt, time::Duration};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    fmt,
+    time::Duration,
+};
+
+/// Upper bound on distinct OSC 7501 `id` records queued before `take_events()`.
+const MAX_PENDING_STATUS_RECORDS: usize = 64;
+/// Upper bound on OSC 133 prompt boundaries queued before `take_events()`.
+const MAX_PENDING_PROMPTS: usize = 64;
 
 /// Something the program did that is not on screen. Taking events coalesces
 /// them: at most one title change, one clipboard write, one bell count, and
@@ -129,9 +138,9 @@ pub struct Emulator {
     notification: Option<TerminalNotification>,
     osc: OscState,
     processor: Processor<SyncPending>,
-    program_status: Option<ProgramStatus>,
+    program_statuses: BTreeMap<Option<String>, ProgramStatus>,
     progress: Option<TerminalProgress>,
-    prompt: Option<PromptMark>,
+    prompts: VecDeque<PromptMark>,
     resume: Option<ResumeReport>,
     /// Counts changes to the text, which history coordinates hold for.
     revision: u64,
@@ -171,9 +180,9 @@ impl Emulator {
             notification: None,
             osc: OscState::default(),
             processor: Processor::new(),
-            program_status: None,
+            program_statuses: BTreeMap::new(),
             progress: None,
-            prompt: None,
+            prompts: VecDeque::new(),
             resume: None,
             revision: 0,
             scanner: Scanner::default(),
@@ -200,9 +209,9 @@ impl Emulator {
             notification,
             osc,
             processor,
-            program_status,
+            program_statuses,
             progress,
-            prompt,
+            prompts,
             resume,
             scanner,
             tear,
@@ -256,9 +265,24 @@ impl Emulator {
                             }
                         }
                         OscAction::Notification(note) => *notification = Some(note),
-                        OscAction::ProgramStatus(status) => *program_status = Some(status),
+                        OscAction::ProgramStatus(status) => {
+                            let key = status.id.clone();
+                            // Always keep the root record (`None`); cap distinct
+                            // child record IDs to bound memory under hostile output.
+                            if key.is_none()
+                                || program_statuses.contains_key(&key)
+                                || program_statuses.len() < MAX_PENDING_STATUS_RECORDS
+                            {
+                                program_statuses.insert(key, status);
+                            }
+                        }
                         OscAction::Progress(prog) => *progress = Some(prog),
-                        OscAction::Prompt(mark) => *prompt = Some(mark),
+                        OscAction::Prompt(mark) => {
+                            if prompts.len() >= MAX_PENDING_PROMPTS {
+                                prompts.pop_front();
+                            }
+                            prompts.push_back(mark);
+                        }
                         OscAction::Resume(report) => *resume = Some(report),
                         OscAction::StatusQuery { .. } => {}
                     }
@@ -492,14 +516,14 @@ impl Emulator {
         if let Some(note) = self.notification.take() {
             events.push(Event::Notification(note));
         }
-        if let Some(status) = self.program_status.take() {
+        for (_, status) in std::mem::take(&mut self.program_statuses) {
             events.push(Event::ProgramStatus(status));
         }
         if let Some(progress) = self.progress.take() {
             events.push(Event::Progress(progress));
         }
-        if let Some(prompt) = self.prompt.take() {
-            events.push(Event::Prompt(prompt));
+        for mark in self.prompts.drain(..) {
+            events.push(Event::Prompt(mark));
         }
         if let Some(resume) = self.resume.take() {
             events.push(Event::Resume(resume));

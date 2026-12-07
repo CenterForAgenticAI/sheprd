@@ -1,5 +1,5 @@
 use crate::{
-    LABEL_BLOCK, LABEL_FLAVOR, LABEL_SESSION, LABEL_WINDOW, RexAddress, TreeState,
+    LABEL_BLOCK, LABEL_FLAVOR, LABEL_SESSION, LABEL_WINDOW, RexAddress, TreeEvent, TreeState,
     project_sessions,
     wire::{
         ControlFrame, RexBlock, RexBlockStatus, RexLayoutNode, RexSession, RexSplitDirection,
@@ -159,7 +159,10 @@ fn tree_state_applies_incremental_control_events() {
         session_id: Some("session:abc".into()),
         payload: json!({ "block_id": "block:1", "pwd": "/code/sheprd/crates" }),
     };
-    let Some(Change::Upsert(updated)) = tree.apply_event(&pwd_event) else {
+    let TreeEvent::Change(boxed) = tree.apply_event(&pwd_event) else {
+        panic!("expected upsert");
+    };
+    let Change::Upsert(updated) = *boxed else {
         panic!("expected upsert");
     };
     assert_eq!(updated.cwd, Some(PathBuf::from("/code/sheprd/crates")));
@@ -172,7 +175,10 @@ fn tree_state_applies_incremental_control_events() {
             "status": { "state": "done", "app": "claude-code", "title": "Finished" }
         }),
     };
-    let Some(Change::Upsert(done)) = tree.apply_event(&status_event) else {
+    let TreeEvent::Change(boxed) = tree.apply_event(&status_event) else {
+        panic!("expected upsert");
+    };
+    let Change::Upsert(done) = *boxed else {
         panic!("expected upsert");
     };
     assert_eq!(done.agent, AgentStatus::Done);
@@ -189,7 +195,22 @@ fn tree_state_applies_incremental_control_events() {
         .unwrap();
     assert_eq!(
         tree.apply_event(&close_event),
-        Some(Change::Removed(removed_id))
+        TreeEvent::Change(Box::new(Change::Removed(removed_id)))
     );
     assert_eq!(tree.snapshot().len(), 2);
+
+    // Structural events and updates for unseen blocks trigger a full resync.
+    let created = ControlFrame::Event {
+        event: "block.created".into(),
+        session_id: Some("session:abc".into()),
+        payload: json!({ "block_id": "block:99" }),
+    };
+    assert_eq!(tree.apply_event(&created), TreeEvent::ResyncNeeded);
+
+    let unseen_status = ControlFrame::Event {
+        event: "block.status_changed".into(),
+        session_id: Some("session:abc".into()),
+        payload: json!({ "block_id": "block:unseen", "status": { "state": "working" } }),
+    };
+    assert_eq!(tree.apply_event(&unseen_status), TreeEvent::ResyncNeeded);
 }

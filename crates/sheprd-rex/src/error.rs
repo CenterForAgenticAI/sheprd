@@ -12,6 +12,10 @@ pub enum Error {
     Closed,
     #[error("invalid rex endpoint: {0}")]
     Endpoint(String),
+    #[error(
+        "refusing unencrypted non-loopback rex endpoint `{0}`; use an SSH tunnel or explicitly opt into plaintext TCP"
+    )]
+    InsecureRemote(String),
     #[error("invalid rex terminal address")]
     InvalidAddress,
     #[error("rex i/o: {0}")]
@@ -28,6 +32,8 @@ pub enum Error {
     Terminal(#[from] sheprd_terminal::Error),
     #[error("rex request timed out")]
     Timeout,
+    #[error("refusing rex socket `{0}`: not owned by current user")]
+    UntrustedSocket(String),
     #[error("rex websocket: {0}")]
     WebSocket(#[from] Box<tungstenite::Error>),
 }

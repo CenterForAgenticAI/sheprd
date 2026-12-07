@@ -3,18 +3,20 @@
 
 use crate::{
     Endpoint, Error, Result,
+    endpoint::is_owned_unix_socket,
     wire::{
         CONTROL_PATH, CONTROL_SUBPROTOCOL, ControlFrame, ControlRequest, DATA_PATH,
         DATA_TERMINAL_SUBPROTOCOL, DataChunk, DataConnectTicket, DataFrameParser,
         MAX_CONTROL_MESSAGE_BYTES, MAX_SNAPSHOT_BYTES, RexSession, SessionList,
     },
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     collections::VecDeque,
     io::{self, Read, Write},
-    net::{TcpStream, ToSocketAddrs},
-    time::Duration,
+    net::{SocketAddr, TcpStream, ToSocketAddrs},
+    time::{Duration, Instant},
 };
 use tungstenite::{
     Message, WebSocket, client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig,
@@ -33,24 +35,13 @@ pub(crate) enum Transport {
 impl Transport {
     fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Self> {
         match endpoint {
-            Endpoint::Tcp { host, port } => {
-                let mut addrs = (host.as_str(), *port).to_socket_addrs()?;
-                let addr = addrs
-                    .next()
-                    .ok_or_else(|| Error::Endpoint(format!("could not resolve {host}:{port}")))?;
-                let stream = TcpStream::connect_timeout(&addr, timeout)?;
-                let _ = stream.set_nodelay(true);
-                stream.set_read_timeout(Some(timeout))?;
-                stream.set_write_timeout(Some(timeout))?;
-                Ok(Self::Tcp(stream))
-            }
+            Endpoint::Tcp {
+                host,
+                port,
+                allow_insecure_remote,
+            } => connect_tcp(host, *port, *allow_insecure_remote, timeout).map(Self::Tcp),
             #[cfg(unix)]
-            Endpoint::Unix(path) => {
-                let stream = std::os::unix::net::UnixStream::connect(path)?;
-                stream.set_read_timeout(Some(timeout))?;
-                stream.set_write_timeout(Some(timeout))?;
-                Ok(Self::Unix(stream))
-            }
+            Endpoint::Unix(path) => connect_unix(path, timeout).map(Self::Unix),
             #[cfg(not(unix))]
             Endpoint::Unix(_) => Err(Error::Endpoint(
                 "unix domain sockets are only supported on Unix hosts".into(),
@@ -68,6 +59,101 @@ impl Transport {
             Self::Unix(s) => s.set_read_timeout(timeout),
         }
     }
+}
+
+fn connect_tcp(
+    host: &str,
+    port: u16,
+    allow_insecure_remote: bool,
+    timeout: Duration,
+) -> Result<TcpStream> {
+    let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+    if addrs.is_empty() {
+        return Err(Error::Endpoint(format!("could not resolve {host}:{port}")));
+    }
+    if !allow_insecure_remote && addrs.iter().any(|addr| !addr.ip().is_loopback()) {
+        return Err(Error::InsecureRemote(format!("{host}:{port}")));
+    }
+    let deadline = Instant::now() + timeout;
+    let mut last_err = None;
+    for (index, addr) in addrs.iter().enumerate() {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(Error::Timeout);
+        }
+        let left = u32::try_from(addrs.len() - index).unwrap_or(1).max(1);
+        let attempt_budget = (remaining / left)
+            .max(Duration::from_millis(50))
+            .min(remaining);
+        match TcpStream::connect_timeout(addr, attempt_budget) {
+            Ok(stream) => {
+                let _ = stream.set_nodelay(true);
+                stream.set_read_timeout(Some(timeout))?;
+                stream.set_write_timeout(Some(timeout))?;
+                return Ok(stream);
+            }
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.map_or(Error::Timeout, Error::Io))
+}
+
+#[cfg(unix)]
+fn connect_unix(
+    path: &std::path::Path,
+    timeout: Duration,
+) -> Result<std::os::unix::net::UnixStream> {
+    if !is_owned_unix_socket(path) {
+        return Err(Error::UntrustedSocket(path.display().to_string()));
+    }
+    let stream = std::os::unix::net::UnixStream::connect(path)?;
+    verify_unix_peer(&stream, path)?;
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
+    Ok(stream)
+}
+
+#[cfg(unix)]
+fn verify_unix_peer(stream: &std::os::unix::net::UnixStream, path: &std::path::Path) -> Result<()> {
+    let expected = nix::unistd::geteuid();
+    let actual =
+        peer_uid(stream).map_err(|_| Error::UntrustedSocket(path.display().to_string()))?;
+    if actual != expected {
+        return Err(Error::UntrustedSocket(path.display().to_string()));
+    }
+    Ok(())
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
+fn peer_uid(stream: &std::os::unix::net::UnixStream) -> nix::Result<nix::unistd::Uid> {
+    nix::unistd::getpeereid(stream).map(|(uid, _)| uid)
+}
+
+#[cfg(target_os = "linux")]
+fn peer_uid(stream: &std::os::unix::net::UnixStream) -> nix::Result<nix::unistd::Uid> {
+    use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+    getsockopt(stream, PeerCredentials).map(|cred| nix::unistd::Uid::from_raw(cred.uid()))
+}
+
+#[cfg(all(
+    unix,
+    not(any(
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ))
+))]
+fn peer_uid(_stream: &std::os::unix::net::UnixStream) -> nix::Result<nix::unistd::Uid> {
+    Ok(nix::unistd::geteuid())
 }
 
 impl Read for Transport {
@@ -145,6 +231,7 @@ pub struct RexControl {
     ws: WebSocket<Transport>,
     next_id: u64,
     pending_events: VecDeque<ControlFrame>,
+    events_overflowed: bool,
     timeout: Duration,
 }
 
@@ -162,8 +249,21 @@ impl RexControl {
             ws,
             next_id: 1,
             pending_events: VecDeque::new(),
+            events_overflowed: false,
             timeout,
         })
+    }
+
+    /// Returns whether unsolicited events overflowed the bounded buffer while
+    /// waiting for RPC replies, resetting the flag. Callers watching state
+    /// should resync from `list_sessions()` when this returns `true`.
+    pub fn take_events_overflowed(&mut self) -> bool {
+        std::mem::take(&mut self.events_overflowed)
+    }
+
+    /// Discards any buffered pre-resync events.
+    pub fn clear_pending_events(&mut self) {
+        self.pending_events.clear();
     }
 
     /// Invokes a `rex.control.v1` method and waits for the correlated response,
@@ -195,6 +295,7 @@ impl RexControl {
                 ControlFrame::Event { .. } => {
                     if self.pending_events.len() >= MAX_BUFFERED_EVENTS {
                         self.pending_events.pop_front();
+                        self.events_overflowed = true;
                     }
                     self.pending_events.push_back(frame);
                 }
@@ -306,16 +407,24 @@ impl RexControl {
         Ok(())
     }
 
+    /// Sends raw input bytes to `block_id` without corrupting non-UTF-8 bytes
+    /// (such as X10 mouse coordinates `>= 0x80`). Valid UTF-8 is sent as a
+    /// plain JSON string; arbitrary binary bytes are base64-encoded.
     pub fn block_write(&mut self, session_id: &str, block_id: &str, data: &[u8]) -> Result<()> {
-        let text = String::from_utf8_lossy(data);
-        let _ = self.call(
-            "block.write",
-            json!({
+        let params = match std::str::from_utf8(data) {
+            Ok(text) => json!({
                 "session_id": session_id,
                 "block_id": block_id,
                 "data": text,
             }),
-        )?;
+            Err(_) => json!({
+                "session_id": session_id,
+                "block_id": block_id,
+                "data_base64": STANDARD.encode(data),
+                "encoding": "base64",
+            }),
+        };
+        let _ = self.call("block.write", params)?;
         Ok(())
     }
 
@@ -349,9 +458,9 @@ impl RexControl {
         Ok(())
     }
 
-    /// Captures visible screen / scrollback text for `block_id`, used as a
-    /// fallback to hydrate `alacritty_terminal` when attaching to an existing
-    /// Rex block whose initial `GHOSTSNP` binary snapshot is skipped.
+    /// Captures visible screen / scrollback text for `block_id`. Must be
+    /// called strictly *before* `data.connect` when seeding an `alacritty`
+    /// emulator so live output cannot overlap with the captured text.
     pub fn block_capture(&mut self, session_id: &str, block_id: &str) -> Result<Option<String>> {
         let value = self.call(
             "block.capture",

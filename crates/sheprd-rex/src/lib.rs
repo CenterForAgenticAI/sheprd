@@ -15,7 +15,7 @@ pub use error::{Error, Result};
 pub use ghostsnp::{SnapshotError, SnapshotHeader};
 pub use tree::{
     LABEL_BLOCK, LABEL_FLAVOR, LABEL_SESSION, LABEL_WINDOW, ProjectedSession, ProjectedTab,
-    RexAddress, TreeState, flatten_terminals, project_sessions,
+    RexAddress, TreeEvent, TreeState, flatten_terminals, project_sessions,
 };
 
 #[cfg(test)]

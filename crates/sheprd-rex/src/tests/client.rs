@@ -1,10 +1,12 @@
 use crate::{
-    Endpoint, RexBackend,
+    Endpoint, Error, RexBackend, RexControl,
     wire::{CONTROL_PATH, DATA_PATH, GHOSTTY_SNAPSHOT_MAGIC},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sheprd_backend::{
-    AgentStatus, Backend, ClientPaneInputEvent, ProgramState, Role, Size, SurfaceUpdate, Terminal,
+    AgentStatus, Backend, Change, Changes, ClientPaneInputEvent, ProgramState, Role, Size,
+    SurfaceUpdate, Terminal, WatchBackend,
 };
 use std::{
     net::TcpListener,
@@ -115,13 +117,7 @@ fn spawn_mock_server() -> (Endpoint, RecordedCalls) {
         }
     });
 
-    (
-        Endpoint::Tcp {
-            host: "127.0.0.1".into(),
-            port,
-        },
-        calls,
-    )
+    (Endpoint::tcp("127.0.0.1", port), calls)
 }
 
 #[test]
@@ -193,11 +189,220 @@ fn mock_rex_server_projects_sessions_and_streams_terminal_output() {
     backend.kill(&infos[0].id).unwrap();
 
     let recorded = calls.lock().unwrap();
-    assert!(recorded.iter().any(|(m, _)| m == "block.capture"));
+    // `block.capture` must complete strictly before `data.connect` so live output cannot overlap.
+    let capture_idx = recorded
+        .iter()
+        .position(|(m, _)| m == "block.capture")
+        .expect("expected block.capture");
+    let data_connect_idx = recorded
+        .iter()
+        .position(|(m, _)| m == "data.connect")
+        .expect("expected data.connect");
+    assert!(
+        capture_idx < data_connect_idx,
+        "block.capture ({capture_idx}) must run before data.connect ({data_connect_idx})"
+    );
     assert!(
         recorded
             .iter()
             .any(|(m, p)| m == "block.write" && p["data"] == "ls\r")
     );
     assert!(recorded.iter().any(|(m, _)| m == "block.close"));
+}
+
+#[test]
+fn block_write_preserves_non_utf8_bytes_and_rejects_unencrypted_remote_tcp() {
+    // Non-loopback plaintext TCP is refused by default.
+    let remote = Endpoint::parse("198.51.100.10:7297").unwrap();
+    let err = match RexControl::connect(&remote, Duration::from_millis(200)) {
+        Ok(_) => panic!("expected InsecureRemote error"),
+        Err(err) => err,
+    };
+    assert!(matches!(err, Error::InsecureRemote(_)), "got {err:?}");
+
+    // Non-UTF-8 mouse input (X10 column 95 -> byte 0x80) is base64-encoded losslessly.
+    let (endpoint, calls) = spawn_mock_server();
+    let mut control = RexControl::connect(&endpoint, Duration::from_secs(2)).unwrap();
+    let x10_mouse = b"\x1b[M \x80!";
+    control
+        .block_write("session:1", "block:1", x10_mouse)
+        .unwrap();
+    let recorded = calls.lock().unwrap();
+    let (_, params) = recorded
+        .iter()
+        .find(|(m, _)| m == "block.write")
+        .expect("expected block.write");
+    assert_eq!(params["encoding"], "base64");
+    assert_eq!(params["data_base64"], STANDARD.encode(x10_mouse));
+}
+
+#[test]
+fn watch_resyncs_when_new_block_event_or_queue_overflow_arrives() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        #[allow(clippy::result_large_err)]
+        let callback = |req: &Request, mut resp: Response| {
+            if let Some(proto) = req.headers().get("Sec-WebSocket-Protocol") {
+                resp.headers_mut()
+                    .insert("Sec-WebSocket-Protocol", proto.clone());
+            }
+            Ok(resp)
+        };
+        let Ok(mut ws) = tungstenite::accept_hdr(stream, callback) else {
+            return;
+        };
+        let mut list_count = 0u32;
+        while let Ok(msg) = ws.read() {
+            let Message::Text(text) = msg else {
+                continue;
+            };
+            let req: Value = serde_json::from_str(text.as_str()).unwrap();
+            let id = req["id"].as_str().unwrap_or_default().to_owned();
+            let method = req["method"].as_str().unwrap_or_default().to_owned();
+            let result = match method.as_str() {
+                "session.list" => {
+                    list_count += 1;
+                    if list_count == 1 {
+                        json!({
+                            "sessions": [{
+                                "id": "session:1",
+                                "windows": [{
+                                    "id": "win:1",
+                                    "layout": { "type": "block", "id": "block:1" }
+                                }]
+                            }]
+                        })
+                    } else {
+                        json!({
+                            "sessions": [{
+                                "id": "session:1",
+                                "windows": [{
+                                    "id": "win:1",
+                                    "blocks": [
+                                        { "id": "block:1" },
+                                        { "id": "block:2" }
+                                    ]
+                                }]
+                            }]
+                        })
+                    }
+                }
+                "session.attach" => {
+                    // Push a `block.created` event right before replying on the first attach.
+                    if list_count == 1 {
+                        let evt = json!({
+                            "type": "event",
+                            "event": "block.created",
+                            "session_id": "session:1",
+                            "payload": { "block_id": "block:2" }
+                        });
+                        let _ = ws.send(Message::Text(evt.to_string().into()));
+                    }
+                    json!({ "ok": true })
+                }
+                _ => json!({}),
+            };
+            let reply = json!({ "type": "response", "id": id, "result": result });
+            if ws.send(Message::Text(reply.to_string().into())).is_err() {
+                break;
+            }
+        }
+    });
+
+    let backend = RexBackend::new(Endpoint::tcp("127.0.0.1", port), 1000)
+        .with_timeout(Duration::from_secs(2));
+    let (initial, mut changes) = backend.watch().unwrap();
+    assert_eq!(initial.len(), 1);
+
+    let batch = changes.next(Duration::from_secs(1)).unwrap();
+    assert!(
+        matches!(&batch[..], [Change::Resync(list)] if list.len() == 2),
+        "expected Resync with newly created block, got {batch:?}"
+    );
+}
+
+#[test]
+fn watch_resyncs_when_control_event_queue_overflows() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+
+    thread::spawn(move || {
+        let Ok((stream, _)) = listener.accept() else {
+            return;
+        };
+        #[allow(clippy::result_large_err)]
+        let callback = |req: &Request, mut resp: Response| {
+            if let Some(proto) = req.headers().get("Sec-WebSocket-Protocol") {
+                resp.headers_mut()
+                    .insert("Sec-WebSocket-Protocol", proto.clone());
+            }
+            Ok(resp)
+        };
+        let Ok(mut ws) = tungstenite::accept_hdr(stream, callback) else {
+            return;
+        };
+        let mut list_count = 0u32;
+        while let Ok(msg) = ws.read() {
+            let Message::Text(text) = msg else {
+                continue;
+            };
+            let req: Value = serde_json::from_str(text.as_str()).unwrap();
+            let id = req["id"].as_str().unwrap_or_default().to_owned();
+            let method = req["method"].as_str().unwrap_or_default().to_owned();
+            let result = match method.as_str() {
+                "session.list" => {
+                    list_count += 1;
+                    json!({
+                        "sessions": [{
+                            "id": "session:1",
+                            "windows": [{
+                                "id": "win:1",
+                                "layout": {
+                                    "type": "block",
+                                    "id": "block:1",
+                                    "title": format!("rev-{list_count}")
+                                }
+                            }]
+                        }]
+                    })
+                }
+                "session.attach" => {
+                    if list_count == 1 {
+                        // Emit > MAX_BUFFERED_EVENTS (256) before replying so the queue overflows.
+                        for i in 0..270 {
+                            let evt = json!({
+                                "type": "event",
+                                "event": "block.title_changed",
+                                "session_id": "session:1",
+                                "payload": { "block_id": "block:1", "title": format!("t-{i}") }
+                            });
+                            let _ = ws.send(Message::Text(evt.to_string().into()));
+                        }
+                    }
+                    json!({ "ok": true })
+                }
+                _ => json!({}),
+            };
+            let reply = json!({ "type": "response", "id": id, "result": result });
+            if ws.send(Message::Text(reply.to_string().into())).is_err() {
+                break;
+            }
+        }
+    });
+
+    let backend = RexBackend::new(Endpoint::tcp("127.0.0.1", port), 1000)
+        .with_timeout(Duration::from_secs(2));
+    let (initial, mut changes) = backend.watch().unwrap();
+    assert_eq!(initial[0].title.as_deref(), Some("rev-1"));
+
+    let batch = changes.next(Duration::from_secs(1)).unwrap();
+    assert!(
+        matches!(&batch[..], [Change::Resync(list)] if list[0].title.as_deref() == Some("rev-2")),
+        "expected overflow Resync to rev-2, got {batch:?}"
+    );
 }

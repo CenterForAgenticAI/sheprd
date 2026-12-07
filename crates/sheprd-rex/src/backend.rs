@@ -4,7 +4,9 @@
 use crate::{
     Endpoint, Error, Result,
     client::{DEFAULT_CONTROL_TIMEOUT, RexControl, RexDataStream},
-    tree::{ProjectedSession, RexAddress, TreeState, flatten_terminals, project_sessions},
+    tree::{
+        ProjectedSession, RexAddress, TreeEvent, TreeState, flatten_terminals, project_sessions,
+    },
     wire::{DataChunk, DataControl},
 };
 use sheprd_backend::{
@@ -68,20 +70,26 @@ impl Backend for RexBackend {
         let address = RexAddress::parse(id)?;
         let mut control = RexControl::connect(&self.endpoint, self.timeout)?;
         let _ = control.attach_session(&address.session_id);
-        let ticket = control.data_connect(&address.session_id, &address.block_id)?;
-        let stream = RexDataStream::connect(&self.endpoint, &ticket, self.timeout)?;
-        let emulator = match role {
+        let mut emulator = match role {
             Role::Active => Emulator::new(size, self.scrollback)
                 .answering_graphics()
                 .answering_status(),
             Role::Observer => Emulator::new(size, self.scrollback),
         };
+        // Seed initial screen strictly *before* opening `/api/data` so output
+        // produced after `data.connect` cannot overlap with `block.capture`.
+        if let Ok(Some(captured)) = control.block_capture(&address.session_id, &address.block_id)
+            && !captured.is_empty()
+        {
+            emulator.feed(captured.as_bytes());
+        }
+        let ticket = control.data_connect(&address.session_id, &address.block_id)?;
+        let stream = RexDataStream::connect(&self.endpoint, &ticket, self.timeout)?;
         let mut terminal = RexTerminal {
             address,
             control,
             emulator,
             ended: false,
-            hydrated_snapshot: false,
             pending_exit: None,
             role,
             stream,
@@ -133,20 +141,39 @@ pub struct RexChanges {
     tree: TreeState,
 }
 
+impl RexChanges {
+    fn resync(&mut self) -> Result<Change> {
+        self.control.clear_pending_events();
+        let sessions = self.control.list_sessions()?;
+        for session in &sessions {
+            let _ = self.control.attach_session(&session.id);
+        }
+        let snapshot = self.tree.replace(&sessions);
+        Ok(Change::Resync(snapshot))
+    }
+}
+
 impl Changes for RexChanges {
     type Error = Error;
 
     fn next(&mut self, timeout: Duration) -> Result<Vec<Change>> {
+        if self.control.take_events_overflowed() {
+            return Ok(vec![self.resync()?]);
+        }
         let mut changes = Vec::new();
         let Some(frame) = self.control.next_event(timeout)? else {
             return Ok(changes);
         };
-        if let Some(change) = self.tree.apply_event(&frame) {
-            changes.push(change);
+        match self.tree.apply_event(&frame) {
+            TreeEvent::Change(change) => changes.push(*change),
+            TreeEvent::ResyncNeeded => return Ok(vec![self.resync()?]),
+            TreeEvent::Ignored => {}
         }
         while let Some(frame) = self.control.next_event(Duration::ZERO)? {
-            if let Some(change) = self.tree.apply_event(&frame) {
-                changes.push(change);
+            match self.tree.apply_event(&frame) {
+                TreeEvent::Change(change) => changes.push(*change),
+                TreeEvent::ResyncNeeded => return Ok(vec![self.resync()?]),
+                TreeEvent::Ignored => {}
             }
             if changes.len() >= 64 {
                 break;
@@ -177,7 +204,6 @@ pub struct RexTerminal {
     control: RexControl,
     emulator: Emulator,
     ended: bool,
-    hydrated_snapshot: bool,
     pending_exit: Option<Exit>,
     role: Role,
     stream: RexDataStream,
@@ -208,30 +234,20 @@ impl RexTerminal {
     fn apply_chunk(&mut self, chunk: DataChunk) {
         match chunk {
             DataChunk::Snapshot(ghostsnp) => {
+                // Validate the `GHOSTSNP` binary snapshot header without
+                // re-capturing: initial screen hydration already ran before
+                // `data.connect`, so live bytes cannot overlap or repeat.
                 match crate::ghostsnp::parse_header(&ghostsnp) {
                     Ok(header) => {
                         tracing::debug!(
                             version = header.version,
                             flags = header.flags,
                             bytes = header.total_bytes,
-                            "received GHOSTSNP snapshot; hydrating via block.capture"
+                            "validated GHOSTSNP snapshot header on /api/data"
                         );
                     }
                     Err(error) => {
                         tracing::debug!(%error, "ignoring malformed GHOSTSNP snapshot header");
-                    }
-                }
-                // `sheprd-terminal` uses `alacritty_terminal` rather than
-                // `libghostty`, so seed the initial screen via `block.capture`
-                // if the server supports it.
-                if !self.hydrated_snapshot {
-                    self.hydrated_snapshot = true;
-                    if let Ok(Some(captured)) = self
-                        .control
-                        .block_capture(&self.address.session_id, &self.address.block_id)
-                        && !captured.is_empty()
-                    {
-                        self.emulator.feed(captured.as_bytes());
                     }
                 }
             }
