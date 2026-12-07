@@ -11,13 +11,19 @@ import UIKit
 final class ChatChromeState {
     private(set) var away = false
     private(set) var promptAbove = false
+    private(set) var topBarsHidden = false
     private(set) var latestPrompt: String?
     private(set) var latestTurnId: EntryId?
     @ObservationIgnored weak var controller: ChatTableController?
 
-    func update(away: Bool, promptAbove: Bool) {
+    func update(away: Bool, promptAbove: Bool, topBarsHidden: Bool) {
         if self.away != away { self.away = away }
         if self.promptAbove != promptAbove { self.promptAbove = promptAbove }
+        if self.topBarsHidden != topBarsHidden { self.topBarsHidden = topBarsHidden }
+    }
+
+    func showTopBars() {
+        controller?.showTopBars()
     }
 
     func updateLatest(prompt: String?, turnId: EntryId?) {
@@ -112,6 +118,7 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     private var atLatest = true
     private var overshot = false
     private var userScrolling = false
+    private var topBars = ChatScroll.TopBars()
 
     private static let hostedID = "ChatHosted"
 
@@ -138,7 +145,8 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         table.separatorStyle = .none
         table.backgroundColor = .clear
         table.keyboardDismissMode = .interactive
-        table.contentInset = UIEdgeInsets(top: 10, left: 0, bottom: 24, right: 0)
+        // Leaves room for the floating title ribbon at the top of a short thread.
+        table.contentInset = UIEdgeInsets(top: 64, left: 0, bottom: 24, right: 0)
         table.register(ChatDividerCell.self, forCellReuseIdentifier: ChatDividerCell.reuseID)
         table.register(ChatLabelCell.self, forCellReuseIdentifier: ChatLabelCell.reuseID)
         table.register(ChatTextBlockCell.self, forCellReuseIdentifier: ChatTextBlockCell.reuseID)
@@ -222,8 +230,14 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
         if atLatest { scrollToBottom(animated: false) }
     }
 
+    func showTopBars() {
+        topBars.show()
+        chrome?.update(away: chrome?.away ?? false, promptAbove: chrome?.promptAbove ?? false, topBarsHidden: false)
+    }
+
     func scrollToBottom(animated: Bool) {
         guard table.bounds.height > 0 else { return }
+        showTopBars()
         table.layoutIfNeeded()
         let inset = table.adjustedContentInset
         let minY = -inset.top
@@ -863,7 +877,15 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
             let rect = table.rectForRow(at: ip)
             promptAboveNow = rect.maxY < offsetY + inset.top
         }
-        chrome?.update(away: awayNow, promptAbove: promptAboveNow)
+        topBars.update(
+            offset: offsetY,
+            contentHeight: contentH,
+            containerHeight: containerH,
+            insetTop: inset.top,
+            insetBottom: inset.bottom,
+            userScrolling: userScrolling
+        )
+        chrome?.update(away: awayNow, promptAbove: promptAboveNow, topBarsHidden: topBars.hidden)
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -878,12 +900,12 @@ final class ChatTableController: UIViewController, UITableViewDelegate {
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         if !decelerate {
             userScrolling = false
-            if overshot { updateScrollChrome() }
+            updateScrollChrome()
         }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
         userScrolling = false
-        if overshot { updateScrollChrome() }
+        updateScrollChrome()
     }
 }
