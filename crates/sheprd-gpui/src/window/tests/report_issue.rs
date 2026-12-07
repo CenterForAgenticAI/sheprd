@@ -1,7 +1,7 @@
 use super::*;
 use crate::window::report_issue::{
-    Hardware, clean_cpu_brand, client_version, extract_ioreg_string, format_mac_model,
-    install_method, report_issue_url,
+    Hardware, clean_cpu_brand, client_version, extract_ioreg_string, format_linux_model,
+    format_mac_model, install_method, read_dmi_file, report_issue_url, sanitize_dmi_field,
 };
 use gpui::TestAppContext;
 use std::path::Path;
@@ -141,6 +141,74 @@ fn extract_ioreg_string_handles_quotes_and_brackets() {
         Some("MacBook Pro (14-inch, 2021)".to_owned())
     );
     assert_eq!(extract_ioreg_string("invalid line"), None);
+}
+
+#[test]
+fn linux_dmi_sanitization_skips_placeholders_and_cleans_whitespace() {
+    for placeholder in [
+        "",
+        "   \n\0",
+        "To Be Filled By O.E.M.\n",
+        "to be filled by oem",
+        "Default string",
+        "System Product Name",
+        "System manufacturer",
+        "Not Specified",
+        "None",
+        "Unknown",
+        "N/A",
+    ] {
+        assert_eq!(sanitize_dmi_field(placeholder), None, "{placeholder:?}");
+    }
+    assert_eq!(
+        sanitize_dmi_field("  ThinkPad\tX1  Carbon\n\0"),
+        Some("ThinkPad X1 Carbon".to_owned())
+    );
+}
+
+#[test]
+fn format_linux_model_combines_vendor_and_product_without_duplication() {
+    assert_eq!(
+        format_linux_model(
+            Some("Framework\n"),
+            Some("Desktop (AMD Ryzen AI Max 300 Series)\n")
+        ),
+        Some("Framework Desktop (AMD Ryzen AI Max 300 Series)".to_owned())
+    );
+    assert_eq!(
+        format_linux_model(Some("LENOVO"), Some("21HM002GUS")),
+        Some("LENOVO 21HM002GUS".to_owned())
+    );
+    assert_eq!(
+        format_linux_model(Some("Framework"), Some("Framework Laptop 13")),
+        Some("Framework Laptop 13".to_owned())
+    );
+    assert_eq!(
+        format_linux_model(Some("Dell Inc."), Some("Dell XPS 13 9310")),
+        Some("Dell XPS 13 9310".to_owned())
+    );
+    assert_eq!(
+        format_linux_model(Some("To Be Filled By O.E.M."), Some("ThinkPad X1")),
+        Some("ThinkPad X1".to_owned())
+    );
+    assert_eq!(
+        format_linux_model(Some("ASUS"), Some("System Product Name")),
+        None
+    );
+    assert_eq!(format_linux_model(None, None), None);
+}
+
+#[test]
+fn read_dmi_file_bounds_large_inputs_and_handles_missing_files() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let missing = dir.path().join("missing");
+    assert_eq!(read_dmi_file(&missing), None);
+
+    let big = dir.path().join("product_name");
+    std::fs::write(&big, "A".repeat(1024))?;
+    let read = read_dmi_file(&big).ok_or_else(|| anyhow::anyhow!("expected dmi contents"))?;
+    assert_eq!(read.len(), 256);
+    Ok(())
 }
 
 #[test]

@@ -120,25 +120,24 @@ fn reveal_target(root: &Path, supplied: &str) -> Option<PathBuf> {
 }
 
 fn reveal(path: &Path) {
-    #[cfg(target_os = "macos")]
-    let result = sheprd_client::new_command("open")
-        .arg("-R")
-        .arg(path)
-        .spawn();
-    #[cfg(target_os = "windows")]
-    let result = sheprd_client::new_command("explorer.exe")
-        .arg(format!("/select,{}", path.display()))
-        .spawn();
     #[cfg(target_os = "linux")]
-    let result = sheprd_client::new_command("xdg-open")
-        .arg(if path.is_dir() {
-            path
-        } else {
-            path.parent().unwrap_or(path)
-        })
-        .spawn();
-    if let Err(error) = result {
-        tracing::warn!(category = "details", %error, "could not reveal the Details path");
+    {
+        crate::file_manager::reveal_in_background(path.to_path_buf());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        #[cfg(target_os = "macos")]
+        let result = sheprd_client::new_command("open")
+            .arg("-R")
+            .arg(path)
+            .spawn();
+        #[cfg(target_os = "windows")]
+        let result = sheprd_client::new_command("explorer.exe")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+        if let Err(error) = result {
+            tracing::warn!(category = "details", %error, "could not reveal the Details path");
+        }
     }
 }
 
