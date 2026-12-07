@@ -9,22 +9,27 @@
 use super::{CoreTerminalView, Host};
 use crate::{SheprdWindow, i18n::fl, window::Flash};
 use gpui::{Context, Entity, Window};
+use sheprd_backend::TerminalNotification;
 
-/// Bells and the latest clipboard write a view collected since the window
-/// last took them.
+/// Bells, the latest clipboard write, and the latest OSC 9 / 777 notification
+/// a view collected since the window last took them.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Effects {
     pub(crate) bells: u32,
     pub(crate) clipboard: Option<String>,
+    pub(crate) notification: Option<TerminalNotification>,
 }
 
 impl Effects {
-    /// Adds what a newer take found; its clipboard write replaces an older
-    /// one, as each write replaces the whole clipboard.
+    /// Adds what a newer take found; its clipboard write and notification
+    /// replace older ones.
     pub(crate) fn merge(&mut self, newer: Self) {
         self.bells = self.bells.saturating_add(newer.bells);
         if newer.clipboard.is_some() {
             self.clipboard = newer.clipboard;
+        }
+        if newer.notification.is_some() {
+            self.notification = newer.notification;
         }
     }
 }
@@ -60,6 +65,7 @@ impl SheprdWindow {
             };
             if shown.as_ref().is_none_or(muted) {
                 taken.bells = 0;
+                taken.notification = None;
             }
             effects.merge(taken);
         }
@@ -84,6 +90,18 @@ impl SheprdWindow {
         }
         if self.apply_clipboard_writes(effects.clipboard, cx) {
             cx.notify();
+        }
+        if let Some(note) = effects.notification
+            && !self.config.notifications.quiet()
+        {
+            let text = match note.title {
+                Some(title) if !note.body.is_empty() => format!("{title}: {}", note.body),
+                Some(title) => title,
+                None => note.body,
+            };
+            if !text.is_empty() {
+                self.show_flash(Flash::hint(text), cx);
+            }
         }
     }
 }

@@ -102,3 +102,29 @@ fn data_parser_splits_ghostsnp_nonce_controls_and_preserves_kitty_apc() {
     );
     assert_eq!(bytes, b"hello\x1b_Ga=q,i=1;AAAA\x1b\\world");
 }
+
+#[test]
+fn ghostsnp_header_validation_checks_magic_version_and_bounds() {
+    use crate::ghostsnp::{SnapshotError, SnapshotHeader, parse_header};
+    let mut valid = GHOSTTY_SNAPSHOT_MAGIC.to_vec();
+    valid.extend_from_slice(&1u16.to_le_bytes());
+    valid.extend_from_slice(&0u16.to_le_bytes());
+    valid.extend_from_slice(&[0xaa, 0xbb]);
+    assert_eq!(
+        parse_header(&valid),
+        Ok(SnapshotHeader {
+            version: 1,
+            flags: 0,
+            total_bytes: 14,
+        })
+    );
+    assert_eq!(parse_header(b"GHOST"), Err(SnapshotError::Truncated));
+    assert_eq!(
+        parse_header(b"NOTGHOST\x01\x00\x00\x00"),
+        Err(SnapshotError::BadMagic)
+    );
+    assert_eq!(
+        parse_header(b"GHOSTSNP\x00\x00\x00\x00"),
+        Err(SnapshotError::UnsupportedVersion(0))
+    );
+}

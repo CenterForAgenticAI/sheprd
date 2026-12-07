@@ -31,6 +31,11 @@ impl RexBackend {
         }
     }
 
+    /// Discovers a local `rex-server` via `REX_SERVER` or well-known socket paths.
+    pub fn discover(scrollback: usize) -> Option<Self> {
+        Endpoint::discover().map(|endpoint| Self::new(endpoint, scrollback))
+    }
+
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
@@ -202,7 +207,20 @@ impl RexTerminal {
 
     fn apply_chunk(&mut self, chunk: DataChunk) {
         match chunk {
-            DataChunk::Snapshot(_ghostsnp) => {
+            DataChunk::Snapshot(ghostsnp) => {
+                match crate::ghostsnp::parse_header(&ghostsnp) {
+                    Ok(header) => {
+                        tracing::debug!(
+                            version = header.version,
+                            flags = header.flags,
+                            bytes = header.total_bytes,
+                            "received GHOSTSNP snapshot; hydrating via block.capture"
+                        );
+                    }
+                    Err(error) => {
+                        tracing::debug!(%error, "ignoring malformed GHOSTSNP snapshot header");
+                    }
+                }
                 // `sheprd-terminal` uses `alacritty_terminal` rather than
                 // `libghostty`, so seed the initial screen via `block.capture`
                 // if the server supports it.

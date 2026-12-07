@@ -45,6 +45,8 @@ mod provider;
 pub(crate) mod recent;
 mod recovery;
 mod requests;
+#[cfg(feature = "rex")]
+mod rex;
 mod screen;
 mod selection;
 mod session;
@@ -495,26 +497,6 @@ impl CoreTerminals {
             .filter_map(|terminal| self.infos.get(terminal))
     }
 
-    /// What `host`'s core last reported of `terminal`, while it answers. A
-    /// lost core's last list may name agents that have since stopped, so
-    /// none is reported until it answers again.
-    pub(crate) fn reported(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
-        if terminal.is_tmux() {
-            self.infos_of(host)?.tmux_available().then_some(())?;
-        } else {
-            self.backend_of(host)?;
-        }
-        self.listed(host, terminal)
-    }
-
-    /// `host`'s last list of `terminal`, found by its address or by its name.
-    /// A restart that finds the stand-in shell still live reuses it under the
-    /// name it was spawned with, so the window holds a name no address key
-    /// answers to; every other pane is held by the address the core gave it.
-    fn listed(&self, host: &Host, terminal: &TerminalId) -> Option<&TerminalInfo> {
-        self.infos_of(host)?.named(terminal)
-    }
-
     /// The session over the core whose workspaces `scope` names, while the
     /// app keeps one.
     pub(crate) fn session_of(
@@ -859,6 +841,8 @@ impl SheprdWindow {
         self.poll_core_edits(cx);
         self.sync_shared_spaces(cx);
         self.sync_herdr_app(cx);
+        #[cfg(feature = "rex")]
+        self.sync_rex(cx);
         self.flash_herdr_app_refused(cx);
         // While a phone may start work here, this computer's core is joined
         // (never started) to see it, with or without a tab of its own.

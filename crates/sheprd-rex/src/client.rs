@@ -249,6 +249,30 @@ impl RexControl {
         }
     }
 
+    pub fn server_version(&mut self) -> Result<Value> {
+        self.call("server.version", json!({}))
+    }
+
+    pub fn api_list(&mut self) -> Result<Value> {
+        self.call("api.list", json!({}))
+    }
+
+    pub fn split_block(
+        &mut self,
+        session_id: &str,
+        block_id: &str,
+        direction: &str,
+    ) -> Result<Value> {
+        self.call(
+            "session.new_split",
+            json!({
+                "session_id": session_id,
+                "block_id": block_id,
+                "direction": direction,
+            }),
+        )
+    }
+
     pub fn list_sessions(&mut self) -> Result<Vec<RexSession>> {
         let value = self.call("session.list", json!({}))?;
         if value.is_array() {

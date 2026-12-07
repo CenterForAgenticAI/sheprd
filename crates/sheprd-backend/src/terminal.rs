@@ -73,6 +73,14 @@ impl TerminalId {
         })
     }
 
+    /// Whether the address names a Rex block (`rex:<session_id>:<block_id>`),
+    /// independently of whether the `rex` feature is enabled in this build.
+    pub fn is_rex(&self) -> bool {
+        self.0
+            .strip_prefix("rex:")
+            .is_some_and(|rest| !rest.is_empty() && rest.contains(':'))
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

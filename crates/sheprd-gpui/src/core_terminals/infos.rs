@@ -34,6 +34,8 @@ pub(super) struct Infos {
     /// Lists read so far.
     lists: u64,
     core_read: Option<Instant>,
+    #[cfg(feature = "rex")]
+    rex_available: bool,
     tmux_available: bool,
     /// The list on its way, and when it was asked for.
     pending: Option<(Instant, Receiver<Listed>)>,
@@ -49,12 +51,12 @@ impl Infos {
     pub(super) fn named(&self, id: &TerminalId) -> Option<&TerminalInfo> {
         self.get(id).or_else(|| {
             // Only old core saves can hold a name in place of an address.
-            if id.is_tmux() {
+            if id.is_tmux() || id.is_rex() {
                 return None;
             }
-            self.known
-                .values()
-                .find(|info| !info.id.is_tmux() && info.name.as_deref() == Some(id.as_str()))
+            self.known.values().find(|info| {
+                !info.id.is_tmux() && !info.id.is_rex() && info.name.as_deref() == Some(id.as_str())
+            })
         })
     }
 
@@ -75,7 +77,8 @@ impl Infos {
 
     /// Only records whose labels can be read or modified through herdr-core.
     pub(super) fn core_terminals(&self) -> impl Iterator<Item = &TerminalInfo> {
-        self.all().filter(|info| !info.id.is_tmux())
+        self.all()
+            .filter(|info| !info.id.is_tmux() && !info.id.is_rex())
     }
 
     /// When the list known was asked for; none before the first.
@@ -89,6 +92,46 @@ impl Infos {
 
     pub(super) fn tmux_available(&self) -> bool {
         self.tmux_available
+    }
+
+    #[cfg(feature = "rex")]
+    pub(super) fn rex_available(&self) -> bool {
+        self.rex_available
+    }
+
+    #[cfg(feature = "rex")]
+    pub(super) fn clear_rex_available(&mut self) -> bool {
+        let mut changed = std::mem::replace(&mut self.rex_available, false);
+        let before = self.known.len();
+        self.known.retain(|id, _| !id.is_rex());
+        changed |= self.known.len() != before;
+        changed
+    }
+
+    /// Replaces the Rex terminal inventory read from `rex-server` at `asked`.
+    #[cfg(feature = "rex")]
+    pub(super) fn apply_rex_list(&mut self, list: Vec<TerminalInfo>, asked: Instant) -> bool {
+        let mut changed = !self.rex_available;
+        self.rex_available = true;
+        let mut missing: HashSet<_> = self
+            .known
+            .keys()
+            .filter(|id| id.is_rex())
+            .cloned()
+            .collect();
+        for info in list {
+            missing.remove(&info.id);
+            changed |= self.known.get(&info.id) != Some(&info);
+            self.known.insert(info.id.clone(), info);
+        }
+        for id in missing.difference(&self.fresh) {
+            self.known.remove(id);
+            changed = true;
+        }
+        self.fresh.retain(|id| !id.is_rex());
+        self.read = Some(asked);
+        self.lists += 1;
+        changed
     }
 
     /// Forgets a previous tmux reachability result once tmux is no longer
@@ -112,7 +155,7 @@ impl Infos {
         let mut missing: HashSet<_> = self
             .known
             .keys()
-            .filter(|id| !id.is_tmux())
+            .filter(|id| !id.is_tmux() && !id.is_rex())
             .cloned()
             .collect();
         for info in list {
@@ -124,7 +167,7 @@ impl Infos {
             self.known.remove(id);
             changed = true;
         }
-        self.fresh.retain(TerminalId::is_tmux);
+        self.fresh.retain(|id| id.is_tmux() || id.is_rex());
         self.read = Some(asked);
         self.lists += 1;
         changed
@@ -191,7 +234,7 @@ impl Infos {
                                 let mut missing: HashSet<_> = self
                                     .known
                                     .keys()
-                                    .filter(|id| id.is_tmux() == tmux)
+                                    .filter(|id| !id.is_rex() && id.is_tmux() == tmux)
                                     .cloned()
                                     .collect();
                                 for info in list {
@@ -203,7 +246,7 @@ impl Infos {
                                     self.known.remove(id);
                                     changed = true;
                                 }
-                                self.fresh.retain(|id| id.is_tmux() != tmux);
+                                self.fresh.retain(|id| id.is_rex() || id.is_tmux() != tmux);
                             }
                             Some(Err(error)) => tracing::debug!(%error, "Could not list terminals"),
                             None => {}
