@@ -72,6 +72,7 @@ import org.sheprd.remote.data.FleetController
  * Adaptive low-bandwidth live VM preview state for one chat screen.
  */
 class LiveMachineViewerState {
+    private var targetKey: String? = null
     var bitmap by mutableStateOf<ImageBitmap?>(null)
     var lastHash by mutableStateOf<String?>(null)
     var lastBytes by mutableIntStateOf(0)
@@ -80,6 +81,24 @@ class LiveMachineViewerState {
     var unchangedStreak by mutableIntStateOf(0)
     var refreshToken by mutableIntStateOf(0)
     val pacer = MachineFramePacer()
+
+    private fun keyFor(device: String, machine: Home.Machine?): String? =
+        machine?.let { "$device:${it.name}:${it.hostId.orEmpty()}" }
+
+    fun syncTarget(device: String, machine: Home.Machine?) {
+        val nextKey = keyFor(device, machine)
+        if (targetKey == nextKey) return
+        targetKey = nextKey
+        bitmap = null
+        lastHash = null
+        lastBytes = 0
+        problem = null
+        pacer.setMode(pacer.mode)
+        unchangedStreak = 0
+    }
+
+    fun matchesTarget(device: String, machine: Home.Machine): Boolean =
+        targetKey == keyFor(device, machine)
 
     fun toggleSpeed() {
         pacer.toggleSpeed()
@@ -416,6 +435,7 @@ private fun LiveMachineLoop(
     val manualTrigger = if (state.mode == MachineStreamMode.ON_ACTION) state.refreshToken else 0
 
     LaunchedEffect(device, machine.name, machine.hostId, expanded, enabled, resumed, state.mode, actionTrigger, manualTrigger) {
+        state.syncTarget(device, machine)
         if (!enabled || !resumed || state.mode == MachineStreamMode.PAUSED) return@LaunchedEffect
         if (state.mode == MachineStreamMode.ON_ACTION && state.bitmap != null && machine.actionSeq > 0L) {
             delay(220L)
@@ -424,6 +444,7 @@ private fun LiveMachineLoop(
             val (width, quality) = state.pacer.requestParams(expanded)
             val started = System.currentTimeMillis()
             val result = fleet.loadMachineFrame(device, machine.name, machine.hostId, width, quality, state.lastHash)
+            if (!state.matchesTarget(device, machine)) break
             val rtt = (System.currentTimeMillis() - started).coerceAtLeast(0L)
             val delayMs = result.fold(
                 onSuccess = { frame ->

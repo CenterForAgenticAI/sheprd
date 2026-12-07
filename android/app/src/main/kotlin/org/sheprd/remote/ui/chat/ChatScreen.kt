@@ -166,6 +166,9 @@ fun ChatScreen(
     var showLiveMachine by remember { mutableStateOf(false) }
     var expandLiveMachine by remember { mutableStateOf(false) }
     val liveMachineState = remember(key) { LiveMachineViewerState() }
+    LaunchedEffect(key.device, activeMachine?.name, activeMachine?.hostId) {
+        liveMachineState.syncTarget(key.device, activeMachine)
+    }
     var activeScreenEffect by remember { mutableStateOf<ScreenEffect?>(null) }
     var activeSharedFile by remember { mutableStateOf<SharedFileLink?>(null) }
     var draft by remember { mutableStateOf("") }

@@ -33,8 +33,13 @@ use std::{
 /// Panel heights for compact and expanded inline viewing.
 const COMPACT_HEIGHT: f32 = 240.;
 const TALL_HEIGHT: f32 = 420.;
-/// Stop capturing if the chat pane has not painted for this long.
+/// Stop capturing if the chat pane has not painted for this long beyond the
+/// loop's own poll interval.
 const SHOWN_TIMEOUT: Duration = Duration::from_secs(2);
+
+fn watch_visibility_timeout(last_delay: Duration) -> Duration {
+    last_delay.saturating_add(SHOWN_TIMEOUT)
+}
 /// Lease TTL refreshed on each draw for the persistent guest push stream.
 const STREAM_LEASE_TTL: Duration = Duration::from_secs(3);
 /// How long the floating live action pill lingers after an agent action.
@@ -105,6 +110,7 @@ impl Global for ChatMachineWatches {}
 struct CaptureStep {
     name: String,
     remote: Option<(Host, String, String)>,
+    remote_id: Option<String>,
     width: u32,
     quality: u8,
     since: Option<String>,
@@ -827,13 +833,15 @@ impl SheprdWindow {
     /// agents that do not support `op: "stream"`.
     fn run_chat_machine_watch(&mut self, pane_id: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut last_delay = Duration::ZERO;
             loop {
+                let visibility_timeout = watch_visibility_timeout(last_delay);
                 let step = this.update(cx, |view, cx| {
                     let watches = cx.default_global::<ChatMachineWatches>();
                     let watch = watches.0.get_mut(&pane_id)?;
                     if !watch.open
                         || watch.cadence.mode == StreamMode::Paused
-                        || watch.drawn.elapsed() > SHOWN_TIMEOUT
+                        || watch.drawn.elapsed() > visibility_timeout
                     {
                         watch.running = false;
                         return None;
@@ -842,6 +850,7 @@ impl SheprdWindow {
                     let name = watch.machine.clone();
                     let since = watch.hash.clone();
                     let tall = watch.tall;
+                    let remote_id = watch.remote.as_ref().map(|(id, _)| id.clone());
                     let remote = watch
                         .remote
                         .as_ref()
@@ -849,6 +858,7 @@ impl SheprdWindow {
                     Some(CaptureStep {
                         name,
                         remote,
+                        remote_id,
                         width,
                         quality,
                         since,
@@ -858,6 +868,7 @@ impl SheprdWindow {
                 let Ok(Some(CaptureStep {
                     name,
                     remote,
+                    remote_id,
                     width,
                     quality,
                     since,
@@ -874,13 +885,21 @@ impl SheprdWindow {
                 let took = started.elapsed();
 
                 let delay = this.update(cx, |_, cx| {
-                    let host_id = cx
-                        .try_global::<ChatMachineWatches>()
-                        .and_then(|w| w.0.get(&pane_id))
-                        .and_then(|w| w.remote.as_ref().map(|(id, _)| id.clone()));
-                    let seq = live::activity_seq(&name, host_id.as_deref(), cx);
+                    let seq = live::activity_seq(&name, remote_id.as_deref(), cx);
                     let watches = cx.default_global::<ChatMachineWatches>();
                     let watch = watches.0.get_mut(&pane_id)?;
+                    if watch.machine != name
+                        || watch.remote.as_ref().map(|(id, _)| id.as_str()) != remote_id.as_deref()
+                    {
+                        let next = if watch.open && watch.cadence.mode != StreamMode::Paused {
+                            Some(Duration::ZERO)
+                        } else {
+                            watch.running = false;
+                            None
+                        };
+                        cx.notify();
+                        return next;
+                    }
                     let changed = match result {
                         Ok(captured) => {
                             watch.problem = None;
@@ -916,6 +935,7 @@ impl SheprdWindow {
                 let Ok(Some(delay)) = delay else {
                     break;
                 };
+                last_delay = delay;
                 cx.background_executor().timer(delay).await;
             }
         })

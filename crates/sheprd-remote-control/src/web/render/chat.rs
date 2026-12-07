@@ -84,9 +84,10 @@ pub(crate) fn chat_patches_with_machine(
 
 fn vm_panel(machine: Option<&MachineSession>) -> Markup {
     let name = machine.map(|m| m.name.as_str()).unwrap_or("");
+    let host = machine.and_then(|m| m.host_id.as_deref()).unwrap_or("");
     let action = machine.and_then(|m| m.last_action.as_deref()).unwrap_or("");
     html! {
-        div id="chat-vm-panel" class="hidden mx-3.5 mt-2 rounded-xl border border-line bg-raised overflow-hidden min-w-0" data-vm-name=(name) {
+        div id="chat-vm-panel" class="hidden mx-3.5 mt-2 rounded-xl border border-line bg-raised overflow-hidden min-w-0" data-vm-name=(name) data-vm-host=(host) {
             div class="flex items-center gap-1.5 px-2.5 py-1.5 border-b border-line text-xs min-w-0" {
                 span class="inline-block w-2 h-2 rounded-full bg-green shrink-0" data-vm-dot {}
                 b class="truncate shrink-0 max-w-[96px]" data-vm-title { (name) }

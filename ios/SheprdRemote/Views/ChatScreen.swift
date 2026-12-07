@@ -180,6 +180,9 @@ struct ChatScreen: View {
                     .environment(model)
             }
         }
+        .onChange(of: activeMachine.map { "\($0.name)|\($0.hostId ?? "")" }, initial: true) {
+            machineStream.syncTarget(device: key.device, machine: activeMachine)
+        }
         .onChange(of: [nearbyVisit, openNearby == .automatic ? 1 : 0], initial: true) {
             if scenePhase == .active {
                 nearby.update(key, computer: observer.computer, setting: openNearby, model: model)

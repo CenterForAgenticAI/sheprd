@@ -51,6 +51,7 @@ struct LiveMachineButton: View {
 final class LiveMachineStream {
     private static let modeKey = "sheprd.vm.streamMode"
 
+    private var targetKey: String?
     var image: UIImage?
     var lastHash: String?
     var lastBytes: Int = 0
@@ -63,6 +64,21 @@ final class LiveMachineStream {
             .flatMap(MachineStreamMode.init(rawValue:))
         let initial: MachineStreamMode = (saved == nil || saved == .paused) ? .live : saved!
         self.pacer = MachineFramePacer(mode: initial)
+    }
+
+    private func keyFor(device: String, machineName: String, hostId: String?) -> String {
+        "\(device):\(machineName):\(hostId ?? "")"
+    }
+
+    func syncTarget(device: String, machine: Home.Machine?) {
+        let nextKey = machine.map { keyFor(device: device, machineName: $0.name, hostId: $0.hostId) }
+        guard targetKey != nextKey else { return }
+        targetKey = nextKey
+        image = nil
+        lastHash = nil
+        lastBytes = 0
+        problem = nil
+        pacer.unchangedStreak = 0
     }
 
     func cycleSpeed() {
@@ -99,6 +115,15 @@ final class LiveMachineStream {
         expanded: Bool,
         fleet: Fleet
     ) async -> UInt64? {
+        let expectedKey = keyFor(device: device, machineName: machineName, hostId: hostId)
+        if targetKey != expectedKey {
+            targetKey = expectedKey
+            image = nil
+            lastHash = nil
+            lastBytes = 0
+            problem = nil
+            pacer.unchangedStreak = 0
+        }
         let params = pacer.requestParams(expanded: expanded)
         let since = lastHash
         let started = ContinuousClock.now
@@ -113,6 +138,7 @@ final class LiveMachineStream {
                     bearer: token
                 )
             }
+            guard targetKey == expectedKey else { return nil }
             let elapsed = ContinuousClock.now - started
             let rttMs = UInt64(max(0, elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000))
             problem = nil
@@ -130,6 +156,7 @@ final class LiveMachineStream {
         } catch is CancellationError {
             return nil
         } catch {
+            guard targetKey == expectedKey else { return nil }
             problem = error.localizedDescription
             return max(pacer.record(changed: false, rttMs: 1000, expanded: expanded), 1500)
         }
@@ -314,6 +341,7 @@ struct LiveMachineBanner: View {
         )
         .padding(.horizontal, 12)
         .task(id: streamKey) {
+            stream.syncTarget(device: device, machine: machine)
             guard scenePhase == .active, stream.pacer.mode != .paused else { return }
             await stream.run(
                 device: device,
@@ -434,6 +462,7 @@ struct LiveMachineSheet: View {
             }
         }
         .task(id: streamKey) {
+            stream.syncTarget(device: device, machine: machine)
             guard scenePhase == .active, stream.pacer.mode != .paused else { return }
             await stream.run(
                 device: device,
