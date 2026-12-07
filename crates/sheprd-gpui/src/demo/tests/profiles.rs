@@ -57,3 +57,38 @@ fn a_home_too_long_for_sockets_moves_to_a_private_tmp_folder() {
     let mode = std::fs::metadata(&moved).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o700);
 }
+
+#[cfg(unix)]
+#[test]
+fn launch_refuses_an_already_running_explicit_profile() {
+    let dir = tempfile::Builder::new()
+        .prefix("sd-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let home = dir.path().join("h");
+    std::fs::create_dir_all(&home).unwrap();
+    let profile = Profile::new(home.join("p"));
+    profile.create().unwrap();
+    std::fs::write(profile.root().join("preset"), "solo").unwrap();
+    let state_dir = profile.root().join("state").join("herdr").join("gpui");
+    std::fs::create_dir_all(&state_dir).unwrap();
+    let sock_path = sheprd_control_protocol::socket::address(&state_dir).unwrap();
+    let _listener = std::os::unix::net::UnixListener::bind(&sock_path).unwrap();
+    assert!(profile.running());
+
+    let result = launch_with(
+        &home,
+        &sheprd_demo::LaunchOptions::default(),
+        None,
+        Some(PathBuf::from("p")),
+    );
+    assert!(
+        matches!(result, Err(Error::AlreadyRunning(ref root)) if root == profile.root()),
+        "expected AlreadyRunning error, got {result:?}"
+    );
+    // The running profile's saved preset must not be overwritten.
+    assert_eq!(
+        std::fs::read_to_string(profile.root().join("preset")).unwrap(),
+        "solo"
+    );
+}

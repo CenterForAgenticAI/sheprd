@@ -620,7 +620,7 @@ fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
         name: "demo-studio".to_owned(),
         scene: Scene::Custom(Box::new(spec)),
         projects: dir.path().join("projects"),
-        chats: Some(chats),
+        chats: Some(chats.clone()),
     };
     let opts = LaunchOptions {
         clock: ClockMode::Manual,
@@ -634,6 +634,13 @@ fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
         session: "demo".into(),
     };
     let core = Core::connect(&endpoint).unwrap();
+    let chat_token = core
+        .list(false)
+        .unwrap()
+        .terminals
+        .into_iter()
+        .find_map(|terminal| terminal.labels.get(sheprd_chat_protocol::TOKEN).cloned())
+        .expect("chat terminal must advertise a chat endpoint token");
     let backend = CoreBackend::new(core, 100);
     let list = backend.terminals().unwrap();
     assert_eq!(list.len(), 1);
@@ -649,4 +656,64 @@ fn custom_chat_uses_configured_agent_and_matches_set_agent_state() {
     assert_eq!(server.set_agent_state("codex", AgentState::Blocked), 1);
     let updated = backend.terminals().unwrap();
     assert_eq!(updated[0].agent, AgentStatus::Blocked);
+
+    // Answering a blocked chat's permission clears blocked state and resumes the turn.
+    use sheprd_chat_protocol::{
+        ClientKind, ClientMessage, Command, CommandId, EndpointId, REVISION, ServerMessage,
+        VERSION, endpoint_path, read_frame, write_frame,
+    };
+    let endpoint_id: EndpointId = chat_token.parse().unwrap();
+    let chat_sock = endpoint_path(&chats, &endpoint_id);
+    let mut stream = std::os::unix::net::UnixStream::connect(&chat_sock).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    write_frame(
+        &mut stream,
+        &ClientMessage::Hello {
+            client: ClientKind::Gui,
+            revision: REVISION,
+            since: None,
+            version: VERSION,
+            drafts: false,
+        },
+    )
+    .unwrap();
+    let _welcome: ServerMessage = read_frame(&mut stream).unwrap().unwrap();
+    let ServerMessage::Snapshot { transcript, .. } = read_frame(&mut stream).unwrap().unwrap()
+    else {
+        panic!("expected chat snapshot");
+    };
+    let permission = transcript
+        .permissions
+        .first()
+        .expect("blocked chat must have a pending permission")
+        .id;
+    let cmd_id = CommandId::random();
+    write_frame(
+        &mut stream,
+        &ClientMessage::Command {
+            id: cmd_id,
+            command: Command::Answer {
+                permission,
+                option: "allow".to_owned(),
+            },
+        },
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "no ack for permission answer");
+        if let ServerMessage::Ack { id, rejected } = read_frame(&mut stream).unwrap().unwrap() {
+            assert_eq!((id, rejected), (cmd_id, None));
+            break;
+        }
+    }
+    server.tick(2);
+    let resumed = backend.terminals().unwrap();
+    assert_ne!(
+        resumed[0].agent,
+        AgentStatus::Blocked,
+        "blocked chat must resume after permission is granted"
+    );
 }

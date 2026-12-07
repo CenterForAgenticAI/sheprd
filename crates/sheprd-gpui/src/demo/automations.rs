@@ -337,6 +337,58 @@ fn handle_mutation(args: &[&str]) -> Vec<u8> {
     let command = args.join(" ");
     let mut created_run = None;
     match args {
+        ["install-sample", sample_id, rest @ ..] => {
+            let repo = rest
+                .windows(2)
+                .find_map(|pair| (pair[0] == "--repo").then_some(pair[1]))
+                .map(str::to_owned)
+                .or_else(|| st.scripts.first().and_then(|s| s.repo.clone()))
+                .unwrap_or_else(|| "/demo/acme-api".to_owned());
+            let sample = sheprd_automation::samples::ALL
+                .iter()
+                .find(|s| s.id == *sample_id);
+            let filename = sample
+                .map(|s| s.filename.to_owned())
+                .unwrap_or_else(|| format!("{sample_id}.luau"));
+            let path = format!("{repo}/.herdr/automations/{filename}");
+            let already = st.scripts.iter().any(|s| s.path == path);
+            if !already {
+                let title = sample.map(|s| s.name).unwrap_or(sample_id);
+                let schedule = sample
+                    .map(|s| s.schedule.to_owned())
+                    // i18n: data
+                    .unwrap_or_else(|| "manual only".to_owned());
+                let plan = sample.map(|s| s.summary.to_owned());
+                st.scripts.push(ScriptStatus {
+                    path,
+                    name: (*sample_id).to_owned(),
+                    repo: Some(repo),
+                    hash: format!("demo-sample-{sample_id}"),
+                    state: ScriptState::AwaitingApproval,
+                    // i18n: data
+                    reason: Some("Installed sample waiting for approval".to_owned()),
+                    caps: Some(ScriptCaps {
+                        agents_per_run: 1,
+                        tokens_per_day: 150_000,
+                        wall_time_seconds: 600,
+                    }),
+                    triggers: vec![TriggerStatus {
+                        index: 0,
+                        name: Some((*sample_id).to_owned()),
+                        title: Some(title.to_owned()),
+                        schedule,
+                        zone: "UTC".to_owned(),
+                        next: None,
+                        for_each: None,
+                        batch: false,
+                    }],
+                    plan,
+                    last_run: None,
+                    running: None,
+                    tokens_today: None,
+                });
+            }
+        }
         ["approve", target, ..] => {
             if let Some(script) = st
                 .scripts

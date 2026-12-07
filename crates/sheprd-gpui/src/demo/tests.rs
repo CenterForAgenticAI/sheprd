@@ -93,6 +93,30 @@ fn demo_automations_serve_status_and_mutations() {
     let done: sheprd_automation::report::Done = serde_json::from_slice(&done_raw).unwrap();
     assert!(done.ok);
     assert!(done.run.is_some());
+
+    let sample = &sheprd_automation::samples::ALL[0];
+    let install_raw = automations::run(&[
+        "install-sample",
+        sample.id,
+        "--repo",
+        "/demo/acme-api",
+        "--json",
+    ]);
+    let installed_done: sheprd_automation::report::Done =
+        serde_json::from_slice(&install_raw).unwrap();
+    assert!(installed_done.ok);
+    let after_raw = automations::run(&["status", "--json"]);
+    let after: sheprd_automation::report::Status = serde_json::from_slice(&after_raw).unwrap();
+    let expected_path = format!("/demo/acme-api/.herdr/automations/{}", sample.filename);
+    let found = after
+        .scripts
+        .iter()
+        .find(|s| s.path == expected_path)
+        .unwrap();
+    assert_eq!(
+        found.state,
+        sheprd_automation::report::ScriptState::AwaitingApproval
+    );
 }
 
 #[test]

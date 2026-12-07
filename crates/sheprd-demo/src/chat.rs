@@ -173,9 +173,9 @@ impl Chat {
 
     /// Forces the chat into `state` (for `sheprd demo set`).
     pub(crate) fn set_state(&mut self, state: crate::spec::AgentState) {
-        self.forced_state = Some(state);
         match state {
             crate::spec::AgentState::Working => {
+                self.forced_state = Some(state);
                 self.finished = false;
                 if self.doing.is_none() {
                     let (_, steps) = self.story.opening();
@@ -183,7 +183,17 @@ impl Chat {
                 }
             }
             crate::spec::AgentState::Blocked => {
+                self.forced_state = None;
                 self.finished = false;
+                if self.turn_started == 0 {
+                    let (prompt, steps) = self.story.opening();
+                    self.user(&prompt);
+                    self.begin(steps);
+                } else if self.steps.is_empty() {
+                    self.steps.push_back(Step::Say(
+                        "Permission granted — verification command succeeded.",
+                    ));
+                }
                 if !matches!(self.doing, Some(Doing::Asking { .. })) {
                     self.start(Step::Ask {
                         title: "Run verification command in sandbox",
@@ -191,12 +201,14 @@ impl Chat {
                 }
             }
             crate::spec::AgentState::Done => {
+                self.forced_state = Some(state);
                 self.doing = None;
                 self.steps.clear();
                 self.turn_started = 0;
                 self.finished = true;
             }
             crate::spec::AgentState::Idle | crate::spec::AgentState::Failed => {
+                self.forced_state = Some(state);
                 self.doing = None;
                 self.steps.clear();
                 self.turn_started = 0;
@@ -551,6 +563,7 @@ impl Chat {
                     format!("Would have answered {option:?} to {agent}'s permission request"),
                 );
                 if matches!(self.doing, Some(Doing::Asking { id }) if id == permission) {
+                    self.forced_state = None;
                     self.apply(Change::PermissionResolved { id: permission });
                     self.doing = None;
                     if option == "reject" {
@@ -558,6 +571,9 @@ impl Chat {
                         self.steps.push_back(Step::Say(
                             "Understood, I won't run it. Tell me how you'd like to continue.",
                         ));
+                    }
+                    if self.turn_started == 0 {
+                        self.turn_started = now_ms();
                     }
                 }
             }

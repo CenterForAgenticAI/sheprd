@@ -1,5 +1,7 @@
 # Demo mode: a second app with made-up projects and agents.
 
+# $path is a folder.
+error-demo-already-running = A demo is already running in { $path }
 # $error is the system's text.
 error-demo-core = Could not run the demo's made-up core: { $error }
 error-demo-declined = The phone was not approved

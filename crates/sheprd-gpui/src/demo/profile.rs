@@ -401,7 +401,11 @@ pub(crate) fn launch_with(
     let profile = match explicit_profile {
         Some(dir) => {
             let resolved = resolve_explicit_profile(home, dir)?;
-            Profile::new(resolved)
+            let profile = Profile::new(resolved);
+            if profile.running() {
+                return Err(Error::AlreadyRunning(profile.root().to_owned()));
+            }
+            profile
         }
         None => {
             clean(home);
