@@ -144,7 +144,7 @@ enum CreateNowStep {
 
 impl Creating {
     /// Follows `answer`, which the creation's landing tells.
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(test, unix))]
     pub(crate) fn new(answer: KeptAnswer) -> Self {
         Self(Some(CreateNowStep::Creating(answer)))
     }
@@ -159,7 +159,7 @@ impl Creating {
     }
 
     /// [`Self::answer`] as a remote caller's reply label holds it.
-    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    #[cfg(all(test, unix))]
     pub(crate) fn reply(&self) -> Option<String> {
         self.answer()
             .map(|response| crate::remote_work::encode(&response))

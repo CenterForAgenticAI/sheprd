@@ -206,6 +206,7 @@ pub(crate) fn handshake_stream(
             since: None,
             version: VERSION,
             drafts: false,
+            auth: false,
         },
     )?;
     loop {

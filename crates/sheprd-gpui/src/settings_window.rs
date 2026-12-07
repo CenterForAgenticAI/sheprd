@@ -22,6 +22,7 @@ pub(crate) use pages::machines::{
     Deletion as MachineDeletion, offer_new as offer_new_machine, open as open_machines,
 };
 pub(crate) use pages::remote_control::{offer_linked_relay, open as open_remote};
+pub(crate) use pages::server_deploy::open as open_server_deploy;
 pub(crate) use pages::text_shortcuts::open as open_text_shortcuts;
 pub(crate) use pages::voice::open as open_voice;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
@@ -41,12 +42,10 @@ use persistence::SizeIo;
 use persistence::{Loaded, SaveCompletion};
 use sidebar::SidebarIntent;
 pub(crate) use sidebar::{apply_loaded_sidebar, sidebar_load_revision};
-mod themes;
+pub(crate) mod themes;
 mod ui;
 #[cfg(all(feature = "integration-test", target_os = "macos"))]
 pub(crate) use native::{verify_native, verify_native_close};
-#[cfg(target_os = "linux")]
-pub(crate) use themes::refresh_system_appearance;
 pub(crate) use themes::{
     apply_loaded_theme, apply_theme_draft, theme_load_revision, theme_pending,
 };
@@ -822,6 +821,9 @@ impl SettingsWindow {
         } else {
             self.close_remote_control();
         }
+        if section == Section::ServerDeploy {
+            self.open_server_deploy(cx);
+        }
         if section == Section::Fleet {
             self.open_fleet(cx);
         } else {
@@ -875,6 +877,7 @@ impl Render for SettingsWindow {
                 #[cfg(any(target_os = "macos", target_os = "linux"))]
                 Section::Machines => self.render_machines(cx),
                 Section::RemoteControl => self.render_remote_control(cx),
+                Section::ServerDeploy => self.render_server_deploy(cx),
                 Section::Fleet => self.render_fleet(cx),
                 #[cfg(feature = "cloud")]
                 Section::CloudDevices => self.render_cloud_devices(cx),

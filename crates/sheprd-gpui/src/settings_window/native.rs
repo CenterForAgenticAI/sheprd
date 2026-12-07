@@ -344,6 +344,55 @@ pub(crate) async fn verify_native(
                 capture_settings(settings, extension, cx).await?;
             }
             #[cfg(feature = "mockup")]
+            if pane == Pane::Remote && std::env::var_os("HERDR_TEST_SETTINGS_CAPTURE").is_some() {
+                let original_theme = settings.update(cx, |view, _, _| view.config.theme.clone())?;
+                let set_theme = |name: String, cx: &mut AsyncApp| -> Result<()> {
+                    settings.update(cx, |view, _, cx| {
+                        view.accept_theme_choice(
+                            super::themes::Choice {
+                                scope: super::themes::Scope::App,
+                                name,
+                            },
+                            cx,
+                        )
+                    })
+                };
+                if expected.width == px(960.) {
+                    set_theme("Catppuccin Mocha".into(), cx)?; // i18n: data
+                    settings.update(cx, |view, _, cx| {
+                        view.body_scroll.set_offset(Point::default());
+                        cx.notify();
+                    })?;
+                    capture_settings(settings, "remote-control-dark.png", cx).await?;
+                    settings.update(cx, |view, window, cx| {
+                        view.select_section(Section::ServerDeploy, window, cx);
+                        view.body_scroll.set_offset(Point::default());
+                        cx.notify();
+                    })?;
+                    capture_settings(settings, "server-deploy-dark.png", cx).await?;
+                    set_theme("Catppuccin Latte".into(), cx)?; // i18n: data
+                    settings.update(cx, |view, _, cx| {
+                        view.body_scroll.set_offset(Point::default());
+                        cx.notify();
+                    })?;
+                    capture_settings(settings, "server-deploy-light.png", cx).await?;
+                } else {
+                    set_theme("Catppuccin Mocha".into(), cx)?; // i18n: data
+                    settings.update(cx, |view, window, cx| {
+                        view.select_section(Section::ServerDeploy, window, cx);
+                        view.body_scroll.set_offset(Point::default());
+                        cx.notify();
+                    })?;
+                    capture_settings(settings, "server-deploy-narrow.png", cx).await?;
+                }
+                set_theme(original_theme, cx)?;
+                settings.update(cx, |view, window, cx| {
+                    view.select_section(Section::RemoteControl, window, cx);
+                    view.body_scroll.set_offset(Point::default());
+                    cx.notify();
+                })?;
+            }
+            #[cfg(feature = "mockup")]
             if std::env::var_os("HERDR_TEST_SETTINGS_CAPTURE").is_some()
                 && matches!(section, Section::Sidebar | Section::General)
             {

@@ -75,7 +75,7 @@ fn apply_system_contrast(high: bool, cx: &mut App) {
     if windows.is_empty() {
         refresh_initial_appearance(cx);
     }
-    crate::settings_window::refresh_system_appearance(cx);
+    crate::settings_window::themes::refresh_system_appearance(cx);
     cx.refresh_windows();
 }
 

@@ -110,6 +110,7 @@ fun HomeScreen(
     onOpenTerm: (PaneKey, String) -> Unit,
     onOpenWorkspace: (WorkspaceKey) -> Unit,
     onOpenPair: () -> Unit,
+    onOpenDeployServer: () -> Unit,
     onOpenVoice: () -> Unit,
     onNewWorkspace: () -> Unit,
 ) {
@@ -392,6 +393,7 @@ fun HomeScreen(
             OnboardingEmptyView(
                 nearbyCount = nearbyComputers.count { it.pairing },
                 onPair = onOpenPair,
+                onDeployServer = onOpenDeployServer,
                 onExploreDemo = { fleet.startDemo() },
             )
             return
