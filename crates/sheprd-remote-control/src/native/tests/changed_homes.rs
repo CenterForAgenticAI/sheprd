@@ -133,6 +133,7 @@ fn home_changes_match_the_swift_fixtures() {
         &ClientMessage::Subscribe {
             background: false,
             drafts: false,
+            auth: false,
             changes: true,
             view: View::Home,
             since: None,
@@ -153,6 +154,7 @@ async fn a_subscription_with_changes_gets_a_home_then_its_changes() {
             .send(ClientMessage::Subscribe {
                 background: false,
                 drafts: false,
+                auth: false,
                 changes,
                 view: View::Home,
                 since: None,

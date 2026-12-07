@@ -22,9 +22,15 @@ const DRAFTS: u32 = 7;
 /// The revision that added history pagination: `Command::LoadHistory` and
 /// `ServerMessage::History`.
 const HISTORY: u32 = 8;
+/// The revision that added interactive agent authentication: `Change::Auth`,
+/// `Transcript::auth`, `Command::StartAuth`, `Command::SubmitAuthCode`, and
+/// `Command::CancelAuth`.
+const AUTH: u32 = 9;
 
 #[derive(Debug)]
 pub(crate) struct Downgrade {
+    /// The client asked for interactive agent auth prompts whatever its revision.
+    auth: bool,
     /// The attached-client count the client holds, known from its snapshot.
     clients: Option<u32>,
     /// The client asked for drafts whatever its revision.
@@ -33,8 +39,9 @@ pub(crate) struct Downgrade {
 }
 
 impl Downgrade {
-    pub(crate) fn new(revision: u32, drafts: bool) -> Self {
+    pub(crate) fn new(revision: u32, drafts: bool, auth: bool) -> Self {
         Self {
+            auth: auth || revision >= AUTH,
             clients: None,
             drafts: drafts || revision >= DRAFTS,
             revision,
@@ -68,6 +75,9 @@ impl Downgrade {
                 if !self.drafts {
                     transcript.draft = None;
                 }
+                if !self.auth {
+                    transcript.auth = None;
+                }
                 Some(ServerMessage::Snapshot { cursor, transcript })
             }
             ServerMessage::Change { change, cursor } => {
@@ -77,6 +87,7 @@ impl Downgrade {
                         Change::Clients { count }
                     }
                     change @ Change::Draft { .. } if self.drafts => change,
+                    change @ Change::Auth { .. } if self.auth => change,
                     change if self.revision < since(&change) => Change::Clients {
                         count: self.clients?,
                     },
@@ -110,6 +121,7 @@ fn since(change: &Change) -> u32 {
         Change::Brief { .. } => 4,
         Change::Thread { .. } => THREADS,
         Change::Draft { .. } => DRAFTS,
+        Change::Auth { .. } => AUTH,
         _ => 0,
     }
 }

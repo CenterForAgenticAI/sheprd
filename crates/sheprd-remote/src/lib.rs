@@ -21,15 +21,6 @@ pub mod config;
 #[cfg(feature = "container")]
 pub mod container;
 pub mod core_install;
-#[cfg(any(
-    feature = "azure",
-    feature = "boat",
-    feature = "boxd",
-    feature = "coder",
-    feature = "daytona",
-    feature = "opensandbox",
-    feature = "sprites"
-))]
 mod credentials;
 #[cfg(feature = "daytona")]
 pub mod daytona;
@@ -38,6 +29,7 @@ mod error;
 pub mod opensandbox;
 #[cfg(feature = "railway")]
 pub mod railway;
+pub mod server_deploy;
 #[cfg(feature = "sprites")]
 pub mod sprites;
 pub mod teleport;
