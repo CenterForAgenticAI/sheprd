@@ -60,6 +60,8 @@ pub(crate) enum Preference {
     ConfirmClosePane(bool),
     ConfirmCloseWorkspace(bool),
     RemoveMergedWorktrees(bool),
+    /// `auto_pull`: periodically fetch remotes and fast-forward local branches.
+    AutoPull(bool),
     ShowSystemLoad(bool),
     ShowNetworkQuality(bool),
     ShowGpuLoad(bool),
@@ -100,7 +102,12 @@ pub(crate) enum Preference {
     ShowDeviceIcons(bool),
     SmoothScroll(bool),
     FocusFollowsMouse(bool),
-    NotificationEnabled(Option<bool>),
+    /// `[notifications] delivery`: Sheprd's own, never Herdr's shared
+    /// setting; `None` removes the key.
+    NotificationDelivery(Option<NotificationDelivery>),
+    /// `[notifications] when_closed`: whether `sheprd-notify` posts while no
+    /// window runs.
+    NotificationWhenClosed(bool),
     NotificationDelay(Option<u64>),
     NotificationPosition(Option<ToastHerdrPosition>),
     /// `[notifications] finished`: GUI-only, so there is no shared value to follow.
@@ -305,6 +312,7 @@ impl Config {
                 Preference::RemoveMergedWorktrees(value) => {
                     (None, "remove_merged_worktrees", Some(value.into()))
                 }
+                Preference::AutoPull(value) => (None, "auto_pull", Some(value.into())),
                 Preference::ShowSystemLoad(value) => (None, "show_system_load", Some(value.into())),
                 Preference::ShowNetworkQuality(value) => {
                     (None, "show_network_quality", Some(value.into()))
@@ -383,8 +391,13 @@ impl Config {
                 Preference::FocusFollowsMouse(value) => {
                     (None, "focus_follows_mouse", Some(value.into()))
                 }
-                Preference::NotificationEnabled(value) => {
-                    (Some("notifications"), "enabled", value.map(Into::into))
+                Preference::NotificationDelivery(value) => (
+                    Some("notifications"),
+                    "delivery",
+                    value.map(|value| value.name().into()),
+                ),
+                Preference::NotificationWhenClosed(value) => {
+                    (Some("notifications"), "when_closed", Some(value.into()))
                 }
                 Preference::NotificationDelay(value) => {
                     if value.is_some_and(|value| value > 3600) {

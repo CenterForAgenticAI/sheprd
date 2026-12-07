@@ -136,6 +136,35 @@ most 20 seconds after starting the app, then exits 7. Explorer's **Open in
 Sheprd** entry, which both Windows installers add, runs this command through
 `sheprd-launcher.exe`, so no console window appears.
 
+### Demo
+
+A demo is a second Sheprd with made-up projects, terminals, and agents, in a
+profile of its own ([plan](demo-mode-plan.md)): under `<state>/demo/`, or in
+a private `/tmp/sheprd-demo-<uid>` when its socket paths would not fit there
+(`SHEPRD_DEMO_HOME` overrides both, for tests). `app.log` in the profile holds
+what the demo app printed. It
+joins a made-up herdr-core, runs no program, reads none of your sign-ins,
+settings, or ports, and leaves your own sessions alone. The app menu's **Try
+the Demo** submenu and `sheprd --demo [--preset NAME]` open one too; in the demo, the menu and the
+violet strip at the window's foot offer **Start Over** and **Exit Demo**.
+These commands run here, whether or not your own Sheprd runs.
+
+| Command | What it does |
+| --- | --- |
+| `demo [status]` | Every demo profile, newest first: whether a demo runs in it, its process, and how many journal entries it holds |
+| `demo start [--preset starter\|team\|warrior]` | Open a demo in a new profile: `starter` is one computer with two projects, an agent in a chat (ACP) and one in its terminal (CLI); `team` (the default) is three hosts with agents of eight kinds; `warrior` is eight hosts and dozens of agents. Profiles no demo runs in are removed after two minutes |
+| `demo stop` | Ask every running demo to quit. Exits 4 when none runs |
+| `demo reset [--preset NAME]` | Stop running demos and open a fresh one, of the newest demo's preset unless another is named |
+| `demo start --phone [--lan]` | Also serve the demo to the iOS and Android apps: the demo app runs its own `sheprd-remote-control` for the profile only, named for the demo's computer, with no push relay, listening on this computer only, or with `--lan` on every network interface, never advertised over Bonjour; `--lan` prints a warning that the daemon is reachable on the network until the demo closes. Its log is the profile's `remote.log` |
+| `demo pair [--simulator\|--emulator\|--device]` | Print a pairing link for the newest demo started with `--phone`, for an iOS simulator (`127.0.0.1`, the default), an Android emulator (`10.0.2.2`), or a phone on the network, and approve the phone that claims it within three minutes. For a demo started with `--lan`, any phone is approved only after you confirm in the terminal that it shows the same code On a simulator: `xcrun simctl launch DEVICE so.pen.herdr.remote -pairLink LINK`; on Android, paste the link in Pair |
+| `demo journal [--lines N]` | What the newest demo's requests would have done instead of doing it: commands run, prompts sent, keys typed, tabs saved (default 50 entries). Exits 4 when there is no demo |
+
+To drive a running demo, run any other command in its profile's environment:
+`env -i HOME=P/home XDG_STATE_HOME=P/state XDG_CONFIG_HOME=P/config sheprd
+tab list`, where `P` is the profile `demo status` prints. `just test-demo`
+does that for every panel and tab, and fails if the demo started a process or
+opened a network socket.
+
 ### The app's own tabs
 
 | Command | What it does |
@@ -153,16 +182,17 @@ Sheprd** entry, which both Windows installers add, runs this command through
 | `code open FILE[:LINE]` | A read-only code tab at a line |
 | `code edit FILE[:LINE]` | Your terminal editor, in a new pane beside yours |
 | `devices` | The Devices overview |
-| `machine [open [NAME]]` | The virtual Mac called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running; quitting Sheprd saves it (Apple silicon Macs) |
+| `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running; quitting Sheprd saves or gracefully shuts it down (Apple silicon Macs and Linux KVM hosts) |
 | `machine start NAME` | Start it without a tab, resuming it if it was saved; `machine agent` tells when it is ready |
 | `machine claim NAME [--wait S]` | Atomically reserve for the calling pane/terminal for 15 idle minutes; repeat to renew. Busy exits 6. `--wait` (1–600 seconds) retries with progress on stderr every five seconds, preserving JSON stdout |
 | `machine release NAME` | Release your own reservation when finished; another owner gets exit 6 |
-| `machine list` | Sheprd VM slots in use, total limit, and slots available, followed by each machine's reservation owner and idle seconds remaining (or unreserved), state, CPUs, memory, display, and disk use, which counts blocks shared with its image. Exits 4 when there are none |
+| `machine list` | Sheprd VM slots in use, total limit, and slots available (2 on macOS; RAM-bounded on Linux KVM), followed by each machine's reservation owner and idle seconds remaining (or unreserved), state, CPUs, memory, display, and disk use. Exits 4 when there are none |
 | `machine set NAME [--cpus N] [--memory GB] [--display fit\|WxH]` | What it boots with next, after it next shuts down |
-| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown |
+| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown (when supported by the guest/backend) |
 | `machine delete NAME` | Add a notice to review deletion in Settings and free its disk; the user confirms there |
-| `machine new NAME --from IMAGE` | Make a machine from an image: an APFS clone that takes no real space until it changes, with its own identity, so several can run at once (macOS allows 2) |
-| `machine new [NAME]` | Add a notice that the user can click to open Virtual Macs settings and confirm downloading Apple's newest macOS for this Mac (over 20 GB) and installing it on a new machine, `NAME` or `default`; it then opens with its setup guide. Exits 2 when `NAME` exists |
+| `machine new\|create NAME --from IMAGE` | Make a machine from an image: a sparse/reflink clone with its own identity so several can run at once |
+| `machine new\|create NAME --os linux\|windows\|custom [--iso PATH]` | On Linux KVM: provision a pinned Ubuntu Wayland VM (`--os linux`), a Windows 11 Secure Boot + TPM 2.0 VM (`--os windows --iso PATH`), or a Bring-Your-Own Custom QEMU VM (`--os custom`, writes editable `qemu.json`) |
+| `machine new [NAME]` | Add a notice that the user can click to open Virtual Machines settings and confirm creating a new VM (`NAME` or `default`). Exits 2 when `NAME` exists |
 | `machine image [list]` | The images machines can start from. Exits 4 when there are none |
 | `machine image save MACHINE IMAGE` | Keep a shut down machine as an image. Exits 6 while it runs or is suspended |
 | `machine image delete IMAGE` | Add a notice to review deletion in Settings; the user confirms there. Machines made from it stay |
@@ -218,7 +248,7 @@ share at least two of its keywords and were not shown yet in that chat.
 | `space closed [list] [--repo PATH] [--gone] [--merged]` | The closed spaces the window's hosts keep: the dotted Spaces rows of folders whose last tab closed, kept so they can reopen. One tab-separated line each: ID, folder state (`exists`, `gone`, or `unknown` off this computer), last pull request (`#328 merged`), branch, label, and folder; JSON has `id`, `host`, `label`, `path`, `exists`, `branch`, `repository` (the Git directory), `linked`, and `pr` (`number`, `state`, `url`); an answer too long for one message keeps the first spaces and counts the rest in `omitted`. A `--repo` naming one space's folder stands for that space's whole repository. `--repo` keeps one repository's spaces (its main checkout, its Git directory, or a space's folder; relative paths are resolved here), `--gone` those whose folder no longer exists, `--merged` those whose pull request was merged; filters narrow together. Folders are checked off the UI thread. Exits 4 when none match |
 | `space closed forget ID... \| --gone \| --merged \| --repo PATH \| --all [--dry-run]` | Forget closed spaces so their rows leave every window's sidebar: those named by ID (all must exist, else exit 5 and nothing goes), those matching every filter given, or with `--all` every one. Only the reopen entry goes: no folder, branch, or terminal is touched, which is why nothing asks to confirm, as the sidebar's Remove Project does not. `--dry-run` prints what would go. Rows of linked worktrees whose checkout was removed also go by themselves while the app runs |
 | `worktree groups` | List the local desktop’s named project groups and their IDs. JSON output includes each group’s fold state. |
-| `worktree create [BRANCH] [--backend BACKEND] [--base BRANCH] [--yes]`, `worktree open`, `worktree delete` | Open the caller's Herdr 2 new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend, and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. With `--yes`, `create` creates the worktree at once instead, without the dialog: it waits until the new checkout's workspace is kept, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with Git's refusal. Without `BRANCH` it generates one, as the dialog proposes, and without `--base` it starts where the dialog would; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer, and not with `--backend herdr`, whose worktrees only the dialog creates. Host identity follows the caller, including SSH, cloud and WSL devices |
+| `worktree create [BRANCH] [--backend BACKEND] [--base BRANCH] [--yes]`, `worktree open`, `worktree delete` | Open the caller's new-worktree, existing-checkout, or deletion dialog; the user confirms in the app. `create` works from any workspace, Herdr 1's included; `open` and `delete` from a Herdr 2 workspace. Pass `--backend herdr`, `herdr-core`, `tmux`, or `t3code` to preselect the backend (without it, the dialog offers the backend the last worktree created from it used, when the host can run it), and `--base` with a local branch or `HEAD` to preselect the commit the new branch starts from; a branch the repository lacks leaves `HEAD` chosen and says so in the dialog. With `--yes`, `create` creates the worktree at once instead, without the dialog, on any backend: Herdr 1's daemon makes a Herdr 1 worktree in the background, and Git the others. It waits until the new checkout's workspace exists, behind the caller's, and prints its host, workspace, path, and branch, or exits 1 with the refusal. Without `BRANCH` it generates one, as the dialog proposes, without `--backend` it uses the backend the dialog would offer, and without `--base` it starts where the dialog would; a setup script not yet trusted still asks. `--yes` works from a terminal on this computer. Host identity follows the caller, including SSH, cloud and WSL devices |
 | `feedback [--wait S]` | Notes the user sent your pane from pages, reviews, or terminals |
 | `checkpoint [list]` | Checkpoints of the current directory's checkout, newest first (no app needed) |
 | `checkpoint create [LABEL]` | Take one now (no app needed) |
@@ -469,7 +499,7 @@ inside a running virtual Mac through Sheprd Agent, a small app in the guest
 that answers the app over the machine's vsock device: no network, and
 nothing outside the machine can reach it. A new machine's tab shows a
 setup guide beside it that walks through what follows and checks each
-step through the agent; `machine setup NAME` or Settings > Virtual Macs >
+step through the agent; `machine setup NAME` or Settings > Virtual machines >
 Set up for agents shows it again. Every machine boots with a
 read-only disk from the app, Sheprd Agent, which shows on its desktop.
 Install the agent once by double-clicking Install Sheprd Agent.pkg there:
@@ -504,7 +534,7 @@ sheprd machine key test-1 cmd+s
 
 | Command | What it does |
 | --- | --- |
-| `remote [status]` | Whether remote control is on and its daemon runs: its port, version, the addresses it serves with network labels and daemon-host interface names, its certificate authority fingerprint, paired and connected devices, and each relay it listens on with its name, description, and tags, whether it is listening, and its round trip (`[remote] relays`, and relays Sheprd on another computer shared with it). JSON includes optional `status.address_details` keyed by origin, and `status.relays` keyed by relay with a `state` of `standby` (configured, not connected until a paired device gave its relay keys or a pairing is open; text says `standing by until a paired device uses it`), `connecting`, `listening` (with its round trip `rtt_ms` once measured), or `failed` (with its `error`), and the `name`, `description`, and `tags` its `[remote] relays` entry gives it, if any; older daemons omit them. Each relay's `token` is whether the daemon listens there with a private relay's listen token (text says `with a listen token`); it is `false` from older daemons |
+| `remote [status]` | Whether remote control is on and its daemon runs: its port, version, the addresses it serves with network labels and daemon-host interface names, its certificate authority fingerprint, paired and connected devices, and each relay it listens on with its name, description, and tags, whether it is listening, and its round trip (`[remote] relays`, and relays Sheprd on another computer shared with it). JSON includes optional `status.address_details` keyed by origin, and `status.relays` keyed by relay with a `state` of `standby` (configured, not connected until a paired device gave its relay keys or a pairing is open; text says `standing by until a paired device uses it`), `connecting`, `listening` (with its round trip `rtt_ms` once measured), or `failed` (with its `error`), and the `name`, `description`, and `tags` its `[remote] relays` entry gives it, if any; older daemons omit them. Each relay's `token` is whether the daemon listens there with a private relay's listen token (text says `with a listen token`); it is `false` from older daemons. When another process holds the port, the daemon still runs and serves phones through its relays: `status.port_held_by` names the holder (text says `Port N is held by …`), and the daemon takes the port once it frees. A stray remote control daemon of the same user serving another state directory, such as a test run, is asked to exit; any other program is left alone |
 | `remote devices` | The paired devices with their IDs, when each was last seen, whether it gets notifications, and the other machines it was paired with from here or is being paired with. JSON includes each device's optional `via` (the computer that vouched for it) and `hosts`, each with a `state` of `offered`, `allowed`, `asking`, `pending`, `paired`, or `failed`. Exits 4 when there are none |
 | `remote push-status` | How the daemon sends iPhone pushes: `off` (push relay off) or `push_relay` (through the Sheprd push relay, `push.sheprd.org`, the only way a computer sends them; a daemon from before this may say `own_key`, shown as a mode this Sheprd does not know), and how the last alert and Live Activity push went since the daemon started (`delivered`, `gone`, `limited`, `refused` with its status, `unreachable`, or `unsent`) and when, then each linked SSH or cloud host's own, asked over SSH by running its `sheprd-remote-control push-status` (nothing is installed to ask; a host without a daemon, or too old to know the verb, shows as unknown). Read-only: the push relay is turned on in Settings > Remote control, after its explanation. JSON has `enabled`, `push_relay` (the setting), `error`, `status` with `mode`, `alert`, and `live_activity` (each `at_ms` and `outcome`, absent until one went out), and `hosts` (at most 32, each `name` with its `status` or `error`, absent when no host is linked); it names no token, handle, or device. A daemon that is down or too old to answer leaves `status` null with an `error`; that alone does not say which, so `remote status` tells whether it runs |
 | `remote test-push` | Sends each paired iPhone registered for alerts one sealed test alert now, through the push relay, as the phone's own Settings > Send Test Push does, and prints one line per phone with what came of it (`delivered` means Apple took it). It only notifies the user's own phones. Exits 4 when nothing was sent (the push relay is off on the daemon, or no phone has registered for alerts) and 1 when a push failed. JSON has `mode` and `pushes`, each `device` (its name as paired) and `outcome` (`refused` adds `status`); it names no token or handle. Settings > Remote control has the same button while the push relay is on |

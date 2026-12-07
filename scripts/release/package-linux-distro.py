@@ -22,7 +22,7 @@ ARCHES = {"x86_64-unknown-linux-gnu": "amd64", "aarch64-unknown-linux-gnu": "arm
 # (nfpm packager, published extension)
 FORMATS = (("deb", "deb"), ("rpm", "rpm"), ("archlinux", "pkg.tar.zst"))
 TREE = {
-    "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd",
+    "bin/herdr-core", "bin/herdr-gpui", "bin/sheprd", "bin/sheprd-notify",
     *(f"bin/{prefix}-{helper}" for prefix in ("sheprd", "herdr")
       for helper in ("acp", "automate", "nearby", "remote-control")),
     "share/applications/org.sheprd.Sheprd.desktop",

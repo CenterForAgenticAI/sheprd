@@ -29,6 +29,7 @@ pub(crate) mod prompt;
 mod read;
 mod relay;
 mod render;
+mod share;
 mod shared_files;
 mod shortcuts;
 mod show;
@@ -99,6 +100,9 @@ pub(crate) struct State {
     pub(crate) computer: String,
     /// Streams open per device.
     pub(crate) connected: Mutex<HashMap<DeviceId, usize>>,
+    /// True when serving a demo profile; seals off real Git, host commands,
+    /// and loopback proxies.
+    pub(crate) demo: bool,
     /// Phones agents may drive, and drives waiting for them.
     pub(crate) drivers: crate::native::drive::Drivers,
     /// This computer's favorite agents, which its phones and desktops share.
@@ -127,6 +131,9 @@ pub(crate) struct State {
     /// What phones have looked at, for the badge.
     pub(crate) opened: attention::Opened,
     pub(crate) port: u16,
+    /// Who holds `port` while this daemon serves through its relays alone
+    /// (`crate::server::port`).
+    pub(crate) port_held: crate::server::port::Held,
     /// What each terminal agent last said, for its row.
     pub(crate) previews: crate::native::previews::Previews,
     pub(crate) privacy: Privacy,
@@ -298,6 +305,11 @@ pub(crate) fn router(state: Shared) -> Router {
             post(crate::native::summarize),
         )
         .route("/api/v2/chat/{pane}/title", post(crate::native::title))
+        .route(
+            "/api/v2/chat/{pane}/share",
+            get(share::overview).post(share::create),
+        )
+        .route("/api/v2/chat/{pane}/share/preview", post(share::preview))
         .route("/api/v2/chat/{pane}/show", post(show::show))
         .route("/api/v2/fleet", get(fleet::status))
         .route(
@@ -340,6 +352,7 @@ pub(crate) fn router(state: Shared) -> Router {
         .route("/api/v2/new/sources", get(crate::native::new_sources))
         .route("/api/v2/projects", post(crate::native::create_project))
         .route("/api/v2/search", get(crate::native::search))
+        .route("/api/v2/shares/{share}/stop", post(share::stop))
         .route(
             "/api/v2/shortcuts",
             get(shortcuts::get)
@@ -604,6 +617,8 @@ pub(crate) enum ApiError {
     #[error(transparent)]
     Push(#[from] crate::push::Error),
     #[error(transparent)]
+    Share(#[from] share::Error),
+    #[error(transparent)]
     SharedRelays(#[from] crate::relay::shared::Error),
     #[error(transparent)]
     Source(#[from] crate::native::SourceError),
@@ -626,6 +641,7 @@ impl IntoResponse for ApiError {
             Self::Changes(error) => error.status(),
             Self::GitHub(error) => error.status(),
             Self::Project(error) => error.status(),
+            Self::Share(error) => error.status(),
             Self::Source(error) => error.status(),
             Self::TooManyStreams => StatusCode::TOO_MANY_REQUESTS,
             Self::NotFound => StatusCode::NOT_FOUND,

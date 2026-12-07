@@ -35,6 +35,7 @@ rsvg-convert -w 1024 -h 1024 assets/icons/sheprd-avatar.svg \
 | `Sheprd{,-worktree}.car` | macOS 26+ Icon Composer catalogs |
 | `Sheprd{,-worktree}.ico` | Windows executable / installer icons |
 | `sheprd-worktree-1024.png`, `sheprd-square-worktree-1024.png` | Development About / square exports |
+| `Sheprd-demo.icns`, `sheprd-demo-1024.png` | The demo app's Dock icon and About image (`sheprd --demo`), on violet `#8b7bff` → `#4b3bc4`; `swift scripts/generate-icons.swift demo` renders only these |
 | `windows/wizard{-small,}-*.png` | Inno Setup page artwork |
 
 Worktree builds use a visibly distinct berry-red gradient (`#df4b62` →

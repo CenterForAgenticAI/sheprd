@@ -15,6 +15,7 @@ mod adopt;
 mod agent_row;
 mod asks;
 mod attention;
+mod births;
 mod checkouts;
 mod commands;
 mod context;
@@ -404,6 +405,8 @@ pub(crate) struct CoreTerminals {
     /// Terminals labelled for a workspace that were put in a tab, so each
     /// is put in one only once.
     adopted: std::collections::HashSet<TerminalId>,
+    /// When the linked worktrees of this computer's repositories were made.
+    births: births::Poller,
     /// The Git checkout of each kept workspace's folder and of the shown
     /// pane's.
     checkouts: checkouts::Checkouts,
@@ -562,6 +565,11 @@ impl CoreTerminals {
         self.tabs
             .get_mut(&tab)
             .is_some_and(|shown| shown.activate(terminal))
+    }
+
+    /// Whether this computer's core was listed yet.
+    pub(crate) fn core_listed(&self) -> bool {
+        self.infos.read_at().is_some()
     }
 
     /// The tab whose panes hold `terminal` of this computer's core, among
@@ -830,6 +838,7 @@ impl SheprdWindow {
             }
         }
         self.poll_core_fallback(cx);
+        self.open_demo_once(window, cx);
         self.refresh_core_looks(cx);
         // The stand-in shell rings only while its workspace is shown, as a
         // tab does; its clipboard writes land either way.

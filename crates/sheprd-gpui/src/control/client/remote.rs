@@ -208,6 +208,12 @@ fn status_text(enabled: bool, status: Option<&Status>, error: Option<&str>) -> S
         ),
         format!("Chats: {}", status.chats),
     ];
+    if let Some(holder) = &status.port_held_by {
+        lines.push(format!(
+            "Port {} is held by {holder}: phones reach this computer through its relays until it frees",
+            status.port
+        ));
+    }
     if !status.herdr {
         lines.push("Herdr is not running on this computer".to_owned());
     }

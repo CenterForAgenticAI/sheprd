@@ -2,7 +2,7 @@
 //!
 //! Each machine or image folder may hold `guest.json`. Folders created before
 //! this file existed lack it and continue to mean an Apple macOS ARM64 guest.
-#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#![cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
 
 use super::{Error, Result};
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,59 @@ impl ImageIdentity {
     }
 }
 
+/// Guest profile used by the Linux QEMU/KVM backend.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum KvmProfile {
+    Custom,
+    #[default]
+    LinuxDesktop,
+    Windows,
+}
+
+/// Host-to-guest transport used to reach `sheprd-machine-agent` on Linux KVM.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum AgentTransport {
+    None,
+    Tcp {
+        guest_port: u16,
+        /// Per-machine shared secret (at least 32 printable ASCII chars) sent
+        /// on every framed request over the loopback TCP forward so other local
+        /// processes or sibling SLIRP VMs cannot drive the guest.
+        auth_token: String,
+    },
+    #[default]
+    VirtioSerial,
+    Vsock,
+}
+
+impl AgentTransport {
+    /// Minimum required length for a TCP agent authentication token.
+    pub(crate) const MIN_AUTH_TOKEN_LEN: usize = 32;
+
+    /// Validates that a TCP transport carries a strong printable auth token.
+    pub(crate) fn validate(&self) -> std::result::Result<(), &'static str> {
+        if let Self::Tcp {
+            guest_port,
+            auth_token,
+        } = self
+        {
+            if *guest_port == 0 {
+                return Err("tcp agent guest_port must be non-zero");
+            }
+            if auth_token.len() < Self::MIN_AUTH_TOKEN_LEN
+                || !auth_token.bytes().all(|b| b.is_ascii_graphic())
+            {
+                return Err(
+                    "tcp agent transport requires an auth_token of at least 32 printable ASCII characters",
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Versioned backend-specific boot metadata stored inside `guest.json`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -52,6 +105,18 @@ pub(crate) enum BootMetadata {
         /// Whether to attach a virtio serial console (`hvc0`).
         #[serde(default)]
         serial_console: bool,
+    },
+    LinuxKvm {
+        #[serde(default)]
+        profile: KvmProfile,
+        #[serde(default)]
+        serial_console: bool,
+        #[serde(default)]
+        tpm: bool,
+        #[serde(default)]
+        secure_boot: bool,
+        #[serde(default)]
+        agent_transport: AgentTransport,
     },
 }
 
@@ -90,6 +155,7 @@ impl GuestMetadata {
     }
 
     /// Metadata for an ARM64 Linux EFI guest on Apple Virtualization.framework.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn linux_apple_efi(image: Option<ImageIdentity>, serial_console: bool) -> Self {
         Self {
             version: METADATA_VERSION,
@@ -100,11 +166,74 @@ impl GuestMetadata {
         }
     }
 
+    /// Metadata for a Linux desktop guest on Linux QEMU/KVM.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn linux_kvm(
+        arch: GuestArch,
+        image: Option<ImageIdentity>,
+        serial_console: bool,
+    ) -> Self {
+        Self {
+            version: METADATA_VERSION,
+            os: GuestOs::Linux,
+            arch,
+            image,
+            boot: BootMetadata::LinuxKvm {
+                profile: KvmProfile::LinuxDesktop,
+                serial_console,
+                tpm: false,
+                secure_boot: false,
+                agent_transport: AgentTransport::VirtioSerial,
+            },
+        }
+    }
+
+    /// Metadata for a Windows 11 guest on Linux QEMU/KVM (Secure Boot + TPM 2.0).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn windows_kvm(arch: GuestArch, image: Option<ImageIdentity>) -> Self {
+        Self {
+            version: METADATA_VERSION,
+            os: GuestOs::Windows,
+            arch,
+            image,
+            boot: BootMetadata::LinuxKvm {
+                profile: KvmProfile::Windows,
+                serial_console: false,
+                tpm: true,
+                secure_boot: true,
+                agent_transport: AgentTransport::VirtioSerial,
+            },
+        }
+    }
+
+    /// Metadata for a user-configured Custom QEMU/KVM guest (`qemu.json`).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn custom_kvm(arch: GuestArch, agent_transport: AgentTransport) -> Self {
+        Self {
+            version: METADATA_VERSION,
+            os: GuestOs::Custom,
+            arch,
+            image: None,
+            boot: BootMetadata::LinuxKvm {
+                profile: KvmProfile::Custom,
+                serial_console: false,
+                tpm: false,
+                secure_boot: false,
+                agent_transport,
+            },
+        }
+    }
+
     /// Lifecycle and display capabilities supported for this guest/backend pair.
     pub(crate) fn capabilities(&self) -> MachineCapabilities {
-        match self.boot {
+        match &self.boot {
             BootMetadata::AppleMacos => MachineCapabilities::macos(),
             BootMetadata::AppleLinuxEfi { .. } => MachineCapabilities::linux_apple(),
+            BootMetadata::LinuxKvm { profile, .. } => match profile {
+                KvmProfile::LinuxDesktop => MachineCapabilities::linux_kvm(),
+                KvmProfile::Windows => MachineCapabilities::windows_kvm(),
+                KvmProfile::Custom => MachineCapabilities::custom_kvm(),
+            },
         }
     }
 
@@ -124,11 +253,42 @@ impl GuestMetadata {
             (&self.os, &self.boot),
             (GuestOs::Macos, BootMetadata::AppleMacos)
                 | (GuestOs::Linux, BootMetadata::AppleLinuxEfi { .. })
+                | (
+                    GuestOs::Linux,
+                    BootMetadata::LinuxKvm {
+                        profile: KvmProfile::LinuxDesktop,
+                        ..
+                    }
+                )
+                | (
+                    GuestOs::Windows,
+                    BootMetadata::LinuxKvm {
+                        profile: KvmProfile::Windows,
+                        ..
+                    }
+                )
+                | (
+                    GuestOs::Custom,
+                    BootMetadata::LinuxKvm {
+                        profile: KvmProfile::Custom,
+                        ..
+                    }
+                )
         );
         if !consistent {
             return Err(Error::InvalidMetadata {
                 path: path.to_owned(),
                 reason: format!("guest os `{}` does not match boot metadata", self.os), // i18n: data
+            });
+        }
+        if let BootMetadata::LinuxKvm {
+            agent_transport, ..
+        } = &self.boot
+            && let Err(reason) = agent_transport.validate()
+        {
+            return Err(Error::InvalidMetadata {
+                path: path.to_owned(),
+                reason: reason.to_owned(),
             });
         }
         Ok(())

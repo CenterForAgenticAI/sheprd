@@ -62,6 +62,8 @@ class ReleaseTests(unittest.TestCase):
         remote_control.write_bytes(b"remote control daemon")
         automate = self.work / "sheprd-automate"
         automate.write_bytes(b"automation daemon")
+        notify = self.work / "sheprd-notify"
+        notify.write_bytes(b"notification daemon")
         nearby = self.work / "sheprd-nearby"
         nearby.write_bytes(b"bluetooth helper")
         core = self.work / "herdr-core"
@@ -77,7 +79,7 @@ class ReleaseTests(unittest.TestCase):
                     self.assertEqual(set(files), {base + p for p in [
                         "bin/sheprd", "bin/sheprd-acp", "bin/sheprd-remote-control", "bin/sheprd-automate",
                         "bin/herdr-acp", "bin/herdr-remote-control", "bin/herdr-automate", "bin/herdr-nearby",
-                        "bin/sheprd-nearby",
+                        "bin/sheprd-nearby", "bin/sheprd-notify",
                         "bin/herdr-core",
                         "share/applications/org.sheprd.Sheprd.desktop",
                         "share/icons/hicolor/scalable/apps/sheprd.svg",
@@ -106,6 +108,9 @@ class ReleaseTests(unittest.TestCase):
                                      remote_control.read_bytes())
                     self.assertEqual(files[base + "bin/sheprd-automate"].mode & 0o777, 0o755)
                     self.assertEqual(archive.extractfile(base + "bin/sheprd-automate").read(), automate.read_bytes())
+                    # sheprd-notify is newer than the rename: no legacy copy.
+                    self.assertEqual(files[base + "bin/sheprd-notify"].mode & 0o777, 0o755)
+                    self.assertEqual(archive.extractfile(base + "bin/sheprd-notify").read(), notify.read_bytes())
                     self.assertEqual(files[base + "bin/sheprd-nearby"].mode & 0o777, 0o755)
                     self.assertEqual(archive.extractfile(base + "bin/sheprd-nearby").read(), nearby.read_bytes())
                     self.assertEqual(files[base + "bin/herdr-core"].mode & 0o777, 0o755)
@@ -150,6 +155,11 @@ class ReleaseTests(unittest.TestCase):
                                  self.notices, success=False)
         self.assertIn("A sheprd-automate beside the binary required", result.stderr)
         automate.write_bytes(b"automation daemon")
+        notify.unlink()
+        result = self.run_script("package-linux.sh", "20260920.3", "x86_64-unknown-linux-gnu", binary, self.work,
+                                 self.notices, success=False)
+        self.assertIn("A sheprd-notify beside the binary required", result.stderr)
+        notify.write_bytes(b"notification daemon")
         nearby.unlink()
         result = self.run_script("package-linux.sh", "20260920.3", "x86_64-unknown-linux-gnu", binary, self.work,
                                  self.notices, success=False)
@@ -182,6 +192,8 @@ class ReleaseTests(unittest.TestCase):
         remote_control.write_bytes(b"remote control daemon")
         automate = self.work / "sheprd-automate.exe"
         automate.write_bytes(b"automation daemon")
+        notify = self.work / "sheprd-notify.exe"
+        notify.write_bytes(b"notification daemon")
         nearby = self.work / "sheprd-nearby.exe"
         nearby.write_bytes(b"bluetooth helper")
         core = self.work / "herdr-core.exe"
@@ -195,8 +207,8 @@ class ReleaseTests(unittest.TestCase):
         with zipfile.ZipFile(output) as archive:
             self.assertIsNone(archive.testzip())
             self.assertEqual(set(archive.namelist()), {base + p for p in [
-                "sheprd.exe", "sheprd-launcher.exe", "sheprd-acp.exe", "sheprd-remote-control.exe", "sheprd-automate.exe", "sheprd-nearby.exe", "herdr-core.exe",
-                "herdr-gpui.exe", "herdr-gpui-launcher.exe", "herdr-acp.exe", "herdr-remote-control.exe", "herdr-automate.exe", "herdr-nearby.exe",
+                "sheprd.exe", "sheprd-launcher.exe", "sheprd-acp.exe", "sheprd-remote-control.exe", "sheprd-automate.exe", "sheprd-notify.exe", "sheprd-nearby.exe",
+                "herdr-core.exe", "herdr-gpui.exe", "herdr-gpui-launcher.exe", "herdr-acp.exe", "herdr-remote-control.exe", "herdr-automate.exe", "herdr-nearby.exe",
                 "licenses/LICENSE", "licenses/NOTICE", "licenses/LICENSE-octicons",
                 "licenses/LICENSE-APACHE", "licenses/NOTICE.md", "licenses/SOUND-NOTICE.md",
                 "licenses/THIRD-PARTY-NOTICES.txt", "licenses/HERDR-CORE-LICENSES.txt",
@@ -212,6 +224,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual(archive.read(base + "sheprd-acp.exe"), acp.read_bytes())
             self.assertEqual(archive.read(base + "sheprd-remote-control.exe"), remote_control.read_bytes())
             self.assertEqual(archive.read(base + "sheprd-automate.exe"), automate.read_bytes())
+            self.assertEqual(archive.read(base + "sheprd-notify.exe"), notify.read_bytes())
             self.assertEqual(archive.read(base + "sheprd-nearby.exe"), nearby.read_bytes())
             self.assertEqual(archive.read(base + "herdr-core.exe"), core.read_bytes())
             self.assertEqual(archive.read(base + "licenses/HERDR-CORE-LICENSES.txt"), core_licenses.read_bytes())
@@ -243,6 +256,10 @@ class ReleaseTests(unittest.TestCase):
         result = self.run_windows("20260920.3", target, binary, launcher, self.work, self.notices, success=False)
         self.assertIn("A sheprd-automate.exe beside the binary required", result.stderr)
         automate.write_bytes(b"automation daemon")
+        notify.unlink()
+        result = self.run_windows("20260920.3", target, binary, launcher, self.work, self.notices, success=False)
+        self.assertIn("A sheprd-notify.exe beside the binary required", result.stderr)
+        notify.write_bytes(b"notification daemon")
         nearby.unlink()
         result = self.run_windows("20260920.3", target, binary, launcher, self.work, self.notices, success=False)
         self.assertIn("A sheprd-nearby.exe beside the binary required", result.stderr)
@@ -305,7 +322,7 @@ class ReleaseTests(unittest.TestCase):
     def macos_builds(self, arm_worktree=False, intel_worktree=False):
         """Each architecture's build folder, as the build leaves it:
         herdr-gpui and the sheprd-acp, sheprd-remote-control, sheprd-automate,
-        the Swift sheprd-nearby, and fetched herdr-core and its notices beside
+        sheprd-notify, the Swift sheprd-nearby, and fetched herdr-core and its notices beside
         it, in a folder
         the mock lipo reads the architecture from."""
         binaries = []
@@ -316,6 +333,7 @@ class ReleaseTests(unittest.TestCase):
             (folder / "sheprd-acp").write_bytes(b"chat program")
             (folder / "sheprd-remote-control").write_bytes(b"remote control daemon")
             (folder / "sheprd-automate").write_bytes(b"automation daemon")
+            (folder / "sheprd-notify").write_bytes(b"notification daemon")
             (folder / "sheprd-nearby").write_bytes(b"bluetooth helper")
             (folder / "herdr-core").write_bytes(b"herdr-core daemon")
             (folder / "herdr-core-licenses.txt").write_bytes(b"herdr-core notices")
@@ -329,7 +347,8 @@ class ReleaseTests(unittest.TestCase):
         app = self.work / "Sheprd.app"
         self.assertEqual({str(p.relative_to(app)) for p in app.rglob("*") if p.is_file()}, {
             "Contents/MacOS/sheprd", "Contents/MacOS/sheprd-acp", "Contents/MacOS/sheprd-remote-control",
-            "Contents/MacOS/sheprd-automate", "Contents/MacOS/sheprd-nearby", "Contents/MacOS/herdr-core",
+            "Contents/MacOS/sheprd-automate", "Contents/MacOS/sheprd-notify", "Contents/MacOS/sheprd-nearby",
+            "Contents/MacOS/herdr-core",
             "Contents/MacOS/herdr-acp", "Contents/MacOS/herdr-remote-control",
             "Contents/MacOS/herdr-automate", "Contents/MacOS/herdr-nearby",
             "Contents/Info.plist", "Contents/Resources/Sheprd.icns",
@@ -346,6 +365,8 @@ class ReleaseTests(unittest.TestCase):
         for helper in ("acp", "remote-control", "automate", "nearby"):
             self.assertEqual((app / f"Contents/MacOS/herdr-{helper}").read_bytes(),
                              (app / f"Contents/MacOS/sheprd-{helper}").read_bytes())
+        # sheprd-notify is newer than the rename: no legacy copy.
+        self.assertFalse((app / "Contents/MacOS/herdr-notify").exists())
         self.assertEqual((app / "Contents/Resources/HERDR-CORE-LICENSES.txt").read_bytes(), b"herdr-core notices")
         self.assertEqual((app / "Contents/Resources/Sheprd.icns").read_bytes(), (ROOT / "assets/icons/Sheprd.icns").read_bytes())
         self.assertEqual((app / "Contents/Resources/Assets.car").read_bytes(), (ROOT / "assets/icons/Sheprd.car").read_bytes())
@@ -355,7 +376,8 @@ class ReleaseTests(unittest.TestCase):
 
     def test_assembly_requires_each_companion_beside_each_binary(self):
         self.mock_tools()
-        for companion in ("sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-nearby", "herdr-core"):
+        for companion in ("sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-notify", "sheprd-nearby",
+                          "herdr-core"):
             with self.subTest(companion=companion):
                 arm, intel = self.macos_builds()
                 (intel.parent / companion).unlink()
@@ -420,6 +442,7 @@ class ReleaseTests(unittest.TestCase):
         (app / "Contents/MacOS/sheprd-acp").write_text("never run")
         (app / "Contents/MacOS/sheprd-remote-control").write_text("never run")
         (app / "Contents/MacOS/sheprd-automate").write_text("never run")
+        (app / "Contents/MacOS/sheprd-notify").write_text("never run")
         (app / "Contents/MacOS/sheprd-nearby").write_text("never run")
         (app / "Contents/MacOS/herdr-core").write_text("never run")
         for helper in ("acp", "remote-control", "automate", "nearby"):
@@ -477,6 +500,7 @@ class ReleaseTests(unittest.TestCase):
         (app / "Contents/MacOS/sheprd-acp").write_text("never run")
         (app / "Contents/MacOS/sheprd-remote-control").write_text("never run")
         (app / "Contents/MacOS/sheprd-automate").write_text("never run")
+        (app / "Contents/MacOS/sheprd-notify").write_text("never run")
         (app / "Contents/MacOS/sheprd-nearby").write_text("never run")
         (app / "Contents/MacOS/herdr-core").write_text("never run")
         for helper in ("acp", "remote-control", "automate", "nearby"):
@@ -547,10 +571,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertTrue(any(c[-1].endswith("/Contents/MacOS/sheprd") for c in signs))
         self.assertTrue(any(c[-1].endswith("/Sheprd.app") for c in signs))
         # The nested sheprd-acp, sheprd-remote-control, sheprd-automate,
-        # sheprd-nearby, and herdr-core are signed before the app seals it,
-        # without the app's entitlements.
+        # sheprd-notify, sheprd-nearby, and herdr-core are signed before the
+        # app seals it, without the app's entitlements.
         targets = [c[-1].rsplit("/", 1)[-1] for c in signs]
-        for nested in ("sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-nearby", "herdr-core"):
+        for nested in ("sheprd-acp", "sheprd-remote-control", "sheprd-automate", "sheprd-notify", "sheprd-nearby",
+                       "herdr-core"):
             self.assertLess(targets.index(nested), targets.index("Sheprd.app"))
             self.assertFalse(any("--entitlements" in c for c in signs if c[-1].endswith(f"/{nested}")))
         self.assertTrue(all("--timestamp" in c for c in signs))

@@ -292,5 +292,6 @@ pub(crate) fn address(target: &ConnectTarget) -> String {
         ConnectTarget::Wsl { distro, .. } => {
             fl!("devices-overview-wsl", distro = distro.as_str())
         }
+        ConnectTarget::Demo { host } => fl!("devices-overview-demo", host = host.as_str()),
     }
 }

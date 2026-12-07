@@ -193,3 +193,37 @@ fn an_empty_activity_list_is_left_out_of_a_snapshot() {
         serde_json::from_value(serde_json::to_value(&transcript).unwrap()).unwrap();
     assert_eq!(round, transcript);
 }
+
+#[test]
+fn work_still_running_counts_only_while_the_agent_can_report_its_end() {
+    let mut transcript = Transcript::new("Claude");
+    record(
+        &mut transcript,
+        activity("shell", ActivityKind::Shell, ActivityState::Running),
+    )
+    .unwrap();
+    transcript.status = Status::Idle;
+    assert_eq!(
+        transcript.still_running(),
+        1,
+        "the turn ended, the shell runs on"
+    );
+    transcript.status = Status::Working;
+    assert_eq!(transcript.still_running(), 1);
+    transcript.status = Status::Exited {
+        message: "gone".to_owned(),
+        restarts: false,
+    };
+    assert_eq!(
+        transcript.still_running(),
+        0,
+        "an exited agent never reports it"
+    );
+    transcript.status = Status::Idle;
+    record(
+        &mut transcript,
+        activity("shell", ActivityKind::Shell, ActivityState::Finished),
+    )
+    .unwrap();
+    assert_eq!(transcript.still_running(), 0);
+}

@@ -11,6 +11,7 @@ pub(crate) mod live;
 mod notifier;
 pub(crate) use notifier::forget;
 mod options;
+pub(crate) mod port;
 pub(crate) mod watchdog;
 
 pub use crate::push::Privacy;
@@ -117,6 +118,12 @@ fn target_nofile(current: Option<u64>, maximum: Option<u64>, desired: u64) -> Op
 /// filling the log. Sheprd stops the other one and starts the service when
 /// it restarts or updates the daemon.
 pub async fn run(options: Options) -> Result<()> {
+    if options.demo {
+        // Seal this child process just like the demo app: no login-shell
+        // probes and no external programs (Git, SSH, gh, or agent binaries).
+        sheprd_client::login_env::isolate();
+        sheprd_client::seal_commands(Vec::new());
+    }
     std::fs::create_dir_all(&options.state_dir)?;
     if wait_while_serving(&options.state_dir).await {
         tracing::warn!(
@@ -154,10 +161,13 @@ pub async fn run(options: Options) -> Result<()> {
         .and_then(|vapid| Sender::new(vapid, PUSH_SUBJECT))
         .ok();
     let mut auth = Auth::load(&options.state_dir, Limits::default())?;
-    // Desktops paired over Bluetooth log in over SSH through the relays.
-    match crate::ssh_access::SshAccess::of_user() {
-        Ok(access) => auth.set_ssh_access(access),
-        Err(error) => tracing::info!(error = %error, "desktops cannot be let in over SSH"),
+    // Desktops paired over Bluetooth log in over SSH through the relays;
+    // demo mode never inspects SSH host keys or authorized_keys.
+    if !options.demo {
+        match crate::ssh_access::SshAccess::of_user() {
+            Ok(access) => auth.set_ssh_access(access),
+            Err(error) => tracing::info!(error = %error, "desktops cannot be let in over SSH"),
+        }
     }
     let apps = auth.apps();
     let apns = crate::apns::Delivery::new(options.push_relay)?;
@@ -223,17 +233,22 @@ pub async fn run(options: Options) -> Result<()> {
         authority,
         changes: Default::default(),
         creations: Default::default(),
-        computer: options::computer_name(),
+        computer: options.name.clone().unwrap_or_else(options::computer_name),
         connected: Mutex::new(HashMap::new()),
+        demo: options.demo,
         drivers: Default::default(),
         labels: web::labels::Labels::load(&options.state_dir),
         favorites: web::Favorites::load(crate::app::favorites::file(&options.state_dir)),
         fingerprint,
         fleet,
-        github: crate::native::changes::github::Reader::new(options.github_cli),
+        github: crate::native::changes::github::Reader::new(options.github_cli && !options.demo),
         hub,
         lending: crate::native::github::Lending::new(
-            options.github_hosts.clone(),
+            if options.demo {
+                Vec::new()
+            } else {
+                options.github_hosts.clone()
+            },
             sheprd_github::cli::token_for,
         ),
         live_activities: options.live_activities,
@@ -244,6 +259,7 @@ pub async fn run(options: Options) -> Result<()> {
         near: Mutex::default(),
         opened: web::attention::Opened::load(crate::app::read::file(&options.state_dir)),
         port: options.port,
+        port_held: Default::default(),
         previews: Default::default(),
         privacy: options.privacy,
         pull_requests,
@@ -262,9 +278,34 @@ pub async fn run(options: Options) -> Result<()> {
         uploads: web::Uploads::new(&options.state_dir),
     });
     remember_origins(&state);
-    // The port first: a second daemon fails here before it touches the
-    // first one's control socket.
-    let tcp = listener::bind(options.bind, options.port)?;
+    // The port first: a second daemon on this state fails here before it
+    // touches the first one's control socket. Anything else holding it
+    // leaves this daemon serving through its relays until the port frees.
+    let tcp = match listener::bind(options.bind, options.port) {
+        Ok(tcp) => Some(tcp),
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            let (port, own) = (options.port, options.state_dir.clone());
+            let holder = tokio::task::spawn_blocking(move || port::holder(port, &own))
+                .await
+                .ok()
+                .flatten();
+            if holder
+                .as_ref()
+                .is_some_and(|holder| holder.kind == port::Kind::Same)
+            {
+                return Err(error.into());
+            }
+            let named =
+                holder.map_or_else(|| "another process".to_owned(), |holder| holder.describe());
+            tracing::warn!(port = options.port, holder = %named, "the HTTPS port is held; serving through relays until it frees");
+            *state
+                .port_held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(named);
+            None
+        }
+        Err(error) => return Err(error.into()),
+    };
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         port = options.port,
@@ -272,6 +313,10 @@ pub async fn run(options: Options) -> Result<()> {
     );
     let (stop, stopped) = watch::channel(false);
     let control_alive = control::serve(&options.state_dir, state.clone(), stop.clone())?;
+    #[cfg(unix)]
+    if options.exit_with_parent {
+        tokio::spawn(exit_with_parent(stop.clone()));
+    }
     // Only once this daemon owns the port and the control socket: a second
     // copy started on the same state must not delete the first one's
     // pictures.
@@ -286,11 +331,15 @@ pub async fn run(options: Options) -> Result<()> {
     }
     tokio::spawn(web::follow_favorite_boot(state.clone()));
     tokio::spawn(web::attention::keep(state.clone()));
-    tokio::spawn(crate::native::github::checkouts::follow(state.clone()));
+    if !options.demo {
+        tokio::spawn(crate::native::github::checkouts::follow(state.clone()));
+    }
     tokio::spawn(crate::native::previews::follow(state.clone()));
-    tokio::spawn(crate::native::github::follow_gh_hosts(state.clone()));
-    if state.github.enabled() {
-        tokio::spawn(crate::native::changes::github::badges(state.clone()));
+    if !options.demo {
+        tokio::spawn(crate::native::github::follow_gh_hosts(state.clone()));
+        if state.github.enabled() {
+            tokio::spawn(crate::native::changes::github::badges(state.clone()));
+        }
     }
     // A user's certificate lists fixed names; only the daemon's own follows
     // the computer's addresses.
@@ -326,7 +375,17 @@ pub async fn run(options: Options) -> Result<()> {
     }
     let app = router.into_make_service_with_connect_info::<web::Peer>();
     let mut shutdown = stopped.clone();
-    let https_listener = listener::TlsListener::new(tcp, config, resolver);
+    let local = std::net::SocketAddr::new(bind, options.port);
+    let ready: std::pin::Pin<Box<dyn Future<Output = tokio::net::TcpListener> + Send>> = match tcp {
+        Some(tcp) => Box::pin(async move { tcp }),
+        None => Box::pin(port::wait(
+            bind,
+            options.port,
+            options.state_dir.clone(),
+            state.port_held.clone(),
+        )),
+    };
+    let https_listener = listener::TlsListener::new(ready, local, config, resolver);
     let https_alive = https_listener.alive();
     let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watchdog = watchdog::start(
@@ -525,3 +584,19 @@ fn colon_hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests;
+
+/// Stops the daemon once the process that started it is gone, as its
+/// parent changes then: a daemon an app runs as its own child (Sheprd's
+/// demo) never outlives a crash or a kill of that app.
+#[cfg(unix)]
+async fn exit_with_parent(stop: watch::Sender<bool>) {
+    let parent = rustix::process::getppid();
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if rustix::process::getppid() != parent {
+            tracing::info!("The process that started the daemon is gone; stopping");
+            stop.send_replace(true);
+            return;
+        }
+    }
+}

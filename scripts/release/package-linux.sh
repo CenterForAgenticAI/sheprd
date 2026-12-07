@@ -8,10 +8,11 @@ case $2 in x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu) ;; *) fail 'Unsup
 [[ -f $5 && -s $5 ]] || fail 'Nonempty third-party notices file required'
 # The app starts chats with the sheprd-acp beside its executable, runs the
 # sheprd-remote-control beside it as a user service, runs automations in the
-# sheprd-automate there, starts sheprd-nearby for nearby pairing and presence
+# sheprd-automate there, posts notifications while it is closed through the
+# sheprd-notify there, starts sheprd-nearby for nearby pairing and presence
 # over Bluetooth, and runs Herdr 2 terminals in the herdr-core there; the
-# build leaves all five beside sheprd (herdr-core fetched pinned).
-companions=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-nearby herdr-core)
+# build leaves all six beside sheprd (herdr-core fetched pinned).
+companions=(sheprd-acp sheprd-remote-control sheprd-automate sheprd-notify sheprd-nearby herdr-core)
 for companion in "${companions[@]}"; do
     [[ -f $(dirname -- "$3")/$companion ]] || fail "A $companion beside the binary required"
 done
@@ -39,7 +40,8 @@ ln -s sheprd "$root/bin/herdr-gpui"
 for companion in "${companions[@]}"; do
     cp "$(dirname -- "$3")/$companion" "$root/bin/$companion"
     chmod 755 "$root/bin/$companion"
-    if [[ $companion == sheprd-* ]]; then
+    # sheprd-notify is newer than the rename, so it has no legacy name.
+    if [[ $companion == sheprd-* && $companion != sheprd-notify ]]; then
         cp "$root/bin/$companion" "$root/bin/herdr-${companion#sheprd-}"
         chmod 755 "$root/bin/herdr-${companion#sheprd-}"
     fi

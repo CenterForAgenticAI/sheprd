@@ -242,9 +242,17 @@ public struct Home: Codable, Hashable, Sendable {
         /// When the latest turn ended; absent from older computers.
         public var lastTurnEndedMs: UInt64?
         public var usagePercent: Int?
+        /// Work the agent started that runs on past its turn, such as a
+        /// background shell; absent when none runs, and from older
+        /// computers.
+        public var running: Int? = nil
+
+        /// Something the agent started still runs, though its turn may
+        /// have ended: the row keeps its working mark until it ends.
+        public var stillRunning: Bool { (running ?? 0) > 0 }
 
         enum CodingKeys: String, CodingKey {
-            case connected, status, question, questions
+            case connected, status, question, questions, running
             case lastText = "last_text"
             case firstPrompt = "first_prompt"
             case rowSummary = "row_summary"
@@ -304,6 +312,9 @@ public struct Home: Codable, Hashable, Sendable {
             /// Herdr does not say, as Herdr 1 does not, and from older
             /// computers.
             public var job: Job? = nil
+            /// Whether this pane runs an agent whose conversation opens as a
+            /// read-only chat; absent from older computers.
+            public var transcript: Bool? = nil
             public var id: String { pane }
         }
 
@@ -377,6 +388,14 @@ public struct Home: Codable, Hashable, Sendable {
         /// first.
         public var agentPane: Pane? {
             agent?.pane.flatMap { pane in panes.first { $0.pane == pane } } ?? firstPane
+        }
+
+        /// Whether `pane` in this tab runs an agent whose conversation opens
+        /// as a read-only chat (either the tab's primary agent or a sibling
+        /// split pane reported with `transcript: true`).
+        public func opensAsChat(pane: String) -> Bool {
+            if let agent, agent.pane == pane, agent.opensAsChat { return true }
+            return panes.first { $0.pane == pane }?.transcript == true
         }
     }
 

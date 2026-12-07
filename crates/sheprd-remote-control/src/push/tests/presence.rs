@@ -18,6 +18,7 @@ fn notification(pane: &str, body: &str) -> Notification {
         pr: None,
         tag: format!("chat-{pane}"),
         title: "t".to_owned(),
+        transcript: false,
         urgency: Urgency::High,
         wizz: false,
     }

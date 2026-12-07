@@ -598,6 +598,11 @@ pub struct Status {
     pub version: String,
     /// The port HTTPS listens on.
     pub port: u16,
+    /// Who holds `port` while the daemon serves phones through its relays
+    /// alone, until the port frees; absent when it has the port, or the
+    /// daemon is older.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port_held_by: Option<String>,
     /// Every `https://` origin the certificate covers, Tailscale first, then LAN.
     pub addresses: Vec<String>,
     /// SHA-256 of the certificate authority, colon-separated hex.
