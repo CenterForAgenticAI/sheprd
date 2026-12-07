@@ -35,6 +35,7 @@ final class ServerDeployModel {
 
     private var deployTask: Task<Void, Never>?
     private var deployGeneration: UInt64 = 0
+    private var accountGeneration: UInt64 = 0
     private var timerTask: Task<Void, Never>?
     private var authAnchor: WebAuthAnchor?
     private let client = DigitalOceanClient()
@@ -72,66 +73,98 @@ final class ServerDeployModel {
     /// Launches in-app DigitalOcean OAuth 2.0 PKCE sign-in via `ASWebAuthenticationSession`.
     func signInWithDigitalOcean() async {
         guard !signingIn, !isDeploying else { return }
+        accountGeneration &+= 1
+        let gen = accountGeneration
         signingIn = true
         errorMessage = nil
         do {
             let authRequest = try await oauth.beginAuthorization()
+            guard accountGeneration == gen else { return }
             let callbackURL = try await runWebAuthSession(url: authRequest.authorizeURL)
+            guard accountGeneration == gen else { return }
             let code = try DigitalOceanOAuth.parseCallback(url: callbackURL, expectedState: authRequest.state)
             let tokens = try await oauth.exchangeCode(request: authRequest, code: code)
+            guard accountGeneration == gen else { return }
             let auth = DigitalOceanStoredAuth.oauth(tokens)
             persistAuth(auth)
             storedAuth = auth
             token = ""
             loadingCatalog = true
             let loaded = try await client.fetchCatalog(token: tokens.accessToken)
+            guard accountGeneration == gen else { return }
             applyCatalog(loaded)
         } catch let err as ASWebAuthenticationSessionError where err.code == .canceledLogin {
             // User dismissed the in-app auth sheet.
+        } catch is CancellationError {
+            // Account state changed while sign-in was in flight.
         } catch {
-            errorMessage = error.localizedDescription
+            if accountGeneration == gen {
+                errorMessage = error.localizedDescription
+            }
         }
-        loadingCatalog = false
-        signingIn = false
-        authAnchor = nil
+        if accountGeneration == gen {
+            loadingCatalog = false
+            signingIn = false
+            authAnchor = nil
+        }
     }
 
     func saveTokenAndRefresh() async {
+        accountGeneration &+= 1
+        let gen = accountGeneration
         errorMessage = nil
         do {
             let cleaned = try DigitalOceanClient.cleanToken(token)
             token = cleaned
             loadingCatalog = true
             let loaded = try await client.fetchCatalog(token: cleaned)
+            guard accountGeneration == gen else { return }
             let auth = DigitalOceanStoredAuth.personalToken(cleaned)
             persistAuth(auth)
             storedAuth = auth
             applyCatalog(loaded)
+        } catch is CancellationError {
+            // Account changed while request was in flight.
         } catch {
-            errorMessage = error.localizedDescription
+            if accountGeneration == gen {
+                errorMessage = error.localizedDescription
+            }
         }
-        loadingCatalog = false
+        if accountGeneration == gen {
+            loadingCatalog = false
+        }
     }
 
     func refreshCatalog() async {
         guard hasAccount else { return }
+        let gen = accountGeneration
         loadingCatalog = true
         errorMessage = nil
         do {
-            let bearer = try await resolveBearerToken()
+            let bearer = try await resolveBearerToken(expectedGeneration: gen)
             let loaded = try await client.fetchCatalog(token: bearer)
+            guard accountGeneration == gen else { return }
             applyCatalog(loaded)
+        } catch is CancellationError {
+            // Signed out or switched accounts while refreshing.
         } catch {
-            errorMessage = error.localizedDescription
+            if accountGeneration == gen {
+                errorMessage = error.localizedDescription
+            }
         }
-        loadingCatalog = false
+        if accountGeneration == gen {
+            loadingCatalog = false
+        }
     }
 
     func forgetToken() {
+        accountGeneration &+= 1
         let oldAuth = storedAuth
         try? Keychain.delete(Self.tokenAccount, group: nil)
         storedAuth = nil
         token = ""
+        loadingCatalog = false
+        signingIn = false
         catalog = DigitalOceanCatalog()
         errorMessage = nil
         if case let .oauth(tokens) = oldAuth {
@@ -146,7 +179,8 @@ final class ServerDeployModel {
         }
     }
 
-    private func resolveBearerToken() async throws -> String {
+    private func resolveBearerToken(expectedGeneration: UInt64) async throws -> String {
+        guard accountGeneration == expectedGeneration else { throw CancellationError() }
         if let current = storedAuth {
             switch current {
             case let .personalToken(pat):
@@ -154,6 +188,7 @@ final class ServerDeployModel {
             case let .oauth(tokens):
                 if tokens.isExpiring(), let refresh = tokens.refreshToken {
                     let refreshed = try await oauth.refresh(clientID: tokens.clientID, refreshToken: refresh)
+                    guard accountGeneration == expectedGeneration else { throw CancellationError() }
                     let updated = DigitalOceanStoredAuth.oauth(refreshed)
                     persistAuth(updated)
                     storedAuth = updated
@@ -163,6 +198,7 @@ final class ServerDeployModel {
             }
         }
         let cleaned = try DigitalOceanClient.cleanToken(token)
+        guard accountGeneration == expectedGeneration else { throw CancellationError() }
         let auth = DigitalOceanStoredAuth.personalToken(cleaned)
         persistAuth(auth)
         storedAuth = auth
@@ -230,12 +266,13 @@ final class ServerDeployModel {
         let shouldAddRelay = addRelayToPhone
         let client = self.client
 
+        let accountGen = accountGeneration
         deployTask = Task { [weak self] in
             guard let self else { return }
             var createdDroplet: DropletSummary?
             var bearerForCleanup: String?
             do {
-                let cleanedToken = try await self.resolveBearerToken()
+                let cleanedToken = try await self.resolveBearerToken(expectedGeneration: accountGen)
                 bearerForCleanup = cleanedToken
 
                 // Generate phone keys locally; private halves NEVER leave this phone.
@@ -388,14 +425,21 @@ final class ServerDeployModel {
 
     func destroyDroplet(_ droplet: DropletSummary) async {
         guard !destroyingIDs.contains(droplet.id) else { return }
+        let gen = accountGeneration
         destroyingIDs.insert(droplet.id)
         errorMessage = nil
         do {
-            let bearer = try await resolveBearerToken()
+            let bearer = try await resolveBearerToken(expectedGeneration: gen)
             try await client.destroyDroplet(token: bearer, id: droplet.id)
-            catalog.droplets.removeAll { $0.id == droplet.id }
+            if accountGeneration == gen {
+                catalog.droplets.removeAll { $0.id == droplet.id }
+            }
+        } catch is CancellationError {
+            // Account changed while destroying.
         } catch {
-            errorMessage = error.localizedDescription
+            if accountGeneration == gen {
+                errorMessage = error.localizedDescription
+            }
         }
         destroyingIDs.remove(droplet.id)
     }

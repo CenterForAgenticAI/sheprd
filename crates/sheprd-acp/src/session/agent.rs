@@ -217,7 +217,10 @@ impl<R: FnMut(Update)> Session<R> {
         self.explain_sign_in_at = None;
         match result {
             Ok(value) => match serde_json::from_value::<wire::AuthenticateResponse>(value) {
-                Ok(_) => self.open_session(load_session),
+                Ok(_) => {
+                    self.set_auth_prompt(None);
+                    self.open_session(load_session);
+                }
                 Err(error) => self.fail(&format!(
                     "{} returned an invalid authentication response: {error}",
                     self.config.agent

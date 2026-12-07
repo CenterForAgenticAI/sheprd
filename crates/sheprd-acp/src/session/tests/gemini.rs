@@ -159,12 +159,17 @@ fn a_browser_sign_in_that_waits_is_explained_once() {
          If no page opened, run `gemini` once to sign in."
     );
     assert_eq!(harness.session.next_tick(), None, "said once");
+    assert!(
+        harness.session.transcript().auth.is_some(),
+        "interactive auth card offered while browser sign-in waits"
+    );
     harness
         .session
         .tick(due + std::time::Duration::from_secs(60));
     assert_eq!(harness.notices().len(), 1);
-    // Finishing the sign-in opens the session as before.
+    // Finishing the sign-in opens the session and clears the auth card.
     harness.respond(auth, Value::Null);
+    assert!(harness.session.transcript().auth.is_none());
     assert!(harness.last_request("session/new")["id"].as_i64().unwrap() != first_new);
 }
 

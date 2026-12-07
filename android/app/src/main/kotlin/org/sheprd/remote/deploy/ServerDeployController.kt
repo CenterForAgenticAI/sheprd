@@ -276,7 +276,8 @@ class ServerDeployController(
         }
     }
 
-    private suspend fun resolveBearerToken(): String {
+    private suspend fun resolveBearerToken(expectedGen: Long): String {
+        if (signInGeneration != expectedGen) throw CancellationException("Account changed")
         val current = storedAuth
         if (current != null) {
             return when (current) {
@@ -288,6 +289,9 @@ class ServerDeployController(
                             current.tokens.clientId,
                             refreshToken,
                         )
+                        if (signInGeneration != expectedGen) {
+                            throw CancellationException("Account changed")
+                        }
                         val updated = DigitalOceanStoredAuth.OAuth(refreshed)
                         tokenStore.save(updated.encodeStored())
                         storedAuth = updated
@@ -299,6 +303,7 @@ class ServerDeployController(
             }
         }
         val cleaned = client.cleanToken(_ui.value.token)
+        if (signInGeneration != expectedGen) throw CancellationException("Account changed")
         val auth = DigitalOceanStoredAuth.PersonalToken(cleaned)
         tokenStore.save(auth.encodeStored())
         storedAuth = auth
@@ -385,14 +390,20 @@ class ServerDeployController(
 
     fun refreshCatalog() {
         if (!_ui.value.hasAccount) return
+        val gen = signInGeneration
         _ui.update { it.copy(loadingCatalog = true, errorMessage = null) }
         scope.launch {
             runCatching {
-                val bearer = resolveBearerToken()
+                val bearer = resolveBearerToken(gen)
                 client.fetchCatalog(bearer)
             }
-                .onSuccess { catalog -> applyCatalog(_ui.value.token, catalog, saved = _ui.value.tokenSaved) }
+                .onSuccess { catalog ->
+                    if (signInGeneration != gen) return@launch
+                    applyCatalog(_ui.value.token, catalog, saved = _ui.value.tokenSaved)
+                }
                 .onFailure { err ->
+                    if (err is CancellationException) throw err
+                    if (signInGeneration != gen) return@launch
                     _ui.update { it.copy(loadingCatalog = false, errorMessage = err.message ?: "Failed to load account.") }
                 }
         }
@@ -435,11 +446,12 @@ class ServerDeployController(
         }
         startTimer(gen)
 
+        val accountGen = signInGeneration
         deployJob = scope.launch {
             var createdDroplet: DropletSummary? = null
             var bearerForCleanup: String? = null
             try {
-                val token = resolveBearerToken()
+                val token = resolveBearerToken(accountGen)
                 bearerForCleanup = token
                 _ui.update { it.copy(tokenSaved = true) }
 
@@ -616,19 +628,23 @@ class ServerDeployController(
     fun destroyDroplet(droplet: DropletSummary) {
         if (droplet.id in _ui.value.destroyingIds) return
         if (!_ui.value.hasAccount) return
+        val accountGen = signInGeneration
         _ui.update { it.copy(destroyingIds = it.destroyingIds + droplet.id, errorMessage = null) }
         scope.launch {
             runCatching {
-                val bearer = resolveBearerToken()
+                val bearer = resolveBearerToken(accountGen)
                 client.destroyDroplet(bearer, droplet.id)
             }
                 .onSuccess {
                     _ui.update { cur ->
+                        val nextDroplets = if (signInGeneration == accountGen) {
+                            cur.catalog.droplets.filterNot { it.id == droplet.id }
+                        } else {
+                            cur.catalog.droplets
+                        }
                         cur.copy(
                             destroyingIds = cur.destroyingIds - droplet.id,
-                            catalog = cur.catalog.copy(
-                                droplets = cur.catalog.droplets.filterNot { it.id == droplet.id },
-                            ),
+                            catalog = cur.catalog.copy(droplets = nextDroplets),
                         )
                     }
                 }
@@ -636,9 +652,14 @@ class ServerDeployController(
                     _ui.update { cur ->
                         cur.copy(
                             destroyingIds = cur.destroyingIds - droplet.id,
-                            errorMessage = err.message ?: "Failed to destroy droplet.",
+                            errorMessage = if (signInGeneration == accountGen && err !is CancellationException) {
+                                err.message ?: "Failed to destroy droplet."
+                            } else {
+                                cur.errorMessage
+                            },
                         )
                     }
+                    if (err is CancellationException) throw err
                 }
         }
     }
