@@ -25,6 +25,11 @@ data class PendingFavorites<K>(
         val shouldStart: Boolean,
     )
 
+    data class TakeResult<K>(
+        val state: PendingFavorites<K>,
+        val request: Request?,
+    )
+
     data class StepResult<K>(
         val state: PendingFavorites<K>,
         val keepGoing: Boolean,
@@ -36,6 +41,8 @@ data class PendingFavorites<K>(
         val sending: Boolean,
         val confirmed: Boolean = false,
         val coalesced: Boolean = false,
+        val activeToken: Long? = null,
+        val seenMatchingHome: Boolean = false,
     )
 
     /** Records a toggle of [key] to [favorite] and reports whether to start a per-key write loop. */
@@ -51,6 +58,8 @@ data class PendingFavorites<K>(
                     sending = true,
                     confirmed = false,
                     coalesced = existing?.coalesced ?: false,
+                    activeToken = existing?.activeToken,
+                    seenMatchingHome = false,
                 )
             ),
             nextToken = token + 1L,
@@ -58,11 +67,15 @@ data class PendingFavorites<K>(
         return BeginResult(state = updated, token = token, shouldStart = !alreadySending)
     }
 
-    /** The next unconfirmed request the per-key write loop should send. */
-    fun nextToSend(key: K): Request? {
-        val entry = entries[key] ?: return null
-        if (!entry.sending || entry.confirmed) return null
-        return Request(favorite = entry.favorite, token = entry.token)
+    /** Claims the next unconfirmed request for the per-key write loop and resets per-request home tracking. */
+    fun takeNext(key: K): TakeResult<K> {
+        val entry = entries[key] ?: return TakeResult(this, request = null)
+        if (!entry.sending || entry.confirmed) return TakeResult(this, request = null)
+        val updated = entry.copy(activeToken = entry.token, seenMatchingHome = false)
+        return TakeResult(
+            state = copy(entries = entries + (key to updated)),
+            request = Request(favorite = entry.favorite, token = entry.token),
+        )
     }
 
     /**
@@ -74,15 +87,23 @@ data class PendingFavorites<K>(
         val entry = entries[key] ?: return StepResult(this, keepGoing = false)
         if (entry.token != token) {
             return StepResult(
-                state = copy(entries = entries + (key to entry.copy(coalesced = true))),
+                state = copy(
+                    entries = entries + (
+                        key to entry.copy(coalesced = true, activeToken = null, seenMatchingHome = false)
+                    ),
+                ),
                 keepGoing = true,
             )
         }
-        if (matchesServer && !entry.coalesced) {
+        if (entry.seenMatchingHome || (!entry.coalesced && matchesServer)) {
             return StepResult(state = copy(entries = entries - key), keepGoing = false)
         }
         return StepResult(
-            state = copy(entries = entries + (key to entry.copy(sending = false, confirmed = true))),
+            state = copy(
+                entries = entries + (
+                    key to entry.copy(sending = false, confirmed = true, activeToken = null)
+                ),
+            ),
             keepGoing = false,
         )
     }
@@ -94,25 +115,45 @@ data class PendingFavorites<K>(
      */
     fun fail(key: K, token: Long): StepResult<K> {
         val entry = entries[key] ?: return StepResult(this, keepGoing = false)
-        if (entry.token != token) return StepResult(this, keepGoing = true)
+        if (entry.token != token) {
+            return StepResult(
+                state = copy(entries = entries + (key to entry.copy(activeToken = null, seenMatchingHome = false))),
+                keepGoing = true,
+            )
+        }
         return StepResult(state = copy(entries = entries - key), keepGoing = false)
     }
 
     /**
-     * Drops pending toggles in [scope] once the latest write has been confirmed
-     * with no request in flight and `home` shows that state, or once `home` no
-     * longer lists the pane.
+     * Tracks matching `home` snapshots seen while the latest write is active,
+     * and drops pending toggles in [scope] once confirmed with no request in
+     * flight and `home` shows that state, or once `home` no longer lists the pane.
      */
     fun settle(scope: (K) -> Boolean, serverState: (K) -> Boolean?): PendingFavorites<K> {
         if (entries.isEmpty()) return this
-        val remaining = entries.filterNot { (key, entry) ->
-            if (!scope(key)) false
-            else {
-                val current = serverState(key)
-                current == null || (entry.confirmed && !entry.sending && current == entry.favorite)
+        var changed = false
+        val next = LinkedHashMap<K, Entry>(entries.size)
+        for ((key, entry) in entries) {
+            if (!scope(key)) {
+                next[key] = entry
+                continue
+            }
+            val current = serverState(key)
+            when {
+                current == null -> changed = true
+                entry.sending -> {
+                    if (entry.activeToken == entry.token && current == entry.favorite && !entry.seenMatchingHome) {
+                        next[key] = entry.copy(seenMatchingHome = true)
+                        changed = true
+                    } else {
+                        next[key] = entry
+                    }
+                }
+                entry.confirmed && current == entry.favorite -> changed = true
+                else -> next[key] = entry
             }
         }
-        return if (remaining.size == entries.size) this else copy(entries = remaining)
+        return if (changed) copy(entries = next) else this
     }
 
     /** The favorite state to show for [key]: the pending toggle if any, else [server]. */

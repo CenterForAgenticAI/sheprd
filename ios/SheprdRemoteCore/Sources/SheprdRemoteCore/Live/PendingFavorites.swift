@@ -20,6 +20,8 @@ public struct PendingFavorites<Key: Hashable & Sendable>: Equatable, Sendable {
         var sending: Bool
         var confirmed: Bool
         var coalesced: Bool
+        var activeToken: UInt64?
+        var seenMatchingHome: Bool
     }
 
     private var entries: [Key: Entry] = [:]
@@ -31,7 +33,8 @@ public struct PendingFavorites<Key: Hashable & Sendable>: Equatable, Sendable {
     /// whether the caller should start the per-key write loop (false when
     /// one is already running and will pick up the newer choice next).
     public mutating func begin(_ key: Key, favorite: Bool) -> (token: UInt64, shouldStart: Bool) {
-        let alreadySending = entries[key]?.sending == true
+        let existing = entries[key]
+        let alreadySending = existing?.sending == true
         let token = nextToken
         nextToken &+= 1
         entries[key] = Entry(
@@ -39,14 +42,20 @@ public struct PendingFavorites<Key: Hashable & Sendable>: Equatable, Sendable {
             token: token,
             sending: true,
             confirmed: false,
-            coalesced: entries[key]?.coalesced ?? false
+            coalesced: existing?.coalesced ?? false,
+            activeToken: existing?.activeToken,
+            seenMatchingHome: false
         )
         return (token, !alreadySending)
     }
 
-    /// The next unconfirmed request the per-key write loop should send.
-    public func nextToSend(for key: Key) -> Request? {
-        guard let entry = entries[key], entry.sending, !entry.confirmed else { return nil }
+    /// Claims the next unconfirmed request for the per-key write loop and
+    /// resets per-request `home` tracking for that write.
+    public mutating func takeNext(for key: Key) -> Request? {
+        guard var entry = entries[key], entry.sending, !entry.confirmed else { return nil }
+        entry.activeToken = entry.token
+        entry.seenMatchingHome = false
+        entries[key] = entry
         return Request(favorite: entry.favorite, token: entry.token)
     }
 
@@ -57,15 +66,18 @@ public struct PendingFavorites<Key: Hashable & Sendable>: Equatable, Sendable {
         guard var entry = entries[key] else { return false }
         if entry.token != token {
             entry.coalesced = true
+            entry.activeToken = nil
+            entry.seenMatchingHome = false
             entries[key] = entry
             return true
         }
-        if matchesServer && !entry.coalesced {
+        if entry.seenMatchingHome || (!entry.coalesced && matchesServer) {
             entries[key] = nil
             return false
         }
         entry.sending = false
         entry.confirmed = true
+        entry.activeToken = nil
         entries[key] = entry
         return false
     }
@@ -75,21 +87,31 @@ public struct PendingFavorites<Key: Hashable & Sendable>: Equatable, Sendable {
     /// this stale failure); returns `false` and reverts the optimistic state
     /// when `token` is still the latest tap.
     public mutating func fail(_ key: Key, token: UInt64) -> Bool {
-        guard let entry = entries[key] else { return false }
-        if entry.token != token { return true }
+        guard var entry = entries[key] else { return false }
+        if entry.token != token {
+            entry.activeToken = nil
+            entry.seenMatchingHome = false
+            entries[key] = entry
+            return true
+        }
         entries[key] = nil
         return false
     }
 
-    /// Drops pending toggles for keys matching `scope` once the latest write
-    /// has been confirmed with no request in flight and the computer's `home`
-    /// shows that state, or once `home` no longer lists the pane.
+    /// Tracks matching `home` snapshots seen while the latest write is active,
+    /// and drops pending toggles once confirmed with no request in flight and
+    /// `home` shows that state, or once `home` no longer lists the pane.
     public mutating func settle(where scope: (Key) -> Bool, serverState: (Key) -> Bool?) {
-        for (key, entry) in entries where scope(key) {
+        for (key, var entry) in entries where scope(key) {
             let current = serverState(key)
             if current == nil {
                 entries[key] = nil
-            } else if entry.confirmed, !entry.sending, current == entry.favorite {
+            } else if entry.sending {
+                if entry.activeToken == entry.token, current == entry.favorite {
+                    entry.seenMatchingHome = true
+                    entries[key] = entry
+                }
+            } else if entry.confirmed, current == entry.favorite {
                 entries[key] = nil
             }
         }

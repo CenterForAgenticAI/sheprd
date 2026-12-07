@@ -431,16 +431,22 @@ class FleetController(
 
     private suspend fun runFavoriteLoop(key: PaneKey) {
         while (true) {
-            val next = _state.value.pendingFavorites.nextToSend(key) ?: return
+            var next: org.sheprd.model.PendingFavorites.Request? = null
+            _state.update { st ->
+                val taken = st.pendingFavorites.takeNext(key)
+                next = taken.request
+                st.copy(pendingFavorites = taken.state)
+            }
+            val request = next ?: return
             val result = runCatching {
                 val (client, bearer) = sessionFor(key.device)
-                client.setFavorite(next.favorite, key.pane, bearer)
+                client.setFavorite(request.favorite, key.pane, bearer)
             }
             var keepGoing = false
             if (result.isSuccess) {
                 _state.update { st ->
                     val current = st.machines.firstOrNull { it.computer.device == key.device }?.home?.favoriteState(key.pane)
-                    val step = st.pendingFavorites.complete(key, next.token, matchesServer = current == next.favorite)
+                    val step = st.pendingFavorites.complete(key, request.token, matchesServer = current == request.favorite)
                     keepGoing = step.keepGoing
                     st.copy(pendingFavorites = step.state)
                 }
@@ -448,11 +454,11 @@ class FleetController(
                 val err = result.exceptionOrNull()
                 if (err is CancellationException) throw err
                 _state.update { st ->
-                    val step = st.pendingFavorites.fail(key, next.token)
+                    val step = st.pendingFavorites.fail(key, request.token)
                     keepGoing = step.keepGoing
                     st.copy(
                         pendingFavorites = step.state,
-                        notice = if (step.keepGoing) st.notice else err?.message ?: if (next.favorite) "Could not add to Favorites" else "Could not remove from Favorites",
+                        notice = if (step.keepGoing) st.notice else err?.message ?: if (request.favorite) "Could not add to Favorites" else "Could not remove from Favorites",
                     )
                 }
             }

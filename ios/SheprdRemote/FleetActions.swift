@@ -44,7 +44,7 @@ extension Fleet {
 
     private func runFavoriteLoop(for key: PaneKey) async {
         let pane = key.pane
-        while let next = pendingFavorites.nextToSend(for: key) {
+        while let next = pendingFavorites.takeNext(for: key) {
             do {
                 try await call(key.device) { client, bearer in
                     try await client.setFavorite(next.favorite, pane: pane, bearer: bearer)

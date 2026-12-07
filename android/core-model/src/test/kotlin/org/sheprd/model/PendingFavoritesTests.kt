@@ -15,11 +15,13 @@ class PendingFavoritesTests {
         val began = pending.begin("d1/p1", favorite = true)
         pending = began.state
         assertTrue(began.shouldStart)
-        assertEquals(PendingFavorites.Request(favorite = true, token = began.token), pending.nextToSend("d1/p1"))
+        val taken = pending.takeNext("d1/p1")
+        pending = taken.state
+        assertEquals(PendingFavorites.Request(favorite = true, token = began.token), taken.request)
         assertTrue(pending.favorite("d1/p1", server = false))
 
-        // While the write is in flight, even a matching home does not clear it.
-        pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { true })
+        // While the write is in flight, a non-matching home does not clear it.
+        pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { false })
         assertTrue(pending.favorite("d1/p1", server = false))
 
         // Confirming before home catches up keeps the override until home reports true.
@@ -38,7 +40,9 @@ class PendingFavoritesTests {
         var pending = PendingFavorites<String>()
         val first = pending.begin("d1/p1", favorite = true)
         assertTrue(first.shouldStart)
-        pending = first.state
+        val takeFirst = first.state.takeNext("d1/p1")
+        assertEquals(PendingFavorites.Request(favorite = true, token = first.token), takeFirst.request)
+        pending = takeFirst.state
 
         // Reverse while the first write is still pending: reuses the active loop.
         val second = pending.begin("d1/p1", favorite = false)
@@ -46,21 +50,22 @@ class PendingFavoritesTests {
         pending = second.state
         assertFalse(pending.favorite("d1/p1", server = true))
 
-        // A delayed unstarred home must not clear the second tap before its request finishes.
+        // A delayed unstarred home must not clear the second tap before its request starts.
         pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { false })
         assertFalse(pending.favorite("d1/p1", server = true))
 
-        // First request finishes -> loop continues with the second tap.
+        // First request finishes -> loop claims and sends the second tap.
         val afterFirst = pending.complete("d1/p1", first.token, matchesServer = false)
         assertTrue(afterFirst.keepGoing)
-        pending = afterFirst.state
-        assertEquals(PendingFavorites.Request(favorite = false, token = second.token), pending.nextToSend("d1/p1"))
+        val takeSecond = afterFirst.state.takeNext("d1/p1")
+        assertEquals(PendingFavorites.Request(favorite = false, token = second.token), takeSecond.request)
+        pending = takeSecond.state
 
         // Even if the first request's starred home arrives now, UI stays unstarred.
         pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { true })
         assertFalse(pending.favorite("d1/p1", server = true))
 
-        // Second request finishes; because the burst coalesced, wait for a matching home.
+        // Second request finishes before its matching home arrives: stays protected across starred home.
         val afterSecond = pending.complete("d1/p1", second.token, matchesServer = true)
         assertFalse(afterSecond.keepGoing)
         pending = afterSecond.state
@@ -69,6 +74,27 @@ class PendingFavoritesTests {
 
         // Once home settles on false, the override clears.
         pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { false })
+        assertTrue(pending.favorite("d1/p1", server = true))
+    }
+
+    @Test
+    fun coalescedWriteDropsAtOnceWhenMatchingHomeArrivedBeforeReply() {
+        var pending = PendingFavorites<String>()
+        val first = pending.begin("d1/p1", favorite = true)
+        pending = first.state.takeNext("d1/p1").state
+        val second = pending.begin("d1/p1", favorite = false)
+        pending = second.state
+
+        pending = pending.complete("d1/p1", first.token, matchesServer = false).state
+        pending = pending.takeNext("d1/p1").state
+
+        // The second write's matching home arrives before its HTTP reply returns.
+        pending = pending.settle(scope = { it.startsWith("d1/") }, serverState = { false })
+        val afterSecond = pending.complete("d1/p1", second.token, matchesServer = true)
+        assertFalse(afterSecond.keepGoing)
+        pending = afterSecond.state
+
+        // Override is cleared at once so a later change from another device is not hidden.
         assertTrue(pending.favorite("d1/p1", server = true))
     }
 

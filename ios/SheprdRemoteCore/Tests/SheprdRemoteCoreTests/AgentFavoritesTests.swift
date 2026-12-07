@@ -72,11 +72,12 @@ struct PendingFavoritesTests {
 
         let (token, shouldStart) = pending.begin("d1/p1", favorite: true)
         #expect(shouldStart)
-        #expect(pending.nextToSend(for: "d1/p1") == .init(favorite: true, token: token))
+        let claimed = pending.takeNext(for: "d1/p1")
+        #expect(claimed == .init(favorite: true, token: token))
         #expect(pending.favorite(for: "d1/p1", server: false))
 
-        // While the write is in flight, even a matching home does not clear it.
-        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in true })
+        // While the write is in flight, a stale non-matching home does not clear it.
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in false })
         #expect(pending.favorite(for: "d1/p1", server: false))
 
         // Confirming before home catches up keeps the override until home reports true.
@@ -93,33 +94,55 @@ struct PendingFavoritesTests {
         var pending = PendingFavorites<String>()
         let (first, startFirst) = pending.begin("d1/p1", favorite: true)
         #expect(startFirst)
+        let claimedFirst = pending.takeNext(for: "d1/p1")
+        #expect(claimedFirst == .init(favorite: true, token: first))
 
         // Reverse while the first write is still pending: reuses the active loop.
         let (second, startSecond) = pending.begin("d1/p1", favorite: false)
         #expect(!startSecond)
         #expect(!pending.favorite(for: "d1/p1", server: true))
 
-        // A delayed unstarred home must not clear the second tap before its request finishes.
+        // A delayed unstarred home must not clear the second tap before its request starts.
         pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in false })
         #expect(!pending.favorite(for: "d1/p1", server: true))
 
-        // First request finishes -> loop continues with the second tap.
+        // First request finishes -> loop claims and sends the second tap.
         let afterFirst = pending.complete("d1/p1", token: first, matchesServer: false)
         #expect(afterFirst)
-        #expect(pending.nextToSend(for: "d1/p1") == .init(favorite: false, token: second))
+        let claimedSecond = pending.takeNext(for: "d1/p1")
+        #expect(claimedSecond == .init(favorite: false, token: second))
 
         // Even if the first request's starred home arrives now, UI stays unstarred.
         pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in true })
         #expect(!pending.favorite(for: "d1/p1", server: true))
 
-        // Second request finishes; because the burst coalesced, wait for a matching home.
+        // Second request finishes before its matching home arrives: stays protected across starred home.
         let afterSecond = pending.complete("d1/p1", token: second, matchesServer: true)
         #expect(!afterSecond)
         pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in true })
         #expect(!pending.favorite(for: "d1/p1", server: true))
 
-        // Once home settles on false, the override clears.
+        // Once home settles on false, the override clears so later changes from other devices show.
         pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in false })
+        #expect(pending.favorite(for: "d1/p1", server: true))
+    }
+
+    @Test func coalescedWriteDropsAtOnceWhenMatchingHomeArrivedBeforeReply() {
+        var pending = PendingFavorites<String>()
+        let (first, _) = pending.begin("d1/p1", favorite: true)
+        _ = pending.takeNext(for: "d1/p1")
+        let (second, _) = pending.begin("d1/p1", favorite: false)
+
+        // First write completes, loop claims second write.
+        _ = pending.complete("d1/p1", token: first, matchesServer: false)
+        _ = pending.takeNext(for: "d1/p1")
+
+        // The second write's matching home arrives before its HTTP reply returns.
+        pending.settle(where: { $0.hasPrefix("d1/") }, serverState: { _ in false })
+        let keepGoing = pending.complete("d1/p1", token: second, matchesServer: true)
+        #expect(!keepGoing)
+
+        // Override is cleared at once so a later change from another device is not hidden.
         #expect(pending.favorite(for: "d1/p1", server: true))
     }
 
