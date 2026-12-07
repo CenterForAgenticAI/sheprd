@@ -61,6 +61,7 @@ struct HerdrWait {
     request_id: String,
     inbox: Arc<Mutex<LiveState>>,
     settled: bool,
+    claim: Option<crate::menu::SpaceCreationClaim>,
     explicit: bool,
     focus: bool,
     label: Option<String>,
@@ -69,6 +70,7 @@ struct HerdrWait {
 
 impl Drop for HerdrWait {
     fn drop(&mut self) {
+        self.claim = None;
         if !self.settled
             && let Ok(mut state) = self.inbox.lock()
         {
@@ -728,6 +730,9 @@ fn start_herdr_create(view: &mut SheprdWindow, index: usize, plan: Plan) -> Crea
             ));
         }
     };
+    let claim = view
+        .creations
+        .claim_space(plan.endpoint_id.clone(), request_id.clone());
     CreateStep::WaitingHerdr(HerdrWait {
         endpoint_id: plan.endpoint_id,
         generation,
@@ -735,6 +740,7 @@ fn start_herdr_create(view: &mut SheprdWindow, index: usize, plan: Plan) -> Crea
         request_id,
         inbox,
         settled: false,
+        claim: Some(claim),
         explicit: plan.explicit,
         focus: plan.focus,
         label: plan.label,
@@ -752,6 +758,7 @@ fn poll_herdr(
         .iter()
         .position(|endpoint| endpoint.id == wait.endpoint_id)
     else {
+        wait.claim = None;
         return Some(Response::error(
             ErrorCode::Failed,
             "The host left the window while creating the space",
@@ -764,6 +771,7 @@ fn poll_herdr(
             .as_ref()
             .is_some_and(|snapshot| snapshot.boot_id != wait.boot);
     if lost {
+        wait.claim = None;
         return Some(Response::error(
             ErrorCode::Failed,
             "The Herdr 1 connection restarted while creating the space",
@@ -788,6 +796,7 @@ fn poll_herdr(
             .and_then(|mut inbox| inbox.take_answer(Answer::Creation, &wait.request_id))
     }?;
     wait.settled = true;
+    wait.claim = None;
     let response = match answer {
         Ok(value) => value,
         Err(error) => {

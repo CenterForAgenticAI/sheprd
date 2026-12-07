@@ -473,15 +473,29 @@ fn creates_herdr_1_space_guards_concurrent_creation_slot_and_sanitizes_errors(
                 window,
                 cx,
             );
-            // Concurrent creation on the same host (including worktree.create)
-            // is refused rather than overwriting the shared creation_response slot.
+            // Concurrent creation on the same host (including worktree.create and
+            // a second space create) is refused through Creations::waiting_on
+            // rather than overwriting the shared creation_response slot.
+            assert!(view.creations.waiting_on(&view.endpoints[0].id));
+            let second = start_create(
+                view,
+                Plan {
+                    endpoint_id: view.endpoints[0].id.clone(),
+                    backend: TerminalBackend::Herdr,
+                    explicit: false,
+                    cwd: None,
+                    label: None,
+                    focus: false,
+                },
+                window,
+                cx,
+            );
             assert!(matches!(
-                view.endpoints[0].connection.request_creation(
-                    &snapshot.boot_id,
-                    Method::WorktreeCreate,
-                    json!({}),
-                ),
-                Err(crate::Error::CreationBusy)
+                second,
+                CreateStep::Done(Response::Error {
+                    code: ErrorCode::Busy,
+                    ..
+                })
             ));
             match step {
                 CreateStep::WaitingHerdr(wait) => wait,
@@ -561,10 +575,14 @@ fn creates_herdr_1_space_guards_concurrent_creation_slot_and_sanitizes_errors(
             assert_eq!(space.path.as_deref(), Some("/work/demo"));
             assert_eq!(space.pane.as_deref(), Some("w9:p1"));
             assert_eq!(Remembered::space_backend(cx), Some(TerminalBackend::Herdr));
+            assert!(
+                !view.creations.waiting_on(&view.endpoints[0].id),
+                "settling wait must release the creation claim"
+            );
         });
     });
 
-    // Dropping an unsettled HerdrWait releases the creation slot immediately.
+    // Dropping an unsettled HerdrWait releases both the creation claim and slot immediately.
     cx.update(|window, cx| {
         view.update(cx, |view, cx| {
             let step = start_create(
@@ -583,7 +601,12 @@ fn creates_herdr_1_space_guards_concurrent_creation_slot_and_sanitizes_errors(
             let CreateStep::WaitingHerdr(abandoned) = step else {
                 panic!("expected WaitingHerdr");
             };
+            assert!(view.creations.waiting_on(&view.endpoints[0].id));
             drop(abandoned);
+            assert!(
+                !view.creations.waiting_on(&view.endpoints[0].id),
+                "dropping unsettled wait must release the creation claim"
+            );
             assert!(
                 view.endpoints[0]
                     .connection

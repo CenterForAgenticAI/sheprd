@@ -448,9 +448,8 @@ impl ConnectionBridge {
 
     /// [`Self::request_dialog`] for a request a background worktree or space
     /// creation waits on, in the creation's own slot, which no dialog takes.
-    /// Refuses with [`crate::Error::CreationBusy`] while an earlier creation
-    /// request is still awaiting its reply so concurrent callers cannot clobber
-    /// each other's slot.
+    /// Callers coordinate single-flight access per host through
+    /// [`crate::menu::Creations::waiting_on`].
     pub(crate) fn request_creation(
         &self,
         boot_id: &str,
@@ -461,13 +460,6 @@ impl ConnectionBridge {
             .inbox
             .try_lock()
             .map_err(|_| crate::Error::ConnectionBusy)?;
-        if state
-            .creation_response
-            .as_ref()
-            .is_some_and(|(_, reply)| reply.is_none())
-        {
-            return Err(crate::Error::CreationBusy);
-        }
         let id = self
             .handle
             .as_ref()
