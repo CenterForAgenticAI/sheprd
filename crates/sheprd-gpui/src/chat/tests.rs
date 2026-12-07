@@ -99,6 +99,7 @@ mod tool_glance;
 mod tool_indent;
 mod tool_pane;
 mod tool_pane_groups;
+mod tool_pane_live_fold;
 mod tool_pane_narrow;
 mod tool_previews;
 mod turns;

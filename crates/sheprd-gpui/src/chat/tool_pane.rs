@@ -197,6 +197,7 @@ pub(super) struct ToolPane {
     /// The last visible entry of a completed turn owns its disclosure.
     pub(super) ends: BTreeMap<EntryId, EntryId>,
     pub(super) live: Option<EntryId>,
+    pub(super) live_collapsed: bool,
     pub(super) inspected: Option<EntryId>,
 }
 
