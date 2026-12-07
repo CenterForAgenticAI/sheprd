@@ -63,6 +63,9 @@ pub(crate) async fn create_project(
     _device: Device,
     Json(request): Json<NewProject>,
 ) -> Result<Json<CreatedProject>, ApiError> {
+    if state.demo {
+        return Err(Error::Demo.into());
+    }
     let name = check_name(&request.name)?.to_owned();
     let source = request.clone.as_deref().map(clone_url).transpose()?;
     let layout = state.hub.layout();

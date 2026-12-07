@@ -70,7 +70,7 @@ pub(super) fn target_session(target: &ConnectTarget) -> String {
         #[cfg(feature = "cloud")]
         ConnectTarget::Cloud { session, .. } => session.clone(),
         ConnectTarget::Socket(path) => path.display().to_string(),
-        ConnectTarget::Local => "default".to_owned(),
+        ConnectTarget::Local | ConnectTarget::Demo { .. } => "default".to_owned(),
     }
 }
 
