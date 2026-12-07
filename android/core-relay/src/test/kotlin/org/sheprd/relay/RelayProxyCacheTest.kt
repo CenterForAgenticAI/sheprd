@@ -161,4 +161,25 @@ class RelayProxyCacheTest {
             cache.closeAll()
         }
     }
+
+    @Test
+    fun relayProxyAcceptsIpv4LoopbackConnections() {
+        val (dialKey, tunnelKey) = testKeys()
+        val identity = Tunnel.Identity.fromBytes(Base64Url.decode(randomIdentityB64())!!)
+        val proxy = RelayProxy(
+            relayEndpoint = "https://relay.example",
+            routeBytes = ByteArray(32) { 7 },
+            listenerIdentity = identity,
+            dialKey = dialKey,
+            tunnelLocalKey = tunnelKey,
+        )
+        try {
+            assertTrue(proxy.origin.startsWith("https://127.0.0.1:"))
+            java.net.Socket("127.0.0.1", proxy.port).use { sock ->
+                assertTrue(sock.isConnected)
+            }
+        } finally {
+            proxy.close()
+        }
+    }
 }

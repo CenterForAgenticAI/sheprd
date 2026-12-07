@@ -73,8 +73,8 @@ class RemoteClient(
     private val isLoopback = origin.startsWith("https://127.0.0.1:")
     private val client: OkHttpClient = PinnedTrustManager.buildClient(fingerprint, isLoopbackRelay = isLoopback)
 
-    suspend fun pingFingerprint(): String {
-        @Serializable data class Ping(val fingerprint: String)
+    suspend fun pingFingerprint(): Fingerprint {
+        @Serializable data class Ping(val fingerprint: Fingerprint)
         return send<Ping>("GET", "/api/ping", timeoutSec = 3).fingerprint
     }
 

@@ -5,6 +5,8 @@ import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -76,7 +78,7 @@ class PairingCoordinator(
                 }
                 is NearbyComputer.Route.Bluetooth -> {
                     val res = nearby.exchangeBluetooth(route.address, sas)
-                    res to res.offer.origins.filter { it.startsWith("https://") }.distinct()
+                    res to mergeOrigins(emptyList(), res.offer.origins)
                 }
             }
 
@@ -86,14 +88,10 @@ class PairingCoordinator(
                 ?.takeIf { it.route.isNotBlank() && it.identity.isNotBlank() && it.relays.isNotEmpty() }
                 ?.let { RelayRecord(route = it.route, identity = it.identity, relays = it.relays) }
 
-            for (origin in candidateOrigins) {
-                val client = RemoteClient(origin, result.fingerprint)
-                val reachable = runCatching {
-                    client.pingFingerprint().equals(result.fingerprint.hex, ignoreCase = true)
-                }.getOrDefault(false)
-                if (!reachable) continue
+            val reachableClient = pickReachableOrigin(candidateOrigins, result.fingerprint)
+            if (reachableClient != null) {
                 claimAndAwaitApproval(
-                    client = client,
+                    client = reachableClient,
                     token = result.offer.token,
                     fingerprint = result.fingerprint,
                     computerHint = result.computer,
@@ -111,6 +109,31 @@ class PairingCoordinator(
             }
 
             error("Could not reach ${result.computer} on the local network or via relay.")
+        }
+    }
+
+    /** Races direct [origins] in parallel and returns the first client whose `/api/ping` matches [fingerprint]. */
+    private suspend fun pickReachableOrigin(origins: List<String>, fingerprint: Fingerprint): RemoteClient? {
+        if (origins.isEmpty()) return null
+        return coroutineScope {
+            val results = Channel<RemoteClient?>(origins.size)
+            val jobs = origins.map { origin ->
+                launch {
+                    val client = RemoteClient(origin, fingerprint)
+                    val matched = runCatching { client.pingFingerprint() == fingerprint }.getOrDefault(false)
+                    results.send(if (matched) client else null)
+                }
+            }
+            var winner: RemoteClient? = null
+            for (i in origins.indices) {
+                val candidate = results.receive()
+                if (candidate != null) {
+                    winner = candidate
+                    break
+                }
+            }
+            jobs.forEach { it.cancel() }
+            winner
         }
     }
 

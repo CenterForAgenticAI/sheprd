@@ -46,7 +46,7 @@ class RelayProxy(
     private val httpClient: OkHttpClient = sharedRelayHttpClient,
     private val pairingSecret: ByteArray? = null,
 ) : Closeable {
-    private val serverSocket = ServerSocket(0, 8, InetAddress.getLoopbackAddress())
+    private val serverSocket = ServerSocket(0, 8, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
     private val scope = CoroutineScope(Dispatchers.IO + Job())
     private val pairingDialAvailable = AtomicBoolean(pairingSecret != null)
 
