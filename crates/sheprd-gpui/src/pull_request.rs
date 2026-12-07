@@ -12,26 +12,87 @@ pub(crate) struct Shared(pub(crate) Rc<RefCell<Store>>);
 
 impl gpui::Global for Shared {}
 
-/// Git metadata of an app-kept workspace. Remote POSIX paths are not
-/// interpreted through the client platform's path parser.
-pub(crate) fn kept_input(workspace: &sheprd_session::Workspace, remote: bool) -> Option<Input> {
-    let tree = workspace.worktree.as_ref()?;
-    let branch = workspace.branch.as_deref()?;
+/// Canonical lookup key for a checkout whose repository key and branch are
+/// known. Shared by kept workspaces (sidebar) and shown core panes (titlebar)
+/// so both read and refresh the same entry in [`Store`]. Remote POSIX paths
+/// are not interpreted through the client platform's path parser.
+pub(crate) fn checkout_input(
+    cwd: &str,
+    repo_key: &str,
+    branch: &str,
+    remote: bool,
+) -> Option<Input> {
     if !remote {
-        return key_input(&tree.key, Some(branch)).ok();
+        return key_input(repo_key, Some(branch)).ok();
     }
-    if !tree.key.starts_with('/')
-        || tree.key.chars().any(char::is_control)
+    if !repo_key.starts_with('/')
+        || repo_key.chars().any(char::is_control)
         || branch.is_empty()
         || branch.chars().any(char::is_control)
     {
         return None;
     }
     Some(Input {
-        checkout: Some(workspace.cwd.clone()),
-        repo_key: Some(tree.key.clone()),
+        checkout: Some(cwd.to_owned()),
+        repo_key: Some(repo_key.to_owned()),
         branch: branch.to_owned(),
     })
+}
+
+/// Git metadata of an app-kept workspace.
+pub(crate) fn kept_input(workspace: &sheprd_session::Workspace, remote: bool) -> Option<Input> {
+    let tree = workspace.worktree.as_ref()?;
+    let branch = workspace.branch.as_deref()?;
+    checkout_input(&workspace.cwd, &tree.key, branch, remote)
+}
+
+/// Canonical lookup key for any session workspace (Herdr 1 or app-kept
+/// Herdr 2, local or remote). Shared by the sidebar, closed-project sync,
+/// and cached workspace lookups so every surface addresses one cache entry.
+pub(crate) fn session_workspace_input(
+    workspace: &sheprd_session::Workspace,
+    origin: &Origin,
+) -> Option<Input> {
+    if workspace.keeper == sheprd_session::Keeper::App {
+        return kept_input(workspace, *origin != Origin::Local);
+    }
+    let branch = workspace.branch.as_deref().filter(|branch| {
+        !branch.is_empty() && branch.len() <= 1024 && !branch.chars().any(char::is_control)
+    })?;
+    if let Some(tree) = workspace.worktree.as_ref() {
+        return key_input_on(&tree.key, Some(branch), origin).ok();
+    }
+    (*origin == Origin::Local && std::path::Path::new(&workspace.cwd).is_absolute()).then(|| {
+        Input {
+            checkout: Some(workspace.cwd.clone()),
+            repo_key: None,
+            branch: branch.to_owned(),
+        }
+    })
+}
+
+/// Cached pull request status for a checkout, combining its PR lookup with
+/// commits ahead of the default branch. Shared by the titlebar, sidebar, and
+/// phone feed so every surface resolves one status from the same store.
+pub(crate) enum CheckoutStatus<'a> {
+    PullRequest(std::cell::Ref<'a, PullRequest>),
+    Unopened(u64),
+}
+
+pub(crate) fn checkout_status<'a>(
+    cache: &'a Cache,
+    view: &View,
+    input: &Input,
+    ahead: Option<&sheprd_vcs::git::Ahead>,
+) -> Option<CheckoutStatus<'a>> {
+    if let Some(ahead) = ahead
+        && cache.unopened_input(view, input, &ahead.head)
+    {
+        return Some(CheckoutStatus::Unopened(ahead.commits));
+    }
+    cache
+        .peek_input(view, input)
+        .map(CheckoutStatus::PullRequest)
 }
 
 /// A badge's color, shared by sidebar and titlebar badges and the workspace

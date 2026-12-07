@@ -438,29 +438,14 @@ impl SheprdWindow {
         }
     }
 
-    /// Cached pull request for `workspace` on `view`, checking its repository
-    /// key first and falling back to its local checkout path.
+    /// Cached pull request for `workspace` on `view`, using the same canonical
+    /// input the sidebar and prefetch use.
     pub(crate) fn cached_workspace_pr(
         &self,
         view: &View,
         workspace: &sheprd_session::Workspace,
     ) -> Option<crate::pull_request::PullRequest> {
-        let branch = workspace.branch.as_deref()?;
-        if let Some(tree) = workspace.worktree.as_ref() {
-            let input = Input {
-                checkout: None,
-                repo_key: Some(tree.key.clone()),
-                branch: branch.to_owned(),
-            };
-            if let Some(pr) = self.menu.pr_cache.peek_input(view, &input) {
-                return Some(pr.clone());
-            }
-        }
-        let input = Input {
-            checkout: Some(workspace.cwd.clone()),
-            repo_key: None,
-            branch: branch.to_owned(),
-        };
+        let input = crate::pull_request::session_workspace_input(workspace, &view.origin)?;
         self.menu
             .pr_cache
             .peek_input(view, &input)
@@ -493,18 +478,7 @@ impl SheprdWindow {
                     .is_none_or(|pr| pr.state != crate::pull_request::State::Merged)
             })
             .filter_map(|project| {
-                let branch = project.branch.as_deref()?;
-                if let Some(tree) = project.worktree.as_ref() {
-                    crate::pull_request::key_input(&tree.key, Some(branch)).ok()
-                } else if crate::worktree::validate_branch(branch).is_ok() {
-                    Some(Input {
-                        checkout: Some(project.cwd.clone()),
-                        repo_key: None,
-                        branch: branch.to_owned(),
-                    })
-                } else {
-                    None
-                }
+                crate::pull_request::session_workspace_input(&project.workspace(), &Origin::Local)
             })
             .collect()
     }
