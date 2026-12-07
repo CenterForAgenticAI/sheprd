@@ -607,7 +607,8 @@ message_effects = true
 # Opt in to auto-accept permission requests when writable chats attach (default off).
 # Applied once per session in this window; later manual toggles win. Read-only chats are skipped.
 # auto_accept = false
-# Automatically rename unnamed spaces in the background after 3 round trips with an agent.
+# Automatically rename unnamed spaces in the background after an agent turn once
+# there is enough context (retrying up to 3 round trips if the agent replies NONE).
 # Customize the prompt in ~/.config/sheprd/chat-prompts/space-name.md. Settings > Chat edits this.
 # auto_rename_spaces = false
 # layout = "timeline"

@@ -1,5 +1,6 @@
-//! `[chat] auto_rename_spaces`: background space renaming after 3 completed
-//! round trips with an agent, without sending anything to the ACP chat.
+//! `[chat] auto_rename_spaces`: background space renaming after an agent round
+//! trip (waiting up to 3 round trips if the context is not enough yet),
+//! without sending anything to the ACP chat.
 
 use super::{
     overlay::{attach_with, poll},
@@ -7,7 +8,7 @@ use super::{
 };
 use crate::{SheprdWindow, sidebar::layout_tests::fixture_window, window::MockPeer};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use sheprd_chat_protocol::{Command, TurnEnd, TurnSummary};
+use sheprd_chat_protocol::{Command, TurnEnd, TurnSummary, naming::SpaceName};
 use sheprd_client::ConnectTarget;
 use std::sync::{
     Mutex,
@@ -112,7 +113,7 @@ fn assert_acp_untouched(
 }
 
 #[gpui::test]
-fn renames_unnamed_herdr_space_after_three_round_trips_without_touching_acp(
+fn renames_unnamed_herdr_space_after_first_round_trip_without_touching_acp(
     cx: &mut TestAppContext,
 ) {
     let (view, mut peer, cx) = open_with_rename(cx);
@@ -125,24 +126,21 @@ fn renames_unnamed_herdr_space_after_three_round_trips_without_touching_acp(
         view.auto_rename
             .set_runner_for_test(Arc::new(move |chats, _| {
                 recorded.lock().unwrap().push(chats);
-                Ok("Fix auth redirect".into())
+                Ok(SpaceName::Name("Fix auth redirect".into()))
             }));
     });
 
-    // Attach with 0 round trips first, then progress 1 -> 2 -> 3.
+    // Attach with 0 round trips first.
     let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
     poll_all(&view, &program, cx);
     assert!(seen_chats.lock().unwrap().is_empty());
 
-    // 2 completed round trips + 1 cancelled turn: still below 3.
-    let mut entries = exchange(1, "Investigate login", "Checking OAuth callback.");
-    entries.extend(exchange(
-        4,
-        "Fix redirect URI",
-        "Updated redirect validation.",
-    ));
-    entries.push(user(7, "Never mind"));
-    entries.push(turn_cancelled(8));
+    // A cancelled turn and an in-flight user prompt do not count as a completed round trip.
+    let mut entries = vec![
+        user(1, "Never mind"),
+        turn_cancelled(2),
+        user(3, "Investigate login"),
+    ];
     send(&mut stream, &snapshot(cursor(1, 1), entries.clone()));
     wait_until(|| {
         poll_all(&view, &program, cx);
@@ -152,16 +150,13 @@ fn renames_unnamed_herdr_space_after_three_round_trips_without_touching_acp(
     });
     assert!(
         seen_chats.lock().unwrap().is_empty(),
-        "must not rename before 3 completed round trips"
+        "must not rename before 1 completed round trip"
     );
 
-    // 3rd completed round trip triggers background rename.
-    entries.extend(exchange(
-        9,
-        "Add regression test",
-        "Added tests and verified.",
-    ));
-    send(&mut stream, &snapshot(cursor(1, 2), entries));
+    // Completing the 1st round trip triggers background rename immediately.
+    entries.push(agent(4, "Checking OAuth callback."));
+    entries.push(turn_done(5));
+    send(&mut stream, &snapshot(cursor(1, 2), entries.clone()));
     wait_until(|| {
         poll_all(&view, &program, cx);
         !seen_chats.lock().unwrap().is_empty()
@@ -177,24 +172,12 @@ fn renames_unnamed_herdr_space_after_three_round_trips_without_touching_acp(
     let calls = seen_chats.lock().unwrap();
     assert_eq!(calls.len(), 1);
     assert!(calls[0][0].1.contains("Investigate login"));
-    assert!(calls[0][0].1.contains("Add regression test"));
     drop(calls);
     assert_acp_untouched(&view, &mut stream, cx);
 
-    // A 4th round trip never re-triggers renaming for the same space.
-    let mut more = exchange(1, "Investigate login", "Checking OAuth callback.");
-    more.extend(exchange(
-        4,
-        "Fix redirect URI",
-        "Updated redirect validation.",
-    ));
-    more.extend(exchange(
-        9,
-        "Add regression test",
-        "Added tests and verified.",
-    ));
-    more.extend(exchange(12, "Clean up", "Cleaned up."));
-    send(&mut stream, &snapshot(cursor(1, 3), more));
+    // A 2nd round trip never re-triggers renaming for the same space.
+    entries.extend(exchange(6, "Add regression test", "Added tests."));
+    send(&mut stream, &snapshot(cursor(1, 3), entries));
     wait_until(|| {
         poll_all(&view, &program, cx);
         view.read_with(cx, |view, _| {
@@ -205,8 +188,155 @@ fn renames_unnamed_herdr_space_after_three_round_trips_without_touching_acp(
 }
 
 #[gpui::test]
+fn waits_for_next_round_trip_on_not_enough_context(cx: &mut TestAppContext) {
+    let (view, mut peer, cx) = open_with_rename(cx);
+    let program = Program::new();
+    configure(&view, true, cx);
+
+    let seen_chats: Arc<Mutex<Vec<ChatExcerpts>>> = Arc::default();
+    let recorded = seen_chats.clone();
+    view.update(cx, |view, _| {
+        view.auto_rename
+            .set_runner_for_test(Arc::new(move |chats, _| {
+                let mut log = recorded.lock().unwrap();
+                log.push(chats);
+                if log.len() == 1 {
+                    Ok(SpaceName::NotEnoughContext)
+                } else {
+                    Ok(SpaceName::Name("Fix OAuth redirect".into()))
+                }
+            }));
+    });
+
+    let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
+    poll_all(&view, &program, cx);
+
+    // Turn 1 is a generic greeting -> background agent replies NONE.
+    let mut entries = exchange(1, "hi", "Hello! How can I help?");
+    send(&mut stream, &snapshot(cursor(1, 1), entries.clone()));
+    wait_until(|| {
+        poll_all(&view, &program, cx);
+        seen_chats.lock().unwrap().len() == 1
+            && !view.read_with(cx, |v, _| v.auto_rename.is_running())
+    });
+
+    // Polling repeatedly at 1 round trip does not retry yet.
+    poll_all(&view, &program, cx);
+    poll_all(&view, &program, cx);
+    assert_eq!(seen_chats.lock().unwrap().len(), 1);
+
+    // Turn 2 adds real context -> retries and renames the space.
+    entries.extend(exchange(
+        4,
+        "Fix OAuth redirect URI validation",
+        "Updated redirect validation.",
+    ));
+    send(&mut stream, &snapshot(cursor(1, 2), entries));
+    wait_until(|| {
+        poll_all(&view, &program, cx);
+        seen_chats.lock().unwrap().len() == 2
+            && !view.read_with(cx, |v, _| v.auto_rename.is_running())
+    });
+
+    let request = peer.request();
+    assert_eq!(request["method"], "workspace.rename");
+    assert_eq!(request["params"]["workspace_id"], "w1");
+    assert_eq!(request["params"]["label"], "Fix OAuth redirect");
+    let calls = seen_chats.lock().unwrap();
+    assert!(calls[1][0].1.contains("Fix OAuth redirect URI validation"));
+}
+
+#[gpui::test]
+fn stops_retrying_after_three_not_enough_context_answers(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open_with_rename(cx);
+    let program = Program::new();
+    configure(&view, true, cx);
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    view.update(cx, |view, _| {
+        view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(SpaceName::NotEnoughContext)
+        }));
+    });
+
+    let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
+    poll_all(&view, &program, cx);
+
+    let mut entries = Vec::new();
+    for turn in 1..=3u64 {
+        entries.extend(exchange(turn * 3, "ping", "pong"));
+        send(&mut stream, &snapshot(cursor(1, turn), entries.clone()));
+        wait_until(|| {
+            poll_all(&view, &program, cx);
+            calls.load(Ordering::SeqCst) == turn as usize
+                && !view.read_with(cx, |v, _| v.auto_rename.is_running())
+        });
+    }
+
+    // 4th round trip does not retry after 3 NONE attempts settled the space.
+    entries.extend(exchange(12, "Real task now", "Done."));
+    send(&mut stream, &snapshot(cursor(1, 4), entries));
+    wait_until(|| {
+        poll_all(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane("w1:p1").unwrap().session.since() == Some(cursor(1, 4))
+        })
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 3);
+}
+
+#[gpui::test]
+fn manual_rename_while_deferred_cancels_future_retries(cx: &mut TestAppContext) {
+    let (view, _peer, cx) = open_with_rename(cx);
+    let program = Program::new();
+    configure(&view, true, cx);
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let count = calls.clone();
+    view.update(cx, |view, _| {
+        view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Ok(SpaceName::NotEnoughContext)
+        }));
+    });
+
+    let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
+    poll_all(&view, &program, cx);
+
+    let mut entries = exchange(1, "hi", "hello");
+    send(&mut stream, &snapshot(cursor(1, 1), entries.clone()));
+    wait_until(|| {
+        poll_all(&view, &program, cx);
+        calls.load(Ordering::SeqCst) == 1 && !view.read_with(cx, |v, _| v.auto_rename.is_running())
+    });
+
+    // User manually renames w1 while auto-rename is waiting for round trip 2.
+    let (endpoint_id, boot_id) = view.read_with(cx, |view, _| {
+        (
+            view.endpoints[view.selected_endpoint].id.clone(),
+            view.live.snapshot.as_ref().unwrap().boot_id.clone(),
+        )
+    });
+    view.update(cx, |view, cx| {
+        view.note_manual_herdr_rename(&endpoint_id, &boot_id, "w1", cx);
+    });
+
+    entries.extend(exchange(4, "Fix login", "Fixed."));
+    send(&mut stream, &snapshot(cursor(1, 2), entries));
+    wait_until(|| {
+        poll_all(&view, &program, cx);
+        view.read_with(cx, |view, _| {
+            view.chats.pane("w1:p1").unwrap().session.since() == Some(cursor(1, 2))
+        })
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[gpui::test]
 fn skips_disabled_custom_named_and_preexisting_spaces(cx: &mut TestAppContext) {
-    // 1. Disabled by default: never runs even after 3 round trips.
+    // 1. Disabled by default: never runs even after a completed round trip.
     let (view, _peer, cx) = open_with_rename(cx);
     let program = Program::new();
     let calls = Arc::new(AtomicUsize::new(0));
@@ -214,12 +344,10 @@ fn skips_disabled_custom_named_and_preexisting_spaces(cx: &mut TestAppContext) {
     view.update(cx, |view, _| {
         view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {
             count.fetch_add(1, Ordering::SeqCst);
-            Ok("Should not run".into())
+            Ok(SpaceName::Name("Should not run".into()))
         }));
     });
-    let mut entries = exchange(1, "one", "r1");
-    entries.extend(exchange(4, "two", "r2"));
-    entries.extend(exchange(7, "three", "r3"));
+    let entries = exchange(1, "one", "r1");
     let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
     poll_all(&view, &program, cx);
     send(&mut stream, &snapshot(cursor(1, 1), entries.clone()));
@@ -231,8 +359,8 @@ fn skips_disabled_custom_named_and_preexisting_spaces(cx: &mut TestAppContext) {
     });
     assert_eq!(calls.load(Ordering::SeqCst), 0);
 
-    // 2. Turning the setting on when a space ALREADY has 3+ round trips does
-    // not retroactively rename that pre-existing space.
+    // 2. Turning the setting on when a space ALREADY has a completed round trip
+    // does not retroactively rename that pre-existing space.
     configure(&view, true, cx);
     poll_all(&view, &program, cx);
     assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -279,16 +407,14 @@ fn turning_off_setting_cancels_in_flight_rename(cx: &mut TestAppContext) {
         view.auto_rename
             .set_runner_for_test(Arc::new(move |_, cancelled| {
                 cancelled_out.store(cancelled.load(Ordering::Acquire), Ordering::Release);
-                Ok("Late background name".into())
+                Ok(SpaceName::Name("Late background name".into()))
             }));
     });
 
     let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
     poll_all(&view, &program, cx);
 
-    let mut entries = exchange(1, "one", "r1");
-    entries.extend(exchange(4, "two", "r2"));
-    entries.extend(exchange(7, "three", "r3"));
+    let entries = exchange(1, "one", "r1");
     send(&mut stream, &snapshot(cursor(1, 1), entries));
     wait_until(|| {
         poll(&view, &program, cx);
@@ -365,7 +491,7 @@ fn setup_kept_space_with_core_chat(
 }
 
 #[gpui::test]
-fn kept_space_renames_in_store_after_three_round_trips(cx: &mut TestAppContext) {
+fn kept_space_renames_in_store_after_first_round_trip(cx: &mut TestAppContext) {
     use crate::browser::Store;
     use sheprd_backend::TerminalId;
 
@@ -377,8 +503,9 @@ fn kept_space_renames_in_store_after_three_round_trips(cx: &mut TestAppContext) 
     let (scope, space_id) =
         setup_kept_space_with_core_chat(&view, &tid, "fedcba9876543210fedcba9876543210", cx);
     view.update(cx, |view, _| {
-        view.auto_rename
-            .set_runner_for_test(Arc::new(move |_, _| Ok("Auto named space".into())));
+        view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {
+            Ok(SpaceName::Name("Auto named space".into()))
+        }));
     });
 
     poll(&view, &program, cx);
@@ -393,9 +520,7 @@ fn kept_space_renames_in_store_after_three_round_trips(cx: &mut TestAppContext) 
         })
     });
 
-    let mut entries = exchange(1, "Design API", "Drafted routes.");
-    entries.extend(exchange(4, "Add auth", "Added middleware."));
-    entries.extend(exchange(7, "Run tests", "All passing."));
+    let entries = exchange(1, "Design API", "Drafted routes.");
     send(&mut stream, &snapshot(cursor(1, 1), entries));
     wait_until(|| {
         poll_all(&view, &program, cx);
@@ -425,8 +550,9 @@ fn manual_rename_while_background_job_is_running_is_not_overwritten(cx: &mut Tes
     let (scope, space_id) =
         setup_kept_space_with_core_chat(&view, &tid, "0123456789abcdef0123456789abcde0", cx);
     view.update(cx, |view, _| {
-        view.auto_rename
-            .set_runner_for_test(Arc::new(move |_, _| Ok("Stale auto name".into())));
+        view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {
+            Ok(SpaceName::Name("Stale auto name".into()))
+        }));
     });
 
     poll(&view, &program, cx);
@@ -441,9 +567,7 @@ fn manual_rename_while_background_job_is_running_is_not_overwritten(cx: &mut Tes
         })
     });
 
-    let mut entries = exchange(1, "one", "r1");
-    entries.extend(exchange(4, "two", "r2"));
-    entries.extend(exchange(7, "three", "r3"));
+    let entries = exchange(1, "one", "r1");
     send(&mut stream, &snapshot(cursor(1, 1), entries));
     wait_until(|| {
         poll(&view, &program, cx);
@@ -484,16 +608,14 @@ fn manual_herdr_rename_cancels_in_flight_auto_rename_before_snapshot_arrives(
         view.auto_rename
             .set_runner_for_test(Arc::new(move |_, cancelled| {
                 cancelled_out.store(cancelled.load(Ordering::Acquire), Ordering::Release);
-                Ok("Stale auto name".into())
+                Ok(SpaceName::Name("Stale auto name".into()))
             }));
     });
 
     let mut stream = attach_with(&view, &program, snapshot(cursor(1, 0), vec![]), cx);
     poll_all(&view, &program, cx);
 
-    let mut entries = exchange(1, "one", "r1");
-    entries.extend(exchange(4, "two", "r2"));
-    entries.extend(exchange(7, "three", "r3"));
+    let entries = exchange(1, "one", "r1");
     send(&mut stream, &snapshot(cursor(1, 1), entries));
     wait_until(|| {
         poll(&view, &program, cx);
@@ -585,7 +707,7 @@ fn two_windows_watching_the_same_space_only_run_one_background_rename(cx: &mut T
             snapshot.agents[0].tokens = vec![(sheprd_chat_protocol::TOKEN.into(), ENDPOINT.into())];
             view.auto_rename.set_runner_for_test(Arc::new(move |_, _| {
                 calls.fetch_add(1, Ordering::SeqCst);
-                Ok("Shared space name".into())
+                Ok(SpaceName::Name("Shared space name".into()))
             }));
             view
         });
@@ -638,9 +760,7 @@ fn two_windows_watching_the_same_space_only_run_one_background_rename(cx: &mut T
     win2.update(cx, |v, _, cx| v.poll_auto_rename_spaces(cx))
         .unwrap();
 
-    let mut entries = exchange(1, "one", "r1");
-    entries.extend(exchange(4, "two", "r2"));
-    entries.extend(exchange(7, "three", "r3"));
+    let entries = exchange(1, "one", "r1");
     send(&mut stream1, &snapshot(cursor(1, 1), entries.clone()));
     send(&mut stream2, &snapshot(cursor(1, 1), entries));
     wait_until(|| {

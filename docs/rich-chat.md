@@ -264,13 +264,16 @@ change. It is off by default.
 
 Turn on **Automatically rename spaces** in Settings > Chat, or run
 `sheprd config set chat.auto_rename_spaces true`, to rename an unnamed space in
-the background once its attached agent chats complete 3 round trips. It is off
-by default.
+the background once an attached agent chat completes a round trip with enough
+context. It is off by default.
 
 - Naming runs a standalone background Claude process (`sheprd_client::one_shot::ask_stdin`)
   over a bounded excerpt of the space's chat transcripts. Nothing is sent to
   the ACP agent or its conversation.
-- Spaces that already have a custom name, spaces that already had 3 or more
+- If the first round trip does not yet have enough context (for example, a brief
+  greeting or setup message), the background agent replies `NONE` and Sheprd
+  waits for the next completed round trip to try again, up to 3 attempts total.
+- Spaces that already have a custom name, spaces that already had completed
   round trips when first observed, and spaces renamed manually while the
   background request is in flight are left alone.
 - The prompt template is customizable just like the other chat prompts: place a

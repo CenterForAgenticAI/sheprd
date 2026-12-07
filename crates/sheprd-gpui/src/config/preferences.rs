@@ -16,7 +16,7 @@ pub(crate) enum Preference {
     },
     /// `[chat] auto_convert`: whether new terminal agents move into chats.
     ChatAutoConvert(bool),
-    /// `[chat] auto_rename_spaces`: whether unnamed spaces are renamed in the background after 3 agent round trips.
+    /// `[chat] auto_rename_spaces`: whether unnamed spaces are renamed in the background after an agent round trip (retrying up to 3 when context is insufficient).
     ChatAutoRenameSpaces(bool),
     /// `[chat] code_line_numbers`: whether code blocks number their lines.
     ChatCodeLineNumbers(bool),

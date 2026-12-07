@@ -98,7 +98,8 @@ pub struct ChatConfig {
     pub auto_accept: bool,
     /// Newly started terminal agents move into chats once settled.
     pub auto_convert: bool,
-    /// Automatically rename unnamed spaces in the background after 3 agent round trips.
+    /// Automatically rename unnamed spaces in the background after an agent round trip
+    /// (waiting up to 3 round trips when context is not yet sufficient).
     pub auto_rename_spaces: bool,
     /// Code blocks number their lines unless a block's own button says otherwise.
     pub code_line_numbers: bool,

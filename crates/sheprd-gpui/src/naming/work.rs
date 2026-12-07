@@ -189,11 +189,26 @@ pub(super) fn ask_claude_for_space(
     reading: Reading,
     cancelled: &AtomicBool,
 ) -> Result<String, Error> {
+    match ask_claude_for_space_name(reading, cancelled)? {
+        naming::SpaceName::Name(name) => Ok(name),
+        naming::SpaceName::NotEnoughContext | naming::SpaceName::Empty => {
+            Err(Error::Claude(one_shot::Error::Empty))
+        }
+    }
+}
+
+/// Blocking: [`ask_claude_for_space`] preserving [`naming::SpaceName::NotEnoughContext`]
+/// when the background agent replies `NONE` so automatic naming can wait for
+/// another round trip.
+pub(super) fn ask_claude_for_space_name(
+    reading: Reading,
+    cancelled: &AtomicBool,
+) -> Result<naming::SpaceName, Error> {
     let context = reading_input(reading, cancelled)?;
     let template = super::prompt::load();
     let prompt = naming::render_space_prompt(&template, &context);
     let answer = one_shot::ask_stdin(&prompt, cancelled)?;
-    naming::title_from(&answer).ok_or(Error::Claude(one_shot::Error::Empty))
+    Ok(naming::space_title_from(&answer))
 }
 
 /// Blocking: the bounded session context built from `reading`'s chats and

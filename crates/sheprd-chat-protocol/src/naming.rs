@@ -16,8 +16,12 @@ use crate::{EntryId, EntryKind, Status, Transcript, TurnEnd};
 /// shows about this many.
 pub const MAX_CHARS: usize = 40;
 
-/// How many completed agent round trips trigger an automatic space rename.
-pub const AUTO_RENAME_ROUND_TRIPS: usize = 3;
+/// Completed agent round trips before the first automatic space-rename attempt.
+pub const AUTO_RENAME_MIN_ROUND_TRIPS: usize = 1;
+
+/// Maximum automatic space-rename attempts when earlier round trips did not yet
+/// have enough context to pick a meaningful name.
+pub const AUTO_RENAME_MAX_ROUND_TRIPS: usize = 3;
 
 /// The prompt file name under `~/.config/sheprd/chat-prompts/` that overrides
 /// [`SPACE_PROMPT`].
@@ -158,6 +162,29 @@ pub fn title_from(answer: &str) -> Option<String> {
         kept.push_str(word);
     }
     Some(kept)
+}
+
+/// Outcome of asking a background agent to name a space.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SpaceName {
+    /// A usable short name for the space.
+    Name(String),
+    /// The agent answered `NONE`, indicating the session does not have enough
+    /// context yet to choose a meaningful name.
+    NotEnoughContext,
+    /// The answer was empty or held no usable words.
+    Empty,
+}
+
+/// Parses a background agent's response to [`SPACE_PROMPT`]. A bare `NONE`
+/// (case-insensitive, with any surrounding quotes, punctuation, or `Name:` /
+/// `Title:` label stripped) returns [`SpaceName::NotEnoughContext`].
+pub fn space_title_from(answer: &str) -> SpaceName {
+    match title_from(answer) {
+        None => SpaceName::Empty,
+        Some(title) if title.eq_ignore_ascii_case("none") => SpaceName::NotEnoughContext,
+        Some(title) => SpaceName::Name(title),
+    }
 }
 
 /// Fills `{{ context }}` in `template` in a single pass so text inside

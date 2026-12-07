@@ -1,7 +1,8 @@
 use super::*;
 use crate::naming::{
-    AUTO_RENAME_ROUND_TRIPS, Answer, MARK, MAX_CHARS, SPACE_PROMPT, Subject, answer, ask_prompt,
-    completed_round_trips, marked, render_space_prompt, terminal_answer, title_from,
+    AUTO_RENAME_MAX_ROUND_TRIPS, AUTO_RENAME_MIN_ROUND_TRIPS, Answer, MARK, MAX_CHARS,
+    SPACE_PROMPT, SpaceName, Subject, answer, ask_prompt, completed_round_trips, marked,
+    render_space_prompt, space_title_from, terminal_answer, title_from,
 };
 
 fn entry(id: u64, kind: EntryKind) -> Entry {
@@ -188,6 +189,21 @@ fn space_prompt_fills_context_once_and_preserves_unknown_placeholders() {
 }
 
 #[test]
+fn space_title_from_recognizes_none_as_not_enough_context() {
+    assert_eq!(space_title_from("NONE"), SpaceName::NotEnoughContext);
+    assert_eq!(space_title_from("\"none\"."), SpaceName::NotEnoughContext);
+    assert_eq!(
+        space_title_from("**Name:** None"),
+        SpaceName::NotEnoughContext
+    );
+    assert_eq!(space_title_from("  \"\" . "), SpaceName::Empty);
+    assert_eq!(
+        space_title_from("Fix OAuth redirect"),
+        SpaceName::Name("Fix OAuth redirect".into())
+    );
+}
+
+#[test]
 fn completed_round_trips_counts_only_finished_exchanges() {
     let mut chat = Transcript::new("Claude");
     chat.status = Status::Working;
@@ -200,7 +216,7 @@ fn completed_round_trips_counts_only_finished_exchanges() {
     // Turn 1 done.
     chat.entries.push(turn(3, TurnEnd::Done));
     chat.status = Status::Idle;
-    assert_eq!(completed_round_trips(&chat), 1);
+    assert_eq!(completed_round_trips(&chat), AUTO_RENAME_MIN_ROUND_TRIPS);
 
     // Cancelled turn does not count.
     chat.entries.push(user(4, "abort"));
@@ -214,7 +230,7 @@ fn completed_round_trips_counts_only_finished_exchanges() {
     chat.entries.push(user(9, "three"));
     chat.entries.push(agent(10, "done"));
     chat.entries.push(turn(11, TurnEnd::Done));
-    assert_eq!(completed_round_trips(&chat), AUTO_RENAME_ROUND_TRIPS);
+    assert_eq!(completed_round_trips(&chat), AUTO_RENAME_MAX_ROUND_TRIPS);
 
     // Observed transcript without Turn summaries counts completed pairs when idle.
     let mut observed = Transcript::new("Codex");

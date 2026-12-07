@@ -160,7 +160,7 @@ pub(crate) struct SheprdWindow {
     pub(crate) app_update_notes_scroll: ScrollHandle,
     /// A tab torn off another window, waiting for its host to be listed.
     pub(crate) arrival: Option<tab_tear::TornTab>,
-    /// Automatic background renaming of unnamed spaces after 3 agent round trips.
+    /// Automatic background renaming of unnamed spaces after an agent round trip.
     pub(crate) auto_rename: crate::naming::AutoRename,
     /// The activity bar's Automations section: every host's
     /// `herdr-automate` scripts and runs.

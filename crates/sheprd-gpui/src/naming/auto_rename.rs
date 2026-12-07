@@ -1,15 +1,20 @@
 //! `[chat] auto_rename_spaces`: automatically renames an unnamed space in the
-//! background once its attached agent chats reach [`AUTO_RENAME_ROUND_TRIPS`]
-//! completed round trips.
+//! background once an attached agent chat completes a round trip and has
+//! enough context to choose a meaningful name.
 //!
-//! Naming runs through [`super::work::ask_claude_for_space`] (a standalone
-//! background Claude process reading a bounded excerpt of the space's chat
-//! transcripts with the customizable `space-name.md` prompt). Nothing is ever
-//! sent to the user's ACP agent.
+//! Naming runs through [`super::work::ask_claude_for_space_name`] (a
+//! standalone background Claude process reading a bounded excerpt of the
+//! space's chat transcripts with the customizable `space-name.md` prompt).
+//! Nothing is ever sent to the user's ACP agent.
 //!
-//! Spaces that already have a custom name, spaces that already had 3 or more
-//! round trips when first observed, and spaces already attempted once are left
-//! alone. Claims are shared across every window via [`AutoRenameClaims`] on
+//! If the first round trip does not yet hold enough context, the background
+//! agent replies `NONE` ([`SpaceName::NotEnoughContext`]), and Sheprd waits
+//! for the next completed round trip before trying again, up to
+//! [`AUTO_RENAME_MAX_ROUND_TRIPS`] attempts total.
+//!
+//! Spaces that already have a custom name, spaces that already had completed
+//! round trips when first observed, and spaces already settled are left alone.
+//! Claims are shared across every window via [`AutoRenameClaims`] on
 //! [`gpui::App`], so multiple windows watching the same space never start
 //! duplicate requests, and a manual rename submitted in any window immediately
 //! invalidates and cancels an in-flight background rename before the updated
@@ -25,7 +30,9 @@ use crate::{
 use gpui::{App, Context, Global};
 use sheprd_chat_protocol::{
     excerpt,
-    naming::{AUTO_RENAME_ROUND_TRIPS, completed_round_trips},
+    naming::{
+        AUTO_RENAME_MAX_ROUND_TRIPS, AUTO_RENAME_MIN_ROUND_TRIPS, SpaceName, completed_round_trips,
+    },
 };
 use sheprd_client::Method;
 use std::{
@@ -52,12 +59,23 @@ pub(super) enum SpaceKey {
     Kept { scope: Scope, workspace_id: String },
 }
 
+/// A space whose earlier naming attempt did not have enough context yet.
+#[derive(Clone, Copy, Debug)]
+struct Deferred {
+    /// Wait until the space reaches at least this many completed round trips.
+    next_round_trips: usize,
+    /// Attempts completed so far (bounded by [`AUTO_RENAME_MAX_ROUND_TRIPS`]).
+    attempts: usize,
+}
+
 /// Process-wide auto-rename claims shared across all windows in the app.
 #[derive(Default)]
 struct AutoRenameClaims {
     /// Active background jobs across all windows: `space -> (request, cancelled)`.
     active: HashMap<SpaceKey, (u64, Arc<AtomicBool>)>,
-    /// Spaces already claimed/attempted or manually renamed in any window.
+    /// Spaces waiting for another round trip after a `NONE` answer.
+    deferred: HashMap<SpaceKey, Deferred>,
+    /// Spaces finished across all windows (renamed, exhausted, errored, or manual).
     settled: HashSet<SpaceKey>,
     /// Spaces manually renamed in any window, even before Herdr 1's snapshot
     /// updates `custom_label`.
@@ -67,17 +85,21 @@ struct AutoRenameClaims {
 impl Global for AutoRenameClaims {}
 
 impl AutoRenameClaims {
-    fn is_claimed_or_settled(&self, key: &SpaceKey) -> bool {
+    fn is_busy_or_settled(&self, key: &SpaceKey) -> bool {
         self.settled.contains(key) || self.manual.contains(key) || self.active.contains_key(key)
+    }
+
+    fn deferred_for(&self, key: &SpaceKey) -> Option<Deferred> {
+        self.deferred.get(key).copied()
     }
 
     /// Claims `key` for `request`, returning `false` if another window already
     /// claimed, settled, or manually renamed it.
     fn try_claim(&mut self, key: SpaceKey, request: u64, cancelled: Arc<AtomicBool>) -> bool {
-        if self.is_claimed_or_settled(&key) {
+        if self.is_busy_or_settled(&key) {
             return false;
         }
-        self.settled.insert(key.clone());
+        self.deferred.remove(&key);
         self.active.insert(key, (request, cancelled));
         true
     }
@@ -93,12 +115,32 @@ impl AutoRenameClaims {
         }
     }
 
+    /// Marks `key` as finished across all windows (unless already manual).
+    fn settle(&mut self, key: SpaceKey) {
+        self.deferred.remove(&key);
+        self.settled.insert(key);
+    }
+
+    /// Defers `key` until `next_round_trips` after `attempts` returned `NONE`.
+    fn defer(&mut self, key: SpaceKey, next_round_trips: usize, attempts: usize) {
+        if !self.manual.contains(&key) && !self.settled.contains(&key) {
+            self.deferred.insert(
+                key,
+                Deferred {
+                    next_round_trips,
+                    attempts,
+                },
+            );
+        }
+    }
+
     /// Marks `key` as manually renamed and cancels any active background job
     /// for it across all windows.
     fn note_manual(&mut self, key: SpaceKey) {
         if let Some((_, cancelled)) = self.active.remove(&key) {
             cancelled.store(true, Ordering::Release);
         }
+        self.deferred.remove(&key);
         self.settled.insert(key.clone());
         self.manual.insert(key);
     }
@@ -114,6 +156,7 @@ impl AutoRenameClaims {
             self.active.remove(key);
             if !self.manual.contains(key) {
                 self.settled.remove(key);
+                self.deferred.remove(key);
             }
         }
     }
@@ -123,6 +166,8 @@ impl AutoRenameClaims {
     fn prune(&mut self, keep: impl Fn(&SpaceKey) -> bool) {
         self.active
             .retain(|key, (_, cancelled)| !cancelled.load(Ordering::Acquire) && keep(key));
+        self.deferred
+            .retain(|key, _| self.active.contains_key(key) || keep(key));
         self.settled
             .retain(|key| self.active.contains_key(key) || keep(key));
         self.manual.retain(|key| keep(key));
@@ -146,7 +191,7 @@ impl Drop for InFlight {
 
 #[cfg(test)]
 pub(crate) type Runner =
-    Arc<dyn Fn(Vec<(String, String)>, Arc<AtomicBool>) -> Result<String, Error> + Send + Sync>;
+    Arc<dyn Fn(Vec<(String, String)>, Arc<AtomicBool>) -> Result<SpaceName, Error> + Send + Sync>;
 
 /// Per-window tracker for automatic space renaming.
 #[derive(Default)]
@@ -154,7 +199,7 @@ pub(crate) struct AutoRename {
     /// Spaces already seen with an attached chat while the setting was on.
     seen: HashSet<SpaceKey>,
     /// Spaces this window has finished with (already named, pre-existing
-    /// >= 3 turns, or attempted), cached so settled spaces skip transcript scans.
+    /// conversation, or settled), cached so settled spaces skip transcript scans.
     settled: HashSet<SpaceKey>,
     /// The single background rename currently running in this window, if any.
     in_flight: Option<InFlight>,
@@ -168,8 +213,8 @@ impl AutoRename {
     fn reset(&mut self, cx: &mut App) {
         let cancelled_job = self.in_flight.take();
         let prev_settled = std::mem::take(&mut self.settled);
-        self.seen.clear();
-        if (cancelled_job.is_some() || !prev_settled.is_empty())
+        let prev_seen = std::mem::take(&mut self.seen);
+        if (cancelled_job.is_some() || !prev_settled.is_empty() || !prev_seen.is_empty())
             && cx.has_global::<AutoRenameClaims>()
         {
             let claims = cx.global_mut::<AutoRenameClaims>();
@@ -179,6 +224,11 @@ impl AutoRename {
             for key in prev_settled {
                 if !claims.active.contains_key(&key) && !claims.manual.contains(&key) {
                     claims.settled.remove(&key);
+                }
+            }
+            for key in prev_seen {
+                if !claims.active.contains_key(&key) && !claims.manual.contains(&key) {
+                    claims.deferred.remove(&key);
                 }
             }
         }
@@ -200,6 +250,9 @@ impl AutoRename {
 /// excerpt text is allocated.
 struct PendingSpace {
     round_trips: usize,
+    /// Minimum round trips needed before the next attempt, and attempts made so far.
+    min_round_trips: usize,
+    attempts: usize,
     /// Indices into `self.chats.panes()` for chats in this space.
     panes: Vec<usize>,
 }
@@ -253,7 +306,8 @@ impl SheprdWindow {
 
     /// Runs every tick after [`Self::poll_chats`]: tracks round trips in
     /// unnamed spaces and kicks off a background space rename once one reaches
-    /// [`AUTO_RENAME_ROUND_TRIPS`].
+    /// its next round-trip threshold (starting at 1, and retrying up to 3 when
+    /// the background agent replies `NONE` for insufficient context).
     pub(crate) fn poll_auto_rename_spaces(&mut self, cx: &mut Context<Self>) {
         if !self.config.features.acp_chats || !self.config.chat.auto_rename_spaces {
             self.auto_rename.reset(cx);
@@ -279,15 +333,19 @@ impl SheprdWindow {
                     continue;
                 }
                 if self.auto_rename.settled.contains(&key)
-                    || claims.is_some_and(|claims| claims.is_claimed_or_settled(&key))
+                    || claims.is_some_and(|claims| claims.is_busy_or_settled(&key))
                 {
                     continue;
                 }
+                let deferred = claims.and_then(|claims| claims.deferred_for(&key));
                 let trips = completed_round_trips(pane.session.transcript());
                 let entry = by_space.entry(key.clone()).or_insert_with(|| {
                     order.push(key);
                     PendingSpace {
                         round_trips: 0,
+                        min_round_trips: deferred
+                            .map_or(AUTO_RENAME_MIN_ROUND_TRIPS, |d| d.next_round_trips),
+                        attempts: deferred.map_or(0, |d| d.attempts),
                         panes: Vec::new(),
                     }
                 });
@@ -299,25 +357,29 @@ impl SheprdWindow {
             self.auto_rename.seen.insert(key.clone());
             self.auto_rename.settled.insert(key);
         }
-        let mut due: Option<(SpaceKey, Vec<usize>)> = None;
+        let mut due: Option<(SpaceKey, usize, usize, Vec<usize>)> = None;
         for key in order {
             let Some(chats) = by_space.remove(&key) else {
                 continue;
             };
             let first_sight = self.auto_rename.seen.insert(key.clone());
-            if first_sight && chats.round_trips >= AUTO_RENAME_ROUND_TRIPS {
-                // Pre-existing conversation already past 3 round trips: leave it alone.
+            if first_sight
+                && chats.attempts == 0
+                && chats.round_trips >= AUTO_RENAME_MIN_ROUND_TRIPS
+            {
+                // Pre-existing conversation already past its first round trip: leave it alone.
                 self.auto_rename.settled.insert(key);
                 continue;
             }
             if due.is_none()
                 && self.auto_rename.in_flight.is_none()
-                && chats.round_trips >= AUTO_RENAME_ROUND_TRIPS
+                && chats.attempts < AUTO_RENAME_MAX_ROUND_TRIPS
+                && chats.round_trips >= chats.min_round_trips
             {
-                due = Some((key, chats.panes));
+                due = Some((key, chats.round_trips, chats.attempts + 1, chats.panes));
             }
         }
-        let Some((key, pane_indices)) = due else {
+        let Some((key, round_trips, attempt, pane_indices)) = due else {
             return;
         };
         // Only build bounded excerpts when a rename is actually due to run now.
@@ -342,7 +404,7 @@ impl SheprdWindow {
             chats: excerpts,
             terminals: Vec::new(),
         };
-        self.start_auto_rename(key, reading, cx);
+        self.start_auto_rename(key, round_trips, attempt, reading, cx);
     }
 
     fn prune_auto_rename(&mut self, cx: &mut App) {
@@ -501,7 +563,14 @@ impl SheprdWindow {
         ))
     }
 
-    fn start_auto_rename(&mut self, key: SpaceKey, reading: work::Reading, cx: &mut Context<Self>) {
+    fn start_auto_rename(
+        &mut self,
+        key: SpaceKey,
+        attempted_trips: usize,
+        attempt: usize,
+        reading: work::Reading,
+        cx: &mut Context<Self>,
+    ) {
         let request = next_request();
         let cancelled = Arc::new(AtomicBool::new(false));
         let claimed = cx.default_global::<AutoRenameClaims>().try_claim(
@@ -509,7 +578,6 @@ impl SheprdWindow {
             request,
             cancelled.clone(),
         );
-        self.auto_rename.settled.insert(key.clone());
         if !claimed {
             return;
         }
@@ -525,12 +593,12 @@ impl SheprdWindow {
             if let Some(runner) = runner {
                 return runner(reading.chats, cancelled);
             }
-            work::ask_claude_for_space(reading, &cancelled)
+            work::ask_claude_for_space_name(reading, &cancelled)
         });
         cx.spawn(async move |this, cx| {
             let answer = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.finish_auto_rename(request, key, answer, cx);
+                this.finish_auto_rename(request, key, attempted_trips, attempt, answer, cx);
             });
         })
         .detach();
@@ -540,7 +608,9 @@ impl SheprdWindow {
         &mut self,
         request: u64,
         key: SpaceKey,
-        answer: Result<String, Error>,
+        attempted_trips: usize,
+        attempt: usize,
+        answer: Result<SpaceName, Error>,
         cx: &mut Context<Self>,
     ) {
         let manually_renamed = if cx.has_global::<AutoRenameClaims>() {
@@ -566,12 +636,41 @@ impl SheprdWindow {
             return;
         }
         let name = match answer {
-            Ok(name) => name,
+            Ok(SpaceName::Name(name)) => name,
+            Ok(SpaceName::NotEnoughContext) => {
+                if attempt < AUTO_RENAME_MAX_ROUND_TRIPS {
+                    let next = attempted_trips.saturating_add(1);
+                    tracing::debug!(
+                        attempt,
+                        next_round_trips = next,
+                        "Not enough context yet for automatic space rename; waiting for next turn"
+                    );
+                    cx.default_global::<AutoRenameClaims>()
+                        .defer(key, next, attempt);
+                } else {
+                    tracing::info!(
+                        attempts = attempt,
+                        "Automatic space rename settled without enough context"
+                    );
+                    self.auto_rename.settled.insert(key.clone());
+                    cx.default_global::<AutoRenameClaims>().settle(key);
+                }
+                return;
+            }
+            Ok(SpaceName::Empty) => {
+                self.auto_rename.settled.insert(key.clone());
+                cx.default_global::<AutoRenameClaims>().settle(key);
+                return;
+            }
             Err(error) => {
                 tracing::info!(%error, "Automatic space rename skipped");
+                self.auto_rename.settled.insert(key.clone());
+                cx.default_global::<AutoRenameClaims>().settle(key);
                 return;
             }
         };
+        self.auto_rename.settled.insert(key.clone());
+        cx.default_global::<AutoRenameClaims>().settle(key.clone());
         let label = name.trim();
         if label.is_empty() {
             return;
