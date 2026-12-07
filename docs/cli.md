@@ -178,20 +178,21 @@ opened a network socket.
 | `browser back\|forward ID` | |
 | `browser zoom ID +\|-\|reset\|PERCENT` | Zoom a page tab a step, back to 100%, or to 50-300%; the tab keeps it |
 | `browser text ID` | Read the page’s text in the background |
-| `browser screenshot ID PATH` | Capture the page without selecting the tab, at most 2000 px a side (macOS). Both screenshot and text report busy if an inactive Mac window would need to create the page |
+| `browser screenshot ID PATH` | Capture the page without selecting the tab, at most 2000 px a side (macOS and Linux X11/XWayland). Both screenshot and text report busy if an inactive Mac window would need to create the page |
 | `code open FILE[:LINE]` | A read-only code tab at a line |
 | `code edit FILE[:LINE]` | Your terminal editor, in a new pane beside yours |
 | `devices` | The Devices overview |
-| `machine [open [NAME]]` | The virtual Mac called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running; quitting Sheprd saves it (Apple silicon Macs) |
+| `machine [open [NAME]]` | The virtual machine called NAME (default `default`) in a background tab, started or resumed if it is not running. Closing the tab leaves it running; quitting Sheprd saves or gracefully shuts it down (Apple silicon Macs and Linux KVM hosts) |
 | `machine start NAME` | Start it without a tab, resuming it if it was saved; `machine agent` tells when it is ready |
 | `machine claim NAME [--wait S]` | Atomically reserve for the calling pane/terminal for 15 idle minutes; repeat to renew. Busy exits 6. `--wait` (1–600 seconds) retries with progress on stderr every five seconds, preserving JSON stdout |
 | `machine release NAME` | Release your own reservation when finished; another owner gets exit 6 |
-| `machine list` | Sheprd VM slots in use, total limit, and slots available, followed by each machine's reservation owner and idle seconds remaining (or unreserved), state, CPUs, memory, display, and disk use, which counts blocks shared with its image. Exits 4 when there are none |
+| `machine list` | Sheprd VM slots in use, total limit, and slots available (2 on macOS; RAM-bounded on Linux KVM), followed by each machine's reservation owner and idle seconds remaining (or unreserved), state, CPUs, memory, display, and disk use. Exits 4 when there are none |
 | `machine set NAME [--cpus N] [--memory GB] [--display fit\|WxH]` | What it boots with next, after it next shuts down |
-| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown |
+| `machine suspend NAME` | Save it and stop it; it resumes where it was when next shown (when supported by the guest/backend) |
 | `machine delete NAME` | Add a notice to review deletion in Settings and free its disk; the user confirms there |
-| `machine new NAME --from IMAGE` | Make a machine from an image: an APFS clone that takes no real space until it changes, with its own identity, so several can run at once (macOS allows 2) |
-| `machine new [NAME]` | Add a notice that the user can click to open Virtual Macs settings and confirm downloading Apple's newest macOS for this Mac (over 20 GB) and installing it on a new machine, `NAME` or `default`; it then opens with its setup guide. Exits 2 when `NAME` exists |
+| `machine new\|create NAME --from IMAGE` | Make a machine from an image: a sparse/reflink clone with its own identity so several can run at once |
+| `machine new\|create NAME --os linux\|windows\|custom [--iso PATH]` | On Linux KVM: provision a pinned Ubuntu Wayland VM (`--os linux`), a Windows 11 Secure Boot + TPM 2.0 VM (`--os windows --iso PATH`), or a Bring-Your-Own Custom QEMU VM (`--os custom`, writes editable `qemu.json`) |
+| `machine new [NAME]` | Add a notice that the user can click to open Virtual Machines settings and confirm creating a new VM (`NAME` or `default`). Exits 2 when `NAME` exists |
 | `machine image [list]` | The images machines can start from. Exits 4 when there are none |
 | `machine image save MACHINE IMAGE` | Keep a shut down machine as an image. Exits 6 while it runs or is suspended |
 | `machine image delete IMAGE` | Add a notice to review deletion in Settings; the user confirms there. Machines made from it stay |
@@ -287,7 +288,7 @@ not take it either.
 | --- | --- |
 | `host [list]`, `host select ID` | The window's hosts, with their tags and, for an SSH or cloud host whose own Sheprd offers a newer release, that release (`update` in `--json`); show another one |
 | `host mute\|unmute [HOST]` | Silence a host's notifications as a whole, or let them through again, by ID or label; absent, your host. Works while it is offline |
-| `host pause\|resume HOST \| --tag TAG` | Pause a saved SSH or cloud host by ID or label, as its menu's **Pause device** does, or every saved host carrying `TAG`, as a sidebar tag section's pause button does: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, or a tag with no pausable hosts |
+| `host pause\|resume HOST \| --tag TAG \| --all` | Pause a saved SSH or cloud host by ID or label, as its menu's **Pause device** does, every saved host carrying `TAG`, as a sidebar tag section's pause button does, or with `--all` every saved remote host while leaving Local connected, as the sidebar heading's **Pause all but local** button and Local's context menu do: each stays listed, greyed, but Sheprd disconnects from it until it is resumed; its own Herdr and terminals keep running. `host list` shows it as `disabled`. Exits 5 when no host carries `TAG`, or 8 for this computer, a WSL distribution, a tag with no pausable hosts, or `--all` when no remote host can be paused |
 | `host tag ID [TAG...]` | Replace the tags that group a host in the sidebar and on paired phones; with no tags, clear them. Each computer's daemon keeps its own tags, so a host away gets the edit once it is back |
 | `host setup` | Open the app's window that sets up every other host like this computer: herdr-core, `sheprd-acp`, the coding agents installed here, and the repositories the window shows here (see [Setting up every host](#setting-up-every-host)). Nothing installs until the user confirms there. Prints the hosts it reads; brings up the window already open instead of another |
 | `host update [HOST \| --all]` | Ask in the app to update the Sheprd app running on an SSH or cloud host, by ID or label (default: your workspace's host), as its header's Update pill does, or with `--all` across every connected host running Sheprd and this computer; the user confirms once there (see [Updating Sheprd on other machines](#updating-sheprd-on-other-machines)). Exits 4 with the reason when nothing can update, 5 when no connected host has that name, 6 while a dialog is open, 8 for this computer without `--all`, which `update` covers |
@@ -498,7 +499,7 @@ inside a running virtual Mac through Sheprd Agent, a small app in the guest
 that answers the app over the machine's vsock device: no network, and
 nothing outside the machine can reach it. A new machine's tab shows a
 setup guide beside it that walks through what follows and checks each
-step through the agent; `machine setup NAME` or Settings > Virtual Macs >
+step through the agent; `machine setup NAME` or Settings > Virtual machines >
 Set up for agents shows it again. Every machine boots with a
 read-only disk from the app, Sheprd Agent, which shows on its desktop.
 Install the agent once by double-clicking Install Sheprd Agent.pkg there:
@@ -599,7 +600,7 @@ pairs, approves, or changes a setting from here. Remote control must be on.
 | `phone show TEXT` | A note on the phone, from this computer's agent (at most 500 characters); tapping it opens the caller's chat |
 | `phone luau DIR [--screen NAME] [--watch]` | Lay a Luau screen's `.luau` files (a folder named as the app's, such as `ios/Luau/pull-requests`) over the ones the app bundles; it reloads keeping its state, and the answer lists what loading found: problems (exits 1), warnings, the last logs. `--watch` pushes again on every save until stopped, prints each answer (one JSON object a line with `--json`), and pushes again every 3 seconds a save the phone did not take, as while it is locked. A debug build of the app only; a TestFlight or App Store build refuses |
 | `phone luau DIR --reset` | Back to the bundled Luau of that screen |
-| `phone share FILE` | Publish a private copy on this computer and print its seven-day iOS chat link. With `--json`, read the `url` field |
+| `phone share FILE` | Publish a private copy on this computer and print its seven-day chat link. With `--json`, read the `url` field. For an iOS (`.ipa`) or Android (`.apk`) app, also open its install link on a relay that serves them and print its page; `--json` adds `install` (`page`, `install`, `title`, `version`), or `install_error` |
 | `phone links [COMPUTER]` | How the phone reaches each paired computer: status, why it is offline, the address in use, and when it was last seen. With COMPUTER (its name on the phone or device id there), also each address's last try (trying, answered, or failed and why) in the order the phone tries them, then the relay, and the phone's recent link log. Only this computer's own entry names its addresses, device id, and log; another computer's gives each try by kind of address (Tailscale, Local network, relay) and its result. Refused while the app is locked |
 | `phone retry [COMPUTER]` | The phone retries every link not online at once, or reconnects COMPUTER's. Works while the app is locked, where COMPUTER is ignored so the answer never says which computers are paired |
 | `phone open computer COMPUTER` | Show a paired computer's page, with its addresses and their last tries |

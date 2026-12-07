@@ -46,6 +46,11 @@ pub enum HostOp {
         tag: String,
         paused: bool,
     },
+    /// Pause every saved SSH or cloud device, leaving Local connected (or
+    /// resume them all when `paused` is false).
+    PauseAll {
+        paused: bool,
+    },
     /// Replaces the tags that group `id` in the sidebar.
     Tag {
         id: String,
@@ -179,7 +184,7 @@ impl HostOp {
             Self::OpenPort { .. } => FORWARD_WAIT_SECONDS,
             // A command waits for a fresh scan before it lists or asks.
             Self::LocalPorts | Self::SignalPort { .. } => LOCAL_PORTS_WAIT_SECONDS,
-            Self::PauseTag { .. } => PAUSE_TAG_WAIT_SECONDS,
+            Self::PauseTag { .. } | Self::PauseAll { .. } => PAUSE_TAG_WAIT_SECONDS,
             _ => 0,
         }
     }

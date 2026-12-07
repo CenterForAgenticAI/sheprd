@@ -194,6 +194,11 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         // Nor do they follow the user's saved SSH host choices.
         let ssh = cx.global::<InitialAppearance>().config.ssh.clone();
         crate::config::ssh_hosts::install(&ssh, cx);
+        #[cfg(target_os = "linux")]
+        {
+            let machine = cx.global::<InitialAppearance>().config.machine.clone();
+            crate::machine::install_config(&machine, cx);
+        }
     }
     let language = cx.global::<InitialAppearance>().config.language.clone();
     crate::i18n::install(&language, cx);
@@ -216,9 +221,9 @@ pub(crate) fn install_services(personal: bool, cx: &mut App) {
         });
     }
     crate::endpoint::watch_network();
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     crate::app_badge::install(cx);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| crate::machine::request_quit(cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -550,7 +555,7 @@ pub(crate) fn run() -> std::process::ExitCode {
                     if performance_test {
                         std::process::exit(1);
                     }
-                    cx.quit();
+                    crate::machine::request_quit(cx);
                 }
             })
             .detach();

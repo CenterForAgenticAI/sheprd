@@ -35,7 +35,9 @@ fn every_topic_reaches_the_view() {
              .. app.agents.idle[1].name .. app.focus.host .. app.usage[1].used\n\
              .. app.pull_request.number .. app.chat.plan[1].content\n\
              .. app.chat.subagents[1].state .. app.chat.changed[1].short_path\n\
-             .. app.chat.pull_requests[1].number)\n\
+             .. app.chat.pull_requests[1].number\n\
+             .. app.workspaces[1].keeper .. app.workspaces[1].tabs[1].backend\n\
+             .. app.agents.idle[1].backend)\n\
          end }}"
     );
     let state = State {
@@ -49,10 +51,12 @@ fn every_topic_reaches_the_view() {
             host: "h".to_owned(),
             name: "W".to_owned(),
             focused: true,
+            keeper: Keeper::Sheprd,
             tabs: vec![Tab {
                 id: "t".to_owned(),
                 name: "T".to_owned(),
                 focused: true,
+                backend: Backend::Tmux,
             }],
         }],
         agents: vec![Agent {
@@ -61,6 +65,7 @@ fn every_topic_reaches_the_view() {
             workspace: "w".to_owned(),
             name: "A".to_owned(),
             status: AgentStatus::Idle,
+            backend: Backend::Core,
         }],
         focus: Some(Focus {
             host: "F".to_owned(),
@@ -122,7 +127,11 @@ fn every_topic_reaches_the_view() {
         .unwrap()
         .view(&state, SystemTime::UNIX_EPOCH)
         .unwrap();
-    assert_eq!(node, Some(text("HTAF0.57Prunningsrc/lib.rs42")));
+    // Who keeps the workspace, and what runs its tab and its agent.
+    assert_eq!(
+        node,
+        Some(text("HTAF0.57Prunningsrc/lib.rs42sheprdtmuxcore"))
+    );
 }
 
 #[test]

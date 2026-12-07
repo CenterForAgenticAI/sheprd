@@ -14,11 +14,14 @@
 //! again drops the answer still on its way, and stops what was reading it.
 
 mod ask;
+mod auto_rename;
 mod error;
+mod prompt;
 mod render;
 mod sources;
 mod work;
 
+pub(crate) use auto_rename::AutoRename;
 pub(crate) use error::Error;
 pub(crate) use sheprd_chat_protocol::naming::Subject;
 
@@ -154,9 +157,13 @@ impl SheprdWindow {
         let prompt = sheprd_chat_protocol::naming::ask_prompt(field.subject(), &current, request);
         match way {
             Way::Claude => {
-                let work = cx
-                    .background_executor()
-                    .spawn(async move { work::ask_claude(sources.into_reading(), &cancelled) });
+                let reading = sources.into_reading();
+                let work = cx.background_executor().spawn(async move {
+                    match field {
+                        Field::Workspace => work::ask_claude_for_space(reading, &cancelled),
+                        Field::Tab | Field::CoreTab => work::ask_claude(reading, &cancelled),
+                    }
+                });
                 self.naming_answer_from(request, work, cx);
             }
             Way::Agent => match sources.into_asked() {

@@ -196,8 +196,8 @@ integration-test = [
 [target.'cfg(unix)'.dependencies]
 sheprd-terminal.workspace = true
 listeners.workspace = true
-# `system`: the host name nearby pairing advertises over Bluetooth.
-rustix = { features = ["system"], workspace = true }
+# `system`: nearby pairing host name; `fs`: FICLONE reflinks; `process`: PDEATHSIG.
+rustix = { features = ["fs", "process", "system"], workspace = true }
 
 # Native web views for embedded browser tabs (macOS WKWebView, Windows WebView2,
 # Linux WebKitGTK on X11/XWayland; Wayland falls back to Phase 1 loopback HTTP).
@@ -248,6 +248,7 @@ gdk.workspace          = true
 gtk.workspace          = true
 nix.workspace          = true
 oo7.workspace          = true
+webkit2gtk.workspace   = true
 x11rb.workspace        = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

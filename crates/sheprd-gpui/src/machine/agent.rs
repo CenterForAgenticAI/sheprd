@@ -3,9 +3,9 @@
 //! and post input, answering the host over the machine's vsock transport: no
 //! network, and nothing outside the virtual machine can reach it.
 //!
-//! Transport opening stays behind [`super::vm::connect_agent`] (implemented by
-//! the host backend); framing and request/reply validation run on background
-//! threads in pure safe Rust.
+//! Transport opening and serialization stay behind
+//! [`super::vm::exchange_agent`] (implemented by the host backend); framing and
+//! request/reply validation run on background threads in pure safe Rust.
 
 mod error;
 mod wire;
@@ -15,9 +15,13 @@ pub(crate) use wire::{Exec, Hello, Refusal, Request};
 
 use super::{Name, vm};
 use base64::Engine as _;
-use gpui::{App, AsyncApp, Task};
+use gpui::{App, Task};
 use sheprd_control_protocol::protocol::tabs::{MACHINE_TYPE_GAP_MS, MACHINE_TYPE_SECONDS};
-use std::{os::unix::net::UnixStream, path::PathBuf, time::Duration};
+use std::{
+    io::{Read, Write},
+    path::PathBuf,
+    time::Duration,
+};
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -28,6 +32,15 @@ const SLACK: Duration = Duration::from_secs(20);
 /// The most `exec` hands back of each stream, as `cloud exec` does.
 const STDOUT_LIMIT: usize = 64 * 1024;
 const STDERR_LIMIT: usize = 32 * 1024;
+
+/// Exchanges one framed JSON request/reply over an already-connected stream.
+pub(crate) fn exchange_on(
+    stream: impl Read + Write,
+    request: &Request,
+    auth: Option<&str>,
+) -> Result<Vec<u8>> {
+    wire::exchange_with_auth(stream, request, auth)
+}
 
 /// What the agent in machine `name` reports.
 pub(crate) fn hello(name: &Name, cx: &mut App) -> Task<Result<Hello>> {
@@ -105,20 +118,7 @@ fn posting(request: &Request) -> Duration {
 /// Sends `request` to the agent in machine `name`, and hands back the reply
 /// it read, given `wait` beyond the usual time.
 fn call(name: &Name, request: Request, wait: Duration, cx: &mut App) -> Task<Result<Vec<u8>>> {
-    let connecting = vm::connect_agent(name, wire::PORT, cx);
-    let background = cx.background_executor().clone();
-    cx.spawn(async move |_: &mut AsyncApp| {
-        let stream = UnixStream::from(connecting.await?);
-        background
-            .spawn(async move {
-                stream
-                    .set_read_timeout(Some(wait + SLACK))
-                    .map_err(Error::Io)?;
-                stream.set_write_timeout(Some(SLACK)).map_err(Error::Io)?;
-                wire::exchange(&stream, &request)
-            })
-            .await
-    })
+    vm::exchange_agent(name, wire::PORT, request, wait + SLACK, SLACK, cx)
 }
 
 #[cfg(test)]

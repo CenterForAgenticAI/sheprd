@@ -82,6 +82,7 @@ fn shared(source: Source) -> Shared {
         hub: Arc::new(Hub::new(Limits::default(), crate::hub::Access::Open)),
         public_host: None,
         share_viewer: false,
+        install_links: false,
         quic: None,
         source,
     }

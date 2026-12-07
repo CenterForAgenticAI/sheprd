@@ -76,8 +76,13 @@ public struct SealedAlert: Codable, Hashable, Sendable {
     /// The message the agent suggested sending next (`::next`), for a
     /// finished turn under excerpt privacy; `nextStep` is it once checked.
     public var next: String?
+    /// Whether a terminal agent's conversation opens as a read-only chat on
+    /// its pane, beside the terminal; older computers leave it out.
+    public var transcript: Bool
 
-    enum CodingKeys: String, CodingKey { case kind, clear, computer, pane, title, subtitle, body, badge, permission, wizz, test, event, pr, next }
+    enum CodingKeys: String, CodingKey {
+        case kind, clear, computer, pane, title, subtitle, body, badge, permission, wizz, test, event, pr, next, transcript
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -95,7 +100,11 @@ public struct SealedAlert: Codable, Hashable, Sendable {
         event = try c.decodeIfPresent(String.self, forKey: .event)
         pr = try c.decodeIfPresent(String.self, forKey: .pr)
         next = try c.decodeIfPresent(String.self, forKey: .next)
+        transcript = try c.decodeIfPresent(Bool.self, forKey: .transcript) ?? false
     }
+
+    /// Whether tapping this alert opens the terminal rather than a chat.
+    public var opensTerminal: Bool { kind.isTerminal && !transcript }
 
     /// The pull request a finished turn offers to open, when `pr` is a
     /// GitHub pull request's page.
