@@ -28,12 +28,9 @@ pub(crate) fn fallback_target(path: &Path) -> &Path {
 mod linux {
     use super::{fallback_target, item_uri};
     use oo7::zbus;
-    use std::{
-        borrow::Cow,
-        io,
-        path::{Path, PathBuf},
-        time::Duration,
-    };
+    #[cfg(feature = "moonframe")]
+    use std::path::PathBuf;
+    use std::{borrow::Cow, io, path::Path, time::Duration};
 
     const SERVICE: &str = "org.freedesktop.FileManager1";
     const OBJECT_PATH: &str = "/org/freedesktop/FileManager1";
@@ -96,6 +93,7 @@ mod linux {
 
     /// Reveals `path` on a detached background thread so callers without a GPUI
     /// executor (such as Moonframe's provider thread) never block on D-Bus.
+    #[cfg(feature = "moonframe")]
     pub(crate) fn reveal_in_background(path: PathBuf) {
         let spawn = std::thread::Builder::new()
             .name("sheprd-reveal".into())
@@ -120,7 +118,9 @@ mod linux {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{reveal_async, reveal_in_background};
+pub(crate) use linux::reveal_async;
+#[cfg(all(target_os = "linux", feature = "moonframe"))]
+pub(crate) use linux::reveal_in_background;
 
 #[cfg(test)]
 mod tests;
