@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests automatic external-group assignment with a stand-in ASC API."""
 
+import http.client
 import io
+import json
 import unittest
 import urllib.error
 from unittest import mock
@@ -46,7 +48,7 @@ class FakeApi:
             raise RuntimeError("App Store Connect returned more than 200 groups")
         return self.groups["data"]
 
-    def send(self, method, path, body, bearer):
+    def send(self, method, path, body, bearer, **kwargs):
         errors = self.send_errors.get(path)
         if errors:
             raise errors.pop(0)
@@ -63,11 +65,11 @@ class DistributionTests(unittest.TestCase):
             slept += seconds
 
         def authenticated(request):
-            def checked(*args):
+            def checked(*args, **kwargs):
                 issued_at = args[-1]
                 if slept - issued_at >= 600:
                     raise http_error(401)
-                return request(*args)
+                return request(*args, **kwargs)
             return checked
 
         with mock.patch.multiple(
@@ -297,6 +299,83 @@ class DistributionTests(unittest.TestCase):
         self.assertEqual(
             [path for _, path, _ in api.sent],
             ["builds/build/relationships/betaGroups"],
+        )
+
+    def test_group_assignment_retries_non_url_network_errors(self):
+        api = FakeApi(
+            [[{"id": "build", "attributes": {"version": "42", "processingState": "VALID"}}]],
+            {"data": [{"id": "external", "attributes": {"isInternalGroup": False}}]},
+            send_errors={
+                "builds/build/relationships/betaGroups": [
+                    TimeoutError("read timed out"),
+                    http.client.RemoteDisconnected("connection closed"),
+                    OSError("connection reset by peer"),
+                ],
+            },
+        )
+
+        self.assertEqual(self.run_distribution(api), 3 * distribution.POLL_SECONDS)
+        self.assertEqual(
+            [path for _, path, _ in api.sent],
+            ["builds/build/relationships/betaGroups", "betaAppReviewSubmissions"],
+        )
+
+    def test_review_submission_uses_real_send_and_rechecks_state_without_duplicate_post(self):
+        class Response:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self):
+                return self.body
+
+        slept = 0
+        requests = []
+
+        def fake_sleep(seconds):
+            nonlocal slept
+            slept += seconds
+
+        responses = [
+            Response(
+                json.dumps(
+                    {"data": {"attributes": {"externalBuildState": "READY_FOR_BETA_SUBMISSION"}}}
+                ).encode()
+            ),
+            http.client.RemoteDisconnected("connection dropped after Apple accepted submission"),
+            Response(
+                json.dumps(
+                    {"data": {"attributes": {"externalBuildState": "IN_BETA_REVIEW"}}}
+                ).encode()
+            ),
+        ]
+
+        def fake_urlopen(request, timeout=30):
+            requests.append((request.get_method(), request.full_url))
+            outcome = responses.pop(0)
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        with (
+            mock.patch.object(distribution.asc, "bearer_from_env", lambda: "token"),
+            mock.patch.object(distribution.asc.urllib.request, "urlopen", side_effect=fake_urlopen),
+            mock.patch.object(distribution.asc.time, "sleep") as inner_sleep,
+        ):
+            distribution.submit_for_review("build", "42", sleep=fake_sleep, clock=lambda: slept)
+
+        self.assertEqual(slept, distribution.POLL_SECONDS)
+        inner_sleep.assert_not_called()
+        post_calls = [req for req in requests if req[0] == "POST"]
+        self.assertEqual(len(post_calls), 1)
+        self.assertEqual(
+            [method for method, _ in requests],
+            ["GET", "POST", "GET"],
         )
 
 

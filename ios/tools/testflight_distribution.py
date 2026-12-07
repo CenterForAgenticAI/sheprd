@@ -28,10 +28,10 @@ SUBMITTED_STATES = {
 }
 
 
-def retryable(error: urllib.error.URLError) -> bool:
+def retryable(error: BaseException) -> bool:
     if isinstance(error, urllib.error.HTTPError):
         return error.code in RETRYABLE_STATUSES or error.code >= 500
-    return True
+    return isinstance(error, asc.REQUEST_ERRORS)
 
 
 def find_build(app_id: str, build_number: str, bearer: str):
@@ -76,7 +76,7 @@ def wait_for_build(
                         f"testflight-distribution: build {build_number} "
                         f"has unexpected state {state!r}"
                     )
-        except urllib.error.URLError as error:
+        except asc.REQUEST_ERRORS as error:
             if not retryable(error):
                 raise
         if clock() >= deadline:
@@ -133,7 +133,7 @@ def add_to_groups(
                 asc.bearer_from_env(),
             )
             return
-        except urllib.error.URLError as error:
+        except asc.REQUEST_ERRORS as error:
             if not retryable(error):
                 raise
         if clock() >= deadline:
@@ -156,6 +156,8 @@ def submit_for_review(build_id: str, build_number: str, sleep=time.sleep, clock=
                 return
             if state == "READY_FOR_BETA_SUBMISSION":
                 print(f"Submitting build {build_number} for Beta App Review…", flush=True)
+                # Disable inner retries so a dropped response returns here and
+                # rechecks external_state before sending another submission.
                 asc.send(
                     "POST",
                     "betaAppReviewSubmissions",
@@ -168,6 +170,7 @@ def submit_for_review(build_id: str, build_number: str, sleep=time.sleep, clock=
                         }
                     },
                     asc.bearer_from_env(),
+                    attempts=1,
                 )
                 return
             if state != "PROCESSING":
@@ -175,7 +178,7 @@ def submit_for_review(build_id: str, build_number: str, sleep=time.sleep, clock=
                     f"testflight-distribution: build {build_number} cannot be "
                     f"submitted for review: its external state is {state!r}"
                 )
-        except urllib.error.URLError as error:
+        except asc.REQUEST_ERRORS as error:
             if not retryable(error):
                 raise
         if clock() >= deadline:
@@ -217,8 +220,8 @@ def main() -> None:
             f"testflight-distribution: App Store Connect answered "
             f"{error.code}: {error.read()[:500]!r}"
         )
-    except urllib.error.URLError as error:
-        sys.exit(f"testflight-distribution: App Store Connect request failed: {error.reason}")
+    except asc.REQUEST_ERRORS as error:
+        sys.exit(f"testflight-distribution: App Store Connect request failed: {error}")
     except (RuntimeError, ValueError) as error:
         sys.exit(f"testflight-distribution: {error}")
 

@@ -22,6 +22,12 @@ MAX_PAGES = 10
 RETRY_ATTEMPTS = 4
 RETRY_DELAY = 5
 MAX_RETRY_AFTER = 60
+REQUEST_ERRORS = (
+    urllib.error.URLError,
+    TimeoutError,
+    http.client.HTTPException,
+    OSError,
+)
 
 
 def b64url(data: bytes) -> str:
@@ -80,10 +86,7 @@ def bearer_from_env() -> str:
 def _is_transient(error: BaseException) -> bool:
     if isinstance(error, urllib.error.HTTPError):
         return error.code == 429 or error.code >= 500
-    return isinstance(
-        error,
-        (urllib.error.URLError, TimeoutError, http.client.HTTPException, OSError),
-    )
+    return isinstance(error, REQUEST_ERRORS)
 
 
 def _retry_delay(error: BaseException, attempt: int, base_delay: float) -> float:
@@ -102,6 +105,8 @@ def _open_json(
     delay: float = RETRY_DELAY,
     sleep=None,
 ) -> dict:
+    if attempts < 1:
+        raise ValueError("attempts must be at least 1")
     wait_fn = time.sleep if sleep is None else sleep
     for attempt in range(1, attempts + 1):
         try:
@@ -110,12 +115,7 @@ def _open_json(
             if allow_empty and not payload:
                 return {}
             return json.loads(payload)
-        except (
-            urllib.error.URLError,
-            TimeoutError,
-            http.client.HTTPException,
-            OSError,
-        ) as error:
+        except REQUEST_ERRORS as error:
             if attempt >= attempts or not _is_transient(error):
                 raise
             wait = _retry_delay(error, attempt, delay)
@@ -159,14 +159,21 @@ def get_all(path: str, query: dict, bearer: str) -> list:
     raise RuntimeError(f"App Store Connect returned more than {MAX_PAGES} pages")
 
 
-def send(method: str, path: str, body: dict, bearer: str) -> dict:
+def send(
+    method: str,
+    path: str,
+    body: dict,
+    bearer: str,
+    *,
+    attempts: int = RETRY_ATTEMPTS,
+) -> dict:
     request = urllib.request.Request(
         f"{API}/{path}",
         data=json.dumps(body).encode(),
         method=method,
         headers={"Authorization": f"Bearer {bearer}", "Content-Type": "application/json"},
     )
-    return _open_json(request, allow_empty=True)
+    return _open_json(request, allow_empty=True, attempts=attempts)
 
 
 def app_id(bundle_id: str, bearer: str):

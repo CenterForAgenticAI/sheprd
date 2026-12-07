@@ -147,6 +147,21 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 2)
         self.assertEqual(sleep.call_count, 1)
 
+    @mock.patch("app_store_connect.time.sleep")
+    @mock.patch("app_store_connect.urllib.request.urlopen")
+    def test_send_with_single_attempt_does_not_retry(self, urlopen, sleep):
+        urlopen.side_effect = [http.client.RemoteDisconnected("dropped")]
+
+        with self.assertRaises(http.client.RemoteDisconnected):
+            asc.send("POST", "betaAppReviewSubmissions", {}, "token", attempts=1)
+
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_send_rejects_zero_attempts(self):
+        with self.assertRaises(ValueError):
+            asc.send("POST", "betaAppReviewSubmissions", {}, "token", attempts=0)
+
 
 if __name__ == "__main__":
     unittest.main()
