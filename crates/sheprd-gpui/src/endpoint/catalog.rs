@@ -334,6 +334,18 @@ impl SheprdWindow {
         cx: &mut Context<Self>,
     ) {
         let mut devices = devices(hosts, wsl);
+        // The demo's other hosts, which no file saves.
+        devices.extend(crate::demo::remote_hosts().into_iter().map(|host| Device {
+            id: format!("demo:{host}"),
+            label: host.to_owned(),
+            target: ConnectTarget::Demo {
+                host: host.to_owned(),
+            },
+            enabled: true,
+            ssh_user: None,
+            host_keys: Vec::new(),
+            merged: Vec::new(),
+        }));
         #[cfg(feature = "cloud")]
         match cloud {
             Some(cloud) => devices.extend(cloud.into_iter().map(|saved| Device {

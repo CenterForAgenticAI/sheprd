@@ -100,6 +100,9 @@ pub(crate) struct State {
     pub(crate) computer: String,
     /// Streams open per device.
     pub(crate) connected: Mutex<HashMap<DeviceId, usize>>,
+    /// True when serving a demo profile; seals off real Git, host commands,
+    /// and loopback proxies.
+    pub(crate) demo: bool,
     /// Phones agents may drive, and drives waiting for them.
     pub(crate) drivers: crate::native::drive::Drivers,
     /// This computer's favorite agents, which its phones and desktops share.

@@ -74,6 +74,23 @@ python3 ios/tools/test_app_store.py # the App Store listing's limits
 - **Generated files:** the `.xcodeproj`, Info.plists, and entitlements are
   not committed. Edit `project.yml` and run `xcodegen` again.
 
+## Pairing with Sheprd's demo
+
+For screenshots and demos with made-up projects and agents, pair the
+simulator with a desktop demo instead of a sandbox daemon on your own
+sessions (`docs/demo-mode-plan.md`):
+
+```sh
+cargo build -p sheprd-gpui -p sheprd-remote-control --locked
+target/debug/sheprd demo start --preset team --phone   # starter|team|warrior
+target/debug/sheprd demo pair --simulator              # prints the link, then approves the claim
+xcrun simctl launch DEVICE so.pen.herdr.remote -provisionalAlerts YES -pairLink LINK
+```
+
+The demo's daemon reads only the demo and names the computer
+`demo-studio`. `--lan` with `--phone`, and `demo pair --device`, pair a
+phone on the local network.
+
 ## The simulator loop
 
 Test against a sandbox daemon in a headless simulator. No taps are needed,

@@ -57,6 +57,23 @@ fn run(
     let mut due = Instant::now();
     loop {
         match commands.recv_timeout(due.saturating_duration_since(Instant::now())) {
+            Ok(Command::Signal(action, victims)) if crate::demo::active() => {
+                // The demo's listeners are made up: the signal is recorded,
+                // never sent.
+                crate::demo::record(
+                    sheprd_demo::Effect::Signal,
+                    // i18n: data
+                    format!("Would have sent {action:?} to processes {victims:?}"),
+                );
+                let outcomes = victims
+                    .into_iter()
+                    .map(|victim| (victim, super::Outcome::Signalled))
+                    .collect();
+                if updates.send(Update::Signalled(action, outcomes)).is_err() {
+                    return;
+                }
+                continue;
+            }
             Ok(Command::Signal(action, victims)) => {
                 let outcomes = process::act(&mut system, action, &victims, user, GRACE);
                 // Blocks while the UI is behind; a closed section ends it.
@@ -84,6 +101,10 @@ fn run(
 }
 
 fn scan(system: &mut System, sampler: &mut process::Sampler, user: u32) -> Result<Vec<Listener>> {
+    // The demo lists made-up servers, none of this machine's.
+    if crate::demo::active() {
+        return Ok(super::demo::listeners());
+    }
     let sockets = scan::read().map_err(Error::Scan)?;
     Ok(process::describe(system, sampler, sockets, user))
 }
