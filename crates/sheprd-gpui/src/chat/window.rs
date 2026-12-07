@@ -17,7 +17,7 @@ use std::time::Instant;
 
 mod attachments;
 mod menu_keys;
-mod space_title;
+pub(super) mod space_title;
 pub(super) mod visuals;
 
 impl SheprdWindow {

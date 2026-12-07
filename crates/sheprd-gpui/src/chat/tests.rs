@@ -84,6 +84,7 @@ mod sent_notes;
 mod session;
 mod shared_drafts;
 mod shortcuts;
+mod space_title;
 mod start;
 mod start_background;
 mod start_brief;

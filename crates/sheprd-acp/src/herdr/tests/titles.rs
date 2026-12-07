@@ -27,6 +27,18 @@ fn failing(label: &str, failures: u32) -> (Fake, Reporter) {
 
 /// Starts a fake API whose workspace `w_1` has `ws_label` and `linked`.
 fn with_workspace(label: &str, ws_label: &str, linked: bool, failures: u32) -> (Fake, Reporter) {
+    with_failures(label, ws_label, linked, failures, 0)
+}
+
+/// As [`with_workspace`], with separate transient failure counts for tab and
+/// workspace renames.
+fn with_failures(
+    label: &str,
+    ws_label: &str,
+    linked: bool,
+    tab_failures: u32,
+    ws_failures: u32,
+) -> (Fake, Reporter) {
     let dir = tempfile::tempdir().unwrap();
     let socket = dir.path().join("api.sock");
     let listener = UnixListener::bind(&socket).unwrap();
@@ -35,7 +47,8 @@ fn with_workspace(label: &str, ws_label: &str, linked: bool, failures: u32) -> (
     let shared = Arc::clone(&label);
     let workspace_label = Arc::new(Mutex::new(ws_label.to_owned()));
     let shared_ws = Arc::clone(&workspace_label);
-    let mut failures = failures;
+    let mut tab_failures = tab_failures;
+    let mut ws_failures = ws_failures;
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
@@ -45,8 +58,14 @@ fn with_workspace(label: &str, ws_label: &str, linked: bool, failures: u32) -> (
                 .unwrap();
             let request: Value = serde_json::from_str(&line).unwrap();
             let id = request["id"].clone();
-            if request["method"] == "tab.rename" && failures > 0 {
-                failures -= 1;
+            if request["method"] == "tab.rename" && tab_failures > 0 {
+                tab_failures -= 1;
+                sender.send(request).unwrap();
+                writeln!(stream, "{}", json!({"id": id, "error": {"code": "busy"}})).unwrap();
+                continue;
+            }
+            if request["method"] == "workspace.rename" && ws_failures > 0 {
+                ws_failures -= 1;
                 sender.send(request).unwrap();
                 writeln!(stream, "{}", json!({"id": id, "error": {"code": "busy"}})).unwrap();
                 continue;
@@ -289,4 +308,24 @@ fn a_main_checkout_or_user_named_workspace_is_not_renamed() {
     fake.until("workspace.get");
     reporter.close();
     assert_eq!(fake.workspace_label(), "my feature");
+}
+
+#[test]
+fn a_failed_workspace_rename_retries_the_first_prompt_after_a_second_arrives() {
+    let (fake, reporter) = with_failures("Claude", "worktree-green-meadow-54ab", true, 0, 1);
+    reporter.handle().prompt("first prompt".to_owned());
+    fake.until("workspace.rename");
+    assert_eq!(
+        fake.workspace_label(),
+        "worktree-green-meadow-54ab",
+        "first workspace rename failed transiently"
+    );
+
+    // A second prompt arrives before the retry fires: the tab takes the second
+    // prompt, while the workspace retry preserves the first prompt.
+    reporter.handle().prompt("second prompt".to_owned());
+    fake.until("workspace.rename");
+    assert_eq!(fake.label(), "second prompt");
+    assert_eq!(fake.workspace_label(), "first prompt");
+    reporter.close();
 }

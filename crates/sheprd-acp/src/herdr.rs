@@ -139,10 +139,14 @@ fn run(
     // The tab label this chat gave last, so a label the user typed since
     // is left alone, and closing puts the agent's name back.
     let mut given: Option<String> = None;
-    // Whether the workspace's label has already been checked/renamed on the
-    // first prompt; generated worktree spaces are renamed once and left alone
-    // afterwards.
-    let mut workspace_checked = false;
+    // The first prompt's workspace rename, tracked separately from `title` so
+    // a later prompt arriving during a retry does not overwrite the first.
+    enum WorkspaceName {
+        Pending,
+        Retry { label: String, attempts: u32 },
+        Done,
+    }
+    let mut workspace_name = WorkspaceName::Pending;
     // The latest prompt's title until Herdr has it and the tab is named,
     // tried again after `RETRY` up to `TITLE_ATTEMPTS` times.
     let mut title: Option<(String, u32)> = None;
@@ -160,7 +164,12 @@ fn run(
                 && state.prompt.is_none()
                 && !state.closing
             {
-                if reported && (!announced || title.is_some() || relabel.is_some()) {
+                if reported
+                    && (!announced
+                        || title.is_some()
+                        || relabel.is_some()
+                        || matches!(workspace_name, WorkspaceName::Retry { .. }))
+                {
                     let (next, waited) = wake
                         .wait_timeout(state, RETRY)
                         .unwrap_or_else(PoisonError::into_inner);
@@ -228,8 +237,15 @@ fn run(
             .is_ok();
         }
         if let Some(latest) = prompt.as_deref().and_then(naming::title) {
+            if matches!(workspace_name, WorkspaceName::Pending) {
+                workspace_name = WorkspaceName::Retry {
+                    label: naming::label(&latest),
+                    attempts: 0,
+                };
+            }
             title = Some((latest, 0));
         }
+        let mut workspace_id = None;
         if reported
             && !closing
             && let Some((latest, attempts)) = title.take()
@@ -245,28 +261,35 @@ fn run(
             )
             .is_ok();
             let label = naming::label(&latest);
-            let (named, workspace_id) =
+            let (named, tab_workspace) =
                 match rename_tab(target, &display, given.as_deref(), &label, true) {
                     Ok((true, workspace_id)) => {
-                        given = Some(label.clone());
+                        given = Some(label);
                         (true, workspace_id)
                     }
                     Ok((false, workspace_id)) => (true, workspace_id),
                     Err(_) => (false, None),
                 };
-            let space_done = if workspace_checked {
-                true
-            } else {
-                match rename_workspace(target, workspace_id.as_deref(), &label) {
-                    Ok(_) => {
-                        workspace_checked = true;
-                        true
-                    }
-                    Err(_) => false,
-                }
-            };
-            if !(titled && named && space_done) && attempts + 1 < TITLE_ATTEMPTS {
+            workspace_id = tab_workspace;
+            if !(titled && named) && attempts + 1 < TITLE_ATTEMPTS {
                 title = Some((latest, attempts + 1));
+            }
+        }
+        if reported
+            && !closing
+            && matches!(workspace_name, WorkspaceName::Retry { .. })
+            && let WorkspaceName::Retry { label, attempts } =
+                std::mem::replace(&mut workspace_name, WorkspaceName::Done)
+        {
+            match rename_workspace(target, workspace_id.as_deref(), &label) {
+                Ok(_) => workspace_name = WorkspaceName::Done,
+                Err(_) if attempts + 1 < TITLE_ATTEMPTS => {
+                    workspace_name = WorkspaceName::Retry {
+                        label,
+                        attempts: attempts + 1,
+                    };
+                }
+                Err(_) => workspace_name = WorkspaceName::Done,
             }
         }
         if closing {
