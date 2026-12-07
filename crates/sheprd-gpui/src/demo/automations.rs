@@ -57,6 +57,7 @@ fn initial_state() -> State {
         started_at: now - 3600 * 5 + 4,
         finished_at: Some(now - 3600 * 5 + 148),
         state: RunState::Completed,
+        // i18n: data
         detail: Some("Triaged 3 failing CI checks and opened 1 draft fix".to_owned()),
         steps: 3,
         current_step: None,
@@ -75,6 +76,7 @@ fn initial_state() -> State {
         started_at: now - 3600 * 18,
         finished_at: Some(now - 3600 * 18 + 92),
         state: RunState::Completed,
+        // i18n: data
         detail: Some("Drafted release highlights from 14 merged PRs".to_owned()),
         steps: 2,
         current_step: None,
@@ -99,14 +101,15 @@ fn initial_state() -> State {
             triggers: vec![TriggerStatus {
                 index: 0,
                 name: Some("nightly".to_owned()),
-                title: Some("Nightly CI triage".to_owned()),
-                schedule: "daily at 03:00".to_owned(),
+                title: Some("Nightly CI triage".to_owned()), // i18n: data
+                schedule: "daily at 03:00".to_owned(),       // i18n: data
                 zone: "UTC".to_owned(),
                 next: Some(now + 3600 * 11),
                 for_each: None,
                 batch: false,
             }],
             plan: Some(
+                // i18n: data
                 "1. pull main\n2. check failed CI runs\n3. agent claude: summarize & draft fix"
                     .to_owned(),
             ),
@@ -120,6 +123,7 @@ fn initial_state() -> State {
             repo: Some(repo_api),
             hash: "demo-hash-dep-audit".to_owned(),
             state: ScriptState::AwaitingApproval,
+            // i18n: data
             reason: Some("New automation waiting for approval".to_owned()),
             caps: Some(ScriptCaps {
                 agents_per_run: 1,
@@ -129,13 +133,14 @@ fn initial_state() -> State {
             triggers: vec![TriggerStatus {
                 index: 0,
                 name: Some("monday".to_owned()),
-                title: Some("Weekly dependency audit".to_owned()),
-                schedule: "weekly Mon 09:00".to_owned(),
+                title: Some("Weekly dependency audit".to_owned()), // i18n: data
+                schedule: "weekly Mon 09:00".to_owned(),           // i18n: data
                 zone: "UTC".to_owned(),
                 next: None,
                 for_each: None,
                 batch: false,
             }],
+            // i18n: data
             plan: Some("1. read Dependabot alerts\n2. agent codex: open patch PRs".to_owned()),
             last_run: None,
             running: None,
@@ -147,6 +152,7 @@ fn initial_state() -> State {
             repo: Some(repo_web),
             hash: "demo-hash-release-notes".to_owned(),
             state: ScriptState::Paused,
+            // i18n: data
             reason: Some("Paused during demo walkthrough".to_owned()),
             caps: Some(ScriptCaps {
                 agents_per_run: 1,
@@ -156,13 +162,14 @@ fn initial_state() -> State {
             triggers: vec![TriggerStatus {
                 index: 0,
                 name: Some("weekly".to_owned()),
-                title: Some("Draft release notes".to_owned()),
-                schedule: "manual only".to_owned(),
+                title: Some("Draft release notes".to_owned()), // i18n: data
+                schedule: "manual only".to_owned(),            // i18n: data
                 zone: "UTC".to_owned(),
                 next: None,
                 for_each: None,
                 batch: false,
             }],
+            // i18n: data
             plan: Some("1. collect merged PRs\n2. agent claude: draft changelog".to_owned()),
             last_run: Some(run2.clone()),
             running: None,
@@ -250,12 +257,12 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
                     StepRecord {
                         position: 1,
                         kind: "pull".to_owned(),
-                        summary: "Pull main".to_owned(),
+                        summary: "Pull main".to_owned(), // i18n: data
                         started_at: run.started_at,
                         finished_at: Some(run.started_at + 4),
                         state: StepState::Succeeded,
                         exit: Some(0),
-                        log_tail: "Already up to date.\n".to_owned(),
+                        log_tail: "Already up to date.\n".to_owned(), // i18n: data
                         worktree: None,
                         pane: None,
                         terminals: Terminals::HerdrCore,
@@ -264,11 +271,13 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
                     StepRecord {
                         position: 2,
                         kind: "agent".to_owned(),
+                        // i18n: data
                         summary: "Analyze failures and summarize findings".to_owned(),
                         started_at: run.started_at + 4,
                         finished_at: run.finished_at,
                         state: StepState::Succeeded,
                         exit: Some(0),
+                        // i18n: data
                         log_tail: "Found 1 flaky integration test; drafted summary.\n".to_owned(),
                         worktree: None,
                         pane: None,
@@ -301,6 +310,7 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
         }
         ["log", "--daemon", ..] => {
             let log = LogText {
+                // i18n: data
                 text: "demo automation daemon ready (in-process, no background process)\n"
                     .to_owned(),
                 truncated: false,
@@ -310,6 +320,7 @@ pub(crate) fn run(args: &[&str]) -> Vec<u8> {
         ["log", run_id, ..] => {
             let log = LogText {
                 text: format!(
+                    // i18n: data
                     "[demo run #{run_id}] step 1: pull main -> ok\n\
                      [demo run #{run_id}] step 2: agent triage -> completed (no real commands run)\n"
                 ),
@@ -380,7 +391,7 @@ fn handle_mutation(args: &[&str]) -> Vec<u8> {
                 started_at: now,
                 finished_at: Some(now + 1),
                 state: RunState::Completed,
-                detail: Some("Demo run recorded in journal".to_owned()),
+                detail: Some("Demo run recorded in journal".to_owned()), // i18n: data
                 steps: 1,
                 current_step: None,
                 agents: 1,
@@ -402,10 +413,12 @@ fn handle_mutation(args: &[&str]) -> Vec<u8> {
     drop(st);
     super::record(
         sheprd_demo::Effect::AutomationAction,
+        // i18n: data
         format!("Would have run automation command: {command}"),
     );
     let done = Done {
         ok: true,
+        // i18n: data
         message: format!("Demo recorded: {command}"),
         run: created_run,
     };

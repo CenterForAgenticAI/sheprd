@@ -128,6 +128,7 @@ pub(super) fn fetch_branch(
         crate::demo::record(
             sheprd_demo::Effect::GitFetch,
             format!(
+                // i18n: data
                 "Would have fetched {} from {}",
                 item.fetch_refspec(),
                 item.remote.name()

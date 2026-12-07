@@ -122,15 +122,17 @@ fn seed_memory(projects_dir: &Path, projects: &[String]) {
         let entries = [
             (
                 sheprd_memory::Kind::Command,
-                Some("Run quick checks"),
+                Some("Run quick checks"), // i18n: data
+                // i18n: data
                 format!("Run `cargo test -p {project} --lib` before opening a PR."),
                 true,
                 None,
             ),
             (
                 sheprd_memory::Kind::Decision,
-                Some("Keep wire protocol additive"),
+                Some("Keep wire protocol additive"), // i18n: data
                 format!(
+                    // i18n: data
                     "New fields in {project} stay optional with defaults for backwards compatibility."
                 ),
                 true,
@@ -138,7 +140,8 @@ fn seed_memory(projects_dir: &Path, projects: &[String]) {
             ),
             (
                 sheprd_memory::Kind::Gotcha,
-                Some("Avoid blocking the UI thread"),
+                Some("Avoid blocking the UI thread"), // i18n: data
+                // i18n: data
                 "Disk and network reads run on background workers and deliver snapshots on tick."
                     .to_owned(),
                 false,
@@ -146,8 +149,9 @@ fn seed_memory(projects_dir: &Path, projects: &[String]) {
             ),
             (
                 sheprd_memory::Kind::Handoff,
-                Some("Active branch status"),
+                Some("Active branch status"), // i18n: data
                 format!(
+                    // i18n: data
                     "Core implementation in {project} is done; verifying edge-case retry tests."
                 ),
                 false,
@@ -181,6 +185,7 @@ pub(crate) fn seed_sample_mod(config_home: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(&dir)?;
     std::fs::write(
         dir.join("mod.toml"),
+        // i18n: data
         r#"name = "demo-pulse"
 api = 1
 places = []
@@ -192,11 +197,13 @@ icon = "icon.svg"
     )?;
     std::fs::write(
         dir.join("icon.svg"),
+        // i18n: data
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 9 4 9 6 3 10 13 12 9 15 9"/></svg>
 "#,
     )?;
     std::fs::write(
         dir.join("main.luau"),
+        // i18n: data
         r#"local ui = require("@herdr/ui")
 
 return herdr.mod {
