@@ -50,7 +50,11 @@ data class PushUiState(
 ) {
     companion object {
         fun defaultEnvironment(): PushRelayEnvironment =
-            if (BuildConfig.DEBUG) PushRelayEnvironment.SANDBOX else PushRelayEnvironment.PRODUCTION
+            if (BuildConfig.DEBUG || BuildConfig.APPLICATION_ID.endsWith(".debug")) {
+                PushRelayEnvironment.SANDBOX
+            } else {
+                PushRelayEnvironment.PRODUCTION
+            }
     }
 }
 
